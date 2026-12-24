@@ -5,8 +5,8 @@ export const FIDELITY_VERDICTS = ['preserved', 'changed', 'unrealized'] as const
 export type FidelityVerdict = typeof FIDELITY_VERDICTS[number];
 export const BRIEF_SCHEMA = 'scenario-fidelity-brief@4' as const;
 const BRIEF_SCHEMA_V3 = 'scenario-fidelity-brief@3' as const, BRIEF_SCHEMA_V2 = 'scenario-fidelity-brief@2' as const;
-/** The earlier briefs whose digests are still recomputed: scenario-fidelity-brief@2, and @3 as releases 1.3.0 and 1.4.0 of this pack wrote it. */
-export type EarlierBrief = '@2' | '1.3.0' | '1.4.0' | '1.5.0';
+/** The earlier briefs whose digests are still recomputed: scenario-fidelity-brief@2, @3 as releases 1.3.0 and 1.4.0 of this pack wrote it, and @4 as 1.5.0 and 1.6.0 did. That of 1.6.1 is the same as that of 1.6.0. */
+export type EarlierBrief = '@2' | '1.3.0' | '1.4.0' | '1.5.0' | '1.6.0';
 
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -48,19 +48,20 @@ const sha = (value: unknown): string => createHash('sha256').update(canonicalJso
 /**
  * What the auditor of a plan is asked. It is one question: on 423 real audits up to 2026-12-23 nine long rules sent 15 plans back, nine of them because no assertion
  * showed an expected fact, and more than half of the thinking went to added steps, their grounds and their undo, which a program checks or which change no result.
+ * Before a text of it changes, scripts/real/audit-set.ts measures both texts on plans whose faults are known.
  */
 const AUDIT_QUESTION = [
   'The plan under blocks passes a device when every entry under asserts holds; nobody reads any other output. Would it pass a device that does not do what the author of the test case expects? Such a device is a counterexample and sends the plan back to its writer. If there is none, the plan is released.',
   'The steps of the author say what is done and under which conditions. What a step names without saying to check it is a condition, even where it reads like an outcome: a value, a size, a number of something, an order, the state that something is changed from, what is left unset. Look for each condition in the commands and scripts of the plan, not under asserts: nothing has to read it. What is left unset is kept by setting nothing. Where a condition is not brought about, or with another value, a device that fails only under this condition passes, and that is a counterexample.',
   'Then take each expected result, and what a step says to check. Think of the one device that fails it in the most likely way and does everything else right: what should happen does not, what must not happen does, what should fail goes through, a value or a number that is expected is another one. Go through the entries under asserts as they turn out with this device; one that names another side, row or place than the author does still holds. Where the author names a value and no place to see it, an entry settles it that reads it in what the device sends or does; the echo of a setting settles nothing. Where all of them hold, it is a counterexample. Judge by this device alone: one that fails in a rarer way, such as with a number that begins with the right one, sends no plan back.',
-  'An expected result can name several things, such as two sides or several values. Where the entries read one of them, the others send no plan back: name in disclosure those that nothing reads.',
+  'An expected result can name several things. Take each one that the author names in words of its own: where every entry still holds with a device that fails it, that is a counterexample. Where his words leave open what belongs to them, name in disclosure what nothing reads.',
   'Nothing else sends a plan back: names, addresses and tools of its own, steps that only read or wait, the order of reads, an extra setting that changes none of this, an entry that a right device may fail.',
 ] as const;
 /**
  * Stands behind the question where a plan checks a number by its range. Asked without it, three of eight audits of one right plan wanted the exact age of a connection, which no plan can know
- * beforehand.
+ * beforehand. Up to release 1.6.1 it spoke of every range alike: a plan that took any number from 1 to 1000 for a count that could only be 1 was refused in one audit of four, and in five of six with these words.
  */
-const AUDIT_RANGES = 'A number that differs from run to run is checked by a range, min to max, because no plan can name it beforehand. A wrong number inside the range is no counterexample. A range so wide that no plainly wrong number lies outside it settles nothing.';
+const AUDIT_RANGES = 'A number that the case or the plan itself settles is checked as that number. One that no plan can name beforehand, such as an age, is checked by a range, min to max: there a wrong number inside the range is no counterexample. A range so wide that no plainly wrong number lies outside it settles nothing.';
 /**
  * Asked besides where the author wrote something for a whole branch. Such a note stands above many cases, and none has to do all of it. On 2026-12-24 none of six auditors who saw only the note
  * said that the plan leaves half of it out; asked this too, seven of eight did. None of them sent a plan back for it.
@@ -87,15 +88,23 @@ const ENTRY_HOLDS: Readonly<Record<string, string>> = {
   differs: 'the two kept texts are not the same',
   registered: 'the executor, which makes this check of the block by itself, finds it met',
 };
+interface Asked { question: readonly string[]; readings: string; holds: Readonly<Record<string, string>>; ranges: string }
+const ASKED: Asked = { question: AUDIT_QUESTION, readings: AUDIT_READINGS, holds: ENTRY_HOLDS, ranges: AUDIT_RANGES };
 /**
- * What release 1.5.0 asked, where it differs. The sentence on a value without a place is new: 34 plans of 56 with a known verdict were asked twice, and the ones that read an announced value were sent back in half
- * of the audits for not reading it in one more place. The texts of today also find a few more faulty plans: of the same 19, two auditors sent back 14 with the texts of 1.5.0 and 17 with these. What 1.5.0 released
- * is not audited anew all the same (staysReleased).
+ * What releases 1.6.0 and 1.6.1 asked, where it differs. One thing that is read was enough for them, however many the author names: of 12 plans that read all but one of these things two auditors let all 12 go, and
+ * sent all 12 back both times that the text of today was measured. The price: of 41 plans held for sound two auditors sent one back with those texts, and one and six with these (2026-12-24). What these releases let
+ * go is audited anew under this one.
  */
-interface Asked { question: readonly string[]; readings: string; holds: Readonly<Record<string, string>> }
-const ASKED: Asked = { question: AUDIT_QUESTION, readings: AUDIT_READINGS, holds: ENTRY_HOLDS };
+const ASKED_160: Asked = {
+  ...ASKED,
+  question: AUDIT_QUESTION.map((line) => (line.startsWith('An expected result can name several things.')
+    ? 'An expected result can name several things, such as two sides or several values. Where the entries read one of them, the others send no plan back: name in disclosure those that nothing reads.' : line)),
+  ranges: 'A number that differs from run to run is checked by a range, min to max, because no plan can name it beforehand. A wrong number inside the range is no counterexample. A range so wide that no plainly wrong number lies outside it settles nothing.',
+};
+/** What release 1.5.0 asked, where it differs from those. Of 34 plans with a known verdict the ones that read an announced value were sent back in half of the audits for not reading it in one more place. */
 const ASKED_150: Asked = {
-  question: AUDIT_QUESTION.map((line) => line.replace(' Where the author names a value and no place to see it, an entry settles it that reads it in what the device sends or does; the echo of a setting settles nothing.', '')),
+  ...ASKED_160,
+  question: ASKED_160.question.map((line) => line.replace(' Where the author names a value and no place to see it, an entry settles it that reads it in what the device sends or does; the echo of a setting settles nothing.', '')),
   readings: 'read_as and why are how another model read the step for this build: they explain the words of the author and add no condition.',
   holds: { ...ENTRY_HOLDS,
     found: 'its text stands somewhere in the output of the block; a name alone is found whatever value stands behind it',
@@ -464,8 +473,6 @@ function assertionReads140(blocks: ReadonlyArray<Record<string, unknown>>, expec
  * It is worked out when a judgment comes with another digest than today's.
  */
 const EARLIER = new WeakMap<FidelityBrief, () => { digests: readonly string[]; indices: ReadonlySet<unknown> }>();
-/** The digest that release 1.5.0 gave the brief of the same plan. */
-const BEFORE = new WeakMap<FidelityBrief, () => string>();
 
 interface ExecutionContext { segment: string | null; identity: string }
 /** One execution context, or the contexts of several actions of the case, each named by the action it belongs to. */
@@ -585,7 +592,7 @@ const recorded = (schema: string, { item, intent, author_steps, expectations, bl
 
 /** The digest of the brief that an earlier release made of the same plan. */
 export function earlierBriefDigest(form: EarlierBrief, item: string, original: unknown, plan: unknown, scope: AuditScope = {}): string | null {
-  if (form === '1.5.0') { const made = briefBodies(item, original, plan, scope); return made && sha(made.before()); }
+  if (form === '1.5.0' || form === '1.6.0') { const made = briefBodies(item, original, plan, scope); return made && sha(made.asked[form]()); }
   // Release 1.3.0 said nothing of the checks registered with the runner, nor how a check of a step looks for its text.
   const read = readPlan(item, original, plan, form === '@2' ? {} : form === '1.3.0' ? { ...scope, checks: undefined } : scope, form);
   return read && (form === '@2' ? digestV2(read.state) : digestV3(read.state, form));
@@ -657,16 +664,17 @@ function briefBodies(item: string, original: unknown, plan: unknown, scope: Audi
   const names = literalLengths(blocks.flatMap((block) => [...strings(block.commands), ...(block.asserts ?? []).map((one) => text(one.text))]).flatMap((line) => line.match(NAME_RUN) ?? []));
   const words = JSON.stringify([scope.path ?? [], title, author_steps.map((step) => step.text), state.expectations]);
   const read_as = (id: string): { read_as?: string } => { const said = read.readings.get(id); return said === undefined ? {} : { read_as: said }; };
-  const bodyWith = ({ question, readings, holds }: Asked, addresses: string[], services: readonly string[], expectations: FidelityBrief['expectations']) => {
+  const bodyWith = ({ question, readings, holds, ranges }: Asked, addresses: string[], services: readonly string[], expectations: FidelityBrief['expectations']) => {
     const asked = [...author_steps, ...expectations].some((one) => 'read_as' in one) ? [...question.slice(0, 2), readings, ...question.slice(2)] : [...question], held = kinds.flatMap((op) => (holds[op] ? [[op, holds[op]] as const] : []));
     return {
-    schema: BRIEF_SCHEMA, item, question: [...asked.slice(0, -1), ...(services.length ? [SERVICES_QUESTION] : []), ...asked.slice(-1), ...(read.checks.some((check) => check.min !== undefined) ? [AUDIT_RANGES] : []), ...(scope.notes?.length ? [NOTES_QUESTION] : [])], ...(held.length ? { an_entry_holds_when: Object.fromEntries(held) } : {}),
+    schema: BRIEF_SCHEMA, item, question: [...asked.slice(0, -1), ...(services.length ? [SERVICES_QUESTION] : []), ...asked.slice(-1), ...(read.checks.some((check) => check.min !== undefined) ? [ranges] : []), ...(scope.notes?.length ? [NOTES_QUESTION] : [])], ...(held.length ? { an_entry_holds_when: Object.fromEntries(held) } : {}),
     ...(scope.path?.length ? { path: scope.path } : {}), ...(scope.notes?.length ? { branch_notes: scope.notes } : {}), ...(title && !scope.path?.includes(title) && !author_steps.some((step) => step.text === title) ? { intent: title } : {}),
     ...(scope.declared !== undefined ? { runs_in: scope.declared } : {}),
     author_steps, expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer: AUDIT_ANSWER,
     };
   };
-  return { today: bodyWith(ASKED, addressLines(state, words, scope.placed ?? []), scope.services ?? [], state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) }))), before: () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations), indices: new Set<unknown>(state.blocks.map((block) => block.index)) };
+  const told = (asked: Asked) => bodyWith(asked, addressLines(state, words, scope.placed ?? []), scope.services ?? [], state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) })));
+  return { today: told(ASKED), asked: { '1.6.0': () => told(ASKED_160), '1.5.0': () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations) }, indices: new Set<unknown>(state.blocks.map((block) => block.index)) };
 }
 
 /** What an auditor reads: the author's case, the plan in one form, and the question. */
@@ -674,17 +682,8 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
   const made = briefBodies(item, original, plan, scope);
   if (!made) return null;
   const brief: FidelityBrief = { ...made.today, brief_sha256: sha(made.today) };
-  BEFORE.set(brief, () => sha(made.before()));
-  EARLIER.set(brief, () => ({ digests: (['1.5.0', '1.4.0', '1.3.0', '@2'] as const).flatMap((form) => earlierBriefDigest(form, item, original, plan, scope) ?? []), indices: made.indices }));
+  EARLIER.set(brief, () => ({ digests: (['1.6.0', '1.5.0', '1.4.0', '1.3.0', '@2'] as const).flatMap((form) => earlierBriefDigest(form, item, original, plan, scope) ?? []), indices: made.indices }));
   return brief;
-}
-
-/**
- * Whether a judgment that came with a plan was a release under the texts of 1.5.0. Such a plan is not audited anew when a compile goes on under this release, which saves about an hour: so long the auditors of
- * one compile took for its 67 plans that had passed, on 2026-12-24. A few of these releases may be of plans that check nothing.
- */
-export function staysReleased(brief: FidelityBrief, fidelity: unknown): boolean {
-  return isRecord(fidelity) && fidelity.brief_sha256 === BEFORE.get(brief)?.() && Array.isArray(fidelity.steps) && fidelity.steps.every((row) => isRecord(row) && row.verdict === 'preserved');
 }
 
 /** A brief as the file an auditor reads: a line for each block and for each line of a text, because read_file shows the first 2,000 characters of a line. */

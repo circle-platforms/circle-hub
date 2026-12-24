@@ -79,8 +79,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "5864587dddfd03a71ca2c37602b54360e13d9e6bfcb81d801ee3910de695271c",
-      "size": 4585
+      "sha256": "a39958d4dda1b9e03fc07cdd71aad90b64fbea4302d9a54d622535bd9e8fbb2e",
+      "size": 4721
     },
     {
       "path": "checks.json",
@@ -249,8 +249,8 @@
     },
     {
       "path": "functions/carry-plans.ts",
-      "sha256": "f661480b9d5491197278d3d04804799c1a86626968f8ffb96eb4c3602de3575e",
-      "size": 23747
+      "sha256": "70e6aa5e200f2170f382d7932b71f80e169bfc2797b931f55236b6995a833d2d",
+      "size": 23641
     },
     {
       "path": "functions/cell-commands.ts",
@@ -459,8 +459,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "e847c862b2c577d65c2a1936d118a07905e46708d35ac380a8caaab0c3a62a47",
-      "size": 95935
+      "sha256": "8b4eb1c304a2f33d6c149875a1f9b6be8f130f3906fe8757e8a8d852f8969a78",
+      "size": 96661
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -969,8 +969,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "edc204cb51624b436afe667a7f791607301443191e04c75a87bfeae08dd80c10",
-      "size": 37374
+      "sha256": "5700fffd2ee48d7c620604b91119c32d8202c2935b85c6295f8dc6fa44e310ca",
+      "size": 37510
     },
     {
       "path": "functions/subject.ts",
@@ -1139,7 +1139,7 @@
     },
     {
       "path": "samples/negative/typed-scenario_fidelity.json",
-      "sha256": "afa19c681a67c7cfcd6ff6adbeb69c8d39264523065179f55404984617995786",
+      "sha256": "669734237338836a3e825e34942c0b4df9a509d5690053366d8260a10423fd92",
       "size": 26329
     },
     {
@@ -1274,7 +1274,7 @@
     },
     {
       "path": "samples/positive/typed-scenario_fidelity.json",
-      "sha256": "2773f7379160e0008231b4cbcafc2b5d2f11d1a847e6b34e44280bd817f9cd88",
+      "sha256": "f6945d7d9de22d19150d97e05cb5c1a076e24dd4e6a4007f1080559817e03ac1",
       "size": 26284
     },
     {
@@ -1619,8 +1619,8 @@
     },
     {
       "path": "tools/submit-plans.ts",
-      "sha256": "7c425a92b91271cc8b157e66446ec5148ebe2da779a5d384bd7331b10ee7f5b2",
-      "size": 16416
+      "sha256": "a8beeef0ab5bda11ebfe5f1c3031e88d8dca10bdd16da97f424ff559a60a1bd3",
+      "size": 16429
     },
     {
       "path": "tools/task-brief.cli.json",

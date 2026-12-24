@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   authorStepCoverage, briefText, earlierBriefDigest, embedFidelity, estimateTokens, FIDELITY_MAX_EST_TOKENS, fidelityBrief, fidelityJudgmentProblems,
   fidelityProblems, fidelityState, formatBlockForFidelity, isFidelityBrief, literalLengths, partitionFidelityBlocks, renderFidelityStepState,
-  shortenRepeatedLiterals, staysReleased, unknownAuthorStepRefs, uncoveredAuthorStep, uncoveredAuthorStepText, validateModelDisclosure, validateModelJudgment,
+  shortenRepeatedLiterals, unknownAuthorStepRefs, uncoveredAuthorStep, uncoveredAuthorStepText, validateModelDisclosure, validateModelJudgment,
 } from './index.ts';
 
 const RECORD = {
@@ -271,26 +271,29 @@ test('an expected result stands with what the recomposition made of it, as a ste
   assert.deepEqual([says(told).length, says(silent).length, silent.brief_sha256], [1, 0, of().brief_sha256]);
 });
 
-// The digests are those that the published pack made.
-test('the brief of 1.5.0 is recomputed whatever is told besides today, and a plan that release let go is not audited anew', () => {
+// The digests are those that the published packs made.
+test('the briefs of 1.5.0 and 1.6.0 are recomputed, and what was recorded with them still answers its plan', () => {
   const call = (line: string) => ({ object: 'dut0', method: 'cmd', args: [line], keywords: {} });
   const read = { ...RECORD, test_inputs: { actions: RECORD.test_inputs.actions.map((one) => ({ ...one, adaptation: { adapted_text: `在设备上${one.text}`, commands: ['set eth0'], equivalence_reason: '合成依据' } })) } };
   const steps = { steps: [call('show interface eth0')], expects: [{ text: 'DOWN', after: 1, op: 'not_found' }, { text: 'UP', after: 1, op: 'found_times', count: 2 }, { text: 'eth0', after: 1 }, { text: 'took=', after: 1, op: 'number_after', min: 1, max: 9 }] };
   const scope = { path: ['a', 'b'], notes: [{ below: 'b', text: '合成说明' }], declared: { segment: null, identity: 'admin' }, sessions: new Map([[1, { segment: 's', identity: 'i' }]]) };
   const moved = { ...steps, recomposition: { rebindings: [{ slot: 's', from: '192.0.2.30', to: '192.0.2.99' }] } };
   const explained = { ...RECORD, preconditions: [reading('e1', '合成依据：UP 是接口的状态')] };
-  const made = [[RECORD, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8'], [explained, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8'], [read, steps, {}, '43d8254b91e804a546ef817a49bdf9facbbdcf1f46eaa147d6b6baa75a4f1911'],
-    [RECORD, steps, scope, '4b0da97c6e85f191b43da0b2fcba1609b13d6f6bcf2878ad6c11f58112b24ce1'], [RECORD, moved, {}, '0abd2eac93ef25b417d8a920a1ef6425ee3ae9b7e7b605eaf87c276968de3632']] as const;
-  const row = (n: string, verdict = 'preserved') => ({ n, verdict, step_indices: [1], rationale: 'ok' });
-  for (const [record, plan, where, digest] of made) {
-    // What today's brief says of services and of placed addresses was not said then.
-    for (const today of [where, { ...where, services: ['http service s at 192.0.2.5:80'], placed: [{ from: '192.0.2.30', to: '192.0.2.77' }] }]) {
-      assert.equal(earlierBriefDigest('1.5.0', 'doc:1', record, plan, today), digest);
-      const brief = fidelityBrief('doc:1', record, plan, today)!, released = { brief_sha256: digest, steps: [row('a1'), row('a2')], disclosure: '合成说明' };
-      assert.notEqual(brief.brief_sha256, digest);
-      assert.deepEqual([staysReleased(brief, released), fidelityProblems(brief, released).problems], [true, []]);
-      assert.equal(staysReleased(brief, { ...released, steps: [row('a1'), row('a2', 'changed')] }), false, 'only a release stays');
-      for (const brief_sha256 of [brief.brief_sha256, earlierBriefDigest('1.4.0', 'doc:1', record, plan, today), undefined]) assert.equal(staysReleased(brief, { ...released, brief_sha256 }), false);
+  // That of 1.5.0, that of 1.6.0, and that of 1.6.0 for a plan that goes to a service and has another address: what is said of services and of placed addresses was not said by 1.5.0.
+  const made = [
+    [RECORD, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8', '9c9fbf09623bf65272b51edb7cd9716f4935b4a796775d7c46078068aa4a13fc', 'afcdde58379674bd6998b4fbb43a00bb3987b9f5e79807ee726f5554e58a55b5'],
+    [explained, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8', '50ae5bfd46ec1fb71664a5204edfc65c29b3a9f30ec0714374be2a03882039da', 'f08e154563e7e9fa7581e0516e09ee7d8840deb760e09a555c497104695465fc'],
+    [read, steps, {}, '43d8254b91e804a546ef817a49bdf9facbbdcf1f46eaa147d6b6baa75a4f1911', '950ccbd804999eff3f0a9f270000c992543153a9948527144669aad793a7ec71', '778159c8ff8b6e97fb463e28f56d91454b69eac109bbe2790d4627b946a7a027'],
+    [RECORD, steps, scope, '4b0da97c6e85f191b43da0b2fcba1609b13d6f6bcf2878ad6c11f58112b24ce1', '70146a5fcde318dc90bd0ec899b4d9dc27290acd050a2efe7bd50d373053a275', 'ccec799d5d9cf9081477aa649c0b9a16a754e268593f157e603adeae9f7a86ff'],
+    [RECORD, moved, {}, '0abd2eac93ef25b417d8a920a1ef6425ee3ae9b7e7b605eaf87c276968de3632', '8abe56baeb3389269350c23d0a1f4d201cd56d42580e6364fddaff3d3cbf129c', 'afcdde58379674bd6998b4fbb43a00bb3987b9f5e79807ee726f5554e58a55b5'],
+  ] as const;
+  const row = (n: string) => ({ n, verdict: 'preserved', step_indices: [1], rationale: 'ok' });
+  for (const [record, plan, where, of150, of160, told160] of made) for (const [today, before] of [[where, of160], [{ ...where, services: ['http service s at 192.0.2.5:80'], placed: [{ from: '192.0.2.30', to: '192.0.2.77' }] }, told160]] as const) {
+    assert.deepEqual((['1.5.0', '1.6.0'] as const).map((form) => earlierBriefDigest(form, 'doc:1', record, plan, today)), [of150, before]);
+    const brief = fidelityBrief('doc:1', record, plan, today)!;
+    for (const brief_sha256 of [of150, before]) {
+      assert.notEqual(brief.brief_sha256, brief_sha256);
+      assert.deepEqual(fidelityProblems(brief, { brief_sha256, steps: [row('a1'), row('a2')], disclosure: '合成说明' }).problems, []);
     }
   }
 });
