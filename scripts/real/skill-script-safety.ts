@@ -46,9 +46,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/assemble-scopes.ts',
   operation: 'rename', call: 'rename(temp, out)',
-  snippetSha256: 'fe15760ca81f81d80e9f550a22e25f76651bae5c750ee1831ef2befe25250889',
-  reviewer: 'Claude', date: '2026-12-23',
-  reason: '最终交付先写入 compile-scopes/final-reads/output.tmp 的新目录并记录全部文件摘要，再将该目录改名为固定相对路径 delivery-final。已有交付先走恢复分支，不删除它，也不创建链接。2026-12-23 复核：同一函数里把没有写成的用例停下时的原话一起带进最后的 delivery.json；rename 调用本身没有变。',
+  snippetSha256: '6b7976d96f72549c65b66eb8f2e31ad668123a2a0f2e39aa291727ba07319d6f',
+  reviewer: 'Claude', date: '2026-12-24',
+  reason: '最终交付先写入 compile-scopes/final-reads/output.tmp 的新目录并记录全部文件摘要，再将该目录改名为固定相对路径 delivery-final。已有交付先走恢复分支，不删除它，也不创建链接。2026-12-23 复核：同一函数里把没有写成的用例停下时的原话一起带进最后的 delivery.json；rename 调用本身没有变。2026-12-24 复核：同一函数往同一个新目录里多写一个名字固定的文件 audit_notes.md，摘要一样记下；rename 调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/check-plan.ts',
   operation: 'node:child_process.spawnSync', call: "spawnSync('python3', ['-I', '-c', PYTHON_CHECK, ...(module !== undefined && /^[A-Za-z_]\\w*$/.test(module) ? [module] : [])], { input: program, encoding: 'utf8', timeout: 10_000 })",

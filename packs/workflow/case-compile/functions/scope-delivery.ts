@@ -320,6 +320,7 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   build: (c) => c.args.build,
   judge: (c) => c.args.judge,
   fidelityJudges: (c) => unionPer(c.inputs, (input) => input.fidelityJudges),
+  auditWords: (c) => unionPer(c.inputs, (input) => input.auditWords),
   assembly: (c) => c.assembly,
   notes: (c) => ({ cases: c.notes }),
   originals: (c) => c.originals,
