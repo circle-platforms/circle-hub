@@ -1363,6 +1363,11 @@
       "size": 1765
     },
     {
+      "path": "tables/needed-packs.json",
+      "sha256": "73986f82b2199a3659b48436038640f0d13c8154e95c9f3c8922e94e43b9ea55",
+      "size": 28
+    },
+    {
       "path": "tables/plan-ir-notes.json",
       "sha256": "c34cb1e39a1a06597b4a19e63a897054c43c41023185d0198d2d5297cda697a3",
       "size": 15420
@@ -1569,8 +1574,8 @@
     },
     {
       "path": "tools/open-compile.ts",
-      "sha256": "116b8ade8485fd6946e50c0ef9e440c68ca80350909f8a20cf39d00eb173a231",
-      "size": 104737
+      "sha256": "3373d30ca392d50e76e440c06588bd48ad045cba967276bc3c3dd3e734942f60",
+      "size": 105679
     },
     {
       "path": "tools/open-merge.cli.json",

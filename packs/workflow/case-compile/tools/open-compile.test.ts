@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -275,6 +275,23 @@ test('not ready preconditions report in deterministic order without running anyt
   assert.equal(JSON.parse(r3.out.trimEnd().split('\n').at(-1)!).code, 'not_ready');
   assert.equal((await run(modelArgv(s1.at('m.json')), hub({ list_task_packs: packs() }).connect, s1.root, ['synthetic-token-1234'])).code, 69);
   assert.equal((await run(argv(s3.at('none.json')), hub({ list_task_packs: said({ call_result: 'ok', packs: [] }) }).connect, (await setup({})).root)).out.includes('当前账户没有分配 case-compile 工作流'), true);
+});
+
+test('a recompose pack older than the texts of case-compile were made with stops the compile with both versions, before a run is opened', async () => {
+  const s = await setup({ 'case-compile': '3.22.0', recompose: '1.5.8' }), needs = async (version: string) => { await mkdir(join(s.root, 'case-compile', 'tables'), { recursive: true }); await writeFile(join(s.root, 'case-compile', 'tables', 'needed-packs.json'), JSON.stringify({ recompose: version })); };
+  await needs('1.5.12');
+  const stopped = hub({ list_task_packs: packs('3.22.0', '1.5.8') }), refused = await run(argv(s.at('old.json')), stopped.connect, s.root);
+  assert.equal(refused.out.split('\n')[0], '无法编译：Hub 发布的 recompose 是 1.5.8，本机 case-compile 3.22.0 的说明至少需要 recompose 1.5.12；下一步：请管理员在 Hub 上发布 recompose 1.5.12 或更新的版本，重装 recompose skill 后再开编译');
+  assert.deepEqual([refused.code, JSON.parse(refused.out.trimEnd().split('\n').at(-1)!).code, stopped.calls.map((c) => c.name), existsSync(s.at('old.json'))], [69, 'not_ready', ['list_task_packs'], false]);
+  // The published version decides, compared by its numbers; a newer one is as good as the one named.
+  for (const enough of ['1.5.8', '1.5.7', '1.4.10']) {
+    await needs(enough);
+    assert.equal((await run(argv(s.at(enough + '.json')), hub({ list_task_packs: packs('3.22.0', '1.5.8'), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED }).connect, s.root)).code, 0, enough);
+  }
+  // The pack itself carries the table among its published files, and names the version of the recompose pack made together with it.
+  const [own, manifest, beside] = await Promise.all(['../tables/needed-packs.json', '../pack.json', '../recompose/pack.json'].map(async (path) => JSON.parse(await readFile(new URL(path, import.meta.url), 'utf8'))));
+  assert.deepEqual(own, { recompose: beside.version });
+  assert.ok(manifest.files.some((file: { path: string }) => file.path === 'tables/needed-packs.json'));
 });
 
 test('booking_acquired and --autoid persist as declared', async () => {
