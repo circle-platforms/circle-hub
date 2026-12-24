@@ -31,11 +31,19 @@ test('the task begins with the author\'s words and one sentence on what the plan
   const text = writerTask({ brief: briefOf(), knowledge, rulings: ['只看一个部件'], references: ['What the device dev0 printed is in device-reads: a.txt'] });
   assert.ok(text.startsWith(['# The plan of test case 990000000000000401', '', '## What this case has to show', 'Path: 文档 > 部件 > 查看状态', '- a1, step: 查看部件', '- a2, expected result: 状态为启用',
     'The plan does these steps on the test environment.', '- Decided by the user: 只看一个部件', '', 'Write the plan to cases/01/plan/01.json (item doc:01).'].join('\n')), text);
-  assert.deepEqual(sections(text), ['What this case has to show', 'What the recomposition of the case found', 'The test environment', 'The calls of a step (object: methods)', 'Commands', 'What a plan looks like', 'Look-ups and the check', 'What the user asked for, word for word']);
+  assert.deepEqual(sections(text), ['What this case has to show', 'Runs of this case before this compile', 'What the recomposition of the case found', 'The test environment', 'The calls of a step (object: methods)', 'Commands', 'What a plan looks like', 'Look-ups and the check', 'What the user asked for, word for word']);
   for (const once of ['先创建并启用部件', '部件创建后默认停用。', '部件的名称没有写', 'show widget w1', 'node check-plan.ts --file 01.json']) assert.equal(text.split(once).length, 2, once);
   // A locator takes a reference whose hashes are cut to twelve characters.
   assert.ok(text.includes(`- tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)}\n  部件创建后默认停用。`) && !/[0-9a-f]{64}/.test(text));
   assert.ok(text.includes('- 部件的名称没有写 | next: 取一个名称') && !text.includes('编写模型') && !text.includes('编写之前'), 'whose turn it is says nothing to the writer');
+});
+
+// The words of an output that no source has cost eight writers and analysts of 3.42.1 88,000 characters of thinking, and no task said that the replies of earlier runs were not fetched.
+test('where the replies of earlier runs could not be fetched the task says so, without the words of the Hub on it, and nothing where the Hub knows no such run', () => {
+  const told = (history: Partial<CompileBriefV1['prior_device_history']>): string => { const brief = structuredClone(briefOf()); brief.prior_device_history = { ...brief.prior_device_history, ...history }; return writerTask({ brief, knowledge }); };
+  const text = told({ status: 'unavailable_from_hub', unavailable_reason: '合成：Hub 没有答复' });
+  assert.ok(text.includes('## Runs of this case before this compile\nIt is not known whether there are any: no reply of a device to this case from before this compile is here.\n') && !text.includes('合成：Hub'), text);
+  assert.ok(!told({ status: 'none_found' }).includes('Runs of this case before this compile'));
 });
 
 test('a condition stands under what it is to the writer: to be set up, taken as settled, or not settled, whatever its status says beside', () => {

@@ -280,7 +280,9 @@ export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 
 export function renderWriterTask(input: WriterTaskInput, commandOf: (line: string) => string | null): string {
   const authored = (input.brief?.materials.original_case.recomposition.adaptation_parts ?? []).flatMap((part) => part.commands).flatMap((line) => commandOf(line) ?? []), named = input.brief?.materials.commands_and_manual.named_commands.map((one) => one.path) ?? [], history = input.brief?.prior_device_history;
   const sections = [goal(input), lastRun(input), earlierRoundLines(passedLast(input) ? input.rounds : input.rounds.slice(0, -1), input.logs, (input.passes ?? []).filter((one) => one.after < input.rounds.length), input.refusedPass),
-    history?.status === 'available' ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)] : [],
+    history?.status === 'available' ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)]
+      // Words that no source has cost eight writers and analysts of 3.42.1 88,000 characters of thinking, and nothing said that these replies are not to be had. The reason is for the people who run the Hub, and in their language.
+      : history?.status === 'unavailable_from_hub' ? ['## Runs of this case before this compile', 'It is not known whether there are any: no reply of a device to this case from before this compile is here.'] : [],
     conditions(input), specificationPart(input, authored.length ? authored : named), environment(input), callLines(input), commandLines(input, commandOf), candidates(input), example(input), lookUpLines(input),
   ].map((lines) => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)));
   // The words of the user stand as they are, however long a line of them is.
