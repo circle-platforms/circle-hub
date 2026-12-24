@@ -116,8 +116,9 @@ test('from a run download the refusal says which lines of knowledge/manual.txt t
   await writeFile(planFile,JSON.stringify(planOf([{reference:ref(CHAPTER,HOST_ROW),text:PUBLISH},{reference:ref(CHAPTER,FLAGS_INTRO),text:HOST_SIGNED}])));
   const refused=await runCli(['--file',planFile,'--run',dir]);
   assert.equal(refused.code,1,refused.stderr);
-  const report=JSON.parse(refused.stdout) as {ok:boolean;problems:Array<{code:string;pointer:string;message:string}>;hub_checks:Array<{check:string;ran:boolean}>};
-  assert.equal(report.ok,false);assert.equal(report.hub_checks.find(row=>row.check==='expected_quotes')!.ran,true);
+  const report=JSON.parse(refused.stdout) as {ok:boolean;problems:Array<{code:string;pointer:string;message:string}>;disclosure:string};
+  assert.deepEqual([Object.keys(report).slice(0,3),report.ok,'hub_checks' in report],[['mode','ok','problems'],false,false],'a writer reads what is wrong first, and which checks ran once');
+  assert.match(report.disclosure.split(' against the frozen run;')[0]!,/^Checked .*\bexpected_quotes\b/);
   const quotes=report.problems.filter(row=>row.code==='QUOTE_MISMATCH');assert.equal(quotes.length,2,JSON.stringify(report.problems));
   const text=Buffer.from(files.find(file=>file.name===join('knowledge','manual.txt'))!.bytes).toString('utf8').split('\n');
   for(const [problem,statement] of [[quotes[0]!,PUBLISH],[quotes[1]!,HOST_SIGNED]] as const){

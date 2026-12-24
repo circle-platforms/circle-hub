@@ -7,7 +7,7 @@ reason: string (non-empty) — With skipped: why the case has no plan, in Chines
 text: string (non-empty) — One Chinese sentence: what this plan does
 address_bindings: object — The addresses of the test environment that the plan uses, each under a key of letters, digits and _. ${addr:<key>} stands for the address in a command, a program or a text that is looked for; an address of the environment that is written out there is refused:
   <name>: object:
-    role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — custom: the address stands in literal. The other roles let the program choose: dut_interface an interface address of a device under test; client_host one of a host that is neither a device under test nor the console; backend_server one of a server or, with service, the address of that registered service whatever host it is on; leased_ip the lowest leased address. device, subnet, same_subnet_as, exclude_seats and service narrow the choice; of what is left an address on a segment of a device under test comes first, then the order of the executor's seats, the name of the host and the lowest address
+    role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — custom: the address stands in literal. The other roles let the program choose: dut_interface an interface address of a device under test; client_host one of a host that is neither a device under test nor the console; backend_server one of a server or, with service, the address of that registered service whatever host it is on; leased_ip the lowest leased address. device, subnet, same_subnet_as, exclude_seats and service narrow the choice; of what is left an address on a segment of a device under test comes first. Once the form of the plan is right, the answer of check-plan.ts has the address that each key got
     family*: "ipv4" | "ipv6" — Address family
     device: string (non-empty) — Only this host of the inventory
     subnet: string (non-empty) — Only this subnet, such as 192.0.2.0/24
@@ -21,7 +21,7 @@ address_bindings: object — The addresses of the test environment that the plan
       name: string (non-empty) — Its name in the inventory, where several share a protocol and port
       application: string (non-empty) — Its application protocol in the inventory, such as ftp, where several share a protocol and port
 cleanup_mode: "auto" | "none" | "manual" — Who writes the undo of the device commands. auto, also when it is left out: the program, at the end of the plan and in reverse order; what the executor clears by itself needs none. manual: the same, and manual_cleanup_blocks gives the undo of a command for which check-plan.ts asks. none: the plan changes nothing that needs an undo
-manual_cleanup_blocks: array — With cleanup_mode manual: the undo of each command whose undo has more than one form in the command tree, which check-plan.ts names. Any other is refused here, items:
+manual_cleanup_blocks: array — With cleanup_mode manual: the undo of each command whose undo has more than one form in the command tree, which check-plan.ts names, items:
   step_or_block_id*: string (non-empty) — The id of the step or block that is undone; a step without an id is step_<its number>
   call*: object — The call that undoes it:
     object*: string (non-empty)
@@ -32,8 +32,8 @@ manual_cleanup_blocks: array — With cleanup_mode manual: the undo of each comm
   description: string (non-empty)
   author_step_refs: array (minItems 1) of string (non-empty)
   precondition_locator: Quote locator (see section below) — As in steps[]
-  reason*: string (non-empty)
-  rationale*: string (non-empty)
+  reason: string (non-empty)
+  rationale: string (non-empty)
 slot_bindings: array — Leave it out: the program binds the slots of the recomposed record to the checks of the expected result they stand for, items:
   slot*: string (non-empty) — Id of a slot in the recomposed record
   assertions*: array (minItems 1) of string (non-empty) — Ids of the assertions; in a plan with steps the number of an entry of expects, written as a string

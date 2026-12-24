@@ -15,7 +15,7 @@ export type QuoteLocator = { reference: string; line_range?: [number, number]; s
 /** A writer may keep a long text in a file beside its plan: from names it. The program that reads the plan puts it in; the lowering reads no file and takes the text only. */
 export interface IrHostFile { path: string; content?: string; from?: string }
 export interface IrCall { object: string; method: string; args: string[]; keywords: Record<string, string | number>; file?: IrHostFile }
-export interface ManualCleanupSpec { step_or_block_id: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason: string; rationale: string }
+export interface ManualCleanupSpec { step_or_block_id: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason?: string; rationale?: string }
 export interface ModelPlanIr {
   schema: 'plan-ir@1'; item: string; handling: string; reason?: string; text?: string;
   address_bindings?: Record<string, AddressBindingSpec>; cleanup_mode?: CleanupMode; manual_cleanup_blocks?: ManualCleanupSpec[]; slot_bindings?: Array<{ slot: string; assertions: string[] }>;
@@ -44,12 +44,11 @@ export interface PlanLoweringContext {
   /** Only live operations are returned, by original pointer. A null inverse is unresolved. */
   /**
    * Of each operation that needs one, its undo command: null where none may be sent. `unread` where the tree gives the line no one command: why, or null where the line
-   * matches none. `no_undo` where the line has no one undo command: why, and the first `forms` where the tree has more than one.
+   * matches none. `no_undo` where the line has no one undo command: why, and the first `forms` where the tree has more than one. `cleared`: also of those that the executor clears by itself.
    */
-  requiredInverses?: (operations: readonly CleanupSource[]) => ReadonlyMap<string, string | null | { unread: string | null } | { no_undo: string; forms: string[] }>;
+  requiredInverses?: (operations: readonly CleanupSource[], cleared?: boolean) => ReadonlyMap<string, string | null | { unread: string | null } | { no_undo: string; forms: string[] }>;
 }
 export interface PlanLoweringProblem { code: string; pointer: string; message: string }
-export interface PlanReviewFlag { block_id: string; pointer: string; code: string; status: 'unconfirmed'; reason: string }
 /**
  * A place in the file a plan was written in. `added` says what the program put the step there in for; a step its writer wrote has none. `made` is the
  * name of the field the program makes from the one that stands there, where a lowered plan has it under another name. `line` is the command of an
@@ -195,8 +194,12 @@ export function specializePlanIrSchema(baseSchema: Record<string, unknown>, prof
 
 const PROSE_FIELDS: ReadonlySet<string> = new Set(['description', 'reason', 'rationale', 'purpose']);
 
-/** Fail closed if model IR leaks RFC 3849 literals, bed IP literals, runtime metadata, quote.text, or rule-derivable manual cleanup. */
-export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string; policy?: LoweringPolicy | null; runnerCleanup?: LoweringRunnerCleanup | null; catalogPaths?: ReadonlySet<string> } = {}): PlanLoweringProblem[] {
+/**
+ * Fail closed if model IR leaks RFC 3849 literals, bed IP literals, runtime metadata or quote.text. An undo in manual_cleanup_blocks is not judged here: deriveCleanups leaves out one that has nothing to undo, and the
+ * check of the commands compares any other with the undo that the locked tree gives. A second judgment by the prefix rules alone stood here. In one tree it refused the undo of all 57 commands with no in front for which
+ * the lowering asks the writer, and in 296 kept sessions of writers it refused two plans, both with the right undo.
+ */
+export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string } = {}): PlanLoweringProblem[] {
   const problems: PlanLoweringProblem[] = [], push = (code: string, pointer: string, message: string) => problems.push({ code, pointer, message });
   if (!isRecord(ir) || ir.schema !== PLAN_IR_SCHEMA_VERSION) { push('invalid_ir', '', 'Plan IR requires schema: "plan-ir@1"'); return problems; }
   for (const key of FORBIDDEN_ROOT_KEYS) if (Object.hasOwn(ir, key)) push('forbidden_runtime_metadata', `/${key}`, `Runtime field ${key} is populated by lowering; omit it from model IR`);
@@ -222,18 +225,6 @@ export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBe
   };
   for (const [k, checkBed] of [['address_bindings', true], ['steps', true], ['expects', true], ['blocks', true], ['criteria', false], ['manual_cleanup_blocks', true], ['block_context', false], ['scripts', true]] as const) {
     if (ir[k] !== undefined) scan(ir[k], `/${k}`, checkBed);
-  }
-  if (ir.cleanup_mode === 'manual' && Array.isArray(ir.manual_cleanup_blocks)) {
-    const targets = new Map<string, { object: string; line: string }>();
-    (Array.isArray(ir.steps) ? ir.steps : []).forEach((s, i) => { if (isRecord(s) && Array.isArray(s.args)) targets.set(typeof s.id === 'string' ? s.id : `step_${i + 1}`, { object: String(s.object ?? ''), line: typeof s.args[0] === 'string' ? s.args[0] : '' }); });
-    for (const b of Array.isArray(ir.blocks) ? ir.blocks : []) if (isRecord(b) && typeof b.id === 'string' && isRecord(b.call) && Array.isArray(b.call.args)) targets.set(b.id, { object: String(b.call.object ?? ''), line: typeof b.call.args[0] === 'string' ? b.call.args[0] : '' });
-    ir.manual_cleanup_blocks.forEach((m, idx) => {
-      const t = isRecord(m) && typeof m.step_or_block_id === 'string' ? targets.get(m.step_or_block_id) : undefined;
-      if (!t?.line) return;
-      if (isReadOnlyCommand(t.line, options.policy) || deriveInverseCommand(t.line, options.policy, options.catalogPaths) !== null || isRunnerCovered(options.runnerCleanup, t.object, t.line)) {
-        push('manual_cleanup_not_allowed', `/manual_cleanup_blocks/${idx}`, `${m.step_or_block_id} already has a rule-derived undo command or executor cleanup; manual cleanup does not apply`);
-      }
-    });
   }
   return problems;
 }
@@ -834,15 +825,20 @@ const PLACES = new WeakMap<object, (pointer: string) => WrittenPlace>();
  */
 export const writtenPlaces = (payload: object): ((pointer: string) => WrittenPlace) | undefined => PLACES.get(payload);
 
-/** Deterministically lower a validated ModelPlanIr into Hub slots.schema.json shape + review_flags. */
-export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; review_flags: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] } {
-  const guardProblems = assertNoLoweredLiterals(rawIr, { bed: ctx.bed, leases: ctx.leases, now: ctx.now, policy: ctx.policy, runnerCleanup: ctx.runnerCleanup, catalogPaths: ctx.catalogPaths });
-  if (guardProblems.length) return { ok: false, problems: guardProblems };
+/**
+ * Deterministically lower a validated ModelPlanIr into Hub slots.schema.json shape. addresses: the address that each key of address_bindings got, also where the plan is refused for something else. Its writer cannot work
+ * them out: it does not have the seats of the executor.
+ */
+export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[]; addresses?: Record<string, string> } {
+  const guardProblems = assertNoLoweredLiterals(rawIr, { bed: ctx.bed, leases: ctx.leases, now: ctx.now });
+  // An address of the environment that is written out keeps nothing else of the plan from being read.
+  if (guardProblems.some((row) => row.code !== 'forbidden_bed_literal')) return { ok: false, problems: guardProblems };
   const ir = rawIr as ModelPlanIr;
-  if (ir.handling === 'skipped') return { ok: true, payload: { item: ir.item, handling: 'skipped', ...(ir.reason ? { reason: ir.reason } : {}) }, review_flags: [] };
-  const problems: PlanLoweringProblem[] = [], quotes: Array<{ reference: string; text: string }> = [], review_flags: PlanReviewFlag[] = [];
+  if (ir.handling === 'skipped') return { ok: true, payload: { item: ir.item, handling: 'skipped', ...(ir.reason ? { reason: ir.reason } : {}) }, addresses: {} };
+  const problems: PlanLoweringProblem[] = [...guardProblems], quotes: Array<{ reference: string; text: string }> = [];
   const addrResult = resolveAddressBindings(ir.address_bindings, ctx);
   problems.push(...addrResult.problems);
+  const addresses = Object.fromEntries(Object.keys(ir.address_bindings ?? {}).flatMap((key) => { const got = addrResult.resolved.get(key); return got ? [[key, got.ip]] : []; }));
   const uses: AddressUse[] = [], quotedAt: string[] = [];
   const quoteOf = (locator: unknown, pointer: string, q = resolveQuoteLocator(locator as QuoteLocator, ctx, pointer, problems)) => {
     if (q && !quotes.some((e) => e.reference === q.reference && e.text === q.text)) { quotes.push(q); quotedAt.push(pointer); }
@@ -872,16 +868,18 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     if (choices?.length === 1 && isRecord(call.keywords) && !Object.hasOwn(call.keywords, 'context'))
       call.keywords = { ...call.keywords, context: choices[0].id };
   };
-  const sourceSession = (call: Record<string, unknown>, pointer: string) => {
+  /** pointer null: a context that is not allowed is left for the check of the calls to refuse. */
+  const sourceSession = (call: Record<string, unknown>, pointer: string | null) => {
     const object = String(call.object), method = String(call.method);
     const id = isRecord(call.keywords) ? call.keywords.context : undefined;
     const available = sessions(object, method);
     if (id === undefined && !available) return undefined;
     const found = (available ?? []).filter(s => s.id === id);
-    if (found.length === 1) return found[0];
+    if (found.length === 1 || pointer === null) return found[0];
     problems.push({ code: 'invalid_ir', pointer: pointer + '/keywords/context', message: `Received context=${JSON.stringify(id)}; the execution contexts allowed for ${object}.${method} are ${JSON.stringify((available ?? []).map(s => s.id))}` });
   };
-  type Cleanup = { id: string; object: string; line: string; method: string; refs?: string[]; input_register?: string; session?: Session };
+  /** observed: the command of a block whose output is looked at. */
+  type Cleanup = { id: string; object: string; line: string; method: string; refs?: string[]; input_register?: string; session?: Session; observed?: boolean };
   const cleanupKeywords = (c: Cleanup) => c.session ? { context: c.session.id } : {};
   // The way from the file to the plan as it is sent, and back. A field of a call that moves is in `sent` by the place it was written at, and in
   // `written` by the place it is sent at.
@@ -890,6 +888,20 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const deriveCleanups = (entries: ReadonlyArray<Cleanup & { ptr: string }>) => {
     const out: Array<Cleanup & { origin: Origin }> = [];
     const coveredIds = new Set<string>();
+    const device = entries.filter(e => e.line && isCliCall(e.object, e.method) && (ctx.requiredInverses || !e.observed)), first = ctx.requiredInverses?.(device);
+    const isUnread = (undo: unknown): boolean => isRecord(undo) && 'unread' in undo;
+    // What the tree does not read in an observation is left for the check of the commands, which tells the answer to a confirmation from a command. It keeps no other command from its undo.
+    const cli = device.filter(e => !(e.observed && isUnread(first?.get(e.ptr)))), required = cli.length < device.length ? ctx.requiredInverses!(cli) : first;
+    // Whether an undo by hand is sent for a command that needs none in the plan: where it undoes what the executor would clear, and where the tree does not read it, which the check of the commands then says. One that finds
+    // nothing to undo, or undoes another command, is left out: it stood in the place of the undo of that one, which the check then called missing, also when the writer wrote it by hand.
+    const replayed: CleanupSource[] = [...cli];
+    const isSent = (undo: CleanupSource): boolean => {
+      const before = ctx.requiredInverses!(replayed, true), after = ctx.requiredInverses!([...replayed, undo], true), gone = [...before.keys()].filter((ptr) => !after.has(ptr));
+      if (isUnread(after.get(undo.ptr))) return true;
+      if (after.has(undo.ptr) || !gone.length || gone.some((ptr) => required?.has(ptr))) return false;
+      replayed.push(undo);
+      return true;
+    };
     if (cleanupMode === 'manual') {
       for (const [i, m] of (ir.manual_cleanup_blocks ?? []).entries()) {
         const ptr = `/manual_cleanup_blocks/${i}/call`, call = sub(m.call, ptr);
@@ -905,15 +917,14 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
           }
           session = same[0];
         }
+        const needsNone = required !== undefined && targets.length > 0 && targets.every(e => cli.includes(e) && !required.has(e.ptr));
+        if (needsNone && isCliCall(call.object, call.method) && !isSent({ object: call.object, method: call.method, line: call.args[0] ?? '', ptr, session })) continue;
         const cleanId = m.step_or_block_id.startsWith('cleanup_') ? m.step_or_block_id : `cleanup_${m.step_or_block_id}`;
         coveredIds.add(m.step_or_block_id);
         coveredIds.add(stepId);
         out.push({ id: cleanId, object: call.object, method: call.method, line: call.args[0] ?? '', refs: m.author_step_refs, session, origin: { at: `/manual_cleanup_blocks/${i}` } });
-        review_flags.push({ block_id: cleanId, pointer: `/manual_cleanup_blocks/${i}`, code: 'manual_inverse_unverified', status: 'unconfirmed', reason: m.reason });
       }
     }
-    const cli = entries.filter(e => e.line && isCliCall(e.object, e.method));
-    const required = ctx.requiredInverses?.(cli);
     for (let i = cli.length - 1; i >= 0; i--) {
       const e = cli[i]!;
       // An address that did not resolve is refused as an address; the undo command of a line that cannot be read yet is not a second problem.
@@ -922,6 +933,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       if (required) {
         if (!required.has(e.ptr)) continue;
         const undo = required.get(e.ptr)!;
+        if (e.observed && typeof undo !== 'string') continue;
         if (isRecord(undo) && 'no_undo' in undo) {
           problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id} (${e.line}): ${undo.forms.length > 1
             ? `its undo command has more than one form in the locked tree, such as ${undo.forms.map((form) => JSON.stringify(form)).join(' and ')}, and the program does not choose. Write the one that undoes this line into manual_cleanup_blocks, with cleanup_mode "manual"`
@@ -1032,8 +1044,10 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       });
       const q = takeLoc(next, 'locator', `/blocks/${bi}`);
       if (q || isRecord(next.locator)) { delete next.locator; next.quote = q ?? { reference: '', text: '' }; }
-      if ((next.kind === 'CONFIG' || (next.kind === 'STEP' && next.output === undefined)) && isRecord(next.call) && Array.isArray(next.call.args) && typeof next.call.args[0] === 'string') {
-        cleanTargets.push({ id: String(next.id), object: String(next.call.object), method: String(next.call.method), line: next.call.args[0], session: sourceSession(next.call, `/blocks/${bi}/call`), input_register: typeof next.input_register === 'string' ? next.input_register : undefined, refs: Array.isArray(next.author_step_refs) ? next.author_step_refs as string[] : undefined, ptr: `/blocks/${bi}` });
+      // The check of the commands counts a device command whatever its block is for: one in an observation may need an undo, or be the undo of another.
+      if (isRecord(next.call) && Array.isArray(next.call.args) && typeof next.call.args[0] === 'string') {
+        const observed = next.kind !== 'CONFIG' && (next.kind !== 'STEP' || next.output !== undefined);
+        cleanTargets.push({ id: String(next.id), object: String(next.call.object), method: String(next.call.method), line: next.call.args[0], session: sourceSession(next.call, observed ? null : `/blocks/${bi}/call`), input_register: typeof next.input_register === 'string' ? next.input_register : undefined, refs: Array.isArray(next.author_step_refs) ? next.author_step_refs as string[] : undefined, ptr: `/blocks/${bi}`, observed });
       }
       return [...(width ? [{ id: `${String(next.id)}_width`, kind: 'STEP', call: width, description: HOST_WIDTH_TEXT }] : []), ...parts.map((line, n) => ({ id: `${String(next.id)}_part${n + 1}`, kind: 'STEP', call: { ...(next.call as Record<string, unknown>), args: [line] }, ...(next.author_step_refs ? { author_step_refs: next.author_step_refs } : {}), ...(typeof next.description === 'string' ? { description: `${next.description}（第 ${n + 1} 段）` } : {}) })), next];
     });
@@ -1069,7 +1083,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   for (const [i, script] of (Array.isArray(ir.scripts) ? ir.scripts : []).entries()) if (isRecord(script) && script.program === undefined)
     problems.push({ code: 'script_invalid', pointer: `/scripts/${i}`, message: `the program of ${JSON.stringify(script.name) ?? 'a script without a name'} was not put into this plan: a script without program is the file of its name beside the plan` });
   const scripts = sub(ir.scripts, '/scripts');
-  if (problems.length) return { ok: false, problems };
+  if (problems.length) return { ok: false, problems, addresses };
   // The Hub names the assertion of a linear plan by its place; the writer may name it by the id it gave the expectation. Where every name the slots give is an id
   // they are ids. Numbers that are all places are places otherwise, also where the ids are numbers that no longer agree with them.
   const unnamed = ir.blocks?.length ? 0 : (ir.expects ?? []).filter((e) => e.id === undefined).length;
@@ -1088,5 +1102,5 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   };
   const payload: LoweredPlanPayload = { item: ir.item, handling: 'handled', slots: { plan: [{ text: ir.text ?? '程序由 plan-ir@1 确定性下沉', quotes, data }] } };
   PLACES.set(payload, placesIn(ir, { list: blocks.length ? 'blocks' : 'steps', origins, written, bindings: applied.keys, quotedAt }));
-  return { ok: true, payload, review_flags };
+  return { ok: true, payload, addresses };
 }

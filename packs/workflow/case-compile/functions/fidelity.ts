@@ -90,7 +90,7 @@ export function placedAddresses(authored: readonly string[], planned: readonly s
   return [...found].flatMap(([from, to]) => (to.size === 1 && !to.has(from) ? [{ from, to: [...to][0]! }] : []));
 }
 /** The commands that the recomposition reads in the steps of the author. */
-const authoredCommands = (record: unknown): string[] => (isRecord(record) && isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions.filter(isRecord) : []).flatMap((action) =>
+export const authoredCommands = (record: unknown): string[] => (isRecord(record) && isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions.filter(isRecord) : []).flatMap((action) =>
   (isRecord(action.adaptation) && Array.isArray(action.adaptation.commands) ? action.adaptation.commands.filter((line): line is string => typeof line === 'string') : typeof action.text === 'string' ? [action.text] : []));
 
 /**

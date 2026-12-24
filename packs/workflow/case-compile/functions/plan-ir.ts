@@ -3,7 +3,7 @@ import { basename, join } from 'node:path';
 import {
   BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, lowerPlanIr, specializePlanIrSchema,
   type LoweredPlanPayload, type LoweringBed, type LoweringContract, type LoweringProfile,
-  type PlanLoweringContext, type PlanLoweringProblem, type PlanReviewFlag,
+  type PlanLoweringContext, type PlanLoweringProblem,
 } from './generated/skills/command-tools/plan-lowering/index.ts';
 import { authorTexts, inverseLines, readCommandPolicy, signatureAccess, writesConfiguration, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { commandIdentity, compileGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
@@ -31,7 +31,7 @@ import { loadRunObjects } from './source-materials.ts';
 import { withDefaults } from './plan-defaults.ts';
 import { CallFailure, englishFact, inEnglish, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
 
-export { BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, specializePlanIrSchema, type LoweredPlanPayload, type PlanLoweringProblem, type PlanReviewFlag };
+export { BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, specializePlanIrSchema, type LoweredPlanPayload, type PlanLoweringProblem };
 export const isPlanIr = (value: unknown): value is Record<string, unknown> => isRecord(value) && value.schema === PLAN_IR_SCHEMA_VERSION;
 
 export function catalogPathsOf(catalog: LockedTree | undefined): ReadonlySet<string> | undefined {
@@ -76,9 +76,9 @@ export function configuringLine(policy: CommandPolicy | null, catalog: LockedTre
   };
 }
 
-/** Replay only the original operations. Different managed identities can never discharge one another's cleanup. */
+/** Replay only the original operations. Different managed identities can never discharge one another's cleanup. cleared: also of what the executor clears by itself, which needs no undo in the plan. */
 export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTree | undefined, contract: RuntimeContract, profile: RuntimeProfile): NonNullable<PlanLoweringContext['requiredInverses']> {
-  return entries => {
+  return (entries, cleared = false) => {
     const unresolved = () => new Map(entries.map(e => [e.ptr, null]));
     if (!policy || !catalog) return unresolved();
     const lines = [...new Set(entries.map(e => e.line))];
@@ -93,7 +93,7 @@ export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTr
     const proposed = new Map<string, ResolvedCommand | null | UnreadLine | NoUndo>();
     const raw = { ...selected, root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
     for (const ops of groups.values()) {
-      for (const [ptr, inverse] of proposedInverses(ops, raw, contract.cleanup, contract.cellOutputType)) proposed.set(ptr, inverse);
+      for (const [ptr, inverse] of proposedInverses(ops, raw, cleared ? undefined : contract.cleanup, contract.cellOutputType)) proposed.set(ptr, inverse);
     }
     const required = new Map<string, string | null | UnreadLine | NoUndo>();
     for (const { object, method, ptr } of entries) {
@@ -234,7 +234,7 @@ export function formProblems(parsed: Record<string, unknown>): PlanLoweringProbl
   return [...literals, ...draftProblems(parsed).filter((row) => !named.has(row.pointer))];
 }
 
-export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; review_flags: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] } {
+export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[]; addresses?: Record<string, string> } {
   const form = formProblems(parsed);
   if (form.length) return { ok: false, problems: form };
   const built = buildLoweringContext(params);
@@ -242,9 +242,10 @@ export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run
   const record = recompositionRecordOf(params.item, params.late);
   const normalized = normalizeRunnerOptionKeywords(withoutForeignLiterals(parsed, params.item, record), built.contract, built.profile);
   const { plan, problems } = withDefaults(bindObservationSlots(normalized, record), params.item, record);
-  if (problems.length) return { ok: false, problems };
   const lowered = lowerPlanIr(plan, built.ctx);
-  return lowered.ok ? { ok: true, value: lowered.payload, review_flags: lowered.review_flags } : lowered;
+  // What the draft does not say of its checks is told with what the lowering finds, each place once.
+  if (problems.length) { const named = new Set(problems.map((row) => row.pointer)); return { ok: false, problems: [...problems, ...(lowered.ok ? [] : lowered.problems.filter((row) => !named.has(row.pointer)))], addresses: lowered.addresses }; }
+  return lowered.ok ? { ok: true, value: lowered.payload, addresses: lowered.addresses } : lowered;
 }
 
 export async function loadRunLoweringInputs(runDirectory: string, run: Record<string, unknown>): Promise<Readonly<Record<string, unknown>>> {
@@ -313,17 +314,17 @@ export async function lowerIrPlansForSubmit(origin: string, bearer: string, runI
   }
 }
 
-export async function resolvePlanWithRunDir(parsed: unknown, runDirectory: string, givenRun?: Record<string, unknown>, givenLate?: RunLate | null): Promise<{ ok: true; value: Record<string, unknown>; wasIr: boolean; review_flags?: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] }> {
+export async function resolvePlanWithRunDir(parsed: unknown, runDirectory: string, givenRun?: Record<string, unknown>, givenLate?: RunLate | null): Promise<{ ok: true; value: Record<string, unknown>; wasIr: boolean } | { ok: false; problems: PlanLoweringProblem[] }> {
   if (!isPlanIr(parsed)) return { ok: true, value: isRecord(parsed) ? parsed : {}, wasIr: false };
   const literalProblems = assertNoLoweredLiterals(parsed);
-  if (parsed.handling === 'skipped') return literalProblems.length ? { ok: false, problems: literalProblems } : { ok: true, value: { item: parsed.item, handling: 'skipped', ...(parsed.reason ? { reason: parsed.reason } : {}) }, wasIr: true, review_flags: [] };
+  if (parsed.handling === 'skipped') return literalProblems.length ? { ok: false, problems: literalProblems } : { ok: true, value: { item: parsed.item, handling: 'skipped', ...(parsed.reason ? { reason: parsed.reason } : {}) }, wasIr: true };
   const run = givenRun ?? (JSON.parse(await readFile(join(runDirectory, 'run.json'), 'utf8')) as Record<string, unknown>);
   const late = givenLate !== undefined ? givenLate : readLateFile(runDirectory, typeof run.run === 'string' ? run.run : undefined);
   let catalog: LockedTree | undefined;
   try { catalog = parseLockedNodes(await readFile(join(runDirectory, 'knowledge', 'nodes.jsonl'), 'utf8'), run); } catch { }
   const objects = await loadRunLoweringInputs(runDirectory, run), item = (Array.isArray(run.items) ? run.items : []).find((r) => isRecord(r) && r.id === parsed.item) as Record<string, unknown> | undefined;
   const lowered = lowerPlanIrRecord(parsed, { run, item, catalog, late, objects });
-  return lowered.ok ? { ok: true, value: lowered.value as unknown as Record<string, unknown>, wasIr: true, review_flags: lowered.review_flags } : lowered;
+  return lowered.ok ? { ok: true, value: lowered.value as unknown as Record<string, unknown>, wasIr: true } : lowered;
 }
 
 /** The checks the executor of a run carries out, by the op that a draft gives them, and the relations it tells between two kept outputs. Without an op the text is found. cells: it takes a cell out of a kept output, and a later command can have it. */

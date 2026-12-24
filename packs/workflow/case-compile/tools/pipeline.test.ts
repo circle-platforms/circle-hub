@@ -537,11 +537,11 @@ test('a case Plumb cannot judge goes to a blind fidelity review and is ready onc
   assert.deepEqual(t.calls.slice(-1).map((x) => x.tool), ['case-compile/fidelity-apply.ts']);
 });
 
-test('the auditor of a plan reads in its task where a text the plan expects to be absent has stood; the next plan of the case is told what its own check finds', async () => {
+test('the auditor of a plan reads in its task where a text the plan expects to be absent has stood, and which address it puts on the other side of a network of the author; the next plan of the case is told what its own check finds', async () => {
   await world(1);
   const seen = '"r1" stands in 2 of the 3 answers to "show widget log" that other cases of this compile got, most often in the line "rule r1 has been triggered".';
-  let found: string[] | undefined = [seen];
-  const t = tools((tool) => tool === 'check-plan.ts' ? ok(JSON.stringify({ mode: 'plan', ok: true, problems: [], ...(found ? { absent_seen: found } : {}) })) : tool === 'fidelity-plumb.ts' ? bad('参数无效：1 条自动化用例的保真核对题面超过 Plumb 的 2400 token 上限') : undefined);
+  let found: string[] | undefined = [seen], turned: string[] | undefined;
+  const t = tools((tool) => tool === 'check-plan.ts' ? ok(JSON.stringify({ mode: 'plan', ok: true, problems: [], ...(found ? { absent_seen: found } : {}), ...(turned ? { turned_networks: turned } : {}) })) : tool === 'fidelity-plumb.ts' ? bad('参数无效：1 条自动化用例的保真核对题面超过 Plumb 的 2400 token 上限') : undefined);
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), c = state.cases[0]!;
   const audited = async (): Promise<string[]> => {
     c.stage = 'writing'; c.audits = 0; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
@@ -551,7 +551,9 @@ test('the auditor of a plan reads in its task where a text the plan expects to b
     return t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args;
   };
   assert.equal(flagOf(await audited(), '--note'), `Of texts that the plan expects to be absent: ${seen}`);
-  found = undefined;
+  found = undefined; turned = ["The plan has 198.51.100.0/24 in the place of the author's 192.0.2.0/24. The author's 192.0.2.9 lies inside 192.0.2.0/24, but 203.0.113.5, which stands in its place, lies outside 198.51.100.0/24."];
+  assert.equal(flagOf(await audited(), '--note'), turned[0]);
+  turned = undefined;
   assert.ok(!(await audited()).includes('--note'));
 });
 

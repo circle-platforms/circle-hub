@@ -24,8 +24,8 @@ import { main as contractLookup } from './contract-lookup.ts';
 
 // The self-check takes a draft as the lowering, the Hub and the executor read it: what one of them drops or refuses is told here, at its place.
 const LOCATOR = { reference: EXPECTED_REF };
-function world(change: (contract: Record<string, any>) => void = () => {}, opened: (method: string) => boolean = () => true) {
-  const f = fixture(), doc = structuredClone(f.contractDoc) as Record<string, any>, profileDoc = structuredClone(f.profileDoc) as Record<string, any>;
+function world(change: (contract: Record<string, any>) => void = () => {}, opened: (method: string) => boolean = () => true, more: Record<string, unknown> = {}, f: Pick<ReturnType<typeof fixture>, 'fields' | 'catalog'> & { contractDoc: unknown; profileDoc: unknown; inventory: unknown } = fixture()) {
+  const doc = structuredClone(f.contractDoc) as Record<string, any>, profileDoc = structuredClone(f.profileDoc) as Record<string, any>;
   change(doc);
   const contractDoc = signTypedRuntime(doc as never), contract = parseRuntimeContract(contractDoc), beds = parseManifest(f.inventory);
   assert.ok(contract.ok && beds.ok, JSON.stringify(contract));
@@ -34,7 +34,7 @@ function world(change: (contract: Record<string, any>) => void = () => {}, opene
   const profile = parseProfile(profileDoc, contract.contract, beds.beds);
   assert.ok(profile.ok, JSON.stringify(profile));
   const group = caseGroup({ contract: contractDoc, profile: profileDoc, manifest: f.inventory }, { leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } });
-  const fields = { ...f.fields, expected_nodes: [{ reference: EXPECTED_REF, text: EXPECTED }] }, item = { id: 'synthetic-case', label: '合成', location: EXPECTED_REF, fields };
+  const fields = { ...f.fields, expected_nodes: [{ reference: EXPECTED_REF, text: EXPECTED }], ...more }, item = { id: 'synthetic-case', label: '合成', location: EXPECTED_REF, fields };
   const run = frozenRun({ groups: [group.group], sources: group.sources, items: [item], root: f.catalog.root, command_policy: f.catalog.policy }), catalog = lockedTreeOf(f.catalog);
   const lower = (draft: Record<string, unknown>): PlanSlots => {
     const lowered = lowerPlanIrRecord(draft, { run, item, catalog, objects: group.objects });
@@ -92,7 +92,12 @@ test('a source on a block is sent to block_context.preconditions, and one on a s
 
 test('a malformed address binding is refused with its place, what stands there and what is taken, and never gives the address of another host', () => {
   const w = world(), bound = (binding: unknown) => w.check(draft({ address_bindings: { a: binding }, steps: [{ ...device, object: 'client', method: 'shell', args: ['echo ${addr:a}'] }, device], expects: [{ after: 2, locator: LOCATOR }] }));
-  assert.deepEqual(refusals(bound({ role: 'client_host', family: 'ipv4', device: 'client0' })), []);
+  const chosen = bound({ role: 'client_host', family: 'ipv4', device: 'client0' });
+  assert.deepEqual([refusals(chosen), Object.keys(chosen.addresses!)], [[], ['a']]);
+  const refused = w.check(draft({ address_bindings: { a: { role: 'client_host', family: 'ipv4', device: 'client0' }, b: { role: 'client_host', family: 'ipv4', device: 'clientO' } } }));
+  assert.deepEqual([refusals(refused), refused.addresses], [['/address_bindings/b/device'], chosen.addresses], 'a plan that is refused for something else has the addresses that its keys got');
+  const lowered = w.lower(draft({ address_bindings: { a: { role: 'client_host', family: 'ipv4', device: 'client0' } }, steps: [{ ...device, object: 'client', method: 'shell', args: ['echo ${addr:a}'] }, device], expects: [{ after: 2, locator: LOCATOR }] }));
+  assert.ok(lowered.steps.some((step) => step.args[0] === `echo ${chosen.addresses!.a}`), 'the address that the answer names is the one that is sent');
   for (const [binding, places, ...words] of [
     [{ family: 'ipv4' }, ['role'], 'client_host'], [{ role: 'client', family: 'ipv4' }, ['role'], '"client"', 'client_host'], [{ role: 'client_host', family: 'v4' }, ['family'], '"v4"', 'ipv4'],
     [{ role: 'client_host', family: 'ipv4', host: 'client0' }, ['host'], 'device'], [{ value: '198.51.100.9' }, ['role', 'family', 'value'], 'literal'], [null, [''], 'null'],
@@ -220,4 +225,57 @@ test('an op that the executor of the run does not carry out is refused at its pl
   }
   // The number beside a text needs a method that searches with a pattern, and the contract says that of its op found.
   for (const change of [without('found'), (contract: Record<string, any>) => { contract.runtime.block_model.operators.find((row: { op: string }) => row.op === 'found').matching = 'literal'; }]) assert.match(said(world(change), { op: 'number_after', min: 1, max: 9 }), /"number_after"; the executor of this run carries out in expects: not_found, found_times, no op/);
+});
+
+test('an answer that ends early names the parts of the check that have not run, and a script that Python does not take keeps none from running', () => {
+  const w = world(), form = w.check(draft({ notes: 'x' })), sources = w.check(draft({ expects: [{ after: 1, locator: { atom_id: 'a9' } }] })), unsaid = { after: 1, locator: LOCATOR, text: 'SYN-absent' }, whole = w.check(draft({ steps: [device, { ...device, object: 'client', method: 'shell', args: ['tail -f /tmp/x'] }] }));
+  assert.deepEqual([form, sources, whole].map((result) => [result.ok, result.problems.length > 0]), [[false, true], [false, true], [false, true]]);
+  assert.ok(form.disclosure!.includes('addresses') && form.disclosure!.includes('Hub checks'), form.disclosure);
+  assert.ok(!sources.disclosure!.includes('addresses') && sources.disclosure!.includes('Hub checks'), sources.disclosure);
+  assert.ok(whole.hub_checks!.some((row) => row.ran) && !whole.disclosure!.startsWith('Not checked yet'), whole.disclosure);
+  const host = { ...device, object: 'client', method: 'shell' }, file = { path: '/tmp/a.py', content: 'print(1' };
+  assert.deepEqual(w.check(draft({ steps: [{ ...host, args: [], file }, { ...host, args: ['tail -f /tmp/x'] }, device], expects: [{ after: 3, locator: LOCATOR }] })).problems.map((row) => row.code), ['host_command_open', 'host_file_syntax']);
+  const known = w.check(draft({ address_bindings: { a: { role: 'client_host', family: 'ipv4', device: 'client0' } } })).addresses!.a;
+  assert.deepEqual(w.check(draft({ steps: [{ ...device, args: ['demo sho'] }, { ...host, args: [`ping ${known}`] }, device], expects: [unsaid] })).problems.map((row) => row.code), ['invalid_ir', 'forbidden_bed_literal', 'command_not_in_tree'], 'a part tells all that it finds');
+});
+
+/** demo link has a declared pair, and what demo lamp sets the executor clears by itself. */
+const undoWorld = () => {
+  const f = fixture(), tree = f.catalog as Record<string, any>;
+  tree.policy.inverse_alternatives = [['on', 'off']];
+  for (const words of [['demo', 'link', 'on'], ['demo', 'link', 'off'], ['demo', 'lamp'], ['no', 'demo', 'lamp']]) tree.entries.push({ words, reference: `tree:${tree.root}/commands/${words.join('/')}`, signatures: [{ id: '1', reference: `src:${tree.root}/xml@1/x/commands/${words.join('/')}/arguments`, params: [] }] });
+  return world((contract) => { contract.cleanup = { source: 'fixture/clear', sha256: 'a'.repeat(64), objects: ['ORBIT_0'], rules: [{ prefixes: ['demo lamp'], clears: ['clear demo lamp'] }] }; }, undefined, undefined, f);
+};
+const byHand = (...undos: Array<[string, string]>) => ({ cleanup_mode: 'manual', manual_cleanup_blocks: undos.map(([step_or_block_id, undo]) => ({ step_or_block_id, call: { ...device, args: [undo] } })) });
+
+test('an undo that the writer gives is compared with the one of the command tree: the right one is taken, and another is refused with the right one named', () => {
+  const w = undoWorld(), given = (undo: string) => w.check(draft({ ...byHand(['step_1', undo]), steps: [{ ...device, args: ['demo set 5'] }, device], expects: [{ after: 2, locator: LOCATOR }] })), other = given('demo set 6');
+  assert.deepEqual(refusals(given('no demo set')), []);
+  assert.deepEqual([other.ok, other.problems.map((row) => [row.pointer, row.message.includes('/commands/no/demo/set')])], [false, [['/steps/0/args/0', true]]], JSON.stringify(other.problems));
+});
+
+test('an undo by hand for a command that needs none is sent where it undoes what the executor would clear, and else takes the place of no other', () => {
+  const w = undoWorld(), others = ['demo link off', 'no demo set'];
+  for (const [lines, undo, sent] of [
+    [['demo set 5', 'demo show', 'demo link on'], 'no demo set', others],
+    [['demo set 5', 'demo lamp', 'demo link on'], 'demo link off', others],
+    [['demo set 5', 'demo lamp', 'demo link on'], 'demo lamp', others],
+    [['demo set 5', 'demo lamp', 'demo link on'], 'no demo lamp', ['demo link off', 'no demo lamp', 'no demo set']],
+    [['demo set 5', 'demo link on', 'demo link off', 'demo link on'], 'demo link off', others],
+  ] as const) {
+    const plan = draft({ ...byHand(['step_2', undo]), steps: [...lines.map((line) => ({ ...device, args: [line] })), device], expects: [{ after: lines.length + 1, locator: LOCATOR }] });
+    assert.deepEqual(refusals(w.check(plan)), [], `${lines[1]}: ${undo}`);
+    assert.deepEqual(w.lower(plan).steps.filter((step) => step.cleanup).map((step) => step.args[0]), sent, `${lines[1]}: ${undo}`);
+  }
+  const unknown = w.check(draft({ ...byHand(['step_2', 'no demo lamp 7']), steps: ['demo set 5', 'demo lamp', 'demo link on', 'demo show'].map((line) => ({ ...device, args: [line] })), expects: [{ after: 4, locator: LOCATOR }] }));
+  assert.deepEqual(refusals(unknown), ['/manual_cleanup_blocks/0/call/args/0'], 'what is no command is said, also where nothing needs it');
+});
+
+test('a device command in an observation counts for the undo as the check of the commands counts it', () => {
+  const w = undoWorld(), [seen] = blocks().blocks, see = (id: string, line = 'demo show') => ({ ...seen!, id, call: { ...device, args: [line] }, assertions: [{ ...seen!.assertions[0]!, id: `${id}_x`, output: id }] }), config = (id: string, line: string) => ({ id, kind: 'CONFIG', call: { ...device, args: [line] } });
+  const plan = (rows: Array<{ id: string; kind: string; call: { args: string[] } }>, more: Record<string, unknown> = {}) => { const all = [...rows, see('seen')]; return blocks({ blocks: all, block_context: { preconditions: [], causal_links: rows.map(({ id }) => ({ from: id, to: 'seen', locator: LOCATOR })), responders: [] }, obligations: [{ expectation: EXPECTED_REF, status: 'asserted', assertions: all.flatMap(({ id, kind }) => (kind === 'CONFIG' ? [] : [`${id}_x`])) }], ...more }); };
+  const undos = (draft: Record<string, unknown>) => { assert.deepEqual(refusals(w.check(draft)), []); return w.lower(draft).steps.filter((step) => step.cleanup).map((step) => step.args[0]); };
+  assert.deepEqual(undos(plan([see('on', 'demo link on')])), ['demo link off'], 'the check asked for this undo, and the program did not write it');
+  assert.deepEqual(undos(plan([config('on', 'demo link on'), see('off', 'demo link off')])), [], 'the program wrote an undo that the check refused, and its writer could not take it out');
+  assert.deepEqual(undos(plan([config('set', 'demo set 5'), see('on', 'demo link on')], byHand(['on', 'demo link off']))), ['demo link off', 'no demo set'], 'an undo by hand stood at the wrong place');
 });
