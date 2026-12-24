@@ -3039,7 +3039,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   if (!tree) await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions), at = (...stages: Stage[]): number => state.cases.filter((c) => stages.includes(c.stage) && !c.after_record?.plan).length, toWrite = at('queued', 'recomposing', 'accepted', 'writing'), toAudit = at('auditing');
   const what = opened.recompose
-    ? `手册、命令树或用例重组包有了新版本：新开用例重组运行 ${opened.recompose.run} 和脚本编写运行 ${opened.target}（${opened.openFile}），${taken.length} 条用例引用的手册原文没有变，重组记录沿用、由 Hub 重新受理，其中 ${plansTaken} 条的计划也沿用、重新过关口${anew ? `；${anew} 条要重新重组` : ''}`
+    ? `手册、命令树或用例重组工作流有了新版本：新开用例重组运行 ${opened.recompose.run} 和脚本编写运行 ${opened.target}（${opened.openFile}），${taken.length} 条用例引用的手册原文没有变，用例重组记录沿用、由 Hub 重新受理，其中 ${plansTaken} 条的自动化用例也沿用、重新检查，要审核的内容变了的重新审核${anew ? `；${anew} 条要重新做用例重组` : ''}`
     : `工作流包有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划原样结转、由 Hub 重新检查${regated ? `，${regated} 条重新过关口` : ''}`;
   const resting = state.cases.filter((c) => c.passed_before !== undefined).length;
   const message = `${what}${toAudit ? `（${toAudit} 条在等审核）` : ''}${resting ? `；${resting} 条以前测试执行正确、计划没有改，审核通过后这一轮不执行，交付时整份验证` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${corrected.length ? `，其中 ${corrected.map((c) => c.k).join('、')} 引用的手册原文已经改了，不再等裁定` : ''}${toRule.length ? `；${toRule.length} 条等作者或用户裁定，不再编写（${toRule.map((c) => c.k).join('、')}）` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的回传和分析重写` : ''}` : ''}。${step.message}`;

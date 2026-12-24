@@ -3605,7 +3605,7 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.deepEqual(state.cases.map((row) => [row.stage, row.after_record?.plan]), [['accepted', 'ready'], ['queued', 'ready'], ['accepted', undefined], ['recomposing', 'ready'], ['accepted', undefined]]);
   assert.match(b.carry!, /It is in place as it was: .*\. The manual text behind these references is not the same any more: manual\/limits$/);
   assert.deepEqual([step.actions, step.running, step.queued, step.all_done], [[], [], 5, false]);
-  assert.match(step.message, /4 条用例引用的手册原文没有变，重组记录沿用、由 Hub 重新受理，其中 2 条的计划也沿用、重新过关口；1 条要重新重组/);
+  assert.match(step.message, /4 条用例引用的手册原文没有变，用例重组记录沿用、由 Hub 重新受理，其中 2 条的自动化用例也沿用、重新检查，要审核的内容变了的重新审核；1 条要重新做用例重组/);
 
   clock.now = 400;
   const went = await resume(state, g);
