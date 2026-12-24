@@ -13,7 +13,7 @@ import { isManaged } from '../functions/scope-delivery.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { auditNotes, auditWordsOf, deliveryEvidence, lastExecuted, type ExecutedWorkbook, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type Defects, type DeliveryGround, type Dispatch, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { deliveryEvidence, lastExecuted, type ExecutedWorkbook, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type Defects, type DeliveryGround, type Dispatch, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
 import { stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
@@ -817,7 +817,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const checkpoints: Record<string, ModelCheckpoint[]> = {};
     const rewrites: Record<string, AuthorRewrite[]> = {};
     const fidelityJudges: FidelityJudges = {};
-    const unmet: Record<string, string[]> = {}, replaced: Record<string, Array<{ case: string; bed: string }>> = {}, claimed: Record<string, Array<{ case: string; bed: string }>> = {}, logins: Record<string, string[]> = {}, auditWords: Record<string, string> = {};
+    const unmet: Record<string, string[]> = {}, replaced: Record<string, Array<{ case: string; bed: string }>> = {}, claimed: Record<string, Array<{ case: string; bed: string }>> = {}, logins: Record<string, string[]> = {};
     const passPlanByItem = new Map<string, string>();
     for (const d of assembly.passRuns ?? (assembly.pass ? [assembly.pass] : [])) for (const item of d.items) passPlanByItem.set(item, d.plan_run);
     for (const outcome of assembly.cases) {
@@ -827,9 +827,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       const found = plan && isRecord(item) && typeof item.id === 'string' ? modelCheckpointsOf(plan.result, item.id) : [];
       if (found.length) checkpoints[outcome.autoid] = found;
       if (plan && isRecord(item) && typeof item.id === 'string') {
-        const disclosed = planDisclosuresOf(plan.submission, item.id), judged = fidelityJudgeOf(plan.submission, item.id), said = passPlanByItem.has(outcome.autoid) ? auditWordsOf(plan.submission, item.id) : null;
+        const disclosed = planDisclosuresOf(plan.submission, item.id), judged = fidelityJudgeOf(plan.submission, item.id);
         if (judged !== null) fidelityJudges[outcome.autoid] = judged;
-        if (said !== null) auditWords[outcome.autoid] = said;
         if (disclosed.unmet.length) unmet[outcome.autoid] = disclosed.unmet;
         if (disclosed.replacements.length) replaced[outcome.autoid] = disclosed.replacements;
         if (disclosed.claims.length) claimed[outcome.autoid] = disclosed.claims;
@@ -856,13 +855,12 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ? { schema: 'clarification-batch@1', count: clarificationQuestions.length, questions: clarificationQuestions }
       : undefined;
     const repeats = await repeatedDelivery(args.out, dispatches, started);
-    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(Object.keys(auditWords).length ? { auditWords } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}) };
+    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}) };
     // delivery-input.json is the report input as it is now, with the artifacts it will be listed with: a final step over several scopes reads it back (assemble-scopes.ts).
     input.artifacts = [...outputs.map(output => output.name), ...WRITTEN_REPORT_FILES, ...(args['keep-input'] === undefined ? [] : [REPORT_FILES.input])];
     const keptInput = args['keep-input'] === undefined ? null : keptInputBytes(input);
     outputs.push(
       { name: REPORT_FILES.report, bytes: Buffer.from(deliveryReport(input)) },
-      { name: REPORT_FILES.audit, bytes: Buffer.from(auditNotes(input)) },
       { name: REPORT_FILES.unsuccessful, bytes: Buffer.from(unsuccessfulReport(input)) },
       { name: REPORT_FILES.junit, bytes: Buffer.from(junitXmlReport({ ...input, suiteName: input.name, secrets: bearer ? [bearer] : [] })) },
     );

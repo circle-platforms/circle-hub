@@ -339,8 +339,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "ea907653e5a8a3d40965742d183f3161148a5f70d2f1b1b5b6eda673775212b7",
-      "size": 109320
+      "sha256": "6181520246283c203bc43879e488017188da6f62a56ad63b6e16be9edf306a79",
+      "size": 107090
     },
     {
       "path": "functions/device-defect.ts",
@@ -899,8 +899,8 @@
     },
     {
       "path": "functions/scope-delivery.ts",
-      "sha256": "1125de5a5f033feee1f65f356f4180cfd15591823d08a276f3336ecf728f74a8",
-      "size": 48800
+      "sha256": "a53dc26b84d0b144507cb382496e9ae183016e181931684fc65eac0fa306da57",
+      "size": 48730
     },
     {
       "path": "functions/scope.ts",
@@ -1414,8 +1414,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "73d77878c1764d19e86293d8ee2e98173ac051e2e0f896e668c4ea8547bc53c2",
-      "size": 89138
+      "sha256": "1d81b12e73c59b9d6075a13c13acf40b95334e21db604a4dc76f2ee9173aa5e0",
+      "size": 88784
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1424,8 +1424,8 @@
     },
     {
       "path": "tools/assemble-scopes.ts",
-      "sha256": "4d82d4608f948250b7f6582f84b98f3c79ca2227b03021d2a0a79337f37d4dc0",
-      "size": 25345
+      "sha256": "d52401011ef15aec531cdecbb6e6aee0c19b2d443d85a40c55e3b0efc895677e",
+      "size": 25258
     },
     {
       "path": "tools/authoring-brief.ts",
@@ -1464,8 +1464,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "6e4460a846ea2cc6ceffb913c7cfd9917a465972c600a343807864a545849d29",
-      "size": 16959
+      "sha256": "068860c5e2ee2fb79fc193253f72edd45a0abd83cfc459986c976e604000358c",
+      "size": 16812
     },
     {
       "path": "tools/device-read.cli.json",
@@ -1609,8 +1609,8 @@
     },
     {
       "path": "tools/scopes.md",
-      "sha256": "1e90c7e937cb6fa5d926a73d45934bcde5f4186292c520bb1b67ccd0070ec988",
-      "size": 6698
+      "sha256": "b8ec5cbdc54e6d580f975f6f213f8afbafa2d32166b0a456f00f1e122f68aa35",
+      "size": 6680
     },
     {
       "path": "tools/submit-plans.cli.json",

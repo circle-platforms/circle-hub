@@ -22,7 +22,7 @@ import { answerLine } from '../functions/answer.ts';
 import { bookingJson, bookingLines, bookingNext, bookingsToSettle, carryOut, decide, inventoryOrDefault, recordReleased, releasedBookings, requireInventories } from '../functions/booking.ts';
 import { refuse } from '../functions/compile-scopes.ts';
 import { FINAL_DELIVERY, INDEX, SCOPES, readSchedule, recordFinal, saveSchedule, scopeDirectory, type Schedule } from '../functions/compile-schedule.ts';
-import { STATUS, CLOSING, REPORT_FILES, WRITTEN_REPORT_FILES, auditNotes, deliveryReport, junitXmlReport, openedJudge, parseRunJobs, settledDispatch, unsuccessfulReport, type Dispatch } from '../functions/delivery.ts';
+import { STATUS, CLOSING, REPORT_FILES, WRITTEN_REPORT_FILES, deliveryReport, junitXmlReport, openedJudge, parseRunJobs, settledDispatch, unsuccessfulReport, type Dispatch } from '../functions/delivery.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { fetchRunInputs, packRunInputs, unpackRunInputs, type RunInputs } from '../functions/fetch-run.ts';
 import { satisfiedRecipes } from '../functions/generate-workbook.ts';
@@ -264,7 +264,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const input = merge(written, artifacts);
     outputs.push(
       { name: REPORT_FILES.report, bytes: Buffer.from(deliveryReport(input)) },
-      { name: REPORT_FILES.audit, bytes: Buffer.from(auditNotes(input)) },
       { name: REPORT_FILES.unsuccessful, bytes: Buffer.from(unsuccessfulReport(input)) },
       { name: REPORT_FILES.junit, bytes: Buffer.from(junitXmlReport({ ...input, suiteName: input.name, secrets: bearer ? [bearer] : [] })) },
     );

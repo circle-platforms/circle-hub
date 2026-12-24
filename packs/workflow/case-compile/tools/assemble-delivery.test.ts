@@ -13,7 +13,6 @@ import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index
 import { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from '../functions/test-support.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { planRunFixture } from '../testing/plan-run.ts';
-import { canonicalJson } from '../functions/canonical-json.ts';
 import { satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { lineageKeyOf, main, planDigest, finalNotes, replyText } from './assemble-delivery.ts';
 import { CLOSING, assemble, assemblyVerdictSummary, caseAnomalyClassification, junitXmlReport, readNotes, repeatsLine, timeline } from '../functions/delivery.ts';
@@ -177,24 +176,6 @@ test('the pass volume is the dispatched final workbook, the unsuccessful volume 
   const long = await readFile(join(out, 'unsuccessful_cases.md'), 'utf8');
   assert.match(long, /\*\*测试用例原句\*\*\n- 合成步骤 → 预期结果 合成期望/);
   assert.match(long, /合成日志：第 3 步断言没有命中/);
-});
-
-test('audit_notes.md gives for each delivered case the words of the audit in the plan that was delivered, not those on an earlier plan of the case, and the report input keeps them', async (t) => {
-  const audited = (plan: typeof plan1, words: Record<string, string>) => {
-    const verdict = (disclosure: string) => ({ brief_sha256: 'a'.repeat(64), steps: [{ n: 'a2', verdict: 'preserved', step_indices: [1], rationale: '合成理由' }], disclosure });
-    const submission = { ...plan.submission, items: plan.submission.items.map((item) => (words[item.item] ? { ...item, slots: { plan: [{ data: { ...item.slots.plan[0]!.data, fidelity: verdict(words[item.item]!) } }] } } : item)) };
-    return { ...plan, submission, result: { ...plan.result, submission: sha256(canonicalJson(submission)) } };
-  };
-  const h = await hub(undefined, undefined, {}, { [PLAN1]: audited(plan1, { [`case-${CASES[0]}`]: '合成：对较早一份的说明', [`case-${CASES[1]}`]: '合成：对没有通过的一条的说明' }), [PLAN2]: audited(plan2, { [`case-${CASES[0]}`]: '合成：对交付的这一份的说明' }) }); t.after(h.close);
-  const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out');
-  const { code, stderr } = await run(h, await notes(NOTES), out, undefined, undefined, ['--keep-input', 'yes']);
-  assert.equal(code, 0, stderr);
-  const entries = (await readFile(join(out, 'audit_notes.md'), 'utf8')).split('\n## ').slice(1);
-  assert.deepEqual(entries.map((entry) => entry.split('\n')[0]), [`测试用例 ${CASES[0]} 合成用例 101`, `测试用例 ${CASES[2]} 合成用例 103`]);
-  assert.deepEqual(entries.map((entry) => entry.includes('合成：')), [true, false]);
-  assert.ok(entries[0]!.includes('合成：对交付的这一份的说明'), entries[0]);
-  assert.deepEqual(JSON.parse(await readFile(join(out, 'delivery-input.json'), 'utf8')).auditWords, { [CASES[0]]: '合成：对交付的这一份的说明' });
-  assert.ok((await readFile(join(out, 'delivery_report.md'), 'utf8')).includes('audit_notes.md') && JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).artifacts.includes('audit_notes.md'));
 });
 
 // Matrix row 450: 24 cases that did not run were delivered without a title.
@@ -1326,7 +1307,7 @@ test('--open says who judged: the report and the reply carry the line of the jud
 // What the open record says about the booking, and what the delivery then does with it (decision 195).
 const openWith = async (extra: Record<string, unknown>) => { const dir = await mkdtemp(join(tmpdir(), 'cc-open-')); const path = join(dir, 'open-compile.json'); await writeFile(path, JSON.stringify({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, inventory: 'doc:doc:bed-topology', recompose_run: RECOMPOSE, plan_run: PLAN1, ...extra })); return path; };
 const RELEASE_CALL = { name: 'start_run', arguments: { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:bed-topology' } }, predecessor: BOOKING, parameters: { action: 'release', booking: BOOKING } } };
-const ALL_FILES = ['audit_notes.md', 'case.xlsx', 'delivery.json', 'delivery_report.md', 'junit.xml', 'unsuccessful_cases.md', 'unsuccessful_cases.xlsx'];
+const ALL_FILES = ['case.xlsx', 'delivery.json', 'delivery_report.md', 'junit.xml', 'unsuccessful_cases.md', 'unsuccessful_cases.xlsx'];
 const PLAIN_MESSAGE = '交付目录已组好';
 const bookingOf = async (extra: string[], openExtra: Record<string, unknown>, setup?: (h: Awaited<ReturnType<typeof hub>>) => void, notesOf: Record<string, unknown> = NOTES) => {
   const h = await hub(); setup?.(h);
