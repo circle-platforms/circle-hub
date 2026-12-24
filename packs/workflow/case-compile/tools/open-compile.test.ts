@@ -12,6 +12,7 @@ import { makeSkills } from '../testing/tool-skills.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { kindLine } from '../functions/failure.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { neededProblems } from '../pack-files.ts';
 import { MANIFEST_DOC } from '../functions/test-support.ts';
 import { INTERNAL, pausedClock, scriptedHub } from '../testing/scripted-hub.ts';
@@ -349,7 +350,8 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
   const multiBook = await run(autoArgv(at('mb.json')), hub({ list_task_packs: packs(undefined, undefined, [bookingRow()], { context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0'), heldRow(BOOKING_B, 'bed/bed-b/dut1')], [{ label: 'bed-a/dut0', build: 'B1', base: null, observed_at: 't1', packs: [] }]) }) }).connect, root);
   assert.equal(multiBook.code, 65);
   const mbDec = JSON.parse(multiBook.out.trimEnd().split('\n').at(-1)!);
-  assert.deepEqual([mbDec.schema, mbDec.decision, mbDec.options.map((o: any) => o.booking)], ['open-compile-decision@1', 'booking', [BOOKING, BOOKING_B]]);
+  assert.deepEqual([mbDec.schema, mbDec.decision, mbDec.options], ['open-compile-decision@1', 'booking', [{ booking: BOOKING, beds: ['bed-a'], devices: ['dut0'], builds: ['B1'] }, { booking: BOOKING_B, beds: ['bed-b'], devices: ['dut1'], builds: [] }]]);
+  assertEnglish(multiBook.out);
 
   // 0 builds -> unavailable; inconsistent device builds -> invalid_parameters naming devices & builds; 0 / >=2 products -> refused / decision.
   const noBuild = await run(autoArgv(at('nb.json')), hub({ list_task_packs: packs(undefined, undefined, [bookingRow()], { context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0')]) }) }).connect, root);
@@ -366,7 +368,7 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
   assert.equal(mp.code, 65);
   const mpDec = JSON.parse(mp.out.trimEnd().split('\n').at(-1)!);
   assert.deepEqual([mpDec.decision, mpDec.options.map((o: any) => o.product)], ['product', ['alpha', 'beta']]);
-  assert.match(mpDec.question, /从脑图和构建看不出/); assert.match(mpDec.pass_back, /product/);
+  assert.match(mpDec.pass_back, /product/); assertEnglish(mp.out);
   const asked = hAsk.calls.filter((c) => c.name === 'start_run');
   assert.deepEqual(asked.map((c) => [c.args.pack, 'product' in c.args, c.args.build]), [['recompose', false, 'B1']], 'one question to the Hub, with the build and no product');
   // The Hub settles the line (one line stands behind the names, or only one of the lines has this build): the run it opens names

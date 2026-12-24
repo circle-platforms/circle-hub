@@ -92,7 +92,7 @@ const excelOf = (s) => bookOf(s) + (ofAll(s) ? '的' : '') + ' Excel'
 const ALONG = '正在沿用已做好的内容，交给 Hub 重新检查'
 // Cases as the report names them: by the number of the mind map, and by the title too where they are one or two.
 const caseOf = (c) => (c.autoid || c.k) + (c.title ? ' ' + clip(String(c.title).replace(/\s+/g, ' ').trim(), 24) : '')
-const casesOf = (list) => '用例 ' + (list.length < 3 ? list.map(caseOf) : list.slice(0, 5).map((c) => c.autoid || c.k)).join('、') + (list.length > 5 ? ' 等 ' + list.length + ' 条' : '')
+const casesOf = (list, n = list.length) => '用例 ' + (n < 3 ? list.map(caseOf) : list.slice(0, 5).map((c) => c.autoid || c.k)).join('、') + (n > 5 ? ' 等 ' + n + ' 条' : '')
 // What people read while a launch runs. Circle shows the last line of the log until there is another one, for half an hour and more: a line on what is over, or on why the flow waits, left them without a word on what was being
 // done. So each place of the work has its words for what goes on there, and a line has those of all places: a batch can be on the devices while cases are written. What is over stands in front of them and never alone.
 const GOING = { step: '', write: '', device: '', ahead: '' }
@@ -118,6 +118,48 @@ const WRITER_SCHEMA = {
 }
 // The pipeline names the kinds of checks that a plan can have and the executor of the run does not, from the contract of the run. Only where there are any can a writer hand one back.
 const writerSchema = (lacks) => (lacks?.length ? { ...WRITER_SCHEMA, properties: { ...WRITER_SCHEMA.properties, lacking_check: { type: 'string', enum: lacks, description: 'Optional, and only with outcome blocked: the check that an expected result of the author needs and this executor does not have.' } } } : WRITER_SCHEMA)
+// What a step of the pipeline brought, in fields (`came`, tools/pipeline.ts), in words for people. What a tool prints is for a model, and no line here repeats it.
+const some = (of) => casesOf(of.cases, of.n)
+const APART = (passed) => (passed ? '已经全部通过的 ' + passed + ' 份照这样交付，其余用例' : '') + '用各份分开执行时通过的 Excel 交付'
+/** Why the cases do not run in one workbook. */
+const NOT_WHOLE = {
+  time: (f) => (f.workbooks ? '全部用例要分成 ' + f.workbooks + ' 份，其中一份' : '全部用例合在一起') + '要执行' + (f.more ? ' ' + Math.ceil(f.seconds / 60) + ' 分钟以上' : '约 ' + Math.ceil(f.seconds / 60) + ' 分钟') + '，超过这套测试环境一次执行的时限 ' + Math.floor(f.limit / 60) + ' 分钟',
+  cut: (f) => '全部用例合在一起执行，到了这套测试环境一次执行的时限 ' + Math.floor(f.limit / 60) + ' 分钟还没有执行完', rows: () => '一份 Excel 放不下全部用例',
+  refused: () => '全部用例合在一起的 Excel 没有通过检查', unsent: () => '全部用例合在一起的 Excel 没有发到设备', batches: () => '有的 Excel 还没有全部通过',
+}
+const CAME = {
+  whole_begun: (f) => '第 ' + f.n + ' 次把全部用例合在一起执行：' + f.cases + ' 条用例合成 ' + f.books + ' 份 Excel' + (f.rewritten ? '；上次没有通过的 ' + f.rewritten.n + ' 条先重新编写（' + some(f.rewritten) + '）' : '')
+    + (f.left_out ? '；' + f.left_out.n + ' 条不放进（' + some(f.left_out) + '）' : '') + (f.passed ? '；' + f.passed + ' 条所在的 Excel 已经全部通过，不再执行' : ''),
+  whole_passed: (f) => f.cases + ' 条用例合在一起执行，全部通过',
+  whole_failed: (f) => '第 ' + f.n + ' 次把全部用例合在一起执行，' + [...(f.failed ? [f.failed.n + ' 条没有通过（' + some(f.failed) + '）'] : []), ...(f.not_reached ? [f.not_reached + ' 条没有执行到'] : [])].join('，') + '；不再合在一起执行，' + APART(f.passed),
+  whole_ended: (f) => NOT_WHOLE[f.why](f) + '；' + APART(f.passed),
+  whole_records: () => '全部用例的重组结果已经合到一起',
+  nothing_to_run: (f) => (f.cases ? f.cases.n + ' 条没有可以执行的自动化用例（' + some(f.cases) + '）；' : '') + '不再合在一起执行，' + APART(f.passed),
+  plans_refused: (f) => f.cases.n + ' 条新写的自动化用例没有通过 Hub 检查，要重新编写（' + some(f.cases) + '）',
+  split: (f) => 'Hub 两次都没有给出第 ' + f.batch + ' 份的检查结论，分成' + f.parts.map((part) => '第 ' + part.batch + ' 份（' + part.cases + ' 条）').join('和') + '分别检查',
+  unjudged: (f) => 'Hub 两次都没有给出' + some(f.cases) + ' 的检查结论，先放下' + (f.beside ? '，和它同一份的其余 ' + f.beside.n + ' 条也没有结论，一起放下（' + some(f.beside) + '）' : '') + '；继续处理其他用例',
+  still_waiting: (f) => '先放下的 ' + f.cases + ' 条这次不处理，还有 ' + f.others + ' 条用例所在的 Excel 没有全部通过',
+  ruled: (f) => f.cases.n + ' 条您已认定是设备的缺陷，不再重新编写（' + some(f.cases) + '）',
+  none_waiting: () => '没有先放下的用例',
+  taken_up: (f) => ['其他用例都已结束', ...(f.waited ? ['先放下的 ' + f.waited.n + ' 条继续处理（' + some(f.waited) + '）'] : []), ...(f.withdrawn ? ['您不再认定是设备缺陷的 ' + f.withdrawn.n + ' 条重新编写（' + some(f.withdrawn) + '）'] : []),
+    ...(f.decided ? ['您写了决定的 ' + f.decided.n + ' 条照决定重新编写（' + some(f.decided) + '）'] : [])].join('；'),
+  nothing_to_compile: (f) => '没有需要继续编译的用例：' + [...(f.ruled ? [f.ruled + ' 条您已认定是设备的缺陷'] : []), ...(f.unsupported ? [f.unsupported + ' 条设备不支持，手册或规格书也这样写明'] : []), ...(f.lacking ? [f.lacking + ' 条要等执行器有需要的检查'] : []),
+    ...(f.undecided ? [f.undecided + ' 条等您决定'] : [])].join('，'),
+  same_manuals: () => '手册和命令树没有变化，继续原来的编译',
+  renewed: (f) => (f.recompose
+    ? '手册、命令树或用例重组工作流已更新：' + (f.taken ?? 0) + ' 条用例沿用重组结果并重新检查，其中 ' + (f.plans ?? 0) + ' 条的自动化用例也沿用' + (f.recomposed_again ? '；' + f.recomposed_again + ' 条重新做用例重组' : '')
+    : '编译工作流已更新：' + (f.carried ?? 0) + ' 条写好的自动化用例沿用并重新检查' + (f.audited_again ? '，其中 ' + f.audited_again + ' 条重新审核' : ''))
+    + (f.passed_before ? '；' + f.passed_before + ' 条以前已经通过，交付前再执行一次' : '') + (f.back ? '；以前停下或没有放进编译的 ' + f.back + ' 条重新加入' : '') + (f.corrected ? '，其中' + some(f.corrected) + ' 引用的手册原文已经改了，不再等决定' : '')
+    + (f.checks_now ? '，其中' + some(f.checks_now) + ' 需要的检查执行器现在有了' : '') + (f.withdrawn ? '，其中' + some(f.withdrawn) + ' 您不再认定是设备的缺陷' : '') + (f.undecided ? '；' + f.undecided.n + ' 条等作者或您决定，不再编写（' + some(f.undecided) + '）' : '')
+    + (f.unsupported ? '；' + f.unsupported.n + ' 条设备不支持，手册或规格书也这样写明，不再编写（' + some(f.unsupported) + '）' : '') + (f.ruled ? '；' + f.ruled.n + ' 条您已认定是设备的缺陷，不再重新编写（' + some(f.ruled) + '）' : '')
+    + (f.lacking ? '；' + f.lacking.n + ' 条需要执行器还没有的检查，不再编写（' + some(f.lacking) + '）' : '') + (f.to_write ? '；' + f.to_write + ' 条要编写' + (f.rewritten ? '，其中 ' + f.rewritten + ' 条按上次的设备输出和分析重新编写' : '') : ''),
+}
+const sayCame = (step) => { for (const fact of step.came ?? []) over(CAME[fact.what](fact), 'step') }
+const onHosts = ({ n, first }) => '测试主机上有这次编译的用例留下的 ' + n + ' 个进程，可能影响后面的用例。工作流不会结束它们，请测试环境管理员处理：'
+  + first.map((one) => one.host + ' 的进程 ' + one.pid + '（已运行 ' + one.age + '，用例 ' + one.cases.join('、') + ' 的文件 ' + one.file + '）：' + one.command).join('；') + (n > first.length ? '；另有 ' + (n - first.length) + ' 个' : '')
+/** What the user is asked when the open tool cannot settle it, and what there is to choose from. */
+const QUESTION = { booking: '您有多份测试环境预订，请选择这次编译用哪一份', product: '从脑图和构建看不出这次编译的是哪个产品，请选择' }
+const choice = ({ product, beds = [], devices = [], builds = [] }) => product ?? '测试环境 ' + beds.join('、') + '（' + (devices.length ? devices.length + ' 台设备：' + devices.join('、') : '整套环境') + (builds.length ? '；构建 ' + builds.join('、') : '') + '）'
 // How a launch stops. People are told in a sentence what happened and, where they can do something, in another what. Both come from one table, by the kind of what happened: a tool names it in a field (functions/failure.ts), and the
 // rest the flow knows itself. The line of a tool, or what the client said, is for the model that started the workflow and for whoever maintains the compile: it stands in `detail`, and no sentence for people is made of it.
 const LATER = '请过一会儿', MAINTAINER = '请把工作目录交给维护者。'
@@ -543,7 +585,7 @@ async function openCompile() {
     return
   }
   if (ran.code !== EX.OK && dec?.schema === 'open-compile-decision@1') {
-    throw new Stop({ status: 'needs_decision', question: dec.question, options: dec.options, pass_back: dec.pass_back })
+    throw new Stop({ status: 'needs_decision', question: QUESTION[dec.decision], options: dec.options.map((option) => ({ ...(option.booking === undefined ? { product: option.product } : { booking: option.booking }), label: choice(option) })), pass_back: dec.pass_back })
   }
   // This launch did not get to open its compile: no run hangs under its booking and there is nothing to go on with, so a booking it took itself is released,
   // and the next step says that a new one is needed. A stop that leaves the booking where it is says what became of it all the same.
@@ -791,7 +833,7 @@ async function settleBookings(end) {
 // A case can be left out of the later runs and still be delivered: a round ran it in a workbook of its own that passed as a whole, and no later run says otherwise.
 const leftOut = (excluded, cases) => { const delivered = new Set((cases ?? []).filter((c) => c.status === 'accepted').map((c) => c.autoid)); return excluded.filter((r) => !delivered.has(r.autoid)) }
 
-const endWhole = async (s, how, end = 'refused') => over((await pipeline('whole --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --end ' + end + how, '正在结束全部用例的整份执行', s.judge)).message)
+const endWhole = async (s, how, end = 'refused') => sayCame(await pipeline('whole --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --end ' + end + how, '正在结束全部用例的整份执行', s.judge))
 
 async function deliver(pos) {
   phase('交付')
@@ -837,6 +879,14 @@ async function assembleScopes(pos) {
     booking: value.booking, ...(value.bookings ? { bookings: value.bookings } : {}), ...(value.next ? { next: value.next } : {}), ...(value.clarification_batch ? { clarification_batch: value.clarification_batch } : {}) }
 }
 
+/** Where the compile stood, by the step that pipeline.ts stop names. */
+const STOOD = {
+  before_opening: '创建运行之前', opened: '创建运行以后', writing: '用例重组和脚本编写', written: '脚本编写完成以后',
+  open_compile: '创建运行', download_and_init: '创建运行', set_aside: '创建运行', renew: '创建运行', write_cases: '用例重组和脚本编写', reopen_stopped: '脚本编写', reopen_refused: '脚本编写', reopen_waiting: '脚本编写', resume_judge: '审核',
+  merge_step: '脚本合并', take_apart: '脚本合并', run_whole: '脚本合并', wait_returns: '测试执行', residue_check: '测试执行', handle_unsent: '测试执行', relaunch_resubmit: '测试执行', analyze_and_rework: '失败分析', deliver: '交付',
+}
+const onDevices = ({ active_remote_jobs: active = [], lost_remote_jobs: lost, active_remote_jobs_unknown: unread }) => (active.length ? '设备上还有 ' + active.length + ' 个测试执行没有做完。它们结束以后再启动一次编译，会取回结果并继续。'
+  : lost ? '有 ' + lost + ' 个测试执行的结果不明，请管理员在 Hub 上处理。' : unread ? '没能向 Hub 查清设备上还有没有测试执行在做。' : '设备上没有正在做的测试执行。')
 async function stopCompile() {
   begin('正在停下编译')
   const words = ['stop --state ' + q(ctx.state), HUB, '--open ' + q(ctx.open), ...launchBooking(undefined), ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
@@ -847,12 +897,11 @@ async function stopCompile() {
     stopped_by_user: true,
     stopped_at_step: value.stopped_at_step,
     active_remote_jobs: value.active_remote_jobs ?? [],
-    ...(value.active_remote_jobs_unknown ? { active_remote_jobs_unknown: true } : {}),
+    ...(value.active_remote_jobs_unknown ? { active_remote_jobs_unknown: true } : {}), ...(value.lost_remote_jobs ? { lost_remote_jobs: value.lost_remote_jobs } : {}),
     environment_released: value.environment_released === true,
     booking: value.booking ?? null,
     ...(Array.isArray(value.bookings) ? { bookings: value.bookings } : {}),
-    reason: bare(value.message ?? '已按您的要求停下编译') + '。',
-    message: value.message,
+    reason: '已按您的要求停下编译，停在' + (STOOD[value.stopped_at_step] ?? '当前这一步') + '。' + onDevices(value) + (value.lines ?? []).join(''),
   }
 }
 
@@ -964,7 +1013,7 @@ async function compile() {
     if (!resume || s.merge.started === undefined) {
       // It looks at the test hosts too: what a case that was cut off left running there stands in the output of the next ones. It is told and nothing is ended.
       const got = await pipeline('collect --state ' + q(ctx.state) + (resume ? '' : ' --out ' + q(plansDir) + (meanwhile ? ' --meanwhile yes' : '')) + ' ' + HUB + ' ' + ONE(), resume ? '正在检查测试主机上有没有留下的进程' : '正在收集写好的自动化用例')
-      if (typeof got.hosts_left === 'string') over(got.hosts_left)
+      if (got.hosts_left) over(onHosts(got.hosts_left))
       if (Array.isArray(got.hosts_unread) && got.hosts_unread.length && !state.hostsUnread) { state.hostsUnread = true; over('没能检查测试主机上有没有留下的进程，编译继续') }
       if (!resume) { g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
     }
@@ -1078,7 +1127,7 @@ async function compile() {
       if (todo.length) await analyze(g, s, todo)
       now('step', DOING.renew(g)); g.rewriting = false
       const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), '--opened ' + q(ctx.open), ...(recompose ? ['--recompose yes'] : []), ...launchBooking(recorded)].join(' '), ALONG + '（' + s.counts.cases + ' 条）', s.judge, opening)
-      if (typeof renewed.message === 'string') over(renewed.message, 'step')
+      sayCame(renewed)
       g.along = renewed.to_check ?? 0
       if (renewed.kept) return { event: 'next' }
       g.cp = emptyCheckpoint()
@@ -1147,7 +1196,7 @@ async function compile() {
     async reopen_refused(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), REOPEN, s.judge); return { event: 'next' } },
     async take_apart(g) {
       const s = g.pos.state, apart = await pipeline('apart --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --unjudged ' + q(s.unjudged), '正在安排' + bookOf(s) + '的下一步，Hub 没有给出检查结论')
-      over(apart.message, 'step')
+      sayCame(apart)
       return { event: 'next' }
     },
     // A run that cannot be opened now (the booking is over, the Hub does not answer) holds back nothing: the others are delivered, and the next launch takes these up again.
@@ -1156,7 +1205,7 @@ async function compile() {
       g.waitingAsked = g.takenUp = true; g.rewriting = false; g.lastMark = ''
       // Those that brought no answer in this launch when they had been taken up already are for the next one.
       if (!s.ruled_since?.length && waiting.every((c) => g.unanswered[c.k] > 1)) return { event: 'next' }
-      try { over((await pipeline(['reopen --state ' + q(ctx.state), '--open ' + q(s.open), '--waiting yes', ...launchBooking(recorded)].join(' '), '正在为留下的用例新建运行', s.judge, opening)).message, 'step') }
+      try { sayCame(await pipeline(['reopen --state ' + q(ctx.state), '--open ' + q(s.open), '--waiting yes', ...launchBooking(recorded)].join(' '), '正在为留下的用例新建运行', s.judge, opening)) }
       catch (error) { if (!(error instanceof Stop)) throw error; g.notTakenUp = error; over('先放下的 ' + waiting.length + ' 条这次没有处理' + why(error) + '，下次启动编译时再处理', 'step') }
       return { event: 'next' }
     },
@@ -1230,7 +1279,7 @@ async function compile() {
       // are handled, and that start resubmits the plans once (relaunch_resubmit).
       const run = s.merge.run, before = g.cp.unsent_tries[run], tries = before?.n ?? 0
       if (tries < UNSENT_TRIES && resubmittable(s)) {
-        now('device', '正在等 ' + UNSENT_WAIT / 60 + ' 分钟，然后重新提交' + bookOf(s) + '（第 ' + (tries + 1) + ' 次，最多 ' + UNSENT_TRIES + ' 次）；上次没有发到设备' + (factText ? '：' + clip(factText, 200) : ''))
+        now('device', '正在等 ' + UNSENT_WAIT / 60 + ' 分钟，然后重新提交' + bookOf(s) + '（第 ' + (tries + 1) + ' 次，最多 ' + UNSENT_TRIES + ' 次）；上次没有发到设备')
         g.cp.unsent_tries[run] = { dir: s.returns.dir, n: tries + 1 }; g.dirty = false; await saveCheckpoint(g.cp)
         try { await resubmitPlans(s, UNSENT_WAIT) }
         catch (error) { if (before) g.cp.unsent_tries[run] = before; else delete g.cp.unsent_tries[run]; await saveCheckpoint(g.cp).catch(() => {}); throw error }
@@ -1260,7 +1309,7 @@ async function compile() {
       if (g.dirty) { await saveCheckpoint(g.cp); g.dirty = false }
       const made = await pipeline('rework --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --returns ' + q(s.returns.done) + (s.notes.have.length + written > 0 ? ' --notes ' + q(s.notes.dir) : ''), '正在准备下一轮编写', s.judge)
       g.rewriting = Array.isArray(made.reworked) && made.reworked.length > 0
-      if (s.whole?.under_way) over(made.message, 'step')
+      sayCame(made)
       return { event: 'next' }
     },
     // Every batch has passed as a whole: all cases go into one workbook, which runs from its beginning to its end and is then delivered. Or a run of it is over without one that every case passes (functions/whole-run.ts).
@@ -1268,7 +1317,7 @@ async function compile() {
       const s = g.pos.state
       g.rewriting = false
       if (!s.whole.due) await endWhole(s, s.whole.cut ? '' : (s.merge.refused ? ' --refused ' + q(s.merge.refused) : '') + (s.unjudged ? ' --unjudged ' + q(s.unjudged) : ''), s.whole.cut ? 'cut' : 'refused')
-      else over((await pipeline(['whole --state ' + q(ctx.state), '--open ' + q(s.open), ...launchBooking((g.pos.opened.record ?? {}).booking)].join(' '), '正在准备全部用例的整份执行', s.judge, opening)).message, 'step')
+      else sayCame(await pipeline(['whole --state ' + q(ctx.state), '--open ' + q(s.open), ...launchBooking((g.pos.opened.record ?? {}).booking)].join(' '), '正在准备全部用例的整份执行', s.judge, opening))
       return { event: 'next' }
     },
     async deliver(g) {

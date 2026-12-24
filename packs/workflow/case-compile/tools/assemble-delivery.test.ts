@@ -1255,7 +1255,7 @@ test('--open says who judged: the report says it plainly in all three modes, and
 const openWith = async (extra: Record<string, unknown>) => { const dir = await mkdtemp(join(tmpdir(), 'cc-open-')); const path = join(dir, 'open-compile.json'); await writeFile(path, JSON.stringify({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, inventory: 'doc:doc:bed-topology', recompose_run: RECOMPOSE, plan_run: PLAN1, ...extra })); return path; };
 const RELEASE_CALL = { name: 'start_run', arguments: { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:bed-topology' } }, predecessor: BOOKING, parameters: { action: 'release', booking: BOOKING } } };
 const ALL_FILES = ['case.xlsx', 'delivery.json', 'delivery_report.md', 'junit.xml', 'unsuccessful_cases.md', 'unsuccessful_cases.xlsx'];
-const PLAIN_MESSAGE = '交付已完成：报告和自动化用例 Excel 已写好';
+const PLAIN_MESSAGE = 'The delivery is complete: the report and the workbooks are written';
 const bookingOf = async (extra: string[], openExtra: Record<string, unknown>, setup?: (h: Awaited<ReturnType<typeof hub>>) => void, notesOf: Record<string, unknown> = NOTES) => {
   const h = await hub(); setup?.(h);
   try {
@@ -1343,7 +1343,7 @@ test('a delivery that still has hints releases nothing and says nothing of the b
     assert.deepEqual(done.h.mcp.calls, [], name);
     assert.equal(done.answer.booking, undefined, name);
     assert.ok(!/预订/.test(`${done.answer.reply}${done.answer.message}`), name);
-    assert.equal(done.answer.message, `交付没有完成：报告里还缺 ${done.answer.hints.length} 条用例的内容`, name);
+    assert.equal(done.answer.message, `The delivery is not complete: the report lacks something of ${done.answer.hints.length} cases (hints)`, name);
   }
 });
 

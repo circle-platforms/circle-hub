@@ -30,6 +30,7 @@ const COMMANDS_DECL = JSON.parse(readFileSync(new URL('./compile-flow.commands.j
   commands: Array<{ id: string; tool: string; subcommand: string | null; stdin: string[]; options: Record<string, string>; optional?: string[] }>;
 };
 const PLACEHOLDERS = ['%HUB_URL%', '%PLUMB_URL%', '%HUB_TOKEN%', '%PLUMB_API_KEY%', '%JEV_API_KEY%'];
+const ASKS_WHICH = 'This account holds several bookings of test environments. Which one is this compile to use?';
 const quote = (value: string): string => process.platform === 'win32' ? '"' + value + '"' : "'" + value + "'";
 const wordsOf = (line: string): string[] => [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
 const commandLine = (command: string): string => command.split('\n')[0]!.replace(/^\(echo [^)]*\) \| /, '');
@@ -274,11 +275,13 @@ test('args validation rejects malformed inputs and conflicting autoid/scope befo
   const ambigWorld = await makeWorld({
     openDecision: (argv) => argv.includes('--booking') ? undefined : {
       code: SYSEXITS.EX_DATAERR,
-      output: '参数无效：当前账户同时持有多个有效测试环境预订。\n' + JSON.stringify({ schema: 'open-compile-decision@1', decision: 'booking', question: '请选择预订', options: [{ booking: BOOKING, label: 'bed-a' }, { booking: 'run_01otherotherother0', label: 'bed-b' }], pass_back: 'Start compile-flow again with booking set to the booking of the option that the user chose, and the other arguments unchanged.' }),
+      output: ASKS_WHICH + '\n' + JSON.stringify({ schema: 'open-compile-decision@1', decision: 'booking', question: ASKS_WHICH, options: [{ booking: BOOKING, beds: ['bed-a'], devices: ['dut0', 'client0'], builds: ['Fixture_Build_A'] }, { booking: 'run_01otherotherother0', beds: ['bed-b'], devices: [], builds: [] }], pass_back: 'Start compile-flow again with booking set to the booking of the option that the user chose, and the other arguments unchanged.' }),
     },
   });
   const paused = await ambigWorld.run(minimal);
-  assert.deepEqual([paused.status, paused.question, (paused.options as Array<{ booking: string }>).length], ['needs_decision', '请选择预订', 2]);
+  // The tool asks in English and gives what there is to choose from in fields; the user reads the question and the options in the words of the workflow.
+  assert.deepEqual([paused.status, paused.options], ['needs_decision', [{ booking: BOOKING, label: '测试环境 bed-a（2 台设备：dut0、client0；构建 Fixture_Build_A）' }, { booking: 'run_01otherotherother0', label: '测试环境 bed-b（整套环境）' }]]);
+  assert.match(String(paused.question), /测试环境预订.*请选择/);
   assert.equal((await ambigWorld.run({ ...minimal, booking: BOOKING })).status, 'done');
 });
 
@@ -1259,9 +1262,10 @@ test('a launch given another booking than the finished compile was opened under 
 
 test('a stop tells the stop tool the booking its launch was given, and a stop given none leaves the booking to the open record', async () => {
   const seen: string[][] = [];
-  const stopped = { code: 0, output: JSON.stringify({ message: '已按您的要求停下编译，停在创建运行之前。测试环境的预订已释放。', stopped_at_step: '创建运行之前', active_remote_jobs: [], environment_released: true, booking: { run: OTHER_BOOKING, state: 'released' } }) };
+  const stopped = { code: 0, output: JSON.stringify({ stopped_at_step: 'before_opening', active_remote_jobs: [], environment_released: true, booking: { run: OTHER_BOOKING, state: 'released' }, lines: ['测试环境的预订已释放。'] }) };
   const world = await makeWorld({ intercept: (tool, argv) => (tool === 'pipeline.ts' && argv[0] === 'stop' ? (seen.push(argv), stopped) : undefined) });
-  assert.equal((await world.run(startArgs({ stop: true, booking: OTHER_BOOKING }))).status, 'stopped');
+  const told = await world.run(startArgs({ stop: true, booking: OTHER_BOOKING }));
+  assert.deepEqual([told.status, told.reason], ['stopped', '已按您的要求停下编译，停在创建运行之前。设备上没有正在做的测试执行。测试环境的预订已释放。']);
   assertMatchesWorkflowCommands(world.commands);
   assert.deepEqual([seen[0]!.at(seen[0]!.indexOf('--booking') + 1), seen[0]!.includes('--booking-acquired')], [OTHER_BOOKING, true]);
   assert.equal((await world.run(startArgs({ stop: true, booking: OTHER_BOOKING, booking_acquired: false, keep_booking: true }))).status, 'stopped');
@@ -1442,9 +1446,9 @@ test('the Hub is still reading the manuals and the command tree of the build: th
   assert.deepEqual([released, opensOf(brought.commands).length, 'next' in kept, String(kept.reason).includes('预订')], [[], OPEN_WAITS, false, false], String(kept.reason));
 
   // Any other answer after a wait is handled as it always was: a question for the user leaves the booking alone, and a refusal releases the one this launch took.
-  const asks = await makeWorld({ hubUrl: hub.url, intercept: (tool, _argv, count) => (tool === 'open-compile.ts' && count === 1 ? STILL_READING : undefined), openDecision: () => ({ code: SYSEXITS.EX_DATAERR, output: '参数无效：当前账户同时持有多个有效测试环境预订。\n' + JSON.stringify({ schema: 'open-compile-decision@1', decision: 'booking', question: '请选择预订', options: [{ booking: BOOKING, label: 'bed-a' }, { booking: OTHER_BOOKING, label: 'bed-b' }], pass_back: 'Start compile-flow again with booking set to the booking of the option that the user chose, and the other arguments unchanged.' }) }) });
+  const asks = await makeWorld({ hubUrl: hub.url, intercept: (tool, _argv, count) => (tool === 'open-compile.ts' && count === 1 ? STILL_READING : undefined), openDecision: () => ({ code: SYSEXITS.EX_DATAERR, output: ASKS_WHICH + '\n' + JSON.stringify({ schema: 'open-compile-decision@1', decision: 'booking', question: ASKS_WHICH, options: [{ booking: BOOKING, beds: ['bed-a'], devices: ['dut0', 'client0'], builds: ['Fixture_Build_A'] }, { booking: OTHER_BOOKING, beds: ['bed-b'], devices: [], builds: [] }], pass_back: 'Start compile-flow again with booking set to the booking of the option that the user chose, and the other arguments unchanged.' }) }) });
   const paused = await asks.run(startArgs());
-  assert.deepEqual([paused.status, paused.question, opensOf(asks.commands).length, released], ['needs_decision', '请选择预订', 2, []]);
+  assert.deepEqual([paused.status, (paused.options as unknown[]).length, opensOf(asks.commands).length, released], ['needs_decision', 2, 2, []]);
   const refusal = '暂时不可用：测试环境 bed-a 的执行器没有登记执行器规则的文档。请管理员核对后再开编译。';
   const refused = await makeWorld({ hubUrl: hub.url, intercept: (tool, _argv, count) => (tool === 'open-compile.ts' ? (count === 1 ? STILL_READING : { code: SYSEXITS.EX_UNAVAILABLE, output: refusal + '\n' + kindLine({ kind: 'executor_unset', bed: 'bed-a' }) }) : undefined) });
   const stoppedAfter = await refused.run(startArgs());
@@ -2220,6 +2224,7 @@ test('a user who stops the compile while a launch with a newer pack waits for th
   ended = 'done';
   const idle = await w.run(startArgs({ stop: true }));
   assert.deepEqual([idle.active_remote_jobs, idle.environment_released, hub.released], [[], true, [BOOKING]]);
+  assert.match(String(idle.reason), /设备上没有正在做的测试执行。测试环境的预订已释放。$/);
 });
 
 // On 2026-12-23 the third batch of a real compile was handed in for the check of its workbook, and the function that builds what is checked broke for all 24 cases. The flow took that for a refusal of every
