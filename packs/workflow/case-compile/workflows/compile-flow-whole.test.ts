@@ -275,6 +275,19 @@ test('a case that the user brings back after the whole run passes by itself firs
 });
 
 // Until 2026-12-24 such a case had no round left in the next whole run and was out at its first failure there.
+test('the runs of all cases that were given up are not begun anew when nothing has come of a case that was taken up again', async () => {
+  // The Hub gives no judgement of the workbook of case 4 in the first two launches, and case 3 fails whenever it runs with the first batch.
+  let launch = 1;
+  const w = await world({ cases: 5, unjudged: ({ cases }) => (launch < 3 && cases.includes(autoidOf(4)) ? cases : undefined), verdict: (_run, autoid, _plan, merge) => (autoid === autoidOf(3) && w.merges.get(merge)!.cases.length > 2 ? 'fail' : 'pass') }), first = ['01', '23', '0123', '0123', '0123'];
+  for (; launch < 3; launch++) {
+    assert.equal((await w.run(startArgs())).status, 'done', 'launch ' + launch);
+    assert.deepEqual([workbooks(w), state().whole!.n, state().whole!.result, state().cases[4]!.stage, w.delivered.length], [first, 3, 'failed', 'excluded', launch]);
+  }
+  // With case 4 it is another run.
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual(workbooks(w), [...first, '4', '01234', '01234', '01234']);
+});
+
 test('the rounds a case used in a whole run that was given up are not counted: when the user brings another case back, it has those it had before', async () => {
   let launch = 1, last = 0;
   const w = await world({ verdict: (run, autoid, _plan, merge) => (autoid === autoidOf(2) ? launch === 1 : autoid === autoidOf(3) && w.merges.get(merge)!.cases.length > 2 && (launch === 1 || last++ === 0)) ? 'fail' : 'pass' });

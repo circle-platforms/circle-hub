@@ -205,8 +205,10 @@ export interface PipelineState {
   /** How many of the plan runs in plan_history were opened under an earlier version of the pack (renew): what they merged is not this compile's to deliver. */
   renewed?: number;
   volume?: { n: number; result?: 'passed' | 'failed' };
-  /** The run of all cases in one workbook, once every batch has passed as a whole (openWhole). While it is under way each delivery run is one of it. */
+  /** The run of all cases in one workbook, once each of them has passed (openWhole). While it is under way each delivery run is one of it. */
   whole?: WholeRun & { used?: Record<string, Partial<Record<(typeof COUNTED)[number], number>>> };
+  /** One that was given up, while cases that had waited are at work again (takeUp), and the cases with their plans at that time (readyPlans). */
+  whole_before?: { run: NonNullable<PipelineState['whole']>; of: string };
   /** The merge runs of whole runs that were given up (leaveWhole), also of those before a renewal: what failed in them is not held against the workbooks that had passed before. */
   whole_aside?: string[];
   /** The recomposition run that has the records of every batch, and its record at the Hub: opened for the whole run (recomposeTogether). From then on no batch has a recomposition run of its own. `before`: the records of the runs it took the place of. */
@@ -2309,6 +2311,8 @@ const passesOf = (cases: readonly CaseState[], ran: Ran): Map<CaseState, string>
 const bookOf = (c: CaseState): number => c.part ?? c.batch ?? 1;
 /** Whether the run of all cases comes next when each of these has passed (functions/whole-run.ts): they are more than one batch, and there has been none. No batch runs as a whole before it. */
 const wholeNext = (state: PipelineState, cases: readonly CaseState[]): boolean => state.whole === undefined && state.volume === undefined && new Set(cases.map(bookOf)).size > 1;
+/** The cases that would run together now, each with its plan. */
+const readyPlans = (state: PipelineState): string => JSON.stringify(state.cases.flatMap((c) => (c.stage === 'ready' ? [[c.k, c.ready_sha256 ?? '']] : [])));
 /** The cases keep the runs they passed in, and wait for the run of all of them. */
 function keepPasses(passes: ReadonlyMap<CaseState, string>): void { for (const [c, dir] of passes) { c.passed_in = dir; c.device_passed = true; } }
 /** The plan run each finished plan was judged in last: the one the compile is at, or the newest that has a case which was not in it. */
@@ -2513,6 +2517,10 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   // The launch may have been given another booking than the compile was opened under, which can be over by now.
   const { booking_acquired: _own, ...rest } = open, under = launch.booking === undefined ? open : { ...rest, booking: launch.booking, ...(launch.bookingAcquired ? { booking_acquired: true } : {}) };
   for (const reads of [state.device_reads, state.host_reads]) if (launch.booking !== undefined && reads) reads.booking = launch.booking;
+  // Nothing has come of the cases that were at work again since the devices ran the others together and it was given up: it would begin with the same plans.
+  const earlier = state.whole_before;
+  delete state.whole_before;
+  if (earlier?.of === readyPlans(state)) { keepPasses(passes); state.whole = earlier.run; return asBatches(state, under, g, `这些用例以前合在一起执行过 ${earlier.run.not_passed} 次，没有一次全部通过；${noMoreWhole(state)}`); }
   const none = (why: NotWhole): Promise<Step> => { keepPasses(passes); state.whole = { n: 0, from: 0, apart: {}, missed: [], written: [], result: 'none', why }; return asBatches(state, under, g, whyNotWhole(why)); };
   const sent = await sentWorkbooks(state), merges = new Map(await Promise.all([...new Set(passes.values())].map(async (dir) => { const index = await readJson(join(dir, 'index.json')).catch(() => null), xlsx = isRecord(index) ? sent.get(String(index.run)) : undefined; return [dir, xlsx === undefined ? undefined : dirname(xlsx)] as const; })));
   const passed: PassedCase[] = ready.map((c) => { const returns = passes.get(c)!, merge = merges.get(returns); return { autoid: c.autoid, batch: bookOf(c), returns, ...(merge === undefined ? {} : { merge }) }; });
@@ -2993,6 +3001,7 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   const rewritten = anew.filter((c) => failedIn.has(c.autoid));
   let noticed: ReadonlyMap<CaseState, string[]> = new Map();
   // What has run as a whole stays delivered so until these have passed, and then all of them run as a whole.
+  if (state.whole?.result !== undefined && state.whole.not_passed) state.whole_before = { run: state.whole, of: readyPlans(state) };
   delete state.whole;
   const { opened, carriedBy } = await stageCarriedRun(state, under, base, others, '新的脚本编写运行', plans, others.length ? ['--exclude', others.join(',')] : [], g, rewritten.length ? async () => { noticed = await keepRan(state, rewritten, failedIn, kept, g); } : undefined, undefined, new Set(plans));
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
@@ -3437,7 +3446,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (c.stage !== 'excluded') delete c.defect_ruled;
     if (passed.has(c) && c.stage === 'ready') c.device_passed = true; else delete c.device_passed;
   }
-  delete state.volume; delete state.rounds; delete state.whole;
+  delete state.volume; delete state.rounds; delete state.whole; delete state.whole_before;
   const members = state.cases.filter((c) => c.stage === 'ready');
   // The plan run a ready plan was written in: the newest of the compile's plan runs that has the case. Its record of the case is what the
   // carry compares with the new run's.
