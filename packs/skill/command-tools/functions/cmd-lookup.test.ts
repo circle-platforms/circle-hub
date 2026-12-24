@@ -318,6 +318,22 @@ test('a command whose declared level is not a configuration level is answered wi
   assert.equal(verifyCommands(at(unlevelled), ['fetch "x"'])[0]!.undo.kind, 'inverse_rule', 'without configuration_access the level does not matter');
 });
 
+// Asked for the undo of a setting, the look-up said that the tree has none, and not that the executor undoes it. The writers of a compile could not tell whether they had to write one.
+test('a command that the executor clears by itself has no undo to write; one with an undo in the tree keeps it, and one that nothing undoes is said to have none there', () => {
+  const cleared: LookupSource = { ...source, cleared: ['orbit beacon'] };
+  assert.match(lookupParam(cleared, 'orbit beacon remove'), /^# Undo: none; the executor clears it by itself\.$/m);
+  assert.match(lookupParam(cleared, 'orbit beacon add'), /^# Undo \(rule: no orbit beacon add\):$/m);
+  assert.match(lookupParam(source, 'orbit beacon remove'), /^# Undo \(rule: no orbit beacon remove\): not in locked command tree\.$/m);
+  const line = 'orbit beacon add "b1" fast 3', kinds = (from: LookupSource, one: string) => verifyCommands(from, [one])[0]!.undo;
+  assert.equal(kinds(cleared, line).kind, 'inverse_rule');
+  // The same tree without that undo.
+  const gone = '/commands/no/orbit/beacon/add', rows = structuredClone(fixture.rows) as Array<Record<string, any>>, entries = rows.find((row) => row.path === gone)!.entries.length;
+  const bare = lockedTree(rows.filter((row) => row.path !== gone).map((row, n) => (n === 0 ? { ...row, nodes: row.nodes - 1, entries: row.entries - entries } : { ...row, children: row.children.filter((child: { path: string }) => child.path !== gone) })), { run: fixture.run, root: fixture.root });
+  if (typeof bare === 'string') throw new Error(bare);
+  assert.deepEqual([kinds({ ...cleared, tree: bare }, line), kinds({ ...source, tree: bare }, line).candidates.map((one) => one.in_tree)], [{ kind: 'none_needed', candidates: [], note: 'the executor clears it by itself' }, [false]]);
+  assert.match(lookupCommandQa({ ...cleared, tree: bare }, { mode: 'verify', commands: [line] }).text, /; undo: none \(the executor clears it by itself\); refs: /);
+});
+
 test('a command with a parameter the product declares as a credential is looked up like any other: the lookup says nothing of the declaration', () => {
   const statement = 'the synthetic manual row of orbit beacon add: the second parameter is the passphrase of the beacon';
   const policy = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [{ source_prefix: '/commands', inverse_prefix: '/commands/no' }] };
