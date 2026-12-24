@@ -111,7 +111,7 @@ export async function refreshLateDir(
     : await indicesForItems(directory, new Set(input.items?.length ? input.items : summary.accepted));
   let briefs = 0, note: string | undefined;
   if (targetIndices.length > 0) {
-    try { briefs = (await (input.brief ?? writeBriefs)(directory, { indices: targetIndices })).briefs; } catch (error) { note = `编写简报没有写成：${error instanceof Error ? error.message : '原因还没查清'}；${LATE_FILE} 已更新，写手可直接读它和 items/<序号>.json`; }
+    try { briefs = (await (input.brief ?? writeBriefs)(directory, { indices: targetIndices })).briefs; } catch (error) { note = `编写简报没有写成：${error instanceof Error ? error.message : '原因还没查清'}；${LATE_FILE} 已更新，编写子代理可直接读它和 items/<序号>.json`; }
   }
-  return { run: input.run, dir: input.dir, resolved_at: late.resolved_at, inputs: late.late.inputs, accepted: summary.accepted.length, newly_accepted: summary.newly_accepted, ...(summary.changed.length ? { changed: summary.changed, changed_note: '这些用例的重组记录在上次取之后又被受理了一份不同的记录（record_sha256 变了）；已写的简报和计划要按新记录检查' } : {}), waiting: summary.waiting, briefs, ...(note ? { briefs_note: note } : {}) };
+  return { run: input.run, dir: input.dir, resolved_at: late.resolved_at, inputs: late.late.inputs, accepted: summary.accepted.length, newly_accepted: summary.newly_accepted, ...(summary.changed.length ? { changed: summary.changed, changed_note: '这些用例的重组记录在上次取之后又被受理了一份不同的记录（record_sha256 变了）；已写的简报和自动化用例要按新记录检查' } : {}), waiting: summary.waiting, briefs, ...(note ? { briefs_note: note } : {}) };
 }

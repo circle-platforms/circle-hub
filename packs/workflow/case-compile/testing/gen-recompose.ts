@@ -116,7 +116,7 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
     ['candidate_signed', '用检索候选当签发依据', '换成产品包声明的规范来源，或把它记为 underdetermined'],
     ['prerequisite_as_conflict', '把缺预置条件记成冲突', '改记 missing_prerequisite，交编写阶段补齐'],
     ['unmarked_load_bearing', '承载语义的改写未标 load_bearing', '标注并给等价条件；不标则该改写不生效'],
-    ['bound_to_bed', '重组产物里出现具体测试环境事实或文档保留占位地址', '移到编写/计划阶段用 seat_address 座位绑定下沉'],
+    ['bound_to_bed', '重组产物里出现具体测试环境事实或文档保留占位地址', '移到编写阶段用 seat_address 座位绑定下沉'],
     ['atom_dropped', '用例原句/命令出现次数在改写后减少', '缺失次数留作义务，补回或写明作者同意删除的引用'],
     ['command_syntax', '改写后的命令未匹配锁定命令目录、含未替换语法占位符或参数不符合声明签名', '按锁定命令目录填写完整可执行命令后重新提交'],
   ];

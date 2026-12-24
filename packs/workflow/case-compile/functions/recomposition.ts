@@ -53,7 +53,7 @@ function diagnose(runInput: any, resultInput: any, context: any, source: string,
     if (!run) return problem(`recomposition_run 绑的是 ${kindOf(runInput)} 记录 ${named(runInput)}，不是重组运行的运行记录${same ? '：两个槽写成了同一个引用' : ''}；${how}`);
     const targetOf = () => run.body.items?.find((i: any) => i.fields?.source_ref === source && i.fields?.node === node);
     if (late) {
-        if (run.body.run !== late.run) return problem(`recomposition_run 是重组运行 ${run.body.run} 的运行记录，recomposition_result 绑的却是重组运行 ${late.run}；两个槽写同一个重组运行，用 open-compile 重开计划运行`);
+        if (run.body.run !== late.run) return problem(`recomposition_run 是重组运行 ${run.body.run} 的运行记录，recomposition_result 绑的却是重组运行 ${late.run}；两个槽写同一个重组运行，用 open-compile 重开脚本编写运行`);
         if (!acceptsPack(run.body.pack, T.packs.stage)) return problem('这份重组后的用例使用的 skill 版本不受支持；请使用当前 skill 重新做用例重组');
         if (run.body.product !== context.product || run.body.product_pack_digest !== context.product_pack_digest) return problem(`重组运行 ${run.body.run} 的产品或产品包与本运行不同；按本运行的产品和构建重新重组`);
         if (!targetOf()) return problem(`重组运行 ${run.body.run} 里没有这条用例（脑图节点 ${node}）；用同一份脑图原件重组`);
@@ -115,12 +115,12 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
         const rows = slotsRead().map(slot => ({ slot: slot.slot_id, assertions: serving(slot), sentence: sentence(slot), quoted: quoted(slot) }));
         const declaration = (none: string) => JSON.stringify({ receipt: proof.receipt, ...(late ? { record_sha256: digestOf() } : {}), case_id: proof.record?.test_case_identifier?.id, slots: rows.map(row => ({ slot: row.slot, assertions: row.assertions.length ? row.assertions : [none] })), rebindings: [] });
         note({
-            what: '计划没有声明它消费的重组记录（recomposition）',
+            what: '自动化用例没有声明它消费的重组记录（recomposition）',
             place: DECLARED,
             seen: '没有这个字段',
             also: [
-                `值都在${disclosed}；编写简报 briefs/<序号>.md 的计划文件外壳里已经填好同样的 recomposition`,
-                `各预期结果判断依据可用的断言 id（引文与它的用例原句相同，平面计划是 expects 从 1 起的序号写成字符串，分块计划是断言自己的 id）：${rows.map(row => row.assertions.length ? `${row.slot} 用 ${listed(row.assertions)}` : `${row.slot} 本计划没有断言引用它的用例原句（${row.sentence}），先写这样的断言`).join('，')}`,
+                `值都在${disclosed}；编写简报 briefs/<序号>.md 的自动化用例文件外壳里已经填好同样的 recomposition`,
+                `各预期结果判断依据可用的断言 id（引文与它的用例原句相同，平面的自动化用例是 expects 从 1 起的序号写成字符串，分块的是断言自己的 id）：${rows.map(row => row.assertions.length ? `${row.slot} 用 ${listed(row.assertions)}` : `${row.slot} 本条自动化用例没有断言引用它的用例原句（${row.sentence}），先写这样的断言`).join('，')}`,
             ],
             next: `在 ${PLAN_DATA} 里加上 "recomposition": ${declaration('<断言 id>')}`,
         }, {
@@ -146,7 +146,7 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
             place: places.join('、'),
             seen: [wrongReceipt ? `receipt ${shownValue(use.receipt)}` : '', wrongDigest ? `record_sha256 ${shownValue(use.record_sha256)}` : '', wrongCase ? `case_id ${shownValue(use.case_id)}` : ''].filter(Boolean).join('，'),
             allowed: [wrongReceipt ? `receipt 只能是 ${shownValue(proof.receipt)}` : '', wrongDigest ? `record_sha256 只能是 ${shownValue(digest)}` : '', wrongCase ? `case_id 只能是 ${shownValue(caseId)}` : ''].filter(Boolean),
-            also: [`这些值披露在${disclosed}`, ...(late && wrongDigest ? ['这一条的重组记录按 record_sha256 检查：同一重组运行里别的用例被受理只换 receipt，不换这个值；这个值变了，说明这一条的重组记录重新被受理过，计划要按新记录检查改写'] : [])],
+            also: [`这些值披露在${disclosed}`, ...(late && wrongDigest ? ['这一条的重组记录按 record_sha256 检查：同一重组运行里别的用例被受理只换 receipt，不换这个值；这个值变了，说明这一条的重组记录重新被受理过，自动化用例要按新记录检查改写'] : [])],
             next: '照允许的值改写',
         }, {
             what: `recomposition does not have the ${names.join(' and ')} of the accepted recomposition record of this case; a review or the record of another case is no substitute`,
@@ -179,7 +179,7 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
                     what: '不同的预期结果判断依据不能共用一个断言',
                     place: `${DECLARED}/slots/${i}/assertions/${j}`,
                     seen: `断言 ${shownValue(id)} 已经列在 ${assigned.get(id)} 下，又列在 ${row.slot} 下`,
-                    next: `每个断言只列在一个预期结果判断依据下；${row.slot} 另选断言 id（本计划的断言 id：${listed(expects.map(e => e.identity))}）`,
+                    next: `每个断言只列在一个预期结果判断依据下；${row.slot} 另选断言 id（本条自动化用例的断言 id：${listed(expects.map(e => e.identity))}）`,
                 }, {
                     what: 'two expected-result slots cannot share one assertion',
                     seen: `assertion ${shownEnglish(id)} under ${assigned.get(id)} and again under ${row.slot}`,
@@ -209,8 +209,8 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
                 place: `${DECLARED}/slots`,
                 seen: rows.length === 1 ? `${slot.slot_id} 的一行 assertions 是空的` : `${slot.slot_id} 写了 ${rows.length} 行`,
                 allowed: offered,
-                also: [`允许的是本计划里引文与 ${slot.slot_id} 的用例原句相同的断言${offered.length ? '' : `；现在没有这样的断言（${sentence(slot)}）`}`],
-                next: `为 ${slot.slot_id} 写且只写一行 ${row('<断言 id>')}${offered.length ? '' : '，并先在计划里写一条引文是这句原文的断言'}`,
+                also: [`允许的是本条自动化用例里引文与 ${slot.slot_id} 的用例原句相同的断言${offered.length ? '' : `；现在没有这样的断言（${sentence(slot)}）`}`],
+                next: `为 ${slot.slot_id} 写且只写一行 ${row('<断言 id>')}${offered.length ? '' : '，并先在自动化用例里写一条引文是这句原文的断言'}`,
             }, {
                 what: `the expected-result slot ${slot.slot_id} of the recomposition record has no assertion of its own yet`,
                 seen: rows.length === 1 ? `a row for ${slot.slot_id} with empty assertions` : `${rows.length} rows for ${slot.slot_id}`,
@@ -226,12 +226,12 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
                 const offered = serving(slot);
                 if (!e)
                     note({
-                        what: `预期结果判断依据 ${slot.slot_id} 列的断言不在本计划里`,
+                        what: `预期结果判断依据 ${slot.slot_id} 列的断言不在本条自动化用例里`,
                         place: `${DECLARED}/slots/${rowIndex}/assertions/${j}`,
                         seen: shownValue(id),
                         allowed: expects.map(x => x.identity),
                         also: offered.length === expects.length ? [] : [offered.length ? `其中引文与 ${slot.slot_id} 的用例原句相同的是 ${listed(offered)}` : `其中没有引文与 ${slot.slot_id} 的用例原句相同的（${sentence(slot)}）`],
-                        next: '改成允许的断言 id（平面计划是 expects 从 1 起的序号写成字符串，分块计划是断言自己的 id）',
+                        next: '改成允许的断言 id（平面的自动化用例是 expects 从 1 起的序号写成字符串，分块的是断言自己的 id）',
                     }, {
                         what: `the assertion listed for the expected-result slot ${slot.slot_id} is not in this plan`,
                         seen: shownEnglish(id),
