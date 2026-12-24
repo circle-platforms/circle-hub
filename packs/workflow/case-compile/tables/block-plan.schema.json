@@ -483,7 +483,8 @@
                     "type": "string",
                     "enum": [
                       "delimited",
-                      "key_value"
+                      "key_value",
+                      "blanks"
                     ]
                   },
                   "separator": {

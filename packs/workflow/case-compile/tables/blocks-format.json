@@ -914,6 +914,7 @@
   "restore_role": "captured_restore",
   "cell_formats": [
     "delimited",
-    "key_value"
+    "key_value",
+    "blanks"
   ]
 }

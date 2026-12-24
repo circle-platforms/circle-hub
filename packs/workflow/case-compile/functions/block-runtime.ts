@@ -97,6 +97,9 @@ export function blockRuntimeGaps(contract:RuntimeContract,profile:RuntimeProfile
   if(step.save_as&&!Array.isArray(cap.reserved_registers))noteObs(at,'缺运行器保留寄存器闭集；下一步：维护者按实现声明完整命名空间，不按前缀猜测','the runner contract does not declare the closed set of its reserved registers. Next: the maintainer declares the whole name space as it is implemented. It is not guessed by a prefix');
   if(step.save_as&&cap.capture_registers!==true)noteObs(at,'缺 H 列原文捕获能力；下一步：执行器维护者实现并声明 capture_registers 后新建运行','the executor cannot capture raw output in column H. Next: the maintainer of the executor implements and declares capture_registers, then a new run is started');
   if(cellInput(step)&&cap.cell_inputs!==true)noteObs(at,'缺普通单格输入的执行器声明；下一步：发布新取格入口对应的执行器规则','the runner contract does not declare that an ordinary call takes a single cell as its input. Next: publish the runner contract of the new entry for cells');
+  // The Hub works out again which cell a command of a managed session was given, from a proof that names a separator (hub/dispatch/execution-context.ts).
+  const cell=call?.parameters.context==='execution_context'&&step.input_register!==undefined?meta.registers.get(step.input_register):undefined;
+  if(cell?.cell&&slots.blocks.some(block=>block.id===cell.block&&block.table?.format==='blanks'))note(at,'受管会话里的命令不能用按空白分列取出的格：Hub 要从会话返回的设备输出里重新算出这一格，核对时只认分隔符','a command of a managed session cannot take a cell that was cut at blanks: the Hub works the cell out again from the output of the session, and it can do so with a separator only',true);
   const selector=Array.isArray(cap.cell_methods)&&cap.cell_methods.some((row:unknown)=>isRecord(row)&&row.object===step.object&&row.method===step.method);
   if(step.block_kind==='SELECT_CELL'){
    const method=cellMethod(contract,step.object,step.method);

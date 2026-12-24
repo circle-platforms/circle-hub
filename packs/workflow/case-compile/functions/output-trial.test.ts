@@ -144,6 +144,11 @@ test('a cell is taken from the newest output the way the executor takes it, with
   assert.ok(split!.includes('None of the 12 outputs') && split!.includes('3 columns') && split!.includes(row(0)), split);
   const [good] = cells(cell({ table: { format: 'key_value', separator: '(shelfX)  0   0   ', columns: 2, header: false }, column: 2, select: { row: 1 } }));
   assert.ok(good!.includes('"65535 0(s)"') && good!.includes('a blank'), good);
+  // The row of this plan's shelf, cut at blanks: in an earlier run it is the one of that run's shelf.
+  const blanks = (columns: number, characters?: string): string => cells(cell({ table: { format: 'blanks', separator: '', columns, header: false }, column: 13, select: { where: [{ column: 10, value: '8123(shelfX)' }] } }, undefined, characters)).join();
+  assert.equal(blanks(14), '', 'a cell that the executor takes is not told');
+  assert.match(blanks(14, 'ABC'), /^\/blocks\/3 takes column 13 of the row with "8123\(shelfX\)" in column 10 of "show widget links", split at its runs of blanks\. In case c0, round 1, that cell is "65535"\./);
+  assert.match(blanks(15), /, split at its runs of blanks\. None of the 12 outputs of .* has a line that this splits into 15 columns\./);
   const answers = [1, 2, 3].map((n) => ran(n, [`Kshelf${n}.+008+4711${n}+ksk`, `Kshelf${n}.+008+5822${n}+zsk`]));
   const key = (characters?: string): string => outputTrial({ ...asks([]), cells: [cell({ table: { format: 'delimited', separator: '+', columns: 4, header: false }, column: 3, select: { where: [{ column: 1, value: 'KshelfX.' }, { column: 4, value: 'zsk' }] } }, undefined, characters)] }, answers, undefined, (pointer) => pointer).join();
   assert.equal(key(), '', 'a cell that the executor takes is a value the device printed');

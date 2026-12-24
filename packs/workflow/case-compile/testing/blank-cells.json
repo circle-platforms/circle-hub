@@ -1,0 +1,566 @@
+{
+ "schema": "blank-cells@1",
+ "about": "What the format blanks gives, for the client and for the executor: rows is how many rows the selection picks, cell what stands in the column where it is one, taken whether the executor takes that text as a cell. The executor has the same file.",
+ "examples": [
+  {
+   "name": "a row whose columns only runs of blanks divide, with a colon as a field of its own",
+   "output": "demo show statistics streams\r\nStatistics of demo streams\r\n\r\ndemo_streams_opened          :         12          0      60211          0          0          0\r\ndemo_streams_refused         :          0          0      55504          0          0          0\r\n\r\nDEMO#",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 8,
+    "header": false
+   },
+   "column": 5,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_streams_refused"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": "55504",
+   "taken": true
+  },
+  {
+   "name": "the field behind the name is the colon",
+   "output": "demo show statistics streams\r\nStatistics of demo streams\r\n\r\ndemo_streams_opened          :         12          0      60211          0          0          0\r\ndemo_streams_refused         :          0          0      55504          0          0          0\r\n\r\nDEMO#",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 8,
+    "header": false
+   },
+   "column": 2,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_streams_refused"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": ":",
+   "taken": true
+  },
+  {
+   "name": "blanks and tabs mixed in one run",
+   "output": "demo_a \t :\t\t12 \t  7\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 4,
+    "header": false
+   },
+   "column": 4,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_a"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": "7",
+   "taken": true
+  },
+  {
+   "name": "blanks and tabs at both ends of a line make no field",
+   "output": " \t  demo_a   3   4 \t \n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 3,
+    "header": false
+   },
+   "column": 1,
+   "select": {
+    "where": [
+     {
+      "column": 3,
+      "value": "4"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": "demo_a",
+   "taken": true
+  },
+  {
+   "name": "a colon that touches the name belongs to it",
+   "output": "demo_a: 9\ndemo_a : 8\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 2,
+    "header": false
+   },
+   "column": 2,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_a:"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": "9",
+   "taken": true
+  },
+  {
+   "name": "a line of fewer or of more fields is no row",
+   "output": "demo_a 1\ndemo_a 1 2 3\ndemo_a 1 2\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 3,
+    "header": false
+   },
+   "column": 3,
+   "select": {
+    "row": 1
+   },
+   "rows": 1,
+   "cell": "2",
+   "taken": true
+  },
+  {
+   "name": "no line has that many fields",
+   "output": "demo_a 1\ndemo_a 1 2 3\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 3,
+    "header": false
+   },
+   "column": 3,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_a"
+     }
+    ]
+   },
+   "rows": 0
+  },
+  {
+   "name": "a value and the unit beside it are two fields",
+   "output": "demo_size   10 MB\ndemo_rate   10MB\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 3,
+    "header": false
+   },
+   "column": 2,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_size"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": "10",
+   "taken": true
+  },
+  {
+   "name": "a unit that touches the value is part of it",
+   "output": "demo_size   10 MB\ndemo_rate   10MB\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 2,
+    "header": false
+   },
+   "column": 2,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_rate"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": "10MB",
+   "taken": true
+  },
+  {
+   "name": "lines that end in CR LF, and a CR alone",
+   "output": "demo_a  1\r\ndemo_b  2\r\ndemo_c  3\rdemo_d  4",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 2,
+    "header": false
+   },
+   "column": 2,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_c"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": "3",
+   "taken": true
+  },
+  {
+   "name": "the echo of the command counts as a line of the output",
+   "output": "demo show streams\r\nalpha beta gamma\r\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 3,
+    "header": false
+   },
+   "column": 1,
+   "select": {
+    "row": 1
+   },
+   "rows": 1,
+   "cell": "demo",
+   "taken": true
+  },
+  {
+   "name": "the header is the first line of the shape, here the echo",
+   "output": "demo show streams\r\nname value state\r\nalpha 4 up\r\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 3,
+    "header": true
+   },
+   "column": 1,
+   "select": {
+    "row": 1
+   },
+   "rows": 1,
+   "cell": "name",
+   "taken": true
+  },
+  {
+   "name": "two rows of the same name",
+   "output": "demo_a 1\ndemo_a 2\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 2,
+    "header": false
+   },
+   "column": 2,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_a"
+     }
+    ]
+   },
+   "rows": 2
+  },
+  {
+   "name": "a second condition tells two rows of the same name apart",
+   "output": "demo_a in  1\ndemo_a out 2\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 3,
+    "header": false
+   },
+   "column": 3,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_a"
+     },
+     {
+      "column": 2,
+      "value": "out"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": "2",
+   "taken": true
+  },
+  {
+   "name": "no row of that name",
+   "output": "demo show statistics streams\r\nStatistics of demo streams\r\n\r\ndemo_streams_opened          :         12          0      60211          0          0          0\r\ndemo_streams_refused         :          0          0      55504          0          0          0\r\n\r\nDEMO#",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 8,
+    "header": false
+   },
+   "column": 5,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_streams_lost"
+     }
+    ]
+   },
+   "rows": 0
+  },
+  {
+   "name": "a name is compared whole",
+   "output": "demo show statistics streams\r\nStatistics of demo streams\r\n\r\ndemo_streams_opened          :         12          0      60211          0          0          0\r\ndemo_streams_refused         :          0          0      55504          0          0          0\r\n\r\nDEMO#",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 8,
+    "header": false
+   },
+   "column": 5,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_streams"
+     }
+    ]
+   },
+   "rows": 0
+  },
+  {
+   "name": "a row past the last one",
+   "output": "demo_a 1\ndemo_b 2\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 2,
+    "header": false
+   },
+   "column": 2,
+   "select": {
+    "row": 3
+   },
+   "rows": 0
+  },
+  {
+   "name": "a sign that no cell may have",
+   "output": "demo_share 45% x\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 3,
+    "header": false
+   },
+   "column": 2,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_share"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": "45%",
+   "taken": false
+  },
+  {
+   "name": "a no-break space divides nothing and is no sign of a cell",
+   "output": "demo\u00a0a 3\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 2,
+    "header": false
+   },
+   "column": 1,
+   "select": {
+    "where": [
+     {
+      "column": 2,
+      "value": "3"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": "demo\u00a0a",
+   "taken": false
+  },
+  {
+   "name": "a no-break space at the end of a line stays in its field",
+   "output": "demo_a 3\u00a0\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 2,
+    "header": false
+   },
+   "column": 2,
+   "select": {
+    "where": [
+     {
+      "column": 1,
+      "value": "demo_a"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": "3\u00a0",
+   "taken": false
+  },
+  {
+   "name": "one field alone on its line",
+   "output": "  alone \t\nnot alone\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 1,
+    "header": false
+   },
+   "column": 1,
+   "select": {
+    "row": 1
+   },
+   "rows": 1,
+   "cell": "alone",
+   "taken": true
+  },
+  {
+   "name": "lines of blanks only, a form feed and a vertical tab between the lines",
+   "output": "demo_a 1\n \t \n\fdemo_b 2\u000bdemo_c 3\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 2,
+    "header": false
+   },
+   "column": 2,
+   "select": {
+    "row": 3
+   },
+   "rows": 1,
+   "cell": "3",
+   "taken": true
+  },
+  {
+   "name": "a decimal, a sign and a time",
+   "output": "demo_a -3.5 +4 11:20:30\n",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 4,
+    "header": false
+   },
+   "column": 4,
+   "select": {
+    "where": [
+     {
+      "column": 2,
+      "value": "-3.5"
+     }
+    ]
+   },
+   "rows": 1,
+   "cell": "11:20:30",
+   "taken": true
+  },
+  {
+   "name": "nothing but the prompt",
+   "output": "DEMO#",
+   "table": {
+    "format": "blanks",
+    "separator": "",
+    "columns": 2,
+    "header": false
+   },
+   "column": 1,
+   "select": {
+    "row": 1
+   },
+   "rows": 0
+  }
+ ],
+ "characters": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+:-",
+ "case": {
+  "about": "Columns E to I of the workbook that the compile makes of a plan which reads one row twice, keeps a cell of each reading and compares the two on a test host; what the device printed the first time; and what it printed the second time, where the number is greater, where it is the same and where the row is not there.",
+  "rows": [
+   [
+    "device0",
+    "command",
+    "demo show",
+    "text_before",
+    ""
+   ],
+   [
+    "device0",
+    "table_cell",
+    "{},where 1=demo_streams_refused,column=5,columns=8,format=blanks,header=0,row=0,separator=",
+    "before",
+    "text_before"
+   ],
+   [
+    "device0",
+    "command",
+    "demo show",
+    "text_after",
+    ""
+   ],
+   [
+    "device0",
+    "table_cell",
+    "{},where 1=demo_streams_refused,column=5,columns=8,format=blanks,header=0,row=0,separator=",
+    "after",
+    "text_after"
+   ],
+   [
+    "client",
+    "shell",
+    "stty cols 4000 2>/dev/null || true",
+    "",
+    ""
+   ],
+   [
+    "client",
+    "shell",
+    "echo {} > /tmp/demo_cells.txt",
+    "",
+    "before"
+   ],
+   [
+    "client",
+    "shell",
+    "echo {} >> /tmp/demo_cells.txt",
+    "",
+    "after"
+   ],
+   [
+    "client",
+    "shell",
+    "awk 'NR==1{a=$1} NR==2{print \"ANSWER_\" ($1>a ? \"MORE\" : \"SAME\")}' /tmp/demo_cells.txt",
+    "",
+    ""
+   ],
+   [
+    "check",
+    "abs_found",
+    "ANSWER_MORE",
+    "",
+    ""
+   ]
+  ],
+  "first": "demo show statistics streams\r\nStatistics of demo streams\r\n\r\ndemo_streams_opened          :         12          0      60211          0          0          0\r\ndemo_streams_refused         :          0          0      55504          0          0          0\r\n\r\nDEMO#",
+  "second": {
+   "more": "demo show statistics streams\r\nStatistics of demo streams\r\n\r\ndemo_streams_opened          :         12          0      60211          0          0          0\r\ndemo_streams_refused         :          0          0      55507          0          0          0\r\n\r\nDEMO#",
+   "same": "demo show statistics streams\r\nStatistics of demo streams\r\n\r\ndemo_streams_opened          :         12          0      60211          0          0          0\r\ndemo_streams_refused         :          0          0      55504          0          0          0\r\n\r\nDEMO#",
+   "missing": "demo show statistics streams\r\nStatistics of demo streams\r\n\r\ndemo_streams_opened          :         12          0      60211          0          0          0\r\n\r\nDEMO#"
+  }
+ }
+}

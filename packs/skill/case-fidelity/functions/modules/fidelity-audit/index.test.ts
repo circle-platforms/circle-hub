@@ -300,6 +300,7 @@ test('a value that a plan keeps, a row that has to be there and a comparison are
   const brief = fidelityBrief('r-1', RECORD, { blocks: [
     { id: 'c', kind: 'CAPTURE', call, register: 'out' },
     { id: 's', kind: 'SELECT_CELL', call: { object: 'dut0', method: 'table_cell', args: [], keywords: {} }, from: 'out', register: 'cell', table: { format: 'delimited', separator: '|', columns: 2, header: false }, column: 1, select: { row: 100 } },
+    { id: 'b', kind: 'SELECT_CELL', call: { object: 'dut0', method: 'table_cell', args: [], keywords: {} }, from: 'out', register: 'count', table: { format: 'blanks', separator: '', columns: 4, header: false }, column: 3, select: { where: [{ column: 1, value: 'demo_refused' }] } },
     { id: 'u', kind: 'STEP', call: { ...call, args: ['set {}'] }, input_register: 'cell' },
     { id: 'd', kind: 'CAPTURE_COMPARE', left: 'out', right: 'later', relation: 'differs' },
     { id: 'e', kind: 'EXPECT_FROM', call, expected_from: 'cell', op: 'found' },
@@ -307,6 +308,7 @@ test('a value that a plan keeps, a row that has to be there and a comparison are
   assert.deepEqual(brief.blocks.map(({ index: _i, id: _d, host: _h, method: _m, commands: _c, ...rest }) => rest), [
     { keeps_as: 'out' },
     { keeps_as: 'cell', asserts: [{ op: 'has_row', of: 'out', row: 100, split_at: '|', columns: 2, header: false }] },
+    { keeps_as: 'count', asserts: [{ op: 'has_row', of: 'out', where: [{ column: 1, value: 'demo_refused' }], split_at: 'every run of blanks', columns: 4, header: false }] },
     { fills_in: 'cell' }, { asserts: [{ op: 'differs', left: 'out', right: 'later' }] }, { asserts: [{ op: 'found', text_kept_as: 'cell' }] },
   ]);
 });

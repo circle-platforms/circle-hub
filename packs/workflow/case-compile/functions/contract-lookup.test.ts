@@ -320,7 +320,7 @@ test('the values the block table closes a field to are told beside the kind that
 test('a field with a table, a column or a selection is told by what it holds, closed values included', () => {
   const answer = lookupBlock(blockSource(), 'SELECT_CELL');
   const told = (name: 'table' | 'column' | 'select', shape: string): void => hasLine(answer, `#   ${name}: ${shape}. ${NOTES.notes[`blocks[].${name}`]}.`);
-  told('table', 'object: required format (string, values delimited, key_value), separator (string), columns (integer >=1), header (boolean)');
+  told('table', 'object: required format (string, values delimited, key_value, blanks), separator (string), columns (integer >=1), header (boolean)');
   told('column', 'integer >=1');
   told('select', 'one of: (1) object: required row (integer >=1); (2) object: required where (array (min 1 items) of object: required column (integer >=1), value (string))');
   hasLine(answer, '#   call: object: required object (string), method (string), args (string array), keywords (object with values of string | integer 0..9007199254740991)');
@@ -480,6 +480,12 @@ test('a lookup of a block says what the executor of the run can carry out, and s
   const words = 'the words are looked for as they stand, and a run of blanks matches any run of blanks', exact = 'the text is looked for character for character';
   assert.ok(lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT').includes(`op with a literal runs for found (${words}), not_found (${words}), abs_found (${exact}), number_before, number_after; not available: found_times, equals.`), lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT'));
   assert.ok(lookupBlock(model({ operators: declared }), 'EXPECT_FROM').includes(`op with a captured value runs for found (${exact}), abs_found (${exact});`));
+  // How an executor cuts a table stands in its contract. One that lists nothing cuts at a separator only, and a run that an earlier version of the pack opened has no blanks to choose.
+  const cut = (over: Record<string, unknown>, schema: unknown = model().schema): string => lineWith(lookupBlock({ ...model({ cell_methods: [{ object: 'dut0', method: 'table_cell' }], cell_inputs: true, ...over }), schema }, 'SELECT_CELL'), '# Executor of this run: cell selection');
+  const whole = '# Executor of this run: cell selection runs with dut0.table_cell; a single cell as the input of a later command runs.', two = structuredClone(model().schema) as any;
+  two.properties.plan.items.properties.data.properties.blocks.items.anyOf.find((one: any) => one.properties.kind.const === 'SELECT_CELL').properties.table.properties.format.enum = ['delimited', 'key_value'];
+  assert.deepEqual([cut({ cell_table_formats: ['delimited', 'key_value', 'blanks'] }), cut({}, two)], [whole, whole]);
+  for (const lists of [{}, { cell_table_formats: ['delimited', 'key_value'] }]) assert.equal(cut(lists), whole.replace('; a single', '; format blanks is not available; a single'));
   assert.match(lookupBlock({ ...blockSource(), runtime: { block_model: null, enabled: false, found_times: false, allowed } }, 'CAPTURE'), /declares no blocks/);
   assert.ok(!lookupBlock(blockSource(), 'CAPTURE_COMPARE').includes('Executor of this run'));
 });

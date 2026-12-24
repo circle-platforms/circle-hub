@@ -7,6 +7,7 @@ import { parseManifest, type ManifestBed, type ManifestDevice } from './manifest
 import { parseProfile, type AllowedCall, type RuntimeProfile } from './profile.ts';
 import { blockChecks } from './block-runtime.ts';
 import { isNumberOp } from './number-check.ts';
+import { CELL_FORMATS_UNLISTED } from './cell-selection.ts';
 import { parseRuntimeContract, refusedAccess, runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
 import { commandLine, type Authority, type Effect, type ValueType } from './typed-contract.ts';
 import { CallFailure, clip, isRecord } from './text.ts';
@@ -584,7 +585,11 @@ function executorLines(source: BlockSource, scope: string, properties: Row): str
     out.push(said(`op with a ${scope === 'EXPECT_FROM' ? 'captured value' : 'literal'}`, runs.map((row) => row.op), rows(source.table.assertion_ops).map((row) => String(row.op)), runs.map((row) => (isNumberOp(row.op) ? row.op : `${row.op} (${MATCHING[row.matching]})`))));
   }
   if (scope === 'CAPTURE_COMPARE') out.push(said('relation', checks.relations, source.table.relations));
-  if (scope === 'SELECT_CELL') out.push(`# Executor of this run: cell selection ${rows(model.cell_methods).length ? `runs with ${list(rows(model.cell_methods).map((row) => `${String(row.object)}.${String(row.method)}`))}` : 'is not available'}; a single cell as the input of a later command ${model.cell_inputs === true ? 'runs' : 'is not available'}.`);
+  if (scope === 'SELECT_CELL') {
+    const table = properties.table as { properties?: { format?: { enum?: string[] } } } | undefined, cut = Array.isArray(model.cell_table_formats) ? model.cell_table_formats : CELL_FORMATS_UNLISTED;
+    const not = (table?.properties?.format?.enum ?? []).filter((one) => !cut.includes(one));
+    out.push(`# Executor of this run: cell selection ${rows(model.cell_methods).length ? `runs with ${list(rows(model.cell_methods).map((row) => `${String(row.object)}.${String(row.method)}`))}` : 'is not available'}${not.length ? `; format ${list(not)} is not available` : ''}; a single cell as the input of a later command ${model.cell_inputs === true ? 'runs' : 'is not available'}.`);
+  }
   if (scope === 'CAPTURE' && model.capture_registers !== true) out.push('# Executor of this run: captured values are not available.');
   if (scope === 'RESTORE_FROM' && !(model.restore_registers === true && rows(model.restore_methods).length)) out.push('# Executor of this run: restoring a captured value is not available.');
   return out;

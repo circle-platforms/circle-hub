@@ -55,7 +55,7 @@ blocks*: array (maxItems 256), items:
       from*: string (non-empty)
       register*: string (non-empty)
       table*: object:
-        format*: "delimited" | "key_value"
+        format*: "delimited" | "key_value" | "blanks"
         separator*: string
         columns*: integer (1..)
         header*: boolean
