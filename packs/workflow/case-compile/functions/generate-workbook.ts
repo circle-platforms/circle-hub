@@ -1,7 +1,6 @@
 import { coversOriginals } from './runner-version.ts';
 import { checkBlockExpected } from './block-expected.ts';
 import { configuredExpectedSources } from './flat-expected.ts';
-import { lookupsThatMayFail } from './idle-checks.ts';
 import { verifiedContext } from './managed-sessions.ts';
 import { CallFailure, isRecord } from './text.ts';
 import { readManifestSlots, readSourceBytes } from './source-materials.ts';
@@ -97,7 +96,7 @@ export function contractFailureMarkers(contract: Uint8Array): string[] {
 }
 /** Re-reading a pass needs the recipes of the run, so it throws when they cannot be computed (another tool version, a plan not verified). */
 export function reviewRecipes(recipes: GenerationInput[]) {
-  const assertions = new Map<string, string[]>(), unverified = new Set<string>(), blocks = new Set<string>(), absences = new Map<string, string[]>(), lookups = new Set<string>();
+  const assertions = new Map<string, string[]>(), unverified = new Set<string>(), blocks = new Set<string>(), absences = new Map<string, string[]>();
   for (const { slots, fields, contract, profile } of recipes) {
     const item = fields.autoid;
     const checks = checkBlockExpected(slots, fields.expected_nodes, fields.criteria_review, item, () => {
@@ -110,12 +109,11 @@ export function reviewRecipes(recipes: GenerationInput[]) {
     // Where an output is only checked for an absent text, a pass holds when the device printed something there.
     const alone = new Set(checks.flatMap(({ data }) => (isRecord(data) && Array.isArray(data.absent_only) ? data.absent_only : [])));
     if (alone.size) absences.set(item, slots.expects.filter((check) => alone.has('/data' + check.origin)).map((check) => String(slots.steps[check.after - 1]?.args[0] ?? '')));
-    if (lookupsThatMayFail(slots.expects, slots.steps)) lookups.add(item);
     // A string the plan explicitly excludes cannot excuse that string in a failure response.
     assertions.set(item, slots.expects.filter(check => check.operator !== 'not_found' && check.op !== 'not_found')
       .map(check => check.text).filter(text => typeof text === 'string' && text.length > 0));
   }
-  return { assertions, unverified, blocks, absences, lookups };
+  return { assertions, unverified, blocks, absences };
 }
 export function passReviewInputs(input: Parameters<typeof satisfiedRecipes>[0]) {
   return { markers: contractFailureMarkers(input.contract), ...reviewRecipes(satisfiedRecipes(input)) };

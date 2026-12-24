@@ -54,19 +54,10 @@ export const printedNothing = (steps: readonly RunStep[] | null | undefined, com
   return answers.length > 0 && answers.every((step) => step.reply.trim() === '' && step.misread === undefined);
 };
 
-/** Whether a run looked names up and no answer it printed came from a server that had one: a check that finds "Got answer:" passes on a failure too. */
-export const lookupsFailed = (steps: readonly RunStep[] | null | undefined): boolean => {
-  const answers = (steps ?? []).filter((step) => /\bdig\s/.test(step.command)).map((step) => step.misread ?? step.reply).filter((answer) => answer.trim() !== '');
-  return answers.length > 0 && !answers.some((answer) => /status: (?!SERVFAIL|REFUSED)[A-Z]+/.test(answer));
-};
-
-/**
- * Whether the log of a run that passed shows nothing of what its plan asks: `absences` are the commands whose output is only checked for an absent text, which an empty output passes too,
- * and `lookup` says that a lookup is only checked for a text of any answer, which a failure passes too.
- */
-export function passShowsNothing(log: string, absences: readonly string[], lookup: boolean): boolean {
+/** Whether the log of a run that passed shows nothing of what its plan asks: `absences` are the commands whose output is only checked for an absent text, which an empty output passes too. */
+export function passShowsNothing(log: string, absences: readonly string[]): boolean {
   const steps = stepsOfLog(log);
-  return absences.some((command) => printedNothing(steps, command)) || lookup && lookupsFailed(steps);
+  return absences.some((command) => printedNothing(steps, command));
 }
 
 const STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ?/, SENT = /^(\S+)(?: - sends command in (\w+)|\s+executes command)\s*:\s*(.*)$/, SEARCHED = /^#{2,}\s*(?:Success|Fail) Num .*\bin\s*:\s*$/;

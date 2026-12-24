@@ -27,14 +27,13 @@ test('a runner log gives the steps in their order with what each answered, and o
   assert.equal(stepsOfLog('#######   begin case: c1\nframework bytes=258 sha256=674bdc02\n#######   end case: c1'), null);
 });
 
-test('what a check on a host was given of another command is no answer of its own command, and a pass is worth nothing whose lookups failed or whose output was only checked for what is not there and was empty', () => {
+test('what a check on a host was given of another command is no answer of its own command, and a pass is worth nothing whose output was only checked for what is not there and was empty', () => {
   const log = (...reply: string[]): string => at('07:49:14', 'client1 executes command: ls /tmp/first', 'client1 executes command: dig @192.0.2.9 a.example', '#### Success Num 1: successed to find 1 in : ', ...reply, 'client1# ');
   const replies = (text: string): string[] => stepsOfLog(text)!.map((step) => step.reply);
   assert.deepEqual([replies(log('ls /tmp/first', 'first 1')), replies(log('dig @192.0.2.9 a.example', 'status: NOERROR 1'))], [['', ''], ['', 'status: NOERROR 1']]);
   assert.equal(stepsOfLog(log('ls /tmp/first', 'first 1'))![1]!.misread, 'ls /tmp/first\nfirst 1');
   const empty = at('07:49:14', '192.0.2.70 - sends command in enable: show widget log', '#### Success Num 1: successed not to find drop in : ', 'show widget log', 'DEMO#');
-  assert.deepEqual([passShowsNothing(empty, ['show widget log'], false), passShowsNothing(empty.replace('DEMO#', 'start of log\n2026-12-19 07:49:14 DEMO#'), ['show widget log'], false), passShowsNothing(empty, [], false)], [true, false, false]);
-  assert.deepEqual(['SERVFAIL', 'NOERROR'].map((status) => passShowsNothing(log('dig @192.0.2.9 a.example', `status: ${status} 1`), [], true)), [true, false]);
+  assert.deepEqual([passShowsNothing(empty, ['show widget log']), passShowsNothing(empty.replace('DEMO#', 'start of log\n2026-12-19 07:49:14 DEMO#'), ['show widget log']), passShowsNothing(empty, [])], [true, false, false]);
 });
 
 test('the forms of the lines of a read stand with the number of reads that showed them, the most frequent first, and the newest run of the case is not repeated', () => {

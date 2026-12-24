@@ -359,8 +359,8 @@
     },
     {
       "path": "functions/device-runs.ts",
-      "sha256": "38b6d0d8bc2bd305c16d285dae2922e0b94a2f31f5a8ef90b29047fc4454a719",
-      "size": 19378
+      "sha256": "3e988bd4c0343d4babd63083c20b6810d32fbeb8df6d686bb0309e149046ea2d",
+      "size": 18699
     },
     {
       "path": "functions/device-said.ts",
@@ -444,8 +444,8 @@
     },
     {
       "path": "functions/generate-workbook.ts",
-      "sha256": "64aabef4bc9470e52a4361fc5f79d646e2fe1ffe3b98fe40c83d64d01d4584b4",
-      "size": 21764
+      "sha256": "9e069dd5280623ef0df302c304786526b1a84ab936d241acfed09738ac0979e7",
+      "size": 21596
     },
     {
       "path": "functions/generate.ts",
@@ -674,8 +674,8 @@
     },
     {
       "path": "functions/idle-checks.ts",
-      "sha256": "a98296aaa545e4458f28370277e796e217ded49f809868e91c7f61067745a32f",
-      "size": 7411
+      "sha256": "cb2cced24e57c7600a4b26de52b3f6589b82e50f7e333cfceee69be35440f399",
+      "size": 3679
     },
     {
       "path": "functions/install-readiness.ts",
@@ -1414,8 +1414,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "26def0945c98b56678deb7ec824aa4b9c12ca3cc66e3a916d90feb906f9bee5e",
-      "size": 88816
+      "sha256": "1d81b12e73c59b9d6075a13c13acf40b95334e21db604a4dc76f2ee9173aa5e0",
+      "size": 88784
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1449,8 +1449,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "59b45bd6a41bd31f8f3a52504b653f0ddb0278810ac79c278a3b140602828686",
-      "size": 66459
+      "sha256": "34ab763f933fcd71274686f34b79b184f8f7c71decddb8692daff7c44496ecb8",
+      "size": 65815
     },
     {
       "path": "tools/contract-lookup.cli.json",
@@ -1484,8 +1484,8 @@
     },
     {
       "path": "tools/download-returns.ts",
-      "sha256": "2ff2827b90cd8014d746622318d76e9eb6ce09a2acfc8f61d9f8d5246f8bd954",
-      "size": 29209
+      "sha256": "319a65c40ef70a145c083e05e852cdc85694ed1597bf080b1f8288a94ec91449",
+      "size": 29179
     },
     {
       "path": "tools/download-run.cli.json",
@@ -1579,8 +1579,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "f66719d875df1495922ad48e393d19a805e3a6b2f1c59662e37667f15d8d41ef",
-      "size": 323648
+      "sha256": "2fd57e1ecc169a098a33f2906c78c990c9167b93dfe4cd4ab2afd621b61eb86b",
+      "size": 323296
     },
     {
       "path": "tools/plan-fields.md",
