@@ -24,6 +24,8 @@ export function assertStop({ reason, detail, stopped_by_user: asked }: Record<st
   assert.match(String(detail), /\S/, 'what was said of it is kept');
   assert.ok(!String(reason).includes(String(detail)), 'and stands beside the reason, not in it');
 }
+/** What a stop says of what happened and what people can do, without how far the compile was then. */
+export const withoutHowFar = ({ reason }: Record<string, unknown>): string => String(reason).replace(/(?:停在[^，。]+，)?共 \d+ 条用例：[^。]*。$/, '');
 /** A launch that stopped for this kind of failure, and what was said of it. */
 export function assertStopped(result: Record<string, unknown>, kind: string, said: RegExp | string = '', which = ''): void {
   assert.deepEqual([result.status, result.kind], ['stopped', kind], `${which} ${String(result.reason)} ${String(result.detail)}`);

@@ -71,7 +71,7 @@ import { ownWordsOf } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, CONFLICT_CLOSINGS_BEFORE, culprits, deviceOutputs, failed as failedRow, leftAsUnsupported, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
-import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, inRun, judgedPlanRun, latestReturns, mergedBatches, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges } from '../functions/round-position.ts';
+import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, howFar, inRun, judgedPlanRun, latestReturns, mergedBatches, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges, type HowFar } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
@@ -3775,6 +3775,8 @@ export interface StopCompileResult {
   bookings: Array<BookingJson & { role: BookingRole }>;
   /** What the user reads about the bookings, one sentence each, without run numbers. */
   lines: string[];
+  /** Where the compile has cases by now. */
+  far?: HowFar;
 }
 /** How a launch that ends without a delivery closes: the compile opened and found nothing to deliver, or it never opened at all. */
 export type SettleEnd = 'nothing_delivered' | 'not_opened';
@@ -3877,6 +3879,9 @@ async function settleBookings(input: ClosingInput, { origin, openRecord }: Closi
 const releasedRuns = (outcomes: readonly SettledBooking[]): string[] => outcomes.filter(({ settled }) => settled.state === 'released').map(({ settled }) => settled.run);
 const allReleased = (outcomes: readonly SettledBooking[]): boolean => outcomes.length > 0 && outcomes.every(({ settled }) => isReleased(settled));
 
+/** How far the compile of this state is. A stop is no less a stop where the files of the round do not say it. */
+const farOf = async (state: unknown): Promise<HowFar | undefined> => (isRecord(state) && Array.isArray(state.cases) && state.cases.length ? howFar(state as unknown as PipelineState).catch(() => undefined) : undefined);
+
 export async function stopCompile(input: ClosingInput, deps: ClosingDeps = {}): Promise<StopCompileResult> {
   const closing = await readClosing(input);
   const { state, openRecord, existingCp } = closing;
@@ -3890,7 +3895,7 @@ export async function stopCompile(input: ClosingInput, deps: ClosingDeps = {}): 
   const environmentReleased = allReleased(outcomes);
 
   const last = outcomes.at(-1);
-  const bookingJson = last ? bookingFacts(last.settled) : null;
+  const bookingJson = last ? bookingFacts(last.settled) : null, far = await farOf(state);
   const result: StopCompileResult = {
     schema: 'compile-stop@1',
     stopped: true,
@@ -3902,6 +3907,7 @@ export async function stopCompile(input: ClosingInput, deps: ClosingDeps = {}): 
     booking: bookingJson,
     bookings: bookingsJson(outcomes),
     lines: bookingLines(outcomes),
+    ...(far ? { far } : {}),
   };
   if (state || isRecord(openRecord)) {
     await recordReleased(input.statePath, releasedRuns(outcomes), {
@@ -4141,10 +4147,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     if (command === 'checkpoint') {
       const a = parseCliOptions(rest, { state: true, result: !rest.includes('--stopped'), stopped: false }, 'pipeline.ts checkpoint --state <文件> --result <base64>') as Record<string, string>;
       if (a.stopped !== undefined) {
-        const value = decodeJson(a.stopped, '--stopped'), stopped = isRecord(value) ? value : {}, kept = join(dirname(a.state), STOPS_FILE);
+        const value = decodeJson(a.stopped, '--stopped'), stopped = isRecord(value) ? value : {}, kept = join(dirname(a.state), STOPS_FILE), far = await farOf(await readJson(a.state).catch(() => null));
         await mkdir(dirname(kept), { recursive: true, mode: 0o700 });
-        await appendFile(kept, JSON.stringify({ at: new Date(now()).toISOString(), ...Object.fromEntries(['step', 'kind', 'reason', 'detail'].flatMap((key) => (typeof stopped[key] === 'string' ? [[key, stopped[key]]] : []))) }) + '\n', { mode: 0o600 });
-        process.stdout.write(JSON.stringify({ written: kept }) + '\n');
+        await appendFile(kept, JSON.stringify({ at: new Date(now()).toISOString(), ...Object.fromEntries(['step', 'kind', 'reason', 'detail'].flatMap((key) => (typeof stopped[key] === 'string' ? [[key, stopped[key]]] : []))), ...(far ? { far } : {}) }) + '\n', { mode: 0o600 });
+        process.stdout.write(JSON.stringify({ written: kept, ...(far ? { far } : {}) }) + '\n');
         return SYSEXITS.EX_OK;
       }
       const checkpoint = decodeJson(a.result!, '检查点状态');

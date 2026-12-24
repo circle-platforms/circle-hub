@@ -21,7 +21,7 @@ import { commandApproved, commandSegments } from '../testing/circle-approval.ts'
 import { assertEnglish } from '../testing/english.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
 import { lookUpLines, writerTools } from '../functions/writer-task.ts';
-import { assertStopped } from '../testing/screen-lines.ts';
+import { assertStopped, withoutHowFar } from '../testing/screen-lines.ts';
 import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, specificationOf, startArgs, UNJUDGED, type Options, type Out } from '../testing/flow-bench.ts';
 
 const SOURCE = readFileSync(new URL('./compile-flow.js', import.meta.url), 'utf8');
@@ -448,7 +448,7 @@ test('a run whose outcome the Hub does not know stops each launch with the job, 
   const hub: { now?: 'unknown' | 'settled' } = { now: 'unknown' };
   const w = await makeWorld({ cases: 2, lost: (run) => (run === MERGE_RUN ? hub.now : undefined) }), stopped = await w.run(startArgs());
   assertStopped(stopped, 'outcome_unknown', new RegExp(`the job [0-9a-f]{64} of the run ${MERGE_RUN}\\. An administrator settles it on the Hub\\.$`));
-  assert.match(String(stopped.reason), /请管理员在 Hub 上处理.*处理以前，这套测试环境不能再执行测试。$/);
+  assert.match(String(stopped.reason), /请管理员在 Hub 上处理.*处理以前，这套测试环境不能再执行测试。停在测试执行，共 2 条用例：还没有用例通过，还有 2 条没有做完。$/);
   let mark = w.commands.length;
   const again = await w.run(startArgs());
   assert.deepEqual([again.status, again.reason, again.detail, ranTool(w.commands.slice(mark), 'download-returns.ts'), w.resubmits.length], ['stopped', stopped.reason, stopped.detail, 1, 0], 'the plans are not handed in again: they may have been on the devices');
@@ -464,7 +464,7 @@ test('a launch under a newer pack that meets a run whose outcome the Hub does no
     const w = await makeWorld({ cases: 2, slices, lost: (run) => (run === MERGE_RUN ? 'unknown' : undefined), inputs: () => ({ changed }) }), stopped = await w.run(startArgs());
     changed = ['pack'];
     const again = await w.run(startArgs());
-    assert.deepEqual([stopped.status, again.status, again.reason, inPipeline(w.commands, 'renew').length], ['stopped', 'stopped', stopped.reason, 0]);
+    assert.deepEqual([stopped.status, again.status, withoutHowFar(again), inPipeline(w.commands, 'renew').length], ['stopped', 'stopped', withoutHowFar(stopped), 0]);
     const done = await w.run(startArgs());
     assert.deepEqual([done.status, inPipeline(w.commands, 'renew').length, w.deviceRuns.n, w.resubmits.length], ['done', 1, 1, 0], String(done.reason));
     assert.ok(w.logs.some((line) => line.startsWith(NOT_WAITED_FOR)), w.logs.join('\n'));
@@ -478,7 +478,7 @@ test('of a batch whose outcome the Hub does not know a launch that ends while ot
     intercept: (tool, argv) => (tool === 'pipeline.ts' && argv[0] === 'next' && argv.includes('编写 01') ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的一次读取失败' } : undefined) });
   const stopped = await w.run(startArgs());
   assertStopped(stopped, 'hub_silent', '合成的一次读取失败');
-  assert.match(String(stopped.reason), /。第 1 份的测试执行结果不明，请管理员在 Hub 上处理；处理以前，这套测试环境不能再执行测试。$/);
+  assert.match(String(stopped.reason), /。第 1 份的测试执行结果不明，请管理员在 Hub 上处理；处理以前，这套测试环境不能再执行测试。停在用例重组和脚本编写，共 2 条用例：还没有用例通过，还有 2 条没有做完。$/);
 });
 
 test('a workbook that the executor turned down is handed in again like one the Hub did not send, and the stop says that an administrator mends the executor', async () => {
@@ -505,7 +505,7 @@ test('an unavailable judge pauses with its actual connection failure and an expl
   const stopped = await world.run(startArgs());
   assertStopped(stopped, 'judge_down', fact);
   // Whoever is given the work folder finds there why each launch in it stopped.
-  assert.deepEqual(readFileSync('compile-stops.jsonl', 'utf8').trim().split('\n').map((line) => JSON.parse(line)).map(({ at, ...kept }) => [Number.isNaN(Date.parse(at)), kept]), [[false, { step: 'route_round', kind: 'judge_down', reason: stopped.reason, detail: stopped.detail }]]);
+  assert.deepEqual(readFileSync('compile-stops.jsonl', 'utf8').trim().split('\n').map((line) => JSON.parse(line)).map(({ at, ...kept }) => [Number.isNaN(Date.parse(at)), kept]), [[false, { step: 'route_round', kind: 'judge_down', reason: withoutHowFar(stopped), detail: stopped.detail, far: { cases: 1, passed: 0, out: 0, undecided: 0 } }]]);
   assert.equal(checked, 1);
   const state = readJson('pipeline.json');
   assert.equal(state.cases[0].stage, 'stopped');
@@ -1178,7 +1178,7 @@ test('a launch whose writing stops waits for no further slice of the batch that 
     assert.deepEqual([stopped.status, after <= 1, existsSync(join('returns-1', 'index.json'))], ['stopped', true, false], `${after} slices after the writers had stopped`);
     // The user reads the reason of the stop alone, and may take the test environment for free.
     assertStopped(stopped, 'hub_silent', '合成的一次读取失败');
-    assert.deepEqual([String(stopped.reason).endsWith('。第 1 份已经提交测试执行，可能还在设备上执行；下次启动会取回结果。'), String(stopped.reason).includes('测试执行')], [job, job], String(stopped.reason));
+    assert.deepEqual([withoutHowFar(stopped).endsWith('。第 1 份已经提交测试执行，可能还在设备上执行；下次启动会取回结果。'), String(stopped.reason).includes('测试执行')], [job, job], String(stopped.reason));
     launch = 2; broken = false;
     const done = await w.run(startArgs());
     assert.equal(done.status, 'done', String(done.reason ?? ''));
@@ -1936,7 +1936,7 @@ test('where every case of a compile waits for a decision the launch delivers wha
   const none = await conflicting(t, [], { writes: (label) => !label.startsWith('编写'), gate: (tool) => (tool === 'open-compile.ts' && over ? { code: SYSEXITS.EX_TEMPFAIL, stdout: '', stderr: '暂时不可用：合成：预订已经到期。请重新预订。', failure: { kind: 'booking_over' } } : undefined) });
   assert.deepEqual([(await none.run(startArgs())).status, caseOf(0).stop_kind], ['done', 'plan_missing']);
   decide({ 0: DECISION }); over = true;
-  assert.deepEqual([(await none.run(startArgs())).reason], [told.reason]);
+  assert.equal(withoutHowFar(await none.run(startArgs())), withoutHowFar(told));
 });
 
 test('a round the audit ended counts with the rounds on the device: three in all, and the last writer is told that no other follows', async () => {
@@ -2271,11 +2271,31 @@ test('a user who stops the compile while a launch with a newer pack waits for th
   const stopped = await w.run(startArgs({ stop: true }));
   assertMatchesWorkflowCommands(w.commands);
   assert.deepEqual([stopped.status, stopped.stopped_by_user, stopped.active_remote_jobs, stopped.environment_released, hub.released], ['stopped', true, [{ run, job, items: [autoidOf(0)] }], false, []]);
-  assert.match(String(stopped.reason), /^已按您的要求停下编译，停在脚本编写完成以后。设备上还有 1 个测试执行没有做完。/);
+  assert.match(String(stopped.reason), /^已按您的要求停下编译，停在脚本编写完成以后。共 1 条用例：还没有用例通过，还有 1 条没有做完。设备上还有 1 个测试执行没有做完。/);
   ended = 'done';
   const idle = await w.run(startArgs({ stop: true }));
   assert.deepEqual([idle.active_remote_jobs, idle.environment_released, hub.released], [[], true, [BOOKING]]);
   assert.match(String(idle.reason), /设备上没有正在做的测试执行。测试环境的预订已释放。$/);
+});
+
+// Until 3.43.2 a stop said at which step the compile stood, and nothing of its cases.
+test('a stop, by an error or by the user, says how far the compile is: how many cases have passed, how many are out, how many wait for the user, and what all of them have to do yet', async (t) => {
+  const hub = await bookingHub(t);
+  // Case 0 has passed, case 1 waits for the user, and the two others are to be written once more when the Hub does not answer.
+  let down = false;
+  const w = await conflicting(t, [1], { cases: 4, hubUrl: hub.url, verdict: (_run, autoid, plan) => (autoid === autoidOf(0) || autoid === autoidOf(3) && plan.includes('written again 4') ? 'pass' : 'fail'), intercept: (tool, argv) => (down && tool === 'pipeline.ts' && argv[0] === 'rework' ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的停机' } : undefined), handedIn: () => { if (w.merges.size === 3) down = true; } });
+  const stopped = await w.run(startArgs());
+  assertStopped(stopped, 'hub_silent');
+  const asked = await w.run(startArgs({ stop: true }));
+  assert.deepEqual([stopped, asked].map(({ reason }) => /停在([^，。]+)[，。](共 .*? 条用例：[^。]*。)/.exec(String(reason))?.slice(1)), [['失败分析', '共 4 条用例：已经通过 1 条，等您决定 1 条，还有 2 条没有做完。'], ['失败分析', '共 4 条用例：已经通过 1 条，等您决定 1 条，还有 2 条没有做完。']]);
+  // The user has decided on it since: it waits for nobody, and the next launch goes on with it.
+  decide({ 1: DECISION });
+  assert.match(String((await w.run(startArgs({ stop: true }))).reason), /共 4 条用例：已经通过 1 条，还有 3 条没有做完。/);
+
+  // Each case has passed or used up its rounds, and the run of all of them does not reach the devices.
+  const whole = await makeWorld({ cases: 4, batchSize: 2, hubUrl: hub.url, whole: (batches) => ({ workbooks: [{ batches, seconds: 1200 }], apart: {} }), verdict: (_run, autoid) => (autoid === autoidOf(1) ? 'fail' : 'pass'), unsent: (_n, cases) => (cases.length === 3 ? BASELINE_MISSING : undefined) });
+  assert.match(String((await whole.run(startArgs())).reason), /停在测试执行，共 4 条用例：已经通过 3 条，不再编译 1 条；全部用例合在一起的测试执行还没有通过。$/);
+  assert.match(String((await whole.run(startArgs({ stop: true }))).reason), /停在测试执行。共 4 条用例：已经通过 3 条，不再编译 1 条；全部用例合在一起的测试执行还没有通过。没能向 Hub 查清/);
 });
 
 // On 2026-12-23 the third batch of a real compile was handed in for the check of its workbook, and the function that builds what is checked broke for all 24 cases. The flow took that for a refusal of every

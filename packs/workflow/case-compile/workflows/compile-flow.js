@@ -898,6 +898,12 @@ const STOOD = {
 }
 const onDevices = ({ active_remote_jobs: active = [], lost_remote_jobs: lost, active_remote_jobs_unknown: unread }) => (active.length ? '设备上还有 ' + active.length + ' 个测试执行没有做完。它们结束以后再启动一次编译，会取回结果并继续。'
   : lost ? '有 ' + lost + ' 个测试执行的结果不明，请管理员在 Hub 上处理。' : unread ? '没能向 Hub 查清设备上还有没有测试执行在做。' : '设备上没有正在做的测试执行。')
+/** How far the compile is, in one sentence: what a stop, by the user or by an error, says of its cases (functions/round-position.ts, howFar). */
+const howFar = ({ cases, passed, out, undecided, together }) => {
+  const left = cases - passed - out - undecided
+  return '共 ' + cases + ' 条用例：' + [passed ? '已经通过 ' + passed + ' 条' : '还没有用例通过', ...(undecided ? ['等您决定 ' + undecided + ' 条'] : []), ...(out ? ['不再编译 ' + out + ' 条'] : []), ...(left ? ['还有 ' + left + ' 条没有做完'] : [])].join('，')
+    + (together && !left ? '；全部用例合在一起的测试执行还没有通过' : '') + '。'
+}
 async function stopCompile() {
   begin('正在停下编译')
   const words = ['stop --state ' + q(ctx.state), HUB, '--open ' + q(ctx.open), ...launchBooking(undefined), ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
@@ -912,7 +918,7 @@ async function stopCompile() {
     environment_released: value.environment_released === true,
     booking: value.booking ?? null,
     ...(Array.isArray(value.bookings) ? { bookings: value.bookings } : {}),
-    reason: '已按您的要求停下编译，停在' + (STOOD[value.stopped_at_step] ?? '当前这一步') + '。' + onDevices(value) + (value.lines ?? []).join(''),
+    reason: '已按您的要求停下编译，停在' + (STOOD[value.stopped_at_step] ?? '当前这一步') + '。' + (value.far ? howFar(value.far) : '') + onDevices(value) + (value.lines ?? []).join(''),
   }
 }
 
@@ -1369,10 +1375,14 @@ async function compile() {
 }
 
 const unexpected = (error) => stopOf('fault', { detail: 'The workflow threw: ' + clip(String(error?.message ?? error), 800) })
-/** Why a launch stopped is kept in the work folder too (compile-stops.jsonl), for whoever is given the folder. A client that runs no command cannot write it. */
+/** Why a launch stopped is kept in the work folder too (compile-stops.jsonl), for whoever is given the folder. A client that runs no command cannot write it. The answer says how far the compile is, and people are told both. */
 async function noted(result) {
   if (result.status !== 'stopped' || !root || result.kind === 'not_run') return result
-  try { await pipeline('checkpoint --state ' + q(root.state) + ' --stopped ' + base64(JSON.stringify({ step: atStep, kind: result.kind, reason: result.reason, detail: result.detail })), '正在保存停下的原因') } catch { /* The result has it. */ }
+  try {
+    const { far } = await pipeline('checkpoint --state ' + q(root.state) + ' --stopped ' + base64(JSON.stringify({ step: atStep, kind: result.kind, reason: result.reason, detail: result.detail })), '正在保存停下的原因')
+    // The files of the first part of a compile that an earlier version cut into parts say nothing of the others.
+    if (far && begun && !ctx.part) return { ...result, reason: result.reason + (STOOD[atStep] ? '停在' + STOOD[atStep] + '，' : '') + howFar(far) }
+  } catch { /* The result has it. */ }
   return result
 }
 /** The last line of a launch says how it ended. Nothing goes on any more. */

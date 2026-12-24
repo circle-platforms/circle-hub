@@ -336,6 +336,20 @@ export async function wholeMerges(state: Pick<StateView, 'plan_run' | 'plan_dir'
   const rounds = state.whole?.n ? [...(state.plan_history ?? []), { run: state.plan_run, dir: state.plan_dir }].slice(state.whole.from) : [];
   return new Set((await Promise.all(rounds.map(({ run, dir }) => mergesOf(roundDirectory(dir), run)))).flat().flatMap((merge) => (merge.run === null ? [] : [merge.run])));
 }
+/**
+ * How far a compile is, for the people who read why it stopped: its cases, those that have passed with the plan they have, those that are out, and those of them that the user has to decide on first. A case that waits for an answer is not out,
+ * nor is one that comes back because the user has decided on it or has withdrawn a ruling.
+ * `together`: all cases are to pass in one workbook, or in as few as hold them, and have not yet.
+ */
+export interface HowFar { cases: number; passed: number; out: number; undecided: number; together?: true }
+export async function howFar(state: StateView): Promise<HowFar> {
+  const card = await readFile('scope.md', 'utf8').catch(() => ''), ran = roundRows(await roundReturns(roundDirectory(state.plan_dir))), whole = state.whole !== undefined && state.whole.result === undefined ? state.whole : undefined;
+  // What the run says that the case is in stands before what an earlier one said of the same plan.
+  const passed = (c: CaseView): boolean => c.stage === 'ready' && c.failed_in === undefined && (c.passed_in !== undefined || (ran.has(c.autoid) ? ran.get(c.autoid)!.row.verdict === 'pass' : c.passed_before !== undefined || whole?.apart[c.k] !== undefined && !whole.written.includes(c.k)));
+  const out = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round && !WAITS.has(c.stop_kind) && !rulingGone(c, card) && !decidedSince(c, card)), undecided = out.filter((c) => leftForConflict(c.excluded)).length, ready = state.cases.filter((c) => c.stage === 'ready');
+  const together = state.whole === undefined ? state.volume?.result === undefined && new Set(ready.map((c) => c.part ?? c.batch ?? 1)).size > 1 : whole !== undefined && !(ready.length > 0 && ready.every((c) => c.passed_in !== undefined || ran.get(c.autoid)?.row.verdict === 'pass'));
+  return { cases: state.cases.length, passed: state.cases.filter(passed).length, out: out.length - undecided, undecided, ...(together ? { together: true as const } : {}) };
+}
 /** Where the work folder keeps the workbooks that went to the devices, by the run of the merge, which is that of their test execution. */
 export async function sentWorkbooks(state: Pick<StateView, 'plan_dir' | 'plan_history'>): Promise<Map<string, string>> {
   const kept = new Map<string, string>();
