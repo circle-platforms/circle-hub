@@ -73,7 +73,7 @@ export function readSlots(value: unknown): { ok: true; slots: PlanSlots } | { ok
   for (const [i, raw] of (Array.isArray(value.expects) ? value.expects : []).entries()) {
     const at = `/expects/${i}`;
     if (!isRecord(raw)) { issue(at, '预期结果不是对象', 'an entry of expects must be an object'); continue; }
-    keys(raw, 'text quote after op count min max basis rationale'.split(' '), at);
+    keys(raw, ['text', 'quote', 'after', 'op', 'count', 'min', 'max', 'basis', 'rationale'], at);
     if(raw.op!==undefined&&!isStepOp(raw.op))issue(at+'/op',`op 仅接受 ${STEP_OPS.join('、')}；子串查找检查省略此字段`,`op must be one of ${STEP_OPS.join(', ')}; leave it out for a check that the text is found`);
     if(raw.op==='found_times'&&!(Number.isSafeInteger(raw.count)&&(raw.count as number)>=1))issue(at+'/count','次数断言必须有正整数 count',`count received ${shownEnglish(raw.count)}; op found_times takes a whole number from 1`);
     if(raw.op!=='found_times'&&raw.count!==undefined)issue(at+'/count','只有次数断言可以写 count',`count received ${JSON.stringify(raw.count)}; it goes with op found_times only, and op received ${shownEnglish(raw.op)}`);

@@ -959,8 +959,8 @@
     },
     {
       "path": "functions/sibling-reference.ts",
-      "sha256": "fc651d7b153ff611f81481b835f43adb4af25bd012a7625bad49222e7ba96398",
-      "size": 14450
+      "sha256": "7525be3ecb9b065bdcf53797cc92687bece16ce631c1a3bb49bdcc52656e071d",
+      "size": 14471
     },
     {
       "path": "functions/slot-record.ts",
@@ -969,8 +969,8 @@
     },
     {
       "path": "functions/slots.ts",
-      "sha256": "cc1d9f9fc0246da6f6fd017880b61c6e4222cb548681fd7a1446f296cc88d038",
-      "size": 13667
+      "sha256": "1fb3b835aa0f9ed0bf945ad8cec8be5a9da3f3187f93045927e6c8ae2af2931e",
+      "size": 13682
     },
     {
       "path": "functions/source-cache.ts",

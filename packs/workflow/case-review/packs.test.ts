@@ -210,9 +210,11 @@ function handWrittenAxes(text: string, semantic?: { source: ts.SourceFile; check
     const parts = ts.isUnionTypeNode(node) ? [...node.types] : ts.isArrayLiteralExpression(node) ? [...node.elements] : null;
     if (parts !== null) {
       const values = [...new Set(parts.map(literal).filter((v): v is string => v !== undefined))];
-      for (const axis of axes) {
-        const matching = values.filter(v => axis.values.has(v));
-        if (matching.length >= 2 || (matching.length > 0 && ts.isUnionTypeNode(node) && parts.some(p => derives(p, axis.type)))) {
+      const shared = axes.map(axis => ({ axis, matching: values.filter(v => axis.values.has(v)) }));
+      // The names of fields can be codes too: count, min and max are measures. A list of which most words are in no axis it shares two with writes none by hand.
+      const codes = new Set(shared.flatMap(({ matching }) => (matching.length >= 2 ? matching : []))), fieldNames = ts.isArrayLiteralExpression(node) && codes.size * 2 < values.length;
+      for (const { axis, matching } of shared) {
+        if (matching.length >= 2 && !fieldNames || (matching.length > 0 && ts.isUnionTypeNode(node) && parts.some(p => derives(p, axis.type)))) {
           out.push({ line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, axis: axis.name, values: matching });
         }
       }
@@ -251,6 +253,14 @@ describe('the vocabulary', () => {
     assert.ok(handWrittenAxes("type C = Extract<'added' | 'removed', 'added'>;").some(h => h.axis === 'change_kind'));
     assert.ok(handWrittenAxes("other.extract(['added', 'removed']);").some(h => h.axis === 'change_kind'));
     assert.deepEqual(handWrittenAxes("// type K = 'definition' | 'case';\nconst x = 1;"), []);
+  });
+
+  it('takes a list of field names that shares words with an axis for what it is, and still finds an axis that is written among other words', () => {
+    const found = (words: string): string[] => handWrittenAxes(`const list = ${JSON.stringify(words.split(' '))};`).map(h => h.axis);
+    for (const fields of ['text quote after op count min max basis rationale', 'id output after op text literal count min max register comparison']) assert.deepEqual(found(fields), [], fields);
+    for (const measures of ['count min max', 'min max', 'count min max total other']) assert.ok(found(measures).includes('measure'), measures);
+    const mixed = found('added removed observed declared none');
+    assert.ok(mixed.includes('change_kind') && mixed.includes('provenance_type'), mixed.join());
   });
 
   it('finds handwritten axis keys and membership chains but permits checked maps', () => {
