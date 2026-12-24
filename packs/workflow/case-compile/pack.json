@@ -179,8 +179,8 @@
     },
     {
       "path": "functions/authoring-brief.ts",
-      "sha256": "e231a7da4bb6844b092e91536c2f24a01d49cad010ccb428b7451826add0ba6e",
-      "size": 110114
+      "sha256": "90f259aa598460c5fad990d2c3dd2d99a52a216661efe55f1b643d16d49cde4b",
+      "size": 110615
     },
     {
       "path": "functions/batch-runs.ts",
@@ -1059,8 +1059,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "8640dcf0394fed688ebc8186e2b1c8f44f8d1b0e9fc113fb14102020ce0b30c1",
-      "size": 34710
+      "sha256": "9046627a1c95b07ac52500788222565098518362b6559f46253e85577d8d489f",
+      "size": 34926
     },
     {
       "path": "policies/dispatch.json",
@@ -1664,8 +1664,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "11075a13d5d90e357708e9ca4e0b8aab6e9ff1be551eb792593d30b3bdd94fa2",
-      "size": 65123
+      "sha256": "39a9a94c08a7632418f955604ffa8ef21667185997eed98f90e5cb4f0aded8b2",
+      "size": 65205
     },
     {
       "path": "tools/workspace-path.ts",

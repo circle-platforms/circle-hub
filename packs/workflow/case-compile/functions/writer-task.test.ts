@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fixture } from '../testing/blocks.ts';
 import { CALLS, writerTask } from '../testing/writer-task.ts';
-import { buildCompileBrief, type BriefKnowledge, type CompileBriefV1 } from './authoring-brief.ts';
+import { buildCompileBrief, seenBy, type BriefKnowledge, type CompileBriefV1 } from './authoring-brief.ts';
 import { draftProblems } from './draft-shape.ts';
 import { withDefaults } from './plan-defaults.ts';
 import type { RunChecks } from './plan-ir.ts';
@@ -45,6 +45,14 @@ test('where the replies of earlier runs could not be fetched the task says so, w
   const text = told({ status: 'unavailable_from_hub', unavailable_reason: '合成：Hub 没有答复' });
   assert.ok(text.includes('## Runs of this case before this compile\nIt is not known whether there are any: no reply of a device to this case from before this compile is here.\n') && !text.includes('合成：Hub'), text);
   assert.ok(!told({ status: 'none_found' }).includes('Runs of this case before this compile'));
+});
+
+test('how the recomposition says the expected result is seen stands with what it found, and nothing where it says nothing', () => {
+  const text = writerTask({ brief: briefOf(), knowledge, seen: '执行 show widget w1，看状态一栏' });
+  assert.ok(text.includes('nobody has confirmed them.\nHow the expected result is seen, by its reading: 执行 show widget w1，看状态一栏\nHow the words of the author are carried over:'), text);
+  assert.ok(!writerTask({ brief: briefOf(), knowledge }).includes('How the expected result is seen'));
+  const record = (method: unknown) => ({ expected_results: { method } });
+  assert.deepEqual([seenBy(record({ kind: 'declared', text: ' 看状态 ' })), seenBy(record({ kind: 'missing', text: null })), seenBy({}), seenBy(null)], ['看状态', null, null, null]);
 });
 
 test('a condition stands under what it is to the writer: to be set up, taken as settled, or not settled, whatever its status says beside', () => {

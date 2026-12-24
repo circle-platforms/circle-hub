@@ -354,6 +354,12 @@ export function carriedOver(record: unknown): CarriedOver[] {
   return isRecord(record) ? adaptationPartsOf(adaptationRows(record).map((one) => ({ ...one, path: one.path ?? '' }))) : [];
 }
 
+/** How a record says that the expected result is seen (method.text of record-file.md). It was left out of the task of a writer (11,500 characters of thinking of eight writers and analysts of 3.42.1). */
+export function seenBy(record: unknown): string | null {
+  const results = isRecord(record) && isRecord(record.expected_results) ? record.expected_results : {}, said = isRecord(results.method) ? results.method.text : null;
+  return typeof said === 'string' && said.trim() ? said.trim() : null;
+}
+
 function preconditionRows(record: Record<string, unknown>): Array<{ row: Record<string, unknown>; path?: string }> {
   return (Array.isArray(record.preconditions) ? record.preconditions : []).flatMap((row, index) => isRecord(row) ? recordParts(row, `/preconditions/${index}`) : []);
 }

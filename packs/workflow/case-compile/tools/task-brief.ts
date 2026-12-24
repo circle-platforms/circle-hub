@@ -25,6 +25,7 @@ import {
   COMPILE_BRIEF_SCHEMA,
   validateCompileBrief,
   carriedOver,
+  seenBy,
   commandPath,
   policyOf,
   extractOriginalAtoms,
@@ -748,7 +749,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     brief = renderWriterTask({
       autoid: compileBrief?.identity.autoid || caseRef, item: itemId, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem), round, out: outPath,
       held: await heldPlan(cwd.canonical, outPath, options.held), passes, ...(passed ? { passed: passed.section } : {}), ...(options.refusedPass ? { refusedPass: JSON.parse(options.refusedPass) as RefusedPass } : {}), ...(options.note?.trim() ? { note: options.note.trim() } : {}), rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling),
-      brief: compileBrief ?? null, knowledge, carried: carriedOver(recompositionRecordOf(siblingItem, runCtx?.late ?? null)), rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), sessions: await sessionsOf(cwd.canonical, latest?.deviceEvidence), unrecorded: unrecordedAttribution,
+      brief: compileBrief ?? null, knowledge, carried: carriedOver(recompositionRecordOf(siblingItem, runCtx?.late ?? null)), seen: seenBy(recompositionRecordOf(siblingItem, runCtx?.late ?? null)), rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), sessions: await sessionsOf(cwd.canonical, latest?.deviceEvidence), unrecorded: unrecordedAttribution,
       specifications: runCtx ? await specificationsOf(cwd.canonical, runCtx.directory) : [], reads: await hostReads(cwd.canonical, devices, hostShellOf({ allowed: calls })), calls, checks: runCtx ? await checksOfRun(runCtx.directory) : null, references: (options.given ?? '').split('\n').map((line) => line.trim()).filter(Boolean),
       tools: writerTools({ skillDir: packReal, run: runArg ?? '<run dir>', out: outPath, host: hostRead }),
       workDir: cwd.canonical, scope: scopeText, lines: [...sent, ...await askedCommands(cwd.canonical, options.priorNotes, outPath)],

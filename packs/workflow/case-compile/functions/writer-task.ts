@@ -38,6 +38,8 @@ export interface WriterTaskInput {
   branchNotes?: readonly string[];
   held: HeldPlan | null; note?: string; rulings: readonly string[];
   brief: CompileBriefV1 | null; knowledge: BriefKnowledge | null; carried: readonly CarriedOver[];
+  /** How the record of the recomposition says the expected result is seen (seenBy). */
+  seen?: string | null;
   /** The runs of the case, oldest first, the log of each, and the sessions of the last one as they were returned. */
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>; sessions: Readonly<Record<string, string>>; unrecorded: PriorAttributionItem | null;
   /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed; `refusedPass`: the one of them whose plan an audit sent back. */
@@ -110,6 +112,7 @@ function conditions(input: WriterTaskInput): string[] {
   };
   const row = (one: (typeof rows)[number]): string[] => [...words(one).map((line, n) => (n ? `  ${line}` : `- ${one.atom ? `[${one.atom}] ` : ''}${line}`)), ...one.prerequisites.filter((line) => !/^(?:tree|src|rec):/.test(line)).map((line) => `  ${oneLine(line)}`), ...(one.part?.missing_fact ? [`  Not known: ${oneLine(one.part.missing_fact)}${one.part.next_action ? `. Next: ${oneLine(one.part.next_action)}` : ''}`] : []), ...(one.part?.conflicts?.length ? [`  In conflict: ${one.part.conflicts.map(oneLine).join('; ')}`] : [])];
   const out = [
+    ...(input.seen ? [`How the expected result is seen, by its reading: ${oneLine(input.seen)}`] : []),
     ...(input.carried.length ? ['How the words of the author are carried over:', ...input.carried.map((part) => `- [${part.atom}] ${oneLine(part.adapted_text ?? part.action).replace(/[。.]$/, '')}${part.commands.length ? `. Commands: ${part.commands.map((line) => `\`${line}\``).join(', ')}` : ''}${part.conditions.length ? `. It holds where: ${part.conditions.map(oneLine).join('; ')}` : ''}`)] : []),
     ...CONDITIONS.flatMap(([kind, heading]) => { const own = rows.filter((one) => kindOf(one) === kind); return own.length ? [heading, ...own.flatMap(row)] : []; }),
     ...(original.recomposition.unresolved_unknowns.length ? ['Left open:', ...original.recomposition.unresolved_unknowns.map((text) => `- ${shortReference(oneLine(text))}`)] : []),
