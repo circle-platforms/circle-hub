@@ -6,13 +6,14 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { currentTargetBuilds, envelopeOf, givenBookingOf, hubRunReader, main, NotReady, OpenWait, settledBooking, startRunWaiting, versionBeingRead, type CallTool, type ReadRun, type ToolAnswer, type WaitOptions } from './open-compile.ts';
+import { currentTargetBuilds, envelopeOf, givenBookingOf, hubRunReader, hubTools, main, NotReady, OpenWait, settledBooking, startRunWaiting, versionBeingRead, type CallTool, type ReadRun, type ToolAnswer, type WaitOptions } from './open-compile.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileMindmap, compileProjection } from '../testing/tool-projection.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { neededProblems } from '../pack-files.ts';
 import { MANIFEST_DOC } from '../functions/test-support.ts';
+import { INTERNAL, pausedClock, scriptedHub } from '../testing/scripted-hub.ts';
 
 const BOOKING = 'run_01bookingbookingbooking0', BOOKING_B = 'run_01bookingbookingbooking1', RECOMPOSE = 'run_01recomposerecompose00', PLAN = 'run_01planplanplanplanplan00';
 const said = (envelope: Record<string, unknown>, failed = false): ToolAnswer => ({ failed, text: `合成答复\n供模型引用\n${JSON.stringify(envelope)}`, envelope });
@@ -680,6 +681,14 @@ test('start_run waits while the Hub reads: the same arguments again every 30 s w
   const none = clock(), once: unknown[] = [];
   await assert.rejects(startRunWaiting(async (_name, given) => { once.push(given); return READING('/version'); }, { ...none.wait, budgetMs: 0 })(args), (e: unknown) => e instanceof OpenWait && e.payload.waited_seconds === 0);
   assert.deepEqual([once.length, none.slept, none.lines], [1, [], []]);
+});
+
+test('a start_run that the Hub itself failed to carry out is sent again where it carries a client key, and only there: a second one without a key could open another run', async (t) => {
+  for (const [key, starts, paused, code] of [['synthetic-key', 2, [5_000], undefined], [undefined, 1, [], 65]] as const) {
+    const hub = await scriptedHub(t, (_args, before) => (before ? { says: PLANNED.envelope! } : INTERNAL)), clock = pausedClock();
+    const answer = await startRunWaiting(hubTools(hub.origin, 'synthetic-token-1234'), { now: clock.timing.now, sleep: clock.timing.pause })({ pack: 'case-compile', ...(key ? { client_key: key } : {}) }).catch((error: unknown) => error as NotReady);
+    assert.deepEqual([hub.starts.length, clock.paused, answer instanceof NotReady ? answer.exitCode : undefined], [starts, paused, code], String(key));
+  }
 });
 
 test('open-compile asks the Hub again while it reads the manuals and the command tree, opens the compile when it has read them, and says nothing of the waiting on the standard output', async () => {

@@ -16,7 +16,7 @@ import { readLateFile } from '../functions/late.ts';
 import { UNJUDGED_FILE } from '../functions/round-position.ts';
 import { cutAs, inBatches, readBatchRuns } from '../functions/batch-runs.ts';
 import { replaceFile } from '../functions/whole-file.ts';
-import { envelopeOf, hubTools, readStdinLines, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
+import { envelopeOf, hubTools, readStdinLines, refusalWords, startRunKeyed, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { failedHandIn, submitPlansDir } from './submit-plans.ts';
 
 const USAGE = "open-merge.ts --hub <MCP地址> --open <open-compile.json> --plans <收拢的计划目录> --model <模型> --out <工作目录> [--batch <批号> [--without <autoid,...>]] [--after-sec <秒>]";
@@ -319,7 +319,7 @@ export async function openMergeStep(
     const record = sources.find((row) => row.slot === 'recomposition_run');
     if (typeof record?.reference !== 'string') throw new MergeRefused('脚本编写运行没有绑定用例重组运行的记录，开不了脚本合并运行');
     if (!state.workbook) throw new MergeRefused('合并状态缺少已上传的工作簿引用');
-    const started = await call('start_run', {
+    const started = await startRunKeyed(call, deps.retry?.timing)({
       pack: 'case-compile', product: state.product, build: state.build, predecessor: judged, knowledge_of: planRun,
       ...(state.client_key ? { client_key: state.client_key } : {}),
       parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), plan_run: judged },

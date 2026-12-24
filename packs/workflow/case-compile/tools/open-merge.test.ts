@@ -14,7 +14,8 @@ import { GENERATOR, generateWorkbook } from '../functions/generate.ts';
 import { PlanNotLowered } from '../functions/plan-ir.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { withParts, writeBatchRuns } from '../functions/batch-runs.ts';
-import type { CallTool, ToolAnswer } from './open-compile.ts';
+import { INTERNAL, pausedClock, scriptedHub } from '../testing/scripted-hub.ts';
+import { hubTools, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { MERGE_STATE_SCHEMA, SUBMIT_SECONDS, main, openMerge, openMergeStep, unsatisfied, envelopeRefusal, MergeRefused, type OpenMergeDeps } from './open-merge.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', RECOMPOSE = 'run_01recomposerecompose00', MERGE = 'run_01mergemergemergemerge0';
@@ -177,6 +178,16 @@ test('merge uses the frozen recomposition result when there is no late file', as
   assert.equal(third.done, false);
   const start = h.calls[1]!.args as { inputs: Record<string, unknown> };
   assert.deepEqual(start.inputs.recomposition_result, { reference });
+});
+
+test('the start of a merge run that the Hub itself failed to carry out is sent again with the key it was saved with, and then ends the step as something that passes; the next call of the step goes on with that key', async (t) => {
+  const dir = await world(), clock = pausedClock(), d = makeDeps({ plan: answerOf(ROWS('pending')), merge: answerOf(ROWS('satisfied')) }), h = hub({ upload_file: UPLOADED, start_run: STARTED });
+  for (const _step of ['submit_plan', 'build_and_upload_workbook']) assert.equal((await step(dir, h.connect, d.deps)).code, 0);
+  const down = await scriptedHub(t, () => INTERNAL), failed = await step(dir, () => hubTools(down.origin, 'synthetic-token-1234'), { ...d.deps, retry: { timing: clock.timing } });
+  assert.deepEqual([failed.code, failed.out, clock.paused, down.starts.length, new Set(down.starts.map((args) => args.client_key)).size], [SYSEXITS.EX_UNAVAILABLE, '', [5_000, 15_000, 45_000], 4, 1]);
+  assert.match(failed.err, /^暂时不可用：Hub 没有做成 start_run 调用：Hub 内部错误/);
+  assert.equal((await step(dir, h.connect, d.deps)).json.metadata.merge_run, MERGE);
+  assert.equal(h.calls.at(-1)!.args.client_key, down.starts[0]!.client_key);
 });
 
 test('crashed start_merge_run resumption never re-opens a second merge_run on Hub', async () => {
