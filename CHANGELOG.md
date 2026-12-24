@@ -4,7 +4,7 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
-- `case-compile` 3.43.1 runs all cases of a compile together as soon as each has passed, reads a device again whose output changes from moment to moment, and says to people what is being done (decisions 404 to 406).
+- `case-compile` 3.43.2 runs all cases of a compile together as soon as each has passed, reads a device again whose output changes from moment to moment, and says to people what is being done (decisions 404 to 406).
   - Whole run: once every case has passed with the plan it has, or is out, all of them run in one workbook; the batches do not run as wholes before it. They do so only where the run of all cases was given up. In two deliveries of one compile those runs had taken 116 minutes and found nothing.
   - Repeated reads: where the contract of the executor has `repeat_methods`, a device command that only reads and whose checks ask for a text to be there is sent as `repeat_read`: again every 2 seconds until the text is there, 10 times and 60 seconds at the most. All texts of a step have to stand in the output of one and the same read. The program does it when it makes the workbook; plans and writers know nothing of it. The report names the checks that held only at a later read. On other executors the workbook stays as it was.
   - Texts for people: each step of the flow says what is being done (“正在……”), a renewal how far it is, and a stop gives one sentence of its own; the words of the tool stand beside it in `detail`, in English, for the model. A renewal no longer keeps the subagents waiting.
