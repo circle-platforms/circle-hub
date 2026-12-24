@@ -784,8 +784,8 @@
     },
     {
       "path": "functions/plan-ir.ts",
-      "sha256": "45acc2125212a7bbc3baa5ce76dadf6b818a25a580d2939ff0ce1a96a3462755",
-      "size": 28098
+      "sha256": "50749d4d1c14322b16e4374d7ee27d0c79a27af3d499a8d4ed3ab87663d7d8aa",
+      "size": 28575
     },
     {
       "path": "functions/plan-state.ts",
@@ -894,8 +894,8 @@
     },
     {
       "path": "functions/root-cause.ts",
-      "sha256": "bc218bf7f73eaea8946dc47c95ce8955db19334e7f8ab3034321ade6cbfe3574",
-      "size": 5392
+      "sha256": "50ed188571b318e4ba02801ef37192b1e47e34de22b8100336c2d291b9097d5b",
+      "size": 6146
     },
     {
       "path": "functions/round-position.ts",
@@ -994,8 +994,8 @@
     },
     {
       "path": "functions/stop-words.ts",
-      "sha256": "70c400b6327d9174451b7251a4ef012a7f4f0a924d47ba54352d4e584bd4ee5b",
-      "size": 5254
+      "sha256": "d55cc530e3a07aaf5fd2d4412cd57b8983a2418bc86afcb3fc1a1f6df3de7aa2",
+      "size": 5488
     },
     {
       "path": "functions/subagent-roles.ts",
@@ -1454,8 +1454,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "c631d521cab41d14815766f904d3a5c0183171390c1536d551f4658a7f9409fd",
-      "size": 95569
+      "sha256": "96549068e6d0965bd9bfc37eb22ca532faa939fb90ffff28a95c5d9a45dc56cb",
+      "size": 95867
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1614,13 +1614,13 @@
     },
     {
       "path": "tools/pipeline.cli.json",
-      "sha256": "4bb536d8ac322aecd04a26fb268ec995e19ef596c4ad404786baa1dd0e84a90e",
-      "size": 8202
+      "sha256": "3aa71a09b75179d14f8fc15b960016885ed40b2e2e238889871bafb4e8b033c8",
+      "size": 8373
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "bd187ad2aa2a3fc06d99fb3093fe9af296cb0f26fa3284a7047acf370ce2710c",
-      "size": 352402
+      "sha256": "6c00ca0dac6a71782025fd4617a88965bf74c897e63dc023177f5d66a8d19a18",
+      "size": 356577
     },
     {
       "path": "tools/plan-fields.md",
@@ -1684,13 +1684,13 @@
     },
     {
       "path": "workflows/compile-flow.commands.json",
-      "sha256": "27e668ee1bfbfdbf068fa1cb08866c8af372e538c665b290faf275849814db7b",
-      "size": 10192
+      "sha256": "8c41a8d495233229c832863e438184e27ca8e30bd2162703cb1e67f54dc95a19",
+      "size": 10231
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "0ae75ae3514ba0e920832fff27cb3b17e1e2b4b1d7ab1103e0af657233e23044",
-      "size": 98583
+      "sha256": "c6582e08ecbe061fbff5c4963e8c610f66c3da54d04db92f08e60bb94ad3ae7c",
+      "size": 99274
     }
   ]
 }

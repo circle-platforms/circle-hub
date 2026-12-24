@@ -29,6 +29,8 @@ export const STOPS = {
   hub_unjudged: '写好的自动化用例交给 Hub 检查，没有得到结论',
   // The words of the closing of such a case (CLOSING.ruled_defect of delivery.ts), which it is left out with.
   defect_ruled: '设备的缺陷，没有再重新编写',
+  // By these words too a case is left out, and stays so until a run is opened whose executor has the check (renew of tools/pipeline.ts).
+  check_lacking: '执行器没有预期结果需要的检查，有了以后再编译这一条',
 } as const;
 export type StopKind = keyof typeof STOPS;
 /**

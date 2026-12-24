@@ -34,7 +34,7 @@ import { hostShells, withHostWidth, type IsShell } from '../functions/host-width
 import { passesOfFailedPlans } from '../functions/same-plan.ts';
 import { compileRuns, newestVerdicts, printedNothing } from '../functions/device-runs.ts';
 import { absentNote } from '../functions/output-trial.ts';
-import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
+import { checksOfRun, isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { gather, isAmong, isPlan, ownFile, planDigest, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, parsePriorPlanSnapshot, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { asWritten, type RefusedPass } from '../functions/last-round.ts';
@@ -64,7 +64,8 @@ import { recordedSessionSyntaxRejected } from '../functions/session-rejections.t
 import { deviceDefectRulings } from '../functions/scope.ts';
 import { ownWordsIn, plainForm } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, CONFLICT_CLOSINGS_BEFORE, culprits, deviceOutputs, failed as failedRow, leftAsUnsupported, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
-import { auditOpen, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
+import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
+import { lackingCause } from '../functions/root-cause.ts';
 import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, inRun, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, mergedBatches, namesOf, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
@@ -77,6 +78,8 @@ export interface CaseState {
   recompose: { index: string; item: string }; plan: { index: string; item: string };
   stage: Stage; attempts: { recompose: number; write: number };
   stopped?: string; stop_kind?: StopKind; review?: string[];
+  /** The check that an expected result of the case needs and the executor did not have, by its kind in the form of a plan (checksOfRun). The case is out for it (STOPS.check_lacking) until a run is opened whose executor has it (renew). */
+  lacks?: string;
   device_passed?: boolean;
   /** The plan was taken along by a renewal, and no writer has had it since. */
   taken_along?: true;
@@ -106,8 +109,8 @@ export interface CaseState {
   /**
    * Set while the accepted recomposition of the case is handed in again to a new run of its pack (renew). Once the Hub has accepted it there the case goes on where
    * it was: `plan` is the finished plan ('ready') or the one its writer had handed in, which is checked and audited as it is; `carry` is the note for its writer.
-   * `taken` says that the record is the one taken along and not one made since. `waits` is the closing of a case that waits for a ruling: its record goes along, so
-   * that the ruling finds it in the run the compile is at, and the case stays out.
+   * `taken` says that the record is the one taken along and not one made since. `waits` is the closing of a case that waits for a ruling, or for a check of the executor: its record goes along, so
+   * that what it waits for finds it in the run the compile is at, and the case stays out.
    */
   after_record?: { taken?: true; plan?: 'ready' | 'handed_in'; passed?: true; carry?: string; unanswered?: string; waits?: string };
   device_rounds?: number;
@@ -206,8 +209,8 @@ export interface PipelineState {
   /** hosts: every host a plan can use. A state of 3.42 has three of them here and all of them in packages. */
   host_reads?: { booking: string; inventory: string; bed?: string; hosts: string[]; packages?: string[]; files: Record<string, string>; asked: Record<string, number>; tries?: Record<string, number> };
 }
-/** `autoid`: the mind map's id of the case the task is for; a display names the subagent by it. */
-export interface Action { label: string; subagent_type: string; description: string; autoid?: string }
+/** `autoid`: the mind map's id of the case the task is for; a display names the subagent by it. `lacks`, of a writer: the kinds of checks that a plan can name and the executor of the run does not have, where there are any. */
+export interface Action { label: string; subagent_type: string; description: string; autoid?: string; lacks?: string[] }
 export interface Step {
   actions: Action[]; running: string[]; ready: string[]; stopped: Array<{ label: string; reason: string }>; queued: number; all_done: boolean; message: string;
   /** By stage, the cases that will still be handed a task of that stage: those not there yet. The tasks in `actions` and those at work are not counted. */
@@ -607,7 +610,8 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   if (decisions.length) c.told = decisions; else delete c.told;
   if (held === 'passed') c.passed_sha256 = c.draft_sha256; else if (held === 'ran') c.ran_sha256 = c.draft_sha256;
   c.stage = 'writing'; c.attempts.write = attempt; delete c.left_nothing; delete c.old_tools; delete c.pending; delete c.judge_gate; delete c.device_passed; delete c.taken_along; delete c.first_findings; delete c.passed_before; c.audits = 0;
-  c.action = taskFor(c, 'write', WRITER, brief.stdout.trim());
+  const lacks = await lackedChecks(state.plan_dir);
+  c.action = { ...taskFor(c, 'write', WRITER, brief.stdout.trim()), ...(lacks.length ? { lacks } : {}) };
   return c.action;
 }
 const READS_PER_COMPILE = 40, PACKAGES_PER_COMPILE = 12, READ_WAIT_MS = 600_000, READ_MISSES_END = 3, READ_TRIES = 3;
@@ -753,6 +757,8 @@ const noteFor = (c: CaseState, note?: string) => {
   return [decision, failed].filter(Boolean).join('; ') || undefined;
 };
 const runIndex = (c: CaseState) => c.run_index ?? c.plan.index;
+/** The kinds of checks that a plan can name and the executor of a run does not have. None where the run does not say what its executor does. */
+const lackedChecks = async (planDir: string): Promise<string[]> => (await checksOfRun(planDir))?.lacks ?? [];
 /** reason: what was said, in the words of whoever said it. kind: what the people who read the delivery are told of it (stop-words.ts). */
 function stop(c: CaseState, reason: string, kind?: StopKind) {
   c.stage = 'stopped'; c.stopped = reason; delete c.pending; delete c.hub_away;
@@ -1740,14 +1746,16 @@ function sameAgain(c: CaseState): string | null {
  * its round, and a rework does not send the plan of the last round to the device again, unless it may be the same (sameAgain) and the writer handed it in: one that
  * says it is blocked did not. A new file is checked and audited as any other, the one of a writer that used all its requests too. A call that ended without a hand-back
  * and left no new file says nothing of the case: nothing of it changes, and no other writer is sent for it (decision 388). A writer that used up its requests (`usedUp`) was answered each time: where it left
- * no new file the round of the case is over, without the one further writer, which would have as many requests for the same task.
+ * no new file the round of the case is over, without the one further writer, which would have as many requests for the same task. One that says which check of the executor an expected result lacks (`lacks`) ends the case,
+ * whatever is in the file: no writer and no round changes what the executor has.
  */
-async function writerLeft(c: CaseState, notReturned?: string, blocked = false, usedUp = false): Promise<'plan' | 'nothing' | 'unanswered'> {
+async function writerLeft(c: CaseState, notReturned?: string, blocked = false, usedUp = false, lacks?: string): Promise<'plan' | 'nothing' | 'unanswered'> {
   // Undefined: a file that cannot be taken. writeEnded says why.
   const file = writerFile(c), found = await writerPlan(file).catch(() => undefined), bytes = found?.bytes ?? null;
   const asFound = c.draft_sha256 === undefined ? undefined : bytes ? isPlan(c.draft_sha256, bytes) : c.draft_sha256 === '';
   if (asFound === false) { delete c.audit_note; delete c.audit_before; delete c.hub_refused; delete c.refused_pass?.again; }
   if (notReturned === undefined || usedUp || asFound === false) delete c.taken_up;
+  if (lacks !== undefined) { c.lacks = lacks; stop(c, lackingCause(lacks), 'check_lacking'); return 'nothing'; }
   const nothing = (reason: string, forWriter: string): 'nothing' => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
   const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan as it was' : 'wrote no plan file';
   if (notReturned !== undefined) {
@@ -1768,21 +1776,26 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false, u
 /**
  * A finished subagent's label. With defer a recomposer that ended is only checked and its bytes kept: the workflow gives the labels of the recomposers that ended
  * together, all but the last with defer, and the last label without it hands the records of every batch in once (and what the others kept with it).
- * Of a writer: `notReturned`, how its call ended without a hand-back; `blocked`, that it handed back that it left no plan; `usedUp`, that its call ended because it had used up its model requests.
+ * Of a writer: `notReturned`, how its call ended without a hand-back; `blocked`, that it handed back that it left no plan; `usedUp`, that its call ended because it had used up its model requests;
+ * `lacks`, the check that it named with `blocked`, which an expected result needs and the executor does not have.
  */
-export async function next(state: PipelineState, finished: string, g: Gates, defer = false, notReturned?: string, blocked = false, usedUp = false): Promise<Step> {
+export async function next(state: PipelineState, finished: string, g: Gates, defer = false, notReturned?: string, blocked = false, usedUp = false, lacks?: string): Promise<Step> {
   const match = /^(重组|编写|审计) (\d+)$/.exec(finished.trim());
   if (!match) throw new ExitFailure('invalid_parameters', `--finished 写派发时的标签，形如“重组 03”“编写 03”或“审计 03”（看到 ${finished.slice(0, 40)}）`, '传入正确标签后重试', { exitCode: SYSEXITS.EX_USAGE });
   const c = state.cases.find((row) => row.k === match[2]);
   const expected: Stage = match[1] === '重组' ? 'recomposing' : match[1] === '编写' ? 'writing' : 'auditing';
   if (!c || c.stage !== expected || c.deferred_record) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}${c.deferred_record ? '，它的重组记录已经收下' : ''}` : '没有这一条'}`, '检查状态文件里的阶段和序号后重试');
-  const ofWriters = notReturned !== undefined ? '--not-returned' : blocked ? '--blocked' : usedUp ? '--used-up' : null;
+  const ofWriters = notReturned !== undefined ? '--not-returned' : blocked ? '--blocked' : usedUp ? '--used-up' : lacks !== undefined ? '--lacking-check' : null;
   if (ofWriters !== null && expected !== 'writing') throw new CallFailure('invalid_parameters', `${ofWriters} 收到 --finished ${finished}，只适用于编写标签`, `写编写标签（如“编写 03”），或不写 ${ofWriters}`);
   if (defer && expected !== 'recomposing') throw new CallFailure('invalid_parameters', `--defer yes 收到 --finished ${finished}，只适用于重组标签`, '写重组标签（如“重组 03”），或不写 --defer');
   const actions: Action[] = [];
   const grouped = defer || state.cases.some((row) => row.deferred_record);
   if (usedUp) notReturned = '编写子代理用完了请求次数';
-  const left = expected === 'writing' ? await writerLeft(c, notReturned, blocked, usedUp) : 'plan';
+  if (lacks !== undefined) {
+    const kinds = await lackedChecks(state.plan_dir);
+    if (!blocked || !kinds.includes(lacks)) throw new CallFailure('invalid_parameters', `--lacking-check 收到 ${lacks.slice(0, 40)}${blocked ? '' : '，没有和 --blocked yes 一起写'}；这次编译的执行器没有的检查：${kinds.join('、') || '无'}`, '和 --blocked yes 一起写其中一种，或不写这个选项');
+  }
+  const left = expected === 'writing' ? await writerLeft(c, notReturned, blocked, usedUp, lacks) : 'plan';
   if (left === 'unanswered') return { ...summary(state, []), nothing_left: true };
   const action = left === 'nothing' ? null : grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
   if (left === 'plan' && notReturned !== undefined && (c.stage as Stage) === 'stopped') c.stopped = `${notReturned}\n${c.stopped}`.slice(0, NOTE_CHARS);
@@ -2091,6 +2104,8 @@ const exclude = (c: CaseState, why: string) => {
   c.stage = 'excluded'; c.excluded = why; delete c.pending; delete c.passed_in; delete c.whole; delete c.passed_before; delete c.failed_in;
   // The user has settled what became of the case: no round to come and no call that is waited for brings it back.
   if (why === CLOSING.ruled_defect) { delete c.stopped; delete c.stop_kind; delete c.next_round; delete c.waits_to_end; delete c.gave_up; }
+  // What people are told goes with the closing: it is gone where the record of the case went to a new recomposition run and was accepted there.
+  if (why === STOPS.check_lacking) { c.stopped = lackingCause(c.lacks); c.stop_kind = 'check_lacking'; } else delete c.lacks;
 };
 const scopeCard = (): Promise<string> => readFile('scope.md', 'utf8').catch(() => '');
 /** The closing a case is left out with, also while its record is on its way to a new recomposition run. */
@@ -2725,7 +2740,7 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   delete state.volume;
   for (const c of due) {
     const kind = c.stop_kind, record = kind === 'record_unjudged' || kind === 'record_unanswered' ? await readSubmittedFileBytes(deferredFile(state, c), 'file').catch(() => null) : null;
-    delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.hand_in; delete c.next_round;
+    delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.hand_in; delete c.next_round; delete c.lacks;
     if (anew.includes(c)) {
       // It never had a record that the Hub took: that is where it begins again.
       const recorded = c.record_accepted || c.attempts.write > 0;
@@ -2950,7 +2965,9 @@ function ofRecord(plan: unknown, proof: unknown, judged = false): unknown {
 /** The closings after which a case is not run again before someone rules on it, as the delivery report says. A new pack is no ruling. */
 const AWAITS_RULING: ReadonlySet<string> = new Set([CLOSING.author_conflict, ...CONFLICT_CLOSINGS_BEFORE, CLOSING.unsupported, UNSUPPORTED_CLOSING_BEFORE]);
 /** Those with which a case can stay out through a renewal: its accepted record goes along to the runs that are opened then, for the day it comes back. */
-const staysOutWith = (closing: string | undefined): boolean => closing !== undefined && (AWAITS_RULING.has(closing) || closing === CLOSING.ruled_defect);
+const staysOutWith = (closing: string | undefined): boolean => closing !== undefined && (AWAITS_RULING.has(closing) || closing === CLOSING.ruled_defect || closing === STOPS.check_lacking);
+/** Whether a case is out, or has just stopped, because the executor lacks a check that it needs. */
+const lacksCheck = (c: CaseState): boolean => c.lacks !== undefined && (c.stage === 'stopped' && c.stop_kind === 'check_lacking' || leftFor(c) === STOPS.check_lacking);
 
 /**
  * Goes on with the compile of this folder under the pack that is installed now (decision 261): what the folder holds is kept, and the Hub
@@ -2963,7 +2980,8 @@ const staysOutWith = (closing: string | undefined): boolean => closing !== undef
  * plan that was handed in and not judged yet is judged now. One that an audit of the pack before sent back, and that nobody has changed since, is audited by this one before a writer gets it: the new audit
  * may let it go, and where it does not, the writer has its reason. A case a writer was at work on is written again. A case that waits for a ruling (AWAITS_RULING)
  * stays out, and is written again once scope.md holds one for it, or where its analysis did not give the conflict as the cause. A case whose failure the user has ruled a defect of the device stays out for as long as that
- * stands in scope.md, whatever stage it was at, and is written again once it does not. Nothing is set aside and nothing is deleted.
+ * stands in scope.md, whatever stage it was at, and is written again once it does not. A case that needs a check which its executor did not have stays out until the run that is opened here has an executor with that check. Nothing is
+ * set aside and nothing is deleted.
  *
  * With `recompose` the manuals or the recomposition pack were published again: a recomposition run is opened too, and what the compile has is compared case by
  * case. A record whose manual texts all stand as they were is handed in again without a model, and its plan goes on from there; any other is made again.
@@ -2984,7 +3002,9 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     c.record_accepted = true; exclude(c, waits);
   }
   const card = await scopeCard(), ruledOff = await ruledDefects(state, state.cases), waiting = state.cases.filter((c) => AWAITS_RULING.has(leftFor(c) ?? '') && !ruledOff.has(c));
-  const withdrawn = new Set(state.cases.filter((c) => leftFor(c) === CLOSING.ruled_defect && !ruledOff.has(c))), leftBefore = new Set([...waiting, ...ruledOff.keys(), ...withdrawn]);
+  // The executor had no check for what these expect. Whether the one of the run that is opened now has it is known when that run is open.
+  const lacking = state.cases.filter((c) => lacksCheck(c) && !ruledOff.has(c) && !decidedOn(c, STOPS.check_lacking, card));
+  const withdrawn = new Set(state.cases.filter((c) => leftFor(c) === CLOSING.ruled_defect && !ruledOff.has(c))), leftBefore = new Set([...waiting, ...ruledOff.keys(), ...withdrawn, ...lacking]);
   const ruled = new Set(waiting.filter((c) => decidedOn(c, leftFor(c), card)));
   // So does a case that was left out for a conflict its analyses had not settled: that of its last round alone named a line of a specification, or an earlier pack did not ask for the cause.
   const unsettled = new Set<CaseState>();
@@ -2995,7 +3015,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (shownUnsupported(await noteIn(c, last.notes))) c.excluded = CLOSING.unsupported;
     else if (!(await conflictSettled(c, last.notes))) unsettled.add(c);
   }
-  const staysOut = new Set(waiting.filter((c) => !ruled.has(c) && !unsettled.has(c)));
+  const staysOut = new Set([...waiting.filter((c) => !ruled.has(c) && !unsettled.has(c)), ...lacking]);
   // An earlier pack used up the rounds of a case whose last run shows what its manual says too: the device does not do this. New rounds would only show it again.
   const shownBefore: CaseState[] = [];
   for (const c of state.cases) if (c.stage === 'excluded' && c.gave_up !== undefined && !leftBefore.has(c) && !decidedOn(c, CLOSING.unsupported, card)) {
@@ -3009,16 +3029,17 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   for (const c of [...toRule, ...ruledOff.keys()]) staysOut.add(c);
   // Left out by whoever launched the compile, not by the flow: the cases the open record leaves out that the pipeline never had.
   const had = new Set(state.cases.map((c) => c.autoid)), leftOut = recordedExclude(open).filter((autoid) => !had.has(autoid));
-  const trees = launch.recompose ? await treesRead(state) : [], corrected: CaseState[] = [];
+  const trees = launch.recompose ? await treesRead(state) : [], corrected: CaseState[] = [], checkedNow: CaseState[] = [];
   const stayOut = (): void => {
     for (const [c, { why }] of waitsNow) if (staysOut.has(c)) exclude(c, why);
     // The record of one that was out before may be on its way to the run the compile is at. It goes on there (waitOutside).
+    for (const c of lacking) if (staysOut.has(c) && c.after_record?.waits === undefined) exclude(c, STOPS.check_lacking);
     for (const [c, words] of ruledOff) { c.defect_ruled = words; if (c.after_record?.waits === CLOSING.ruled_defect) continue; delete c.after_record; exclude(c, CLOSING.ruled_defect); }
   };
   const nobodyLeft = (): boolean => state.cases.every((c) => staysOut.has(c));
   const asItIs = (message: string): Step => { stayOut(); return { ...summary(state, []), message, kept: true }; };
-  const nothingToDo = (): string => { const wait = [...staysOut].filter((c) => !ruledOff.has(c) && !leftAsUnsupported(waitsNow.get(c)?.why ?? leftFor(c))).length, rest = staysOut.size - ruledOff.size - wait; return `没有要编译的用例，编译照原样留着：${[ruledOff.size && `${ruledOff.size} 条用户已认定是设备的缺陷`, rest && `${rest} 条设备不支持，手册或规格书也这样写明`, wait && `${wait} 条等用户决定`].filter(Boolean).join('，')}`; };
-  if (nobodyLeft() && !launch.recompose) return asItIs(nothingToDo());
+  const nothingToDo = (): string => { const out = [...staysOut].filter((c) => !ruledOff.has(c)), lack = out.filter((c) => lacking.includes(c)).length, wait = out.filter((c) => !lacking.includes(c) && !leftAsUnsupported(waitsNow.get(c)?.why ?? leftFor(c))).length, rest = out.length - lack - wait; return `没有要编译的用例，编译照原样留着：${[ruledOff.size && `${ruledOff.size} 条用户已认定是设备的缺陷`, rest && `${rest} 条设备不支持，手册或规格书也这样写明`, lack && `${lack} 条要等执行器有预期结果需要的检查`, wait && `${wait} 条等用户决定`].filter(Boolean).join('，')}`; };
+  if (nobodyLeft() && !launch.recompose && !lacking.length) return asItIs(nothingToDo());
   let base = '', opened: Awaited<ReturnType<typeof newPlanRun>>, tree: TreeTexts | null = null;
   for (;;) {
     let n = 1;
@@ -3034,19 +3055,26 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
       await rm(base, { recursive: true, force: true });
       throw error;
     }
-    if (!opened.recompose || !tree) break;
+    // What some of them wait for, the executor of this run has: they are taken in again.
+    const checks = lacking.some((c) => staysOut.has(c)) ? await checksOfRun(opened.planDir) : null, able = lacking.filter((c) => staysOut.has(c) && checks?.lacks !== undefined && !checks.lacks.includes(c.lacks!));
+    if (able.length) { await rm(base, { recursive: true, force: true }); for (const c of able) { staysOut.delete(c); checkedNow.push(c); } continue; }
+    if (!opened.recompose || !tree) {
+      if (!nobodyLeft()) break;
+      await rm(base, { recursive: true, force: true });
+      return asItIs(nothingToDo());
+    }
     // The Hub was reading the same manuals again: the runs the compile has read them already.
     if (await sameInputs([state.plan_dir, state.recompose_dir], [opened.planDir, opened.recompose.dir])) { await rm(base, { recursive: true, force: true }); return asItIs('手册、命令树和包都和这次编译用的相同，接着原来的编译做'); }
     // A conflict with a text of the manuals that is another one now is no conflict any more: the case is taken in again, as one that was ruled on.
     const gone: CaseState[] = [];
-    for (const c of staysOut) { const quoted = ruledOff.has(c) ? undefined : await conflictOf(state, c); if (quoted !== undefined && underTree(quoted, trees, tree).changed.length) gone.push(c); }
+    for (const c of staysOut) { const quoted = ruledOff.has(c) || lacking.includes(c) ? undefined : await conflictOf(state, c); if (quoted !== undefined && underTree(quoted, trees, tree).changed.length) gone.push(c); }
     if (!gone.length && !nobodyLeft()) break;
     await rm(base, { recursive: true, force: true });
     if (!gone.length) return asItIs(nothingToDo());
     for (const c of gone) { staysOut.delete(c); ruled.add(c); corrected.push(c); }
   }
   stayOut();
-  for (const c of [...ruled, ...withdrawn]) if (c.after_record?.waits !== undefined) delete c.after_record.waits;
+  for (const c of [...ruled, ...withdrawn, ...checkedNow]) if (c.after_record?.waits !== undefined) delete c.after_record.waits;
   recomposeRefused(state);
   // The manuals alone may be new: then the audit asks what it asked before.
   const packOf = async (dir: string): Promise<unknown> => { const run = await readJson(join(dir, 'run.json')).catch(() => null); return isRecord(run) ? run.pack : undefined; };
@@ -3094,7 +3122,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
       // A call without an answer is no verdict: the next recomposer is told what this one was, as where the renewal finds the case waiting for one or one at work on it.
       if (c.stopped !== undefined && c.stop_kind !== 'recompose_unanswered') delete c.carry;
       if (ran) { const same = sameAgain(c); if (same !== null) c.carry = same; }
-      delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision;
+      delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision; delete c.lacks;
       // One whose record was to be made again has no plan to go on with: the ready file is the plan of the record before.
       // The record of a case that waited could not go along: it is in place, for a recomposer to go on from.
       const taken = c.record_accepted !== false;
@@ -3197,8 +3225,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const what = opened.recompose
     ? `手册、命令树或用例重组工作流有了新版本：新开用例重组运行 ${opened.recompose.run} 和脚本编写运行 ${opened.target}（${opened.openFile}），${taken.length} 条用例引用的手册原文没有变，用例重组记录沿用、由 Hub 重新受理，其中 ${plansTaken} 条的自动化用例也沿用、重新检查，要审核的内容变了的重新审核${anew ? `；${anew} 条要重新做用例重组` : ''}`
     : `编译工作流有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的自动化用例原样沿用、由 Hub 重新检查${regated ? `，${regated} 条重新检查和审核` : ''}`;
-  const resting = state.cases.filter((c) => c.passed_before !== undefined).length;
-  const message = `${what}${toAudit ? `（${toAudit} 条在等审核）` : ''}${resting ? `；${resting} 条以前测试执行正确、自动化用例没有改，审核通过后这一轮不执行，交付时整份验证` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${corrected.length ? `，其中 ${corrected.map((c) => c.k).join('、')} 引用的手册原文已经改了，不再等决定` : ''}${withdrawn.size ? `，其中 ${[...withdrawn].map((c) => c.k).join('、')} 用户不再认定是设备的缺陷` : ''}${toAsk.length ? `；${toAsk.length} 条等作者或用户决定，不再编写（${toAsk.map((c) => c.k).join('、')}）` : ''}${refusedNow.length ? `；${refusedNow.length} 条设备不支持，手册或规格书也这样写明，不再编写（${refusedNow.map((c) => c.k).join('、')}）` : ''}${ruledOff.size ? `；${ruledOff.size} 条用户已认定是设备的缺陷，不再重新编写（${[...ruledOff.keys()].map((c) => c.k).join('、')}）` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的设备输出和分析重写` : ''}` : ''}。${step.message}`;
+  const resting = state.cases.filter((c) => c.passed_before !== undefined).length, stillLacking = lacking.filter((c) => staysOut.has(c));
+  const message = `${what}${toAudit ? `（${toAudit} 条在等审核）` : ''}${resting ? `；${resting} 条以前测试执行正确、自动化用例没有改，审核通过后这一轮不执行，交付时整份验证` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${corrected.length ? `，其中 ${corrected.map((c) => c.k).join('、')} 引用的手册原文已经改了，不再等决定` : ''}${checkedNow.length ? `，其中 ${checkedNow.map((c) => c.k).join('、')} 需要的检查执行器现在有了` : ''}${withdrawn.size ? `，其中 ${[...withdrawn].map((c) => c.k).join('、')} 用户不再认定是设备的缺陷` : ''}${toAsk.length ? `；${toAsk.length} 条等作者或用户决定，不再编写（${toAsk.map((c) => c.k).join('、')}）` : ''}${refusedNow.length ? `；${refusedNow.length} 条设备不支持，手册或规格书也这样写明，不再编写（${refusedNow.map((c) => c.k).join('、')}）` : ''}${ruledOff.size ? `；${ruledOff.size} 条用户已认定是设备的缺陷，不再重新编写（${[...ruledOff.keys()].map((c) => c.k).join('、')}）` : ''}${stillLacking.length ? `；${stillLacking.length} 条的预期结果需要执行器还没有的检查，不再编写（${stillLacking.map((c) => c.k).join('、')}）` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的设备输出和分析重写` : ''}` : ''}。${step.message}`;
   return { ...step, message };
 }
 
@@ -3732,10 +3760,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await withSettled(state, await resume(state, gates)));
     }
     if (command === 'next') {
-      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false, 'not-returned': false, blocked: false, 'used-up': false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] [--not-returned '<编写没有交回的事实>'] [--blocked yes] [--used-up yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false, 'not-returned': false, blocked: false, 'used-up': false, 'lacking-check': false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] [--not-returned '<编写没有交回的事实>'] [--blocked yes [--lacking-check <检查>]] [--used-up yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
       for (const name of ['defer', 'blocked', 'used-up']) if (a[name] !== undefined && a[name] !== 'yes') throw new CallFailure('invalid_parameters', `--${name} 收到 ${a[name]!.slice(0, 40)}，只能写 yes`, `写 --${name} yes，或不写这个选项`);
       const { state, gates } = await serviceState(a);
-      return reply(a.state, state, await withSettled(state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned'], a.blocked === 'yes', a['used-up'] === 'yes')));
+      return reply(a.state, state, await withSettled(state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned'], a.blocked === 'yes', a['used-up'] === 'yes', a['lacking-check'])));
     }
     if (command === 'collect') {
       const a = parseCliOptions(rest, { state: true, out: false, meanwhile: false, hub: false }, 'pipeline.ts collect --state <文件> [--out <计划目录> [--meanwhile yes]] [--hub <MCP地址>]') as Record<string, string>;

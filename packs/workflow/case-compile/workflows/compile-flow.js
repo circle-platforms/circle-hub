@@ -79,6 +79,8 @@ const WRITER_SCHEMA = {
     reason: { type: 'string', description: 'When blocked, the obstacle you observed, in one or two Chinese sentences without credentials or command output. When written, empty.' },
   },
 }
+// The pipeline names the kinds of checks that a plan can have and the executor of the run does not, from the contract of the run. Only where there are any can a writer hand one back.
+const writerSchema = (lacks) => (lacks?.length ? { ...WRITER_SCHEMA, properties: { ...WRITER_SCHEMA.properties, lacking_check: { type: 'string', enum: lacks, description: 'Optional, and only with outcome blocked: the check that an expected result of the author needs and this executor does not have.' } } } : WRITER_SCHEMA)
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
 // After one call without an answer: a user may have stopped it, or it used up its requests, and the model service need not be the reason.
 const afterOne = (does) => '再启动 compile-flow（参数不变），它' + does + '；如果是模型服务出错，请等服务恢复后再启动'
@@ -297,7 +299,7 @@ async function writeLoop(g, told) {
     if (stage in SENT) SENT[stage] += 1
     const writer = action.subagent_type === 'case-compile:compile-writer'
     const prompt = writer ? action.description + '\n\n' + HAND_BACK : action.description
-    running.set(action.label, invokeAgent(prompt, { agentType: action.subagent_type, label: shown(action.label, action.autoid), phase: stage, ...(writer ? { schema: WRITER_SCHEMA } : {}) }).then(result => {
+    running.set(action.label, invokeAgent(prompt, { agentType: action.subagent_type, label: shown(action.label, action.autoid), phase: stage, ...(writer ? { schema: writerSchema(action.lacks) } : {}) }).then(result => {
       // What a subagent hands back only ends its call. The pipeline reads and judges the file it left, also that of a writer who says it is blocked.
       const byItself = result.value !== null && result.value !== undefined
       if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
@@ -326,9 +328,9 @@ async function writeLoop(g, told) {
       if (action.subagent_type === 'case-compile:compile-writer') {
         // The file tells what the writer left: a plan it finished before its call ended is checked and audited like any other. A file as the writer found it can be the plan of the last
         // round handed in once more, or nothing at all, and only the writer says which. Its reason goes into no command and no log, for it can hold what the writer has read: Circle shows it with the subagent.
-        const blocked = byItself && result.value.outcome === 'blocked'
+        const blocked = byItself && result.value.outcome === 'blocked', lacking = blocked && action.lacks?.includes(result.value.lacking_check) ? result.value.lacking_check : null
         if (blocked) log(action.label + ' 的子代理交回“没有写成”，它说的原因见这个子代理的结果')
-        step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))) + (blocked ? ' --blocked yes' : '') + (usedUp ? ' --used-up yes' : ''), '处理 ' + action.label + ' 的结果'))
+        step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))) + (blocked ? ' --blocked yes' : '') + (lacking === null ? '' : ' --lacking-check ' + q(lacking)) + (usedUp ? ' --used-up yes' : ''), '处理 ' + action.label + ' 的结果'))
         if (!step.nothing_left) continue
       }
       if (fact !== null) { silent.set(action.label, { fact, since }); continue }

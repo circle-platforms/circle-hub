@@ -24,7 +24,9 @@ import { draftProblems } from './draft-shape.ts';
 import { allowedCall, parseProfile, type RuntimeProfile } from './profile.ts';
 import { frozenSourceTexts } from './quote-sources.ts';
 import { licensedAddressTexts } from './replacement-source.ts';
+import CHECKS from '../tables/blocks-format.json' with { type: 'json' };
 import { blockChecks, foundTimes, runtimeBlocks, stepOps } from './block-runtime.ts';
+import { STEP_OPS } from './slots.ts';
 import { isNumberOp } from './number-check.ts';
 import { parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import { loadRunObjects } from './source-materials.ts';
@@ -327,8 +329,11 @@ export async function resolvePlanWithRunDir(parsed: unknown, runDirectory: strin
   return lowered.ok ? { ok: true, value: lowered.value as unknown as Record<string, unknown>, wasIr: true } : lowered;
 }
 
-/** The checks the executor of a run carries out, by the op that a draft gives them, and the relations it tells between two kept outputs. Without an op the text is found. cells: it takes a cell out of a kept output, and a later command can have it. */
-export interface RunChecks { steps: string[]; blocks: string[]; relations: string[]; cells?: boolean }
+/**
+ * The checks the executor of a run carries out, by the op that a draft gives them, and the relations it tells between two kept outputs. Without an op the text is found. cells: it takes a cell out of a kept output, and a later command can have it.
+ * lacks: the kinds of checks that a plan can name, an op or a relation, and that this executor carries out nowhere, by its contract and its profile alone.
+ */
+export interface RunChecks { steps: string[]; blocks: string[]; relations: string[]; cells?: boolean; lacks?: string[] }
 export async function checksOfRun(runDirectory: string): Promise<RunChecks | null> {
   try {
     const run: unknown = JSON.parse(await readFile(join(runDirectory, 'run.json'), 'utf8'));
@@ -339,6 +344,7 @@ export async function checksOfRun(runDirectory: string): Promise<RunChecks | nul
     const cells = model.capture_registers === true && model.cell_inputs === true && (Array.isArray(model.cell_methods) ? model.cell_methods : []).some((row: unknown) => isRecord(row) && inputs.profile.allowed.some((call) => call.object === row.object && call.method === row.method));
     // A run that an earlier version of the pack opened froze a schema of the plan that has no place for a count, or for a range, in expects.
     const frozen = ['slots', 'schema', 'properties', 'plan', 'items', 'properties', 'data', 'properties', 'expects', 'items', 'properties'].reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), run), has = (field: string): boolean => isRecord(frozen) && field in frozen, taken = (op: string): boolean => !isNumberOp(op) || has('min');
-    return { steps: stepOps(inputs.contract, inputs.profile).filter((op) => taken(op) && (op !== 'found_times' || has('count'))), blocks: able.literal.map((row) => row.op).filter(taken), relations: able.relations, cells };
+    const steps = stepOps(inputs.contract, inputs.profile), runs = new Set([...steps, ...able.literal.map((row) => row.op), ...able.relations]);
+    return { steps: steps.filter((op) => taken(op) && (op !== 'found_times' || has('count'))), blocks: able.literal.map((row) => row.op).filter(taken), relations: able.relations, cells, lacks: [...STEP_OPS, ...CHECKS.relations].filter((kind) => !runs.has(kind)) };
   } catch { return null; }
 }
