@@ -12,7 +12,8 @@ import { numberCheck, numberSaidEnglish } from './number-check.ts';
 import { MISSING_STEP_TRUNCATION_MSG, type DeviceReturnEvidence, type PlanExpectSummary, type PriorAttributionItem, type PriorPlanSnapshot, type PriorRoundRecord, type StepDeviceExcerpt } from './rework-history.ts';
 
 const COMMAND_CHARS = 220, REPLY_LINES = 30, REPLY_CHARS = 2_600, LINE_CHARS = 260, SECTION_CHARS = 9_000, CAUSE_CHARS = 220, CUT_LINES = 4;
-const clip = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars)}... (${text.length - chars} more characters)` : text);
+/** Not cut for less than the note on the cut takes: "1 more characters" stood where one character was left out. */
+const clip = (text: string, chars: number): string => (text.length > chars + 40 ? `${text.slice(0, chars)}... (${text.length - chars} more characters)` : text);
 const clipMiddle = (text: string, chars: number): string => (text.length > chars + 40 ? `${text.slice(0, Math.floor(chars * 0.65))} ... ${text.slice(-Math.floor(chars * 0.35))}` : text);
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 /** A command as it was sent, a name of an exact length by the placeholder it was made from: one that is copied by hand goes wrong unnoticed. */
@@ -245,7 +246,7 @@ export function earlierRoundLines(rounds: readonly PriorRoundRecord[], logs: Rea
   const lines = rounds.map((record, i) => {
     const evidence = record.deviceEvidence;
     const cause = record.attribution?.cause ?? record.attribution?.judged, refused = [...(evidence ? notTaken(evidence).slice(0, 3) : []), ...record.gateRefusals.slice(0, 2).map((row) => `The Hub refused: [${row.code}] ${row.path}: ${clip(oneLine(row.message), 160)}`)];
-    return `- Round ${record.round}: ${evidence?.verdict ?? (record.gateRefusals.length ? 'refused by the Hub' : 'no run')}${missedBy(record, logs[i] ?? null)}${refused.map((text) => `. ${text}`).join('')}${cause ? `. The analysis then: ${clip(oneLine(cause), CAUSE_CHARS)}` : ''} [${[record.planSource && `plan ${record.planSource}`, evidence?.logFile && `log ${evidence.logFile}`, cause && oneLine(cause).length > CAUSE_CHARS && record.attribution?.sourceFile && `analysis ${record.attribution.sourceFile}`].filter(Boolean).join(', ')}]`;
+    return `- Round ${record.round}: ${evidence?.verdict ?? (record.gateRefusals.length ? 'refused by the Hub' : 'no run')}${missedBy(record, logs[i] ?? null)}${refused.map((text) => `. ${text}`).join('')}${cause ? `. The analysis then: ${clip(oneLine(cause), CAUSE_CHARS)}` : ''} [${[record.planSource && `plan ${record.planSource}`, evidence?.logFile && `log ${evidence.logFile}`, cause && oneLine(cause).length > CAUSE_CHARS + 40 && record.attribution?.sourceFile && `analysis ${record.attribution.sourceFile}`].filter(Boolean).join(', ')}]`;
   }).flatMap((line, i) => [line, ...passed(i + 1)]);
   const all = [...passed(0).map((line) => line.replace('Then', 'First')), ...lines];
   return all.length ? [`## Earlier rounds of this case${rounds.some((record) => record.planSource) ? '\nThe steps of a plan named here stand under slots.plan[0].data of its file.' : ''}`, ...all] : [];
