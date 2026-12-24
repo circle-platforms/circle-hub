@@ -355,8 +355,6 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   repeats: () => undefined,
   composedHead: (c) => c.args.composedHead,
   composed: (c) => (c.args.composedHead ? ['case.xlsx'] : undefined),
-  // Every scope is opened on the same mind map and counts these in the whole of it.
-  unnumbered: (c) => c.inputs.reduce<number | undefined>((most, { unnumbered = 0 }) => Math.max(most ?? 0, unnumbered) || undefined, undefined),
 };
 /** The fields of the report input, as the rules decide them. */
 export const MERGED_FIELDS = Object.keys(RULES) as Field[];

@@ -599,8 +599,6 @@ export interface ReportInput {
   composedHead?: string[];
   /** The names of the workbooks that are put together and have not run as a whole. */
   composed?: string[];
-  /** How many cases of the mind map have no automation number. No compile takes them. */
-  unnumbered?: number;
 }
 const title = (input: ReportInput, autoid: string): string => input.originals[autoid]?.title || '标题未知';
 const byProgram = (outcome: CaseOutcome, text: NoteText): boolean => outcome.claims_by_program?.includes(text) === true;
@@ -674,8 +672,6 @@ export function resultLine(input: ReportInput): string {
   const counts = `通过 ${passed} 条，没有通过 ${cases - passed - idle - faults} 条${idle ? `，这次没有执行 ${idle} 条` : ''}${faults ? `，因为编译工具的问题没有做完 ${faults} 条` : ''}。`;
   return whole === cases ? `测试脑图共 ${cases} 条测试用例：${counts}` : `测试脑图共 ${whole} 条测试用例，这次编译了其中 ${cases} 条：${counts}`;
 }
-/** Below the result. The owner was asked on 2026-12-24 whether a report is to say this: it is said here alone, and an empty list takes it out of the report and of the reply. */
-export const unnumberedLine = ({ unnumbered }: ReportInput): string[] => (unnumbered ? [`另有 ${unnumbered} 条没有自动化编号，没有编译。`] : []);
 /** The cases that passed and that a person should look at again, by what the reason is. The lists behind the counts are in delivery.json. */
 export function toReview(input: ReportInput): { rewritten: string[]; unmet: string[]; all: string[] } {
   const passed = input.assembly.cases.filter((outcome) => outcome.status === 'accepted').map((outcome) => outcome.autoid), having = (...lists: Array<Record<string, readonly unknown[]> | undefined>): string[] => passed.filter((id) => lists.some((list) => list?.[id]?.length));
@@ -734,7 +730,7 @@ export const keptInputBytes = (input: ReportInput): Uint8Array => Buffer.from(JS
 export function deliveryReport(input: ReportInput): string {
   const trust = trustLines(input);
   return [
-    `# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}${input.build ? `，构建 ${input.build}` : ''}`, '', resultLine(input), ...unnumberedLine(input), ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
+    `# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}${input.build ? `，构建 ${input.build}` : ''}`, '', resultLine(input), ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     ...causeLists(input).flatMap((list) => ['', `## ${list.heading}`, '', ...causeTable(list), ...(list.judged ? ['', CAUSE_BY_MODEL] : [])]),
     '', '## 交付的文件', '', ...fileLines(input),
     ...(trust.length ? ['', '## 使用结果前请注意', '', ...trust.map((line) => `- ${line}`)] : []),

@@ -218,7 +218,6 @@ function scopeInput(number: number, cases: CaseOutcome[], pass: Dispatch | null,
     claims: { [cases[0].autoid]: [{ case: 'claimed', bed: 'claimed' }] },
     logins: { [cases[0].autoid]: ['合成账号'] },
     unmet: { [cases[0].autoid]: ['precondition'] },
-    unnumbered: 2,
     clarificationBatch: lost.length ? { schema: 'clarification-batch@1', count: lost.length, questions: lost.map((c) => ({ autoid: c.autoid, title: titles[c.autoid], plan_run: RUN(20 + number), requirement: 'q', missing: 'm' })) } : undefined,
     ...over,
   };
@@ -305,7 +304,6 @@ test('what the scopes say per case is joined, what is counted is added, and what
   assert.deepEqual([merged.name, merged.generatedAt, merged.build, merged.judge, merged.files, merged.artifacts], [args.name, args.generatedAt, args.build, args.judge, args.files, args.artifacts]);
   assert.equal((merged as Input).composedHead, args.composedHead);
   assert.deepEqual([merged.composed, mergeReportInputs({ ...args, composedHead: undefined }).composed], [['case.xlsx'], undefined]);
-  assert.equal(merged.unnumbered, 2, 'every scope is opened on the same mind map');
   assert.equal(merged.repeats, undefined, 'the final delivery repeats no earlier delivery of a directory');
 });
 

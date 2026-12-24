@@ -66,12 +66,6 @@ test('where the plan that failed has passed as it is in another run, nothing is 
   assert.deepEqual(said(both({ closing: 'ruled_defect' }), note({ root_cause: '设备丢弃了合成请求。', attribution: 'target_side' })), ['设备丢弃了合成请求。', 'model']);
 });
 
-test('the cases of the mind map without an automation number are told in one line below the result, and only where there are any', () => {
-  const said = (unnumbered?: number) => { const made = input(failed(), undefined, unnumbered === undefined ? {} : { unnumbered }); return [deliveryReport(made), replyText('/out', ['delivery_report.md'], made.assembly.cases, made)]; };
-  for (const text of said(110)) assert.ok(text.includes('没有通过 1 条。\n另有 110 条没有自动化编号，没有编译。\n'), text);
-  for (const text of [...said(), ...said(0)]) assert.ok(!text.includes('自动化编号'), text);
-});
-
 test('an analysis that has not settled the cause gives none, and one without the sentence says what its code or its closing says', () => {
   assert.deepEqual(said(failed(), note({ attribution: 'unattributed', root_cause: '也许是设备，也许是环境。' })), [UNKNOWN_CAUSE, 'program']);
   const long = `${'合成的很长的经过，'.repeat(20)}最后没有得到预期的回答。`;
