@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { replyText } from '../tools/assemble-delivery.ts';
+import { recordFor } from '../recompose/tools/submit-records.ts';
+import { deliveryReport, type CaseOutcome, type ReportInput } from './delivery.ts';
+import { earlierBriefDigest, fidelityBrief } from './fidelity.ts';
+import { contradictionsOf, openIssueLine } from './open-issues.ts';
+
+const [FIRST, SECOND] = ['响应里只有合成地址甲', '响应里没有任何地址'];
+const atom = (id: string, kind: string, text: string) => ({ id, kind, text, content: text, reference: `src:${'a'.repeat(64)}/kityminder@1/n/${id}`, start: 0, end: text.length, after: [] });
+const item = { id: 'n/case', fields: { case_id: '990000000000000001', source_ref: 'src:' + 'a'.repeat(64), node: 'n/case', atoms: [atom('a1', 'action', '合成动作'), atom('a2', 'expectation', `${FIRST}，${SECOND}`)] } };
+const SPECIFICATION = 'src:' + 'c'.repeat(64);
+/** The record as the recomposer's file makes it. */
+const record = recordFor(item, { method: { kind: 'missing' }, open_issues: [
+  { atom_id: 'a2', missing: '两句互相排斥', contradicting_sentences: [FIRST, SECOND] },
+  { atom_id: 'a2', missing: '没有写怎么看', conclusion: '推断：看列表的第二列' },
+  { missing: '规格书不支持', specification_unsupported: true, source_ref: SPECIFICATION, quote: '合成功能不受支持。' },
+  { atom_id: 'a2', missing: '规格书说不报错', source_ref: SPECIFICATION, quote: '超过上限后不报错。' },
+] }, 'scripted');
+
+test('an open point reaches the writer with what the recomposer concludes, what the specification says and what the author said each named as that', () => {
+  const [asked, concluded, excluded, otherwise] = record.open_issues.map(openIssueLine);
+  assert.equal(concluded, '[atom a2] 没有写怎么看 | The recomposer concludes, and no source says: 推断：看列表的第二列');
+  assert.equal(excluded, `规格书不支持 | The recomposer judges that the specification does not support the function under test: “合成功能不受支持。” (${SPECIFICATION}). The plan checks what the author expects`);
+  assert.equal(otherwise, `[atom a2] 规格书说不报错 | The recomposer judges that the specification says otherwise than the author expects: “超过上限后不报错。” (${SPECIFICATION}). The plan checks what the author expects`);
+  for (const words of [`“${FIRST}” and “${SECOND}”`, 'The recomposer judges that these two sentences of the author exclude each other: ', 'The plan checks one of them, and its text says which']) assert.ok(asked!.includes(words), asked);
+  // What a record of an earlier pack says of the next step is its recomposer's own; whose turn it is says nothing to the writer.
+  assert.equal(openIssueLine({ atom: 'a1', missing: '缺口', next_action: '先查这个', audience: '编写模型', due: '脚本编写之前' }), '[atom a1] 缺口 | next: 先查这个');
+  assert.equal(openIssueLine('a plain sentence'), 'a plain sentence');
+});
+
+test('two sentences of the author that exclude each other, and one of the specification that says otherwise than he expects, are named with their case in the closing reply, and the delivery has nothing of them', () => {
+  const contradictions = { a: contradictionsOf(record) };
+  // That a function is not supported is settled by what the device says (unsupported.ts), and is no question to the author.
+  assert.deepEqual(contradictions.a, [{ sentences: [FIRST, SECOND], reason: '两句互相排斥' }, { sentences: [`${FIRST}，${SECOND}`], specification: '超过上限后不报错。', reason: '规格书说不报错' }]);
+  for (const none of [undefined, {}, { open_issues: [{ missing: '缺口' }, { contradicting_sentences: [FIRST] }] }]) assert.deepEqual(contradictionsOf(none), []);
+  for (const status of ['accepted', 'failed'] as const) {
+    const outcome: CaseOutcome = { autoid: 'a', status, history: [{ ordinal: 1, run: 'first', job: 'first', verdict: status === 'accepted' ? 'pass' : 'fail' }] };
+    const input = (over: Partial<ReportInput> = {}) => ({ name: 'synthetic', generatedAt: 'synthetic', build: null, assembly: { cases: [outcome], totals: { cases: 1 }, pass: { items: ['a'] }, unsuccessful: null }, notes: { cases: { a: { judged: '合成说明', remedy: '合成下一步' } } }, originals: { a: { title: '合成用例', lines: [] } }, excluded: [], files: { pass: { sha256: 'a'.repeat(64) }, unsuccessful: null }, logs: {}, ...over }) as unknown as ReportInput;
+    const reply = replyText('/out', ['case.xlsx'], [outcome], input({ contradictions }));
+    for (const line of ['有 1 条用例的原话互相矛盾，或者和规格书的说法不一致（模型的判断，未经确认），请作者确认以哪一句为准：', `- a：用例的“${FIRST}”和“${SECOND}”互相排斥`, `- a：用例写“${FIRST}，${SECOND}”，规格书写“超过上限后不报错。”`]) assert.ok(reply.split('\n').includes(line), line + '\n' + reply);
+    assert.ok(!replyText('/out', ['case.xlsx'], [outcome], input()).includes('以哪一句为准'));
+    assert.equal(deliveryReport(input({ contradictions })), deliveryReport(input()));
+  }
+});
+
+test('the auditor of the plan is told which two sentences exclude each other, so that it does not send the plan back for the one it leaves out', () => {
+  const plan = { item: 'n/case', steps: [{ object: 'dut', method: 'command', args: ['show pool'] }], expects: [{ after: 1, op: 'found', text: 'pool' }] };
+  const asked = (of: typeof record) => fidelityBrief('n/case', of, plan)!.expectations.flatMap((row) => row.contradiction ?? []);
+  assert.equal(asked(record).length, 1, 'one row of the record says so');
+  assert.equal(asked(record)[0], `The recomposition judges that “${FIRST}” and “${SECOND}” exclude each other, so that a plan can check only one of them`);
+  // No release before this one knew of the row: what a judgment recorded with their brief is bound to stays the same.
+  const without = { ...record, open_issues: record.open_issues.slice(1) };
+  for (const version of ['@2', '1.3.0', '1.4.0'] as const) assert.equal(earlierBriefDigest(version, 'n/case', record, plan), earlierBriefDigest(version, 'n/case', without, plan));
+  // Any other record has the brief it had, and with it the digest that a verdict is bound to.
+  assert.deepEqual(fidelityBrief('n/case', without, plan)!.expectations, [{ expectation_id: 'a2', text: `${FIRST}，${SECOND}` }]);
+});

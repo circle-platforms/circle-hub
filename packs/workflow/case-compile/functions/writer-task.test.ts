@@ -19,12 +19,12 @@ const knowledge = { root: ROOT, lines: new Map(), parameters: new Map(), nodes: 
   node('/manual/widgets', [], [entry('/manual/widgets', '4', '部件创建后默认停用。', 'text')]),
 ]) } as unknown as BriefKnowledge;
 const MANUAL = `tree:${ROOT}/manual/widgets@${hash('4')}`;
-const item = (preconditions: unknown[]) => ({ id: 'doc:01', fields: { autoid: '990000000000000401', title: '查看状态', path: ['文档', '部件', '查看状态'], expected_nodes: [], recomposition: { receipt: `rec:${hash('b')}`, record: {
+const item = (preconditions: unknown[], issues: unknown[] = []) => ({ id: 'doc:01', fields: { autoid: '990000000000000401', title: '查看状态', path: ['文档', '部件', '查看状态'], expected_nodes: [], recomposition: { receipt: `rec:${hash('b')}`, record: {
   schema: 'recompose-record@2', test_case_identifier: { id: '990000000000000401', title: '查看状态' }, traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: '查看部件' }, { id: 'a2', kind: 'expectation', text: '状态为启用' }] },
-  expected_results: { slots: [] }, preconditions, open_issues: [{ missing: '部件的名称没有写', next_action: '取一个名称', audience: '编写模型', due: '编写之前' }],
+  expected_results: { slots: [] }, preconditions, open_issues: [{ missing: '部件的名称没有写', next_action: '取一个名称', audience: '编写模型', due: '编写之前' }, ...issues],
   test_inputs: { actions: [{ atom_id: 'a1', adaptation: { parts: [{ action: 'structural_completion', adapted_text: '查看部件的状态', commands: ['show widget w1'], command_refs: [], equivalence_reason: '', equivalence_refs: [`tree:${ROOT}/commands/show/widget@${hash('3')}`], load_bearing: false, conditions: [] }] } }] } } } } });
 const pre = (more: Record<string, unknown>) => ({ id: 'p1', atom_id: 'a1', status: 'missing', adjudication_state: 'missing_prerequisite', summary: '先创建并启用部件', source_refs: [MANUAL], ...more });
-const briefOf = (preconditions: unknown[] = [pre({})]): CompileBriefV1 => buildCompileBrief({ item: item(preconditions), index: '01', knowledge, policy: null })!;
+const briefOf = (preconditions: unknown[] = [pre({})], issues: unknown[] = []): CompileBriefV1 => buildCompileBrief({ item: item(preconditions, issues), index: '01', knowledge, policy: null })!;
 const sections = (text: string): string[] => [...text.matchAll(/^## (.*)$/gm)].map((hit) => hit[1]!);
 
 test('the task begins with the author\'s words and one sentence on what the plan is for, and gives each fact once', () => {
@@ -35,13 +35,18 @@ test('the task begins with the author\'s words and one sentence on what the plan
   for (const once of ['先创建并启用部件', '部件创建后默认停用。', '部件的名称没有写', 'show widget w1', 'node check-plan.ts --file 01.json']) assert.equal(text.split(once).length, 2, once);
   // A locator takes a reference whose hashes are cut to twelve characters.
   assert.ok(text.includes(`- tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)}\n  部件创建后默认停用。`) && !/[0-9a-f]{64}/.test(text));
-  assert.ok(text.includes('- 部件的名称没有写 (next: 取一个名称)') && !text.includes('owner:'));
+  assert.ok(text.includes('- 部件的名称没有写 | next: 取一个名称') && !text.includes('编写模型') && !text.includes('编写之前'), 'whose turn it is says nothing to the writer');
 });
 
 test('a condition stands under what it is to the writer: to be set up, taken as settled, or not settled, whatever its status says beside', () => {
   const text = writerTask({ brief: briefOf([pre({}), pre({ id: 'p2', adjudication_state: 'settled', summary: '没有写数量，本记录取 5' }), pre({ id: 'p3', adjudication_state: 'underdetermined', summary: '没有写看哪一侧' })]), knowledge });
   const at = ['Has to be set up first:\n- [a1] 先创建并启用部件', 'What it takes as settled:\n- [a1] 没有写数量，本记录取 5', 'Not settled:\n- [a1] 没有写看哪一侧'].map((words) => text.indexOf(words));
   assert.ok(at.every((place, n) => place > (at[n - 1] ?? 0)), `${at} ${text}`);
+});
+
+test('an open point that quotes a specification cites it by the cut reference, as the task does elsewhere', () => {
+  const text = writerTask({ brief: briefOf([pre({})], [{ atom: 'a2', missing: '规格书另有说法', quote: '状态只有停用', source_ref: `src:${hash('5')}` }]), knowledge });
+  assert.ok(text.includes(`“状态只有停用” (src:${'5'.repeat(12)})`) && !/[0-9a-f]{64}/.test(text), text);
 });
 
 test('an address of the author that the environment does not have is named, with the field that records what takes its place', () => {

@@ -10,7 +10,8 @@ import { caseAnomalyClassification, caseConclusion, caseDisposition, CLOSING, cl
 const STATEMENT = '合成规格书：这个组件不支持健康检查间隔';
 const SAID = 'synthetic device says the interval is not available here';
 const DEVICE = 'APV(config)#widget health interval 10\n' + SAID + '\nAPV(config)#';
-const marked = { open_issues: [{ missing: STATEMENT, next_action: '按原样编写', audience: '编写模型', due: '脚本编写之前', specification_unsupported: true }] };
+const QUOTE = '合成组件：不支持间隔设置。';
+const marked = { open_issues: [{ missing: STATEMENT, next_action: '按原样编写', audience: '编写模型', due: '脚本编写之前', specification_unsupported: true, source_ref: 'src:' + 'a'.repeat(64), quote: QUOTE }] };
 const outcome = (status: CaseOutcome['status'] = 'failed'): CaseOutcome => ({ autoid: 'c1', status, history: [{ ordinal: 1, run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', job: 'j'.repeat(64), verdict: status === 'failed' ? 'fail' : 'inconc' }] });
 const notes = (over: Partial<Notes['cases'][string]> = {}): Notes => ({ cases: { c1: { judged: '设备明确拒绝这项功能（模型的判断，未经确认）', remedy: '由用户裁定', attribution: 'target_side', evidence: SAID, ...over } } });
 const close = (value: CaseOutcome, given: Notes, texts = [DEVICE], records: ReadonlyMap<string, unknown> | null = new Map([['c1', marked]])) =>
@@ -23,13 +24,14 @@ const reportOf = (closed: CaseOutcome, given: Notes): ReportInput => ({
 
 test('a failed case whose record is marked and whose analysis cites the refusal closes as unsupported, keeping what the record stated', () => {
   const closed = close(outcome(), notes());
-  assert.deepEqual([closed.problems, closed.cases[0].closing, closed.cases[0].rounds, closed.cases[0].unsupported], [[], 'unsupported', 1, { statement: STATEMENT }]);
+  assert.deepEqual([closed.problems, closed.cases[0].closing, closed.cases[0].rounds, closed.cases[0].unsupported], [[], 'unsupported', 1, { quotes: [QUOTE], statement: STATEMENT }]);
   assert.ok(Object.keys(CLOSING).includes('unsupported'));
 });
 
 test('without the mark, the cause, the failure or an evidence that stands, the case keeps the rules it had', () => {
   const plain = (value: CaseOutcome, given: Notes, texts?: string[], records?: ReadonlyMap<string, unknown> | null) => close(value, given, texts, records).cases[0].closing;
   assert.equal(plain(outcome(), notes(), [DEVICE], new Map([['c1', { open_issues: [{ missing: STATEMENT }] }]])), undefined, 'the same words without the registered field');
+  assert.equal(plain(outcome(), notes(), [DEVICE], new Map([['c1', { open_issues: [{ missing: STATEMENT, specification_unsupported: true }] }]])), undefined, 'a mark that names no place in the specification');
   assert.equal(plain(outcome(), notes(), [DEVICE], null), undefined, 'no record of the case');
   assert.equal(plain(outcome(), notes({ attribution: 'producer_error' })), undefined);
   assert.equal(plain(outcome(), notes({ evidence: 'synthetic device says something else' })), undefined);
@@ -53,6 +55,8 @@ test('the report states the fact with the device words and the recorded statemen
   assert.ok(!text.includes(labelOf('attribution', 'target_side')), 'the label of a defect is not what the case is closed as');
   const report = deliveryReport(input);
   assert.ok(report.includes(SAID) && report.includes(STATEMENT), report);
+  // The sentence of the specification was compared with it when the record was checked; what the model wrote beside it was not.
+  assert.ok(/规格书原话\*\*（重组时引用，已逐字检查）\n[^\n]*\n合成组件：不支持间隔设置。/.test(report) && report.indexOf(QUOTE) < report.indexOf(STATEMENT) && report.includes('模型的话，未经检查'), report);
   assert.ok((closingLine(closed) ?? '').startsWith(CLOSING.unsupported));
 });
 

@@ -245,7 +245,7 @@ export interface FidelityBrief {
    * plan has its reading of the expected results too. On 2026-12-24 all six auditors of three plans, who had only the one of the steps, wanted another number than the plan and sent it back. With this one
    * fact more six auditors of six let these plans go.
    */
-  author_steps: Array<{ n: string; text: string; read_as?: string; why?: string }>; expectations: Array<{ expectation_id: string; text: string; read_as?: string }>;
+  author_steps: Array<{ n: string; text: string; read_as?: string; why?: string }>; expectations: Array<{ expectation_id: string; text: string; read_as?: string; contradiction?: string[] }>;
   addresses?: string[]; services?: readonly string[]; blocks_left_out?: string; blocks: BriefBlock[]; lengths_counted_by_program?: LiteralLength[];
   answer: typeof AUDIT_ANSWER; brief_sha256: string;
 }
@@ -646,6 +646,19 @@ function addressLines(state: FidelityState, words: string, placed?: NonNullable<
 /** A run of the characters of a name that is long enough to be counted wrong by eye. */
 const NAME_RUN = /[A-Za-z0-9_][A-Za-z0-9._-]{31,}/g;
 
+/**
+ * Two sentences of the author that exclude each other, as the record of the recomposition says (open_issues, contradicting_sentences), beside the expected result they belong to:
+ * a plan can check one of them, and an auditor that is not told so finds a device that does not do the other.
+ */
+function withContradictions(expectations: FidelityBrief['expectations'], record: unknown): FidelityBrief['expectations'] {
+  const rows = expectations.map((row) => ({ ...row }));
+  for (const { atom, contradicting_sentences: pair } of isRecord(record) && Array.isArray(record.open_issues) ? record.open_issues.filter(isRecord) : []) {
+    const row = rows.find((one) => one.expectation_id === atom) ?? rows[0];
+    if (row && Array.isArray(pair) && pair.length === 2) (row.contradiction ??= []).push(`The recomposition judges that “${text(pair[0])}” and “${text(pair[1])}” exclude each other, so that a plan can check only one of them`);
+  }
+  return rows;
+}
+
 /** What the brief of a plan has, with the texts of a release and what that release knew of addresses, of services and of the reading of the expected results. */
 function briefBodies(item: string, original: unknown, plan: unknown, scope: AuditScope) {
   const read = readPlan(item, original, plan, scope, null);
@@ -666,7 +679,7 @@ function briefBodies(item: string, original: unknown, plan: unknown, scope: Audi
     author_steps, expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer: AUDIT_ANSWER,
     };
   };
-  return { today: bodyWith(ASKED, addressLines(state, words, scope.placed ?? []), scope.services ?? [], state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) }))), before: () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations), indices: new Set<unknown>(state.blocks.map((block) => block.index)) };
+  return { today: bodyWith(ASKED, addressLines(state, words, scope.placed ?? []), scope.services ?? [], withContradictions(state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) })), original)), before: () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations), indices: new Set<unknown>(state.blocks.map((block) => block.index)) };
 }
 
 /** What an auditor reads: the author's case, the plan in one form, and the question. */

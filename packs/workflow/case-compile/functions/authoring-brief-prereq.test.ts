@@ -138,6 +138,20 @@ test('grouped conditions and adaptations disclose each original status, command,
   assert.equal(validateCompileBrief(lost, item).ok, false, 'a refreshed digest does not prove all parts were kept');
 });
 
+test('the writer sees apart what the plan has to set up, what a source says and what the recomposer concludes', () => {
+  const item = itemWithSourceStates([]), record = item.fields.recomposition.record as Record<string, unknown>;
+  const row = (id: string, adjudication_state: string, status: string, summary: string) => ({ id, atom_id: 'a1', status, adjudication_state, summary, source_refs: ['source-' + id], adjudicated_by: null, exit: { owner: '程序', next: '继续' } });
+  record.preconditions = [row('says', 'settled', 'declared', '“间隔是两次探测之间的秒数”'), row('needs', 'missing_prerequisite', 'missing', '先启用合成功能')];
+  record.open_issues = [{ atom: 'a1', missing: '没有写多久生效', conclusion: '推断：马上生效', next_action: '编写时确定', audience: '编写模型', due: '脚本编写之前' }];
+  const text = renderCompileBriefMd(buildCompileBrief({ item, index: '16', knowledge: emptyKnowledge(), policy: null })!);
+  const inOrder = (phrases: string[]) => { const at = phrases.map((phrase) => text.indexOf(phrase)); assert.ok(at.every((place, index) => place > (at[index - 1] ?? -1)), JSON.stringify(at) + text); };
+  // The check of a record looks whether the sources exist, not whether they say that a condition is needed: many rows cite only the sentence of the author.
+  inOrder(['The recomposer judges that the steps need this and that the test case does not mention it. The plan sets it up:', '先启用合成功能', "The recomposer takes this from the sources behind it. What the sentence says beyond them is the recomposer's own:", '“间隔是两次探测之间的秒数”']);
+  inOrder(['没有写多久生效', 'The recomposer concludes, and no source says: 推断：马上生效']);
+  // Whose turn it is stands in every row and is the writer's; that nobody has confirmed the rows is said once, at the head.
+  for (const absent of ['adjudicated_by: null', '编写模型', '脚本编写之前', '程序']) assert.ok(!text.includes(absent), absent);
+});
+
 test('buildCompileBrief discloses when preconditions is missing instead of claiming none', () => {
   const item = {
     id: 'synth-doc:case-2',

@@ -19,7 +19,7 @@ import { dirname, join } from 'node:path';
 import { sha256Hex } from '../../../hub/records/api.ts';
 import { goodData } from '../../../packs/workflow/case-compile/functions/test-support.ts';
 import { attachRecompositionFields } from '../../../packs/workflow/case-compile/testing/recompose-hub-helper.ts';
-import { GOOD_EXPECTED, GOOD_STEP, mindmapOf, waitUntil, type CaseSpec, type CompileBed, type Submission } from './compile.ts';
+import { GOOD_EXPECTED, GOOD_STEP, SPEC_PAGE, mindmapOf, waitUntil, type CaseSpec, type CompileBed, type Submission } from './compile.ts';
 
 /** A case that the devices fail: the one at `at` (from 0) of batch `batch` (from 1), the first `rounds` times it runs in this launch, or after it passed `passes` times. */
 export interface CasePlace { scope?: number; batch: number; at: number }
@@ -120,6 +120,8 @@ const COMPILE_CACHE = process.env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'circle-h
 /** `STORY_TIMINGS=<file>`: one JSON line per command of the flow (its label, its tool, its milliseconds) and one for the flow, to see where a slow story spends its time. */
 const TIMINGS = process.env.STORY_TIMINGS;
 const SAID = (id: string): string => 'synthetic interval was not applied on pool-a ' + id;
+/** The sentence of the synthetic specification that a recomposer cites for a case the specification excludes. */
+export const SPEC_UNSUPPORTED = '不支持 telnet 协议。';
 /** What the client hands a workflow of a command's output: its first 80,000 bytes, then a line that says where the rest is (Circle 1.22.0). */
 const HANDED_BACK = 80_000;
 function handedBack(output: string): string {
@@ -165,7 +167,8 @@ const heavy = (bytes = 0): string => '；核对预期输出'.repeat(Math.ceil(by
  * device failure) whose failure analyst ends without handing its conclusion back, the first `times` times it is asked in this launch (the client then fails that call),
  * `revision` the batch at whose first recomposition the product's command tree gets a newer revision and the Hub reads it (the runs of the batches before it are
  * open by then, those of this batch are not), `unsupported` the cases (named like a device failure) the specification says are unsupported: their recomposition record says so
- * in the registered field, the devices refuse them in every round, and the failure analysis hands back that the target refuses (target_side) with the line the device said.
+ * in the registered field with a sentence of the specification, which this launch then binds (the titles of its cases name the requirement SPEC_PAGE.requirement), the devices
+ * refuse them in every round, and the failure analysis hands back that the target refuses (target_side) with the line the device said.
  */
 export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Promise<FlowRun> {
   const folder = options.folder ?? mkdtempSync(join(bed.scratch, 'flow-'));
@@ -212,6 +215,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     assert.ok(id, 'case position in the story: ' + JSON.stringify(place));
     return id;
   };
+  if (options.unsupported?.length) writeFileSync(join(folder, 'spec.json'), JSON.stringify([{ file: SPEC_PAGE.file, requirement: SPEC_PAGE.requirement, spec_quote: SPEC_PAGE.header, subject_quote: '合成需求 ' + SPEC_PAGE.requirement }]));
   /** The cases the specification says are unsupported: the devices refuse them in every round. */
   const refusedByDevice = (): Set<string> => new Set((options.unsupported ?? []).flatMap(place => idOf(place) ?? []));
   const chooseFailing = (): void => {
@@ -352,8 +356,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       }
       put(join(st.records_dir, c.recompose.index + '.json'), {
         item: item.id, method: { kind: 'declared', text: '配置健康检查命令后核对预期输出' + heavy(options.weight?.record), sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' },
-        // what a recomposer writes when the specification says the function is unsupported: the words of the specification in a row of the registered shape
-        ...(refusedByDevice().has(String(c.autoid)) ? { open_issues: [{ missing: '合成规格书写明：这个组件不支持健康检查间隔', next_action: '按作者原样编写，测试执行时由设备输出确认', audience: '编写模型', due: '脚本编写之前', specification_unsupported: true }] } : {}),
+        // what a recomposer writes when the specification says the function is unsupported: its own words, and beside them a sentence of the bound specification
+        ...(refusedByDevice().has(String(c.autoid)) ? { open_issues: [{ missing: '合成规格书写明：这个组件不支持健康检查间隔', specification_unsupported: true, source_ref: json(join(folder, st.recompose_dir, 'sources.json')).find((one: any) => one.slot === 'evidence').reference, quote: SPEC_UNSUPPORTED }] } : {}),
       });
       return 'done';
     }
@@ -457,6 +461,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', readFileSync(join(skill, 'workflows', 'compile-flow.js'), 'utf8').replace(/^export const meta = /, 'const meta = '));
   const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true,
     judge: options.judge ?? 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}),
+    ...(options.unsupported?.length ? { spec: 'spec.json' } : {}),
     ...(options.keepBooking ? { keep_booking: true } : {}), ...(options.stop ? { stop: true } : {}),
   };
   if (options.legacyScopes) {

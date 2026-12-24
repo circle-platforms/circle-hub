@@ -8,17 +8,19 @@ import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
 import { CLOSING } from '../../packs/workflow/case-compile/functions/delivery.ts';
-import { COMPILE_SKIP, autoids, caseSection, standardCases } from './support/compile.ts';
+import { COMPILE_SKIP, SPEC_PAGE, autoids, caseSection, standardCases } from './support/compile.ts';
 import { bed, json } from './support/flow-bed.ts';
-import { runCompileFlow } from './support/flow.ts';
+import { SPEC_UNSUPPORTED, runCompileFlow } from './support/flow.ts';
 
 const skip = COMPILE_SKIP;
+/** Their titles name the requirement of the specification that the launch binds. */
+const casesOf = (ids: readonly string[]) => standardCases(ids).map((one) => ({ ...one, title: `合成需求 ${SPEC_PAGE.requirement} ${one.title}` }));
 
 test('S12 整条流程：规格书写明不支持的用例照常写好、测试执行一次，设备输出一致后下一轮不再返工，交付报告写明这个事实和设备原话', { skip, timeout: 1_500_000 }, async () => {
   const count = 4, ids = autoids(count);
   // The December 20 rehearsal included a Python traceback in a host session. Its caret must not override the device's refusal.
   bed.gateway.behaviour.sessions = new Map([[ids[1], { 'client0.txt': 'client0# python3 probe.py\n  File "probe.py", line 1\n    misspelled source\n    ^\nSyntaxError: invalid syntax' }]]);
-  const ran = await runCompileFlow(bed, { cases: standardCases(ids), unsupported: [{ batch: 1, at: 1 }] });
+  const ran = await runCompileFlow(bed, { cases: casesOf(ids), unsupported: [{ batch: 1, at: 1 }] });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   const state = json(join(ran.folder, 'pipeline.json')), stopped = ran.failed[0]!;
@@ -40,16 +42,16 @@ test('S12 整条流程：规格书写明不支持的用例照常写好、测试�
   const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
   assert.ok(existsSync(join(delivery, 'case.xlsx')), '其余用例在 case.xlsx 里');
   const summary = json(join(delivery, 'delivery.json')), row = summary.cases.find((one: any) => one.autoid === stopped);
-  assert.deepEqual([row.closing, row.closing_label, row.unsupported, summary.closings.unsupported, summary.incomplete], ['unsupported', CLOSING.unsupported, { statement: '合成规格书写明：这个组件不支持健康检查间隔' }, 1, false]);
+  assert.deepEqual([row.closing, row.closing_label, row.unsupported, summary.closings.unsupported, summary.incomplete], ['unsupported', CLOSING.unsupported, { quotes: [SPEC_UNSUPPORTED], statement: '合成规格书写明：这个组件不支持健康检查间隔' }, 1, false]);
   const section = caseSection(readFileSync(join(delivery, 'delivery_report.md'), 'utf8'), stopped);
   // the facts of the case: what the recomposition recorded of the specification, what the device said, and that it is the model's judgment
-  for (const fact of ['合成规格书写明：这个组件不支持健康检查间隔', 'synthetic interval was not applied on pool-a ' + stopped, '未经确认']) assert.ok(section.includes(fact), fact + '\n' + section);
+  for (const fact of [SPEC_UNSUPPORTED, '合成规格书写明：这个组件不支持健康检查间隔', 'synthetic interval was not applied on pool-a ' + stopped, '未经确认']) assert.ok(section.includes(fact), fact + '\n' + section);
   assert.deepEqual(await bed.held(), [], '测试环境已释放');
 });
 
 test('S12 整条流程：同一轮里一条规格书写明不支持的用例得到设备输出的确认、另一条照常没通过：前者停下，后者照常返工，两条都在交付报告里', { skip, timeout: 1_500_000 }, async () => {
   const count = 4, ids = autoids(count);
-  const ran = await runCompileFlow(bed, { cases: standardCases(ids), unsupported: [{ batch: 1, at: 1 }], fail: [{ batch: 1, at: 2, rounds: 1 }] });
+  const ran = await runCompileFlow(bed, { cases: casesOf(ids), unsupported: [{ batch: 1, at: 1 }], fail: [{ batch: 1, at: 2, rounds: 1 }] });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual([...ran.failed].sort(), [ids[1], ids[2]], '设备第一轮拒绝了两条');

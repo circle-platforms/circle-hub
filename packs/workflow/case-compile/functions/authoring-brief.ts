@@ -25,6 +25,7 @@ import {
 import { MAX_ROUNDS } from './delivery.ts';
 import { scriptGuideLines, type ScriptGuide } from './script-method.ts';
 import { isRecord, wrapProseLine, CallFailure } from './text.ts';
+import { openIssueLine } from './open-issues.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
 export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; under?: string; unsettled?: string; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
@@ -734,7 +735,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   const out: string[] = [
     `# Authoring Brief ${index}: ${typeof fields.title === 'string' ? fields.title : ''}`,
     '',
-    `Pre-selected programmatically during download from items/${index}.json, run.json, and the locked command tree (not a plan). The recomposition conditions and open issues below are sentences the recomposition model wrote; adjudicated_by: null says that nobody has confirmed the condition. The rest was selected by the program and stands word for word: locked command-tree entries referenced by recomposition, parameter bounds and value_domains, verbatim manual parameter descriptions, product-declared undo rules, matching read-only forms, sibling syntaxes, other cited excerpts, and the plan file shell. Full recomposition record is in ${RECORDS_DIRECTORY}/${index}.json of the run directory, beside briefs/ (don't read late.json—it holds all items and its receipt changes per acceptance). Look up anything missing via cmd-lookup.ts --param/--heads instead of reading or searching raw knowledge/*.txt. Each entry begins with a "· Ref tree:..." heading line—that line is an annotation, not manual text; copy tree:... from it. Verbatim source text runs from the line below until the next "· Ref" or "# " line (preserving full-width punctuation and **); copy quotes contiguously from those text lines without annotations or ellipses. When a heading ends with "src <hex> line <a>-<b>", entries under that node follow source line order (adjacent lines are adjacent in the manual); entries without "src" follow Hub sort order rather than manual order.`,
+    `Pre-selected programmatically during download from items/${index}.json, run.json, and the locked command tree (not a plan). The recomposition conditions and open issues below are sentences the recomposition model wrote; nobody has confirmed one unless adjudicated_by stands under it. The rest was selected by the program and stands word for word: locked command-tree entries referenced by recomposition, parameter bounds and value_domains, verbatim manual parameter descriptions, product-declared undo rules, matching read-only forms, sibling syntaxes, other cited excerpts, and the plan file shell. Full recomposition record is in ${RECORDS_DIRECTORY}/${index}.json of the run directory, beside briefs/ (don't read late.json—it holds all items and its receipt changes per acceptance). Look up anything missing via cmd-lookup.ts --param/--heads instead of reading or searching raw knowledge/*.txt. Each entry begins with a "· Ref tree:..." heading line—that line is an annotation, not manual text; copy tree:... from it. Verbatim source text runs from the line below until the next "· Ref" or "# " line (preserving full-width punctuation and **); copy quotes contiguously from those text lines without annotations or ellipses. When a heading ends with "src <hex> line <a>-<b>", entries under that node follow source line order (adjacent lines are adjacent in the manual); entries without "src" follow Hub sort order rather than manual order.`,
     '',
     `Item ${String(item.id ?? '')}; locked root ${knowledge.root}.`,
     '',
@@ -801,28 +802,8 @@ export const PREREQ_STATES_UNREADABLE_REASON =
   'Cannot read record.preconditions (expected an array); this does not mean no prerequisites exist. Inspect the recomposition record shape before authoring.';
 export const RECOMPOSE_STATES_ORIGIN = 'record.preconditions' as const;
 
-export function formatRecomposeUnknown(u: unknown): string {
-  if (typeof u === 'string') return u;
-  if (!isRecord(u)) return '';
-  const atom = typeof u.atom === 'string' && u.atom ? u.atom : '';
-  const missing = typeof u.missing === 'string' && u.missing ? u.missing : '';
-  const reason = typeof u.reason === 'string' && u.reason ? u.reason : '';
-  const nextAction = typeof u.next_action === 'string' && u.next_action ? u.next_action : '';
-  const audience = typeof u.audience === 'string' && u.audience ? u.audience : '';
-  const due = typeof u.due === 'string' && u.due ? u.due : '';
-  const body = [missing, reason].filter(Boolean).join('; note: ');
-  if (atom || body || nextAction || audience || due) {
-    const prefix = atom ? `[atom ${atom}] ` : '';
-    const details: string[] = [];
-    if (nextAction) details.push(`next: ${nextAction}`);
-    if (audience) details.push(`owner: ${audience}`);
-    if (due) details.push(`due: ${due}`);
-    if (body && details.length > 0) return `${prefix}${body} (${details.join('; ')})`;
-    if (body) return `${prefix}${body}`;
-    return `${prefix}${details.join('; ')}`;
-  }
-  return JSON.stringify(u);
-}
+/** An open point of the recomposition for the writer: what nobody says and what the recomposer concludes stand apart (functions/open-issues.ts). */
+export const formatRecomposeUnknown = openIssueLine;
 
 export type CompileBriefMode = 'initial' | 'rework_gate' | 'rework_device' | 'fidelity_fix';
 
@@ -1471,14 +1452,22 @@ export function renderPrerequisiteLines(prereqs: CompileBriefV1['materials']['pr
 /** What a condition of a record is to the writer: something to set up, something the recomposer takes as settled, or neither. A condition without a state says it by its status. */
 export const conditionKind = (row: BriefPrecondition): 'to_set_up' | 'settled' | 'open' =>
   row.state === 'missing_prerequisite' || row.state === '' && row.part?.status === 'missing' ? 'to_set_up' : row.state === 'settled' ? 'settled' : 'open';
+const CONDITION_GROUPS = [
+  ['to_set_up', 'The recomposer judges that the steps need this and that the test case does not mention it. The plan sets it up'],
+  ['settled', 'The recomposer takes this from the sources behind it. What the sentence says beyond them is the recomposer\'s own'],
+  ['open', 'Not settled by the recomposer'],
+] as const;
 function renderPreconditionRows(rows: readonly BriefPrecondition[]): string[] {
   const out: string[] = [];
-  for (const pre of rows) {
-    const part = pre.part, detail = part ? `, ${part.path}${part.id ? `, id ${part.id}` : ''}${part.status ? `, status ${part.status}` : ''}` : '';
-    out.push(...wrapProseLine(`  · Source: recomposition record (${pre.origin ?? RECOMPOSE_STATES_ORIGIN})${pre.state ? `, state ${pre.state}` : ''}, atom ${pre.atom}${detail}: `, pre.reason || 'Declared prerequisite'));
-    for (const line of pre.prerequisites) out.push(...wrapProseLine('    - ', line));
-    if (part) for (const [field, value] of Object.entries(part)) {
-      if (field !== 'path' && field !== 'id' && field !== 'status') out.push(...wrapProseLine(`    ${field}: `, typeof value === 'string' ? value : JSON.stringify(value)));
+  for (const [kind, heading] of CONDITION_GROUPS) {
+    const own = rows.filter((row) => conditionKind(row) === kind);
+    if (own.length) out.push(`  ${heading}:`);
+    for (const pre of own) {
+      out.push(...wrapProseLine(`  · [atom ${pre.atom}] `, pre.reason || 'Declared prerequisite'));
+      for (const line of pre.prerequisites) out.push(...wrapProseLine('    - ', line));
+      for (const [field, value] of Object.entries(pre.part ?? {})) {
+        if (!['path', 'id', 'status', 'exit'].includes(field) && value !== null) out.push(...wrapProseLine(`    ${field}: `, typeof value === 'string' ? value : JSON.stringify(value)));
+      }
     }
   }
   return out;

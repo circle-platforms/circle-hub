@@ -10,29 +10,32 @@ import { confirmedUnsupported, markedUnsupported, saysUnsupported, statedUnsuppo
 // words of a sentence written for a reader.
 
 const row = { missing: 'the specification says: the widget does not support interval', next_action: 'author as usual', audience: 'writer', due: 'before authoring' };
-const marked = { open_issues: [{ ...row, specification_unsupported: true }] };
+const cited = { ...row, specification_unsupported: true, source_ref: 'src:' + 'a'.repeat(64), quote: 'the widget does not support interval' };
+const marked = { open_issues: [cited] };
 const REFUSAL = 'APV(config)#widget health interval 10\nsynthetic device says the interval is not available here\nAPV(config)#';
 const note = (over: Partial<CaseNote> = {}): CaseNote => ({ judged: 'j', remedy: 'r', attribution: 'target_side', evidence: 'synthetic device says the interval is not available here', ...over });
 const base = (over: Partial<UnsupportedCase> = {}): UnsupportedCase => ({ record: marked, verdict: 'fail', ran: true, note: note(), deviceTexts: [REFUSAL], ...over });
 
-test('the mark is the registered field of an open_issues row and nothing else', () => {
+test('the mark is the registered field of an open_issues row with the place it cites, and nothing else', () => {
   assert.equal(markedUnsupported(marked), true);
   assert.equal(unsupportedRows(marked).length, 1);
   for (const unmarked of [
     { open_issues: [row] },
-    { open_issues: [{ ...row, specification_unsupported: false }] },
-    { open_issues: [{ ...row, specification_unsupported: 'true' }] },
+    { open_issues: [{ ...cited, specification_unsupported: false }] },
+    { open_issues: [{ ...cited, specification_unsupported: 'true' }] },
+    // Without the place nothing compared it with the specification: of seven such marks in one compile three were wrong.
+    { open_issues: [{ ...row, specification_unsupported: true }] }, { open_issues: [{ ...cited, quote: undefined }] }, { open_issues: [{ ...cited, source_ref: ' ' }] },
     { open_issues: [{ ...row, missing: 'the specification states that the function is unsupported' }] },
     { open_issues: [] }, { open_issues: 'specification_unsupported' }, {}, null, undefined, 'specification_unsupported',
   ]) assert.equal(markedUnsupported(unmarked), false, JSON.stringify(unmarked));
-  assert.equal(markedUnsupported({ open_issues: [row, { ...row, specification_unsupported: true }] }), true, 'one marked row among others');
+  assert.equal(markedUnsupported({ open_issues: [row, cited] }), true, 'one marked row among others');
 });
 
-test('what the marked rows say is kept for a report, once each, whatever its words', () => {
-  assert.equal(statedUnsupported(marked), row.missing);
-  assert.equal(statedUnsupported({ open_issues: [{ ...row, specification_unsupported: true }, { ...row, specification_unsupported: true }, { ...row, missing: 'another', specification_unsupported: true }, { ...row, missing: 'unmarked' }] }), row.missing + '；another');
-  assert.equal(statedUnsupported({ open_issues: [{ specification_unsupported: true }] }), '');
-  assert.equal(statedUnsupported(null), '');
+test('what the marked rows say is kept for a report, once each: the sentences of the specification apart from the words of the model', () => {
+  assert.deepEqual(statedUnsupported(marked), { quotes: [cited.quote], statement: row.missing });
+  assert.deepEqual(statedUnsupported({ open_issues: [cited, cited, { ...cited, missing: 'another', quote: 'a second sentence' }, { ...row, missing: 'unmarked' }] }), { quotes: [cited.quote, 'a second sentence'], statement: row.missing + '；another' });
+  assert.deepEqual(statedUnsupported({ open_issues: [{ ...cited, missing: undefined }] }), { quotes: [cited.quote], statement: '' });
+  assert.deepEqual(statedUnsupported(null), { quotes: [], statement: '' });
 });
 
 test('the device confirms what the specification says when the case ran and failed and the analysis attributes it to the target with evidence of the device output', () => {

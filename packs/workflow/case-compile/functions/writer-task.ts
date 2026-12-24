@@ -100,7 +100,7 @@ function conditions(input: WriterTaskInput): string[] {
   const out = [
     ...(input.carried.length ? ['How the words of the author are carried over:', ...input.carried.map((part) => `- [${part.atom}] ${oneLine(part.adapted_text ?? part.action).replace(/[。.]$/, '')}${part.commands.length ? `. Commands: ${part.commands.map((line) => `\`${line}\``).join(', ')}` : ''}${part.conditions.length ? `. It holds where: ${part.conditions.map(oneLine).join('; ')}` : ''}`)] : []),
     ...([['to_set_up', 'Has to be set up first:'], ['settled', 'What it takes as settled:'], ['open', 'Not settled:']] as const).flatMap(([kind, heading]) => { const own = rows.filter((one) => conditionKind(one) === kind); return own.length ? [heading, ...own.flatMap(row)] : []; }),
-    ...(original.recomposition.unresolved_unknowns.length ? ['Left open:', ...original.recomposition.unresolved_unknowns.map((text) => `- ${oneLine(text).replace(/; owner: [^;)]*(; due: [^;)]*)?\)$/, ')')}`)] : []),
+    ...(original.recomposition.unresolved_unknowns.length ? ['Left open:', ...original.recomposition.unresolved_unknowns.map((text) => `- ${shortReference(oneLine(text))}`)] : []),
     ...(brief.materials.prerequisites.from_product_catalog.length ? ['The product catalogue asks for:', ...brief.materials.prerequisites.from_product_catalog.map((text) => `- ${oneLine(text)}`)] : []),
   ];
   if (manual.length) out.push('What the manual says at the places that these sentences rest on. A locator names such a place by the reference before the words:', ...manual.map((entry) => `- ${shortReference(entry.reference)}\n  ${clip(entry.statement.trim(), STATEMENT_CHARS).replace(/\n/g, '\n  ')}`));
