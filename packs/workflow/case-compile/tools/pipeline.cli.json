@@ -361,6 +361,14 @@
       "type": "text"
     },
     {
+      "name": "english",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<base64>",
+      "type": "text"
+    },
+    {
       "name": "not-returned",
       "required": false,
       "kind": "string",
