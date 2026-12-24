@@ -74,7 +74,7 @@ const WRITER_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['outcome', 'reason'],
   properties: {
     outcome: { type: 'string', enum: ['written', 'blocked'], description: 'written: the plan file holds the plan you hand in, and its self-check has run. blocked: an obstacle keeps you from handing in a plan.' },
-    reason: { type: 'string', description: 'When blocked, the obstacle you observed, in one or two Chinese sentences without credentials or command output. When written, what you could not settle, or empty.' },
+    reason: { type: 'string', description: 'When blocked, the obstacle you observed, in one or two Chinese sentences without credentials or command output. When written, empty.' },
   },
 }
 const again = '再启动 compile-flow（参数不变），它从状态接着做'

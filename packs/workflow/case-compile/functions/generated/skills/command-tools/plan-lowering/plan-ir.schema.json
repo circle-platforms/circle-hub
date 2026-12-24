@@ -31,6 +31,13 @@
       "type": "string",
       "minLength": 1
     },
+    "unsettled": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "address_bindings": {
       "type": "object",
       "additionalProperties": {

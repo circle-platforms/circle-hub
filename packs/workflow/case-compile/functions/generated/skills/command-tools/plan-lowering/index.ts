@@ -17,7 +17,7 @@ export interface IrHostFile { path: string; content?: string; from?: string }
 export interface IrCall { object: string; method: string; args: string[]; keywords: Record<string, string | number>; file?: IrHostFile }
 export interface ManualCleanupSpec { step_or_block_id: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason: string; rationale: string }
 export interface ModelPlanIr {
-  schema: 'plan-ir@1'; item: string; handling: string; reason?: string; text?: string;
+  schema: 'plan-ir@1'; item: string; handling: string; reason?: string; text?: string; /** For the next writer of the case: nothing of it is lowered. */ unsettled?: string[];
   address_bindings?: Record<string, AddressBindingSpec>; cleanup_mode?: CleanupMode; manual_cleanup_blocks?: ManualCleanupSpec[]; slot_bindings?: Array<{ slot: string; assertions: string[] }>;
   steps?: Array<{ id?: string; object: string; method: string; args: string[]; keywords: Record<string, string | number>; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; file?: IrHostFile }>;
   execution_requirements?: Array<{ after: number; expectation: string; criterion: string }>;

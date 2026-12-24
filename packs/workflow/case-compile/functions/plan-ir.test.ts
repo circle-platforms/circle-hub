@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { contractFixture } from '../testing/contract-lookup-fixture.ts';
-import { lowerPlanIrRecord, normalizeRunnerOptionKeywords, resolveGroupInputs } from './plan-ir.ts';
+import { withoutDefaults } from './plan-defaults.ts';
+import { formProblems, lowerPlanIrRecord, normalizeRunnerOptionKeywords, resolveGroupInputs } from './plan-ir.ts';
 import { decodeG, encodeG } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
 import type { RuntimeContract, RuntimeEntry } from './runtime-contract.ts';
 import type { AllowedCall, RuntimeProfile } from './profile.ts';
@@ -42,6 +43,15 @@ test('Plan IR lowers an exactly typed runner option to its runner integer withou
   const normalized = normalizeRunnerOptionKeywords(blocks, contract, profile);
   assert.deepEqual(normalized, { ...blocks, blocks: [{ ...block, call: hostCall(5) }] });
   assert.equal(block.call.keywords.timeout, '5');
+});
+
+// Thirteen of fourteen writers looked for a place for what they could not settle, and what one said when it handed the plan back was read by nobody.
+test('what a writer could not settle stands in its draft for the next one, and nothing of it is sent', () => {
+  const { run } = frozen(), told = { ...plan(), unsettled: ['合成：设备的回答里没有写单位'] }, lowered = lowerPlanIrRecord(told, { run }), without = lowerPlanIrRecord(plan(), { run });
+  assert.ok(lowered.ok && without.ok);
+  assert.deepEqual(lowered.value, without.value);
+  assert.deepEqual(withoutDefaults(told, undefined, null).unsettled, told.unsettled, 'the draft goes back to a writer with it');
+  assert.deepEqual(formProblems({ ...plan(), unsettled: '合成' }).map((row) => row.pointer), ['/unsettled']);
 });
 
 test('the runner option retains every noncanonical, unsafe or out-of-contract spelling', () => {

@@ -5,6 +5,7 @@ item*: string (non-empty) — The id of the case, as the task gives it
 handling*: "handled" | "skipped" — handled: there is a plan. skipped: there is none, and reason says why
 reason: string (non-empty) — With skipped: why the case has no plan, in Chinese, for the people who read the report
 text: string (non-empty) — One Chinese sentence: what this plan does
+unsettled: array of string (non-empty) — What you could not settle, one short Chinese sentence each, with the fact that is missing. The next writer of the case finds it here. No check reads it, and it is not sent
 address_bindings: object — The addresses of the test environment that the plan uses, each under a key of letters, digits and _. ${addr:<key>} stands for the address in a command, a program or a text that is looked for; an address of the environment that is written out there is refused:
   <name>: object:
     role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — custom: the address stands in literal. The other roles let the program choose: dut_interface an interface address of a device under test; client_host one of a host that is neither a device under test nor the console; backend_server one of a server or, with service, the address of that registered service whatever host it is on; leased_ip the lowest leased address. device, subnet, same_subnet_as, exclude_seats and service narrow the choice; of what is left an address on a segment of a device under test comes first, then the order of the executor's seats, the name of the host and the lowest address

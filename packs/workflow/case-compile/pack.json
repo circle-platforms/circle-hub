@@ -79,8 +79,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "5864587dddfd03a71ca2c37602b54360e13d9e6bfcb81d801ee3910de695271c",
-      "size": 4585
+      "sha256": "00b07eb5d83ed5e0e61700f526c74876b8238fc6713d62d30e273fcfe0b2edf0",
+      "size": 4584
     },
     {
       "path": "checks.json",
@@ -524,13 +524,13 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "933c9aceeba7f4ef9d2264ddd1da8af2d65aef9ed45b1857f00d618a17e215ba",
-      "size": 91154
+      "sha256": "35ef6fd39018e8d9713b2427a29f83542fed42b4a5020dfa85d824b303ab04c1",
+      "size": 91242
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
-      "sha256": "ba9bb38869096daa5476098e42572eff5bdead7c69ecaf7d8ca75deccd3fc564",
-      "size": 18448
+      "sha256": "350ff640f0b638b0f51c1d62c749ab684c3e3c31ed9f01581d19e3bcd43ba9b5",
+      "size": 18571
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
@@ -969,8 +969,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "edc204cb51624b436afe667a7f791607301443191e04c75a87bfeae08dd80c10",
-      "size": 37374
+      "sha256": "917c19171d404ca422cbd14a94642fedcae892e15c12911bfa1f8bf897b51287",
+      "size": 37375
     },
     {
       "path": "functions/subject.ts",
@@ -1354,8 +1354,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "c34cb1e39a1a06597b4a19e63a897054c43c41023185d0198d2d5297cda697a3",
-      "size": 15420
+      "sha256": "77f1e7dc76115ff36633cfcb7a0b1776413926bca669080a2cefafea2ad6c9c5",
+      "size": 15612
     },
     {
       "path": "tables/quotes.json",
@@ -1589,8 +1589,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "d5d47eebde733efe231964b8c3d79fd880e31be70ecc8f5eaaf5f8ce32637867",
-      "size": 16368
+      "sha256": "5d817245d4910dbce84a326f1280dcc085aac1723c8a3fe92cd7a76dcdce642c",
+      "size": 16583
     },
     {
       "path": "tools/record-file.md",
@@ -1654,8 +1654,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "7f12e5d1d83f341b250def2ea111708c27da9d217eada128b52815e415937704",
-      "size": 93115
+      "sha256": "1a2f20fa89d6445e2cbf73f2cb2b12765c9578477a4d28b1676ef69acb8df40a",
+      "size": 93085
     }
   ]
 }
