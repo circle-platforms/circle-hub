@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.5.12",
+  "version": "1.5.13",
   "kind": "workflow",
   "title": "用例重组",
   "description": "把测试脑图里的测试用例按锁定命令目录与手册整理为与测试环境解耦的重组记录，检查结构、逐字引文、命令语法与整批封批完整性",
