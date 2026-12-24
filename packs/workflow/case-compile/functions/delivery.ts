@@ -6,6 +6,7 @@ import type { PassedToo } from './same-plan.ts';
 import { STOPS } from './stop-words.ts';
 import { placeIn, type QuotePlace } from './specification-quote.ts';
 import { numberCheck, type NumberCheck } from './number-check.ts';
+import type { LaterRead } from './repeat-log.ts';
 import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, plainSentence, readableSentence, RECORDED_CAUSE, UNKNOWN_CAUSE } from './root-cause.ts';
 import type { DeliveryDisposition, EffectOutcome } from '../../../../contracts/generated/vocabulary.ts';
 import { labelOf, isAttribution, isVerdict, type Attribution, type Verdict } from './generated/vocabulary.ts';
@@ -581,6 +582,8 @@ export interface ReportInput {
   userRulings?:Record<string,Array<{source:string;target:string;ruling:string}>>;
   unsent?: Unsent[];
   checkpoints?: Record<string, ModelCheckpoint[]>;
+  /** By case, the steps whose texts a later read showed in the run that passed (repeat-log.ts). */
+  later_reads?: Record<string, LaterRead[]>;
   rewrites?: Record<string, AuthorRewrite[]>;
   replacements?: Record<string, Array<{ case: string; bed: string }>>;
   claims?: Record<string, Array<{ case: string; bed: string }>>;
@@ -673,6 +676,11 @@ export function toReview(input: ReportInput): { rewritten: string[]; unmet: stri
   const rewritten = having(input.rewrites, input.replacements, input.logins), unmet = having(input.unmet);
   return { rewritten, unmet, all: passed.filter((id) => rewritten.includes(id) || unmet.includes(id)) };
 }
+/** The cases that passed at a later read of a command and not at the first one: read once, they would have failed (repeat-read.ts). */
+function laterReadLine(input: ReportInput): string[] {
+  const cases = input.assembly.cases.filter((outcome) => outcome.status === 'accepted' && input.later_reads?.[outcome.autoid]?.length).map((outcome) => outcome.autoid);
+  return cases.length ? [`有 ${cases.reduce((sum, id) => sum + input.later_reads![id]!.length, 0)} 个步骤，第一次读设备输出时要找的文字还没有出齐，隔几秒再读才出齐，用例编号：${cases.join('、')}。`] : [];
+}
 /** What a reader has to know before relying on the result, one sentence for each thing that is so in this delivery. */
 function trustLines(input: ReportInput): string[] {
   const { rewritten, unmet, all } = toReview(input);
@@ -682,6 +690,7 @@ function trustLines(input: ReportInput): string[] {
     ...(rewritten.length ? [`${rewritten.length} 条通过的用例，步骤和作者写的不完全一样：模型改了写法或取值，或者换成了测试环境的地址和账号。`] : []),
     ...(unmet.length ? [`${unmet.length} 条通过的用例，有前提条件没有在测试环境里核实。`] : []),
     ...(all.length ? [`请您复核这些用例：${all.join('、')}。`] : []),
+    ...laterReadLine(input),
   ];
 }
 /** How the delivered cases passed: in one test execution, or in as many as there are workbooks. */

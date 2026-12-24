@@ -8,7 +8,8 @@ import { beginningMissing } from './failure-packet.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { misreadChecks, replyOwner } from './host-reply.ts';
 import { deviceLineOf, hostShellOf } from './profile.ts';
-import { extractCaseDeviceEvidence, parsePriorPlanSnapshot } from './rework-history.ts';
+import { isCutRead } from './repeat-log.ts';
+import { extractCaseDeviceEvidence, parsePriorPlanSnapshot, sessionRows } from './rework-history.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { asItEnded, MERGE_PREFIX, PLANS_PREFIX, RETURNS_PREFIX, roundDirectories, roundReturns, roundRows } from './round-position.ts';
 import { readSlots } from './slots.ts';
@@ -86,7 +87,7 @@ export function stepsOfLog(text: string): RunStep[] | null {
     if (line.startsWith('##')) {
       // The list of all checks closes the log.
       if (/check point num|end case/.test(line)) break;
-      if (SEARCHED.test(line) && steps.length) { answers.push(into = []); printed.push([]); } else into = null;
+      if (SEARCHED.test(line) && steps.length && !isCutRead(line)) { answers.push(into = []); printed.push([]); } else into = null;
       continue;
     }
     if (into !== null) printed.at(-1)!.push(line);
@@ -246,11 +247,14 @@ async function stepsOfSessions(run: { index: unknown; row: Record<string, unknow
   for (const [name, file] of run.sessions) { const text = await run.read(file); if (text !== null) sessionTexts.set(name, { path: join(run.dir, String(file)), text }); }
   const snapshot = { ...parsePriorPlanSnapshot(run.plan, new Set(), 'the plan that ran'), planRun: run.planRun }, calls = snapshot.isBlocks ? snapshot.blocks : snapshot.steps;
   const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: run.index, caseIds: new Set([String(run.row.item)]), sessionTexts, logText: run.log, priorPlan: snapshot, deviceLine: run.deviceLine });
-  const steps = (evidence?.stepExcerpts ?? []).map((step): RunStep => {
+  const steps = (evidence?.stepExcerpts ?? []).flatMap((step): RunStep[] => {
     const call = step.label ? calls.find((one, i) => step.label === ('index' in one ? `Step ${one.index}` : `Block ${i + 1} ${one.id}`)) : undefined, file = !step.found || step.sessionName === undefined ? undefined : sessionTexts.get(step.sessionName)?.path;
     // The echo of the command is the first line of an excerpt, and what the program says of it, such as what it left out, stands in brackets on a line of its own.
     const lines = (step.excerpt ?? '').split('\n').slice(1), kept = lines.filter((line) => !/^\.\.\. \(/.test(line)), cut = kept.length < lines.length || kept.some((line) => /\(\d+ characters left out\)/.test(line));
-    return { call: step.call ?? '', command: step.commandText, reply: kept.join('\n'), ...(call && run.onHost(call.object ?? '', call.method ?? '') ? { host: true as const } : {}), ...(file === undefined ? {} : { file }), ...(step.silent && !step.found ? { silent: true as const } : {}), ...(cut ? { cut: true as const } : {}) };
+    const own: RunStep = { call: step.call ?? '', command: step.commandText, reply: kept.join('\n'), ...(call && run.onHost(call.object ?? '', call.method ?? '') ? { host: true as const } : {}), ...(file === undefined ? {} : { file }), ...(step.silent && !step.found ? { silent: true as const } : {}), ...(cut ? { cut: true as const } : {}) };
+    // The reads before the last one, of a command that was read again.
+    const before = step.again?.rows?.slice(0, -1) ?? [], rows = before.length ? sessionRows(sessionTexts.get(step.sessionName!)!.text) : [];
+    return [...before.map(([from, to]) => ({ ...own, reply: rows.slice(from, to).map((row) => row.text).join('\n').trim() })), own];
   });
   return steps.length ? steps : null;
 }

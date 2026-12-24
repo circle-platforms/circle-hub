@@ -5,12 +5,14 @@
 import { basename } from 'node:path';
 import { conditionKind, renderPriorDeviceHistoryLines, type CompileBriefV1 } from './authoring-brief.ts';
 import { factLines, HOW_A_ROUND_RUNS, searchedText, withoutPacked, type CheckName, type FailurePacket, type StepName } from './failure-packet.ts';
-import { allTold, CELL_RULE, clearedBehind, clip, clipMiddle, earlierRoundLines, excerptOf, failuresOf, hadInstead, looksFor, notTaken, numbered, oneLine, OWN_LINES, passLine, saysOf, stepsOf, type Failure, type RunStep } from './last-round.ts';
+import { allTold, CELL_RULE, clearedBehind, cutRead, clip, clipMiddle, earlierRoundLines, excerptOf, failuresOf, hadInstead, looksFor, notTaken, numbered, oneLine, OWN_LINES, passLine, saysOf, stepsOf, type Failure, type RunStep } from './last-round.ts';
 import { LEADING_PROMPT } from './generated/skills/failure-attribution/attribution/core.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { replyOwner } from './host-reply.ts';
 import { collapseText } from './length-literals.ts';
 import { programsOf } from './packet-facts.ts';
+import { isCutRead, readsSaid, stoodSaid } from './repeat-log.ts';
+import { waitNumbers } from './repeat-read.ts';
 import { diffPlanSnapshots, MISSING_STEP_TRUNCATION_MSG, OPEN_END, sanitizeTerminalExcerptLine, sessionRows, type PlanText, type PriorRoundRecord } from './rework-history.ts';
 import { promptAlone } from './terminal-line.ts';
 import { wrapProseLine } from './text.ts';
@@ -74,11 +76,11 @@ function shownRows(rows: readonly Row[], room: number): string[] {
 const linesSaid = (rows: readonly Row[]): string => (rows.length > 1 ? `lines ${rows[0]!.line}-${rows.at(-1)!.line}` : `line ${rows[0]!.line}`);
 
 /** A failed check: what it looks for, and where the log has it. */
-function failedLine(failure: Failure, cells: readonly RunStep[], packet: FailurePacket, had: string): string[] {
+function failedLine(failure: Failure, cells: readonly RunStep[], packet: FailurePacket, had: string, notWhole: string | null): string[] {
   const { n, lines, text, step, check, command, late } = failure, logged = packet.failed_checks.find((one) => one.id === `F${n}`);
-  const what = check ? `step ${step!.own ?? step!.name}, ${saysOf(check)}` : cells.length ? `step ${step?.name ?? cells.map((one) => one.name).join(' or ')}: the executor did not get exactly one cell` : `${JSON.stringify(text)}${command ? `, after ${clipMiddle(command, 120)}` : ''}`;
+  const what = notWhole ?? (check ? `step ${step!.own ?? step!.name}, ${saysOf(check)}` : cells.length ? `step ${step?.name ?? cells.map((one) => one.name).join(' or ')}: the executor did not get exactly one cell` : `${JSON.stringify(text)}${command ? `, after ${clipMiddle(command, 120)}` : ''}`);
   return [`- ${what}${had && `: ${had}`} (${logged?.excerpt ?? 'log'} line${lines.length > 1 ? 's' : ''} ${lines.join(', ')})`,
-    ...(logged?.check === 'executor_check' && !cells.length ? [`  It is no check of the plan: the executor records a failure of its own as a check that failed. ${logged.step === null ? 'The part of the log that gives its reason was not returned.' : 'Its reason stands under that line.'}`] : []),
+    ...(logged?.check === 'executor_check' && !cells.length && notWhole === null ? [`  It is no check of the plan: the executor records a failure of its own as a check that failed. ${logged.step === null ? 'The part of the log that gives its reason was not returned.' : 'Its reason stands under that line.'}`] : []),
     ...(late === undefined ? [] : [`  It was given the reply to an earlier command of this host (${clip(oneLine(late), 140)}): the readings of the host run one command behind.`])];
 }
 
@@ -117,7 +119,7 @@ function logReplies(log: string, numbers: ReturnType<typeof numbered>): Map<RunS
     // The checks of a step have numbers of their own, which are no step's.
     if (begins) step = numbers.get(Number(begins[1]))?.step ?? step;
     if (to) { host = scriptLine(to[2]!) === null ? to[1]! : null; sent.set(to[1]!, [...(sent.get(to[1]!) ?? []), to[2]!]); } else if (SENT.test(text)) host = null;
-    if (!step || found.has(step) || !RESULT.test(text)) return;
+    if (!step || found.has(step) || !RESULT.test(text) || isCutRead(text)) return;
     const reply = searchedText(rows, at + 1), owner = host === null ? null : replyOwner(reply.join('\n'), sent.get(host)!);
     found.set(step, { rows: reply.map((said, n) => ({ line: at + 2 + n, text: sanitizeTerminalExcerptLine(said) })).filter((row) => row.text.trim() !== '' && !promptAlone(row.text)), ...(owner?.kind === 'other' ? { of: owner.command } : {}) });
   });
@@ -133,8 +135,8 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
   if (packet.verdict.basis) out.push(`What the returns say of this verdict: ${packet.verdict.basis.join('; ')}.`);
   if (evidence?.notExecuted) out.push(`It was not carried out: ${oneLine(evidence.notExecuted.reason)}`);
   const steps = plan ? stepsOf(plan) : [], numbers = numbered(log ?? '', steps), failures = failuresOf(log, steps, numbers), failed = new Set(failures.flatMap((one) => one.check ?? []));
-  const cells = steps.filter((step) => step.cell !== null), unread = failures.filter((one) => one.check === null && cells.length > 0).flatMap((one) => (one.step ? [one.step] : cells));
-  if (failures.length) out.push('Checks that failed:', ...failures.flatMap((one) => failedLine(one, cells, packet, hadInstead(one, log, evidence))));
+  const cells = steps.filter((step) => step.cell !== null), unread = failures.filter((one) => one.check === null && cells.length > 0 && !isCutRead(one.text)).flatMap((one) => (one.step ? [one.step] : cells));
+  if (failures.length) out.push('Checks that failed:', ...failures.flatMap((one) => failedLine(one, cells, packet, hadInstead(one, log, evidence), cutRead(one, log))));
   if (unread.length) out.push(...[...new Set(unread)].map((step) => `  ${step.name} asked for ${step.cell}`), `  ${CELL_RULE}`);
   if (evidence) {
     out.push(...notTaken(evidence).map((text) => `- ${text}`));
@@ -182,6 +184,9 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
       const what = step.file !== null ? `file ${step.file}` : clipMiddle(collapseText(oneLine(withoutPacked(step.line))).text, COMMAND_CHARS);
       out.push(`${step.own}  ${at === undefined ? '' : `${at} s  `}${step.cell !== null ? 'a cell of a kept output' : step.wait ? 'wait' : `${step.call}: ${what}`}`, ...(under.get(step.at - 1) ?? (step.file === null ? [] : ['    Its text is not here: the plan sent it compressed.'])));
       const session = excerpt?.sessionName === undefined ? undefined : rowsOf.get(excerpt.sessionName);
+      // The program has the command of such a step sent again until one output has all that its checks look for (repeat-read.ts).
+      const again = excerpt?.again, reads = again?.rows ?? [], stood = again && again.end !== 'found' ? waitNumbers(step.checks.map((check) => ({ ...check, text: check.text || check.quoteText || '' }))) : [];
+      if (again && again.sends > 1) out.push(`    ${readsSaid(again)}.${session && reads.length > 1 ? ` Those before it stand in ${session.id} ${linesSaid(session.rows.slice(reads[0]![0], reads.at(-2)![1]))}.` : ''}`);
       if (excerpt?.found && excerpt.rows && session) {
         const reply = session.rows.slice(...excerpt.rows).filter((row) => row.text.trim() !== '' && !(step.file !== null && /^FILE_OK$/.test(row.text.trim()))), said = reply.map((row) => row.text), key = `${step.call} ${step.line}`;
         const same = reply.length > 1 ? before.find((one) => one.reply.join('\n') === said.join('\n')) : undefined, had = same ?? before.findLast((one) => one.key === key), fresh = had ? reply.filter((row) => !had.reply.includes(row.text)) : reply;
@@ -204,7 +209,7 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
         if (first === undefined) put(id, rows, wide, wide ? FAILED_REPLY_CHARS / 2 : REPLY_CHARS);
         stretches.set(stretch(rows[0]), first ?? step.own);
       } else if (excerpt?.missingNotice && !step.wait) silent.set(excerpt.missingNotice, [...(silent.get(excerpt.missingNotice) ?? []), step.own]);
-      for (const check of step.checks) out.push(`    check ${saysOf(check)}: ${failed.has(check) ? 'FAILED' : told ? 'held' : 'not known'}`);
+      for (const [k, check] of step.checks.entries()) out.push(`    check ${saysOf(check)}: ${failed.has(check) ? 'FAILED' : told ? 'held' : 'not known'}${stood[k] ? `; ${stoodSaid(again!.reads, stood[k]!)}` : ''}`);
     }
     const undo = steps.filter((step) => step.cleanup), sent = (lines: readonly string[]): string => lines.map((line) => clipMiddle(collapseText(oneLine(line)).text, 220)).filter(Boolean).join('; '), undid = sent(undo.map((step) => step.line)), cleared = sent(clearedBehind(log ?? '', undo));
     if (undid) out.push(`At the end the program undid the configuration: ${undid}${cleared && `. Then the executor sent: ${cleared}`}`);

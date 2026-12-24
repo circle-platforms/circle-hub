@@ -29,6 +29,7 @@ import { fetchLate } from '../functions/refresh-late.ts';
 import { recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { readBatchRuns } from '../functions/batch-runs.ts';
 import { keptBooks, passShowsNothing } from '../functions/device-runs.ts';
+import { laterReads, type LaterRead } from '../functions/repeat-log.ts';
 import { passesOfFailedPlans, type PassedToo } from '../functions/same-plan.ts';
 import { misreadChecks } from '../functions/host-reply.ts';
 import { passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
@@ -638,7 +639,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       if (!texts.has(found[1])) { try { const bytes = await getRetrying(`${origin}/run-export/${run}/sources/${found[1]}`, bearer, sourceRetry); if (sha256(bytes) !== found[1]) failCall('temporarily_unavailable', '设备输出原件的字节与摘要不一致', '请维护者恢复与原摘要一致的字节后重试'); texts.set(found[1], new TextDecoder('utf-8').decode(bytes)); } catch (error) { if (error instanceof CallFailure) throw error; texts.set(found[1], null); } }
       return texts.get(found[1]) ?? null;
     };
-    const hits = new Map<string, RowAudit>(), missingOutputs = new Set<string>(); let markerCount: number | null = null, read = 0, wordless = 0;
+    const hits = new Map<string, RowAudit>(), missingOutputs = new Set<string>(), later = new Map<string, LaterRead[]>(); let markerCount: number | null = null, read = 0, wordless = 0;
     for (const d of dispatches) {
       if (asItRan.has(d.run)) continue;
       const { markers, assertions: assertionsOf, unverified, blocks, absences } = passReviewInputs(inputsOf(plans.get(d.plan_run)!));
@@ -646,7 +647,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       for (const row of d.rows) {
         if (row.verdict !== 'pass') continue;
         if (unverified.has(row.item) || !assertionsOf.has(row.item)) { missingOutputs.add(auditKey(d.run, row.item)); continue; }
-        const text = row.evidence?.log ? await textOf(d.run, row.evidence.log) : null;
+        const text = row.evidence?.log ? await textOf(d.run, row.evidence.log) : null, reads = text ? laterReads(text) : [];
+        if (reads.length) later.set(auditKey(d.run, row.item), reads);
         // A check that passed on the reply of another command has not seen its own (host-reply.ts).
         if (text && misreadChecks(text, 'passed').length) { missingOutputs.add(auditKey(d.run, row.item)); continue; }
         // download-returns.ts calls such a pass no result, and the delivery says the same of it.
@@ -919,7 +921,9 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ? { schema: 'clarification-batch@1', count: clarificationQuestions.length, questions: clarificationQuestions }
       : undefined;
     const repeats = await repeatedDelivery(args.out, dispatches, started);
-    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(whole === undefined ? {} : { whole }) };
+    // Of the run in which the case passed last.
+    const later_reads = Object.fromEntries(assembly.cases.flatMap((c): Array<[string, LaterRead[]]> => { const run = c.status === 'accepted' ? c.history.findLast((h) => h.verdict === 'pass')?.run : undefined, reads = run === undefined ? undefined : later.get(auditKey(run, c.autoid)); return reads ? [[c.autoid, reads]] : []; }));
+    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(later_reads).length ? { later_reads } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(whole === undefined ? {} : { whole }) };
     // delivery-input.json is the report input as it is now, with the artifacts it will be listed with: a final step over several scopes reads it back (assemble-scopes.ts).
     input.artifacts = [...outputs.map(output => output.name), ...WRITTEN_REPORT_FILES, ...(args['keep-input'] === undefined ? [] : [REPORT_FILES.input])];
     const keptInput = args['keep-input'] === undefined ? null : keptInputBytes(input);
@@ -942,6 +946,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       dispatches: dispatches.map((d) => ({ run: d.run, job: d.job, plan_run: d.plan_run, sha256: d.sha256, items: d.items })),
       added_runs: added,
       ...(repeats ? { repeats: { delivery: repeats.delivery, device_run_started_at: repeats.startedAt } } : {}),
+      ...(Object.keys(later_reads).length ? { later_reads: Object.entries(later_reads).flatMap(([autoid, reads]) => reads.map((read) => ({ autoid, ...read }))) } : {}),
       unsent_runs: unsent,
       pass_audit: { markers: markerCount, read, downgraded: [...hits.entries()].map(([key, hit]) => { const [run, item] = key.split('\u0000'); return { run, item, where: hit.where, line: hit.line }; }), wordless },
       pass_volume: passVolumeOf(delivered, acceptedItems),

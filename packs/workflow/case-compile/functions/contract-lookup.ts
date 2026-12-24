@@ -8,6 +8,7 @@ import { parseProfile, type AllowedCall, type RuntimeProfile } from './profile.t
 import { blockChecks } from './block-runtime.ts';
 import { isNumberOp } from './number-check.ts';
 import { CELL_FORMATS_UNLISTED } from './cell-selection.ts';
+import { isRepeatMethod } from './repeat-method.ts';
 import { parseRuntimeContract, refusedAccess, runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
 import { commandLine, type Authority, type Effect, type ValueType } from './typed-contract.ts';
 import { planText } from './plan-files.ts';
@@ -105,6 +106,8 @@ function indexOf(source: MethodSource): Index {
   for (const [at, entry] of ((Array.isArray(doc.entries) ? doc.entries : []) as Row[]).entries()) {
     if (!isRecord(entry)) continue;
     const object = String(entry.e), name = String(entry.f);
+    // A method that no plan calls: the program writes it into the rows of a workbook (repeat-read.ts).
+    if (isRepeatMethod(source.contract, { object, method: name })) continue;
     const status = String(entry.status);
     const state: State = status === 'disabled' ? 'disabled' : status === 'internal' ? 'internal' : runtimeMethod(source.contract, object, name) === null ? 'candidate' : index.allowed.has(pair(object, name)) ? 'usable' : 'unopened';
     const method: Method = { object, name, index: at, entry, state };

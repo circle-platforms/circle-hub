@@ -10,6 +10,7 @@ import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/
 import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
 import { collapseText } from './length-literals.ts';
 import { numberCheck, numberSaidEnglish } from './number-check.ts';
+import { cutReason, isCutRead } from './repeat-log.ts';
 import { MISSING_STEP_TRUNCATION_MSG, PRINTED_NOTHING_MSG, type DeviceReturnEvidence, type PlanExpectSummary, type PriorAttributionItem, type PriorPlanSnapshot, type PriorRoundRecord, type StepDeviceExcerpt } from './rework-history.ts';
 
 const COMMAND_CHARS = 220, REPLY_LINES = 30, REPLY_CHARS = 2_600, LINE_CHARS = 260, SECTION_CHARS = 9_000, CAUSE_CHARS = 220, CUT_LINES = 4;
@@ -81,12 +82,14 @@ export function failuresOf(log: string | null, steps: readonly RunStep[], number
   return failedChecksOfLog(log ?? '').checks.map((row) => {
     const present = row.check === 'unexpected_text_found', text = words(row.expected);
     const says = (one: PlanExpectSummary): boolean => !taken.has(one) && (one.op === 'not_found') === present && loggedAs(one) === text;
-    const own = row.step === null ? undefined : numbers.get(row.step)?.step, step = own && (own.cell !== null || own.checks.some(says)) ? own : steps.find((one) => one.checks.some(says)) ?? null, check = step?.checks.find(says) ?? null;
+    const own = row.step === null ? undefined : numbers.get(row.step)?.step, step = own && (own.cell !== null || own.checks.some(says) || isCutRead(text)) ? own : steps.find((one) => one.checks.some(says)) ?? null, check = step?.checks.find(says) ?? null;
     if (check) taken.add(check);
     return { n: row.n, lines: row.lines, text, present, step, check, command: row.command, ...(row.late === undefined ? {} : { late: row.late }) };
   });
 }
 
+/** Of a step whose command was read again: that a read of it did not come to its end, and why. The executor then stops, for nothing can be said of what an output lacks that is not whole. Null for any other failure. */
+export const cutRead = (failure: Failure, log: string | null): string | null => (isCutRead(failure.text) ? `${failure.step ? `step ${failure.step.own ?? failure.step.name}: ` : ''}the output of its command did not come whole, and the executor did not go on: ${cutReason(log, failure.lines[0]!)}` : null);
 /**
  * What the output had where a check that counts, or that wants a number, failed: in the text that the log prints under the check, which is all that it was given, else in the answer to its step in the
  * session. In words that stand behind what the check looks for, and empty where it is not known.
@@ -175,10 +178,10 @@ export function lastRoundLines({ record, log, sessions = {}, another = false, si
     if (evidence.notExecuted) out.push(`It was not carried out: ${oneLine(evidence.notExecuted.reason)}`);
     // In a file with the sent plan a step has its place there: counted without the program's own, the first query of one was step 23 here and 24 in the file.
     const steps = (plan ? stepsOf(plan) : []).map((step) => (asSent && !plan!.isBlocks && step.own !== null ? { ...step, own: String(step.at) } : step)), numbers = numbered(log ?? '', steps), failures = failuresOf(log, steps, numbers), failed = new Set(failures.flatMap((one) => one.check ?? []));
-    const cells = steps.filter((step) => step.cell !== null), unread = failures.filter((one) => one.check === null && cells.length > 0).flatMap((one) => (one.step ? [one.step] : cells));
+    const cells = steps.filter((step) => step.cell !== null), unread = failures.filter((one) => one.check === null && cells.length > 0 && !isCutRead(one.text)).flatMap((one) => (one.step ? [one.step] : cells));
     if (failures.length) out.push('Checks that failed:', ...failures.map((one) => {
       const { text, step, check, command, late } = one, had = hadInstead(one, log, evidence);
-      const what = check ? `step ${step!.own ?? step!.name}, ${saysOf(check)}` : cells.length ? `step ${step?.name ?? cells.map((one) => one.name).join(' or ')}: the executor did not get exactly one cell` : `${JSON.stringify(text)}${command ? `, after ${clipMiddle(command, 120)}` : ''}`;
+      const what = cutRead(one, log) ?? (check ? `step ${step!.own ?? step!.name}, ${saysOf(check)}` : cells.length ? `step ${step?.name ?? cells.map((one) => one.name).join(' or ')}: the executor did not get exactly one cell` : `${JSON.stringify(text)}${command ? `, after ${clipMiddle(command, 120)}` : ''}`);
       return `- ${what}${had && `: ${had}`}${late === undefined ? '' : `. The text it was given is the reply to an earlier command of this host (${clip(oneLine(late), 100)}): that command did not end within its timeout`}`;
     }));
     if (unread.length) out.push(...[...new Set(unread)].map((step) => `  ${step.name} asked for ${step.cell}`), `  ${CELL_RULE}`);

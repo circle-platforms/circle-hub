@@ -204,7 +204,7 @@
     "generation": {
       "plan_run": "run_00000000000000000000000000",
       "build": "Fixture_Build_A",
-      "generator": "case-compile@3.43.1"
+      "generator": "case-compile@3.43.2"
     },
     "manifest_sha256": "5bc9f5ab333dde710f9023c6db1f99411f3e254f61b4e44b11340ce362b1fcd7",
     "workbook": {
@@ -212,7 +212,7 @@
         "doc-1:c-1": "c15ce0e9286eb26f8208dc759276fb8f1a9513ac104f18ab519a3a186de859a4"
       },
       "judged": {
-        "sha256": "6a43440713b80715c62af1c97dcd91101d7ab6a7ef190bb7d1c381ce7f81bb5d",
+        "sha256": "4797a155fe948cd38c03e5ad99dec983249aa07b8d5f0628901753e20283c72e",
         "autoids": [
           "990000000000000031"
         ]
