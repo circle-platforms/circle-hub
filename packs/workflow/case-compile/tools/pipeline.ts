@@ -57,10 +57,10 @@ import { pythonOf } from '../functions/host-facts.ts';
 import { answerFiles, packageLines } from '../functions/package-names.ts';
 import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY, whyFile } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
-import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
+import { confirmedUnsupported, markedUnsupported, shownUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { deviceDefectRulings, extractScopeUserRulings } from '../functions/scope.ts';
-import { AttributionCallError, CLOSING, CONFLICT_CLOSING_BEFORE, culprits, deviceOutputs, failed as failedRow, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
+import { AttributionCallError, CLOSING, CONFLICT_CLOSING_BEFORE, culprits, deviceOutputs, failed as failedRow, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, inRun, itemFileIn, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, mergedBatches, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
@@ -2108,15 +2108,22 @@ async function conflictSettled(c: CaseState, notes: string | undefined): Promise
   const named = await conflictNamed(c, notes);
   return named !== undefined && (!quotesSpecification(String(named.reference)) || (await conflictNamed(c, c.prior?.at(-1)?.notes))?.author === named.author);
 }
-/** Of the cases that failed in a run that is back, those whose analysis finds the test case in conflict with the manual or a bound specification, both quotes checked: they wait until someone rules on it. */
-async function inConflict(state: PipelineState, cases: readonly CaseState[], ran: Ran, notesDir: string | undefined, g: Pick<Gates, 'hub' | 'token'>): Promise<Set<string>> {
+/**
+ * Of the cases that failed in a run that is back, those whose analysis sets a sentence of the test case against one of the manual or a bound specification, both quotes checked, each with its closing. Where that sentence and
+ * the device both say that it is not supported, the case ends with that. Any other waits until someone rules on the conflict.
+ */
+async function inConflict(state: PipelineState, cases: readonly CaseState[], ran: Ran, notesDir: string | undefined, g: Pick<Gates, 'hub' | 'token'>): Promise<Map<string, string>> {
   const failed = await Promise.all(cases.map(async (c) => {
     const batch = ran.get(c.autoid)!;
     return { autoid: c.autoid, index: c.plan.index, round: (c.prior?.length ?? 0) + 1, planRun: await judgedIn(state, batch), returns: batch.index };
   }));
   const held = await reworkConflicts({ hub: g.hub, token: g.token, planRun: state.plan_run, recomposeRun: state.recompose_run, notesDir, failed });
-  for (const c of cases) if (held.has(c.autoid) && usedRounds(c) < MAX_ROUNDS && !(await conflictSettled(c, notesDir))) held.delete(c.autoid);
-  return held;
+  const out = new Map<string, string>();
+  for (const c of cases) if (held.has(c.autoid)) {
+    if (shownUnsupported(await noteOfRound(c, notesDir!))) out.set(c.autoid, CLOSING.unsupported);
+    else if (usedRounds(c) >= MAX_ROUNDS || await conflictSettled(c, notesDir)) out.set(c.autoid, CLOSING.author_conflict);
+  }
+  return out;
 }
 /** The verdicts of one run by case, from the directory of its returns. */
 async function verdictsOf(returnsDir: string): Promise<Map<string, string>> {
@@ -2244,13 +2251,14 @@ async function openVolume(state: PipelineState, open: Record<string, unknown>, i
   return { ...step, message, round: n, carried, reworked: anew.cases.map((c) => c.k), gave_up: out.filter((c) => c.gave_up).map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
 
-/** The note this round kept of the analysis of a case; undefined where it kept none that was accepted. */
+/** The note a folder keeps of the analysis of a case. */
+async function noteIn(c: CaseState, notesDir: string): Promise<CaseNote | undefined> {
+  try { return readNotesForModel(JSON.parse(await readFile(join(notesDir, `${c.plan.index}.json`), 'utf8')), [c.autoid]).cases[c.autoid]; } catch { return undefined; }
+}
+/** The one this round kept; undefined where it kept none that was accepted. */
 async function noteOfRound(c: CaseState, notesDir: string): Promise<CaseNote | undefined> {
-  const round = (c.prior?.length ?? 0) + 1;
-  try {
-    const read = readNotesForModel(JSON.parse(await readFile(join(notesDir, `${c.plan.index}.json`), 'utf8')), [c.autoid]);
-    return read.round === round && read.cases[c.autoid]?.round === round ? read.cases[c.autoid] : undefined;
-  } catch { return undefined; }
+  const note = await noteIn(c, notesDir);
+  return note?.round === (c.prior?.length ?? 0) + 1 ? note : undefined;
 }
 /**
  * The failed cases the device has confirmed what the specification says of (functions/unsupported.ts; the owner's answer of 2026-12-20, item 8): the mark is
@@ -2302,8 +2310,8 @@ async function deviceFindings(state: PipelineState, failed: readonly CaseState[]
 
 /**
  * Of the cases that failed in a round, those that do not go back to a writer, whatever rounds they have left, each with the closing that says why. The user has ruled the failure of some a defect of the device;
- * `words` are those of the ruling. Somebody has to rule on the others before they run again: what the specification says is unsupported and the device has confirmed so, a test case in conflict with the manual or a
- * bound specification, and a finding against the device that a second run of the plan has confirmed. `repeats`: those whose finding lacks nothing but that second run.
+ * `words` are those of the ruling. Some ask for what the manual or a specification says is not supported, and the device has confirmed so. Somebody has to rule on the others before they run again: a test case in conflict
+ * with the manual or a bound specification, and a finding against the device that a second run of the plan has confirmed. `repeats`: those whose finding lacks nothing but that second run.
  * The last way out is shut: of 505 failed runs of two compiles it would have ended two, 118 and 119 of the second, and both plans lacked a command that every case like them sent when it passed.
  * Such a case is written again as long as it has rounds.
  */
@@ -2312,8 +2320,8 @@ async function toRuleOn(state: PipelineState, failed: readonly CaseState[], ran:
   // What the user has ruled comes before what an analysis found.
   for (const [c, words] of await ruledDefects(state, failed)) waits.set(c, { why: CLOSING.ruled_defect, words });
   for (const c of await confirmedUnsupportedCases(state, left(), ran, notesDir)) waits.set(c, { why: CLOSING.unsupported });
-  const contradicted = await inConflict(state, left(), ran, notesDir, g);
-  for (const c of left()) if (contradicted.has(c.autoid)) waits.set(c, { why: CLOSING.author_conflict });
+  const quoted = await inConflict(state, left(), ran, notesDir, g);
+  for (const c of left()) { const why = quoted.get(c.autoid); if (why !== undefined) waits.set(c, { why }); }
   if (state.confirms_defects) for (const [c, defect] of await deviceFindings(state, left(), ran, notesDir)) if (defect) waits.set(c, { why: CLOSING.device_defect, defect }); else repeats.push(c);
   return { waits, repeats };
 }
@@ -2430,12 +2438,12 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     // Such a plan passed where its case ran without the others of the workbook, and may read what they leave behind. In the first volumes a case that has rounds left is written again, and leaves when that plan fails once.
     const ruledOff = await ruledDefects(state, over.filter((c) => failed.includes(c)));
     for (const [c, words] of ruledOff) c.defect_ruled = words;
-    const mayGoOn = verified > VOLUMES_WRITTEN_AGAIN ? [] : over.filter((c) => failed.includes(c) && !ruledOff.has(c) && usedRounds(c) + 1 < MAX_ROUNDS), ruling = mayGoOn.length ? await inConflict(state, mayGoOn, ran, notesDir, g) : new Set<string>();
+    const mayGoOn = verified > VOLUMES_WRITTEN_AGAIN ? [] : over.filter((c) => failed.includes(c) && !ruledOff.has(c) && usedRounds(c) + 1 < MAX_ROUNDS), ruling = mayGoOn.length ? await inConflict(state, mayGoOn, ran, notesDir, g) : new Map<string, string>();
     const again = mayGoOn.filter((c) => !ruling.has(c.autoid)), out = [...over.filter((c) => !again.includes(c)), ...unsentOut];
     for (const c of over) if (failed.includes(c) && !misread.has(c) && !neverSent(rows.get(c.autoid)!)) c.device_rounds = (c.device_rounds ?? 0) + 1;
     for (const c of again) c.volume_fails = 1;
     const why = (c: CaseState): string => `${c.volume_fails! > 1 ? `交付用的测试执行里两次没有通过，最后一次是第 ${verified} 次` : `第 ${verified} 次交付用的测试执行没有通过；从第 ${VOLUMES_CLOSING} 次起不再重试，好让同一份 Excel 的其余用例整份通过`}${failed.length ? '' : '，报告不完整、没有得出结论'}（判定：${verdictLabel(verdictOf(c))}）`;
-    return openVolume(state, open, inPlay, out, (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : ruledOff.has(c) ? CLOSING.ruled_defect : ruling.has(c.autoid) ? CLOSING.author_conflict : why(c), g, done, ran, missed.filter((c) => !over.includes(c)), undefined, { cases: again, notesDir, misread, said });
+    return openVolume(state, open, inPlay, out, (c) => unsentByCase.has(c.autoid) ? unsentWhy(c) : ruledOff.has(c) ? CLOSING.ruled_defect : ruling.get(c.autoid) ?? why(c), g, done, ran, missed.filter((c) => !over.includes(c)), undefined, { cases: again, notesDir, misread, said });
   }
   // These did not run in this round (hasNextRound). They have a round to come, also where every case that ran has passed, unless the user has ruled on them meanwhile.
   await endRuled(state);
@@ -2477,7 +2485,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   await fill(state, g, actions, (c, error) => stop(c, `第 ${round} 轮的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions), names = (cases: readonly CaseState[]) => cases.map((c) => c.k).join('、');
   const left = (why: string): CaseState[] => [...waits].flatMap(([c, one]) => (one.why === why ? [c] : [])), conflicts = left(CLOSING.author_conflict), defects = left(CLOSING.device_defect), unsupported = left(CLOSING.unsupported), ruled = left(CLOSING.ruled_defect);
-  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}）${rewrite.length ? `，${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写` : ''}${again ? `，${again}重新派编写` : ''}${waiting.length ? `，${waiting.length} 条已经通过的这一轮不再执行，留到最后整份验证` : ''}${asTheyAre ? `，${asTheyAre} 条没有得出结论的原样再执行` : ''}${repeated.length ? `，${repeated.length} 条的失败分析归为设备的问题，原样再执行一次来确认（${names(repeated)}）` : ''}${ruled.length ? `，${ruled.length} 条用户已认定是设备的缺陷，不再重新编写（${names(ruled)}）` : ''}${conflicts.length ? `，${conflicts.length} 条因测试用例与手册或规格书冲突移出返工（待作者或用户裁定）` : ''}${defects.length ? `，${defects.length} 条两次测试执行得到同样的回答，和有出处的预期结果不符，不再返工（${names(defects)}，待用户裁定）` : ''}${unsupported.length ? `，${unsupported.length} 条规格书写明不支持、设备输出与此一致，不再返工（待用户裁定）` : ''}${gaveUp.length ? `，${gaveUp.length} 条用完 ${MAX_ROUNDS} 轮（${gaveUp.map((c) => c.k).join('、')}），不再返工` : ''}。${step.message}`;
+  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}）${rewrite.length ? `，${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写` : ''}${again ? `，${again}重新派编写` : ''}${waiting.length ? `，${waiting.length} 条已经通过的这一轮不再执行，留到最后整份验证` : ''}${asTheyAre ? `，${asTheyAre} 条没有得出结论的原样再执行` : ''}${repeated.length ? `，${repeated.length} 条的失败分析归为设备的问题，原样再执行一次来确认（${names(repeated)}）` : ''}${ruled.length ? `，${ruled.length} 条用户已认定是设备的缺陷，不再重新编写（${names(ruled)}）` : ''}${conflicts.length ? `，${conflicts.length} 条因测试用例与手册或规格书冲突移出返工（待作者或用户裁定）` : ''}${defects.length ? `，${defects.length} 条两次测试执行得到同样的回答，和有出处的预期结果不符，不再返工（${names(defects)}，待用户裁定）` : ''}${unsupported.length ? `，${unsupported.length} 条设备不支持，手册或规格书也这样写明，不再重新编写（${names(unsupported)}）` : ''}${gaveUp.length ? `，${gaveUp.length} 条用完 ${MAX_ROUNDS} 轮（${gaveUp.map((c) => c.k).join('、')}），不再返工` : ''}。${step.message}`;
   return { ...step, message, round, carried, reworked: [...rewrite, ...sentBack].map((c) => c.k), gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
 
@@ -2858,7 +2866,7 @@ function ofRecord(plan: unknown, proof: unknown): unknown {
 }
 
 /** The closings after which a case is not run again before someone rules on it, as the delivery report says. A new pack is no ruling. */
-const AWAITS_RULING: ReadonlySet<string> = new Set([CLOSING.author_conflict, CONFLICT_CLOSING_BEFORE, CLOSING.unsupported, CLOSING.device_defect]);
+const AWAITS_RULING: ReadonlySet<string> = new Set([CLOSING.author_conflict, CONFLICT_CLOSING_BEFORE, CLOSING.unsupported, UNSUPPORTED_CLOSING_BEFORE, CLOSING.device_defect]);
 /** Those with which a case can stay out through a renewal: its accepted record goes along to the runs that are opened then, for the day it comes back. */
 const staysOutWith = (closing: string | undefined): boolean => closing !== undefined && (AWAITS_RULING.has(closing) || closing === CLOSING.ruled_defect);
 
@@ -2900,7 +2908,13 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const ruled = new Set(waiting.filter(hasRuling));
   // So does a case that was left out for a conflict its analyses had not settled: that of its last round alone named a line of a specification, or an earlier pack did not ask for the cause.
   const unsettled = new Set<CaseState>();
-  for (const c of waiting) if (leftForConflict(c.excluded) && !ruled.has(c)) { const last = await lastFailedRun(state, c); if (last?.notes !== undefined && !(await conflictSettled(c, last.notes))) unsettled.add(c); }
+  for (const c of waiting) if (leftForConflict(c.excluded) && !ruled.has(c)) {
+    const last = await lastFailedRun(state, c);
+    if (last?.notes === undefined) continue;
+    // An earlier pack left it to a ruling. Its quotes were checked then.
+    if (shownUnsupported(await noteIn(c, last.notes))) c.excluded = CLOSING.unsupported;
+    else if (!(await conflictSettled(c, last.notes))) unsettled.add(c);
+  }
   const staysOut = new Set(waiting.filter((c) => !ruled.has(c) && !unsettled.has(c)));
   // What failed in the round that is back and someone has to rule on waits for that from here on, as a rework would have left it.
   const failedNow = said === null ? [] : state.cases.filter((c) => { const row = c.stage === 'ready' && (inRun(c) || c.failed_in !== undefined) && !hasRuling(c) && !ruledOff.has(c) ? said.get(c.autoid)?.row : undefined; return row !== undefined && failedRow(row, blamed); });

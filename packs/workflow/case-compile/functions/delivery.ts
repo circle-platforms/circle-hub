@@ -1,6 +1,6 @@
 import { confirmedAddresses, executableParameterTexts, parameterConfirms, positionalSlot, replacementApplied, sameAddress } from './address-position.ts';
 import { isRecord, failCall, inEnglish, localMinute, reportStatement } from './text.ts';
-import { confirmedUnsupported, statedUnsupported } from './unsupported.ts';
+import { confirmedUnsupported, shownUnsupported, statedUnsupported } from './unsupported.ts';
 import { movedText, type MovedCase } from './channels.ts';
 import type { DeviceDefect } from './device-defect.ts';
 import { STOPS } from './stop-words.ts';
@@ -134,7 +134,7 @@ export type NoteText = (typeof NOTE_TEXTS)[number];
 /** Those of them that the program wrote, from the records of the compile: the ones that are not the words of the analysis the note was made from. */
 export const programTexts = (note: CaseNote, analysis?: CaseNote | null): NoteText[] => NOTE_TEXTS.filter((text) => note[text] !== undefined && note[text] !== analysis?.[text]);
 
-export interface CaseOutcome { autoid: string; status: Status; history: Array<{ execution_contexts?: ContextCheck; report_check?: JobRow['report_check']; qualifier?: JobRow['qualifier']; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; ordinal: number; run: string; job: string; verdict: string; reported_verdict?: string | null; log?: string; sessions?: Record<string, string>; audit?: RowAudit }>; not_executed?: Array<NotExecuted & { ordinal: number; run: string; job: string; plan_run: string }>; rounds?: number; /** Rounds of the case that ended without a run: an audit had sent its plans back, or no writer had left a new one. */ audit_rounds?: number; unwritten_rounds?: number; pending?: string[]; evidence_unverified?: true; unwritten?: true; /** Device runs under an earlier version of the pack, of a case that has not run since. */ ran_before?: number; /** The texts of its note that the program wrote. The others are a model's. */ claims_by_program?: NoteText[]; basis?: CaseBasis; closing?: Closing; missing?: MissingFact; conflict?: ClosedConflict; unsupported?: { statement: string }; /** What two runs of one plan have established against the device (device-defect.ts). */ defect?: DeviceDefect; ruling?: DefectRuling }
+export interface CaseOutcome { autoid: string; status: Status; history: Array<{ execution_contexts?: ContextCheck; report_check?: JobRow['report_check']; qualifier?: JobRow['qualifier']; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; ordinal: number; run: string; job: string; verdict: string; reported_verdict?: string | null; log?: string; sessions?: Record<string, string>; audit?: RowAudit }>; not_executed?: Array<NotExecuted & { ordinal: number; run: string; job: string; plan_run: string }>; rounds?: number; /** Rounds of the case that ended without a run: an audit had sent its plans back, or no writer had left a new one. */ audit_rounds?: number; unwritten_rounds?: number; pending?: string[]; evidence_unverified?: true; unwritten?: true; /** Device runs under an earlier version of the pack, of a case that has not run since. */ ran_before?: number; /** The texts of its note that the program wrote. The others are a model's. */ claims_by_program?: NoteText[]; basis?: CaseBasis; closing?: Closing; missing?: MissingFact; conflict?: ClosedConflict; unsupported?: { statement: string }; /** What two runs of one plan have established against the device (device-defect.ts). */ defect?: DeviceDefect; ruling?: DefectRuling; /** What the device said in the last run of a case that has not run since the compile went on under a newer pack: a delivery does not hold that run. */ said_before?: string }
 export interface MissingFact { kind: 'data_gap' | 'repair_exhausted'; request_kind?: string; plan_run: string; requirement: string; missing: string; attributions?: Attribution[]; gaps?: Array<{ reason?: string; missing: string; exit?: unknown }>; exit?: unknown }
 export interface ClarificationQuestion { autoid: string; title: string; plan_run: string; requirement: string; missing: string; audience?: unknown; exit?: unknown }
 export interface ClarificationBatch { schema: 'clarification-batch@1'; count: number; questions: ClarificationQuestion[] }
@@ -310,21 +310,22 @@ export const MAX_VOLUMES = 14;
 export const VOLUMES_WRITTEN_AGAIN = 4;
 /** From this volume on a case leaves at its first failure, so that the others of its workbook pass as a whole before the volumes are used up. */
 export const VOLUMES_CLOSING = 7;
-export const CLOSING = { authoring_failure: '所记录的验证尚未通过', device_defect: '声明与设备行为冲突（待仲裁）', missing_fact: '缺少 Hub 点名的事实（待补齐）', author_conflict: '测试用例与手册或规格书冲突（待作者或用户裁定）', unsupported: '规格书写明不支持，设备输出与此一致（待用户裁定）', ruled_defect: STOPS.defect_ruled } as const;
+export const CLOSING = { authoring_failure: '所记录的验证尚未通过', device_defect: '声明与设备行为冲突（待仲裁）', missing_fact: '缺少 Hub 点名的事实（待补齐）', author_conflict: '测试用例与手册或规格书冲突（待作者或用户裁定）', unsupported: '设备不支持，手册或规格书也这样写明', ruled_defect: STOPS.defect_ruled } as const;
 export type Closing = keyof typeof CLOSING;
 /** The closing of a conflict as 3.40 and the versions before it wrote it into the state of a compile, when only the manual could be quoted. */
 export const CONFLICT_CLOSING_BEFORE = '测试步骤与手册冲突（待作者或用户裁定）';
+/** The closing of an unsupported case as the versions before 3.42.1 wrote it, when only the recomposition could mark one. */
+export const UNSUPPORTED_CLOSING_BEFORE = '规格书写明不支持，设备输出与此一致（待用户裁定）';
+/** Whether a case is left out because it is not supported, by the words of its state. */
+export const leftAsUnsupported = (excluded: string | undefined): boolean => excluded === CLOSING.unsupported || excluded === UNSUPPORTED_CLOSING_BEFORE;
 /** Whether a case is left out for a conflict, by the words of its state. */
 export const leftForConflict = (excluded: string | undefined): boolean => excluded === CLOSING.author_conflict || excluded === CONFLICT_CLOSING_BEFORE;
 
 export const droppedPass = (outcome: CaseOutcome): RowAudit | undefined => (outcome.status === 'unsettled' ? outcome.history.at(-1)?.audit : undefined);
 export const reworked = (outcome: CaseOutcome): boolean => outcome.status === 'failed' || droppedPass(outcome) !== undefined;
 
-/**
- * What the user has ruled of the failure of a case: it is a defect of the device (CLOSING.ruled_defect). `words`: the lines of the ruling, as scope.md had them when the case was left out. `output`: what the device said in its
- * last run, where that was before the compile went on under a newer pack, whose runs a delivery does not hold.
- */
-export interface DefectRuling { words: string[]; output?: string }
+/** What the user has ruled of the failure of a case: it is a defect of the device (CLOSING.ruled_defect). `words` are the user's own, as scope.md had them when the case was left out. */
+export interface DefectRuling { words: string[] }
 /** The defects the pipeline has established, by case, for the cases it left out for one. */
 export type Defects = Readonly<Record<string, DeviceDefect>>;
 /** What of such a defect is not in the words of its sources as this delivery has read them. `deviceTexts`: the output of the last run; absent for a run that this delivery does not hold. */
@@ -347,6 +348,11 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
     const evaluate = (): CaseOutcome => {
       const ruling = outcome.status === 'failed' || outcome.status === 'unsettled' ? rulings[outcome.autoid] : undefined;
       if (ruling) { const { pending: _pending, ...known } = outcome; return { ...known, ...(rounds[outcome.autoid] === undefined ? {} : { rounds: rounds[outcome.autoid] }), closing: 'ruled_defect' as const, ruling }; }
+      const note = notes.cases[outcome.autoid];
+      // The manual or a specification and the device say so, each in its own words.
+      if (outcome.status === 'failed' && shownUnsupported(note) && !authorConflictProblems(outcome.autoid, note.author_conflict, ground).length && (deviceTexts[outcome.autoid] ?? []).some((text) => deviceQuoteMatches(text, note.evidence))) {
+        return { ...outcome, ...(rounds[outcome.autoid] === undefined ? {} : { rounds: rounds[outcome.autoid] }), closing: 'unsupported' as const, unsupported: { statement: note.author_conflict.manual }, conflict: closedConflict(note.author_conflict, ground!) };
+      }
       const cause = notes.cases[outcome.autoid]?.attribution, conflict = cause === undefined || cause === 'author_input' ? notes.cases[outcome.autoid]?.author_conflict : undefined; // beside another cause, or one that is not settled, it is not why the case failed
       if (conflict && (outcome.status === 'failed' || outcome.status === 'unsettled')) {
         const wrong = authorConflictProblems(outcome.autoid, conflict, ground);
@@ -386,7 +392,7 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
   return { cases: closed, problems: [] };
 }
 
-export function closeUnrun(cases: CaseOutcome[], facts: Record<string, MissingFact>, notes?: Notes, ground?: DeliveryGround, unwritten?: ReadonlySet<string>, defects: Defects = {}, rulings: Readonly<Record<string, DefectRuling>> = {}): { cases: CaseOutcome[]; problems: string[] } {
+export function closeUnrun(cases: CaseOutcome[], facts: Record<string, MissingFact>, notes?: Notes, ground?: DeliveryGround, unwritten?: ReadonlySet<string>, defects: Defects = {}, rulings: Readonly<Record<string, DefectRuling>> = {}, unsupported: ReadonlySet<string> = new Set()): { cases: CaseOutcome[]; problems: string[] } {
   const closed = cases.map((outcome): CaseOutcome => {
     if (outcome.status !== 'unrun') return outcome;
     const ruling = rulings[outcome.autoid];
@@ -396,7 +402,7 @@ export function closeUnrun(cases: CaseOutcome[], facts: Record<string, MissingFa
     const conflict = notes?.cases[outcome.autoid]?.author_conflict;
     if (conflict) {
       const wrong = authorConflictProblems(outcome.autoid, conflict, ground);
-      if (!wrong.length) return { ...outcome, closing: 'author_conflict', conflict: closedConflict(conflict, ground!) };
+      if (!wrong.length) return { ...outcome, ...(unsupported.has(outcome.autoid) ? { closing: 'unsupported' as const, unsupported: { statement: conflict.manual } } : { closing: 'author_conflict' as const }), conflict: closedConflict(conflict, ground!) };
       // A case the pipeline left out has nothing more to hand in: a claim that no longer holds takes the closing from it and does not hold the delivery back.
       if (!unwritten?.has(outcome.autoid)) return { ...outcome, pending: wrong };
     }
@@ -636,7 +642,7 @@ export function closingCounts(cases: CaseOutcome[]): string {
 }
 const reasonOf = (outcome: CaseOutcome): string => {
   if(outcome.closing==='author_conflict')return labelOf('attribution','author_input');
-  if(outcome.closing==='unsupported')return '规格书写明不支持';
+  if(outcome.closing==='unsupported')return outcome.conflict?'设备不支持':'规格书写明不支持';
   if(outcome.defect||outcome.closing==='ruled_defect')return labelOf('attribution','target_side');
   const codes: unknown[] = [...(outcome.basis?.attributions ?? []), ...(outcome.missing?.attributions ?? [])];
   if (!codes.length) codes.push('unattributed');
@@ -708,20 +714,21 @@ function whyOf(input: ReportInput, outcome: CaseOutcome, missing: string[]): str
   const quoted = outcome.closing === 'author_conflict' && conflict ? `作者写“${clip(publicWords(conflict.author), QUOTE_SHOWN)}”，${conflictSource(conflict)}写“${clip(publicWords(conflict.manual), QUOTE_SHOWN)}”`
     : outcome.defect ? `${defectSource(outcome.defect)}写“${clip(publicWords(outcome.defect.source.words), QUOTE_SHOWN)}”，两次测试执行里命令“${clip(publicWords(outcome.defect.command), QUOTE_SHOWN)}”的回答都没有${missingWords(outcome.defect)}`
     : outcome.closing === 'device_defect' && candidate ? `预期结果“${clip(publicWords(candidate.expected), QUOTE_SHOWN)}”，设备实际输出“${clip(publicWords(candidate.actual), QUOTE_SHOWN)}”` : null;
+  const output = outcome.said_before ?? (outcome.evidence_unverified ? undefined : note?.evidence), quote = (text: string): string => `“${clip(publicWords(text), QUOTE_SHOWN)}”`;
+  if (outcome.closing === 'unsupported' && outcome.conflict) return [`原因：设备不支持。${conflictSource(outcome.conflict)}写${quote(outcome.conflict.manual)}`, ...(output ? [`设备输出${quote(output)}`] : [])].join('。');
   if (outcome.closing === 'unsupported') return `原因：重组时记下规格书写明这项功能不支持，失败分析判断设备明确拒绝${note?.evidence ? `，设备输出“${clip(publicWords(note.evidence), QUOTE_SHOWN)}”` : ''}${lacking ? `。缺少：${lacking}` : ''}`;
   if (quoted) return `原因${named ? `（${label}）` : ''}：${quoted}${lacking ? `。缺少：${lacking}` : ''}`;
   const said = !note || note.absent ? null : note.cause ? clip(publicWords(note.cause), CAUSE_SHOWN) : reportableProse(note.judged) ? clip(reportStatement(note.judged), CAUSE_SHOWN) : null;
   // The sentence is closed by what follows it: a full stop the model ended its analysis with is not kept, or two would stand there.
   const reason = said?.replace(/[。\s]+$/u, ''), by = note && byProgram(outcome, note.cause ? 'cause' : 'judged') ? PROGRAM_CHECK : MODEL_ANALYSIS;
   if (outcome.ruling) {
-    const output = outcome.ruling.output ?? (outcome.evidence_unverified ? undefined : note?.evidence), quote = (text: string): string => `“${clip(publicWords(text), QUOTE_SHOWN)}”`;
     return [`原因：${reason ?? label}`, ...(output ? [`设备输出${quote(output)}`] : []), `没有再重新编写，是照您说的：${outcome.ruling.words.map(quote).join('、')}`].join('。');
   }
   if (!reason) return `原因：${label}${lacking ? `，缺少：${lacking}` : ''}`;
   return named ? `原因：${label}${lacking ? `，缺少：${lacking}` : ''}。${by}：${reason}` : `原因（${by}）：${reason}${lacking ? `。缺少：${lacking}` : ''}`;
 }
 function caseParts(input: ReportInput, outcome: CaseOutcome): { what: string; why?: string; next?: string } {
-  if (outcome.closing === 'ruled_defect') return { what: '没有通过', why: whyOf(input, outcome, []) };
+  if (outcome.closing === 'ruled_defect' || outcome.closing === 'unsupported' && outcome.conflict) return { what: '没有通过', why: whyOf(input, outcome, []) };
   const exits = recordedNext(outcome);
   const observed = outcome.history.at(-1);
   const unsentFacts = (input.unsent ?? []).filter(u => u.items.includes(outcome.autoid)).flatMap(u => reportFacts(u));
@@ -821,13 +828,13 @@ function section(input: ReportInput, outcome: CaseOutcome, level = '##'): string
     ...(note.judged ? ['', note.absent ? '尚未提供模型说明。' : `**怎么判断的**（${byProgram(outcome, 'judged') ? PROGRAM_CHECK : '模型的失败分析，未经确认'}）：${prose(note.judged)}`] : []),
     ...(outcome.missing?.missing ? ['', `**检查结果摘要**：${publicWords(outcome.missing.missing)}`] : []),
     ...(note.evidence && !outcome.history.length ? ['', '**模型给出的依据（没有设备输出，未检查）**。出处保留在机器资料中。'] : note.evidence ? ['', outcome.evidence_unverified ? '**模型提出的设备输出**，逐字检查未通过，不能作验证依据。' : '**证据，设备输出**，已按照规则检查设备输出。', ...fence(note.evidence)] : []),
-    ...(outcome.ruling?.output ? ['', '**证据，设备输出**，取自换编译包以前最后一次测试执行的记录。', ...fence(outcome.ruling.output)] : []),
+    ...(outcome.said_before ? ['', '**证据，设备输出**，取自工作流更新以前最后一次测试执行的记录。', ...fence(outcome.said_before)] : []),
     ...(note.attribution ? ['', `模型给出的原因（未经确认）：${labelOf('attribution', note.attribution)}。`] : []),
     ...(outcome.defect ? defectLines(outcome.defect, fence) : []),
     ...(candidate ? ['', `模型提出的复现步骤（未确认） ${candidate.repro}`] : []),
     ...(candidate && !outcome.defect ? ['', outcome.closing === 'device_defect' ? '测试用例原句，已逐字检查' : '模型提出的测试用例原句，检查未通过', ...fence(candidate.expected), '', outcome.closing === 'device_defect' ? '设备输出，已逐字检查' : '模型提出的设备输出，检查未通过', ...fence(candidate.actual)] : []),
-    ...(conflict ? ['', outcome.closing === 'author_conflict' ? '**证据，测试用例原句**，已按照规则检查原文。' : '**模型提出的测试用例原句**，未取得完整的逐字检查依据。', ...fence(conflict.author), '', outcome.closing === 'author_conflict' ? `**证据，${conflictSource(conflict)}原话**，${sourcePlace(input, conflict)}已按照规则检查原文。` : `**模型提出的${conflictSource(conflict)}原话**，${sourcePlace(input, conflict)}未取得完整的逐字检查依据。`, ...fence(conflict.manual)] : []),
-    ...(outcome.unsupported ? ['', '**重组时记下的规格书说明**（模型转述，未经检查）', ...(outcome.unsupported.statement ? fence(publicWords(outcome.unsupported.statement)) : ['没有写出原话'])] : []),
+    ...(conflict ? ['', outcome.conflict ? '**证据，测试用例原句**，已按照规则检查原文。' : '**模型提出的测试用例原句**，未取得完整的逐字检查依据。', ...fence(conflict.author), '', outcome.conflict ? `**证据，${conflictSource(conflict)}原话**，${sourcePlace(input, conflict)}已按照规则检查原文。` : `**模型提出的${conflictSource(conflict)}原话**，${sourcePlace(input, conflict)}未取得完整的逐字检查依据。`, ...fence(conflict.manual)] : []),
+    ...(outcome.unsupported && !outcome.conflict ? ['', '**重组时记下的规格书说明**（模型转述，未经检查）', ...(outcome.unsupported.statement ? fence(publicWords(outcome.unsupported.statement)) : ['没有写出原话'])] : []),
     ...(note.remedy && !note.absent ? ['', `**${byProgram(outcome, 'remedy') ? '' : '模型建议的'}下一步**：${prose(note.remedy)}`] : []),
   ];
 }

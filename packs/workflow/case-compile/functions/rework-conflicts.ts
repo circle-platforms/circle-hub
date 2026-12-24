@@ -6,6 +6,7 @@ import {
   type AuthorConflict, type CaseNote, type Dispatch, type Original,
 } from './delivery.ts';
 import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
+import { shownUnsupported } from './unsupported.ts';
 import { HubReplyError, RUN_ID, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TIMEOUT_MS, type RetryControl } from './hub-retry.ts';
 import { RETURNS_FORMAT } from './returns-format.ts';
@@ -103,7 +104,7 @@ export function conflictClaim(defaultPlanRun: string, failed: FailedCase, raw: u
   const notes = readNotes(raw, [autoid]), note = notes.cases[autoid];
   // The claim is checked by its two quotes. A passage of the device output is no part of it (one that did not hold was left out when the note was recorded).
   if (notes.round !== round || note.round !== round || !note.author_conflict) return null;
-  if (!endsForConflict(note.attribution)) return null;
+  if (!endsForConflict(note.attribution) && !shownUnsupported(note)) return null;
   return { autoid, mergeRun: returns.run, planRun, job: job.job, workbook: job.workbook_sha256, note: { ...note, author_conflict: note.author_conflict } };
 }
 
@@ -117,7 +118,7 @@ export function conflictSources(claim: Claim, dispatch: Dispatch): string[] {
   return references.every((ref) => /^src:[0-9a-f]{64}$/.test(ref)) ? [...new Set(references)] : [];
 }
 
-/** A match leaves the model claim for adjudication. It never establishes either unsupported behavior or a pass. */
+/** Whether the quotes of a claim stand where they are said to: the two of the conflict, and the passage of the device output. It never establishes a pass. */
 export function conflictForReview(claim: Claim, plan: Record<string, unknown>, statements: ReadonlyMap<string, string>, texts: readonly string[]): boolean {
   const { autoid, note } = claim;
   if (!texts.length || plan.run !== claim.planRun || !Array.isArray(plan.items) || typeof plan.root !== 'string' ||

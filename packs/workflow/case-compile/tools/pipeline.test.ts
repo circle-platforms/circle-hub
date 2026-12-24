@@ -17,7 +17,7 @@ import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileProjection } from '../test
 import { expandText } from '../functions/length-literals.ts';
 import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
 import { buildFidelityBriefs } from '../functions/fidelity-brief.ts';
-import { ATTRIBUTION } from '../functions/generated/vocabulary.ts';
+import { ATTRIBUTION, type Attribution } from '../functions/generated/vocabulary.ts';
 import { plumbGatePayloadError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { SYSEXITS, type SysExitCode } from '../functions/sysexits.ts';
 import { buildCaseIdSet, extractCaseDeviceEvidence, parsePriorPlanSnapshot } from '../functions/rework-history.ts';
@@ -3333,10 +3333,10 @@ test('under a new pack a case that used its rounds is written again with its las
 });
 
 test('under a new pack a case that left for a conflict with the manual stays out, and is written again once the user has ruled on it', async () => {
-  const left = async (card: string, attribution: string | null = 'author_input', excluded: string = CLOSING.author_conflict, reference = 'tree:x') => {
+  const left = async (card: string, attribution: string | null = 'author_input', excluded: string = CLOSING.author_conflict, reference = 'tree:x', { manual = 'm', ...said }: { manual?: string; evidence?: string } = {}) => {
     const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
     Object.assign(state.cases[1]!, { stage: 'excluded', excluded, device_rounds: 1 });
-    mkdirSync('notes', { recursive: true }); writeFileSync(join('notes', '01.json'), JSON.stringify({ round: 1, cases: { [state.cases[1]!.autoid]: { judged: 'x', remedy: 'y', ...(attribution === null ? {} : { attribution }), author_conflict: { author: 'a', manual: 'm', reference } } } }));
+    mkdirSync('notes', { recursive: true }); writeFileSync(join('notes', '01.json'), JSON.stringify({ round: 1, cases: { [state.cases[1]!.autoid]: { judged: 'x', remedy: 'y', ...(attribution === null ? {} : { attribution }), ...said, author_conflict: { author: 'a', manual, reference } } } }));
     writeFileSync('scope.md', `# User verbatim scope (recorded by main session)\n${card.replace('<case>', state.cases[1]!.autoid)}\n`);
     const step = await renew(state, { ...OPENED, plan_run: state.plan_run }, {}, gates(t.run));
     const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))?.args ?? [];
@@ -3347,6 +3347,8 @@ test('under a new pack a case that left for a conflict with the manual stays out
   assert.equal(waits.excluded, waits.left.autoid);
   assert.match(waits.step.message, /2 条写好的计划原样结转/);
   assert.equal((await left('## Global\nUser decision: compile all cases', 'author_input', CONFLICT_CLOSING_BEFORE)).left.stage, 'excluded', 'as a folder of an earlier pack has it');
+  const refused = await left('## Global\nUser decision: compile all cases', 'author_input', CONFLICT_CLOSING_BEFORE, 'tree:x', { manual: '目前不支持这个取值', evidence: 'This value is not supported.' });
+  assert.deepEqual([refused.left.stage, refused.left.excluded, refused.excluded], ['excluded', CLOSING.unsupported, refused.left.autoid], 'what the manual and the device both say is not supported waits for nobody');
   const ruled = await left('## Case <case>\nUser decision: test it as the author wrote it');
   assert.deepEqual([ruled.left.stage, ruled.left.excluded, ruled.excluded], ['writing', undefined, undefined]);
   assert.match(ruled.step.message, /1 条要编写，其中 1 条带着最后一轮的回传和分析重写/);
@@ -3467,21 +3469,23 @@ test('once the others have ended a case whose ruling is gone from scope.md is wr
 
 test('a renewal before the rework of the round that is back leaves a conflict with the manual to a ruling too, and writes the case again where scope.md holds one; one with a specification waits when two analyses have named it or no round is left', async (t) => {
   const { createServer } = await import('node:http'), { RETURNS_FORMAT } = await import('../functions/returns-format.ts');
-  const MERGE = `run_01${'b'.repeat(24)}`, plan = `run_01${'a'.repeat(24)}`, root = 'c'.repeat(64), workbook = 'e'.repeat(64), author = '配置合成间隔 61', manual = '间隔只可取 1 到 60', reference = `tree:${root}/manual/interval@${'1'.repeat(64)}`;
-  const sum = (body: string) => createHash('sha256').update(body), log = 'Interval out of range.\n', source = sum(log).digest('hex');
+  const MERGE = `run_01${'b'.repeat(24)}`, plan = `run_01${'a'.repeat(24)}`, root = 'c'.repeat(64), workbook = 'e'.repeat(64), author = '配置合成间隔 61', stated = '间隔只可取 1 到 60', reference = `tree:${root}/manual/interval@${'1'.repeat(64)}`;
+  const sum = (body: string) => createHash('sha256').update(body), ran = 'Interval out of range.\n';
   let answers: Record<string, string> = {};
   const hub = createServer((req, res) => { const body = answers[req.url ?? '']; if (body === undefined) res.statusCode = 404; else res.setHeader('content-digest', `sha-256=:${sum(body).digest('base64')}:`); res.end(body ?? '{}'); });
   await new Promise<void>((resolve) => hub.listen(0, '127.0.0.1', resolve)); t.after(() => { hub.close(); });
   const recompose = `run_01${'d'.repeat(24)}`, line = '间隔默认 60，更大的值只计数', spec = `src:${sum(line).digest('hex')}`;
-  // `of`: whose line is the second quote. `before`: the sentence of the test case that the analysis of the run before named. `rounds`: the device rounds of the case before this one.
-  const settled = async (card: string, { by = 'renew', of = reference, before, rounds = 0 }: { by?: 'renew' | 'rework'; of?: string; before?: string; rounds?: number } = {}) => {
+  // `of`: whose line is the second quote. `before`: the sentence of the test case that the analysis of the run before named. `rounds`: the device rounds of the case before this one. `unsupported`: the manual and the device
+  // both say that it is not supported, and the analysis lays the failure on this.
+  const settled = async (card: string, { by = 'renew', of = reference, before, rounds = 0, unsupported }: { by?: 'renew' | 'rework'; of?: string; before?: string; rounds?: number; unsupported?: Attribution } = {}) => {
+    const refusal = 'Intervals over 60 are not supported.', log = unsupported === undefined ? ran : refusal + '\n', source = sum(log).digest('hex'), manual = unsupported === undefined ? stated : '目前不支持大于 60 的间隔';
     const { state, t: used } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'fail' }]), [, b, c] = state.cases as [CaseState, CaseState, CaseState];
     state.plan_run = plan; await writeFile(join('plan-run', 'run.json'), readFileSync(join('plan-run', 'run.json'), 'utf8').replaceAll(OPEN.plan_run, plan));
     const index = JSON.parse(readFileSync(join('returns-1', 'index.json'), 'utf8'));
     Object.assign(index, { format: RETURNS_FORMAT, run: MERGE }); Object.assign(index.jobs[0], { job: 'job1', plan_run: plan, workbook_sha256: workbook, ended: 'done' });
     await writeFile(join('returns-1', 'index.json'), JSON.stringify(index));
     // Both analyses name the conflict. Only the first gives the test case as the cause.
-    for (const [row, attribution] of [[b, 'author_input'], [c, 'producer_error']] as const) await writeFile(join('notes', `${row.plan.index}.json`), JSON.stringify({ round: 1, cases: { [row.autoid]: { round: 1, judged: '合成', remedy: '合成', attribution, author_conflict: { author, manual: of === spec ? line : manual, reference: of } } } }));
+    for (const [row, attribution] of [[b, 'author_input'], [c, 'producer_error']] as const) await writeFile(join('notes', `${row.plan.index}.json`), JSON.stringify({ round: 1, cases: { [row.autoid]: { round: 1, judged: '合成', remedy: '合成', attribution: row === b && unsupported !== undefined ? unsupported : attribution, ...(unsupported === undefined ? {} : { evidence: refusal }), author_conflict: { author, manual: of === spec ? line : manual, reference: of } } } }));
     await writeFile('scope.md', `# User verbatim scope (recorded by main session)\n${card.replace('<case>', b.autoid)}\n`);
     answers = {
       [`/run-export/${plan}/run`]: JSON.stringify({ schema: 'run-export@1', run: { run: plan, root, items: state.cases.map((row) => ({ fields: { autoid: row.autoid, title: '合成', steps: [{ text: author, expected: ['合成'] }] } })) } }),
@@ -3504,6 +3508,12 @@ test('a renewal before the rework of the round that is back leaves a conflict wi
   assert.deepEqual([ruled.stages.map(([stage]) => stage), ruled.left], [['ready', 'writing', 'writing'], undefined]);
   const last = await settled('## Global\nUser decision: compile all cases', { by: 'rework', rounds: 2 });
   assert.deepEqual([last.stages[1], last.b.gave_up], [['excluded', CLOSING.author_conflict], undefined], 'in its last round too, a case with a conflict waits for the ruling: it has not just run out of rounds');
+  // What the manual says is not supported, and the device says so too, ends the case after its first run: nobody has to rule on it. Not where the analysis lays the failure on the plan.
+  for (const by of ['rework', 'renew'] as const) for (const [cause, stage] of [['author_input', 'excluded'], ['target_side', 'excluded'], ['producer_error', 'writing']] as const) {
+    const one = await settled('## Global\nUser decision: compile all cases', { by, unsupported: cause });
+    assert.deepEqual([one.b.stage, one.b.excluded], [stage, stage === 'excluded' ? CLOSING.unsupported : undefined], `${by} ${cause}`);
+    if (by === 'rework' && stage === 'excluded') assert.match(one.step.message, /1 条设备不支持，手册或规格书也这样写明，不再重新编写（01）/);
+  }
   // A line of a specification takes no round from a case on the word of one analysis.
   for (const [given, stage] of [[{ rounds: 0 }, 'writing'], [{ rounds: 1, before: '另一句原话' }, 'writing'], [{ rounds: 1, before: author }, 'excluded'], [{ rounds: 2 }, 'excluded']] as const) {
     const one = await settled('## Global\nUser decision: compile all cases', { by: 'rework', of: spec, ...given });

@@ -55,6 +55,9 @@ test('a line of a bound specification is kept as its file has it, and one on a c
   assert.match((await settle('demo 协议的地址打开时，设备只计数且不打开窗口。')).left[0]!, /manual is not in the words of what the reference names/, 'its words in another order, or others, are no quote');
   assert.match((await settle('show gadget 列出全部窗口。')).left[0]!, /the quoted text is about show gadget; the plan that ran does not send it/);
   assert.match((await settle('旧版不支持 demo 协议的计数。')).left[0]!, /the quoted line says that something is not supported, and a specification also says so of the product before its change/);
+  // With the device saying so too it is no word on what was before.
+  const refused = 'The demo protocol is not supported.', both = await settleNoteParts({ ...said, evidence: refused, author_conflict: { author: LINES.all[1], manual: '旧版不支持 demo 协议的计数。', reference: spec } }, { ...base, deviceTexts: [refused], statements: async () => new Map([[spec, text]]) });
+  assert.deepEqual([both.given.evidence, (both.given.author_conflict as { manual: string }).manual, both.left], [refused, '旧版不支持 demo 协议的计数。', []]);
   const long = await settle('| demo 协议 | | 只计数 |');
   assert.deepEqual([long.given, long.left.length], [said, 1], 'a passage that a note cannot hold is left out, and the conclusion stays'); assert.match(long.left[0]!, /author_conflict\.manual has \d+ characters \(limit: 4000\)/);
 });
