@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "fidelity-verdict@1",
-  "title": "场景保真盲审判断",
+  "title": "场景保真审核判断",
   "description": "Blind scenario-fidelity judgment per author step.",
   "type": "object",
   "additionalProperties": false,

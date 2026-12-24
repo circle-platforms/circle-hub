@@ -1,6 +1,6 @@
 ---
 name: failure-attribution
-description: Extract deterministic syntax rejections (^), execution refusals, long-name lengths, and abort steps from device outputs, and validate failure attribution labels and verbatim quotes. 分析测试执行失败原因、抽取设备拒绝证据、检查失败归因结论与设备引文时使用。
+description: Extract deterministic syntax rejections (^), execution refusals, long-name lengths, and abort steps from device outputs, and validate failure attribution labels and verbatim quotes. 分析测试执行失败原因、抽取设备拒绝证据、检查失败分析结论与设备引文时使用。
 ---
 
 # Test-Execution Failure Attribution
