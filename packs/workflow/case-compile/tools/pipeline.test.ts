@@ -3966,7 +3966,7 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.deepEqual(handed, [[REC2, a.recompose.item, c.recompose.item, e.recompose.item]]);
   assert.deepEqual(state.cases.map((row) => [row.stage, row.after_record?.plan]), [['accepted', 'ready'], ['queued', 'ready'], ['accepted', undefined], ['recomposing', 'ready'], ['accepted', undefined]]);
   assert.match(b.carry!, /It is in place as it was: .*\. The manual text behind these references is not the same any more: manual\/limits$/);
-  assert.deepEqual([step.actions, step.running, step.queued, step.all_done], [[], [], 5, false]);
+  assert.deepEqual([step.actions, step.running, step.queued, step.all_done, step.to_check], [[], [], 5, false, 4]);
   assert.match(step.message, /^手册、命令树或用例重组工作流已更新：4 条用例沿用重组结果并重新检查，其中 2 条的自动化用例也沿用；1 条重新做用例重组/);
 
   clock.now = 400;
@@ -3987,6 +3987,26 @@ test('manuals published again: a record whose texts stand is handed in again wit
   await writeFile('pipeline.json', JSON.stringify(state));
   const aside = await setAside({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' });
   assert.deepEqual(['records', 'records-accepted', 'renew-1', 'recompose-run'].map((name) => aside.moved.includes(name)), [true, true, true, true]);
+});
+
+test('beside the subagents that are at work resume goes on with what was taken along, some of it in each command, and leaves their cases alone; the command that takes the result of one of them leaves it what was taken along', async () => {
+  const { state, cases: [a, b, c, d, e], open, handed, g, clock } = await republished();
+  // The time of each command is over before its first hand-in.
+  clock.now = 1000;
+  const renewed = await renew(state, open, { recompose: true }, g);
+  assert.deepEqual([handed, renewed.to_check, renewed.actions], [[], 4, []], 'the record of the second case is made again, and needs a subagent');
+  const first = await resume(state, g);
+  assert.deepEqual([handed, first.actions.map((action) => action.label), a.stage, first.to_check], [[[REC2, a.recompose.item, c.recompose.item, e.recompose.item]], ['重组 01'], 'ready', 3]);
+  // The third case is given to a writer beside the recomposer. The record of the fourth is sent back.
+  const second = await resume(state, g, true);
+  assert.deepEqual([handed.length, second.actions.map((action) => action.label).sort(), second.to_check], [2, ['编写 02', '重组 03'], 1]);
+  const own = join('cases', c.k, 'plan', `${c.plan.index}.json`), asLeft = JSON.stringify({ schema: 'plan-ir@1', item: c.plan.item, handling: 'handled', text: '合成', steps: [], expects: [] });
+  await mkdir(dirname(own), { recursive: true }); await writeFile(own, asLeft);
+  const made = await next(state, '重组 01', g);
+  assert.deepEqual([b.stage, b.after_record, e.after_record?.taken, made.to_check, made.actions], ['ready', undefined, true, 1, []]);
+  const last = await resume(state, g, true);
+  assert.deepEqual([last.actions.map((action) => action.label), last.to_check, last.running.sort(), readFileSync(own, 'utf8')], [['编写 04'], undefined, ['编写 02', '编写 04', '重组 03'], asLeft]);
+  assert.equal(d.stage, 'recomposing');
 });
 
 test('a plan that went along with its record keeps the audit that released it where an auditor would be given the same brief, one whose brief is another is audited again, and one that a check sends back goes to its writer without it', async () => {

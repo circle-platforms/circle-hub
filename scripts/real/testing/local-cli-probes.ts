@@ -234,7 +234,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     },
     {
       argv: ['apart', '--state', 'pipeline.json', '--open', 'open-compile.json', '--unjudged', 'unjudged.json'], cwd: dirs.apart, subcommand: 'apart', stdinValues: [],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00', '01'], stopped: [], queued: 0, all_done: true, message: '第 1 批交给 Hub 检查，两次都没有得到结论，拆开分别检查：第 2 批 1 条（00）、第 3 批 1 条（01）。别的批次不受影响', pending: { recompose: 0, write: 0, audit: 0 } }), stderr: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00', '01'], stopped: [], queued: 0, all_done: true, message: '第 1 份交给 Hub 检查，两次都没有得到结论，拆开分别检查：第 2 份 1 条（00）、第 3 份 1 条（01）。别的几份不受影响', pending: { recompose: 0, write: 0, audit: 0 } }), stderr: '' },
     },
     {
       argv: ['whole', '--state', 'pipeline.json', '--open', 'open-compile.json', '--end', 'cut', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.apart, subcommand: 'whole', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],

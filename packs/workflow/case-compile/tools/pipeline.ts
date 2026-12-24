@@ -229,6 +229,8 @@ export interface Step {
   waiting?: Array<{ label: string; reason: string }>;
   /** Set by a renewal that had nothing to open: the compile goes on as it stands. */
   kept?: true;
+  /** How many cases have a record that waits for its hand-in, or a plan or a note that waits behind their record. None needs a subagent for that: the next `resume` goes on with them. */
+  to_check?: number;
   /** Records taken along to a new recomposition run that the Hub has given no answer for yet. The next command hands them in again. */
   unanswered?: Array<{ label: string; reason: string }>;
   /** The call of the writer that was named ended without a hand-back and left no new plan. Its case stands as it was, with the task it has. */
@@ -443,6 +445,8 @@ export type StartTool = (skill: string, tool: string, args: string[], stdin?: st
 export interface Gates { run: RunTool; hub: string; plumb: string; token: string; plumbKey: string; jevKey: string; start?: StartTool; /** Writes the state file now, so that a restart sees the hand-in that is about to be made (set by the command line only). */ save?: () => Promise<void>; /** The pipeline's clock, in milliseconds (Date.now unless a test gives its own). */ now?: () => number; /** When this command leaves the work that needs no subagent to the next one: the workflow ends a command that takes too long (set by the command line only). */ until?: number }
 /** The workflow gives a command ten minutes. Records are handed in and finished plans are judged for five of them, and the state says what is left. */
 const WORK_MS = 300_000;
+/** What a renewal took along is gone through in commands of about this length, so that the name of each can say how far that is. On 2026-12-24 two commands of five minutes each said nothing. */
+const ALONG_MS = 20_000;
 const timeUp = (g: Partial<Gates>): boolean => g.until !== undefined && (g.now ?? Date.now)() > g.until;
 
 async function dispatchRecompose(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'>, note?: string): Promise<Action> {
@@ -1189,7 +1193,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
   if (unopened !== null) {
     for (const c of cases.keys()) {
       delete c.deferred_record;
-      noAnswer(c, `第 ${c.batch} 批的用例重组运行和脚本编写运行没有开成：${words(unopened) || '没有输出'}`);
+      noAnswer(c, `第 ${c.batch} 份的用例重组运行和脚本编写运行没有开成：${words(unopened) || '没有输出'}`);
     }
     return [];
   }
@@ -1268,11 +1272,14 @@ async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, fini
   return actions[0] ?? null;
 }
 
+/** Whose record a renewal took along: `resume` goes on with it. `leave` keeps it out of the commands that say what became of a subagent. */
+const takenAlong = (c: CaseState): boolean => c.after_record?.taken === true;
+const none = (): boolean => false;
 /** Hands in what `next --defer yes` kept, one hand-in for each batch; a file that no longer has the checked bytes stops its case. */
-async function flushRecomposed(state: PipelineState, g: Gates, actions: Action[]): Promise<void> {
+async function flushRecomposed(state: PipelineState, g: Gates, actions: Action[], leave: (c: CaseState) => boolean = none): Promise<void> {
   const batches = new Map<number, Map<CaseState, Buffer>>();
   for (const c of state.cases) {
-    if (c.stage !== 'recomposing' || !c.deferred_record) continue;
+    if (c.stage !== 'recomposing' || !c.deferred_record || leave(c)) continue;
     // Earlier versions kept both fields after a failed hand-in. The frozen record stays available,
     // but pending is evidence that the call already happened.
     if (c.pending) { delete c.deferred_record; stopRecomposition(c, c.pending, UNANSWERED, 'record_unanswered'); continue; }
@@ -1671,9 +1678,9 @@ async function finishWaiting(state: PipelineState, g: Gates, actions: Action[]):
 
 // The places are given stage by stage (decisions 264 and 396): a free place goes to a due blind audit, then to a case that waits for its recomposition, then to one that waits for a writer. The audits
 // of what does not run in this round come last (passed_before): under a new pack 61 of them were due at once, and eight writers waited behind them.
-async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>, actions: Action[], failed?: (c: CaseState, error: unknown) => void): Promise<void> {
+async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>, actions: Action[], failed?: (c: CaseState, error: unknown) => void, leave?: (c: CaseState) => boolean): Promise<void> {
   if (state.host_reads && g.start && g.hub && g.token) await hostReadReference(state, g).catch(() => undefined);
-  await goOnFromRecord(state, g, actions);
+  await goOnFromRecord(state, g, actions, leave);
   const running = () => state.cases.filter(atWork).length;
   // An audit takes about a minute and a writer about twenty. As the last in the queue a finished plan waited 74 minutes on average in a real compile, and one that was sent back was written again that much later.
   const audit = async (due: (c: CaseState) => boolean): Promise<void> => {
@@ -1710,6 +1717,8 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
 /** A subagent is at work on the case, or its result is being judged. A record that is checked and waits for its hand-in, or a plan that waits for its audit, holds no place. */
 const handInWaits = (c: CaseState): boolean => c.stage === 'recomposing' && c.deferred_record !== undefined;
 const atWork = (c: CaseState): boolean => RUNNING.includes(c.stage) && !auditWaits(c) && !handInWaits(c);
+/** Its record waits for its hand-in, or it is accepted and what the case had before goes on from it (goOnFromRecord). */
+const toCheck = (c: CaseState): boolean => handInWaits(c) || (c.stage === 'accepted' && c.after_record !== undefined);
 const taskNotMade = (c: CaseState, error: unknown): void => stop(c, `编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made');
 
 export function summary(state: PipelineState, actions: Action[]): Step {
@@ -1724,7 +1733,7 @@ export function summary(state: PipelineState, actions: Action[]): Step {
   const pending = { recompose: before('queued'), write: before('queued', 'recomposing', 'accepted') - state.cases.filter((c) => c.after_record?.plan).length, audit: before('queued', 'recomposing', 'accepted', 'writing') + state.cases.filter(auditWaits).length };
   const waiting = state.cases.filter((c) => c.pending && c.stage !== 'stopped' && c.stage !== 'ready').map((c) => ({ label: c.stage === 'accepted' ? c.k : label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k), reason: c.pending! }));
   const round = state.cases.filter((c) => c.stage !== 'excluded' && inRun(c) && c.passed_before === undefined), progress = { of: round.length, recomposed: round.filter((c) => c.stage !== 'queued' && c.stage !== 'recomposing').length, written: round.filter((c) => c.stage === 'ready').length };
-  const taken = state.cases.filter((c) => handInWaits(c) && c.after_record?.unanswered !== undefined), away = state.cases.filter((c) => c.stage === 'accepted' && c.hub_away !== undefined);
+  const left = state.cases.filter(toCheck).length, taken = state.cases.filter((c) => handInWaits(c) && c.after_record?.unanswered !== undefined), away = state.cases.filter((c) => c.stage === 'accepted' && c.hub_away !== undefined);
   const unanswered = [...taken.map((c) => ({ label: label('recompose', c.k), reason: c.after_record!.unanswered! })), ...away.map((c) => ({ label: label('write', c.k), reason: c.hub_away! }))];
   const message = [
     actions.length ? `等待启动 ${actions.length} 个子代理` : '',
@@ -1738,7 +1747,7 @@ export function summary(state: PipelineState, actions: Action[]): Step {
     taken.length ? `${taken.length} 条沿用的重组记录 Hub 还没有答复` : '',
     away.length ? `${away.length} 条在等 Hub 恢复，还没有开始编写` : '',
   ].filter(Boolean).join('，');
-  return { actions, running, ready, stopped, queued, all_done: allDone, message, pending, progress, ...(waiting.length ? { waiting } : {}), ...(unanswered.length ? { unanswered } : {}), ...(excluded.length ? { excluded } : {}) };
+  return { actions, running, ready, stopped, queued, all_done: allDone, message, pending, progress, ...(left ? { to_check: left } : {}), ...(waiting.length ? { waiting } : {}), ...(unanswered.length ? { unanswered } : {}), ...(excluded.length ? { excluded } : {}) };
 }
 
 const withSettled = async (state: PipelineState, step: Step): Promise<Step> => { const { settled, partly } = await batchesToSend(state); return { ...step, ...(settled.length ? { settled } : {}), ...(partly.length ? { partly } : {}) }; };
@@ -1809,7 +1818,7 @@ export async function next(state: PipelineState, finished: string, g: Gates, def
   if (ofWriters !== null && expected !== 'writing') throw new CallFailure('invalid_parameters', `${ofWriters} 收到 --finished ${finished}，只适用于编写标签`, `写编写标签（如“编写 03”），或不写 ${ofWriters}`);
   if (defer && expected !== 'recomposing') throw new CallFailure('invalid_parameters', `--defer yes 收到 --finished ${finished}，只适用于重组标签`, '写重组标签（如“重组 03”），或不写 --defer');
   const actions: Action[] = [];
-  const grouped = defer || state.cases.some((row) => row.deferred_record);
+  const grouped = defer || state.cases.some((row) => row.deferred_record && !takenAlong(row));
   if (usedUp) notReturned = '编写子代理用完了请求次数';
   if (lacks !== undefined) {
     const kinds = await lackedChecks(state.plan_dir);
@@ -1823,18 +1832,22 @@ export async function next(state: PipelineState, finished: string, g: Gates, def
   // What an audit said is kept before its folder is moved aside for the next writer. Cut off between the two, the compile gave the same audit out again, whose brief was gone.
   if (expected === 'auditing') await g.save?.();
   if (defer) return summary(state, actions);
-  if (grouped) { await flushRecomposed(state, g, actions); recomposeRefused(state); }
+  if (grouped) { await flushRecomposed(state, g, actions, takenAlong); recomposeRefused(state); }
   await finishWaiting(state, g, actions);
   await promoteAccepted(state, g);
-  await fill(state, g, actions);
+  await fill(state, g, actions, undefined, takenAlong);
   return summary(state, actions);
 }
 
 const labelOf = (c: CaseState) => label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k);
 
-export async function resume(state: PipelineState, g: Gates): Promise<Step> {
+/**
+ * Goes on with what needs no subagent and gives the free places out. A launch begins with it: then the tasks of those that were at work come too, to be given out again.
+ * `meanwhile`: they are at work in this launch. Their cases and files are left alone, and the tasks that come are new.
+ */
+export async function resume(state: PipelineState, g: Gates, meanwhile = false): Promise<Step> {
   const fresh: Action[] = [];
-  await endRuled(state);
+  if (!meanwhile) await endRuled(state);
   // Checked recompositions kept before a hand-in can still go to the Hub. No failed agent is recreated here.
   await handInAgain(state, g);
   await flushRecomposed(state, g, fresh);
@@ -1842,6 +1855,7 @@ export async function resume(state: PipelineState, g: Gates): Promise<Step> {
   await finishWaiting(state, g, fresh);
   await promoteAccepted(state, g);
   await fill(state, g, fresh);
+  if (meanwhile) return summary(state, fresh);
   const running = state.cases.filter(c => atWork(c) && !c.pending);
   const lost = running.filter(c => c.action?.label !== labelOf(c));
   if (lost.length) throw new CallFailure('invalid_parameters', `这份状态没有记下 ${lost.map(labelOf).join('、')} 派出的任务`, '请检查原流水线的状态文件');
@@ -1994,11 +2008,11 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
     await writeBatchRuns(openFile, opening);
     for (const batch of wider) {
       const own = await g.run('case-compile', 'open-batch.ts', ['--hub', g.hub, '--open', openFile, '--batch', String(batch)], `${g.token}\n`);
-      if (own.code !== 0) throw stepFailure(`${what} ${target} 的第 ${batch} 批没有开成`, own);
+      if (own.code !== 0) throw stepFailure(`${what} ${target} 的第 ${batch} 份没有开成`, own);
     }
     for (const [batch, runs] of wider.length ? readBatchRuns(openFile) : batches) {
       const taken = await g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub, '--run', target, '--dir', planDir, '--from', runs.late_run], `${g.token}\n`);
-      if (taken.code !== 0) throw stepFailure(`${what} ${target} 取不到第 ${batch} 批重组后的用例`, taken);
+      if (taken.code !== 0) throw stepFailure(`${what} ${target} 取不到第 ${batch} 份重组后的用例`, taken);
     }
   }
   return { target, planDir, openFile, ...(booking ? { booking } : {}) };
@@ -3165,9 +3179,9 @@ function waitOutside(state: PipelineState): void {
   for (const c of state.cases) if (c.stage === 'accepted' && c.after_record?.waits !== undefined) { const { waits } = c.after_record; delete c.after_record; exclude(c, waits); }
 }
 /** The cases whose record was taken along and is accepted: a finished plan is checked and audited as it is, any other case goes to its writer with the note it had. */
-async function goOnFromRecord(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>, actions: Action[]): Promise<void> {
+async function goOnFromRecord(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>, actions: Action[], leave: (c: CaseState) => boolean = none): Promise<void> {
   waitOutside(state);
-  const cases = state.cases.filter((c) => c.stage === 'accepted' && c.after_record !== undefined), planned = cases.filter((c) => c.after_record!.plan !== undefined);
+  const cases = state.cases.filter((c) => c.stage === 'accepted' && c.after_record !== undefined && !leave(c)), planned = cases.filter((c) => c.after_record!.plan !== undefined);
   // The accepted records are read once for the cases of a batch, not once for each case.
   for (const from of new Set(planned.filter((c) => !existsSync(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`))).map((c) => batchRunsOf(state, c)?.late_run))) {
     const read = await g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub!, '--run', state.plan_run, '--dir', state.plan_dir, ...(from ? ['--from', from] : [])], `${g.token}\n`);
@@ -3673,7 +3687,7 @@ const STOP_STEP_NAMES: Record<string, string> = {
   reopen_stopped: '重开脚本编写运行',
   reopen_refused: '合并被拒后重新创建运行',
   renew: '编译工作流更新后继续编译',
-  take_apart: '拆开没有得到检查结论的一批',
+  take_apart: '拆开没有得到检查结论的一份',
   reopen_waiting: '接着做先前留下的用例',
   merge_step: '分段合并与提交',
   wait_returns: '等待设备测试执行',
@@ -3972,7 +3986,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     if (!token) throw new ExitFailure('permission_denied', MISSING_HUB_TOKEN, '配置客户端密钥 HUB_TOKEN 后重试', { exitCode: SYSEXITS.EX_CONFIG });
     const state = withWidth((await readJson(a.state!)) as PipelineState);
     needJudge(state, a.plumb, plumbKey, jevKey);
-    return { state, gates: { run: tools, hub: a.hub!, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, save: () => saveState(a.state!, state), now, until: now() + WORK_MS } };
+    return { state, gates: { run: tools, hub: a.hub!, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, save: () => saveState(a.state!, state), now, until: now() + (command === 'renew' || state.cases.some((c) => c.after_record?.taken) ? ALONG_MS : WORK_MS) } };
   };
   const decodeJson = (raw: string, what: string) => {
     try { return JSON.parse(Buffer.from(raw, 'base64').toString('utf8')) as unknown; }
@@ -3991,9 +4005,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, summary(state, actions));
     }
     if (command === 'resume') {
-      const a = parseCliOptions(rest, { state: true, hub: true, plumb: false }, 'pipeline.ts resume --state <文件> --hub <MCP地址> --plumb <Plumb地址>') as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, meanwhile: false, hub: true, plumb: false }, 'pipeline.ts resume --state <文件> [--meanwhile yes] --hub <MCP地址> --plumb <Plumb地址>') as Record<string, string>;
+      if (a.meanwhile !== undefined && a.meanwhile !== 'yes') throw new CallFailure('invalid_parameters', `--meanwhile 收到 ${a.meanwhile.slice(0, 40)}，只能写 yes`, '写 --meanwhile yes，或不写这个选项');
       const { state, gates } = await serviceState(a);
-      return reply(a.state, state, await withSettled(state, await resume(state, gates)));
+      return reply(a.state, state, await withSettled(state, await resume(state, gates, a.meanwhile === 'yes')));
     }
     if (command === 'next') {
       const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false, 'not-returned': false, blocked: false, 'used-up': false, 'lacking-check': false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] [--not-returned '<编写没有交回的事实>'] [--blocked yes [--lacking-check <检查>]] [--used-up yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;

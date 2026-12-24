@@ -12,7 +12,7 @@ import { basename, dirname, join } from 'node:path';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { COMMAND_CATALOG, QUOTE } from '../functions/test-support.ts';
 import { caseGroup, frozenRun, writeDownload } from './frozen-run.ts';
-import { assertStepName, stageOf, taskOf } from './step-names.ts';
+import { assertStepName, commandOf, stageOf, taskOf } from './step-names.ts';
 import { assertScreen } from './screen-lines.ts';
 import { parseRunJobs } from '../functions/delivery.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
@@ -38,6 +38,8 @@ const planOf = (k: string, how: string, ir = false) => (ir ? { schema: 'plan-ir@
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
 /** What the readers of the jobs say of a workbook that the executor turned down, where the Hub gives no fact. */
 const turnedDown = (outcome: string): { fact: string; next_action: string } => parseRunJobs({ schema: 'run-jobs@1', run: 'x', jobs: [{ job: 'j', verification_run: 'run_01' + 'a'.repeat(24), plan_run: 'run_01' + 'b'.repeat(24), items: ['x'], sha256: 'c'.repeat(64), frozen: false, ended: 'done', outcome, rows: null }] }, 'x')[0]!.missing_facts![0]!;
+/** The recomposition run that a renewal opens, where the manuals or the recomposition pack are new. */
+const renewedRecomposeRunOf = (n: number): string => 'run_01recomposerecompose' + two(n);
 const planRunOf = (n: number, width = 2): string => 'run_01planplanplanplanplan' + String(n).padStart(width, '0');
 const mergeRunOf = (n: number, width = 2): string => 'run_01mergemergemergemerge' + String(n).padStart(width, '0');
 const batchPlanRunOf = (n: number, width = 2): string => 'run_01batchplanbatchplanba' + String(n).padStart(width, '0');
@@ -45,7 +47,7 @@ const batchPlanRunOf = (n: number, width = 2): string => 'run_01batchplanbatchpl
  * What a command of the flow writes: 'state' the state of the compile, 'alone' the state with the run or the round it points at, a tool by its name its own files, and 'reads' nothing that another command writes.
  */
 function kindOf(command: string): string {
-  const [, tool, sub] = /\/tools\/([a-z-]+\.ts)["']?(?: ([a-z-]+))?/.exec(command) ?? [];
+  const [tool, sub] = commandOf(command).split(' ');
   if (tool !== 'pipeline.ts') return tool === 'download-returns.ts' || tool === 'open-merge.ts' ? tool : 'reads';
   return ['resume', 'next', 'stop-case'].includes(sub!) ? 'state' : ['init', 'resume-judge', 'rework', 'apart', 'reopen', 'renew', 'set-aside', 'finish-scope'].includes(sub!) ? 'alone' : sub === 'checkpoint' ? sub : 'reads';
 }
@@ -79,6 +81,8 @@ export interface Options {
   cleanupProbe?: { device: string; bed?: string; command: string };
   intercept?: (tool: string, words: string[], count: number) => Out | Promise<Out | undefined> | undefined;
   gate?: (tool: string, args: string[]) => ToolRun | undefined;
+  /** How long a tool that the pipeline calls takes, in milliseconds of the bench's clock. None takes any time unless a test says so. */
+  takes?: (tool: string, args: string[]) => number;
   writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number, options: { prompt: string; model?: string; maxDurationMs?: number; schema?: object }) => boolean | Promise<boolean>;
   writerResult?: (label: string, start: number, written: boolean) => unknown;
   /** What Circle says when it has no subagent of this type: the call is refused, it does not run and fail. */
@@ -189,6 +193,7 @@ export async function makeWorld(options: Options = {}) {
   const inner: RunTool = async (skill, tool, args) => {
     const word = (name: string) => at(args, name)!;
     pipelineCalls.push(skill + '/' + tool + ' ' + args.join(' '));
+    now += options.takes?.(tool, args) ?? 0;
     const gated = options.gate?.(tool, args);
     if (gated) return gated;
     if (tool === 'task-brief.ts') return ok('派发提示 ' + word('--role') + ' ' + word('--case'));
@@ -196,10 +201,10 @@ export async function makeWorld(options: Options = {}) {
     if (tool === 'open-compile.ts') {
       opens++;
       const planRun = planRunOf(opens, digits);
-      await writeJson(word('--out'), record({ plan_run: planRun, plan_record: 'rec:' + 'b'.repeat(64), ...(args.includes('--recompose-run') ? { recompose_run: word('--recompose-run'), recompose_record: word('--recompose-record') } : {}), ...(args.includes('--whole') ? { batches: [{ batch: 1, total: 1, count, cases: allAutoids }] } : {}), ...(args.includes('--autoid') ? { autoid: word('--autoid') } : {}), ...(args.includes('--judge') ? { judge: word('--judge') } : {}), ...(args.includes('--exclude') ? { exclude: word('--exclude').split(',') } : {}) }));
+      await writeJson(word('--out'), record({ plan_run: planRun, plan_record: 'rec:' + 'b'.repeat(64), ...(args.includes('--recompose-run') ? { recompose_run: word('--recompose-run'), recompose_record: word('--recompose-record') } : { recompose_run: renewedRecomposeRunOf(opens) }), ...(args.includes('--whole') ? { batches: [{ batch: 1, total: 1, count, cases: allAutoids }] } : {}), ...(args.includes('--autoid') ? { autoid: word('--autoid') } : {}), ...(args.includes('--judge') ? { judge: word('--judge') } : {}), ...(args.includes('--exclude') ? { exclude: word('--exclude').split(',') } : {}) }));
       return ok('就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRun + '，共 ' + count + ' 条用例');
     }
-    if (tool === 'download-run.ts') { await downloadRun(word('--out'), word('--run'), 'plan'); return ok(); }
+    if (tool === 'download-run.ts') { await downloadRun(word('--out'), word('--run'), skill === 'recompose' ? 'recompose' : 'plan'); return ok(); }
     if (tool === 'whole-workbooks.ts') { const returns = word('--returns').split(','); return ok(JSON.stringify(options.whole?.(returns, tally('whole')) ?? { workbooks: returns.map((one) => ({ returns: [one], seconds: 60 })), apart: { rows: true } })); }
     if (tool === 'open-batch.ts' && args.includes('--whole')) return ok(JSON.stringify({ recompose_run: WHOLE_RECOMPOSE_RUN, recompose_record: 'rec:' + 'e'.repeat(64) }));
     // The two runs a batch has of its own from the second batch on: the real tool opens them at the Hub and keeps them beside the open-compile file.

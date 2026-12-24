@@ -19,6 +19,7 @@ import { dirname, join } from 'node:path';
 import { sha256Hex } from '../../../hub/records/api.ts';
 import { goodData } from '../../../packs/workflow/case-compile/functions/test-support.ts';
 import { attachRecompositionFields } from '../../../packs/workflow/case-compile/testing/recompose-hub-helper.ts';
+import { assertStepName, commandOf, stageOf, taskOf } from '../../../packs/workflow/case-compile/testing/step-names.ts';
 import { GOOD_EXPECTED, GOOD_STEP, SPEC_PAGE, mindmapOf, waitUntil, type CaseSpec, type CompileBed, type Submission } from './compile.ts';
 
 /** A case that the devices fail: the one at `at` (from 0) of batch `batch` (from 1), the first `rounds` times it runs in this launch, or after it passed `passes` times. */
@@ -77,9 +78,11 @@ export interface FlowOptions {
   hold?: { agents: string[]; untilEnded: string };
   /** An explicit stop by the user. */
   stop?: boolean;
-  /** Told the label of each command before it runs. */
-  onCommand?: (label: string) => void;
+  /** Told what each command runs (`commandOf`), before it does. */
+  onCommand?: (ran: string) => void;
 }
+/** One submission to the devices: its cases, and those of them that the launch had the devices fail in it (`fail` and `unsupported` of its options). */
+export interface DeviceRun { ids: string[]; failed: string[] }
 export interface FlowRun {
   /** The member's work folder. */
   folder: string;
@@ -87,11 +90,11 @@ export interface FlowRun {
   booking: string;
   /** What the launch returned. */
   result: Record<string, unknown>;
-  /** The label and exit code of every command the workflow ran. */
-  commands: Array<{ label: string; code: number }>;
+  /** Every command the workflow ran: its name, what it ran (`commandOf`) and its exit code. */
+  commands: Array<{ label: string; ran: string; code: number }>;
   /** Named refusals returned by the real merge tool, one entry per refused invocation. */
   mergeRefusals: Array<Array<{ item: string; requirement: string; words: string }>>;
-  /** The label of every subagent the workflow started. */
+  /** Every subagent the workflow started, by the pipeline's name of its task (`taskOf`). */
   agents: string[];
   /** What the workflow handed the agent interface and in which order those agents ended. */
   agentCalls: Array<{ label: string; model?: string; maxDurationMs?: number }>;
@@ -104,6 +107,8 @@ export interface FlowRun {
   totals: Record<string, number>;
   /** The number of cases in each submission the devices got during this launch, in order. */
   submissions: number[];
+  /** The same submissions, with what failed in each. Which there are depends on how fast the writers are where a compile has several batches: support/runs.ts says what holds of them. */
+  runs: DeviceRun[];
   /** The original cases the devices failed during this launch. */
   failed: string[];
   /** The most failure analyses that were at work at one moment during this launch. */
@@ -120,7 +125,7 @@ export interface FlowRun {
  * without it, 133 ms with it, measured 2026-12-19). One folder for every story of the machine: a module is cached by its content.
  */
 const COMPILE_CACHE = process.env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'circle-hub-story-compile-cache');
-/** `STORY_TIMINGS=<file>`: one JSON line per command of the flow (its label, its tool, its milliseconds) and one for the flow, to see where a slow story spends its time. */
+/** `STORY_TIMINGS=<file>`: one JSON line per command of the flow (its label, its tool, its milliseconds) and one for the flow with the cases of each run, less those that failed, to see where a slow story spends its time. */
 const TIMINGS = process.env.STORY_TIMINGS;
 const SAID = (id: string): string => 'synthetic interval was not applied on pool-a ' + id;
 /** The sentence of the synthetic specification that a recomposer cites for a case the specification excludes. */
@@ -204,16 +209,16 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   // The devices: a case named to fail does so each time it is sent, for its first rounds of this launch; the batches are known once the compile is open.
   const sentBefore = bed.gateway.submissions.length, sent = () => bed.gateway.submissions.slice(sentBefore);
   const failing = new Map<string, { passes: number; rounds: number }>(), failed = new Set<string>();
+  /** Whether the nth run of a case in this launch fails. */
+  const failsIn = (id: string, nth: number): boolean => { const place = failing.get(id); return place !== undefined && nth > place.passes && nth <= place.passes + place.rounds; };
   const indexFile = join(folder, 'compile-scopes', 'index.json');
   const schedule = (): Schedule | undefined => existsSync(indexFile) ? json(indexFile) : undefined;
   const currentScope = (): number => { const index = schedule(); return index ? activeScope(index).number : 1; };
   const scopeFolder = (scope: number) => scope === 1 ? folder : join(folder, 'compile-scopes', String(scope));
   class ByRound extends Map<string, 'good' | 'bad'> {
     override get(id: string): 'good' | 'bad' | undefined {
-      const place = failing.get(id);
-      if (place === undefined) return super.get(id);
-      const run = sent().filter((one) => one.ids.includes(id)).length;
-      if (run <= place.passes || run > place.passes + place.rounds) return 'good';
+      if (!failing.has(id)) return super.get(id);
+      if (!failsIn(id, sent().filter((one) => one.ids.includes(id)).length)) return 'good';
       failed.add(id);
       return 'bad';
     }
@@ -283,7 +288,9 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const expand = (command: string): string => command.replace(/ --after-sec \d+/, ' --after-sec 1').replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', options.plumb?.url ?? '%PLUMB_URL%').replaceAll('%PLUMB_API_KEY%', options.plumb?.key ?? '%PLUMB_API_KEY%');
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
     chooseFailing();
-    options.onCommand?.(opts.label ?? '');
+    const label = opts.label ?? '', ran = commandOf(command);
+    assertStepName(label);
+    options.onCommand?.(ran);
     if (options.refuseLoginAtMerge !== undefined && command.includes('/tools/open-merge.ts')) {
       bed.gateway.behaviour.loginRefused.add(options.refuseLoginAtMerge);
     }
@@ -296,7 +303,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
         const cases = schedule()?.scopes[interruption.scope - 1]?.cases ?? options.cases.map(one => one.autoid);
         await waitUntil(() => sent().some(one => one.ids.some(id => cases.includes(id))), 'the current scope has reached the story gateway');
       }
-      commands.push({ label: opts.label ?? '', code: 70 });
+      commands.push({ label, ran, code: 70 });
       return { code: 70, output: 'Synthetic client interruption' };
     }
     const began = Date.now();
@@ -310,7 +317,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       const end = (code: number, tail: string): void => {
         if (ended) return;
         ended = true; clearTimeout(timer);
-        commands.push({ label: opts.label ?? '', code });
+        commands.push({ label, ran, code });
         if (code !== 0 && command.includes('/tools/open-merge.ts')) {
           const operation = out.split(/\r?\n/).reverse().flatMap(line => {
             try { return [JSON.parse(line)]; } catch { return []; }
@@ -322,7 +329,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
           handbacks.add(finished);
           releaseWaiters(handbackWaiters, finished);
         }
-        if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: opts.label ?? '', ms: Date.now() - began, tool: (/tools\/([a-z-]+)\.ts/.exec(command) ?? [])[1] ?? 'other' }) + '\n');
+        if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label, ms: Date.now() - began, tool: (/tools\/([a-z-]+)\.ts/.exec(command) ?? [])[1] ?? 'other' }) + '\n');
         done({ code, output: (handedBack(out) + tail).trimEnd() });
       };
       child.on('error', (error) => end(127, '\n' + String(error)));
@@ -335,8 +342,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const caseOf = (k: string): any => { const found = state().cases.find((one: any) => one.k === k); assert.ok(found, '状态里有用例 ' + k); return found; };
   const put = (path: string, value: unknown): void => { mkdirSync(dirname(join(folder, path)), { recursive: true }); writeFileSync(join(folder, path), JSON.stringify(value)); };
   const scriptedAgent = async (_prompt: string, opts: { agentType?: string; label?: string; model?: string; maxDurationMs?: number } = {}): Promise<unknown> => {
-    const shown = opts.label ?? '';
-    const [kind, k] = shown.split(' ') as [string, string];
+    const [kind, k] = taskOf(opts.label ?? '').split(' ') as [string, string];
     const label = kind + ' ' + k;
     if (options.hold?.agents.includes(label) && !agentEnds.includes(options.hold.untilEnded)) await waitFor(endWaiters, options.hold.untilEnded);
     if (options.missingAgentType !== undefined && opts.agentType === options.missingAgentType) {
@@ -466,7 +472,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   };
 
   const agent = async (prompt: string, opts: { agentType?: string; label?: string; model?: string; maxDurationMs?: number } = {}): Promise<unknown> => {
-    const label = opts.label ?? '';
+    const label = taskOf(opts.label ?? '');
     agents.push(label);
     agentCalls.push({ label, ...(opts.model === undefined ? {} : { model: opts.model }), ...(opts.maxDurationMs === undefined ? {} : { maxDurationMs: opts.maxDurationMs }) });
     try { return await scriptedAgent(prompt, opts); }
@@ -491,15 +497,16 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       '--booking ' + q(booking), '--booking-acquired yes', '--out open-compile.json',
       ...(scopeFile ? ['--scope ' + q(scopeFile)] : []), '--schedule open-compile.json',
     ].join(' ') + " <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF";
-    const opened = await execute(command, { label: '创建旧版编译范围' });
+    const opened = await execute(command, { label: '正在创建旧版编译范围' });
     assert.equal(opened.code, 0, opened.output);
     assert.ok(schedule() && schedule()!.scopes.length > 1, 'the legacy opener recorded multiple scopes');
   }
   const flowBegan = Date.now();
   const totals: Record<string, number> = {};
-  const phase = (title: string, options?: { total?: number }): void => { if (options?.total !== undefined) totals[title] = options.total; };
+  const phase = (title: string, options?: { total?: number }): void => { if (options?.total !== undefined) totals[stageOf(title)] = options.total; };
   const result = (await body(guarded(agent), guarded(execute), args, () => undefined, phase)) as Record<string, unknown>;
-  if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: 'FLOW', ms: Date.now() - flowBegan, agents: agents.length }) + '\n');
+  const runs = sent().map(({ ids }, at): DeviceRun => ({ ids, failed: ids.filter((id) => failsIn(id, sent().slice(0, at + 1).filter((one) => one.ids.includes(id)).length)) }));
+  if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: 'FLOW', ms: Date.now() - flowBegan, agents: agents.length, runs: runs.map((run) => run.ids.length + (run.failed.length ? '-' + run.failed.length : '')) }) + '\n');
   if (broken !== undefined) throw broken;
-  return { folder, booking, result, args, commands, mergeRefusals, agents, agentCalls, agentEnds, sent: sent(), schedule: schedule(), totals, submissions: sent().map((one) => one.ids.length), failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
+  return { folder, booking, result, args, commands, mergeRefusals, agents, agentCalls, agentEnds, sent: sent(), schedule: schedule(), totals, submissions: runs.map((one) => one.ids.length), runs, failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
 }

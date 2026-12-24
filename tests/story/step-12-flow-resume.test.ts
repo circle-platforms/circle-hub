@@ -18,7 +18,7 @@ test('S12 整条流程：一次没做完的编译，再启动时没有写范围�
   assert.deepEqual([first.result.status, first.submissions], ['stopped', []], '设备登录被拒，什么都没有发到设备上，第一次启动停下：' + JSON.stringify(first.result).slice(0, 1500));
   assert.ok(bed.gateway.behaviour.deniedLogins.includes(1), '编写之后确有设备拒绝登录');
   // Decision 219, changed by the owner on 2026-12-23: the flow hands the plans in three times more by itself before it stops, and no more than that.
-  const handedIn = (run: FlowRun) => run.commands.filter((one) => one.label.startsWith('没有发到设备')).length;
+  const handedIn = (run: FlowRun) => run.commands.filter((one) => one.ran === 'submit-plans.ts').length;
   assert.deepEqual([handedIn(first), Object.values(json(join(first.folder, 'compile-checkpoint.json')).unsent_tries).map((one: any) => one.n)], [3, [3]]);
   const prepared = json(join(first.folder, 'pipeline.json')).cases;
   assert.deepEqual(prepared.map((row: { autoid: string; stage: string }) => [row.autoid, row.stage]), [[part[0], 'ready']]);
@@ -38,7 +38,7 @@ test('S12 a device that takes no login for a moment before the dispatch: the flo
   const run = await runCompileFlow(bed, { cases: standardCases(ids), refuseLoginAtMerge: 1, loginBackAtResubmission: 2, only: [ids[0]!] });
   assert.ok(bed.gateway.behaviour.deniedLogins.includes(1), 'the check before the dispatch met the refused login');
   assert.deepEqual([run.result.status, run.result.totals, run.submissions], ['done', all(1), [1]], JSON.stringify(run.result).slice(0, 1500));
-  assert.equal(run.commands.filter((one) => one.label.startsWith('没有发到设备')).length, 2, 'refused at the merge and at the first time after it, sent at the second');
+  assert.equal(run.commands.filter((one) => one.ran === 'submit-plans.ts').length, 2, 'refused at the merge and at the first time after it, sent at the second');
 });
 
 test('S12 预订时已有一台被测设备拒绝登录，不在缺少这台构建读数时启动编写', { skip, timeout: 900_000 }, async () => {
