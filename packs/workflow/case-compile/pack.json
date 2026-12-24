@@ -74,8 +74,8 @@
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "f9e1e3a524bf1088c12fdd0522a88650e1a4d06c0af8340286e090afeba1f47b",
-      "size": 1958
+      "sha256": "f8358cc835484d62ea79a43b156805768614c06c95b1bac30d028faf9130e23d",
+      "size": 1703
     },
     {
       "path": "agents/compile-writer.md",
@@ -164,8 +164,8 @@
     },
     {
       "path": "functions/analyst-task.ts",
-      "sha256": "9b38c78211392005fd4cf8bd1641ab86b43d155e791d95e068a96bb3f8aae6a8",
-      "size": 35388
+      "sha256": "fa3c5d6853c1394133e472377085f15336916ea139f6963d451b8f596274afb0",
+      "size": 35329
     },
     {
       "path": "functions/answer-statuses.ts",
@@ -364,8 +364,8 @@
     },
     {
       "path": "functions/device-said.ts",
-      "sha256": "fdde3b4b62e2d97921dc85b5b8fecfc7f0532bb3a3a81de370041a1b353f6404",
-      "size": 15395
+      "sha256": "b012abf5f6a8a8b9b7a2a7a6a33c29c1be156ffb52c4a9680c1f04deed636e96",
+      "size": 15386
     },
     {
       "path": "functions/dispatch-policy.ts",
@@ -534,8 +534,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "fb10fc1f118afd50f1b7abfc1782e49f0e9bead48ce9d4e02496fdcefcc3e751",
-      "size": 5962
+      "sha256": "28d3f851d85e785cf770e1c0e79969a8bf29c646539c906eb8eaa3ce16dc1d59",
+      "size": 4956
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -734,8 +734,8 @@
     },
     {
       "path": "functions/own-words.ts",
-      "sha256": "cbf7e95cce726eba04f389996314e780db36459f9ec2df908e67e2696f84c447",
-      "size": 3477
+      "sha256": "49def77afcab2dede627211ed975120e35e96c82424d62f6fcd03f05c53da752",
+      "size": 2753
     },
     {
       "path": "functions/package-names.ts",
@@ -849,8 +849,8 @@
     },
     {
       "path": "functions/recompose-task.ts",
-      "sha256": "5c170f687a1bab7ba3f0b31f3de174d0ccaa1c0a35a6961902753ff4f3356c6f",
-      "size": 5729
+      "sha256": "a2dae77c9557876444ab22f6482b2e07ef3ad82dab60bb431ef61f1d4e4db6c9",
+      "size": 5695
     },
     {
       "path": "functions/recomposition.ts",
@@ -899,8 +899,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "952f315a66f5afe613db177df3186273881069e3531080b1c2c8a3128d373452",
-      "size": 63660
+      "sha256": "fad6ce1ecce6ffb8464f2bca166d781262e44292a823e495dfe448a91d10b423",
+      "size": 63304
     },
     {
       "path": "functions/runner-version.ts",
@@ -999,8 +999,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "9da2cfa6ff957a865ea73ab680817bf315276b6ccf14584dbfe87f0005f2c233",
-      "size": 27051
+      "sha256": "8d9b531a0292a9e54cb12a29a091e085611869fea2eb1d9057c2c2754f7d8ed3",
+      "size": 26796
     },
     {
       "path": "functions/subject.ts",
@@ -1059,8 +1059,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "4504dfa598aac3bf72c9609f8cb0ea31b42bd647a203fdd4cb70fd2204b56240",
-      "size": 35036
+      "sha256": "a80272205fdac5a45a6a6e424151253ac3a97cc04b1146f1e2b096cdc7df4be2",
+      "size": 35060
     },
     {
       "path": "policies/dispatch.json",
@@ -1504,8 +1504,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "7bdad7a4de31942d1fc6727a1686b4cad1c55f93c757bee02ecb80d64dcd0794",
-      "size": 19614
+      "sha256": "fc341c5cfae3d580e982677419ff37b1096e086b82374759f889fb9d1f2ad539",
+      "size": 19590
     },
     {
       "path": "tools/device-read.cli.json",
@@ -1619,8 +1619,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "2285173314816b8e6e2d61a70ee9aec1ba7af272890f81eba197665a35d6394d",
-      "size": 357331
+      "sha256": "7a9dedbd44924efee2df510f3790b9738f1cf5c1fddb701ecf56926eba12511c",
+      "size": 357469
     },
     {
       "path": "tools/plan-fields.md",
@@ -1689,8 +1689,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "7c4dc13886f32bc5af446817dd7da057ca84ea4273666647af32061e3cc3a7b0",
-      "size": 99870
+      "sha256": "9b17f8b46a1af391c5cd32ae0d059c4aa161d873290aaefc8b830598b6a13901",
+      "size": 100978
     }
   ]
 }

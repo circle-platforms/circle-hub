@@ -493,7 +493,7 @@ const ANALYSIS = {
   properties: {
     judged: { type: 'string', description: 'What the device run came to and why, in one or two sentences. The verdict is that of the run, also where its cause is not settled.' },
     cause: { type: 'string', description: 'How the device answered and where that differs from the expectation.' },
-    root_cause: { type: 'string', maxLength: 80, description: 'The root cause, for the user: one short Chinese sentence, of about 30 characters, that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there, never 方案 or 计划.' },
+    root_cause: { type: 'string', maxLength: 80, description: 'The root cause, for the user: one short Chinese sentence, of about 30 characters, that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there.' },
     remedy: { type: 'string', description: 'The change of the plan that a ground supports and no round has tried, as exactly as a writer needs it. Where the next plan cannot test it, and after the last round, how the user can test it.' },
     evidence: { type: 'object', additionalProperties: false, description: 'The output that your conclusion rests on, named and not copied: one file of this run, with the first and the last line by their numbers in that file. The task file has them before the |; the numbers that read_file puts before its lines are others. The program takes whole lines from the first one on, up to 4,000 characters.', properties: { excerpt: { type: 'string', description: 'The name that the task file gives to the file, such as log.' }, file: { type: 'string', description: 'Instead of excerpt: the path of that file.' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] },
     commands_to_check: { type: 'array', items: { type: 'string' }, description: 'Optional. Commands the next writing round should have the manual entry of, each as it is typed, without its values.' },
@@ -505,14 +505,14 @@ const ANALYSIS = {
   required: ['judged', 'cause', 'root_cause', 'remedy', 'evidence', 'attribution'],
 }
 // The codes come from the position (pipeline.ts reads them from the generated vocabulary): the hand-back takes one of them and nothing else, so
-// a cause written in other words is refused where the model writes it and not after the analysis is done. So is a sentence for people with a word of the compile's own workings: the position has the list
-// (functions/own-words.ts), one part of the form for each word, so that the refusal names the word that is there. A word that the author of the case uses himself is not among them.
-const analysisSchema = (s, r) => {
-  const codes = s.attribution_codes, parts = (s.plain_form ?? []).filter(({ word }) => !(r.own_words ?? []).includes(word)).map(({ pattern, description }) => ({ pattern, description }))
-  return { ...ANALYSIS, properties: { ...ANALYSIS.properties,
-    ...(parts.length ? { root_cause: { ...ANALYSIS.properties.root_cause, allOf: parts } } : {}),
-    ...(Array.isArray(codes) && codes.length ? { attribution: { ...ANALYSIS.properties.attribution, enum: codes.map((c) => c.code) } } : {}) } }
-}
+// a cause written in other words is refused where the model writes it and not after the analysis is done.
+const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
+  ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { ...ANALYSIS.properties.attribution, enum: codes.map((c) => c.code) } } }
+  : ANALYSIS)
+// The sentence for people can have a word of the compile's own workings, which the tool that takes a conclusion names (functions/own-words.ts). The sentence then goes back once, with that word and the conclusion it is
+// of, and nothing else. What comes back is taken as it is; where nothing does, the first sentence stays.
+const SENTENCE = { type: 'object', additionalProperties: false, properties: { root_cause: ANALYSIS.properties.root_cause }, required: ['root_cause'] }
+const sentBack = (r, { judged, cause, root_cause, remedy, attribution }, words) => 'The conclusion on the failed run of test case ' + r.autoid + ' that was handed in:\n' + JSON.stringify({ judged, cause, root_cause, remedy, attribution }, null, 1) + '\n\nIts root_cause has ' + words.join(', ') + '. Hand back root_cause without ' + (words.length > 1 ? 'these words' : 'this word') + '; the rest of the conclusion is kept.'
 // What people call the parts of a conclusion that a check can leave out. The tool names the part in front of each reason.
 const PARTS = { cause: '原因', root_cause: '根本原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', author_conflict: '测试用例与手册或规格书的冲突' }
 const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
@@ -552,7 +552,9 @@ async function analyze(g, s, rows, meanwhile = false) {
   const analyseOne = async ({ row: r, prompt }) => {
     const label = '失败分析 ' + r.k
     const passed = r.passed_log === undefined ? '' : 'The same plan passed in another run of this compile. The log of that run: ' + r.passed_log + '\n\n'
-    const result = await invokeAgent(prompt + '\n\n' + passed + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s, r) })
+    const result = await invokeAgent(prompt + '\n\n' + passed + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) })
+    const note = (answer) => sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+    let words
     noting = noting.then(async () => {
       let refusal, said
       const answer = result.value
@@ -560,16 +562,24 @@ async function analyze(g, s, rows, meanwhile = false) {
       if (answer === null || answer === undefined) { const fact = missingResult(label, r.autoid, result.refused); unanswered.set(ofRun(r), fact); log(fact); return }
       if (typeof answer !== 'object') refusal = label + ' 没有交回结构化结论'
       else {
-        const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+        const ran = await note(answer)
         if (ran.code === EX.OK) {
           kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true
-          const left = lastJson(ran.output)?.left_out
+          const told = lastJson(ran.output), left = told?.left_out
+          words = told?.own_words
           if (Array.isArray(left) && left.length) log(label + ' 的结论已收下，其中' + partsLeftOut(left) + '没有通过检查，已去掉，原因记在 ' + within(s.round_dir, 'analysis/' + r.index + '.hints.json'))
         }
         else { refusal = label + ' 的结论未收下'; said = firstLine(ran.output) || '退出码 ' + ran.code }
       }
       if (refusal !== undefined) await rememberUnavailable(r, refusal, said)
     })
+    await noting
+    if (!Array.isArray(words)) return
+    log(label + ' 的根本原因里有“' + words.join('”、“') + '”，看报告的人不知道是什么，请失败分析子代理把这一句改写一次')
+    phase('失败分析', { total: SENT.失败分析 += 1 })
+    const again = await invokeAgent(sentBack(r, result.value, words) + '\n\n' + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: SENTENCE }), sentence = again.value?.root_cause
+    if (typeof sentence !== 'string') { log(label + ' 的这一句没有改写，保留原来的'); return }
+    noting = noting.then(() => note({ ...result.value, root_cause: sentence }))
     await noting
   }
   SENT.失败分析 += tasks.length

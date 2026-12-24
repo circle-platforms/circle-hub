@@ -79,7 +79,7 @@ function failedLine(failure: Failure, cells: readonly RunStep[], packet: Failure
   const what = check ? `step ${step!.own ?? step!.name}, ${saysOf(check)}` : cells.length ? `step ${step?.name ?? cells.map((one) => one.name).join(' or ')}: the executor did not get exactly one cell` : `${JSON.stringify(text)}${command ? `, after ${clipMiddle(command, 120)}` : ''}`;
   return [`- ${what}${had && `: ${had}`} (${logged?.excerpt ?? 'log'} line${lines.length > 1 ? 's' : ''} ${lines.join(', ')})`,
     ...(logged?.check === 'executor_check' && !cells.length ? [`  It is no check of the plan: the executor records a failure of its own as a check that failed. ${logged.step === null ? 'The part of the log that gives its reason was not returned.' : 'Its reason stands under that line.'}`] : []),
-    ...(late === undefined ? [] : [`  It was given the reply to an earlier command of this host (${clip(oneLine(late), 140)}): the readings of the host run one command behind. It says nothing of the device or of what the plan expects.`])];
+    ...(late === undefined ? [] : [`  It was given the reply to an earlier command of this host (${clip(oneLine(late), 140)}): the readings of the host run one command behind.`])];
 }
 
 /** The texts of the plan by the call that needs them first, each whole or by its file. Those whose output a failed check read come first, for the fault of a script stands in its text. */
