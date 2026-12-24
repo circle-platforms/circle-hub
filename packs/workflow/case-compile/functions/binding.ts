@@ -33,7 +33,7 @@ export function bindArguments(method: RuntimeEntry, step: PlanStep, at: string, 
   }
   for (const v of values) {
     const selection = cellSelectionPosition(step, v.pointer, at);
-    if (selection !== null) { const problem = cellSelectionValueProblem(selection, v.value); if (problem !== null) issue('param_value', v.pointer, problem.message, problem.english); continue; }
+    if (selection !== null) { const problem = cellSelectionValueProblem(selection, v.value, method.cellFormats); if (problem !== null) issue('param_value', v.pointer, problem.message, problem.english); continue; }
     if (typeof v.value === 'number') { if (!Number.isSafeInteger(v.value) || v.value < 0) issue('param_value', v.pointer, '整数关键字必须是安全非负整数', 'an integer keyword has to be a safe integer, 0 or more'); }
     else if (!(step.restore_for!==undefined&&step.input_register!==undefined&&v.pointer===at+'/args/0'&&v.value==='{}')&&!(cellInput(step)&&v.pointer===at+'/args/0'&&cellTemplate(v.value)&&hasSingleLineValue(cellSyntax(v.value)))&&!hasSingleLineValue(v.value)) issue('param_value', v.pointer, '参数值必须是有效单行原文，首尾无空白、不以 = 开头、没有 {} 或 {0}', 'a value is one valid line without blanks at its ends; it does not begin with = and holds no {} or {0}');
   }

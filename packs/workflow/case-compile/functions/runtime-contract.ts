@@ -7,7 +7,8 @@ import { isRecord } from './text.ts';
 export interface Problem { capacityExceeded?:boolean; pointer: string; message: string; fix: string }
 export interface RuntimeParameter { name: string; kind: string; required: boolean; redacted: boolean }
 /** The legacy reader verifies signatures only; unknown/raw metadata never becomes typed authority. */
-export interface RuntimeEntry { object: string; method: string; dispatch: string; parameters: RuntimeParameter[]; sourcePointer?: string; authority?: Authority | null }
+/** cellFormats: the formats by which a method that selects a cell cuts a table, where the contract lists them. */
+export interface RuntimeEntry { object: string; method: string; dispatch: string; parameters: RuntimeParameter[]; sourcePointer?: string; authority?: Authority | null; cellFormats?: readonly string[] }
 export interface PinnedIdentity { identity: string; build: string; bytes: string | null }
 /**
  * The runner's own cleanup (a runtime-contract@2 addition, decision 112): at every case boundary and at the end of a workbook
@@ -351,6 +352,8 @@ export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion
   if (expected && (expected.digest !== pinned.identity || expected.runtimeVersion !== runtime.minimum_version)) issue('/runtime', '执行器规则身份与测试环境配置的预期值不一致', 'the identity of the contract differs from the one that is expected of it');
   for (const [k, row] of (refused?.rows ?? []).entries()) if (!enabled.some((entry) => entry.object === row.object && entry.method === row.method)) issue(`/refused_access/rows/${k}`, '这一行写的对象方法不是执行器规则启用的组合', 'the contract does not enable the object and method of this row');
   if (problems.length) return { ok: false, problems };
+  const block = isRecord(runtime.block_model) ? runtime.block_model : {}, formats = Array.isArray(block.cell_table_formats) ? block.cell_table_formats.filter(nonempty) : [];
+  for (const entry of formats.length ? enabled : []) if (Array.isArray(block.cell_methods) && block.cell_methods.some((row) => isRecord(row) && row.object === entry.object && row.method === entry.method)) entry.cellFormats = formats;
   const contract: RuntimeContract = { ...(runtime.cell_output_type === 'ipv4' || runtime.cell_output_type === 'ipv6' ? {cellOutputType:runtime.cell_output_type} : {}), digest, runtimeVersion: String(runtime.minimum_version), pinned, objects: [...objects.keys()], enabled, ...(cleanup ? { cleanup } : {}), ...(destructive ? { destructive } : {}), ...(failureMarkers ? { failureMarkers } : {}), ...(refused ? { refusedAccess: refused } : {}) };
   sourceDocuments.set(contract, value);
   return { ok: true, contract };

@@ -604,7 +604,7 @@ function briefBlocks(data: Record<string, unknown>, scope: AuditScope, { checks,
     if (widensTerminal(block) || file && 'part' in file) return [];
     const { timeout, context, ...keywords } = isRecord(call.keywords) ? call.keywords : {};
     const own = ((): BriefAssertion[] => {
-      if (block.kind === 'SELECT_CELL') { const { separator, format, ...table } = isRecord(block.table) ? block.table : {}; return [{ op: 'has_row', of: text(block.from), ...(isRecord(block.select) ? block.select : {}), ...(text(separator) ? { split_at: separator } : {}), ...table }]; }
+      if (block.kind === 'SELECT_CELL') { const { separator, format, ...table } = isRecord(block.table) ? block.table : {}; return [{ op: 'has_row', of: text(block.from), ...(isRecord(block.select) ? block.select : {}), ...(format === 'blanks' ? { split_at: 'every run of blanks' } : text(separator) ? { split_at: separator } : {}), ...table }]; }
       if (block.kind === 'CAPTURE_COMPARE') return [{ op: text(block.relation), left: text(block.left), right: text(block.right) }];
       return block.kind === 'EXPECT_FROM' ? [{ op: text(block.op), text_kept_as: text(block.expected_from) }] : [];
     })();

@@ -81,9 +81,9 @@ blocks: array — The other form of a plan, for one that looks for the absence o
   locator: Quote locator (see section below) — The expected result this block serves, for EXPECT_FROM and CAPTURE_COMPARE
   expectation: string (non-empty)
   criterion: string (non-empty)
-  table: object — Each line of the kept output is cut at every place where separator stands, as plain text. A line that gives another number of parts than columns is no row:
+  table: object — Each line of the kept output is cut at every place where separator stands, as plain text; with format blanks, at every run of blanks inside it, and separator is empty. A line that gives another number of parts than columns is no row:
     format*: string (non-empty) — delimited: columns parts. key_value: two parts, cut at the first separator
-    separator*: string — A text that does not begin or end with a blank and is not all digits. A table whose columns only blanks divide cannot be cut
+    separator*: string — A text that does not begin or end with a blank and is not all digits
     columns*: integer (1..) — The number of parts
     header*: boolean — true leaves out the first row
   column: integer (1..) — The part that is taken, from 1. It has 1 to 255 characters out of A-Z a-z 0-9 . _ + : - and no blank

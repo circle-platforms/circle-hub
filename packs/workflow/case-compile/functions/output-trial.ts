@@ -465,7 +465,7 @@ export function outputTrial(asked: Asked, runs: readonly PastRun[], own: string 
   for (const cell of asked.cells) {
     const { place, selection: { table, select, column }, policy, at } = cell, finding = tryCell(cell, outputsOf(place), mine);
     if (!finding) continue;
-    const row = select.where ? `the row with ${select.where.map((one) => `${JSON.stringify(one.value)} in column ${one.column}`).join(' and ')}` : `row ${select.row}`, head = `${named(at)} takes column ${column} of ${row}`, split = `of "${wordsOf(place)}", split at ${JSON.stringify(table.separator)}`;
+    const row = select.where ? `the row with ${select.where.map((one) => `${JSON.stringify(one.value)} in column ${one.column}`).join(' and ')}` : `row ${select.row}`, head = `${named(at)} takes column ${column} of ${row}`, split = `of "${wordsOf(place)}", split at ${table.format === 'blanks' ? 'its runs of blanks' : JSON.stringify(table.separator)}`;
     if (!finding.cell) { facts.push({ at: [named(at)], heads: [head], after: split, said: `${from(place, 'None of the')} has a line that this splits into ${counted(table.columns, 'column')}.`, lines: shown(finding.lines, LINES) }); continue; }
     const { value, run, exact } = finding.cell, other = [...new Set([...value].filter((sign) => !policy.characters.includes(sign)))].map((sign) => (/\s/.test(sign) ? 'a blank' : `"${sign}"`));
     // A cell that the executor takes is a value like any other, and is not told.
