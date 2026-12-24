@@ -32,11 +32,11 @@ test('a start the Hub will make later is waited for, and a start it refused is n
 const PLAN = 'run_01' + 'p'.repeat(24), COMPILE = 'run_01' + 'c'.repeat(24), OWN = { recompose: 'run_01' + 'r'.repeat(24), 'case-compile': 'run_01' + 'b'.repeat(24) }, RECORD = 'rec:' + 'a'.repeat(64);
 const OPENED = (args: Record<string, unknown>): ScriptedAnswer => ({ says: { record: RECORD, run: { run: OWN[args.pack as keyof typeof OWN] } } });
 /** The runs of the second batch opened at a Hub that gives these answers first and then opens what it is asked for. `takes`: how long a call is without an answer, on the clock of the tool. */
-async function opening(t: TestContext, first: readonly ScriptedAnswer[], takes = 0) {
+async function opening(t: TestContext, first: readonly ScriptedAnswer[], takes = 0, round: Record<string, unknown> = {}) {
   const sources = ['subject', 'contract', 'inventory', 'profile'].map((slot) => ({ slot, external: 'doc:doc:' + slot }));
   const { hub, starts } = await scriptedHub(t, (args, before) => first[before] ?? OPENED(args), { [`/run-export/${PLAN}/run`]: { schema: 'run-export@1', run: { run: PLAN, sources, parameters: {} } } });
   const openFile = join(await mkdtemp(join(tmpdir(), 'open-batch-')), 'open-compile.json'), clock = pausedClock();
-  await writeFile(openFile, JSON.stringify({ plan_run: PLAN, recompose_run: COMPILE, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', batches: [{ batch: 1, total: 2, cases: ['a'] }, { batch: 2, total: 2, cases: ['b'] }] }));
+  await writeFile(openFile, JSON.stringify({ plan_run: PLAN, recompose_run: COMPILE, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', batches: [{ batch: 1, total: 2, cases: ['a'] }, { batch: 2, total: 2, cases: ['b'] }], ...round }));
   const done = await openBatchRunsToFile({ hub, bearer: 'synthetic-token-1234', openFile, batch: 2 }, (origin, bearer) => { const call = hubTools(origin, bearer); return async (name, args) => { clock.pass(takes); return call(name, args); }; }, { timing: clock.timing }).catch((error: unknown) => error as Error & { exitCode?: number });
   return { done, starts, paused: clock.paused };
 }
@@ -47,6 +47,9 @@ test('a start_run of a batch that the Hub itself failed to carry out is sent aga
   assert.deepEqual([went.paused, went.starts.map((args) => args.pack)], [[5_000, 15_000, 45_000, 5_000], [...Array(4).fill('recompose'), ...Array(2).fill('case-compile')]], String(went.done));
   assert.ok(!(went.done instanceof Error) && went.done.opened && went.done.recompose_run === OWN.recompose && went.done.late_run === OWN['case-compile']);
   for (const [again, of] of [[1, 0], [2, 0], [3, 0], [5, 4]] as const) assert.deepEqual(went.starts[again], went.starts[of]);
+  // The plan run of the batch comes after that of the compile, or after the booking that the round has been given since.
+  const given = await opening(t, [], 0, { booking: 'run_01' + 'n'.repeat(24), plan_booking: 'run_01' + 'o'.repeat(24) });
+  assert.deepEqual([went, given].map(({ starts }) => [starts.at(-1)!.predecessor, starts.at(-1)!.knowledge_of]), [[PLAN, PLAN], ['run_01' + 'n'.repeat(24), PLAN]]);
   assert.match(String(went.starts[0]!.client_key), /^case-compile\.batch\.[0-9a-f]{64}$/); assert.notEqual(went.starts[4]!.client_key, went.starts[0]!.client_key);
 
   const down = await opening(t, Array(9).fill(INTERNAL));

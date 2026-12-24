@@ -25,7 +25,7 @@ import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '.
 import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { runCheckPlan } from './check-plan.ts';
-import { collect, compileInputs, hostsLeft, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, stopCase, summary, takeApart, takeUp, type Came, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { collect, compileInputs, hostsLeft, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, rebook, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, stopCase, summary, takeApart, takeUp, type Came, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 import { shortReference } from '../functions/plan-defaults.ts';
 import { MANIFEST_DOC } from '../functions/test-support.ts';
 import { ATTRIBUTION_CAUSE, lackingCause } from '../functions/root-cause.ts';
@@ -2788,6 +2788,14 @@ test('a stop settles the booking the compile ran on and the one its launch was g
     assert.deepEqual([asked, recorded.result.booking, recorded.result.bookings.length], [[RECORDED_CALL], { run: RECORDED, state: 'released' }, 1], name);
   }
 
+  // The round that the compile is at has another booking since an earlier launch, which took it itself: a stop that is given none settles that one too.
+  const later = await folder({ booking_acquired: undefined });
+  await writeFile(join(later, 'round.json'), JSON.stringify({ schema: 'open-compile@1', plan_run: PLAN_RUN, booking: GIVEN, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
+  await writeFile(join(later, 'pipeline.json'), JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN_RUN, plan_dir: join(later, 'plan-run'), open: join(later, 'round.json'), cases: [] }));
+  asked.length = 0;
+  const round = await stopCompile({ statePath: join(later, 'pipeline.json'), hub: hubUrl, openPath: join(later, 'open-compile.json'), token: 'tok' });
+  assert.deepEqual([asked, round.bookings.map((b) => [b.role, b.run, b.state])], [[GIVEN_CALL], [['ran_on', RECORDED, 'kept'], ['round', GIVEN, 'released']]]);
+
   // A stop before anything was opened has no record to name a booking: the booking it was given is the only one there is.
   asked.length = 0;
   const none = await mkdtemp(join(tmpdir(), 'pipeline-stop-none-'));
@@ -3569,7 +3577,7 @@ test('once the others have ended a case whose ruling is gone from scope.md is wr
     assert.equal(await waiting(), undefined);
     await writeFile('scope.md', `# 使用者原话，由主会话记录\n\n## 用例 ${c.autoid}\n\n${words}\n`);
     assert.deepEqual((await waiting())!.map((one) => [one.k, one.reason]), [['01', '用户不再认定是设备的缺陷'], ['02', '用户不再认定是设备的缺陷']]);
-    const step = await takeUp(state, writtenOpen(state), {}, gates(t.run)), noteOf = (row: CaseState) => flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write') && call.args.includes(row.autoid))!.args, '--note')!;
+    const step = await takeUp(state, writtenOpen(state), gates(t.run)), noteOf = (row: CaseState) => flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write') && call.args.includes(row.autoid))!.args, '--note')!;
     assert.deepEqual([b.stage, b.excluded, b.defect_ruled, b.device_rounds, b.prior!.map((one) => [one.returns, one.attribution])], ['writing', undefined, undefined, 1, [['returns-1', 'target_side']]]);
     assert.match(noteOf(b), /has withdrawn that/);
     if (words) {
@@ -3598,7 +3606,7 @@ test('a case that is out for a conflict is written again once scope.md has a dec
   await card('用户决定（设备缺陷）：合成'); assert.equal((await at()).waiting, undefined, 'that is another word, and has a step of its own');
   await card('用户决定：按用例原句测试。');
   assert.deepEqual((await at()).waiting, [{ k: '01', autoid: b.autoid, reason: '用户已经写了决定', decided: true }]);
-  const step = await takeUp(state, writtenOpen(state), {}, gates(t.run)), task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
+  const step = await takeUp(state, writtenOpen(state), gates(t.run)), task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
   assert.deepEqual(cameOf(step), { what: 'taken_up', decided: someOf(1) });
   assert.deepEqual([b.stage, b.excluded, b.device_rounds, b.unwritten_rounds, b.told, a.stage, c.excluded], ['writing', undefined, undefined, undefined, ['用户决定：按用例原句测试。'], 'ready', c.excluded]);
   assert.deepEqual([flagOf(task, '--prior-returns'), flagOf(task, '--prior-notes'), b.prior!.map((one) => [one.returns, one.notes, one.attribution])], ['returns-1', join(round, 'notes'), [['returns-1', join(round, 'notes'), 'author_input']]]);
@@ -3622,7 +3630,7 @@ test('a ruling on a case that is out for another reason is taken in at the next 
   // Also one for a case that passed, which stays as it is.
   ruledOn(b, c);
   assert.deepEqual([(await at()).ruled_since, (await at()).waiting], [['01'], undefined]);
-  const runs = t.calls.length, step = await takeUp(state, writtenOpen(state), {}, gates(t.run));
+  const runs = t.calls.length, step = await takeUp(state, writtenOpen(state), gates(t.run));
   assert.deepEqual([step.kept, cameOf(step), t.calls.length - runs], [true, { what: 'ruled', cases: someOf(1) }, 0]);
   assert.deepEqual([b.excluded, b.defect_ruled, b.gave_up, c.stage], [CLOSING.ruled_defect, wordsFor(b), undefined, 'ready']);
   assert.equal((await at()).ruled_since, undefined);
@@ -3652,7 +3660,7 @@ test('a case that has ended without a run, or without a conclusion, since its la
   const decided = await ended(), DECIDED = 'The user has decided on this case since it was last worked on, and it begins its rounds anew. The decision is in the task file';
   await writeFile('scope.md', `# 使用者原话，由主会话记录\n${[decided.b, decided.c].map((row) => `\n## 用例 ${row.autoid}${words}`).join('')}`);
   const planOfCase = (row: CaseState) => readFileSync(join('cases', row.k, 'plan', `${row.k}.json`), 'utf8'), before = [decided.b, decided.c].map(planOfCase);
-  await takeUp(decided.state, writtenOpen(decided.state), {}, gates(decided.t.run));
+  await takeUp(decided.state, writtenOpen(decided.state), gates(decided.t.run));
   assert.deepEqual([decided.b, decided.c].map(planOfCase), before, 'each writer goes on from the plan its case has');
   for (const [row, held, note] of [[decided.b, 'new', `${DECIDED}. ${FOUND}`], [decided.c, 'silent', DECIDED]] as const) {
     assert.deepEqual([row.stage, row.prior!.map((one) => one.returns), decided.task(row, '--prior-returns'), decided.task(row, '--held'), decided.task(row, '--note')], ['writing', ['returns-1'], 'returns-1', held, note]);
@@ -3691,7 +3699,7 @@ test('a run that was set aside with a whole run is none of its cases: no ruling 
   Object.assign(c, { stage: 'excluded', excluded: STOPS.audit_refused }); delete c.device_passed;
   const others = out.state.cases.filter((row) => row !== c); await returned('returns-0', others.map((row) => ({ item: row.autoid, verdict: 'pass' }))); for (const row of others) Object.assign(row, { passed_in: 'returns-0', whole: true });
   await writeFile('scope.md', `## 用例 ${c.autoid}\n\n用户决定：按用例原句测试。\n`); await writeFile('open-compile.json', JSON.stringify(OPENED));
-  await takeUp(out.state, OPENED, {}, gates(out.t.run));
+  await takeUp(out.state, OPENED, gates(out.t.run));
   assert.deepEqual([c.stage, c.prior], ['writing', undefined]);
 });
 
@@ -4761,12 +4769,14 @@ test('a case that waits is handed in again when the others have ended: a run is 
   const { state, t, ids, open } = await notJudged(3), [a, b, c] = state.cases as [CaseState, CaseState, CaseState];
   for (const row of state.cases) row.part = row === c ? 3 : 2;
   Object.assign(c, { stage: 'excluded', stop_kind: 'hub_unjudged', stopped: BROKE, excluded: BROKE, ready_sha256: 'a'.repeat(64) });
-  const early = await takeUp(state, open(), {}, gates(t.run));
+  const early = await takeUp(state, open(), gates(t.run));
   assert.deepEqual([early.kept, c.stage, openCalls(t.calls).length], [true, 'excluded', 0], 'the others have not all passed with their workbooks');
 
   await returned('returns-1-b2', [{ item: ids[0], verdict: 'pass' }, { item: ids[1], verdict: 'pass' }]);
   state.volume = { n: 2, result: 'passed' }; state.device_reads = { booking: OPENED.booking, inventory: 'x', device: 'dev0', lines: {}, asked: {} };
-  const step = await takeUp(state, open(), { booking: 'run_01anotherbookinganother0', bookingAcquired: true }, gates(t.run)), args = openCalls(t.calls).at(-1)!;
+  // The booking of the round is over, and the launch was given another one before this.
+  await rebook(state, 'pipeline.json', state.open!, { booking: 'run_01anotherbookinganother0', bookingAcquired: true }, {});
+  const step = await takeUp(state, open(), gates(t.run)), args = openCalls(t.calls).at(-1)!;
   assert.deepEqual([flagOf(args, '--exclude'), flagOf(args, '--booking'), flagOf(args, '--booking-acquired'), flagOf(args, '--out')], [[ids[0], ids[1]].join(','), 'run_01anotherbookinganother0', 'yes', join('reopen-1', 'open-compile.json')]);
   assert.deepEqual([a, b, c].map((row) => [row.stage, row.passed_in, row.whole, row.stop_kind, row.part]), [['ready', 'returns-1-b2', true, undefined, 2], ['ready', 'returns-1-b2', true, undefined, 2], ['ready', undefined, undefined, undefined, undefined]]);
   assert.deepEqual([readFileSync(join('cases', '02', 'ready', '02.json'), 'utf8'), state.volume, state.device_reads?.booking, step.ready], ['{"plan":"02 carried"}', undefined, 'run_01anotherbookinganother0', ['00', '01', '02']]);
@@ -4780,13 +4790,13 @@ test('a case that is taken up runs as a part of its batch beside the others of i
   a.batch = 1; b.batch = 1; c.batch = 2;
   for (const row of [b, c]) Object.assign(row, { stage: 'excluded', stop_kind: 'hub_unjudged', stopped: BROKE, excluded: BROKE });
   await returned('returns-1', [{ item: ids[0], verdict: 'pass' }]);
-  await takeUp(state, open(), {}, gates(t.run));
+  await takeUp(state, open(), gates(t.run));
   assert.deepEqual([a.part, b.part, c.part], [undefined, 3, undefined]);
   assert.deepEqual((JSON.parse(readFileSync(state.open!, 'utf8')).batches as Array<{ batch: number; of?: number; cases: string[] }>).filter((row) => row.cases.includes(ids[1]!)).map((row) => [row.batch, row.of, row.cases]), [[3, 1, [ids[1]]]]);
   // The one passes now, and the Hub still judges nothing of the other.
   await returned(join('reopen-1', 'returns-1-b3'), [{ item: ids[1], verdict: 'pass' }]);
   Object.assign(c, { stage: 'excluded', stop_kind: 'hub_unjudged', stopped: BROKE, excluded: BROKE });
-  const again = await takeUp(state, open(), {}, gates(t.run));
+  const again = await takeUp(state, open(), gates(t.run));
   assert.deepEqual([again.kept, a.whole, b.whole, c.stage], [undefined, true, true, 'ready'], again.message);
 });
 
@@ -4810,7 +4820,7 @@ test('a record the Hub never answered for waits, and goes in again as it was onc
   await reopen(state, OPENED, undefined, gates(t.run));
   assert.deepEqual([a.stage, a.stop_kind, a.excluded], ['excluded', 'record_unanswered', 'Hub 没有确认收到重组后的用例']);
   answers = true;
-  await takeUp(state, OPENED, {}, gates(t.run));
+  await takeUp(state, OPENED, gates(t.run));
   await resume(state, gates(t.run));
   assert.deepEqual([handed, a.stage, b.whole], [[record, record], 'writing', true]);
   assert.deepEqual(t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').map((call) => flagOf(call.args, '--role')), ['write']);
@@ -4839,7 +4849,7 @@ test('a case whose writer brought no answer keeps its rounds, its draft and what
   const written = briefs().length, others = await reopen(state, open(), undefined, gates(t.run));
   assert.deepEqual([c.stage, c.excluded, c.next_round, c.unwritten_rounds, briefs().length, others.queued, state.volume], ['excluded', '编写没有交回结果，也没有留下新的自动化用例', undefined, undefined, written, 0, { n: 1 }]);
   await returned(join(dirname(state.plan_dir), 'returns-1'), state.cases.filter((one) => one !== c).map((one) => ({ item: one.autoid, verdict: 'pass' })));
-  const up = await takeUp(state, open(), {}, gates(t.run)), args = briefs().at(-1)!;
+  const up = await takeUp(state, open(), gates(t.run)), args = briefs().at(-1)!;
   assert.deepEqual([up.actions.map((action) => action.label), briefs().length, c.stage, c.stop_kind, c.stopped, c.excluded, c.prior?.length, c.device_rounds, c.unwritten_rounds], [['编写 01'], written + 1, 'writing', undefined, undefined, undefined, 1, 1, undefined], up.message);
   assert.deepEqual([flagOf(args, '--note'), flagOf(args, '--round'), flagOf(args, '--prior-returns'), readFileSync(plan, 'utf8')], [kept.carry, '2', 'returns-1', '{"plan":"01 the draft that was sent back"}']);
   assert.ok(!t.calls.some((call) => call.tool === 'case-compile/carry-plans.ts' && existsSync(join(flagOf(call.args, '--source-plans')!, '01.json')) && flagOf(call.args, '--target') === state.plan_dir), 'its draft is no finished plan');
@@ -4861,7 +4871,7 @@ test('what a recomposer was told is told to the next one after a call that broug
   Object.assign(state.cases[0]!, { stage: 'ready' }); silent();
   for (const one of [state.cases[0]!, state.cases[2]!]) Object.assign(one, { passed_in: 'returns-1', whole: true });
   Object.assign(c, { stage: 'excluded', excluded: '用例重组没有得到模型的回答' }); await returned(join(dirname(state.plan_dir), 'returns-1'), [{ item: state.cases[0]!.autoid, verdict: 'pass' }, { item: state.cases[2]!.autoid, verdict: 'pass' }]);
-  await takeUp(state, open(), {}, gates(t.run));
+  await takeUp(state, open(), gates(t.run));
   assert.deepEqual([c.stage, notes('recompose')], ['recomposing', [told, told, told]]);
   // And so where the pack changes meanwhile, whether the call had ended without an answer or was still under way.
   silent();
@@ -4886,7 +4896,7 @@ test('the plan of a case whose auditor never answered is audited when the others
   }
   state.cases[2]!.taken_along = true;
   await returned('returns-1', [{ item: ids[0], verdict: 'pass' }]);
-  const before = t.calls.length, step = await takeUp(state, open(), {}, gates(t.run)), calls = t.calls.slice(before);
+  const before = t.calls.length, step = await takeUp(state, open(), gates(t.run)), calls = t.calls.slice(before);
   assert.deepEqual(state.cases.map((c) => [c.stage === 'excluded', c.stop_kind, c.attempts.write]), Array(4).fill([false, undefined, 1]), step.message);
   assert.equal(calls.some((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')), false, 'nobody writes them again');
   const carry = calls.find((call) => call.tool === 'case-compile/carry-plans.ts')!.args, taken = flagOf(carry, '--source-plans')!;

@@ -9,7 +9,7 @@ import { CallFailure, isRecord } from './text.ts';
 import { replaceFile } from './whole-file.ts';
 
 export interface BatchRuns {
-  /** The plan run of the compile when these runs were opened: the batch's plan run follows it. */
+  /** The plan run of the compile when these runs were opened: the batch's plan run follows it, or the booking that the round has now (followedBy). */
   plan_run: string;
   recompose_run: string;
   recompose_record: string;
@@ -58,6 +58,12 @@ export function inBatches(open: Record<string, unknown>): boolean {
   const batches = listed(open);
   return batches.length > 1 || batches.some((row) => (typeof row.total === 'number' && row.total > 1) || (typeof row.batch === 'number' && row.batch > 1));
 }
+
+/**
+ * The run that the runs of a round are opened after. The Hub sends a workbook to the devices for a run whose predecessors hold them. The plan run of a round comes after the booking it was opened under; where that one is over and the
+ * round goes on under another (tools/pipeline.ts, rebook: `plan_booking` is the one before), its runs come after that other one.
+ */
+export const followedBy = (open: Record<string, unknown>): string => String(typeof open.plan_booking === 'string' ? open.booking : open.plan_run);
 
 /** The compile an open-compile file belongs to, by the recomposition run it was opened with: every later plan run of the compile is opened on that run again. */
 function compileOf(openFile: string): string {

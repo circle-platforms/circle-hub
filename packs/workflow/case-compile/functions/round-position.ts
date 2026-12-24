@@ -29,6 +29,8 @@ export const ANALYSIS_DIRECTORY = 'analysis';
 export const MERGE_PREFIX = 'merge-';
 export const RETURNS_PREFIX = 'returns-';
 export const DELIVERY_PREFIX = 'delivery-';
+/** What a round had merged under a booking that is over and that had not run (tools/pipeline.ts, rebook), numbered from 1. */
+export const BOOKING_PREFIX = 'booking-';
 /** The plans as they passed in the workbooks before the whole run, by the number of the case (tools/pipeline.ts, openWhole): those are delivered where no whole run passes. */
 export const WHOLE_PLANS_DIRECTORY = 'whole-plans';
 /**
@@ -36,7 +38,7 @@ export const WHOLE_PLANS_DIRECTORY = 'whole-plans';
  * pipeline by name, and those of its rounds by prefix. A delivery is not among them: it is what the member was handed, and it stays where it was made.
  */
 export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, ANALYSIS_DIRECTORY, READS_DIRECTORY, HOST_READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY, WHOLE_PLANS_DIRECTORY];
-export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rework-', 'reopen-', 'renew-', 'deliver-'];
+export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, BOOKING_PREFIX, 'rework-', 'reopen-', 'renew-', 'deliver-'];
 /** What the Hub said of a merge it judged none of the cases of against, nor all of them, when their plans had gone in twice (tools/open-merge.ts writes it into the directory of the merge). */
 export const UNJUDGED_FILE = 'unjudged.json';
 /** Where a compile that is no longer gone on with is kept, numbered from 1. */
@@ -105,6 +107,8 @@ export interface Position {
   state: null | {
     judge: 'plumb' | 'jev' | 'model';
     recompose_run: string; plan_run: string; plan_dir: string; open: string; round_dir: string;
+    /** The booking that the round is under, and the test environment it is written for. */
+    booking?: string; bed?: string;
     limits: { device_rounds: number; volumes: number };
     /** How many subagents the pipeline has at work at a time (its recomposers, writers and auditors); the workflow has no more failure analyses at work than that. */
     width: number;
@@ -312,6 +316,15 @@ export async function batchesToSend(state: StateView): Promise<{ settled: number
   const round = roundDirectory(state.plan_dir), back = new Set((await roundReturns(round)).map((one) => one.batch)), merges = await mergesOf(round, state.plan_run), out = await batchesSent(state);
   const left = can.filter((one) => !back.has(one.batch) && !out.includes(one.batch)), size = (batch: number): number => casesOfRow(open.batches as Record<string, unknown>[], batch).length - left.find((one) => one.batch === batch)!.without.length;
   return { settled: [...out, ...left.filter((one) => !one.unwritten.length).map((one) => one.batch)], partly: left.filter((one) => one.unwritten.length > 0 && !merges.some((merge) => merge.batch === one.batch)).map((one) => one.batch).sort((a, b) => size(b) - size(a) || a - b) };
+}
+
+/**
+ * The directories of the merges of a round that have not run, with what came back for them. Where the Hub has judged against the plans of a batch, or has given no judgement of them, that is dealt with first, and its merge is none of these.
+ */
+export async function mergesNotRun(state: Pick<StateView, 'plan_dir' | 'plan_run'>): Promise<string[]> {
+  const round = roundDirectory(state.plan_dir), back = new Set((await roundReturns(round)).map((one) => one.batch));
+  const answered = new Set((await mergesOf(round, state.plan_run)).filter((one) => one.refused !== null || one.run === null && existsSync(join(one.latest!.dir, UNJUDGED_FILE))).map((one) => one.batch));
+  return [...await batchDirs(round, MERGE_PREFIX), ...await batchDirs(round, RETURNS_PREFIX)].filter(({ batch }) => !back.has(batch) && !answered.has(batch)).map(({ dir }) => dir);
 }
 
 /** The batches of a round, by number, whose merge the Hub has judged correct. */
@@ -696,10 +709,10 @@ export async function position(input: { state: string; open: string; recomposeDi
   const before = state.cases.filter((c) => c.stage === 'ready' && c.passed_in !== undefined), ranPassed = done !== null && rows.length === 0 && (due && state.volume === undefined || before.every((c) => c.whole === true));
   // A round in which everything that ran has passed is not the last one while a case has its next round to come.
   const toCome = state.cases.filter((c) => c.next_round === true).length, allPassed = ranPassed && !toCome;
-  const limit = jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')));
+  const profile = await readJson(join(state.plan_dir, 'sources', 'profile.json')), limit = jobSeconds(profile);
   const cut = underWay !== undefined && done !== null && rows.length > 0 && (await Promise.all(returned.map(({ dir }) => endedAtLimit(dir, limit)))).includes(true);
   const everyJob = returned.flatMap((r) => (r.index.jobs as unknown[]).filter(isRecord));
-  const residueChecks = await deterministicResidueChecks({ round, planDir: state.plan_dir, openRecord: isRecord(record) ? record : null, done: done ? { dir: done.dir, index: { ...done.index, jobs: everyJob } } : null, unsent, unsentFacts, allPassed: ranPassed });
+  const residueChecks = await deterministicResidueChecks({ round, planDir: state.plan_dir, openRecord: isRecord(roundRecord) ? roundRecord : isRecord(record) ? record : null, done: done ? { dir: done.dir, index: { ...done.index, jobs: everyJob } } : null, unsent, unsentFacts, allPassed: ranPassed });
   const notesDir = join(round, NOTES_DIRECTORY);
   const have = (await readdir(notesDir).catch(() => [] as string[])).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort();
   // A batch of which no case is left in the run is not taken apart.
@@ -713,6 +726,7 @@ export async function position(input: { state: string; open: string; recomposeDi
     state: {
       judge: state.judge === 'model' || state.judge === 'jev' ? state.judge : 'plumb',
       recompose_run: state.recompose_run, plan_run: state.plan_run, plan_dir: state.plan_dir, open: state.open ?? '', round_dir: round,
+      ...(isRecord(roundRecord) && typeof roundRecord.booking === 'string' ? { booking: roundRecord.booking } : {}), ...(isRecord(profile) && typeof profile.bed === 'string' && profile.bed ? { bed: profile.bed } : {}),
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
       width: typeof state.width === 'number' && state.width >= 1 ? Math.floor(state.width) : 1,
       volume: state.volume ? { ...state.volume } : null,

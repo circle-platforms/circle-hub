@@ -415,6 +415,27 @@ test('a part of a batch that was taken apart is merged in runs that have its cas
   }
 });
 
+// Matrix row 588: no run that comes after the plan run of a round can go to the devices once the booking of that plan run is over.
+test('the plans of a round that has another booking than its plan run was opened under are judged in a run that comes after that booking, in a compile of one batch too, and a run that a batch was given before it is left', async () => {
+  const NEW = 'run_01anotherbookinganother0', LATE = 'run_01latelatelatelatelate00', JUDGED = 'run_01judgedjudgedjudgedjud0', under = { booking: NEW, plan_booking: 'run_01bookingbookingbooking0' };
+  const batches = [{ batch: 1, total: 2, cases: ['990000000000001000'] }, { batch: 2, total: 2, cases: ['990000000000001001'] }];
+  for (const [open, words, after, begins] of [
+    [under, [], NEW, true], [{ ...under, batches }, ['--batch', '2'], PLAN, true], [{ ...under, batches }, ['--batch', '2'], NEW, false], [{ batches }, ['--batch', '2'], PLAN, false],
+  ] as const) {
+    const dir = await world(open), d = makeDeps({ plan: answerOf(ROWS('pending')), merge: answerOf(ROWS('satisfied')) }), starts: Array<Record<string, unknown>> = [];
+    const call: CallTool = async (name, args) => { if (name === 'upload_file') return UPLOADED; starts.push(args); return said({ call_result: 'ok', record: 'rec:' + 'c'.repeat(64), run: { run: args.inputs !== null && Object.hasOwn(args.inputs as object, 'workbook') ? MERGE : JUDGED, items: [] } }); };
+    await writeBatchRuns(join(dir, 'open-compile.json'), new Map([[2, { plan_run: PLAN, recompose_run: RECOMPOSE, recompose_record: 'rec:' + 'a'.repeat(64), late_run: LATE }]]));
+    const sources = [{ slot: 'subject', external: 'agile:mindmap:900001' }, ...['runner-contract', 'bed-topology', 'runtime-profile'].map((name, n) => ({ slot: ['contract', 'inventory', 'profile'][n], external: `doc:doc:${name}@${String(n + 2).repeat(64)}` })), { slot: 'recomposition_run', reference: 'rec:' + 'a'.repeat(64) }];
+    d.deps.retry = { fetch: async (url) => { const [run, what] = String(url).split('/run-export/')[1]!.split('/') as [string, string]; return new Response(JSON.stringify(what === 'successors' ? { schema: 'run-successors@1', run, successors: [] } : { schema: 'run-export@1', run: { run, parameters: {}, sources, predecessor: run === LATE ? after : undefined, submission_due: new Date(Date.now() + 86_400_000).toISOString() } })); } };
+    const begun = await step(dir, () => call, d.deps, undefined, [...words]), came = (): unknown[] => starts.map((args) => [args.predecessor, args.knowledge_of]);
+    assert.ok(begun.json, begun.err);
+    assert.deepEqual([begun.code, begun.json.metadata.step, begun.json.metadata.batch_plan_run, came()], [0, 'start_plan_run', begins ? JUDGED : LATE, begins ? [[NEW, PLAN]] : []], JSON.stringify(open));
+    // The merge run comes after the run that judged the plans, as it does in every compile, and reads what the round reads.
+    if (words.length) continue;
+    for (const next of ['build_and_upload_workbook', 'start_merge_run', 'submit_merge']) assert.equal((await step(dir, () => call, d.deps)).json.metadata.next_step, next);
+    assert.deepEqual([came(), d.calls.map((c) => c.run).filter(Boolean)], [[[NEW, PLAN], [JUDGED, PLAN]], [JUDGED, JUDGED]]);
+  }
+});
 
 // From the actual whole refusal in the 2026-12-21 compile story. W08 R[1]
 // reports the named bad quotation and the deferred workbook checks together.

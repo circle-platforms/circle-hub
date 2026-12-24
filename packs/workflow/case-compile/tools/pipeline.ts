@@ -50,7 +50,7 @@ import { recordSha256 } from '../functions/recomposition.ts';
 import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
 import { failureOf, kindLine, ofKind, type Failure } from '../functions/failure.ts';
 import { unreadOf } from '../functions/install-readiness.ts';
-import { envelopeOf, givenBookingOf, hostsUnread, hubTools, missingSetting, NotReady, openCompileToFile, openedBooking, OpenWait, releaseBooking, plumbProblems, type GivenBooking, type Settled } from './open-compile.ts';
+import { envelopeOf, givenBookingOf, hostsUnread, hubTools, missingSetting, NotReady, openCompileToFile, openedBooking, OpenWait, releaseBooking, plumbProblems, roundBookingOf, type GivenBooking, type Settled } from './open-compile.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
@@ -71,7 +71,7 @@ import { ownWordsOf } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, CONFLICT_CLOSINGS_BEFORE, culprits, deviceOutputs, failed as failedRow, leftAsUnsupported, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
-import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, howFar, inRun, judgedPlanRun, latestReturns, mergedBatches, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges, type HowFar } from '../functions/round-position.ts';
+import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, BOOKING_PREFIX, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, howFar, inRun, judgedPlanRun, latestReturns, mergedBatches, mergesNotRun, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges, type HowFar } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
@@ -265,7 +265,7 @@ const NAMED = 5;
 export interface SomeCases { n: number; cases: Array<{ autoid: string; title?: string }> }
 const some = (cases: readonly CaseState[]): SomeCases | undefined => (cases.length ? { n: cases.length, cases: cases.slice(0, NAMED).map((c) => ({ autoid: c.autoid, ...(c.title ? { title: c.title } : {}) })) } : undefined);
 /** What came of a step, in fields. The workflow says it to people, in words of its own (CAME in workflows/compile-flow.js). What there is none of is left out. */
-export type Came = { what: 'all_passed' | 'whole_begun' | 'whole_passed' | 'whole_failed' | 'whole_ended' | 'whole_not_again' | 'whole_records' | 'nothing_to_run' | 'plans_refused' | 'split' | 'unjudged' | 'still_waiting' | 'ruled' | 'none_waiting' | 'taken_up' | 'nothing_to_compile' | 'same_manuals' | 'renewed' } & Record<string, unknown>;
+export type Came = { what: 'all_passed' | 'whole_begun' | 'whole_passed' | 'whole_failed' | 'whole_ended' | 'whole_not_again' | 'whole_records' | 'nothing_to_run' | 'plans_refused' | 'split' | 'unjudged' | 'still_waiting' | 'ruled' | 'none_waiting' | 'taken_up' | 'nothing_to_compile' | 'same_manuals' | 'renewed' | 'rebooked' } & Record<string, unknown>;
 const brought = (what: Came['what'], facts: Record<string, unknown> = {}): { came: Came[] } => ({ came: [{ what, ...Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined && value !== 0)) }] });
 
 export function spawnTool(skillsRoot: string): RunTool {
@@ -322,6 +322,7 @@ function defaultRunner(skillsRoot: string): RunTool {
         const refreshed = await refreshLateDir({ origin: parseHubOrigin(val('--hub')!), bearer: lines[0] ?? '', run: val('--run')!, dir: val('--dir')!, ...(from ? { from } : {}), ...(item ? { items: [item] } : {}), ...(index ? { indices: [index] } : {}) });
         return { code: 0, stdout: JSON.stringify(refreshed) + '\n', stderr: '' };
       }
+      if (tool === 'round-booking.ts') return { code: 0, stdout: JSON.stringify(await roundBookingOf({ hub: val('--hub')!, bearer: lines[0] ?? '', open: (await readJson(val('--open')!)) as Record<string, unknown>, booking: val('--booking')! })) + '\n', stderr: '' };
       if (tool === 'whole-workbooks.ts') return { code: 0, stdout: JSON.stringify(await planWhole(JSON.parse(val('--cases')!) as PassedCase[], await readJson(val('--profile')!).catch(() => null))) + '\n', stderr: '' };
       if (tool === 'open-batch.ts' && val('--whole') === 'yes') return { code: 0, stdout: JSON.stringify(await openForAllCasesOf({ hub: val('--hub')!, bearer: lines[0] ?? '', openFile: val('--open')! })) + '\n', stderr: '' };
       if (tool === 'open-batch.ts') return { code: 0, stdout: JSON.stringify(await openBatchRunsToFile({ hub: val('--hub')!, bearer: lines[0] ?? '', openFile: val('--open')!, batch: Number(val('--batch')), also: splitCsv(val('--also')) })) + '\n', stderr: '' };
@@ -1993,7 +1994,7 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   // Under a new pack every plan is judged and run again, so it takes the executor's rule and profile as they are registered now: a compile that went on with
   // the ones it was opened with would write for an executor that has been replaced since. The inventory is the one of the booking.
   const names = anew ? (typeof open.version === 'string' && open.version ? ['--version', open.version] : []) : recordedNames(open), recomposed = state.recomposed_together ?? { run: String(open.recompose_run), record: String(open.recompose_record) };
-  const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', subjectOf(open), '--product', String(open.product), '--build', String(open.build), ...(anew?.booking !== undefined ? ['--booking', anew.booking, ...(anew.bookingAcquired ? ['--booking-acquired', 'yes'] : [])] : ['--booking', String(open.booking), ...(typeof open.install_run === 'string' ? ['--install-run', open.install_run] : []), ...recordedBooking(open), ...(anew ? ['--booking-fallback', 'yes'] : [])]), ...names, ...(autoid ? ['--autoid', autoid] : [...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : [])]), ...(anew?.recompose ? await recordedSpec(anew.opened ?? join(workRoot(state), 'open-compile.json')) : ['--recompose-run', recomposed.run, '--recompose-record', recomposed.record]), ...(previousPlan === undefined ? [] : ['--previous-plan', previousPlan]), ...(!anew && wholeUnderWay(state) ? ['--whole', state.plan_run] : []), '--out', openFile], standardInput(state, g));
+  const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', subjectOf(open), '--product', String(open.product), '--build', String(open.build), ...(anew?.booking !== undefined ? ['--booking', anew.booking, ...(anew.bookingAcquired ? ['--booking-acquired', 'yes'] : [])] : ['--booking', String(open.booking), ...(typeof open.install_run === 'string' ? ['--install-run', open.install_run] : []), ...recordedBooking(open), ...(anew ? ['--booking-fallback', 'yes'] : [])]), ...names, ...(autoid ? ['--autoid', autoid] : [...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : [])]), ...(anew?.recompose ? await recordedSpec(anew.opened ?? join(workRoot(state), 'open-compile.json')) : ['--recompose-run', recomposed.run, '--recompose-record', recomposed.record]), ...(previousPlan === undefined || open.plan_booking !== undefined ? [] : ['--previous-plan', previousPlan]), ...(!anew && wholeUnderWay(state) ? ['--whole', state.plan_run] : []), '--out', openFile], standardInput(state, g));
   if (opened.code !== 0 || !existsSync(openFile)) throw stillReading(opened) ?? stepFailure(`${what}没有开成`, opened);
   const newOpen = (await readJson(openFile)) as Record<string, unknown>;
   if (typeof newOpen.builds_unread === 'string') g.notes?.push(hostsUnread(newOpen.builds_unread));
@@ -2524,21 +2525,18 @@ function emptiesWhole(state: PipelineState, out: readonly CaseState[]): boolean 
  * them, unless it has passed so. The first step hands the records of all batches in to one recomposition run, the second opens the run. Neither opens anything at the Hub twice for one and the same whole run: each start has a client key. Where
  * there is to be no such run the state says why, and the batches run as wholes instead (asBatches).
  */
-export async function openWhole(state: PipelineState, open: Record<string, unknown>, g: Gates, launch: { booking?: string; bookingAcquired?: boolean } = {}): Promise<Step> {
+export async function openWhole(state: PipelineState, open: Record<string, unknown>, g: Gates): Promise<Step> {
   checkOpen(state, open); knowParts(state, open);
   if (state.whole) throw new CallFailure('invalid_parameters', '全部用例的整份执行已经开始过', '按 pipeline.ts position 给出的下一步做');
   const ready = state.cases.filter((c) => c.stage === 'ready'), busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${listed(busy)}）；等它们结束再整份执行`, '等待所有条目走完流水线后再试');
   const back = await lastRun(state), ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map(), passes = passesOf(ready, ran), { whole } = await settled(ready, ran), failing = ready.filter((c) => !passes.has(c));
   if (failing.length) throw new CallFailure('invalid_parameters', `还有 ${failing.length} 条没有执行通过（${listed(failing)}）；全部通过以后再合在一起执行`, '按 pipeline.ts position 给出的下一步做');
-  // The launch may have been given another booking than the compile was opened under, which can be over by now.
-  const { booking_acquired: _own, ...rest } = open, under = launch.booking === undefined ? open : { ...rest, booking: launch.booking, ...(launch.bookingAcquired ? { booking_acquired: true } : {}) };
-  for (const reads of [state.device_reads, state.host_reads]) if (launch.booking !== undefined && reads) reads.booking = launch.booking;
   // Nothing has come of the cases that were at work again since the devices ran the others together and it was given up: it would begin with the same plans.
   const earlier = state.whole_before;
   delete state.whole_before;
-  if (earlier?.of === readyPlans(state)) { keepPasses(passes); state.whole = earlier.run; return asBatches(state, under, g, brought('whole_not_again', { times: earlier.run.not_passed, passed: earlier.run.passed })); }
-  const none = (why: NotWhole): Promise<Step> => { keepPasses(passes); state.whole = { n: 0, from: 0, apart: {}, missed: [], written: [], result: 'none', why }; return asBatches(state, under, g, notWhole(why)); };
+  if (earlier?.of === readyPlans(state)) { keepPasses(passes); state.whole = earlier.run; return asBatches(state, open, g, brought('whole_not_again', { times: earlier.run.not_passed, passed: earlier.run.passed })); }
+  const none = (why: NotWhole): Promise<Step> => { keepPasses(passes); state.whole = { n: 0, from: 0, apart: {}, missed: [], written: [], result: 'none', why }; return asBatches(state, open, g, notWhole(why)); };
   const sent = await sentWorkbooks(state), merges = new Map(await Promise.all([...new Set(passes.values())].map(async (dir) => { const index = await readJson(join(dir, 'index.json')).catch(() => null), xlsx = isRecord(index) ? sent.get(String(index.run)) : undefined; return [dir, xlsx === undefined ? undefined : dirname(xlsx)] as const; })));
   const passed: PassedCase[] = ready.map((c) => { const returns = passes.get(c)!, merge = merges.get(returns); return { autoid: c.autoid, batch: bookOf(c), returns, ...(merge === undefined ? {} : { merge }) }; });
   const profile = join(state.plan_dir, 'sources', 'profile.json'), made = await g.run('case-compile', 'whole-workbooks.ts', ['--cases', JSON.stringify(passed), '--profile', profile]);
@@ -2569,12 +2567,12 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   }
   for (const c of ready) if (run.apart[c.k] !== undefined) c.part = run.apart[c.k]!.part;
   state.whole = run;
-  try { return await openVolume(state, under, ready, [], () => '', g, (message) => ({ ...summary(state, []), message, round: state.volume?.n ?? 0, carried: [], reworked: [], gave_up: [] })); }
+  try { return await openVolume(state, open, ready, [], () => '', g, (message) => ({ ...summary(state, []), message, round: state.volume?.n ?? 0, carried: [], reworked: [], gave_up: [] })); }
   catch (error) {
     // The Hub has refused to put these cases into one run: that would be so at every launch. Any other failure (a booking that is over, a Hub that does not answer) stops the launch, and the next one asks again.
     if (!(error instanceof ExitFailure) || !('turned_down' in error)) throw error;
     await leaveWhole(state, 'none', { kind: 'refused', said: error.fact });
-    return asBatches(state, under, g, notWhole(state.whole!.why!, { books: wholeBooks(run), passed: run.passed }));
+    return asBatches(state, open, g, notWhole(state.whole!.why!, { books: wholeBooks(run), passed: run.passed }));
   }
 }
 /**
@@ -2989,9 +2987,9 @@ export async function takeApart(state: PipelineState, openFile: string, file: st
  * The cases that wait for a judgement (WAITS) are taken up again, once the others have ended: a run is opened for them alone, and each goes on with what is finished of it. A plan or a record the Hub did
  * not judge, or a record it did not answer for, is handed in again, a plan without an audit to its end is checked and audited again, and a case whose recomposer or writer gave no answer goes to one, with
  * its draft, its rounds and what its writer was told. With them goes a case that was out because the user had ruled its failure a defect of the device, once scope.md does not hold that any more: it is written again, with the
- * rounds it has left. So does one that the user has decided on since it was left out (decidedSince), with new rounds. The others keep the workbooks they passed in. `launch`: the booking of a launch that was given another one than the compile was opened under, which may have been released since.
+ * rounds it has left. So does one that the user has decided on since it was left out (decidedSince), with new rounds. The others keep the workbooks they passed in.
  */
-export async function takeUp(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean }, g: Gates): Promise<Step> {
+export async function takeUp(state: PipelineState, open: Record<string, unknown>, g: Gates): Promise<Step> {
   checkOpen(state, open); knowParts(state, open);
   const ruledNow = await endRuled(state);
   const card = await scopeCard(), gone = state.cases.filter((c) => rulingGone(c, card)), withdrawn = gone.filter((c) => usedRounds(c) < MAX_ROUNDS);
@@ -3021,7 +3019,6 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   for (const c of due) delete c.part;
   let number = lastNumber(state, batchRows(state, open));
   for (const [batch, cases] of Map.groupBy(due, (c) => c.batch)) if (ready.some((c) => (c.part ?? c.batch) === batch)) { number++; for (const c of cases) c.part = number; }
-  const { booking_acquired: _own, ...rest } = open, under = launch.booking === undefined ? open : { ...rest, booking: launch.booking, ...(launch.bookingAcquired ? { booking_acquired: true } : {}) };
   const failedIn: Ran = new Map(), notesOf = new Map<CaseState, string | undefined>(), kept = join(base, 'prior-plans');
   for (const c of anew) { const last = await lastFailedRun(state, c), row = last === null || !last.newest || inHistory(c, last) ? undefined : (await rowsOfRound(last.dir))?.get(c.autoid); if (row) { failedIn.set(c.autoid, row); notesOf.set(c, last!.notes); } }
   const rewritten = anew.filter((c) => failedIn.has(c.autoid));
@@ -3029,9 +3026,8 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   // What has run as a whole stays delivered so until these have passed, and then all of them run as a whole.
   if (state.whole?.result !== undefined && state.whole.not_passed) state.whole_before = { run: state.whole, of: readyPlans(state) };
   delete state.whole;
-  const { opened, carriedBy } = await stageCarriedRun(state, under, base, others, '新的脚本编写运行', plans, others.length ? ['--exclude', others.join(',')] : [], g, rewritten.length ? async () => { noticed = await keepRan(state, rewritten, failedIn, kept, g); } : undefined, undefined, new Set(plans));
+  const { opened, carriedBy } = await stageCarriedRun(state, open, base, others, '新的脚本编写运行', plans, others.length ? ['--exclude', others.join(',')] : [], g, rewritten.length ? async () => { noticed = await keepRan(state, rewritten, failedIn, kept, g); } : undefined, undefined, new Set(plans));
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
-  for (const reads of [state.device_reads, state.host_reads]) if (launch.booking !== undefined && reads) reads.booking = launch.booking;
   keepPasses(passes);
   for (const c of whole.keys()) c.whole = true;
   delete state.volume;
@@ -3542,9 +3538,30 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const step = summary(state, actions), at = (...stages: Stage[]): number => state.cases.filter((c) => stages.includes(c.stage) && !c.after_record?.plan).length, toWrite = at('queued', 'recomposing', 'accepted', 'writing');
   const resting = state.cases.filter((c) => c.passed_before !== undefined).length, stillLacking = lacking.filter((c) => staysOut.has(c));
   return { ...step, ...brought('renewed', {
-    ...(opened.recompose ? { recompose: true, taken: taken.length, plans: plansTaken, recomposed_again: anew } : { carried: carried.length, audited_again: regated }), passed_before: resting, back: back.length,
+    ...(opened.recompose ? { recompose: true, taken: taken.length, plans: plansTaken, recomposed_again: anew } : { ...(otherPack ? {} : { environment: true }), carried: carried.length, audited_again: regated }), passed_before: resting, back: back.length,
     corrected: some(corrected), checks_now: some(checkedNow), withdrawn: some([...withdrawn]), undecided: some(toAsk), unsupported: some(refusedNow), ruled: some([...ruledOff.keys()]), lacking: some(stillLacking), to_write: toWrite, rewritten: toWrite ? again.size : 0,
   }) };
+}
+
+/**
+ * The round goes on under the booking of the launch: the one it had is over, and this one holds the same devices with the same build (tools/open-compile.ts, roundBooking). Nothing becomes of the cases. The plan run of the round stays the
+ * one that the plans are written against, and the runs that judge and merge them come after the new booking from here on (functions/batch-runs.ts, followedBy). A workbook that was merged under the one before and has not run cannot go to
+ * the devices any more: its merge is kept in a folder of its own, and its plans are merged again. The record of the round is written last, so a launch after one that was cut off here does the same again.
+ */
+export async function rebook(state: PipelineState, stateFile: string, openFile: string, to: { booking: string; bookingAcquired?: boolean; installRun?: string }, g: Pick<Gates, 'save'>): Promise<Step> {
+  const open = (await readJson(openFile)) as Record<string, unknown>;
+  checkOpen(state, open);
+  const round = roundDirectory(state.plan_dir), left = await mergesNotRun(state);
+  let n = 1;
+  while (existsSync(join(round, `${BOOKING_PREFIX}${n}`))) n++;
+  for (const dir of left) { await mkdir(join(round, `${BOOKING_PREFIX}${n}`), { recursive: true }); await rename(dir, join(round, `${BOOKING_PREFIX}${n}`, basename(dir))); }
+  for (const reads of [state.device_reads, state.host_reads]) if (reads) reads.booking = to.booking;
+  await g.save?.();
+  await recordReleased(stateFile, [String(open.booking)]);
+  // What was installed for the booking before is none of this one's. The tool that opens a run finds the install run of a booking itself where there is one alone.
+  const { booking_acquired: _own, install_run: installed, install_job: _job, ...rest } = open;
+  await replaceFile(openFile, JSON.stringify({ ...rest, booking: to.booking, ...(to.bookingAcquired ? { booking_acquired: true } : {}), ...(to.installRun === undefined || to.installRun === installed ? {} : { install_run: to.installRun }), plan_booking: open.plan_booking ?? open.booking }, null, 2) + '\n');
+  return { ...summary(state, []), ...brought('rebooked') };
 }
 
 /** `meanwhile`: one batch goes to the devices while others are still written, and the plans that are ready now are collected. */
@@ -3752,7 +3769,7 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
 }
 
 /** The steps of the flow that a stop names. Before a compile is opened, and between two of them, it says where the compile stands. */
-const STOP_STEPS: ReadonlySet<unknown> = new Set(['open_compile', 'download_and_init', 'set_aside', 'renew', 'write_cases', 'reopen_stopped', 'reopen_refused', 'reopen_waiting', 'resume_judge', 'merge_step', 'take_apart', 'run_whole', 'wait_returns', 'residue_check', 'handle_unsent', 'relaunch_resubmit', 'analyze_and_rework', 'deliver']);
+const STOP_STEPS: ReadonlySet<unknown> = new Set(['open_compile', 'download_and_init', 'set_aside', 'renew', 'rebook', 'write_cases', 'reopen_stopped', 'reopen_refused', 'reopen_waiting', 'resume_judge', 'merge_step', 'take_apart', 'run_whole', 'wait_returns', 'residue_check', 'handle_unsent', 'relaunch_resubmit', 'analyze_and_rework', 'deliver']);
 
 export interface ActiveRemoteJob { run: string; job: string; items: string[] }
 type BookingJson = { run: string; state: Settled['state']; asked?: boolean; reason?: string };
@@ -3865,11 +3882,11 @@ const jobsReason = (jobs: RemoteJobs): string | undefined => (jobs.active.length
 const jobsUnknown = (jobs: RemoteJobs): { active_remote_jobs_unknown?: true; lost_remote_jobs?: number } => ({ ...(jobs.unknown || jobs.lost.length > 0 ? { active_remote_jobs_unknown: true as const } : {}), ...(jobs.lost.length > 0 ? { lost_remote_jobs: jobs.lost.length } : {}) });
 
 /**
- * Settles the bookings of the launch by the rules of booking.ts: the one the compile ran on and the one this launch was given when that is another, each released only
+ * Settles the bookings of the launch by the rules of booking.ts: the one the compile was opened under, the one its round is under and the one this launch was given, each released only
  * when this compile took it itself (or the user asked), none while a device job runs or cannot be told to have ended, none the flow state records as released already.
  */
-async function settleBookings(input: ClosingInput, { origin, openRecord }: Closing, held: string | undefined, deps: ClosingDeps): Promise<SettledBooking[]> {
-  const toSettle = bookingsToSettle(openedBooking(openRecord), input.booking ?? null);
+async function settleBookings(input: ClosingInput, { origin, state, openRecord }: Closing, held: string | undefined, deps: ClosingDeps): Promise<SettledBooking[]> {
+  const round = state?.open === undefined ? null : await readJson(state.open).catch(() => null), toSettle = bookingsToSettle(openedBooking(openRecord), input.booking ?? null, openedBooking(round));
   let decisions = decide(toSettle, { keep: input.keepBooking === true, release: input.releaseBooking === true }, await releasedBookings(input.statePath));
   if (held !== undefined) decisions = holdAll(decisions, held);
   const release = deps.release ?? ((run: string, inventory: string) => releaseBooking(hubTools(origin, input.token, 60_000), run, inventory));
@@ -3890,7 +3907,6 @@ export async function stopCompile(input: ClosingInput, deps: ClosingDeps = {}): 
   const stoppedAtStep = STOP_STEPS.has(node) ? String(node) : state ? (state.cases.some((c) => RUNNING.includes(c.stage)) ? 'writing' : 'written') : isRecord(openRecord) ? 'opened' : 'before_opening';
 
   const jobs = await remoteJobsOf(input, closing, deps.retry);
-  // The bookings this stop settles are the one the compile ran on and the one it was given when that is another: the open record names the booking of the launch that opened the compile.
   const outcomes = await settleBookings(input, closing, jobsReason(jobs), deps);
   const environmentReleased = allReleased(outcomes);
 
@@ -4095,17 +4111,17 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await takeApart(state, a.open, a.unjudged));
     }
     if (command === 'whole') {
-      const a = parseCliOptions(rest, { state: true, open: true, end: false, said: false, refused: false, unjudged: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts whole --state <文件> --open <这一轮的 open-compile 文件> [--booking <这次启动给的预订> [--booking-acquired yes]] [--end cut | --end full | --end refused [--said '<Hub 的答复>'] [--refused <合并工具写的 refused.json>] [--unjudged <合并工具写的 unjudged.json>]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, open: true, end: false, said: false, refused: false, unjudged: false, hub: true, plumb: false }, "pipeline.ts whole --state <文件> --open <这一轮的 open-compile 文件> [--end cut | --end full | --end refused [--said '<Hub 的答复>'] [--refused <合并工具写的 refused.json>] [--unjudged <合并工具写的 unjudged.json>]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
       if (a.end !== undefined && !['cut', 'full', 'refused'].includes(a.end)) throw new CallFailure('invalid_parameters', `--end 收到 ${a.end.slice(0, 40)}，只能写 cut、full 或 refused`, '写 --end cut、--end full 或 --end refused，或不写这个选项');
       const { state, gates } = await serviceState(a), open = (await readJson(a.open)) as Record<string, unknown>;
-      return reply(a.state, state, a.end === undefined ? await openWhole(state, open, gates, a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}) : await endWhole(state, open, a.end === 'cut' ? { cut: true } : a.end === 'full' ? { full: true } : { said: a.said, refused: a.refused, unjudged: a.unjudged }, gates));
+      return reply(a.state, state, a.end === undefined ? await openWhole(state, open, gates) : await endWhole(state, open, a.end === 'cut' ? { cut: true } : a.end === 'full' ? { full: true } : { said: a.said, refused: a.refused, unjudged: a.unjudged }, gates));
     }
     if (command === 'reopen') {
-      const a = parseCliOptions(rest, { state: true, open: true, refused: false, waiting: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts reopen --state <文件> --open <这一轮的 open-compile 文件> [--refused <合并工具写的 refused.json> | --waiting yes [--booking <test-bed 运行号> [--booking-acquired yes]]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, open: true, refused: false, waiting: false, hub: true, plumb: false }, "pipeline.ts reopen --state <文件> --open <这一轮的 open-compile 文件> [--refused <合并工具写的 refused.json> | --waiting yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
       if (a.waiting !== undefined && (a.waiting !== 'yes' || a.refused !== undefined)) throw new CallFailure('invalid_parameters', `--waiting 收到 ${a.waiting.slice(0, 40)}${a.refused === undefined ? '' : '，同时写了 --refused'}，只能写 yes，也不和 --refused 一起写`, '写 --waiting yes，或不写这个选项');
       const { state, gates } = await serviceState(a), open = (await readJson(a.open)) as Record<string, unknown>;
       if (a.waiting === undefined) await waitsForWhole(state);
-      return reply(a.state, state, a.waiting === undefined ? await reopen(state, open, a.refused, gates) : await takeUp(state, open, a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}, gates));
+      return reply(a.state, state, a.waiting === undefined ? await reopen(state, open, a.refused, gates) : await takeUp(state, open, gates));
     }
     if (command === 'renew') {
       const a = parseCliOptions(rest, { state: true, open: true, opened: false, recompose: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts renew --state <文件> --open <这一轮的 open-compile 文件> [--opened <这次编译最早的 open-compile 文件>] [--recompose yes] [--booking <test-bed 运行号> [--booking-acquired yes]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string | undefined>;
@@ -4133,6 +4149,18 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const token = hubToken((await readStdin())[0]);
       process.stdout.write(JSON.stringify(await compileInputs({ statePath: a.state, openPath: a.open, hub: a.hub, token })) + '\n');
       return SYSEXITS.EX_OK;
+    }
+    if (command === 'booking') {
+      const a = parseCliOptions(rest, { open: true, booking: true, hub: true }, 'pipeline.ts booking --open <这一轮的 open-compile 文件> --booking <这次启动给的预订> --hub <MCP地址>') as Record<string, string>;
+      const token = hubToken((await readStdin())[0]), asked = await tools('case-compile', 'round-booking.ts', ['--hub', a.hub, '--open', a.open, '--booking', a.booking], `${token}\n`);
+      if (asked.code !== 0) throw stepFailure('测试环境的预订现在不能用', asked);
+      process.stdout.write(asked.stdout.trim().split(/\r?\n/).pop()! + '\n');
+      return SYSEXITS.EX_OK;
+    }
+    if (command === 'rebook') {
+      const a = parseCliOptions(rest, { state: true, open: true, booking: true, 'booking-acquired': false, 'install-run': false }, 'pipeline.ts rebook --state <文件> --open <这一轮的 open-compile 文件> --booking <这次启动给的预订> [--booking-acquired yes] [--install-run <这份预订的装构建运行号>]') as Record<string, string>;
+      const state = withWidth((await readJson(a.state)) as PipelineState);
+      return reply(a.state, state, await rebook(state, a.state, a.open, { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes', ...(a['install-run'] === undefined ? {} : { installRun: a['install-run'] }) }, { save: () => saveState(a.state, state) }));
     }
     if (command === 'note') {
       const a = parseCliOptions(rest, { dir: true, autoid: true, index: true, round: true, result: true, returns: false, item: false, run: false }, NOTE_USAGE) as Record<string, string>;
@@ -4186,7 +4214,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       process.stdout.write(await answerPart(a.file, a.part) + '\n');
       return SYSEXITS.EX_OK;
     }
-    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、rework、apart、whole、reopen、renew、position、finish-scope、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
+    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、rework、apart、whole、reopen、renew、booking、rebook、position、finish-scope、inputs、set-aside、note、checkpoint、stop、answer', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
   } catch (error) {
     if (error instanceof NoteValidationError) {
       process.stderr.write(error.english + '\n');

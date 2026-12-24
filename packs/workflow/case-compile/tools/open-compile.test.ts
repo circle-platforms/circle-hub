@@ -6,12 +6,12 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { currentTargetBuilds, envelopeOf, givenBookingOf, hubRunReader, hubTools, main, NotReady, OpenWait, settledBooking, startRunWaiting, versionBeingRead, type CallTool, type ReadRun, type ToolAnswer, type WaitOptions } from './open-compile.ts';
+import { currentTargetBuilds, envelopeOf, givenBookingOf, hubRunReader, hubTools, main, NotReady, OpenWait, roundBooking, settledBooking, startRunWaiting, versionBeingRead, type CallTool, type ReadRun, type ToolAnswer, type WaitOptions } from './open-compile.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileMindmap, compileProjection } from '../testing/tool-projection.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
-import { kindLine } from '../functions/failure.ts';
+import { failureOf, kindLine } from '../functions/failure.ts';
 import { assertEnglish } from '../testing/english.ts';
 import { neededProblems } from '../pack-files.ts';
 import { MANIFEST_DOC } from '../functions/test-support.ts';
@@ -156,6 +156,37 @@ test('a compile is opened, and goes on under a renewal, where every device under
     assert.equal(result.code, 0, `${way}, ${name}: ${result.out}`);
     assert.deepEqual([started, (await read(file)).builds_unread, JSON.parse(result.out.trimEnd().split('\n').at(-1)!).notes], [way === 'launch' ? 2 : 1, unread, unread && [`测试主机没有都读到：${unread}`]], `${way}, ${name}`);
   }
+});
+
+// Matrix row 588: until 3.43.2 a round went on under the booking that it was opened with, whatever the next launch was given.
+test('a round can go on under another booking where its own is over and the other holds the same devices with the same build; else the launch is told which devices, or which build, are not there', async () => {
+  const { run: old, rows, envelope, held } = WHOLE_BED, open = { booking: BOOKING, build: 'Fixture_Build_A', ...BED_DOCS }, gone = said({ call_result: 'error', errors: [{ code: 'SOURCE_ABSENT', path: '/booking/run', message: '合成：这次预订没有当前账户持有的有效租约' }] }, true);
+  const mine = held.map((row) => ({ ...row, run: BOOKING_B })), other = { ...old, run: BOOKING_B, leases: [{ ...old.leases[0]!, keys: [...old.leases[0]!.keys, 'bed/bed-a/ip/192.0.2.66'] }] };
+  const here = { ...packs().envelope!, ...envelope, context: { leases: [{ prefix: 'bed/', held: mine }] } };
+  const asked: string[] = [];
+  const ask = (more: { old?: ToolAnswer; now?: ToolAnswer; run?: Record<string, unknown>; builds?: typeof rows; open?: Record<string, unknown> } = {}) => roundBooking(async (name, args) => {
+    const of = (args.booking as { run: string; workflow: string } | undefined);
+    asked.push(name + ' ' + of?.run + ' ' + of?.workflow);
+    return of?.run === BOOKING ? more.old ?? gone : more.now ?? said(here);
+  }, { ...open, ...more.open }, BOOKING_B, async (run) => (run === BOOKING ? { ...old, leases: [{ ...old.leases[0]!, keys: [...old.leases[0]!.keys, 'bed/bed-a/ip/192.0.2.99'] }] } : more.run ?? other), async () => ({ schema: 'run-inputs@1', run: BOOKING_B, devices: { sealed: null, now: more.builds ?? rows, changed: null } }));
+
+  assert.deepEqual(await ask(), { schema: 'round-booking@1', over: true }, 'the addresses that a booking took beside the devices are others each time');
+  assert.deepEqual(asked, [BOOKING, BOOKING_B].map((run) => `list_task_packs ${run} case-compile`));
+  // As long as the round's own booking holds, also one that the executor has left behind, nothing is asked about the other.
+  asked.length = 0;
+  for (const answer of [said(here), said({ call_result: 'error', errors: [{ code: 'SOURCE_READ_FAILED', path: '/booking/run', message: '合成：旧修订' }] }, true)]) assert.deepEqual(await ask({ old: answer }), { schema: 'round-booking@1', over: false });
+  assert.equal(asked.length, 2);
+  // Other documents for these devices, by revision for the list of devices and by name for the two others, whose later revisions a compile does not take up.
+  const documents = (manifest: string, contract = BED_DOCS.contract) => said({ ...here, booking_documents: [{ ...bookingRow(), manifest, inputs: { ...bookingRow().inputs, contract } }] });
+  for (const [open, documentsOther] of [[{ inventory: BED_DOCS.inventory.replace(/3{64}$/, '4'.repeat(64)) }, true], [{ contract: 'doc:doc:other-contract@' + '2'.repeat(64) }, true], [{ profile: BED_DOCS.profile.replace(/[0-9a-f]{64}$/, '9'.repeat(64)) }, undefined]] as const) assert.equal((await ask({ open })).documents, documentsOther, JSON.stringify(open));
+  assert.equal((await ask({ now: documents(BED_DOCS.inventory) })).documents, undefined);
+
+  const failed = async (more: Parameters<typeof ask>[0]) => { const error = await ask(more).then(() => assert.fail('it can'), (cause: unknown) => cause); return failureOf(error); };
+  assert.deepEqual(await failed({ now: gone }), { kind: 'booking_over' });
+  const keys = old.leases[0]!.keys, onBed = (names: string[]) => ({ ...other, leases: [{ ...other.leases[0]!, keys: names }] });
+  assert.deepEqual(await failed({ run: onBed(keys.filter((key) => key !== 'bed/bed-a/dut1')) }), { kind: 'booking_other', bed: 'bed-a', devices: ['bed-a/dut1'] });
+  assert.deepEqual(await failed({ run: onBed(keys.map((key) => key.replace('bed-a', 'bed-b'))) }), { kind: 'booking_other', bed: 'bed-a' });
+  assert.deepEqual(await failed({ old: said({ call_result: 'error', errors: [{ code: 'SOURCE_ABSENT', path: '/booking/workflow', message: '合成：没有分配' }] }, true) }), { kind: 'booking_over' });
 });
 
 // Decision 262 (2026-12-18): a compile asks Plumb for nothing before it opens, as it asks Jev for nothing. The cases that pinned the reading of Plumb's status answer (a service

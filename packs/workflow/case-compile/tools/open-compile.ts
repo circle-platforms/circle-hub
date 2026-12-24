@@ -349,7 +349,7 @@ async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot:
   if (!problems.length) return;
   throw ofKind(kinds[0] ?? missingSetting(plumbCheck.length ? 'plumb' : 'jev', plumb), new NotReady(problems.join('；另：'), workflow.length ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_CONFIG, workflow.length ? 'not_ready' : 'missing_key'));
 }
-function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Record<string, unknown> | null, environments: readonly string[] = []): CompileDocuments {
+function bookingDocuments(value: unknown, options: Partial<OpenOptions>, bookingRun?: Record<string, unknown> | null, environments: readonly string[] = []): CompileDocuments {
   if (value === undefined) {
     for (const slot of ['contract', 'inventory', 'profile'] as const) {
       const requested = options[slot];
@@ -552,7 +552,7 @@ async function requireInstaller(call: CallTool, booking: string) {
 }
 
 /** Look only at install runs of this booking. A continuation never submits an install request. `unread`: what the Hub says of the devices of the booking that it did not read, none of them under test. */
-async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: string, listed: ToolAnswer, readRun: ReadRun): Promise<{ installation?: InstallReceipt; unread?: string }> {
+async function checkTargetBuild(call: CallTool, options: Partial<OpenOptions>, booking: string, listed: ToolAnswer, readRun: ReadRun): Promise<{ installation?: InstallReceipt; unread?: string }> {
   if (options.installRun !== undefined && (!options.build || !options.booking || !RUN_ID.test(options.installRun))) {
     throw new NotReady('--install-run 需要装构建运行号和同次的 --booking、--build', SYSEXITS.EX_USAGE);
   }
@@ -603,6 +603,33 @@ async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: s
   if (read.builds.every(row => sameBuild(row.build, build))) return read.unread === undefined ? {} : { unread: read.unread };
   await requireInstaller(call, booking);
   throw ofKind({ kind: 'build_other', build }, new BookingRefusal('temporarily_unavailable', `设备构建与目标 ${build} 不同`, '沿用本次预订，通过 bed-install 安装目标构建，再带 install_run 启动编译'));
+}
+
+/**
+ * What the booking of a launch is to the round that is under way, where it is another one than the round's. `over`: the round's is not held any more, released or past its time, and the other holds every device that it held, with the build of the
+ * compile on those under test. As long as the round's is held, nothing is asked about the other. `documents`: an administrator has registered other documents for these devices since. The Hub sends them no workbook of a run that is
+ * bound to the ones before (2026-12-20), so the round needs runs of its own under the new ones.
+ */
+export interface RoundBooking { schema: 'round-booking@1'; over: boolean; documents?: true; /** What people are told beside this, a line each. */ notes?: string[] }
+/** The devices that a booking took, by its run, and an environment that was taken as a whole. */
+const taken = (run: Record<string, unknown> | null): Set<string> => new Set((Array.isArray(run?.leases) ? run.leases.filter(isRecord) : []).flatMap((grant) => ((grant.op === undefined || grant.op === 'acquire') && Array.isArray(grant.keys) ? grant.keys.flatMap((key) => /^bed\/([^/]+(?:\/[^/]+)?)$/.exec(String(key))?.[1] ?? []) : [])));
+export async function roundBooking(call: CallTool, open: Record<string, unknown>, booking: string, readRun: ReadRun, inputsNow: ReadInputs): Promise<RoundBooking> {
+  const schema = 'round-booking@1' as const, before = String(open.booking), listed = (run: string): Promise<ToolAnswer> => call('list_task_packs', { booking: { run, workflow: 'case-compile' } });
+  const old = await listed(before), said = Array.isArray(old.envelope?.errors) ? old.envelope.errors.filter(isRecord).find((error) => error.path === '/booking/run') : undefined;
+  if (old.failed && said === undefined) throw listFailure(old);
+  if (said?.code !== 'SOURCE_ABSENT') return { schema, over: false };
+  const now = await listed(booking);
+  if (now.failed) throw listFailure(now);
+  const run = await readRun(booking), had = [...taken(await readRun(before))], has = taken(run), missing = had.filter((label) => !has.has(label)), beds = [...new Set(had.map((label) => label.split('/')[0]!))];
+  if (!had.length || missing.length) throw ofKind({ kind: 'booking_other', bed: beds.join('、'), ...([...has].some((label) => beds.includes(label.split('/')[0]!)) ? { devices: missing } : {}) }, new BookingRefusal('invalid_parameters', `--booking ${booking} 没有占着这次编译用的设备 ${missing.join('、')}`, '预订同一套测试环境后重试'));
+  const { unread } = await checkTargetBuild(call, { build: String(open.build), inputsNow }, booking, now, readRun);
+  const bindings = now.envelope?.booking_documents, documents = bindings === undefined ? open : bookingDocuments(bindings, {}, run, beds), named = (ref: unknown): string => String(ref).split('@')[0]!;
+  const others = documents.inventory !== open.inventory || named(documents.contract) !== named(open.contract) || named(documents.profile) !== named(open.profile);
+  return { schema, over: true, ...(others ? { documents: true as const } : {}), ...(unread === undefined ? {} : { notes: [hostsUnread(unread)] }) };
+}
+export async function roundBookingOf(input: { hub: string; bearer: string; open: Record<string, unknown>; booking: string }): Promise<RoundBooking> {
+  const origin = parseHubOrigin(input.hub);
+  return roundBooking(hubTools(origin, input.bearer), input.open, input.booking, hubRunReader(origin, input.bearer), hubInputsReader(origin, input.bearer));
 }
 
 export async function resolveCompileContext(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun: ReadRun = async () => null): Promise<{ installation?: InstallReceipt; booking: string; product?: string; build: string; version?: string; documents: CompileDocuments; undecided?: string[]; unread?: string }> {

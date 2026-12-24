@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 import { refusedContent } from './answer-statuses.ts';
 import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
 import { type RetryControl } from './hub-retry.ts';
-import { casesOfBatch, cutAs, inBatches, readOpeningBatchRuns, writeBatchRuns, type BatchRuns } from './batch-runs.ts';
+import { casesOfBatch, cutAs, followedBy, inBatches, readOpeningBatchRuns, writeBatchRuns, type BatchRuns } from './batch-runs.ts';
 import { subjectOf } from './compile-schedule.ts';
 import { SYSEXITS } from './sysexits.ts';
 import { ExitFailure } from './sysexits.ts';
@@ -74,7 +74,7 @@ export async function openBatchRuns(
   const frozen = await runRecord(input.origin, input.token, planRun, retry);
   const sources = Array.isArray(frozen.sources) ? frozen.sources.filter(isRecord) : [];
   const begun = await start(keyed(compile, batch, {
-    pack: 'case-compile', product: open.product, build: open.build, predecessor: planRun, knowledge_of: planRun,
+    pack: 'case-compile', product: open.product, build: open.build, predecessor: followedBy(open), knowledge_of: planRun,
     parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), batch },
     inputs: {
       subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
