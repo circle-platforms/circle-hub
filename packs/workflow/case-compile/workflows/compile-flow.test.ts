@@ -1624,6 +1624,24 @@ const writersOf = (w: World, n: number): string[] => writersBriefs(w.pipelineCal
 const labelsOf = (w: World, name: string): number => w.started.filter((label) => label.startsWith(name)).length;
 const caseOf = (n: number) => readJson('pipeline.json').cases[n] as { stage: string; excluded?: string; stopped?: string; stop_kind?: string; next_round?: true; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; review: string[] };
 
+// On 2026-12-24 a renewal under new manuals handed 18 records in one after the other, each in 25 seconds: two commands of five minutes that said nothing of how far they were, and no audit began before both were over.
+test('what a renewal took along goes on in short commands that say how far it is, and the audits that come due begin beside them', async () => {
+  let changed: string[] = [], refusing = true;
+  const handedIn = () => w.pipelineCalls.filter((call) => call.startsWith('recompose/submit-records.ts ')).length, whenAudited: number[] = [];
+  const w: World = await makeWorld({ cases: 4, batchSize: 1, quoted: { author: '合成步骤', root: 'a'.repeat(64), entries: [] }, pack: () => (changed.length ? 'x@2' : 'x@1'), inputs: () => (changed.length ? { changed } : undefined),
+    takes: (tool) => (tool === 'open-compile.ts' ? 30_000 : tool === 'submit-records.ts' ? 25_000 : 0), gate: (tool, args) => (changed.length ? auditDue.gate!(tool, args) : undefined),
+    ends: (label) => { if (label.startsWith('审计')) { whenAudited.push(handedIn()); verdict(label); } return true; },
+    intercept: (tool) => (tool === 'open-merge.ts' && refusing ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成。' } : undefined) });
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  changed = ['knowledge']; refusing = false;
+  const mark = w.commands.length, begun = w.started.length, before = handedIn(), done = await w.run(startArgs());
+  assertMatchesWorkflowCommands(w.commands);
+  assert.deepEqual([done.status, w.started.slice(begun).map((label) => label.split(' ')[0])], ['done', Array(4).fill('审计')], String(done.reason));
+  const along = w.commands.slice(mark).flatMap((command, n) => { const [ran] = shape([command]), name = w.labels[mark + n]!; return /沿用/.test(name) ? [ran + (command.includes(' --meanwhile yes') ? ' beside: ' : ': ') + name.slice(name.indexOf('（'))] : []; });
+  assert.deepEqual(along, ['pipeline.ts renew: （4 条）', 'pipeline.ts resume: （第 1 条，共 4 条）', ...[2, 3, 4].map((n) => `pipeline.ts resume beside: （第 ${n} 条，共 4 条）`)]);
+  assert.deepEqual(whenAudited.map((n) => n - before), [1, 2, 3, 4], 'the plan of a record that is accepted is audited while the next record goes to the Hub');
+});
+
 test('a case whose plan the audit sends back twice is not in the workbook of the round; the next round has it written again with what the audit said, also where all the others passed', async () => {
   const w = await makeWorld({ cases: 3, ...twoAuditors((k, n) => k === '01' && n <= 4) }), done = await w.run(startArgs());
   assert.deepEqual([done.status, done.excluded], ['done', []], String(done.reason));

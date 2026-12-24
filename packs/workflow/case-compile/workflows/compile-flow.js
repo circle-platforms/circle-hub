@@ -85,6 +85,8 @@ const shownEnd = (label) => { const [stage, k] = label.split(' '); return SHOWN[
 // The workbook that the round is at: by its number where the round has several, else by what is in it.
 const bookOf = (s) => (s.merge.batch !== undefined ? '第 ' + s.merge.batch + ' 份' : s.whole?.under_way ? '全部用例' : '自动化用例')
 const excelOf = (s) => bookOf(s) + (s.merge.batch === undefined && s.whole?.under_way ? '的' : '') + ' Excel'
+// What is done under new versions of the workflows or the manuals with what the compile has.
+const ALONG = '正在沿用已做好的内容，交给 Hub 重新检查'
 // Said to a subagent that hands its result back through a schema. What the fields hold is said in the schema alone, and what an analyst writes in them in its role.
 const HAND_BACK = 'Hand the task back with structured_output, not with a reply. The call ends your work on this case.'
 const WRITER_SCHEMA = {
@@ -328,12 +330,21 @@ async function writeLoop(g, told) {
   const putAside = async (label) => { const { fact } = silent.get(label), k = label.split(' ')[1]; silent.delete(label); g.unanswered[k] = (g.unanswered[k] ?? 0) + 1; const step = await pipeline('stop-case ' + stateArg + ' --case ' + q(k) + ' --reason ' + q(safe(fact)), '正在记录 ' + k + ' 号没有做成，稍后再做'); told(step); return step }
   // The first command of a launch that finds the compile at this step takes up what the launch before left. Any other hands out what is to be done next.
   const HAND_OUT = '正在安排各条用例的下一步'
-  let step = start(await run('resume ' + stateArg, g.goesOn ? '正在从上次停下的地方接着做' : HAND_OUT))
+  // What a renewal took along needs no subagent: the records go to the Hub and the plans through the checks, some in each command, beside the subagents. The name of a command says which case it begins with, of how
+  // many (`along`, the most that this launch has seen left). After a command that brought nothing further (`tried`: what was left before it) there is another when a subagent has ended, or nobody is at work.
+  const alongName = (left) => { g.along = Math.max(g.along, left); return ALONG + '（第 ' + (g.along - left + 1) + ' 条，共 ' + g.along + ' 条）' }
+  let tried = Infinity
+  let step = start(await run('resume ' + stateArg, g.along ? alongName(g.along) : g.goesOn ? '正在从上次停下的地方接着做' : HAND_OUT))
   for (;;) {
     for (const [label, { since }] of [...silent]) if (answered > since) step = await putAside(label)
-    if (running.size) {
-      const result = await Promise.race([...running.values()]), { action, byItself, refused, since } = result
-      running.delete(action.label)
+    const left = step.to_check ?? 0, more = left > 0 && left < tried
+    if (left === 0) { g.along = 0; tried = Infinity }
+    if (running.size || more) {
+      // One that has ended comes before the next command.
+      const result = await Promise.race([...running.values(), ...(more ? [null] : [])])
+      if (result === null) { tried = left; step = start(await run('resume ' + stateArg + ' --meanwhile yes', alongName(left))); continue }
+      const { action, byItself, refused, since } = result
+      running.delete(action.label); tried = Infinity
       // A writer that used up its requests has had its attempt, and is none of those that got no answer. On 2026-12-24 one worked for 85 minutes, was taken for one of them, and a whole new writer was to follow it in the round.
       const usedUp = result.usedUp === true && action.subagent_type === 'case-compile:compile-writer'
       const fact = byItself || usedUp ? null : missingResult(action.label, action.autoid, refused)
@@ -359,7 +370,7 @@ async function writeLoop(g, told) {
     }
     // An empty hand-back can free a slot. Fill it with an independent case only.
     if (!step.all_done && !step.waiting?.length && step.queued) {
-      // Plans and records taken along are checked, audited and handed in without a subagent, a part of them in each command: as long as a command brings some further there is another.
+      // What the Hub has given no answer for is handed in again too: as long as a command brings some further there is another.
       const before = place(step)
       step = start(await run('resume ' + stateArg, HAND_OUT))
       if (running.size || place(step) !== before) continue
@@ -788,7 +799,7 @@ async function inputsNow() {
 async function compile() {
   if (ctx.stop) return stopCompile()
   phase('创建运行')
-  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, goesOn: false, changed: [], resumeJudge: [], waitingAsked: false, takenUp: false, unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 } }
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, goesOn: false, along: 0, changed: [], resumeJudge: [], waitingAsked: false, takenUp: false, unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 } }
   /** The folder of the plans of a merge: the one it was begun with, or a new one with the plans that are ready now. `meanwhile`: others are still written. */
   async function plansFor(g, s, meanwhile = false) {
     const resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
@@ -906,8 +917,9 @@ async function compile() {
       // The failures of the round that is back, whole or in part, are analysed first, as a rework would have done: their writers are given what the analysis kept.
       const todo = [...s.returns.rows, ...(s.returns.so_far ?? [])].filter((r) => r.failed && r.output && !s.notes.have.includes(r.index))
       if (todo.length) await analyze(g, s, todo)
-      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), '--opened ' + q(ctx.open), ...(recompose ? ['--recompose yes'] : []), ...launchBooking(recorded)].join(' '), '正在沿用已做好的内容，交给 Hub 重新检查（' + s.counts.cases + ' 条）', s.judge, opening)
+      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), '--opened ' + q(ctx.open), ...(recompose ? ['--recompose yes'] : []), ...launchBooking(recorded)].join(' '), ALONG + '（' + s.counts.cases + ' 条）', s.judge, opening)
       if (typeof renewed.message === 'string') log(renewed.message)
+      g.along = renewed.to_check ?? 0
       if (renewed.kept) return { event: 'next' }
       g.cp = emptyCheckpoint()
       g.dirty = true; g.lastMark = ''
