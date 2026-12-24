@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { test, after } from 'node:test';
 const priorTZ=process.env.TZ;process.env.TZ='Asia/Tokyo';after(()=>{if(priorTZ===undefined)delete process.env.TZ;else process.env.TZ=priorTZ;});
-import { stopCause } from '../functions/root-cause.ts';
+import { lackingCause, stopCause } from '../functions/root-cause.ts';
 import { STOPS } from '../functions/stop-words.ts';
 import { GENERATOR, generateWorkbookSet } from '../functions/generate.ts';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -231,6 +231,9 @@ test('the cause of a case comes from the one who knows it: the analysis of its l
     assert.ok((await readFile(join('delivery-7', 'delivery_report.md'), 'utf8')).includes(`\n## 编译工具的问题\n\n| 编号 | 标题 | 原因 |\n| --- | --- | --- |\n| ${CASES[1]} |`));
     assert.deepEqual((await deliver('delivery-8', { excluded: STOPS.audit_refused, stopped: '合成：审核的原话', stop_kind: 'audit_refused' })).causes[0], [stopCause('audit_refused'), 'model'], 'that a plan does not test what was asked for is the judgement of a model');
     await analysis({ root_cause: '合成的命令在这个版本里没有。' });
+    // What the run before came to is not why the case has no plan now.
+    const lacking = await deliver('delivery-10', { excluded: STOPS.check_lacking, stopped: lackingCause('same'), stop_kind: 'check_lacking', lacks: 'same' });
+    assert.deepEqual([lacking.causes[0], lacking.rows[1].compile_fault], [['执行器还不能比较前后两次读数。', 'model'], undefined]);
     const settled = await deliver('delivery-9', unjudged);
     assert.deepEqual([settled.causes[0], settled.rows[1].compile_fault], [['合成的命令在这个版本里没有。', 'model'], undefined]);
     await analysis({});

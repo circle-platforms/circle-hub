@@ -190,6 +190,8 @@ test('the task names the ops of a check in steps, and the task and the look-up a
     assert.deepEqual(/relation runs for ([a-z, ]+)/.exec(look)?.[1]!.split(', ') ?? [], taken, `${name}: ${look}`);
     const refusedOp = (op: string): boolean => one.check(draft({ expects: [{ ...judged, op, ...(op === 'found_times' ? { count: 3 } : op.startsWith('number_') ? { min: 45, max: 60 } : {}) }] })).problems.some((problem) => problem.pointer === '/expects/0/op');
     assert.deepEqual(checks!.steps, ['not_found', 'equals', 'found_times', 'number_before', 'number_after'].filter((op) => !refusedOp(op)), name);
+    // What a writer can say that this executor lacks is what the self-check takes of no plan.
+    assert.deepEqual([...checks!.lacks!].sort(), [...['not_found', 'equals', 'found_times', 'number_before', 'number_after'].filter(refusedOp), ...['same', 'differs'].filter((relation) => !taken.includes(relation))].sort(), name);
     named.push(taken.join());
   }
   assert.deepEqual(named, ['same,differs', '', 'same']);
@@ -199,6 +201,7 @@ test('the task names the ops of a check in steps, and the task and the look-up a
   delete run.slots.schema.properties.plan.items.properties.data.properties.expects.items.properties.min;
   await rm(file); await writeFile(file, JSON.stringify(run));
   assert.deepEqual(await offered(), []);
+  assert.ok(!(await checksOfRun(join(dir, 'whole')))!.lacks!.some((kind) => kind.startsWith('number_')), 'that the run has no place for a check is not said of the executor');
   assert.ok(world().check(compared('same', 'both_reverse')).ok, 'the second check of a comparison, which the program makes, may be named too');
 });
 

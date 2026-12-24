@@ -719,8 +719,8 @@
     },
     {
       "path": "functions/open-batch.ts",
-      "sha256": "1f4d79615575173bb357c26ed92ad0a44a5d35ab85419fb6b71a3748f426fcb1",
-      "size": 8727
+      "sha256": "e6ae9a5846c8c387b9b293bc3dba9d6eef79099ce8115e46ecb3b662b1a94516",
+      "size": 8796
     },
     {
       "path": "functions/open-issues.ts",
@@ -784,8 +784,8 @@
     },
     {
       "path": "functions/plan-ir.ts",
-      "sha256": "73f35a926cfafc44ffa4a60585bde971d326c4c6dab6e2600c5a02fcb9155722",
-      "size": 28409
+      "sha256": "73dcbe1437ba04bb8928fc30c35528b3e5dfeb41c214422619491121ea81e17b",
+      "size": 28886
     },
     {
       "path": "functions/plan-state.ts",
@@ -894,8 +894,8 @@
     },
     {
       "path": "functions/root-cause.ts",
-      "sha256": "bc218bf7f73eaea8946dc47c95ce8955db19334e7f8ab3034321ade6cbfe3574",
-      "size": 5392
+      "sha256": "50ed188571b318e4ba02801ef37192b1e47e34de22b8100336c2d291b9097d5b",
+      "size": 6146
     },
     {
       "path": "functions/round-position.ts",
@@ -994,8 +994,8 @@
     },
     {
       "path": "functions/stop-words.ts",
-      "sha256": "70c400b6327d9174451b7251a4ef012a7f4f0a924d47ba54352d4e584bd4ee5b",
-      "size": 5254
+      "sha256": "d55cc530e3a07aaf5fd2d4412cd57b8983a2418bc86afcb3fc1a1f6df3de7aa2",
+      "size": 5488
     },
     {
       "path": "functions/subagent-roles.ts",
@@ -1454,8 +1454,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "db1b0887231dee08fc599bf37babd2adc9bb90778d0b527fd8bd4cf20a9a833e",
-      "size": 95144
+      "sha256": "f7b862a613d3c78d8c6f14539eb2bf81ec0695509f13d3ec8ad0108e16722248",
+      "size": 95442
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1599,8 +1599,8 @@
     },
     {
       "path": "tools/open-compile.ts",
-      "sha256": "0a84ffb4526550d348fd3e9e9be4494e95ff52537041fa80f83e8181c8b8f986",
-      "size": 105661
+      "sha256": "ca119790371dec66b81738cf7e4463e0acb1c1331e4d2922387bcc50410bf482",
+      "size": 107961
     },
     {
       "path": "tools/open-merge.cli.json",
@@ -1609,18 +1609,18 @@
     },
     {
       "path": "tools/open-merge.ts",
-      "sha256": "9ce3fd34b1a93c4939d070d757b5004797a205fcd0362561a8e0f47b89f47750",
-      "size": 36065
+      "sha256": "edc0f88f6bab2047a1a49da46e10482c32a7567ad45b736c694b6056c3831d70",
+      "size": 36102
     },
     {
       "path": "tools/pipeline.cli.json",
-      "sha256": "872462fb9c5f82687576db82031060b6f4aac5982d1180a234641659fbad126f",
-      "size": 8041
+      "sha256": "3aa71a09b75179d14f8fc15b960016885ed40b2e2e238889871bafb4e8b033c8",
+      "size": 8373
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "53a01b1dd99af28f55e8121996bd261f782fea51b8316ecaedc3eb49c7803004",
-      "size": 352043
+      "sha256": "055b7d6bf48cca3f11be21530c4f91af6d88c07db8fda1442e4c04302b6b747a",
+      "size": 356931
     },
     {
       "path": "tools/plan-fields.md",
@@ -1684,13 +1684,13 @@
     },
     {
       "path": "workflows/compile-flow.commands.json",
-      "sha256": "4808f9ccfea65ba0bec992324afb40daea6383938105d784873fd81d8d1bbae5",
-      "size": 10166
+      "sha256": "8c41a8d495233229c832863e438184e27ca8e30bd2162703cb1e67f54dc95a19",
+      "size": 10231
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "b68cd748ecac6c229d4b905ae5050b14591ad604cb8bdd63d9c473f0b3a8cacc",
-      "size": 97690
+      "sha256": "c6582e08ecbe061fbff5c4963e8c610f66c3da54d04db92f08e60bb94ad3ae7c",
+      "size": 99274
     }
   ]
 }

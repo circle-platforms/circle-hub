@@ -79,11 +79,11 @@ const lastOwnLine = (texts: readonly string[]): string | undefined => {
 const stopReason = (c: CaseView): string => clipText(plainWords(c.excluded !== undefined && c.excluded !== c.stopped ? c.excluded : stopWords(c.stop_kind, c.stopped)), REASON_CHARS);
 /** A note whose cause is what ended the case (Ended of delivery.ts), or that of an analysis, which has no `ended`. */
 interface NotedEnd { note: CaseNote; ended?: Ended }
-/** What stopped a case, as the cause of its note. That a plan does not test what its author asked for is the judgement of a model, and so is why a writer left a case out. */
+/** What stopped a case, as the cause of its note. That a plan does not test what its author asked for is the judgement of a model, and so is why a writer left a case out, or which check an expected result needs. */
 function endOf(c: CaseView): { root_cause: string; ended: Ended } {
   // Nothing stopped a case that is left out without the words of a stop before it ran: its workbook was written and did not get to the device.
   if (c.excluded !== undefined && c.stopped === undefined) return { root_cause: RECORDED_CAUSE.no_environment, ended: { by: 'program' } };
-  const root_cause = stopCause(c.stop_kind, c.stopped), judged = c.stop_kind === 'audit_refused' || (c.stop_kind === 'writer_skipped' && root_cause === readableSentence(c.stopped));
+  const root_cause = stopCause(c.stop_kind, c.stopped), judged = c.stop_kind === 'audit_refused' || c.stop_kind === 'check_lacking' || (c.stop_kind === 'writer_skipped' && root_cause === readableSentence(c.stopped));
   return { root_cause, ended: { by: judged ? 'model' : 'program', ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}) } };
 }
 /** A case without device output: `sent` is how many of its runs a round's returns list, whatever the runner did with them. `over`: the compile has used up its delivery runs, and no launch takes a case up again. */
@@ -106,15 +106,15 @@ function noOutputNote(c: CaseView, sent: number, over: boolean): NotedEnd {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${reason}`,
     cause: `没有写成，没有测试执行：${reason}`,
     root_cause,
-    remedy: `由用户决定：重新编译这一条，或这次不再编译它。${c.stopped === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
+    remedy: c.stop_kind === 'check_lacking' ? '执行器有了这项检查以后再编译这一条。' : `由用户决定：重新编译这一条，或这次不再编译它。${c.stopped === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
   } };
 }
 /**
  * Why a case that ran ends without a pass, where a check or a missing answer kept its next plan from running: what the analysis of its last run found, and where that settled nothing
- * or is of a version without the sentence, what stopped it. Nothing for a case that no stop has ended.
+ * or is of a version without the sentence, what stopped it. A check that the executor lacks is why the case has no plan, whatever the run before came to. Nothing for a case that no stop has ended.
  */
 function causeAtEnd(c: CaseView, last: CaseNote | null): { root_cause?: string; ended?: Ended } {
-  const root_cause = last?.attribution === 'unattributed' ? undefined : last?.root_cause;
+  const root_cause = last?.attribution === 'unattributed' || c.stop_kind === 'check_lacking' ? undefined : last?.root_cause;
   return root_cause !== undefined ? { root_cause } : c.stopped !== undefined ? endOf(c) : {};
 }
 /** A case that has not run since the compile went on under a newer pack: its runs before that, and what the last analysis of them said. */

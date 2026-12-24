@@ -27,7 +27,8 @@ import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { runCheckPlan } from './check-plan.ts';
 import { collect, hostsLeft, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, stopCase, summary, takeApart, takeUp, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 import { shortReference } from '../functions/plan-defaults.ts';
-import { ATTRIBUTION_CAUSE } from '../functions/root-cause.ts';
+import { ATTRIBUTION_CAUSE, lackingCause } from '../functions/root-cause.ts';
+import { STOPS } from '../functions/stop-words.ts';
 import { HOST_PACKAGES_LINE } from '../functions/device-read-lines.ts';
 import { packageLines } from '../functions/package-names.ts';
 import { isPlan, planText } from '../functions/plan-files.ts';
@@ -794,6 +795,12 @@ test('a label that is not the one this tool gave, or a case not at that stage, i
   // What only a writer hands back is taken with the label of one, and the option has one value.
   state.cases[0]!.stage = 'recomposing';
   await assert.rejects(next(state, '重组 00', gates(t.run), false, undefined, true), /--blocked 收到 --finished 重组 00，只适用于编写标签/);
+  await assert.rejects(next(state, '重组 00', gates(t.run), false, undefined, false, true), /--used-up 收到 --finished 重组 00，只适用于编写标签/);
+  await assert.rejects(next(state, '重组 00', gates(t.run), false, undefined, false, false, 'same'), /--lacking-check 收到 --finished 重组 00，只适用于编写标签/);
+  // The executor of this run says nothing of its checks, so none can be named as lacking.
+  state.cases[0]!.stage = 'writing';
+  await assert.rejects(next(state, '编写 00', gates(t.run), false, undefined, true, false, 'same'), /--lacking-check 收到 same；这次编译的执行器没有的检查：无/);
+  assert.equal(state.cases[0]!.stage, 'writing');
   assert.equal(t.calls.length, 0);
   const refused = await runPipe(['next', '--state', 'pipeline.json', '--finished', '编写 00', '--hub', 'http://127.0.0.1:9/mcp', '--blocked', 'no'], []);
   assert.match(refused.err, /--blocked 收到 no，只能写 yes/);
@@ -4049,6 +4056,16 @@ test('a case that is ruled on is in a plan run of its batch from then on, where 
     assert.deepEqual(t.calls.filter((call) => call.tool === 'case-compile/refresh-late.ts').map((call) => flagOf(call.args, '--from')).slice(0, 1), [ruled ? LATE2 : first]);
     assert.equal(c.stage === 'excluded', !ruled);
   }
+});
+
+test('a case that waits for a check of the executor goes along to a new recomposition run with its record, and keeps what people are told of it', async () => {
+  const one = await republished(), c = one.cases[2]!;
+  Object.assign(c, { stage: 'stopped', stopped: lackingCause('same'), stop_kind: 'check_lacking', lacks: 'same' });
+  const step = await renew(one.state, one.open, { recompose: true }, one.g);
+  assert.deepEqual([c.stage, c.excluded, c.stop_kind, c.stopped, c.lacks, c.record_accepted, c.after_record], ['excluded', STOPS.check_lacking, 'check_lacking', '执行器还不能比较前后两次读数。', 'same', true, undefined]);
+  assert.ok(one.handed[0]!.includes(c.recompose.item), 'the run the compile is at has its record');
+  assert.equal(flagOf(openCalls(one.calls).at(-1)!, '--exclude'), c.autoid);
+  assert.ok(step.message.includes('1 条的预期结果需要执行器还没有的检查，不再编写（02）'), step.message);
 });
 
 test('a case that waits for a ruling: its record goes along, a corrected manual ends the wait, and where all cases wait nothing is opened', async () => {

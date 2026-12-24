@@ -67,6 +67,8 @@ const SENT = { 重组: 0, 编写: 0, 审计: 0, 失败分析: 0 }, SAID = {}
 const LOST = { 重组: [], 编写: [], 审计: [], 失败分析: [] }
 // How many of them brought an answer, and how many calls in a row have brought none since: several tell of the model service, one does not.
 let answered = 0, inARow = 0
+// Circle rejects the call of a subagent with a schema that has used up its model requests, with a message and no code. The message names the field of the role that sets their number, and by that name it is known here.
+const REQUESTS_USED_UP = '(maxTurns)'
 const shown = (label, autoid) => (autoid ? label + ' · ' + autoid : label)
 // Said to a subagent that hands its result back through a schema. What the fields hold is said in the schema alone, and what an analyst writes in them in its role.
 const HAND_BACK = 'Hand the task back with structured_output, not with a reply. The call ends your work on this case.'
@@ -77,6 +79,8 @@ const WRITER_SCHEMA = {
     reason: { type: 'string', description: 'When blocked, the obstacle you observed, in one or two Chinese sentences without credentials or command output. When written, empty.' },
   },
 }
+// The pipeline names the kinds of checks that a plan can have and the executor of the run does not, from the contract of the run. Only where there are any can a writer hand one back.
+const writerSchema = (lacks) => (lacks?.length ? { ...WRITER_SCHEMA, properties: { ...WRITER_SCHEMA.properties, lacking_check: { type: 'string', enum: lacks, description: 'Optional, and only with outcome blocked: the check that an expected result of the author needs and this executor does not have.' } } } : WRITER_SCHEMA)
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
 // After one call without an answer: a user may have stopped it, or it used up its requests, and the model service need not be the reason.
 const afterOne = (does) => '再启动 compile-flow（参数不变），它' + does + '；如果是模型服务出错，请等服务恢复后再启动'
@@ -253,11 +257,11 @@ async function runStateGraph({ initialNode, state, nodes, edges, onTransition, r
 }
 
 // Circle owns the lifecycle of each agent call, and sends a request to the model again itself (decision 388): what comes back here is the end of it, and the flow starts no subagent once more because it
-// got no answer. A result that did not reach the flow stays a fact, never a successful hand-back.
+// got no answer. A result that did not reach the flow stays a fact, never a successful hand-back. The model service answered every request of a subagent that used up its own.
 async function invokeAgent(prompt, options) {
-  const ended = (value, refused) => { if (value === null || value === undefined) inARow += 1; else { answered += 1; inARow = 0 } return refused === undefined ? { value } : { value, refused } }
+  const ended = (value, refused, usedUp = false) => { if (!usedUp && (value === null || value === undefined)) inARow += 1; else { answered += 1; inARow = 0 } return refused === undefined ? { value } : { value, refused, usedUp } }
   try { return ended(await agent(prompt, options)) }
-  catch (error) { return ended(null, saidBy(error)) }
+  catch (error) { const refused = saidBy(error); return ended(null, refused, refused.includes(REQUESTS_USED_UP)) }
 }
 // Called once for each subagent that handed back no result, so it counts them too.
 const missingResult = (label, autoid, refusal) => {
@@ -295,7 +299,7 @@ async function writeLoop(g, told) {
     if (stage in SENT) SENT[stage] += 1
     const writer = action.subagent_type === 'case-compile:compile-writer'
     const prompt = writer ? action.description + '\n\n' + HAND_BACK : action.description
-    running.set(action.label, invokeAgent(prompt, { agentType: action.subagent_type, label: shown(action.label, action.autoid), phase: stage, ...(writer ? { schema: WRITER_SCHEMA } : {}) }).then(result => {
+    running.set(action.label, invokeAgent(prompt, { agentType: action.subagent_type, label: shown(action.label, action.autoid), phase: stage, ...(writer ? { schema: writerSchema(action.lacks) } : {}) }).then(result => {
       // What a subagent hands back only ends its call. The pipeline reads and judges the file it left, also that of a writer who says it is blocked.
       const byItself = result.value !== null && result.value !== undefined
       if (byItself && action.subagent_type === 'case-compile:compile-recomposer') composed.add(action)
@@ -314,16 +318,19 @@ async function writeLoop(g, told) {
     if (running.size) {
       const result = await Promise.race([...running.values()]), { action, byItself, refused, since } = result
       running.delete(action.label)
-      const fact = byItself ? null : missingResult(action.label, action.autoid, refused)
+      // A writer that used up its requests has had its attempt, and is none of those that got no answer. On 2026-12-24 one worked for 85 minutes, was taken for one of them, and a whole new writer was to follow it in the round.
+      const usedUp = result.usedUp === true && action.subagent_type === 'case-compile:compile-writer'
+      const fact = byItself || usedUp ? null : missingResult(action.label, action.autoid, refused)
       if (fact !== null) log(fact)
+      if (usedUp) log(action.label + ' 的子代理用完了请求次数')
       // What the client answered to a call it did not carry out. Where nothing can be delivered for want of these answers, the reason of the stop has it.
-      if (refused !== undefined) g.refusedCalls[action.label.split(' ')[1]] = fact
+      if (refused !== undefined && !usedUp) g.refusedCalls[action.label.split(' ')[1]] = fact
       if (action.subagent_type === 'case-compile:compile-writer') {
         // The file tells what the writer left: a plan it finished before its call ended is checked and audited like any other. A file as the writer found it can be the plan of the last
         // round handed in once more, or nothing at all, and only the writer says which. Its reason goes into no command and no log, for it can hold what the writer has read: Circle shows it with the subagent.
-        const blocked = byItself && result.value.outcome === 'blocked'
+        const blocked = byItself && result.value.outcome === 'blocked', lacking = blocked && action.lacks?.includes(result.value.lacking_check) ? result.value.lacking_check : null
         if (blocked) log(action.label + ' 的子代理交回“没有写成”，它说的原因见这个子代理的结果')
-        step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))) + (blocked ? ' --blocked yes' : ''), '处理 ' + action.label + ' 的结果'))
+        step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))) + (blocked ? ' --blocked yes' : '') + (lacking === null ? '' : ' --lacking-check ' + q(lacking)) + (usedUp ? ' --used-up yes' : ''), '处理 ' + action.label + ' 的结果'))
         if (!step.nothing_left) continue
       }
       if (fact !== null) { silent.set(action.label, { fact, since }); continue }

@@ -2,7 +2,7 @@
 // the batch, and its plan run, which follows the compile's plan run and is bound to that recomposition run. The pipeline
 // calls it before the first case of the batch is handed in; what it opened is kept beside the open-compile file, so a call
 // that is repeated, or one that was cut off between the two runs, opens nothing twice. Each start_run carries a client key, so
-// a call whose answer was lost before it was kept gets the run it opened when it is sent again.
+// a call whose answer was lost before it was kept gets the run it opened when it is sent again, by this tool too (startRunKeyed).
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -14,7 +14,7 @@ import { SYSEXITS } from './sysexits.ts';
 import { ExitFailure } from './sysexits.ts';
 import { isRecord } from './text.ts';
 import { parseHubOrigin } from './client-cli.ts';
-import { hubTools, NotReady, refusalWords, type CallTool, type ToolAnswer } from '../tools/open-compile.ts';
+import { hubTools, NotReady, refusalWords, startRunKeyed, type CallTool, type ToolAnswer } from '../tools/open-compile.ts';
 import { inputOf, runRecord } from '../tools/open-merge.ts';
 
 const refused = (fact: string, next: string) => new ExitFailure('invalid_parameters', fact, next, { exitCode: SYSEXITS.EX_DATAERR });
@@ -48,7 +48,7 @@ export async function openBatchRuns(
   const batches = Array.isArray(open.batches) ? open.batches.filter(isRecord) : [], row = batches.find((one) => cutAs(one) === batch);
   const cases = casesOfBatch(open, batch);
   if (!inBatches(open) || batch < 2 || row === undefined || cases.length === 0) throw refused(`--batch ${batch} 没有自己的运行：这次编译${inBatches(open) ? `这一轮的批号是 ${batches.map((one) => String(one.batch)).join('、')}，第 1 批用创建运行时的两个运行` : '只有一批'}`, '传第 2 批起、这一轮有的批号');
-  const known = readOpeningBatchRuns(input.openFile), mine = known.get(batch);
+  const known = readOpeningBatchRuns(input.openFile), mine = known.get(batch), start = startRunKeyed(call, retry?.timing);
   if (mine?.late_run !== undefined) return { ...mine, late_run: mine.late_run, batch, opened: false };
 
   let recomposeRun = mine?.recompose_run, recomposeRecord = mine?.recompose_record;
@@ -58,7 +58,7 @@ export async function openBatchRuns(
     // knowledge_of: the batch is a part of the compile, opened hours after it. Its runs read the knowledge the compile's plan run
     // locked (K01 R[6]), so that a compile reads one tree whatever revisions its version line gets meanwhile (2026-12-16: the batches
     // opened after a revision stood on another tree than the plans that had been written for them).
-    const begun = await call('start_run', keyed(compile, batch, {
+    const begun = await start(keyed(compile, batch, {
       pack: 'recompose', product: open.product, build: open.build, knowledge_of: planRun, ...(typeof open.version === 'string' && open.version ? { version: open.version } : {}),
       inputs: { subject: subjectOf(open).startsWith('src:') ? { reference: subjectOf(open) } : { external: subjectOf(open) }, ...(spec.length ? { evidence: spec.map((file) => ({ external: file })) } : {}) },
       parameters: { scope: { words: `${scope}（第 ${batch} 批，共 ${String(row.total ?? batches.length)} 批）`, cases: [...new Set([...cases, ...(input.also ?? [])])] } },
@@ -72,7 +72,7 @@ export async function openBatchRuns(
 
   const frozen = await runRecord(input.origin, input.token, planRun, retry);
   const sources = Array.isArray(frozen.sources) ? frozen.sources.filter(isRecord) : [];
-  const begun = await call('start_run', keyed(compile, batch, {
+  const begun = await start(keyed(compile, batch, {
     pack: 'case-compile', product: open.product, build: open.build, predecessor: planRun, knowledge_of: planRun,
     parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), batch },
     inputs: {

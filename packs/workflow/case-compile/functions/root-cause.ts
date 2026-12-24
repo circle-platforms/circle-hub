@@ -25,6 +25,9 @@ export const RECORDED_CAUSE = {
   lacking: '缺少编写自动化用例所需的资料。',
 } as const;
 
+const COMPARING = '执行器还不能比较前后两次读数。';
+/** What people are told of a case whose expected result needs a check that the executor does not have, by the kind of that check in the form of a plan. A kind that is not here has the sentence of the stop. */
+export const LACKING_CHECK: Readonly<Record<string, string>> = { same: COMPARING, differs: COMPARING };
 /** Where the compile itself is at fault (COMPILE_FAULTS of stop-words.ts), the sentence names the step that was not done. That a call brought no answer does not say why: the model service, or a subagent that used up its requests. */
 const STOP_CAUSE = {
   recompose_unanswered: '用例重组没有做完。', record_task_not_made: '用例重组的任务没有生成。', record_unanswered: '重组后的用例提交以后，没有收到答复。', record_unjudged: '重组后的用例没有检查完。', record_unverified: '重组后的用例和提交的原稿对不上。',
@@ -32,6 +35,7 @@ const STOP_CAUSE = {
   record_missing: '用例重组没有写出结果。', record_refused: '重组后的用例没有通过检查。', plan_missing: UNWRITTEN, writer_skipped: UNWRITTEN, plan_refused: UNFIT, command_repeated: UNFIT, hub_refused: UNFIT, audit_refused: '自动化用例没有测到作者要测的内容。',
   no_session: '测试环境没有这条用例需要的分区或账号。',
   defect_ruled: DIFFERS,
+  check_lacking: '执行器还没有这条用例需要的检查。',
 } as const satisfies Record<StopKind, string>;
 
 /** Where the cause of a case that was closed is named by its closing and no sentence was handed in. */
@@ -62,5 +66,7 @@ export function readableSentence(text: string | undefined): string | undefined {
   const said = flat.slice(0, end).replace(/[\s.；，;,]+$/u, '');
   return said === '' || said.length > READABLE ? undefined : `${said}。`;
 }
-/** Why a case stopped before it ran. A state written before the kinds were recorded has none. `said`: a writer that leaves a case out knows why, and says it for people. */
-export const stopCause = (kind: StopKind | undefined, said?: string): string => (kind === undefined ? '这条用例的检查没有做完。' : (kind === 'writer_skipped' ? readableSentence(said) : undefined) ?? STOP_CAUSE[kind]);
+/** Why a case stopped before it ran. A state written before the kinds were recorded has none. `said`: a writer that leaves a case out knows why, and says it for people; of a check that the executor lacks it is the sentence below. */
+export const stopCause = (kind: StopKind | undefined, said?: string): string => (kind === undefined ? '这条用例的检查没有做完。' : (kind === 'writer_skipped' || kind === 'check_lacking' ? readableSentence(said) : undefined) ?? STOP_CAUSE[kind]);
+/** The sentence for people of a case that waits for this kind of check (LACKING_CHECK). */
+export const lackingCause = (check: string | undefined): string => LACKING_CHECK[check ?? ''] ?? STOP_CAUSE.check_lacking;

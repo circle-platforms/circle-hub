@@ -102,6 +102,8 @@ export interface Options {
   stripped?: (autoid: string) => boolean;
   /** The version of the pack that runs are opened under now, as the Hub writes it into run.json. */
   pack?: () => string;
+  /** The group of a plan run, with the contract, the profile and the inventory it is bound to now: what the executor carries out is read from it. */
+  bound?: () => Record<string, unknown>;
   /**
    * Every test case as its author wrote it, and the entries of the manual that a plan run locks: both stand in the run directories and in what the Hub exports (`exported`), so a quote of either can be checked. The
    * plans are written in the form writers use, and the runs have numbers of full length, which such a check asks for.
@@ -162,7 +164,7 @@ export async function makeWorld(options: Options = {}) {
       await writeJson(join(out, 'sources', 'contract.json'), { cleanup: { objects: ['dut0'], rules: [{ prefixes: ['widget'], line: 1, probe: { command: options.cleanupProbe.command, reference: 'tree:' + 'a'.repeat(64) + '/commands/show', read_only: true } }] } });
     }
     if (options.quoted) { await mkdir(join(out, 'knowledge'), { recursive: true }); await writeFile(join(out, 'knowledge', 'nodes.jsonl'), nodesOf(run)); }
-    await writeJson(join(out, 'run.json'), { run, ...(options.pack ? { pack: options.pack() } : {}), ...(options.quoted ? { root: options.quoted.root } : {}), sources: Object.entries(DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] })) });
+    await writeJson(join(out, 'run.json'), { run, ...(options.pack ? { pack: options.pack() } : {}), ...(options.bound && kind === 'plan' ? { groups: [options.bound()] } : {}), ...(options.quoted ? { root: options.quoted.root } : {}), sources: Object.entries(DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] })) });
   };
 
   const recordsAnswer = ok('合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: Array.from({ length: count }, (_, n) => ({ item: 'n/r' + indexOf(n), requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
@@ -222,7 +224,8 @@ export async function makeWorld(options: Options = {}) {
       if (tool === 'pipeline.ts' && argv[0] === 'inputs') {
         const said = options.inputs?.(tally('inputs asked')) ?? {};
         if (said.fails !== undefined) return { code: SYSEXITS.EX_UNAVAILABLE, output: said.fails };
-        const rows = (list: string[] | undefined) => (list ?? []).map((what) => ({ run: planRunOf(opens, digits), what }));
+        // Asked of the plan run that the state is at, as the tool does: a run that a renewal opened and did not keep is none of the compile's.
+        const at = existsSync('pipeline.json') ? (JSON.parse(readFileSync('pipeline.json', 'utf8')) as { plan_run: string }).plan_run : planRunOf(opens, digits), rows = (list: string[] | undefined) => (list ?? []).map((what) => ({ run: at, what }));
         return { code: 0, output: JSON.stringify({ schema: 'compile-inputs@1', changed: rows(said.changed), unknown: rows(said.unknown) }) };
       }
       if (tool === 'pipeline.ts') {

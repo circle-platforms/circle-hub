@@ -7,10 +7,10 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { get as hubGet, HubReplyError, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
-import { requireBearerToken } from '../functions/hub-retry.ts';
+import { DEFAULT_TIMING, requireBearerToken, type RetryTiming } from '../functions/hub-retry.ts';
 import { createFile } from '../functions/whole-file.ts';
 import { parseHubOrigin } from '../functions/client-cli.ts';
-import { SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
+import { ExitFailure, SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, failCall, formatCallError, isRecord, isScopeFile, localMinute, parseCliOptions } from '../functions/text.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { compileScopes, readerNeeded, refuse, type ScopeFile } from '../functions/compile-scopes.ts';
@@ -36,6 +36,10 @@ export class NotReady extends Error {
     if (english !== undefined) this.english = english;
   }
 }
+/** The Hub itself did not carry a call out: a status from 500 on, its internal error, no connection, or no answer in time. That is no refusal of the call, which may go through a moment later as it is. */
+class HubFailed extends NotReady {}
+/** The code of JSON-RPC for an internal error, which the Hub gives where a call failed for a reason that has no registered code (internalError of hub/server/tools.ts). */
+const INTERNAL_ERROR = -32603;
 class BookingRefusal extends CallFailure {}
 /** A refusal of what the launch asks of the cut into scopes (--schedule, --out of a scope, the cases it names): said in full, with its position, the value received and the values allowed. */
 class ScheduleRefusal extends CallFailure {}
@@ -167,12 +171,15 @@ export function hubTools(origin: string, bearer: string, timeoutMs = CALL_TIMEOU
     try { reply = await fetch(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), signal: AbortSignal.timeout(timeoutMs) }); body = await reply.text(); }
     catch (error) {
       const seconds = timeoutMs / 1000, cause = error instanceof Error ? error.message.slice(0, 120) : undefined;
-      throw error instanceof Error && error.name === 'TimeoutError' ? new NotReady(`Hub ${seconds} 秒内没有答复 ${name}；读运行列表确认有没有创建运行，再重跑本工具`, undefined, undefined, `the Hub did not answer within ${seconds} seconds`)
-        : new NotReady(`Hub 不可达（${cause ?? '未知原因'}）；检查 --hub 和网络后重跑本工具`, undefined, undefined, `the Hub could not be reached (${cause ?? 'no reason given'})`);
+      throw error instanceof Error && error.name === 'TimeoutError' ? new HubFailed(`Hub ${seconds} 秒内没有答复 ${name}；读运行列表确认有没有创建运行，再重跑本工具`, undefined, undefined, `the Hub did not answer within ${seconds} seconds`)
+        : new HubFailed(`Hub 不可达（${cause ?? '未知原因'}）；检查 --hub 和网络后重跑本工具`, undefined, undefined, `the Hub could not be reached (${cause ?? 'no reason given'})`);
     }
-    if (!reply.ok) throw new NotReady(`Hub 答复 ${reply.status}：${body.trim().slice(0, 300)}`, httpStatusExitCode(reply.status), undefined, `the Hub answered with the HTTP status ${reply.status}`);
+    if (!reply.ok) throw new (reply.status >= 500 ? HubFailed : NotReady)(`Hub 答复 ${reply.status}：${body.trim().slice(0, 300)}`, httpStatusExitCode(reply.status), undefined, `the Hub answered with the HTTP status ${reply.status}`);
     let answer: unknown; try { answer = JSON.parse(body); } catch { throw new NotReady('Hub 的答复不是 JSON', SYSEXITS.EX_SOFTWARE, undefined, 'the answer of the Hub is no JSON'); }
-    if (isRecord(answer) && isRecord(answer.error)) throw new NotReady(`Hub 拒绝了 ${name} 调用：${String(answer.error.message).slice(0, 500)}`, SYSEXITS.EX_DATAERR, undefined, `the Hub refused the call: ${JSON.stringify(String(answer.error.message).slice(0, 200))}`);
+    if (isRecord(answer) && isRecord(answer.error)) {
+      const said = String(answer.error.message), failed = answer.error.code === INTERNAL_ERROR;
+      throw new (failed ? HubFailed : NotReady)(`Hub ${failed ? '没有做成' : '拒绝了'} ${name} 调用：${said.slice(0, 500)}`, SYSEXITS.EX_DATAERR, undefined, `the Hub ${failed ? 'failed to carry out' : 'refused'} the call: ${JSON.stringify(said.slice(0, 200))}`);
+    }
     const result = isRecord(answer) && isRecord(answer.result) ? answer.result : null, text = (Array.isArray(result?.content) ? result.content : []).flatMap((p) => (isRecord(p) && typeof p.text === 'string' ? [p.text] : [])).join('\n');
     if (result === null || !text) throw new NotReady(`Hub 对 ${name} 的答复没有文字内容`, SYSEXITS.EX_SOFTWARE, undefined, 'the answer of the Hub has no text');
     // The machine-readable answer is the result's structuredContent, which the Hub's tools declare (outputSchema): the text is written for a
@@ -682,6 +689,29 @@ export interface WaitOptions {
   say?: (line: string) => void;
 }
 export type StartRun = (args: Record<string, unknown>) => Promise<ToolAnswer>;
+/** The pauses before a start_run that the Hub failed to carry out is sent again. On 2026-12-24 its database had no free connection for some seconds, and a compile stopped as it opened the runs of its second batch. */
+const START_AGAIN_MS = [5_000, 15_000, 45_000];
+/** How long after its first start_run a tool sends one again: the flow gives a command 600 s, and a call without an answer takes CALL_TIMEOUT_MS of them. */
+const START_AGAIN_WITHIN_MS = 300_000;
+/**
+ * start_run with a client key: where the Hub itself failed (HubFailed) the same call is sent again, and by its key the Hub answers with the run that the one before may have opened. When the pauses are used up it fails as something
+ * that passes. What the Hub answers is returned at once, a refusal too. A call without a key is sent once, for a second one could open another run.
+ */
+export function startRunKeyed(call: CallTool, { now, pause }: RetryTiming = DEFAULT_TIMING): StartRun {
+  let since: number | undefined;
+  return async (args) => {
+    since ??= now();
+    for (let again = 0;; again++) {
+      try { return await call('start_run', args); }
+      catch (error) {
+        if (!(error instanceof HubFailed) || args.client_key === undefined) throw error;
+        const wait = START_AGAIN_MS[again];
+        if (wait === undefined || now() - since + wait > START_AGAIN_WITHIN_MS) throw new ExitFailure('temporarily_unavailable', error.message.replace(CLIENT_ADVICE, ''), '请等 Hub 恢复后重试', { exitCode: SYSEXITS.EX_UNAVAILABLE });
+        await pause(wait);
+      }
+    }
+  };
+}
 /**
  * start_run for the two runs a compile opens, which waits while the Hub reads the manuals and the command tree of a build it has not read yet (minutes, the first time a compile is opened on a build).
  * The Hub answers within a bounded time with the refusal versionBeingRead tells, the reading goes on there, and the same arguments asked again join it: they are asked again every `everyMs` until the
@@ -690,10 +720,11 @@ export type StartRun = (args: Record<string, unknown>) => Promise<ToolAnswer>;
  */
 export function startRunWaiting(call: CallTool, wait: WaitOptions = {}): StartRun {
   const { everyMs = 30_000, budgetMs = 420_000, now = Date.now, sleep = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms); }), say = (line: string) => { process.stderr.write(`${line}\n`); } } = wait;
+  const start = startRunKeyed(call, { now, pause: sleep });
   let since: number | undefined;
   return async (args) => {
     for (let again = 0;;) {
-      const asked = now(), answer = await call('start_run', args);
+      const asked = now(), answer = await start(args);
       if (!versionBeingRead(answer)) {
         const pause = sourceUnread(answer) ? READ_AGAIN_MS[again++] : undefined;
         if (pause === undefined) return answer;

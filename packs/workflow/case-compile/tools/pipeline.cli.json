@@ -377,6 +377,22 @@
       "type": "text"
     },
     {
+      "name": "lacking-check",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<check>",
+      "type": "text"
+    },
+    {
+      "name": "used-up",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "item",
       "required": false,
       "kind": "string",

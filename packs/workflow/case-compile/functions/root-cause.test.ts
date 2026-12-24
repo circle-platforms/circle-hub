@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ATTRIBUTION } from './generated/vocabulary.ts';
 import { caseRecord, deliveryReport, junitXmlReport, readNotes, rootCause, unsuccessfulReport, type CaseNote, type CaseOutcome, type ReportInput } from './delivery.ts';
-import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, readableSentence, RECORDED_CAUSE, stopCause, UNKNOWN_CAUSE } from './root-cause.ts';
+import CHECKS from '../tables/blocks-format.json' with { type: 'json' };
+import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, LACKING_CHECK, lackingCause, readableSentence, RECORDED_CAUSE, stopCause, UNKNOWN_CAUSE } from './root-cause.ts';
 import { STOPS, type StopKind } from './stop-words.ts';
 import { replyText } from '../tools/assemble-delivery.ts';
 
@@ -92,8 +93,13 @@ test('a writer that leaves a case out says why itself, where that can be read at
   assert.deepEqual([stopCause('writer_skipped', '测试环境里没有第二台设备'), stopCause('writer_skipped', '合成的经过，'.repeat(20)), stopCause('writer_skipped'), stopCause('plan_missing', '合成：工具的原话')], ['测试环境里没有第二台设备。', ...Array(3).fill('没有写出自动化用例。')]);
 });
 
+test('a case that needs a check the executor does not have says which, by the kind of the check, and a kind without a sentence of its own has the general one', () => {
+  assert.deepEqual(CHECKS.relations.map((kind) => stopCause('check_lacking', lackingCause(kind))), Array(2).fill('执行器还不能比较前后两次读数。'));
+  assert.deepEqual([lackingCause('equals'), lackingCause(undefined), stopCause('check_lacking')], Array(3).fill('执行器还没有这条用例需要的检查。'));
+});
+
 test('no sentence of the program holds a word of the inner workings, a count or a step', () => {
-  const all = [...Object.values(RECORDED_CAUSE), ...Object.values(CLOSED_CAUSE), ...Object.values(ATTRIBUTION_CAUSE), UNKNOWN_CAUSE, ...(Object.keys(STOPS) as StopKind[]).map((kind) => stopCause(kind)), stopCause(undefined)];
+  const all = [...Object.values(LACKING_CHECK), ...Object.values(RECORDED_CAUSE), ...Object.values(CLOSED_CAUSE), ...Object.values(ATTRIBUTION_CAUSE), UNKNOWN_CAUSE, ...(Object.keys(STOPS) as StopKind[]).map((kind) => stopCause(kind)), stopCause(undefined)];
   for (const sentence of all) {
     assert.match(sentence, /^[^。]{6,30}。$/u, sentence);
     assert.doesNotMatch(sentence, /[0-9]|裁定|返工|收尾|轮次|检查点|断言|判定行|具名|出口|材料|重评|基线|Hub/u, sentence);
