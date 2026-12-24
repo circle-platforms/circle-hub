@@ -1509,8 +1509,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "229f8d15e37e7d054dc5f34432e5902afc216e1fb63eb5a2eed2fd7262261880",
-      "size": 19635
+      "sha256": "71060fbf59cfa9de506344fbece347ea7b8297d4ef0a081cd3d7ee1e104ab103",
+      "size": 19567
     },
     {
       "path": "tools/device-read.cli.json",
@@ -1649,8 +1649,8 @@
     },
     {
       "path": "tools/scopes.md",
-      "sha256": "b8ec5cbdc54e6d580f975f6f213f8afbafa2d32166b0a456f00f1e122f68aa35",
-      "size": 6680
+      "sha256": "4f524a6a2564cc3a39373550deade3a8856b4d366c7462b51744dd7f55365195",
+      "size": 6436
     },
     {
       "path": "tools/submit-plans.cli.json",
