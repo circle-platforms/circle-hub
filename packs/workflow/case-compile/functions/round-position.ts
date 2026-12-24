@@ -114,7 +114,7 @@ export interface Position {
     merge_runs: string[];
     /** What the Hub said of the merge of the batch the round is at, where it gave no judgement of it: the batch is to be taken apart (tools/pipeline.ts apart). */
     unjudged?: string;
-    /** The cases that wait for a judgement with what is finished of them (WAITS), until the others have ended. They are among the excluded: the round goes on without them. */
+    /** The cases that wait for a judgement with what is finished of them (WAITS). They are among the excluded: the round goes on without them. */
     waiting?: Array<{ k: string; autoid: string; reason: string }>;
     delivery: { dir: string };
     /**
@@ -566,7 +566,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const residueChecks = await deterministicResidueChecks({ round, planDir: state.plan_dir, openRecord: isRecord(record) ? record : null, done: done ? { dir: done.dir, index: { ...done.index, jobs: everyJob } } : null, unsent, unsentFacts, allPassed: ranPassed });
   const notesDir = join(round, NOTES_DIRECTORY);
   const have = (await readdir(notesDir).catch(() => [] as string[])).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort();
-  const unjudgedFile = run === null && latest !== undefined ? join(latest.dir, UNJUDGED_FILE) : undefined, waits = state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind) && !c.next_round);
+  const unjudgedFile = run === null && latest !== undefined ? join(latest.dir, UNJUDGED_FILE) : undefined, waits = state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind));
   const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length;
   const already = state.cases.filter((c) => c.stage === 'ready' && c.passed_in === undefined && c.passed_before !== undefined).length;
   return {

@@ -874,8 +874,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "e1ca99c042d03e33844e10e3fa9e832167b2fba8a0e96a897c1c0946a43fd454",
-      "size": 53275
+      "sha256": "cd84e431a8773a8b80ec58c60f80652c1feb3388dba962d6596e8fc7f0910ea4",
+      "size": 53229
     },
     {
       "path": "functions/runner-version.ts",
