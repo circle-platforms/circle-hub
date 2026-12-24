@@ -15,7 +15,7 @@ import { answerLine } from '../functions/answer.ts';
 import { answerStatuses, refusedContent, uncheckedWhole, WORKBOOK_CHECK as WORKBOOK } from '../functions/answer-statuses.ts';
 import { readLateFile } from '../functions/late.ts';
 import { UNJUDGED_FILE } from '../functions/round-position.ts';
-import { cutAs, inBatches, readBatchRuns } from '../functions/batch-runs.ts';
+import { cutAs, followedBy, inBatches, readBatchRuns } from '../functions/batch-runs.ts';
 import { replaceFile } from '../functions/whole-file.ts';
 import { envelopeOf, hubTools, readStdinLines, refusalWords, startRunKeyed, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { failedHandIn, submitPlansDir } from './submit-plans.ts';
@@ -176,11 +176,11 @@ async function followed(origin: string, bearer: string, run: string, retry?: Ret
 
 /** How long before its deadline a plan run is still handed plans: a hand-in is waited for up to SUBMIT_SECONDS, and the Hub gives a run that passed its deadline a result of its own. */
 const DEADLINE_MARGIN_MS = 3_600_000;
-/** Whether the plan run a batch was given with its recomposition run can judge the batch's plans: nothing follows it, and it is well before its deadline (it was opened when the first case of the batch was handed in, which can be a day before the merge). */
-async function takesPlans(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<boolean> {
+/** Whether the plan run a batch was given with its recomposition run can judge the batch's plans: nothing follows it, and it is well before its deadline (it was opened when the first case of the batch was handed in, which can be a day before the merge). `booking`: the one that the round has been given since it began, which the run has to come after. */
+async function takesPlans(origin: string, bearer: string, run: string, booking: string | undefined, retry?: RetryControl): Promise<boolean> {
   if (await followed(origin, bearer, run, retry)) return false;
-  const due = Date.parse(String((await runRecord(origin, bearer, run, retry)).submission_due ?? ''));
-  return Number.isFinite(due) && due - Date.now() > DEADLINE_MARGIN_MS;
+  const record = await runRecord(origin, bearer, run, retry), due = Date.parse(String(record.submission_due ?? ''));
+  return (booking === undefined || record.predecessor === booking) && Number.isFinite(due) && due - Date.now() > DEADLINE_MARGIN_MS;
 }
 
 async function readMergeState(out: string, planRun: string): Promise<OpenMergeState | null> {
@@ -264,13 +264,15 @@ export async function openMergeStep(
   // A batch of a compile is judged in a plan run of its own. One run for the plans of every batch does not serve: its result grows with the whole
   // mind map (69 MB for 151 cases on 2026-12-13, more than a tool reads), and once the merge run of the first batch follows it the Hub takes no
   // plans for it again, so the second batch could not be merged. The run the compile was opened with stays what the plans were written against.
-  if (!state && resolvedBatch.batch !== undefined) {
+  // So are the plans of a round whose booking is another than the one its plan run was opened under: no run that comes after that plan run can go to the devices any more.
+  const follows = followedBy(open);
+  if (!state && (resolvedBatch.batch !== undefined || follows !== planRun)) {
     // The plan run the batch was given with its recomposition run judges its plans the first time: it follows this plan run,
     // nothing follows it yet and it is before its deadline. After a merge run follows it the Hub takes no plans for it, and a
     // later round opens a new one below. A batch with no runs of its own (the first batch, and a folder whose cases were all
     // handed in to the compile's recomposition run) is judged against the compile's recomposition run, as it always was.
     // It has every case of the batch as the Hub cut it, so a part of that batch gets a run of its own.
-    if (own !== undefined && own.plan_run === planRun && !resolvedBatch.without?.length && await takesPlans(options.origin, options.token, own.late_run, deps.retry)) {
+    if (own !== undefined && own.plan_run === planRun && !resolvedBatch.without?.length && await takesPlans(options.origin, options.token, own.late_run, follows === planRun ? undefined : follows, deps.retry)) {
       await mkdir(options.out, { recursive: true, mode: 0o700 });
       return saveOp({ ...started, batch_plan_run: own.late_run, step: 'submit_plan' }, 'start_plan_run', 'submit_plan', { batch_plan_run: own.late_run });
     }
@@ -280,8 +282,8 @@ export async function openMergeStep(
     const parameters = isRecord(frozen.parameters) ? frozen.parameters : {}, exclude = [...new Set([...strings(parameters.exclude), ...(resolvedBatch.without ?? [])])];
     // knowledge_of: every later run of a compile reads the knowledge its plan run locked (K01 R[6]).
     const begun = await call('start_run', {
-      pack: 'case-compile', product: open.product, build: open.build, predecessor: planRun, knowledge_of: planRun,
-      parameters: { ...parameters, batch: resolvedBatch.cut, ...(exclude.length ? { exclude } : {}) },
+      pack: 'case-compile', product: open.product, build: open.build, predecessor: follows, knowledge_of: planRun,
+      parameters: { ...parameters, ...(resolvedBatch.cut === undefined ? {} : { batch: resolvedBatch.cut }), ...(exclude.length ? { exclude } : {}) },
       inputs: {
         subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
         ...(own !== undefined
@@ -290,7 +292,7 @@ export async function openMergeStep(
       },
     });
     const batchPlanRun = runOf(begun);
-    if (begun.failed || !batchPlanRun) throw new MergeRefused(`第 ${resolvedBatch.batch} 份的脚本编写运行开不起来：${refusalWords(begun)}`, undefined, [], SYSEXITS.EX_DATAERR, undefined, undefined, begun.envelope);
+    if (begun.failed || !batchPlanRun) throw new MergeRefused(`${resolvedBatch.batch === undefined ? '' : `第 ${resolvedBatch.batch} 份的`}脚本编写运行开不起来：${refusalWords(begun)}`, undefined, [], SYSEXITS.EX_DATAERR, undefined, undefined, begun.envelope);
     await mkdir(options.out, { recursive: true, mode: 0o700 });
     return saveOp({ ...started, batch_plan_run: batchPlanRun, step: 'submit_plan' }, 'start_plan_run', 'submit_plan', { batch_plan_run: batchPlanRun });
   }

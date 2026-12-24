@@ -1,5 +1,5 @@
 // The bookings a compile holds when a launch of the flow ends, settled by one set of rules for the delivery, for a stop the user asked for and for the end of a
-// compile that delivers nothing. A launch settles the booking the compile ran on (the one its open record names) and, when it was given another, that one too.
+// compile that delivers nothing. A launch settles the booking the compile ran on (the one its open record names), the one that the round it is at is under, and the one it was given, each once.
 // A booking is released only when this compile took it itself or the user asked for it, and one the flow state already records as released is not released
 // again: what was released is written into the flow state (compile-checkpoint.json), where a later launch in the same work folder reads it.
 import { mkdir, readFile } from 'node:fs/promises';
@@ -9,16 +9,21 @@ import { failCall, isRecord } from './text.ts';
 import { replaceFile } from './whole-file.ts';
 import { DEFAULT_DOCS, settledBooking, type GivenBooking, type OpenedBooking, type Settled } from '../tools/open-compile.ts';
 
-/** The booking the compile ran on (the open record's), or the one this launch was given when that is another. */
-export type BookingRole = 'ran_on' | 'given';
+/** The booking the compile ran on (the open record's), the one its round is under, or the one this launch was given, where they are others. */
+export type BookingRole = 'ran_on' | 'round' | 'given';
 export interface BookingToSettle extends OpenedBooking { role: BookingRole }
 export interface SettledBooking { role: BookingRole; settled: Settled }
 
 /**
  * What a launch settles when it ends: the booking the compile ran on first, then the one this launch was given when it is another. A launch given the
- * record's own booking, or none, settles the record's; a record that names none leaves the booking this launch was given as the only one.
+ * record's own booking, or none, settles the record's; a record that names none leaves the booking this launch was given as the only one. `round`: the one of the round's own record, which an earlier launch may have been given.
  */
-export function bookingsToSettle(recorded: OpenedBooking | null, given: GivenBooking | null): BookingToSettle[] {
+export function bookingsToSettle(recorded: OpenedBooking | null, given: GivenBooking | null, round: OpenedBooking | null = null): BookingToSettle[] {
+  if (round !== null && recorded !== null && round.run !== recorded.run) {
+    const [first, ...others] = bookingsToSettle(recorded, given);
+    // The record of the round says whether the compile took it itself, as that of the compile does for its own.
+    return [first!, { ...round, role: others.some((one) => one.run === round.run) ? 'given' : 'round' }, ...others.filter((one) => one.run !== round.run)];
+  }
   const named = settledBooking(recorded, given);
   if (named === null) return [];
   if (recorded === null) return [{ ...named, role: 'given' }];
@@ -99,7 +104,7 @@ export async function recordReleased(statePath: string, runs: readonly string[],
 
 // ---------------------------------------------------------------- what is said
 
-const SUBJECT = { single: '测试环境的预订', ran_on: '编译开始时用的测试环境预订', given: '这次启动给的测试环境预订', both: '两份测试环境的预订' } as const;
+const SUBJECT = { single: '测试环境的预订', ran_on: '编译开始时用的测试环境预订', round: '编译现在用的测试环境预订', given: '这次启动给的测试环境预订', both: '两份测试环境的预订' } as const;
 /** Why the Hub did not release one, or did not say whether it had, is told to the model beside it (bookingNext, bookingJson). */
 function sentence(settled: Settled, subject: string, both: boolean): string {
   const all = both ? '都' : '';
@@ -114,12 +119,12 @@ function sentence(settled: Settled, subject: string, both: boolean): string {
 }
 const alike = (a: Settled, b: Settled): boolean => a.state === b.state && (a.state === 'released' || a.state === 'released_before' || (a.state === 'kept' && b.state === 'kept' && a.asked === b.asked && a.reason === b.reason));
 
-/** The sentences a user reads about the bookings of a launch, one line each and no run numbers: one booking in the words of the single booking, two by their roles or together when they ended alike. */
+/** The sentences a user reads about the bookings of a launch, one line each and no run numbers: one booking in the words of the single booking, several by their roles, or two together when they ended alike. */
 export function bookingLines(outcomes: readonly SettledBooking[]): string[] {
-  const [first, second] = outcomes;
+  const [first, second, third] = outcomes;
   if (first === undefined) return [];
   if (second === undefined) return [sentence(first.settled, SUBJECT.single, false)];
-  if (alike(first.settled, second.settled)) return [sentence(first.settled, SUBJECT.both, true)];
+  if (third === undefined && alike(first.settled, second.settled)) return [sentence(first.settled, SUBJECT.both, true)];
   return outcomes.map((outcome) => sentence(outcome.settled, SUBJECT[outcome.role], false));
 }
 

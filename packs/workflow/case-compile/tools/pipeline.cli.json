@@ -37,6 +37,10 @@
       "%PLUMB_API_KEY%",
       "%JEV_API_KEY%"
     ],
+    "booking": [
+      "%HUB_TOKEN%"
+    ],
+    "rebook": [],
     "position": [],
     "finish-scope": [],
     "set-aside": [],
@@ -316,6 +320,14 @@
       "multiple": false,
       "placeholder": "yes",
       "type": "text"
+    },
+    {
+      "name": "install-run",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<install run id>",
+      "type": "run"
     },
     {
       "name": "end",

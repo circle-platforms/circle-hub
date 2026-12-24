@@ -16,6 +16,7 @@ import { assertStepName, commandOf, stageOf, taskOf } from './step-names.ts';
 import { assertScreen, assertStop } from './screen-lines.ts';
 import { parseRunJobs } from '../functions/delivery.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
+import type { Failure } from '../functions/failure.ts';
 import { hostsUnread } from '../tools/open-compile.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
 import { readOpeningBatchRuns, writeBatchRuns } from '../functions/batch-runs.ts';
@@ -37,6 +38,7 @@ export const autoidOf = (n: number): string => '99000000000000' + String(1000 + 
 const two = (n: number): string => String(n).padStart(2, '0');
 const planOf = (k: string, how: string, ir = false) => (ir ? { schema: 'plan-ir@1', item: 'doc:' + k, handling: 'handled', text: '合成计划', steps: [{ object: 'dut0', method: 'exec', args: ['widget init ' + how], keywords: {} }], expects: [] } : { item: 'doc:' + k, handling: 'handled', slots: { plan: [{ text: '合成计划', data: { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [{ object: 'dut0', method: 'exec', args: ['widget init ' + how], keywords: {}, description: '一步' }] } }] } });
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
+const OVER: Failure = { kind: 'booking_over' };
 /** What the readers of the jobs say of a workbook that the executor turned down, where the Hub gives no fact. */
 const turnedDown = (outcome: string): { fact: string; next_action: string } => parseRunJobs({ schema: 'run-jobs@1', run: 'x', jobs: [{ job: 'j', verification_run: 'run_01' + 'a'.repeat(24), plan_run: 'run_01' + 'b'.repeat(24), items: ['x'], sha256: 'c'.repeat(64), frozen: false, ended: 'done', outcome, rows: null }] }, 'x')[0]!.missing_facts![0]!;
 /** The recomposition run that a renewal opens, where the manuals or the recomposition pack are new. */
@@ -50,7 +52,7 @@ const batchPlanRunOf = (n: number, width = 2): string => 'run_01batchplanbatchpl
 function kindOf(command: string): string {
   const [tool, sub] = commandOf(command).split(' ');
   if (tool !== 'pipeline.ts') return tool === 'download-returns.ts' || tool === 'open-merge.ts' ? tool : 'reads';
-  return ['resume', 'next', 'stop-case'].includes(sub!) ? 'state' : ['init', 'resume-judge', 'rework', 'apart', 'reopen', 'renew', 'set-aside', 'finish-scope'].includes(sub!) ? 'alone' : sub === 'checkpoint' ? sub : 'reads';
+  return ['resume', 'next', 'stop-case'].includes(sub!) ? 'state' : ['init', 'resume-judge', 'rework', 'apart', 'whole', 'reopen', 'renew', 'rebook', 'set-aside', 'finish-scope'].includes(sub!) ? 'alone' : sub === 'checkpoint' ? sub : 'reads';
 }
 
 /** A downloaded plan run of `count` cases that a writer's draft is checked against. */
@@ -89,7 +91,7 @@ export interface Options {
   /** What Circle says when it has no subagent of this type: the call is refused, it does not run and fail. */
   refuses?: (agentType: string, label: string) => string | undefined;
   attributor?: (call: { prompt: string; autoid: string; run: number; attempt: number; schema: object; maxDurationMs?: number }) => unknown;
-  assemble?: (call: { words: string[]; notes: Record<string, unknown> }) => { out: string; code: number };
+  assemble?: (call: { words: string[]; notes: Record<string, unknown> }) => { out: string; code: number } | undefined;
   submitPlans?: (call: { run: string; model: string; plans: string }) => Out | undefined;
   openDecision?: (argv: string[]) => Out | undefined;
   /** What the open tool says to stderr before its answer when it had to wait for the Hub: Circle puts stderr and stdout into one output, so these lines come first. */
@@ -101,6 +103,10 @@ export interface Options {
   unjudged?: (handIn: { cases: string[]; stage: 'plan' | 'merge'; n: number }) => string[] | undefined;
   /** What the Hub answers when a launch asks whether the inputs of the folder's compile are the same now; by default, that nothing changed. */
   inputs?: (asked: number) => { changed?: string[]; unknown?: string[]; fails?: string } | undefined;
+  /** The bookings that are over, by their runs: the Hub opens no plan run of a round under one of them, reads no device for it, and sends no workbook to the devices that was merged under it. */
+  over?: ReadonlySet<string>;
+  /** What the open tool finds of the booking of a launch for the round. By default the round's is over where the launch has another, unless `over` is given and does not name it, and the other one holds its devices with its build. */
+  booked?: (before: string, booking: string) => { over?: boolean; documents?: true } | Failure | undefined;
   /**
    * Batches go to the devices while others are still written, as they do where a writer takes minutes. The writers of the bench end at once, and what came first would be chance: without this a batch waits for the
    * end of the writing, and a test that sets it holds a writer back with `ends`.
@@ -143,7 +149,7 @@ export async function makeWorld(options: Options = {}) {
   // Downloads keep all item indices at one width. A pipeline label still has a minimum width of two.
   const indexOf = (n: number) => two(n).padStart(String(count - 1).length, '0');
   const commands: string[] = [], labels: string[] = [], logs: string[] = [], phases: string[] = [], totals: Record<string, number> = {}, pipelineCalls: string[] = [], tasks: Array<{ words: string[] }> = [], started: string[] = [];
-  const merges = new Map<string, { plan: string; cases: string[] }>(), delivered: Array<{ notes: Record<string, unknown>; words: string[] }> = [];
+  const merges = new Map<string, { plan: string; cases: string[]; booking: string }>(), delivered: Array<{ notes: Record<string, unknown>; words: string[] }> = [];
   const resubmits: Array<{ run: string; model: string; plans: string }> = [], deviceReads: Array<{ booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }> = [];
   const asked = new Map<string, number>(), tally = (key: string): number => { const n = (asked.get(key) ?? 0) + 1; asked.set(key, n); return n; };
   const deviceRuns = { n: 0 }, sliceLeft = { n: -1 }, digits = options.quoted ? 4 : 2, planTexts = new Map<string, Record<string, string>>(), jobsOf = new Map<string, unknown>(), outputs = new Map<string, string>();
@@ -203,10 +209,16 @@ export async function makeWorld(options: Options = {}) {
     if (gated) return gated;
     if (tool === 'task-brief.ts') return ok('派发提示 ' + word('--role') + ' ' + word('--case'));
     if (tool === 'submit-records.ts') return recordsAnswer;
+    if (tool === 'round-booking.ts') {
+      const before = String((JSON.parse(readFileSync(word('--open'), 'utf8')) as { booking: string }).booking), given = word('--booking'), found = options.booked?.(before, given);
+      const failure = found !== undefined && 'kind' in found ? found : options.over?.has(before) && options.over.has(given) ? OVER : undefined;
+      return failure === undefined ? ok(JSON.stringify({ schema: 'round-booking@1', over: options.over?.has(before) ?? given !== before, ...found })) : { code: SYSEXITS.EX_DATAERR, stdout: '', stderr: '合成：这次启动给的预订不能用', failure };
+    }
     if (tool === 'open-compile.ts') {
+      if (options.over?.has(word('--booking'))) return { code: SYSEXITS.EX_DATAERR, stdout: '', stderr: '合成：这次预订没有当前账户持有的有效租约', failure: OVER };
       opens++;
       const planRun = planRunOf(opens, digits);
-      await writeJson(word('--out'), record({ builds_unread: options.unread?.(), plan_run: planRun, plan_record: 'rec:' + 'b'.repeat(64), ...(args.includes('--recompose-run') ? { recompose_run: word('--recompose-run'), recompose_record: word('--recompose-record') } : { recompose_run: renewedRecomposeRunOf(opens) }), ...(args.includes('--whole') ? { batches: [{ batch: 1, total: 1, count, cases: allAutoids }] } : {}), ...(args.includes('--autoid') ? { autoid: word('--autoid') } : {}), ...(args.includes('--judge') ? { judge: word('--judge') } : {}), ...(args.includes('--exclude') ? { exclude: word('--exclude').split(',') } : {}) }));
+      await writeJson(word('--out'), record({ booking: word('--booking'), ...(args.includes('--booking-acquired') ? { booking_acquired: true } : {}), builds_unread: options.unread?.(), plan_run: planRun, plan_record: 'rec:' + 'b'.repeat(64), ...(args.includes('--recompose-run') ? { recompose_run: word('--recompose-run'), recompose_record: word('--recompose-record') } : { recompose_run: renewedRecomposeRunOf(opens) }), ...(args.includes('--whole') ? { batches: [{ batch: 1, total: 1, count, cases: allAutoids }] } : {}), ...(args.includes('--autoid') ? { autoid: word('--autoid') } : {}), ...(args.includes('--judge') ? { judge: word('--judge') } : {}), ...(args.includes('--exclude') ? { exclude: word('--exclude').split(',') } : {}) }));
       return ok('就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRun + '，共 ' + count + ' 条用例');
     }
     if (tool === 'download-run.ts') { await downloadRun(word('--out'), word('--run'), skill === 'recompose' ? 'recompose' : 'plan'); return ok(); }
@@ -276,7 +288,7 @@ export async function makeWorld(options: Options = {}) {
       }
       if (tool === 'download-run.ts') { await downloadRun(at(argv, '--out')!, at(argv, '--run')!, words[1]!.includes('/recompose/') ? 'recompose' : 'plan'); return { code: 0, output: JSON.stringify({ run: at(argv, '--run'), written: 3 }) }; }
       if (tool === 'open-merge.ts') {
-        const plans = at(argv, '--plans')!, out = at(argv, '--out')!, batchNo = at(argv, '--batch'), opened = JSON.parse(readFileSync(at(argv, '--open')!, 'utf8')) as { plan_run: string; batches?: Array<{ batch: number; cases: string[] }> }, statePath = join(out, 'merge-state.json'), op = 'operations/merge/' + opened.plan_run;
+        const plans = at(argv, '--plans')!, out = at(argv, '--out')!, batchNo = at(argv, '--batch'), opened = JSON.parse(readFileSync(at(argv, '--open')!, 'utf8')) as { plan_run: string; booking: string; plan_booking?: string; batches?: Array<{ batch: number; cases: string[] }> }, statePath = join(out, 'merge-state.json'), op = 'operations/merge/' + opened.plan_run;
         await mkdir(out, { recursive: true });
         let st = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) as { step: string; asked?: true; batch_plan_run?: string; merge_run?: string; xlsx?: string; workbook?: string; without?: string[] } : null;
         const allCases = readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => autoidOf(Number(name.slice(0, -5))));
@@ -296,10 +308,11 @@ export async function makeWorld(options: Options = {}) {
           await writeJson(file, { schema: 'merge-unjudged@1', plan_run: opened.plan_run, run: at.merge_run ?? at.batch_plan_run ?? opened.plan_run, ...(batchNo ? { batch: Number(batchNo) } : {}), cases: left.map((id) => ({ item: 'doc:' + indexOf(allAutoids.indexOf(id)), requirement: stage === 'plan' ? 'commands_known' : 'workbook_verified', words: UNJUDGED })), said: UNJUDGED });
           return { code: SYSEXITS.EX_UNAVAILABLE, output: msg + '\n' + lroOut(op, true, {}, 'error', { code: SYSEXITS.EX_UNAVAILABLE, message: msg, unjudged: file }) };
         };
-        // A batch of a compile is judged in a plan run of its own, opened by the merge tool's first step.
-        if (!st && batchNo !== undefined) {
+        // A batch of a compile is judged in a plan run of its own, opened by the merge tool's first step. So are the plans of a round that goes on under another booking than it was opened under.
+        const ofBatch = batchNo === undefined ? {} : { batch: Number(batchNo) };
+        if (!st && (batchNo !== undefined || opened.plan_booking !== undefined)) {
           const batchPlanRun = batchPlanRunOf(++batchPlanRuns, digits);
-          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, batch: Number(batchNo), batch_plan_run: batchPlanRun, step: 'submit_plan', ...(without.length ? { without } : {}) });
+          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...ofBatch, batch_plan_run: batchPlanRun, step: 'submit_plan', ...(without.length ? { without } : {}) });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'start_plan_run', next_step: 'submit_plan', batch_plan_run: batchPlanRun, poll_interval_seconds: 0 } }) };
         }
         if (!st || st.step === 'submit_plan') {
@@ -320,7 +333,7 @@ export async function makeWorld(options: Options = {}) {
         if (st.step === 'start_merge_run') {
           const merge = st.merge_run ?? mergeRunOf(merges.size + 1, digits);
           planTexts.set(merge, plansOf());
-          if (!merges.has(merge)) merges.set(merge, { plan: st.batch_plan_run ?? opened.plan_run, cases });
+          if (!merges.has(merge)) merges.set(merge, { plan: st.batch_plan_run ?? opened.plan_run, cases, booking: opened.booking });
           await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'submit_merge', merge_run: merge });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, merge_run: merge, step: 'start_merge_run', next_step: 'submit_merge', poll_interval_seconds: 0 } }) };
         }
@@ -334,7 +347,7 @@ export async function makeWorld(options: Options = {}) {
         }
         const open = await notJudged('merge');
         if (open) return open;
-        const made = { schema: 'open-merge@1', plan_run: opened.plan_run, ...(st.batch_plan_run ? { batch: Number(batchNo), batch_plan_run: st.batch_plan_run } : {}), merge_run: merge, workbook: st.workbook!, xlsx: st.xlsx!, items: cases.length, ...(st.without ? { without: st.without } : {}) };
+        const made = { schema: 'open-merge@1', plan_run: opened.plan_run, ...(st.batch_plan_run ? { ...ofBatch, batch_plan_run: st.batch_plan_run } : {}), merge_run: merge, workbook: st.workbook!, xlsx: st.xlsx!, items: cases.length, ...(st.without ? { without: st.without } : {}) };
         await writeJson(join(out, 'open-merge.json'), made);
         options.handedIn?.(cases, merge);
         await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'done' });
@@ -365,7 +378,7 @@ export async function makeWorld(options: Options = {}) {
           options.ran?.(rows, run);
           return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: { unknown: 1 } }, 'response', { outcomes: { unknown: 1 }, missing_facts: [], run, out, jobs: 1, ended: ['done'], verdicts: { none: merge.cases.length } }) };
         }
-        const missingRaw = options.unsent?.(tally('device run asked for'), merge.cases);
+        const missingRaw = options.over?.has(merge.booking) ? { fact: '合成：这次预订没有占着测试环境', next_action: '合成：重新预订测试环境' } : options.unsent?.(tally('device run asked for'), merge.cases);
         if (missingRaw !== undefined) {
           const outcome = typeof missingRaw === 'object' && 'outcome' in missingRaw ? missingRaw.outcome : 'not_dispatched';
           const mf = typeof missingRaw === 'string' ? { fact: missingRaw, next_action: '合成：补齐后重交' } : 'outcome' in missingRaw ? turnedDown(missingRaw.outcome) : { fact: missingRaw.fact, next_action: missingRaw.next_action ?? '合成：补齐后重交' };
@@ -407,6 +420,7 @@ export async function makeWorld(options: Options = {}) {
       if (tool === 'device-read.ts') {
         const call = { booking: at(argv, '--booking')!, device: at(argv, '--device')!, line: at(argv, '--line')!, out: at(argv, '--out')!, ...(at(argv, '--bed') ? { bed: at(argv, '--bed')! } : {}), ...(at(argv, '--inventory') ? { inventory: at(argv, '--inventory')! } : {}) };
         deviceReads.push(call);
+        if (options.over?.has(call.booking)) return { code: SYSEXITS.EX_DATAERR, output: '合成：这次预订没有占着测试环境' };
         const custom = options.deviceRead?.(call);
         if (custom) return custom;
         await writeJson(call.out, { device: call.device, line: call.line, clean: true });

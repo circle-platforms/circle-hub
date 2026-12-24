@@ -29,6 +29,8 @@ export const ANALYSIS_DIRECTORY = 'analysis';
 export const MERGE_PREFIX = 'merge-';
 export const RETURNS_PREFIX = 'returns-';
 export const DELIVERY_PREFIX = 'delivery-';
+/** What a round had merged under a booking that is over and that had not run (tools/pipeline.ts, rebook), numbered from 1. */
+export const BOOKING_PREFIX = 'booking-';
 /** The plans as they passed in the workbooks before the whole run, by the number of the case (tools/pipeline.ts, openWhole): those are delivered where no whole run passes. */
 export const WHOLE_PLANS_DIRECTORY = 'whole-plans';
 /**
@@ -36,7 +38,7 @@ export const WHOLE_PLANS_DIRECTORY = 'whole-plans';
  * pipeline by name, and those of its rounds by prefix. A delivery is not among them: it is what the member was handed, and it stays where it was made.
  */
 export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, ANALYSIS_DIRECTORY, READS_DIRECTORY, HOST_READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY, WHOLE_PLANS_DIRECTORY];
-export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rework-', 'reopen-', 'renew-', 'deliver-'];
+export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, BOOKING_PREFIX, 'rework-', 'reopen-', 'renew-', 'deliver-'];
 /** What the Hub said of a merge it judged none of the cases of against, nor all of them, when their plans had gone in twice (tools/open-merge.ts writes it into the directory of the merge). */
 export const UNJUDGED_FILE = 'unjudged.json';
 /** Where a compile that is no longer gone on with is kept, numbered from 1. */
@@ -105,6 +107,8 @@ export interface Position {
   state: null | {
     judge: 'plumb' | 'jev' | 'model';
     recompose_run: string; plan_run: string; plan_dir: string; open: string; round_dir: string;
+    /** The booking that the round is under, and the test environment it is written for. */
+    booking?: string; bed?: string;
     limits: { device_rounds: number; volumes: number };
     /** How many subagents the pipeline has at work at a time (its recomposers, writers and auditors); the workflow has no more failure analyses at work than that. */
     width: number;
@@ -116,7 +120,7 @@ export interface Position {
     whole: { n: number; of: number; result?: 'failed' | 'none'; due?: true; gathered?: true; under_way?: true; /** How many workbooks its cases are in. */ books?: number; cut?: true; /** The items of the cases that were written again since the first of these runs. */ written?: string[] } | null;
     /** How long one job may run on the executor, in seconds. */
     job_seconds: number;
-    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back, no writer left one that the checks take, or a call brought no answer: the next round has them again. */ next_round?: number; unfinished: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number };
+    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back, no writer left one that the checks take, or a call brought no answer: the next round has them again. */ next_round?: number; unfinished: number; /** Of the unfinished ones, those whose record was at the Hub when the last command ended (handInCut): the next one asks for its answer again. */ asked_again?: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number };
     device_rounds: number;
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; /** What the judge failed with (PlumbGateErrorCode of functions/plumb-cli.ts). */ code?: string; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
@@ -151,8 +155,11 @@ export interface Position {
 }
 
 const RUNNING = new Set(['queued', 'recomposing', 'accepted', 'writing', 'auditing']);
-/** A record taken along to a new recomposition run whose hand-in was cut off. The case stands as stopped until its answer is known, and is not at its end: the pipeline hands the record in again. */
-const handInCut = (c: { stage: string; after_record?: { taken?: true }; hand_in?: unknown }): boolean => c.stage === 'stopped' && c.after_record?.taken === true && c.hand_in !== undefined;
+/**
+ * The record of the case is at the Hub, or was there when the command ended that had handed it in: what the Hub said of it is not known, and the case is not at its end. The next command hands the record in again (tools/pipeline.ts, handInAgain).
+ * Until 3.43.2 such a case stood as stopped, and only one that a renewal had taken along was told from those that the Hub gives no answer for.
+ */
+export const handInCut = (c: { stage: string; after_record?: { taken?: true }; hand_in?: unknown }): boolean => c.hand_in !== undefined && (c.stage === 'recomposing' || c.stage === 'stopped' && c.after_record?.taken === true);
 
 /**
  * A batch that can go to the devices while cases of the round are still written. `without`: those of its cases that do not run with it. `unwritten`: those of them that are still written. A batch goes without
@@ -227,7 +234,7 @@ export function settledBatches(cases: readonly CaseView[], open: unknown): Settl
   if (!listed.length || !cases.some(unfinished)) return [];
   const byId = new Map(cases.map((c) => [c.autoid, c]));
   // As long as a case waits for its turn the others of its batch may as well. A case that is left out runs later in a run of its own, so of three that are to run two at least have to be ready.
-  const last = !cases.some((c) => c.stage === 'queued' || c.stage === 'accepted' || c.stage === 'auditing' && c.audit_waits || c.stage === 'recomposing' && c.deferred_record !== undefined);
+  const last = !cases.some((c) => c.stage === 'queued' || c.stage === 'accepted' || c.stage === 'auditing' && c.audit_waits || c.stage === 'recomposing' && (c.deferred_record !== undefined || c.hand_in !== undefined));
   return listed.flatMap((row) => {
     const ids = Array.isArray(row.cases) ? row.cases.map(String) : [], here = ids.flatMap((id) => byId.get(id) ?? []), run = new Set(here.filter(runsNow).map((c) => c.autoid)), late = here.filter(unfinished);
     return !run.size || late.length > 0 && (!last || run.size < 2 * late.length) || here.some((c) => c.stage === 'stopped' && judgeRefusedStop(c)) ? [] : [{ batch: Number(row.batch), without: ids.filter((id) => !run.has(id)), unwritten: late.map((c) => c.k) }];
@@ -314,6 +321,15 @@ export async function batchesToSend(state: StateView): Promise<{ settled: number
   return { settled: [...out, ...left.filter((one) => !one.unwritten.length).map((one) => one.batch)], partly: left.filter((one) => one.unwritten.length > 0 && !merges.some((merge) => merge.batch === one.batch)).map((one) => one.batch).sort((a, b) => size(b) - size(a) || a - b) };
 }
 
+/**
+ * The directories of the merges of a round that have not run, with what came back for them. Where the Hub has judged against the plans of a batch, or has given no judgement of them, that is dealt with first, and its merge is none of these.
+ */
+export async function mergesNotRun(state: Pick<StateView, 'plan_dir' | 'plan_run'>): Promise<string[]> {
+  const round = roundDirectory(state.plan_dir), back = new Set((await roundReturns(round)).map((one) => one.batch));
+  const answered = new Set((await mergesOf(round, state.plan_run)).filter((one) => one.refused !== null || one.run === null && existsSync(join(one.latest!.dir, UNJUDGED_FILE))).map((one) => one.batch));
+  return [...await batchDirs(round, MERGE_PREFIX), ...await batchDirs(round, RETURNS_PREFIX)].filter(({ batch }) => !back.has(batch) && !answered.has(batch)).map(({ dir }) => dir);
+}
+
 /** The batches of a round, by number, whose merge the Hub has judged correct. */
 export const mergedBatches = async (round: string, planRun: string): Promise<Set<number>> => new Set((await mergesOf(round, planRun)).flatMap((merge) => (merge.run === null ? [] : [merge.batch])));
 
@@ -335,6 +351,20 @@ export async function judgedPlanRun(round: string, planRun: string, mergeRun: st
 export async function wholeMerges(state: Pick<StateView, 'plan_run' | 'plan_dir' | 'plan_history' | 'whole'>): Promise<Set<string>> {
   const rounds = state.whole?.n ? [...(state.plan_history ?? []), { run: state.plan_run, dir: state.plan_dir }].slice(state.whole.from) : [];
   return new Set((await Promise.all(rounds.map(({ run, dir }) => mergesOf(roundDirectory(dir), run)))).flat().flatMap((merge) => (merge.run === null ? [] : [merge.run])));
+}
+/**
+ * How far a compile is, for the people who read why it stopped: its cases, those that have passed with the plan they have, those that are out, and those of them that the user has to decide on first. A case that waits for an answer is not out,
+ * nor is one that comes back because the user has decided on it or has withdrawn a ruling.
+ * `together`: all cases are to pass in one workbook, or in as few as hold them, and have not yet.
+ */
+export interface HowFar { cases: number; passed: number; out: number; undecided: number; together?: true }
+export async function howFar(state: StateView): Promise<HowFar> {
+  const card = await readFile('scope.md', 'utf8').catch(() => ''), ran = roundRows(await roundReturns(roundDirectory(state.plan_dir))), whole = state.whole !== undefined && state.whole.result === undefined ? state.whole : undefined;
+  // What the run says that the case is in stands before what an earlier one said of the same plan.
+  const passed = (c: CaseView): boolean => c.stage === 'ready' && c.failed_in === undefined && (c.passed_in !== undefined || (ran.has(c.autoid) ? ran.get(c.autoid)!.row.verdict === 'pass' : c.passed_before !== undefined || whole?.apart[c.k] !== undefined && !whole.written.includes(c.k)));
+  const out = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round && !WAITS.has(c.stop_kind) && !rulingGone(c, card) && !decidedSince(c, card)), undecided = out.filter((c) => leftForConflict(c.excluded)).length, ready = state.cases.filter((c) => c.stage === 'ready');
+  const together = state.whole === undefined ? state.volume?.result === undefined && new Set(ready.map((c) => c.part ?? c.batch ?? 1)).size > 1 : whole !== undefined && !(ready.length > 0 && ready.every((c) => c.passed_in !== undefined || ran.get(c.autoid)?.row.verdict === 'pass'));
+  return { cases: state.cases.length, passed: state.cases.filter(passed).length, out: out.length - undecided, undecided, ...(together ? { together: true as const } : {}) };
 }
 /** Where the work folder keeps the workbooks that went to the devices, by the run of the merge, which is that of their test execution. */
 export async function sentWorkbooks(state: Pick<StateView, 'plan_dir' | 'plan_history'>): Promise<Map<string, string>> {
@@ -682,10 +712,10 @@ export async function position(input: { state: string; open: string; recomposeDi
   const before = state.cases.filter((c) => c.stage === 'ready' && c.passed_in !== undefined), ranPassed = done !== null && rows.length === 0 && (due && state.volume === undefined || before.every((c) => c.whole === true));
   // A round in which everything that ran has passed is not the last one while a case has its next round to come.
   const toCome = state.cases.filter((c) => c.next_round === true).length, allPassed = ranPassed && !toCome;
-  const limit = jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')));
+  const profile = await readJson(join(state.plan_dir, 'sources', 'profile.json')), limit = jobSeconds(profile);
   const cut = underWay !== undefined && done !== null && rows.length > 0 && (await Promise.all(returned.map(({ dir }) => endedAtLimit(dir, limit)))).includes(true);
   const everyJob = returned.flatMap((r) => (r.index.jobs as unknown[]).filter(isRecord));
-  const residueChecks = await deterministicResidueChecks({ round, planDir: state.plan_dir, openRecord: isRecord(record) ? record : null, done: done ? { dir: done.dir, index: { ...done.index, jobs: everyJob } } : null, unsent, unsentFacts, allPassed: ranPassed });
+  const residueChecks = await deterministicResidueChecks({ round, planDir: state.plan_dir, openRecord: isRecord(roundRecord) ? roundRecord : isRecord(record) ? record : null, done: done ? { dir: done.dir, index: { ...done.index, jobs: everyJob } } : null, unsent, unsentFacts, allPassed: ranPassed });
   const notesDir = join(round, NOTES_DIRECTORY);
   const have = (await readdir(notesDir).catch(() => [] as string[])).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort();
   // A batch of which no case is left in the run is not taken apart.
@@ -699,12 +729,13 @@ export async function position(input: { state: string; open: string; recomposeDi
     state: {
       judge: state.judge === 'model' || state.judge === 'jev' ? state.judge : 'plumb',
       recompose_run: state.recompose_run, plan_run: state.plan_run, plan_dir: state.plan_dir, open: state.open ?? '', round_dir: round,
+      ...(isRecord(roundRecord) && typeof roundRecord.booking === 'string' ? { booking: roundRecord.booking } : {}), ...(isRecord(profile) && typeof profile.bed === 'string' && profile.bed ? { bed: profile.bed } : {}),
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
       width: typeof state.width === 'number' && state.width >= 1 ? Math.floor(state.width) : 1,
       volume: state.volume ? { ...state.volume } : null,
       whole: state.whole ? { n: state.whole.n, of: MAX_WHOLE_RUNS, ...(state.whole.result ? { result: state.whole.result } : {}), ...(underWay ? { under_way: true as const, books: wholeBooks(underWay), written: state.cases.filter((c) => underWay.written.includes(c.k)).map((c) => c.plan.item) } : {}), ...(cut ? { cut: true as const } : {}) } : due ? { n: 0, of: MAX_WHOLE_RUNS, due: true, ...(state.recomposed_together === undefined ? {} : { gathered: true as const }) } : null,
       job_seconds: limit,
-      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(leftOver ? { left_over: leftOver } : {}) },
+      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(state.cases.some(handInCut) ? { asked_again: state.cases.filter(handInCut).length } : {}), ...(leftOver ? { left_over: leftOver } : {}) },
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, ...(c.judge_gate?.code === undefined ? {} : { code: c.judge_gate.code }), resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),
@@ -714,7 +745,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}), cases: state.cases.filter((c) => runsNow(c) && (!batched || casesOfRow(listed, at).includes(c.autoid))).length, ...(busy && input.batch !== undefined && without(at) !== undefined ? { can_go: true as const } : {}), ...(without(at)?.length ? { without: without(at)!, ...(unwritten(at).length ? { unwritten: unwritten(at) } : {}) } : {}), ...(ahead !== undefined && latestPlanDir !== undefined ? { ahead: { dir: dirOfBatch(round, MERGE_PREFIX, 1, ahead), batch: ahead, ...(without(ahead)?.length ? { without: without(ahead)! } : {}) } } : {}) },
       merge_runs: everyRun,
-      ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: gone.includes(c) ? '用户不再认定是设备的缺陷' : decided.includes(c) ? '用户已经写了决定' : c.excluded ?? '', ...(decided.includes(c) ? { decided: true as const } : {}) })) } : {}), ...(undecided ? { undecided } : {}), ...(since.length ? { ruled_since: since.map((c) => c.k) } : {}),
+      ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: gone.includes(c) ? '用户不再认定是设备的缺陷' : decided.includes(c) ? '用户已经写了决定' : c.excluded ?? '', ...(gone.includes(c) || decided.includes(c) ? { decided: true as const } : {}) })) } : {}), ...(undecided ? { undecided } : {}), ...(since.length ? { ruled_since: since.map((c) => c.k) } : {}),
       delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },
       returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(input.batch !== undefined && isBack(input.batch) ? { back: true as const } : {}), ...(soFar.length ? { so_far: soFar } : {}), ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), ...(unsentJob === undefined ? {} : { unsent_job: unsentJob }), passed, ...(before.length ? { passed_before: before.length } : {}), all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),

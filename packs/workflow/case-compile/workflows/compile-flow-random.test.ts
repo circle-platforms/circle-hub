@@ -1,6 +1,6 @@
 // Random compiles in which the user adds and takes back, at any moment, a line of scope.md: that the failure of a case is a defect of the device, or a decision on the case in any other words. Several steps read them, each
 // at a time of its own, and the stories that are written out hold only a few of the orders these can come in. The devices fail or come to no conclusion, the Hub judges plans wrong and loses sight of a run, the executor
-// turns a workbook down, audits send plans back, subagents bring no answer, writes are cut, and the pack is published anew under a compile.
+// turns a workbook down, audits send plans back, subagents bring no answer, writes are cut, a launch ends while the Hub has records, the booking runs out and the user books again, and the pack is published anew under a compile.
 // Each compile is drawn from its number: RANDOM_COMPILES="<number or first-last> ..." runs others than those that stand here.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -8,13 +8,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cutAt, power } from '../testing/power.ts';
-import { autoidOf, makeWorld, specificationOf, startArgs } from '../testing/flow-bench.ts';
+import { autoidOf, BOOKING, makeWorld, specificationOf, startArgs } from '../testing/flow-bench.ts';
 import { assemble, CLOSING, CONFLICT_CLOSINGS_BEFORE, leftAsUnsupported, leftForConflict, MAX_ROUNDS, neverReachedBed, parseRunJobs, settledDispatch, UNSUPPORTED_CLOSING_BEFORE } from '../functions/delivery.ts';
 import { WAITS, type StopKind } from '../functions/stop-words.ts';
 import { MAX_WHOLE_RUNS, type WholeRun } from '../functions/whole-run.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 
-interface Case { k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; ready_sha256?: string; batch?: number; part?: number; after_record?: { waits?: string }; plan: { index: string } }
+interface Case { k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; ready_sha256?: string; batch?: number; part?: number; after_record?: { waits?: string }; record_accepted?: boolean; plan: { index: string } }
 interface Kept { cases?: Case[]; plan_run?: string; plan_dir?: string; volume?: { n: number; result?: string }; whole?: WholeRun; whole_aside?: string[] }
 const readJson = (path: string): any => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const kept = (): Kept => readJson('pipeline.json') ?? {};
@@ -81,6 +81,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   function look(): void {
     for (const c of kept().cases ?? []) {
       if (c.stage === 'excluded' && WAITS.has(c.stop_kind as StopKind)) unanswered.add(c.k);
+      if (c.record_accepted) atHub.delete(c.k);
       // The record of a case that is out goes along to a new recomposition run. It is out all the while.
       const closing = c.stage === 'excluded' ? c.excluded ?? '' : c.after_record?.waits;
       // One that comes back begins its rounds anew, and its runs without a conclusion.
@@ -116,9 +117,12 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
 
   // The runs of all cases in one workbook: in some compiles cases fail there that pass alone, with every plan of theirs or by chance, in some the executor ends such a run at its limit, and in some the Hub gives no judgement of a hand-in.
   const wholes = new Set<string>(), begun = new Map<string, { from: number; run: string }>(), casesOf = new Map<string, readonly string[]>(), plansOf = new Map<string, Record<string, string>>(), together = of([0, 0.15, 0.4, 0.8], 'fails together'), byChance = of([0, 0.1], 'by chance'), cutShort = of([0, 0, 0.25], 'cut short'), blind = of([0, 0, 0.08], 'blind');
-  let handed: Record<string, string> = {}, takenUp = 0;
+  let handed: Record<string, string> = {};
+  // In some compiles a booking runs out at any moment, and a launch that comes after that may be given another one. In some a launch ends while records are with the Hub, whose answer may lie in the folder then.
+  const runsOut = of([0, 0, 0.01, 0.04], 'bookings run out'), over = new Set<string>(), cutAtHub = of([0, 0, 0.4], 'cut at the Hub'), atHub = new Set<string>();
+  let booking = BOOKING, bookings = 1;
   const w = await makeWorld({
-    cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true,
+    cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true, over,
     // What a renewal took along goes on in several commands: a hand-in takes the time of one.
     takes: (tool) => (tool === 'open-compile.ts' ? 30_000 : tool === 'submit-records.ts' ? 25_000 : tool === 'check-plan.ts' ? 5_000 : 0),
     // Most often one workbook holds all cases; else it takes two, one would run too long, or no two fit into one.
@@ -180,6 +184,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     },
     ends: async (label, start) => {
       const mine = launch, [kind, k] = label.split(' ') as [string, string];
+      if (kind === '重组' && atHub.has(k)) wrong.push(`${k} goes to a recomposer, and its finished record was with the Hub when a launch ended`);
       user(kind, often / 2); await wait(drawn('slow', label, start) < 0.2 ? 15 : 1);
       if (mine !== launch || power.off || launch < 3 && drawn('silent', label, start, launch) < silent) return false;
       // What an auditor finds is by the plan alone: the same plan is judged alike.
@@ -211,6 +216,14 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
         writeFileSync(join(plans, name), JSON.stringify({ ...readJson(join(plans, name)), fidelity: { by: `x@${version}` } }));
         return done({ ok: true });
       }
+      if (tool === 'submit-records.ts' && !power.off && launch < 5 && drawn('cut at the Hub', launch, counted.get('hand-in') ?? 0) < cutAtHub) {
+        const dir = flagOf(args, '--records'), names = readdirSync(dir).filter((name) => /^\d+\.json$/.test(name)).map((name) => name.slice(0, -5));
+        counted.set('hand-in', (counted.get('hand-in') ?? 0) + 1);
+        for (const c of readJson('pipeline.json').cases) if (c.hand_in?.directory === dir) { atHub.add(c.k); if (c.stage !== 'recomposing' || c.stopped !== undefined) wrong.push(`${c.k} is ${c.stage} (${c.stopped}) while its record is with the Hub`); }
+        if (drawn('answer', launch) < 0.4) writeFileSync(join(dir, `answer-${launch}-1.txt`), '合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: names.map((name) => ({ item: 'n/r' + name, requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
+        met.add('a launch ends while records are with the Hub'); power.off = true;
+        return { code: 1, stdout: '', stderr: '' };
+      }
       if (tool !== 'carry-plans.ts') return undefined;
       // A carried plan is the plan it was.
       const from = flagOf(args, '--source-plans'), into = flagOf(args, '--plans'), again = (args.includes('--rework') ? flagOf(args, '--rework') : args.includes('--exclude') ? flagOf(args, '--exclude') : '').split(',');
@@ -222,7 +235,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       look();
       const step = tool === 'pipeline.ts' ? words[0]! : tool;
       if (['download-returns.ts', 'assemble-delivery.ts', 'rework', 'reopen', 'renew'].includes(step)) user(step);
-      if (step === 'reopen' && words.includes('--waiting')) takenUp = launch;
+      if (!over.has(booking) && drawn('runs out', launch, counted.get('commands') ?? 0) < runsOut) { over.add(booking); met.add('a booking runs out'); }
+      counted.set('commands', (counted.get('commands') ?? 0) + 1);
+      if (step === 'rebook') met.add('a round goes on under a new booking');
       if (step === 'resume' && words.includes('--meanwhile')) met.add('what a renewal took along goes on beside the subagents');
       return step === 'inputs' ? { code: 0, output: JSON.stringify({ schema: 'compile-inputs@1', changed: readJson(join(kept().plan_dir ?? 'plan-run', 'run.json'))?.pack === `x@${version}` ? [] : [{ run: kept().plan_run, what: 'pack' }, ...(manuals(version) ? [{ run: kept().plan_run, what: 'knowledge' }] : [])], unknown: [] }) } : undefined;
     },
@@ -262,8 +277,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (tries !== undefined && tries !== '3' || c.excluded?.startsWith('测试执行第')) wrong.push(`${c.k} is out for “${c.excluded}”`);
       // A decision that stood when the launch began: a case it is on waits for no decision, and is not out without having been worked on with it, unless nothing can be opened for it any more.
       // Nor where the user has ruled its failure a defect of the device. A ruling taken back while a launch runs is out of force for the next one: the last step that reads scope.md may be behind it.
-      // A launch takes up once what was decided. Of a case that leaves in the run of all cases after that, the next launch does.
-      const ends = ruled || c.excluded === CLOSING.ruled_defect && tookBack.get(c.k) === launch || takenUp === launch && whole?.result === undefined && whole?.missed.includes(c.k) === true, decided = c.stage !== 'excluded' || ends || WAITS.has(c.stop_kind as StopKind) || state.volume?.result === 'failed' ? [] : decidedAtStart.get(c.k) ?? [];
+      const ends = ruled || c.excluded === CLOSING.ruled_defect && tookBack.get(c.k) === launch, decided = c.stage !== 'excluded' || ends || WAITS.has(c.stop_kind as StopKind) || state.volume?.result === 'failed' || over.has(booking) ? [] : decidedAtStart.get(c.k) ?? [];
       if (decided.length) met.add('a case is out although the user has decided on it');
       if (decided.length && (leftForConflict(c.excluded) || decided.some((words) => !c.told?.includes(words)))) wrong.push(`${c.k} is out for “${c.excluded}”, and nobody was sent for it with what the user had decided before the launch began: ${decided.join('; ')}`);
       // A line that stood when the launch began: only where a step that opens a run, or the end of the compile, came after it can it have been read. It is about no run that was set aside with a run of all cases.
@@ -276,8 +290,10 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   for (let more = int(0, 2, 'launches after the end'); launch < 40;) {
     if (launch) user('between', 0.5);
     launch++; stoodAtStart.clear(); decidedAtStart.clear(); for (const { k, plain } of card) if (plain) decidedAtStart.set(k, decisionsOn(k)); else stoodAtStart.add(k);
+    if (over.has(booking) && drawn('books again', launch) < 0.8) booking = 'run_01bookingbookingbooki' + String(++bookings).padStart(2, '0');
+    const held = !over.has(booking);
     cutAt(cuts[launch - 1] ?? 0);
-    const said: Record<string, unknown> = await w.run(startArgs()).catch((error: Error) => ({ status: 'threw', reason: String(error.stack) }));
+    const said: Record<string, unknown> = await w.run(startArgs({ booking })).catch((error: Error) => ({ status: 'threw', reason: String(error.stack) }));
     const cut = power.off;
     power.off = false;
     let answered = false;
@@ -296,7 +312,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       }
     } else {
       look(); ended = `${said.status}: ${String(said.reason)}`;
-      if (!CAN_STOP.has(said.kind)) wrong.push(`launch ${launch} ${ended} ${String(said.detail)}`);
+      // For want of a booking a launch stops where it was given one that is over, or its own ran out meanwhile.
+      const unbooked = said.kind === 'booking_over' || String(said.reason).includes('这次预订没有占着测试环境');
+      if (unbooked ? !over.has(booking) : !CAN_STOP.has(said.kind)) wrong.push(`launch ${launch} ${held ? '' : '(its booking is over) '}${ended} ${String(said.detail)}`);
     }
     const goneOn = version <= renewals && launch > version && kept().cases !== undefined;
     if (goneOn) {
@@ -304,7 +322,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       const state = readJson('pipeline.json');
       if (older && version === 1) for (const c of state.cases as Case[]) if (c.stage === 'excluded' && (c.excluded === CLOSING.unsupported || leftForConflict(c.excluded))) { c.excluded = of([CLOSING.author_conflict, ...CONFLICT_CLOSINGS_BEFORE, ...(c.excluded === CLOSING.unsupported ? [UNSUPPORTED_CLOSING_BEFORE] : [])], 'older', c.k); met.add('a closing of an older version'); }
       writeFileSync('pipeline.json', JSON.stringify(state));
-      version++; met.add(manuals(version) ? 'the manuals are published anew' : 'the pack is published anew');
+      version++; if (manuals(version)) atHub.clear(); met.add(manuals(version) ? 'the manuals are published anew' : 'the pack is published anew');
     } else if (!cut && ended === 'done' && !answered && more-- <= 0) break;
   }
   for (const c of kept().cases ?? []) {
@@ -318,8 +336,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   return { wrong, met };
 }
 
-// The last ones meet what the first seldom do: a compile in which every case waits, and a user who answers.
-const numbers = (process.env.RANDOM_COMPILES ?? '1-24 37 56 74 90 95 117').split(' ').flatMap((range) => { const [from, to = from] = range.split('-').map(Number) as [number, number?]; return Array.from({ length: to! - from + 1 }, (_, n) => from + n); });
+// The last ones meet what the first seldom do: a compile in which every case waits, a user who answers, and a plan whose runs came to no conclusion.
+const numbers = (process.env.RANDOM_COMPILES ?? '1-24 57 106 113 119 124 194 318').split(' ').flatMap((range) => { const [from, to = from] = range.split('-').map(Number) as [number, number?]; return Array.from({ length: to! - from + 1 }, (_, n) => from + n); });
 test('whatever the user writes in scope.md of the failure of a case, and whenever, a compile ends with every case delivered or left out for a reason, and no case that is out goes to the devices', { timeout: 60_000 * Math.max(5, numbers.length / 10) }, async () => {
   const wrong: string[] = [], met = new Set<string>();
   for (const seed of numbers) {
@@ -329,5 +347,5 @@ test('whatever the user writes in scope.md of the failure of a case, and wheneve
   }
   assert.deepEqual(wrong, []);
   // Of numbers that someone asks for nothing is asked but that nothing is wrong.
-  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'all cases pass in one workbook', 'the run of all cases is given up', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a request', 'a writer has a plan that is silent', 'a case is out although the user has decided on it', 'the pack is published anew', 'the manuals are published anew', 'what a renewal took along goes on beside the subagents']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
+  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'all cases pass in one workbook', 'the run of all cases is given up', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a request', 'a writer has a plan that is silent', 'a case is out although the user has decided on it', 'the pack is published anew', 'the manuals are published anew', 'what a renewal took along goes on beside the subagents', 'a booking runs out', 'a round goes on under a new booking', 'a launch ends while records are with the Hub']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
 });

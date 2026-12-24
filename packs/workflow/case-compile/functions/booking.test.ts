@@ -17,6 +17,10 @@ test('a launch settles the booking the compile ran on and, when it was given ano
   assert.deepEqual(bookingsToSettle(recorded(), { run: A, acquired: false }), [{ ...recorded(), role: 'ran_on' }], 'its own booking: the record says whether the compile took it');
   assert.deepEqual(bookingsToSettle(null, { run: B, acquired: true }), [{ run: B, acquired: true, inventory: 'doc:doc:bed-topology', role: 'given' }]);
   assert.deepEqual(bookingsToSettle(recorded(), { run: B, acquired: false }), [{ ...recorded(), role: 'ran_on' }, { run: B, acquired: false, inventory: 'doc:doc:bed-topology', role: 'given' }]);
+  // The round that the compile is at was given another one by an earlier launch: that one is settled too, whether this launch names it, none or a third, and its record says whether the compile took it.
+  assert.deepEqual(bookingsToSettle(recorded(), { run: A, acquired: true }, recorded()), [{ ...recorded(), role: 'ran_on' }]);
+  assert.deepEqual([null, { run: B, acquired: false }, { run: C, acquired: true }].map((given) => bookingsToSettle(recorded(), given, recorded(B)).map((one) => [one.run, one.role, one.acquired])),
+    [[[A, 'ran_on', true], [B, 'round', true]], [[A, 'ran_on', true], [B, 'given', true]], [[A, 'ran_on', true], [B, 'round', true], [C, 'given', true]]]);
 });
 
 test('what is done with a booking: released before comes first, then keeping, then whoever took it', () => {
@@ -67,7 +71,9 @@ test('the sentences a user reads about the bookings say what became of each, one
   assert.deepEqual(two({ run: A, state: 'released' }, { run: B, state: 'kept', asked: false }), ['编译开始时用的测试环境预订已释放。', '这次启动给的测试环境预订还保留着（是您预订的）。不用时可以要求释放。']);
   assert.deepEqual(two({ run: A, state: 'released_before' }, { run: B, state: 'released' }), ['编译开始时用的测试环境预订之前已经释放。', '这次启动给的测试环境预订已释放。']);
   assert.deepEqual(two({ run: A, state: 'not_released', reason: 'x' }, { run: B, state: 'not_released', reason: 'x' }), ['编译开始时用的测试环境预订没有释放。请再要求释放一次，或请管理员检查。', '这次启动给的测试环境预订没有释放。请再要求释放一次，或请管理员检查。'], 'a refusal is never folded into another');
-  for (const line of [...two({ run: A, state: 'released' }, { run: B, state: 'released_before' }), ...one({ run: A, state: 'unknown', reason: '合成' })]) assert.ok(!line.includes('run_'), line);
+  const three = bookingLines([{ role: 'ran_on', settled: { run: A, state: 'released_before' } }, { role: 'round', settled: { run: B, state: 'released' } }, { role: 'given', settled: { run: C, state: 'released' } }]);
+  assert.deepEqual(three, ['编译开始时用的测试环境预订之前已经释放。', '编译现在用的测试环境预订已释放。', '这次启动给的测试环境预订已释放。']);
+  for (const line of [...three, ...two({ run: A, state: 'released' }, { run: B, state: 'released_before' }), ...one({ run: A, state: 'unknown', reason: '合成' })]) assert.ok(!line.includes('run_'), line);
 });
 
 test('the machine part says what to do next for a booking that is still held or not known, and nothing for one that is released', () => {
