@@ -1,6 +1,8 @@
 // Tries what a plan looks for in the output of a read-only device command on what the devices printed for that command in the earlier runs of the compile, the way the executor does it.
 // Plans were accepted and lost a round on the device over a text in a form, or with a value, that the command never prints, while the outputs that show it lay in the work folder.
 // What is found is told as facts beside the accepted plan and refuses nothing: other cases have other names, addresses and numbers, and a new case may be the first to print something.
+// Where the outputs have the form of a text and another value in it, the value is not told, nor a line that shows it: it is the one that lets the plan pass. A writer who read that 241 of 242
+// outputs had 65535 in the place of the 32768 that its plan had set took the setting out and looked for 65535 (2026-12-24).
 import { join } from 'node:path';
 import { assertionTarget, timesFound, timesInCommand } from './block-runtime.ts';
 import { escapedLiteral } from './blocks.ts';
@@ -172,10 +174,13 @@ interface Hit extends Line { part: string; values: string[] }
 const linesOf = (outputs: readonly Output[]): Line[] => outputs.flatMap((output) => output.lines.map((line) => ({ output, line })));
 /** The outputs whose runs gave a device a number at the place of a command where the plan gives one, and how many of them show it. */
 interface Gave { place: string; index: number; values: string[]; outputs: ReadonlySet<Output>; kept: number }
-/** A value of a text that never stands in its place: `instead` are those that do, with the number of outputs, and `given` what the runs show that gave a number of their own. */
-interface Off { piece: string; instead: Array<[value: string, outputs: number]>; given?: Gave }
-/** What a text was found to lack. `of`: the outputs that have its form, `up_to`: the part of the first of `lines` that has the form of its beginning where none has all of it. */
-interface Finding { off: Off[]; of?: number; up_to?: string; lines: readonly Line[] }
+/** A value of a text that never stands in its place, as it is named: "0", or the second "0" where the text has more of them. `given`: what the runs show that gave a number of their own. */
+interface Off { piece: string; given?: Gave }
+/**
+ * What a text was found to lack. `of`: the outputs that have its form with another value in the place of each of `off`, as far as `to` where what follows in the text is not there as well. Where the
+ * form is what they lack there is no `off`: `lines` are the nearest ones, and `up_to` is the part of the first of them that has the form of its beginning.
+ */
+interface Finding { off: Off[]; of?: number; to?: string; up_to?: string; lines?: readonly Line[] }
 
 const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
 /** So many cases have to have shown something before it says something that none has shown another. */
@@ -242,8 +247,8 @@ function gaveAt(number: string, outputs: readonly Output[], shows: (output: Outp
 function tryNumbers(numbers: readonly string[], { whole }: Outputs, own: Own): Finding | null {
   const shows = ({ lines }: Output, value: string): boolean => { const alone = new RegExp(`(?<!\\d)${quoted(value)}(?!\\d)`); return lines.some((line) => alone.test(line)); };
   const filled = whole.filter(({ lines }) => lines.some((line) => ALONE.test(line)));
-  const off = [...new Set(numbers)].filter((number) => number.length > 2 && !filled.some((output) => shows(output, number))).flatMap((piece): Off[] => { const { gave } = gaveAt(piece, filled, shows, own); return gave ? [{ piece, instead: [], given: gave }] : []; });
-  return off.length ? { off, lines: linesOf([...off[0]!.given!.outputs]).filter(({ line }) => ALONE.test(line)) } : null;
+  const off = [...new Set(numbers)].filter((number) => number.length > 2 && !filled.some((output) => shows(output, number))).flatMap((piece): Off[] => { const { gave } = gaveAt(piece, filled, shows, own); return gave ? [{ piece: `"${piece}"`, given: gave }] : []; });
+  return off.length ? { off } : null;
 }
 
 function tryText(text: string, escaped: boolean, earlier: Outputs, own: Own): Finding | null {
@@ -257,6 +262,7 @@ function tryText(text: string, escaped: boolean, earlier: Outputs, own: Own): Fi
   if (words.some((word) => sets.has(word) && !isPrinted(word)) || pieces.some((piece) => (piece.kind === 'name' || piece.kind === 'address') && isNew(piece))) return null;
   if (!pieces.some(({ kind, text: part }) => kind === 'word' || kind === 'sign' || (kind === 'name' || kind === 'address') && own.at.has(part))) return tryNumbers(pieces.filter(({ kind }) => kind === 'number').map((piece) => piece.text), earlier, own);
   const opened = new Set<number>(), isValue = (i: number): boolean => pieces[i]!.kind === 'number' || pieces[i]!.kind === 'dash' || opened.has(i);
+  const nameOf = (i: number): string => { const alike = pieces.flatMap(({ text: part }, n) => (part === pieces[i]!.text ? [n] : [])), nth = alike.indexOf(i); return `${alike.length > 1 ? `the ${['first', 'second', 'third'][nth] ?? `${nth + 1}th`} ` : ''}"${pieces[i]!.text}"`; };
   /** Where so many parts of the text stand, with the names of each run. */
   const hitsIn = (lines: readonly Line[], count: number): Hit[] => {
     const parts = pieces.slice(0, count), fixed = parts.reduce((most, piece, i) => ((piece.kind === 'word' || piece.kind === 'sign') && !isValue(i) && piece.text.length > most.length ? piece.text : most), '');
@@ -276,22 +282,22 @@ function tryText(text: string, escaped: boolean, earlier: Outputs, own: Own): Fi
     }
     return { count, hits };
   };
-  /** What stands in the place of a value of the text, where that never is the value itself, and whether it says something against the value. */
-  const offAt = (i: number, hits: readonly Hit[]): { off: Off; says: boolean; lines: readonly Hit[]; of: number } | null => {
-    const piece = pieces[i]!, k = pieces.slice(0, i).filter((_, n) => isValue(n)).length, there = new Map<Output, Set<string>>(), by = new Map<string, Set<Output>>();
-    for (const { output, values } of hits) { there.set(output, (there.get(output) ?? new Set()).add(values[k]!)); by.set(values[k]!, (by.get(values[k]!) ?? new Set()).add(output)); }
-    if (by.has(piece.text) || !there.size) return null;
-    const off: Off = { piece: piece.text, instead: [...by].map(([value, found]): [string, number] => [value, found.size]).sort((x, y) => y[1] - x[1]) }, of = there.size;
+  /** A value of the text in whose place other values stand and never the value itself, in how many outputs, and whether that says something against the value. */
+  const offAt = (i: number, hits: readonly Hit[]): { off: Off; says: boolean; of: number } | null => {
+    const piece = pieces[i]!, k = pieces.slice(0, i).filter((_, n) => isValue(n)).length, there = new Map<Output, Set<string>>();
+    for (const { output, values } of hits) there.set(output, (there.get(output) ?? new Set()).add(values[k]!));
+    if (!there.size || [...there.values()].some((values) => values.has(piece.text))) return null;
+    const off: Off = { piece: nameOf(i) }, of = there.size;
     const { shown, untried, gave } = piece.kind === 'number' ? gaveAt(piece.text, [...there.keys()], (output, value) => there.get(output)!.has(value), own) : { shown: false, untried: false };
     if (shown) return null;
     // A small number is given at many places by chance.
-    if (gave && piece.text.length > 2) return { off: { ...off, given: gave }, says: true, lines: hits.filter(({ output }) => gave.outputs.has(output)), of };
-    return { off, says: !untried && (piece.kind === 'dash' && casesOf(there.keys()) >= SOME || settled(hits.map(({ output, values }) => [output.run.case, values[k]!] as const))), lines: hits, of };
+    if (gave && piece.text.length > 2) return { off: { ...off, given: gave }, says: true, of };
+    return { off, says: !untried && (piece.kind === 'dash' && casesOf(there.keys()) >= SOME || settled(hits.map(({ output, values }) => [output.run.case, values[k]!] as const))), of };
   };
   /** What is told where all of the text or its beginning stands with other values: those that say something, and every word that is not the one of the text. */
   const found = (hits: readonly Hit[], count: number): Finding | null => {
     const rows = pieces.slice(0, count).flatMap((_, i) => { const row = isValue(i) ? offAt(i, hits) : null; return row && (row.says || opened.has(i)) ? [row] : []; }), first = rows.find((row) => row.says);
-    return first ? { off: rows.map((row) => row.off), of: first.of, lines: first.lines } : null;
+    return first ? { off: rows.map((row) => row.off), of: first.of, ...(count < pieces.length ? { to: pieces.slice(0, count).map((piece) => piece.text).join('') } : {}) } : null;
   };
   for (;;) {
     const { count, hits } = longest(), fixed = pieces.slice(0, count).some(({ kind }) => kind === 'word' || kind === 'sign');
@@ -301,7 +307,7 @@ function tryText(text: string, escaped: boolean, earlier: Outputs, own: Own): Fi
     if (fixed && pieces[count]!.kind === 'word') {
       opened.add(count);
       const others = hitsIn(hits, count + 1);
-      if (offAt(count, others)?.says) return found(others, count + 1);
+      if (offAt(count, others)?.says) return found(hitsIn(others, pieces.length), pieces.length) ?? found(others, count + 1);
       if (others.length) continue;
     }
     if (!earlier.settled || !outputs.some(({ lines }) => lines.some((line) => /\d/.test(line)))) return null;
@@ -317,8 +323,8 @@ function isOf(line: string, place: string, { run, command }: Output, own: Own): 
   return asked.length === sent.length && asked.every((value, i) => value === sent[i] || !NUMBER.test(value) && own.asIn(run, value).includes(sent[i]!));
 }
 
-/** How many times the outputs that have a text have it, where that never is the number the plan counts on: the outputs of the case itself where there are any, else all. */
-interface CountFinding { times: Array<[times: number, outputs: number]>; own: boolean; outputs: number; lines: Line[] }
+/** How many outputs have a text, where none has it as often as the plan counts on: those of the case itself where there are any, with how many times they have it, else all. */
+interface CountFinding { outputs: number; times?: Array<[times: number, outputs: number]> }
 function tryCount({ text, escaped, place, line: command }: Asked['texts'][number], count: number, earlier: Outputs, own: Own, ownCase: string | undefined): CountFinding | null {
   const pieces = piecesOf(text, own);
   // The names of a client are not known for another run.
@@ -326,18 +332,18 @@ function tryCount({ text, escaped, place, line: command }: Asked['texts'][number
   /** The text as a run would have written it, once for each name it gave in the place of one: a run with two of a kind has the text once for each of them. */
   const inRun = (run: PastRun): string[] => pieces.reduce<string[]>((done, { kind, text: part }) => { const there = kind === 'name' || kind === 'address' ? own.inRun(run, part) : []; return done.flatMap((one) => (there.length ? there : [part]).map((other) => one + other)).slice(0, 8); }, ['']);
   const found = earlier.whole.filter((output) => isOf(command!, place, output, own)).flatMap((output) => inRun(output.run).flatMap((one) => {
-    const pattern = escaped ? escapedLiteral(one) : quoted(one), lines = output.lines.filter((line) => timesFound(line + ' ', pattern) > 0), times = lines.reduce((sum, line) => sum + timesFound(line + ' ', pattern), 0);
-    return times ? [{ output, times, line: lines[0]! }] : [];
+    const pattern = escaped ? escapedLiteral(one) : quoted(one), times = output.lines.reduce((sum, line) => sum + timesFound(line + ' ', pattern), 0);
+    return times ? [{ output, times }] : [];
   }));
   const mine = found.filter(({ output }) => output.run.case === ownCase), rows = mine.length ? mine : found, by = new Map<number, Set<Output>>();
   for (const { output, times } of rows) by.set(times, (by.get(times) ?? new Set()).add(output));
   // How many connections there are is the matter of a case: only what hardly differs between cases says something, and nothing against a number the plan itself gives.
   if (by.has(count) || !mine.length && (own.gives(count) || !(by.size === 1 && casesOf(found.map(({ output }) => output)) >= SOME || settled(found.map(({ output, times }) => [output.run.case, `${times}`] as const))))) return null;
-  return { times: [...by].map(([times, outputs]): [number, number] => [times, outputs.size]).sort((a, b) => b[1] - a[1]), own: mine.length > 0, outputs: new Set(rows.map(({ output }) => output)).size, lines: rows };
+  return { outputs: new Set(rows.map(({ output }) => output)).size, ...(mine.length ? { times: [...by].map(([times, outputs]): [number, number] => [times, outputs.size]).sort((a, b) => b[1] - a[1]) } : {}) };
 }
 
-/** What stands in the earlier outputs where a check wants a number of its range, and no output has one: other numbers, or no number. `of`: the outputs with the text. */
-interface NumberFinding { values: Array<[value: string, outputs: number]>; of: number; lines: Line[] }
+/** `of`: the earlier outputs with a text beside which a check wants a number of its range, where none has one. `numbers` of them have another number there; where none of them has any, `lines` show how the text stands. */
+interface NumberFinding { of: number; numbers: number; lines: readonly Line[] }
 function tryNumber(text: string, { op, min, max }: NumberCheck, earlier: Outputs, own: Own): NumberFinding | null {
   const fits = (value: string): boolean => Number(value) >= min && Number(value) <= max;
   /** The lines with the text as each run wrote it, and the numbers beside it. */
@@ -346,15 +352,14 @@ function tryNumber(text: string, { op, min, max }: NumberCheck, earlier: Outputs
     return output.lines.filter((line) => alone.test(line + ' ')).map((line) => ({ output, line, values: numbersBeside(op, words, line) }));
   });
   if (all.some(({ values }) => values.some(fits))) return null;
-  const lines = all.filter(({ output }) => !output.cut), there = lines.filter(({ values }) => values.length > 0), found = new Map<Output, Set<string>>(), by = new Map<string, number>();
+  const lines = all.filter(({ output }) => !output.cut), there = lines.filter(({ values }) => values.length > 0), found = new Map<Output, Set<string>>();
   for (const { output, values } of lines) found.set(output, new Set([...found.get(output) ?? [], ...values]));
   // As for a value inside a text: an age or a count of bytes is new in every case, and only where cases hardly differ in it does it say something that none had one of the range.
   if (there.length ? !settled(there.flatMap(({ output, values }) => values.map((value) => [output.run.case, value] as const))) : casesOf(found.keys()) < SOME) return null;
   // Nor does it where the plan gives a device a number of the range that no run gave there, or the device showed those that the runs gave.
   const given = [...own.at.keys()].filter((value) => NUMBER.test(value) && fits(value)).map((value) => gaveAt(value, [...found.keys()], (output, other) => found.get(output)!.has(other), own));
   if (given.some(({ shown, untried }) => shown || untried)) return null;
-  for (const values of found.values()) for (const value of values.size ? values : ['no number']) by.set(value, (by.get(value) ?? 0) + 1);
-  return { values: [...by].sort((a, b) => b[1] - a[1]), of: found.size, lines: there.length ? there : lines };
+  return { of: found.size, numbers: [...found.values()].filter(({ size }) => size > 0).length, lines: there.length ? [] : lines };
 }
 
 /**
@@ -380,11 +385,11 @@ function tryCell({ place, line, selection: { table, select, column } }: Asked['c
   }
   if (!last) return earlier.settled && casesOf(earlier.whole.filter(knows)) >= ENOUGH ? { lines: linesOf(earlier.whole).filter(({ line: one }) => /\d/.test(one)) } : null;
   if (!/[\p{L}\p{N}]/u.test(last.value)) return null;
-  const none = select.where ? (full ? 'has exactly one such row' : undefined) : most ? `of ${JSON.stringify(line)} has more than ${counted(most, 'such row')}` : undefined;
+  const none = select.where ? (full ? 'has exactly one such row' : undefined) : most ? `of ${JSON.stringify(line)} has that many such rows` : undefined;
   return { cell: last, ...(none === undefined ? {} : { none }), lines: [] };
 }
 
-const LINE_CHARS = 180, LINES = 3, VALUES = 3, ALL_CHARS = 1_500;
+const LINE_CHARS = 180, LINES = 3, TOLD = 4, ALL_CHARS = 1_500;
 const short = (text: string, chars = LINE_CHARS): string => (text.length > chars ? `${text.slice(0, chars)}...` : text);
 const either = (rows: readonly string[]): string => (rows.length > 1 ? `${rows.slice(0, -1).join(', ')} or ${rows.at(-1)!}` : rows.join(''));
 /** So many lines word for word, each with its case and round: the ones that stand first, no two of one form. */
@@ -434,27 +439,28 @@ export function outputTrial(asked: Asked, runs: readonly PastRun[], own: string 
   /** What the runs show that gave a number of their own: of the outputs that have the place, or, for a number alone, of all of them. */
   const ofGiven = (place: string, piece: string, { place: at, index, values, outputs, kept }: Gave, placed: boolean): string => {
     const all = placed ? outputs.size : outputsOf(place).whole.filter(({ run }) => run.given.some(([other, given]) => other === at && values.includes(given[index] ?? ''))).length, numbers = [...values].sort((a, b) => Number(a) - Number(b));
-    return `${some(place, all)} are from runs that sent "${wordsOf(at)}" with ${either([...numbers.slice(0, VALUES + 1), ...(numbers.length > VALUES + 1 ? [counted(numbers.length - VALUES - 1, 'other value')] : [])])}; ${all > outputs.size ? `${outputs.size} of them print numbers, and ` : ''}${kept ? `only ${kept}` : 'none'} of these shows the number of its run${placed ? ` in the place of "${piece}"` : ''}.`;
+    return `${some(place, all)} are from runs that sent "${wordsOf(at)}" with ${either([...numbers.slice(0, TOLD), ...(numbers.length > TOLD ? [counted(numbers.length - TOLD, 'other value')] : [])])}; ${all > outputs.size ? `${outputs.size} of them print numbers, and ` : ''}${kept ? `only ${kept}` : 'none'} of these shows the number of its run${placed ? ` in the place of ${piece}` : ''}.`;
   };
   const facts: Fact[] = [];
   for (const one of asked.texts) {
     const { place, text, escaped, count, number, at } = one, words = JSON.stringify(short(text)), looks = `${at.map(named).join(' and ')} ${at.length > 1 ? 'look' : 'looks'} for ${number ? numberSaidEnglish(number, words) : words}${count === undefined ? '' : ` ${counted(count, 'time')}`}`;
-    const stands = number && tryNumber(text, number, outputsOf(place), mine), side = number?.op === 'number_before' ? 'before' : 'after';
-    if (stands) {
-      facts.push({ at: at.map(named), heads: [looks], said: `${from(place, 'None of the')} has it. ${stands.of} have the text with the names and addresses of their own runs, and directly ${side} it stands ${either([...stands.values.slice(0, VALUES).map(([value, n]) => `${value} (${n})`), ...(stands.values.length > VALUES ? [counted(stands.values.length - VALUES, 'other value')] : [])])}.`, lines: shown(stands.lines, 1) });
+    const beside = number && tryNumber(text, number, outputsOf(place), mine);
+    if (beside) {
+      const { of, numbers, lines } = beside, have = numbers === 0 ? 'none of them with a number' : `${numbers === of ? 'all' : numbers} of them with another number`;
+      facts.push({ at: at.map(named), heads: [looks], said: `${from(place, 'None of the')} has it. ${of} have the text with the names and addresses of their own runs, ${have} directly ${number.op === 'number_before' ? 'before' : 'after'} it.`, lines: shown(lines, 1) });
       continue;
     }
     const finding = tryText(text, escaped, outputsOf(place), mine);
     if (!finding) {
-      const counts = count === undefined ? null : tryCount(one, count, outputsOf(place), mine, own), times = counts && either(counts.times.slice(0, VALUES + 1).map(([time, n]) => `${counted(time, 'time')} (${n})`));
-      if (counts) facts.push({ at: at.map(named), heads: [looks], said: `In the earlier runs of ${counts.own ? 'this case' : 'other cases'} ${some(place, counts.outputs)} ${counts.outputs === 1 ? 'output' : 'outputs'} of ${JSON.stringify(one.line)} had it${counts.own ? '' : ' with the names and addresses of their own runs'}, ${times}.`, lines: shown(counts.lines, 1) });
+      const counts = count === undefined ? null : tryCount(one, count, outputsOf(place), mine, own);
+      if (counts) facts.push({ at: at.map(named), heads: [looks], said: `In the earlier runs of ${counts.times ? 'this case' : 'other cases'} ${some(place, counts.outputs)} ${counts.outputs === 1 ? 'output' : 'outputs'} of ${JSON.stringify(one.line)} had it${counts.times ? `, ${either(counts.times.slice(0, TOLD).map(([time, n]) => `${counted(time, 'time')} (${n})`))}` : ` with the names and addresses of their own runs, none of them ${counted(count!, 'time')}`}.`, lines: [] });
       continue;
     }
-    const { off, of, up_to } = finding, instead = off.filter((one) => one.instead.length).map((one) => `${either([...one.instead.slice(0, VALUES).map(([value, n]) => `"${short(value, 40)}" (${n})`), ...(one.instead.length > VALUES ? [counted(one.instead.length - VALUES, 'other value')] : [])])} in the place of "${one.piece}"`);
+    const { off, of, to, up_to, lines = [] } = finding;
     facts.push({ at: at.map(named), heads: [looks], said: [`${from(place, 'None of the')} has it.`,
-      ...(instead.length ? [`${some(place, of!)} have its form with the names, addresses and numbers of their own runs: ${instead.join(', and ')}.`] : []),
-      ...off.flatMap(({ piece, given }) => (given ? [ofGiven(place, piece, given, instead.length > 0)] : [])),
-      ...(up_to ? [`The nearest lines have its form as far as ${JSON.stringify(short(up_to))}.`] : [])].join(' ').replace(/(?<=\. )at least/g, 'At least'), lines: shown(finding.lines, off.length ? 1 : LINES) });
+      ...(of === undefined ? [] : [`${some(place, of)} have its form${to === undefined ? '' : ` as far as ${JSON.stringify(short(to))}`} with the names, addresses and numbers of their own runs, and another value ${off.map(({ piece }) => `in the place of ${piece}`).join(' and ')}.`]),
+      ...off.flatMap(({ piece, given }) => (given ? [ofGiven(place, piece, given, of !== undefined)] : [])),
+      ...(up_to ? [`The nearest lines have its form as far as ${JSON.stringify(short(up_to))}.`] : [])].join(' ').replace(/(?<=\. )at least/g, 'At least'), lines: shown(lines, LINES) });
   }
   for (const cell of asked.cells) {
     const { place, selection: { table, select, column }, policy, at } = cell, finding = tryCell(cell, outputsOf(place), mine);
@@ -462,9 +468,11 @@ export function outputTrial(asked: Asked, runs: readonly PastRun[], own: string 
     const row = select.where ? `the row with ${select.where.map((one) => `${JSON.stringify(one.value)} in column ${one.column}`).join(' and ')}` : `row ${select.row}`, head = `${named(at)} takes column ${column} of ${row}`, split = `of "${wordsOf(place)}", split at ${JSON.stringify(table.separator)}`;
     if (!finding.cell) { facts.push({ at: [named(at)], heads: [head], after: split, said: `${from(place, 'None of the')} has a line that this splits into ${counted(table.columns, 'column')}.`, lines: shown(finding.lines, LINES) }); continue; }
     const { value, run, exact } = finding.cell, other = [...new Set([...value].filter((sign) => !policy.characters.includes(sign)))].map((sign) => (/\s/.test(sign) ? 'a blank' : `"${sign}"`));
-    const taken = value.length >= policy.minimum && value.length <= policy.maximum && !other.length ? 'The executor takes such a value.'
-      : `The executor takes a cell of ${policy.minimum} to ${policy.maximum} characters out of ${inShort(policy.characters)} and fails the step for any other: this one has ${other.length ? other.join(', ').replace(/, ([^,]*)$/, ' and $1') : counted(value.length, 'character')}.`;
-    const said = `${finding.none === undefined ? '' : `No earlier output kept here in full ${finding.none}. `}In case ${run.case}, round ${run.round}, ${exact ? `that cell is ${JSON.stringify(short(value))}` : `a row of the table has ${JSON.stringify(short(value))} in column ${column}`}. ${taken}`, same = facts.find((fact) => fact.after === split && fact.said === said);
+    // A cell that the executor takes is a value like any other, and is not told.
+    const refused = value.length >= policy.minimum && value.length <= policy.maximum && !other.length ? []
+      : [`In case ${run.case}, round ${run.round}, ${exact ? `that cell is ${JSON.stringify(short(value))}` : `a row of the table has ${JSON.stringify(short(value))} in column ${column}`}. The executor takes a cell of ${policy.minimum} to ${policy.maximum} characters out of ${inShort(policy.characters)} and fails the step for any other: this one has ${other.length ? other.join(', ').replace(/, ([^,]*)$/, ' and $1') : counted(value.length, 'character')}.`];
+    const said = [...(finding.none === undefined ? [] : [`No earlier output kept here in full ${finding.none}.`]), ...refused].join(' '), same = facts.find((fact) => fact.after === split && fact.said === said);
+    if (!said) continue;
     if (same) { same.heads.push(head); same.at.push(named(at)); } else facts.push({ at: [named(at)], heads: [head], after: split, said, lines: [] });
   }
   return withinRoom(facts);

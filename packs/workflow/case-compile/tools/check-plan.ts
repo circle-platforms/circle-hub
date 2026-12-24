@@ -104,7 +104,7 @@ export interface PlanCheckResult {
     replacements: number;
   } | null;
   advice?: string[];
-  /** What the devices printed in the earlier runs of the compile where this plan looks for something else (functions/output-trial.ts). */
+  /** What this plan looks for and the devices never printed in the earlier runs of the compile (functions/output-trial.ts). */
   past_outputs?: string[];
   /** Where a text that the plan expects to be absent has stood in the answers other cases got: for the auditor of the plan, who reads it in the task. A writer is not given it (main). */
   absent_seen?: string[];
