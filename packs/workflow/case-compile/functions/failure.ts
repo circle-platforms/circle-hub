@@ -49,6 +49,8 @@ function kindOf(error: unknown): Failure {
 
 const BOOKING_OVER: ReadonlySet<unknown> = new Set(['LEASE_EXPIRED', 'LEASE_UNAVAILABLE', 'FENCING_STALE']);
 const UNREAD: ReadonlySet<unknown> = new Set(['SOURCE_RETRYABLE', 'SOURCE_READ_FAILED', 'SOURCE_UNAVAILABLE', 'SOURCE_READ_LIMIT', 'SOURCE_REDIRECT_REFUSED', 'SOURCE_INTEGRITY_UNPROVEN']);
+/** The places at which a refusal of the Hub is about the manuals and the command tree: what they are read for, and the knowledge root that has them. */
+const MANUALS: ReadonlySet<unknown> = new Set(['/build', '/version', '/product', '/root', '/knowledge']);
 const NOT_READABLE: ReadonlySet<unknown> = new Set(['SOURCE_ABSENT', 'SOURCE_NOT_PERMITTED']);
 /** What the Hub says of the numbers of the cases, by the code of its refusal: people change the mind map, or the cases that are asked for. */
 const NUMBERS: Readonly<Record<string, string>> = { autoid_ambiguous: 'repeated', autoid_imprecise: 'unusable', autoid_invalid: 'unusable', autoid_not_found: 'not_found', subject_not_mindmap: 'no_mind_map', no_subject: 'no_mind_map' };
@@ -58,7 +60,7 @@ export function failureOfRefusal(errors: unknown): Failure {
   if (rows.some((row) => BOOKING_OVER.has(row.code) || row.code === 'SOURCE_ABSENT' && at(row.path, '/booking'))) return { kind: 'booking_over' };
   if (rows.some((row) => NOT_READABLE.has(row.code) && at(row.path, '/inputs/subject'))) return { kind: 'mind_map_unreadable' };
   const unread = rows.find((row) => UNREAD.has(row.code));
-  if (unread) return { kind: 'source_unread', what: at(unread.path, '/inputs/subject') ? 'subject' : at(unread.path, '/inputs/evidence') ? 'evidence' : at(unread.path, '/inputs/') ? 'documents' : 'knowledge' };
+  if (unread) return { kind: 'source_unread', what: at(unread.path, '/inputs/subject') ? 'subject' : at(unread.path, '/inputs/evidence') ? 'evidence' : MANUALS.has(unread.path) ? 'knowledge' : 'documents' };
   const what = rows.map((row) => NUMBERS[String(row.code).split('.').at(-1)!]).find(Boolean);
   if (what) return { kind: 'mind_map_refused', what };
   return { kind: rows.some((row) => row.code === 'IDENTITY_UNMAPPED' || row.code === 'SOURCE_NOT_PERMITTED') ? 'hub_denied' : 'hub_refused' };
