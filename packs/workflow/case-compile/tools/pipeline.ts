@@ -751,7 +751,8 @@ const problemsOf = (run: ToolRun): Record<string, unknown>[] => {
 const PROBLEM_CHARS = 1_300;
 /** The same in words, each problem whole and as many as there is room for. Cut to the room of a task, the answer itself ended before them. */
 function problemsInWords(run: ToolRun): string | undefined {
-  const rows = problemsOf(run).map(({ pointer, file, message }) => [pointer ?? file, message].filter(Boolean).join(': ').replace(/[.\s]+$/, '')).map((row) => (row.length > PROBLEM_CHARS ? `${row.slice(0, PROBLEM_CHARS)}… [${row.length - PROBLEM_CHARS} more characters]` : row));
+  // The check of a record says in its message where the fault is in the file (at). Its pointer is a place in the record that the tool builds from the file, which the recomposer does not see.
+  const rows = problemsOf(run).map(({ at, pointer, file, message }) => [at === undefined ? pointer ?? file : '', message].filter(Boolean).join(': ').replace(/[.\s]+$/, '')).map((row) => (row.length > PROBLEM_CHARS ? `${row.slice(0, PROBLEM_CHARS)}… [${row.length - PROBLEM_CHARS} more characters]` : row));
   let room = PROBLEM_CHARS;
   const told = rows.filter((row, n) => (room -= row.length) >= 0 || n === 0);
   return rows.length ? [...told, ...(told.length < rows.length ? [`${rows.length - told.length} more, which the check names`] : [])].join('; ') : undefined;

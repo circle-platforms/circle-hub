@@ -3159,10 +3159,10 @@ test('what a check of a plan or of a record found goes to the model in words: ea
     assert.match(said!, words);
   }
   await world(1);
-  const t = tools((tool) => (tool === 'check-record.ts' ? answer([{ file: '00.json', pointer: '/preconditions/0', message: 'a fault of the record.' }, { file: '00.json', message: 'another' }]) : undefined)), state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  const t = tools((tool) => (tool === 'check-record.ts' ? answer([{ file: '00.json', pointer: '/preconditions/0', message: 'a fault of the record.' }, { file: '00.json', message: 'another' }, { file: '00.json', at: 'adapted[0].commands[1]', pointer: '/record/test_inputs/actions/2/adaptation/commands/1', message: 'adapted[0].commands[1]: a third' }]) : undefined)), state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   Object.assign(state.cases[0]!, { stage: 'recomposing', attempts: { recompose: 1, write: 0 } }); await writeFile(join('records', '00.json'), '{}');
   await next(state, '重组 00', gates(t.run));
-  assert.equal(state.cases[0]!.carry, 'Local recomposition check failed: /preconditions/0: a fault of the record; 00.json: another');
+  assert.equal(state.cases[0]!.carry, 'Local recomposition check failed: /preconditions/0: a fault of the record; 00.json: another; adapted[0].commands[1]: a third');
 });
 
 test('a compile that goes on under a new pack sends no plan to the device that is known to fail there, whichever way the case had ended, and keeps the one that was never judged', async () => {
