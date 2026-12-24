@@ -724,8 +724,8 @@
     },
     {
       "path": "functions/output-trial.ts",
-      "sha256": "18eb04a05bb74b934dee993932617809e6dde5d6e98ea3d1a90d449dfeb48955",
-      "size": 47106
+      "sha256": "364bf6cb12b78349df6e59b198d4ba05a3161e87efee50fcef776c37e5c12b5a",
+      "size": 47250
     },
     {
       "path": "functions/package-names.ts",
@@ -1449,8 +1449,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "34ab763f933fcd71274686f34b79b184f8f7c71decddb8692daff7c44496ecb8",
-      "size": 65815
+      "sha256": "04eb2981d3a25600707abea10932ce31756d58cd68d62f7d929117d9a83c0d3a",
+      "size": 65804
     },
     {
       "path": "tools/contract-lookup.cli.json",

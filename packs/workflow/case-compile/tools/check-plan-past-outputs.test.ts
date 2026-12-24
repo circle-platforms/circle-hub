@@ -40,7 +40,7 @@ test('an accepted plan is told what the command it reads has printed in the earl
     const told = await check('links: 7 of 8, set 5');
     assert.deepEqual([told.code, told.said.ok, told.said.problems, told.said.past_outputs?.length], [0, true, [], 1]);
     const [fact] = told.said.past_outputs!;
-    assert.ok(fact!.startsWith('/expects/1 ') && fact!.includes('12 outputs of "demo show"') && fact!.includes('"9" (12) in the place of "8"') && fact!.endsWith(`Case c11, round 1: ${twelve[11]![2]}`), fact);
+    assert.ok(fact!.startsWith('/expects/1 ') && fact!.includes('12 outputs of "demo show"') && fact!.endsWith(' 12 have its form with the names, addresses and numbers of their own runs, and another value in the place of "8".'), fact);
     assert.equal((await check('links: 7 of 9, set 5')).said.past_outputs, undefined, 'how many links there are is new in every case, and what was set is shown');
 
     await rm('returns-1/c3.txt');
