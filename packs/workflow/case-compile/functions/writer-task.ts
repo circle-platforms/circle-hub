@@ -40,6 +40,8 @@ export interface WriterTaskInput {
   brief: CompileBriefV1 | null; knowledge: BriefKnowledge | null; carried: readonly CarriedOver[];
   /** The runs of the case, oldest first, the log of each, and the sessions of the last one as they were returned. */
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>; sessions: Readonly<Record<string, string>>; unrecorded: PriorAttributionItem | null;
+  /** Where another run of the compile printed a text (seenElsewhere). */
+  seen?: (text: string) => string | null;
   /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed; `refusedPass`: the one of them whose plan an audit sent back. */
   passed?: readonly string[]; passes?: readonly PassedRun[]; refusedPass?: RefusedPass;
   specifications: readonly Specification[]; reads: HostReads;
@@ -90,7 +92,7 @@ function lastRun(input: WriterTaskInput): string[] {
   const last = input.rounds.at(-1), loose = input.unrecorded, label = last?.attribution?.label, another = input.held?.was === 'new';
   const other = loose === null || last?.attribution?.sourceFile === loose.sourceFile ? [] : [`An analysis that names no round says, unconfirmed as well: ${[loose.judged, loose.cause, loose.remedy].filter((text) => text).map((text) => oneLine(text!)).join(' / ')}`];
   if (!last) return other.length ? ['## An analysis of an earlier run', ...other] : [];
-  return [...lastRoundLines({ record: last, log: input.logs[input.rounds.length - 1] ?? null, sessions: input.sessions, another }), ...other,
+  return [...lastRoundLines({ record: last, log: input.logs[input.rounds.length - 1] ?? null, sessions: input.sessions, ...(input.seen ? { seen: input.seen } : {}), another }), ...other,
     // Both sentences are about the plan that ran.
     ...(another ? [] : label === 'target_side' || label === 'transient' ? [`It puts the cause ${label === 'transient' ? 'on something that passes' : 'on the device'}: the plan is run again as it is when you leave it unchanged.`] : last.attribution ? ['A plan that is left unchanged is not run again.'] : [])];
 }

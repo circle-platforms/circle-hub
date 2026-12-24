@@ -153,8 +153,13 @@ export const CELL_RULE = `How a cell is taken: ${(['blocks[].table', 'blocks[].c
 export const OWN_LINES = /Fail Num|check point num|^(?:syntax_rejected|execution_refused)\[/;
 export const passLine = (evidence: DeviceReturnEvidence): string | null => (evidence.passReview ? `${evidence.passReview.where}: ${evidence.passReview.line}`.trim() : null);
 
-/** sessions: what was returned of each session, by its name. another: the writer's file holds another plan than the one that ran, so the numbers of its steps are not those of the run. */
-export interface LastRun { record: PriorRoundRecord; log: string | null; sessions?: Readonly<Record<string, string>>; another?: boolean }
+/**
+ * Where another run of the compile printed what this check did not find (seenElsewhere), for a check that asks for a text and nothing beside it: how often a text stands somewhere else, or beside which number, says nothing.
+ */
+export const seenFor = ({ present, check, text }: Failure, seen: ((text: string) => string | null) | undefined): string | null => (present || check !== null && (check.count !== undefined || numberCheck(check) !== null) ? null : seen?.(check ? textOf(check) : text) ?? null);
+
+/** sessions: what was returned of each session, by its name. seen: where another run of the compile printed a text. another: the writer's file holds another plan than the one that ran, so the numbers of its steps are not those of the run. */
+export interface LastRun { record: PriorRoundRecord; log: string | null; sessions?: Readonly<Record<string, string>>; seen?: (text: string) => string | null; another?: boolean }
 
 /**
  * What the seconds count from. A long log comes back without its beginning, and the first step it has is then in the middle of the plan: told that the seconds count from the first step, writers took
@@ -166,7 +171,7 @@ function clockWords(steps: readonly RunStep[], times: ReadonlyMap<number, number
 }
 
 /** The last run of the case as a section of its next writer's task. */
-export function lastRoundLines({ record, log, sessions = {}, another = false }: LastRun): string[] {
+export function lastRoundLines({ record, log, sessions = {}, seen, another = false }: LastRun): string[] {
   const evidence = record.deviceEvidence, plan = record.plan, out: string[] = [];
   if (evidence) {
     out.push(`## The last run (round ${record.round}): ${evidence.verdict}`);
@@ -174,9 +179,9 @@ export function lastRoundLines({ record, log, sessions = {}, another = false }: 
     const steps = plan ? stepsOf(plan) : [], numbers = numbered(log ?? '', steps), failures = failuresOf(log, steps, numbers), failed = new Set(failures.flatMap((one) => one.check ?? []));
     const cells = steps.filter((step) => step.cell !== null), unread = failures.filter((one) => one.check === null && cells.length > 0).flatMap((one) => (one.step ? [one.step] : cells));
     if (failures.length) out.push('Checks that failed:', ...failures.map((one) => {
-      const { text, step, check, command, late } = one, had = hadInstead(one, log, evidence);
+      const { text, step, check, command, late } = one, had = hadInstead(one, log, evidence), elsewhere = seenFor(one, seen);
       const what = check ? `step ${step!.own ?? step!.name}, ${saysOf(check)}` : cells.length ? `step ${step?.name ?? cells.map((one) => one.name).join(' or ')}: the executor did not get exactly one cell` : `${JSON.stringify(text)}${command ? `, after ${clipMiddle(command, 120)}` : ''}`;
-      return `- ${what}${had && `: ${had}`}${late === undefined ? '' : `. The text it was given is the reply to an earlier command of this host (${clip(oneLine(late), 100)}): that command did not end within its timeout, and this check says nothing of the device`}`;
+      return `- ${what}${had && `: ${had}`}${late === undefined ? '' : `. The text it was given is the reply to an earlier command of this host (${clip(oneLine(late), 100)}): that command did not end within its timeout, and this check says nothing of the device`}${elsewhere === null ? '' : `. ${elsewhere}`}`;
     }));
     if (unread.length) out.push(...[...new Set(unread)].map((step) => `  ${step.name} asked for ${step.cell}`), `  ${CELL_RULE}`);
     out.push(...notTaken(evidence).map((text) => `- ${text}`));

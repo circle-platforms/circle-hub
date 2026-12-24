@@ -3,12 +3,17 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BriefKnowledge } from './authoring-brief.ts';
+import { timesFound } from './block-runtime.ts';
+import { escapedLiteral } from './blocks.ts';
 import { HISTORY_DIRECTORY, HISTORY_FILE, parseDeviceHistory, type DeviceHistoryFile } from './device-history.ts';
 import { keptRuns, type CaseRun, type RunStep } from './device-runs.ts';
 import { formsOf } from './sibling-reference.ts';
 
 const LINE_CHARS = 200, SENT_CHARS = 140, REPLY_CHARS = 600, COMMAND_CHARS = 1_800, READS_CHARS = 5_000, PASS_CHARS = 2_500, ALIKE = 2;
 const clip = (text: string, chars: number): string => { const line = text.split('\n', 1)[0]!.trim(); return line.length > chars ? `${line.slice(0, chars)}...` : line.length < text.trim().length ? `${line} ...` : line; };
+/** The log of a run and how the run ended. The path of a log names its case. */
+const ENDED: Readonly<Record<string, string>> = { pass: 'passed', fail: 'failed' }, endOf = (run: CaseRun): string => ENDED[run.verdict] ?? 'no verdict';
+const logOf = (run: CaseRun): string => `${run.log || `case ${run.case}, ${run.returns}`} (${endOf(run)})`;
 const sent = (step: RunStep): string => `${step.call ? `${step.call}: ` : ''}${clip(step.command, SENT_CHARS)}`;
 /** The lines of a reply. A device that rejects a command echoes it once more with a caret under the word it stopped at: without the caret the echo reads like an answer. */
 const linesOf = (reply: string): string[] => reply.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '').flatMap((line, at, all) => (line.trim() === '^' ? [] : [all[at + 1]?.trim() === '^' ? `${line.trim()}   (rejected as a syntax error)` : line]));
@@ -63,7 +68,7 @@ export function passedRuns(runs: readonly CaseRun[], own: string, heading = '## 
 
 /**
  * The lines the devices printed for the read-only commands the newest run of the case sent, over all other runs of the compile: the forms that came most often first, each with the
- * number of reads that showed it, and at most two lines of a form, each with a run that printed it, the command as it was sent and the last step before it that was no read. Lines of
+ * number of reads that showed it, and at most two lines of a form, each with the log of a run that printed it, how that run ended, the command as it was sent and the last step before it that was no read. Lines of
  * reads with the keywords this case gives the command are taken first. How many reads brought nothing but the heading is said too: three writers built on a table that was empty in two
  * of three reads, and nothing told them so. The task has the output of the newest run of the case itself: its lines are not repeated, and a form it has comes last, with one line that
  * says something else.
@@ -92,7 +97,7 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
         if (run === newest) { form.given = true; form.lines.delete(sameLine(line)); ownLines.add(sameLine(line)); continue; }
         if (!met.has(shape)) { met.add(shape); form.reads++; }
         const text = sameLine(line);
-        if (form.lines.size < ALIKE && !form.lines.has(text) && !ownLines.has(text)) form.lines.set(text, [`  · ${line.trim().slice(0, LINE_CHARS)}`, `      case ${run.case}, ${run.returns}, ${step.command.trim() === name ? '' : `sent as ${clip(step.command, SENT_CHARS)}, `}${before ? `after ${sent(before)}` : run.beginning_missing ? 'whose log does not show what was sent before' : 'before any other step'}`]);
+        if (form.lines.size < ALIKE && !form.lines.has(text) && !ownLines.has(text)) form.lines.set(text, [`  · ${line.trim().slice(0, LINE_CHARS)}`, `      ${logOf(run)}, ${step.command.trim() === name ? '' : `sent as ${clip(step.command, SENT_CHARS)}, `}${before ? `after ${sent(before)}` : run.beginning_missing ? 'whose log does not show what was sent before' : 'before any other step'}`]);
       }
     }
     const rows: string[] = [], shown = [...forms.values()].filter((form) => form.lines.size).sort((a, b) => Number(a.given) - Number(b.given) || b.reads - a.reads);
@@ -108,6 +113,30 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
     out.push(`- ${name} (${of} more read(s)${empty > 0 && empty < known.length ? `; of the ${known.length} whose answer is kept, ${empty} printed nothing${answered.some(({ said }) => [...said].some(heading)) ? ' but the heading' : ''}, and it is not known whether there was anything to show` : ''})`, ...rows, ...(cut ? [`  ... (${cut} more form(s) of lines)`] : []));
   }
   return out.length ? ['## What the devices printed for the read-only commands of the last plan in the other runs of this compile', ...out] : [];
+}
+
+/**
+ * Where the text of a check stands in what the other runs of the compile printed: in one that passed before one that did not, then in the newest. The section on the replies goes by the commands of the last plan
+ * alone. A text that another case had seen behind another command was not told, and two writers and an analyst of release 3.42.1 went through the logs of the other cases for it.
+ */
+export function seenElsewhere(runs: readonly CaseRun[], own: string, text: string): string | null {
+  const last = runs.find((run) => run.case === own), pattern = escapedLiteral(text);
+  if (!text.trim()) return null;
+  for (const passed of [true, false]) for (const run of runs) {
+    const at = run === last || (run.verdict === 'pass') !== passed ? -1 : run.steps.findIndex((step) => step.reply !== '' && timesFound(step.reply, pattern) > 0);
+    if (at < 0) continue;
+    const step = run.steps[at]!, before = run.steps.slice(0, at).findLast((one) => one.reads === undefined);
+    return `The text stands in the answer to ${sent(step)}${before ? `, sent after ${sent(before)}` : ''}, in ${logOf(run)}`;
+  }
+  return null;
+}
+
+/** The file with a line for each run of the compile, the newest first, and the section of a task that names it. Nothing where no other case has run. */
+export const RUNS_FILE = join('tasks', 'runs.txt');
+export function runsListed(runs: readonly CaseRun[], own: ReadonlySet<string>): { said: string[]; text: string } | null {
+  if (!runs.some((run) => !own.has(run.case))) return null;
+  return { said: ['## The other cases', `${RUNS_FILE} has a line for each run of this compile that came back, the newest first: the case, the round, how the run ended, its log and its plan.`],
+    text: runs.map((run) => `${run.case}  round ${run.round}  ${endOf(run)}  ${run.log || run.returns}  ${run.plan}`.trimEnd()).join('\n') + '\n' };
 }
 
 /**
@@ -127,16 +156,16 @@ export function passesAmong(runs: readonly CaseRun[], own: string, failed: Reado
  * failed. A plan that passed after it and then came back to a writer, by an audit or by a check newer than it, stood under that failure, with the proposals of an analysis that it had long carried out.
  * `failed` are the logs of that history, oldest first: a run that left no step is not among the runs, and may be the newer one.
  */
-export async function runsOfCase(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; code?: string | null; failed: ReadonlyArray<string | null> }): Promise<{ last: { section: string[]; sent: readonly string[] } | null; passes: ReturnType<typeof passesAmong> }> {
-  const { failed, ...of } = params, runs = (await keptRuns({ code: null, ...of })).filter((run) => params.caseIds.has(run.case)), last = runs[0], newest = failed.at(-1);
+export async function runsOfCase(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; code?: string | null; runs?: readonly CaseRun[]; failed: ReadonlyArray<string | null> }): Promise<{ last: { section: string[]; sent: readonly string[] } | null; passes: ReturnType<typeof passesAmong> }> {
+  const { failed, runs: read, ...of } = params, runs = (read ?? await keptRuns({ code: null, ...of })).filter((run) => params.caseIds.has(run.case)), last = runs[0], newest = failed.at(-1);
   if (last === undefined) return { last: null, passes: [] };
   const passed = last.verdict === 'pass' && (typeof newest !== 'string' || runs.some((run) => newest.startsWith(`${run.returns}/`)));
   return { last: passed ? { section: passedRuns(runs, last.case, '## The last run: pass'), sent: last.sent ?? [] } : null, passes: passesAmong(runs, last.case, failed) };
 }
 
-/** Its own runs that passed and the replies to its reads, for the task of the next writer of a case and of the analysis of its failure. `run` is the directory of the plan run that task is of; `code` as keptRuns has it. */
-export async function deviceSaid(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; code?: string | null; passed?: false }): Promise<string[]> {
-  const { passed = true, ...of } = params, runs = await keptRuns({ code: null, ...of }), own = runs.find((run) => params.caseIds.has(run.case))?.case;
+/** Its own runs that passed and the replies to its reads, for the task of the next writer of a case and of the analysis of its failure. `run` is the directory of the plan run that task is of; `code` as keptRuns has it; `runs` where they are read already. */
+export async function deviceSaid(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; code?: string | null; runs?: readonly CaseRun[]; passed?: false }): Promise<string[]> {
+  const { passed = true, runs: read, ...of } = params, runs = read ?? await keptRuns({ code: null, ...of }), own = runs.find((run) => params.caseIds.has(run.case))?.case;
   return own === undefined ? [] : [...(passed ? passedRuns(runs, own) : []), ...repliesToReads(runs, own)];
 }
 

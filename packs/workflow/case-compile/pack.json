@@ -164,8 +164,8 @@
     },
     {
       "path": "functions/analyst-task.ts",
-      "sha256": "69ade8c0ff0e0660a4c32585554bb363d25933c03a30aeb8ccbe3247ff172f5b",
-      "size": 33745
+      "sha256": "2d61d0b525e02cb7b101c713c8354f38b1a31309104b8f4202b6478801aa5f30",
+      "size": 33978
     },
     {
       "path": "functions/answer-statuses.ts",
@@ -344,8 +344,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "f502fe800378943da761b1d0b34bd018a6448fa7093d9a21f2abed58711b84a6",
-      "size": 86534
+      "sha256": "3bae50cd4c0031ee7ab97a98ec8d53fd28f9b056875fbd5b3aaea052ed947784",
+      "size": 86559
     },
     {
       "path": "functions/device-history.ts",
@@ -364,8 +364,8 @@
     },
     {
       "path": "functions/device-said.ts",
-      "sha256": "d9ecf01158e68553bd76233d1ac9547e4783355ef951a472e87583143fcc9619",
-      "size": 14100
+      "sha256": "804d1c97062d10845539ed733291c21cbb3af29fecb8292d3c69f80e66f94f32",
+      "size": 16539
     },
     {
       "path": "functions/dispatch-policy.ts",
@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/last-round.ts",
-      "sha256": "c635fb5628afb68045e1dea2a382f66e7d5516ca2296196ac059e8e008967b38",
-      "size": 28142
+      "sha256": "ade158024a18532f74889b76d4c15794d1aa5be15bf1ac6d21330a950a807845",
+      "size": 28828
     },
     {
       "path": "functions/late.ts",
@@ -1059,8 +1059,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "231857a66137b9a9e81145e3cea2a2d8bd5869cf7445329827e5409f1b35986b",
-      "size": 32801
+      "sha256": "f3852c74cd834ac3b8428c6a8f2e48d57e7a8d19ad490de3ffbe4467552277b0",
+      "size": 32962
     },
     {
       "path": "policies/dispatch.json",
@@ -1664,8 +1664,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "11075a13d5d90e357708e9ca4e0b8aab6e9ff1be551eb792593d30b3bdd94fa2",
-      "size": 65123
+      "sha256": "7a21ef51d31dcbc59f9477460584f3b8cb8451617dab4c05d228e257ee33af1b",
+      "size": 65885
     },
     {
       "path": "tools/workspace-path.ts",

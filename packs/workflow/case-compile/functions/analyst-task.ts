@@ -5,7 +5,7 @@
 import { basename } from 'node:path';
 import { conditionKind, renderPriorDeviceHistoryLines, type CompileBriefV1 } from './authoring-brief.ts';
 import { factLines, HOW_A_ROUND_RUNS, searchedText, withoutPacked, type CheckName, type FailurePacket, type StepName } from './failure-packet.ts';
-import { allTold, CELL_RULE, clip, clipMiddle, earlierRoundLines, excerptOf, failuresOf, hadInstead, looksFor, notTaken, numbered, oneLine, OWN_LINES, passLine, saysOf, stepsOf, type Failure, type RunStep } from './last-round.ts';
+import { allTold, CELL_RULE, clip, clipMiddle, earlierRoundLines, excerptOf, failuresOf, hadInstead, looksFor, notTaken, numbered, oneLine, OWN_LINES, passLine, seenFor, saysOf, stepsOf, type Failure, type RunStep } from './last-round.ts';
 import { LEADING_PROMPT } from './generated/skills/failure-attribution/attribution/core.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { replyOwner } from './host-reply.ts';
@@ -33,6 +33,8 @@ export interface AnalystTaskInput {
   texts: string;
   /** What the plan asks of a device output, tried on those of the compile (outputTrial): a text that none has, how often one stood there, a cell that the executor does not take. */
   tried: readonly string[];
+  /** Where another run of the compile printed a text (seenElsewhere). */
+  seen?: (text: string) => string | null;
   /** What the other runs of the compile say (deviceSaid), the specifications (specificationSection), what was left on the hosts, and what there is from before the compile. */
   said: readonly string[]; specifications: readonly string[]; left: readonly string[]; before: readonly string[];
   /** The files to search, a line each, and the words of the user on this compile. */
@@ -73,12 +75,13 @@ function shownRows(rows: readonly Row[], room: number): string[] {
 const linesSaid = (rows: readonly Row[]): string => (rows.length > 1 ? `lines ${rows[0]!.line}-${rows.at(-1)!.line}` : `line ${rows[0]!.line}`);
 
 /** A failed check: what it looks for, and where the log has it. */
-function failedLine(failure: Failure, cells: readonly RunStep[], packet: FailurePacket, had: string): string[] {
+function failedLine(failure: Failure, cells: readonly RunStep[], packet: FailurePacket, had: string, elsewhere: string | null): string[] {
   const { n, lines, text, step, check, command, late } = failure, logged = packet.failed_checks.find((one) => one.id === `F${n}`);
   const what = check ? `step ${step!.own ?? step!.name}, ${saysOf(check)}` : cells.length ? `step ${step?.name ?? cells.map((one) => one.name).join(' or ')}: the executor did not get exactly one cell` : `${JSON.stringify(text)}${command ? `, after ${clipMiddle(command, 120)}` : ''}`;
   return [`- ${what}${had && `: ${had}`} (${logged?.excerpt ?? 'log'} line${lines.length > 1 ? 's' : ''} ${lines.join(', ')})`,
     ...(logged?.check === 'executor_check' && !cells.length ? [`  It is no check of the plan: the executor records a failure of its own as a check that failed. ${logged.step === null ? 'The part of the log that gives its reason was not returned.' : 'Its reason stands under that line.'}`] : []),
-    ...(late === undefined ? [] : [`  It was given the reply to an earlier command of this host (${clip(oneLine(late), 140)}): the readings of the host run one command behind. It says nothing of the device or of what the plan expects.`])];
+    ...(late === undefined ? [] : [`  It was given the reply to an earlier command of this host (${clip(oneLine(late), 140)}): the readings of the host run one command behind. It says nothing of the device or of what the plan expects.`]),
+    ...(elsewhere === null ? [] : [`  ${elsewhere}.`])];
 }
 
 /** The texts of the plan by the call that needs them first, each whole or by its file. Those whose output a failed check read come first, for the fault of a script stands in its text. */
@@ -130,7 +133,7 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
   if (evidence?.notExecuted) out.push(`It was not carried out: ${oneLine(evidence.notExecuted.reason)}`);
   const steps = plan ? stepsOf(plan) : [], numbers = numbered(log ?? '', steps), failures = failuresOf(log, steps, numbers), failed = new Set(failures.flatMap((one) => one.check ?? []));
   const cells = steps.filter((step) => step.cell !== null), unread = failures.filter((one) => one.check === null && cells.length > 0).flatMap((one) => (one.step ? [one.step] : cells));
-  if (failures.length) out.push('Checks that failed:', ...failures.flatMap((one) => failedLine(one, cells, packet, hadInstead(one, log, evidence))));
+  if (failures.length) out.push('Checks that failed:', ...failures.flatMap((one) => failedLine(one, cells, packet, hadInstead(one, log, evidence), seenFor(one, input.seen))));
   if (unread.length) out.push(...[...new Set(unread)].map((step) => `  ${step.name} asked for ${step.cell}`), `  ${CELL_RULE}`);
   if (evidence) {
     out.push(...notTaken(evidence).map((text) => `- ${text}`));

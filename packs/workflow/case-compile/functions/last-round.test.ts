@@ -27,6 +27,13 @@ test('the last run stands step by step under the numbers of the writer\'s own fi
     '4  11 s  SEAT_0.cmd_enable: show widget', '    | as at step 2, but for', '    | w1     4', '    check "hits 9": FAILED', 'At the end the program undid the configuration: no widget', 'Whole files: returns-1/j/cases/c1/log.txt.'].join('\n'));
 });
 
+test('a check that did not find its text names the run that printed it, and one that counts, or that found what should not be there, does not', () => {
+  const log = [at(1, 4), '2026-01-02 10:00:01 #### Fail Num 1: fail to find w9[ \\t]+up in: ', '2026-01-02 10:00:01 #### Fail Num 2: fail to find w1 100 times in: ', '2026-01-02 10:00:01 #### Fail Num 3: find w1 but it should not be in: '].join('\n');
+  const expects = [{ index: 1, text: 'w9 up', after: 4, summary: '' }, { index: 2, text: 'w1', count: 100, op: 'found_times', after: 4, summary: '' }];
+  const lines = lastRoundLines({ log, seen: (text) => `seen: ${text}`, record: record({ steps: steps.slice(3, 4), expects: expects.map((one) => ({ ...one, after: 1 })) }, { stepExcerpts: [reply(1, 'show widget', TABLE)] }) }).filter((line) => line.startsWith('- '));
+  assert.deepEqual(lines.map((line) => /seen: .*/.exec(line)?.[0] ?? null).slice(0, 2), ['seen: w9 up', null], lines.join('\n'));
+});
+
 test('a repeated answer that lost a row stands there whole and is not told as the one before', () => {
   const lines = lastRoundLines({ log: null, record: record({ steps }, { stepExcerpts: [reply(4, 'show widget', TABLE), reply(6, 'show widget', TABLE.replace('\nw1     3', ''))] }) });
   assert.deepEqual(lines.slice(lines.findIndex((line) => line.startsWith('4  ')), -2), ['4  SEAT_0.cmd_enable: show widget', '    | name   hits', '    | -----------', '    | pool   up']);
