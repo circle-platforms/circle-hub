@@ -117,7 +117,15 @@ export async function readFrozenEvidence(directory: string, bindings: ReadonlyMa
   return evidence;
 }
 
-export function frozenEvidence(item: Row, slots: Row, boundEvidence?: ReadonlyMap<string, FrozenSourceEvidence>): Row[] {
+/** The text behind a reference of the locked tree, as the Hub reads it: the statement of an entry, or those of a node. */
+function treeText(nodes: KnowledgeNodes | undefined, reference: string): string | undefined {
+  const path = /^tree:[a-f0-9]{64}(\/[^@]*)/.exec(reference)?.[1], node = path === undefined ? undefined : nodes?.get(path);
+  const entries: Row[] = node === undefined || !Array.isArray(node.entries) ? [] : node.reference === reference ? node.entries : node.entries.filter((entry: Row) => entry.reference === reference);
+  const statements = entries.flatMap((entry) => (typeof entry.statement === 'string' ? [entry.statement] : []));
+  return statements.length ? statements.join('\n\n') : undefined;
+}
+
+export function frozenEvidence(item: Row, slots: Row, boundEvidence?: ReadonlyMap<string, FrozenSourceEvidence>, nodes?: KnowledgeNodes): Row[] {
   const parts = new Map<string, Array<{ start: number; text: string }>>();
   for (const atom of Array.isArray(item.fields?.atoms) ? item.fields.atoms : []) {
     if (typeof atom?.reference !== 'string' || typeof atom.text !== 'string') continue;
@@ -133,7 +141,8 @@ export function frozenEvidence(item: Row, slots: Row, boundEvidence?: ReadonlyMa
       rows.push({ reference: quote.reference, resolved: true, source: null, role: 'subject', text: found.sort((a, b) => a.start - b.start).map((part) => part.text).join('') });
     }
     for (const reference of Array.isArray(claim?.grounds) ? claim.grounds : []) {
-      const source = boundEvidence?.get(reference);
+      const text = typeof reference === 'string' && reference.startsWith('tree:') ? treeText(nodes, reference) : undefined;
+      const source = text === undefined ? boundEvidence?.get(reference) : { reference, resolved: true, source: null, role: 'expected', text };
       if (source && !seen.has(reference)) {
         seen.add(reference);
         rows.push(source);
@@ -291,7 +300,7 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
       for (const entry of checked) {
         const item = frozen.get(entry.item);
         if (item === undefined) continue;
-        const raw = { applies: 'item', item: subjectItem(item), slots: entry.slots, evidence: frozenEvidence(item, entry.slots, input.boundEvidence), context };
+        const raw = { applies: 'item', item: subjectItem(item), slots: entry.slots, evidence: frozenEvidence(item, entry.slots, input.boundEvidence, input.nodes), context };
         let built: Row = raw;
         let catalog: Row[] | undefined, unread: string | undefined;
         if (check.catalog !== undefined) {

@@ -142,7 +142,7 @@ test('a refusal tells the recomposer what is wrong with its record and which val
     ['a conflict without sides', candidates(), 'the conflict of the atom a1 names no source, and a conflict has two sides'],
     ['a candidate that signs', (f) => { f.record.traceability.candidates = [{ ref: 'src:x', found_by: 'search', signing_authority: true }]; }, 'signing_authority of the candidate "src:x" is true; allowed: false'],
     ['a governing source nobody declared', (f) => { f.subject.authority_run = f.subject.authority_result = undefined; f.record.traceability.governing_sources[0].ref = 'src:x'; }, 'governing_sources names "src:x", and no declaration of normative sources is bound to this run'],
-    ['a method called missing', (f) => { f.record.expected_results.method.kind = 'missing'; f.record.open_issues = []; }, 'method.kind is "missing", and open_issues has no complete entry about it'],
+    ['a method called missing', (f) => { f.record.expected_results.method.kind = 'missing'; f.record.open_issues = []; }, 'method.kind is "missing", and open_issues has no row that says what is missing'],
     ['a complete record of another status', (f) => { f.record.status = 'inconc'; }, 'status is "inconc", although coverage, sources, texts, adapted inputs, expected results and postconditions are complete'],
   ];
   for (const [name, change, english] of cases) {

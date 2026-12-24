@@ -28,7 +28,8 @@ The author's steps and expected results stay what they are. The record weakens, 
     {
       "atom_id": "a2",
       "adjudication_state": "settled",
-      "summary": "“interval：两次探测之间的秒数”",
+      "quote": "interval：两次探测之间的秒数",
+      "summary": "期望里的 5 是 5 秒",
       "source_refs": ["src:<64 hex>"]
     }
   ],
@@ -61,8 +62,8 @@ The author's steps and expected results stay what they are. The record weakens, 
 - `method`: how the expected result is seen. `kind` is `declared` when the author says it, also when he writes only the result; `recomposed` when the manual or the specification says it; `missing` when nobody does, with a row in `open_issues`.
 - `preconditions`: one row for each thing that a source says and the plan has to keep to.
   - `missing_prerequisite`: the step needs it and the case does not say it. `summary` names the command that sets it up, and the writer builds it. It is no row where the case tests that it is absent. The level or view that a command runs in (`级别`) needs no row either: the methods of the plan enter it.
-  - `settled`: a definition or a rule, such as what a column of an output means. `summary` quotes the source and adds nothing.
-- `adapted`: the commands of a step of the author that cannot be sent to the device as he wrote them. The writer works from his own words where a step has no row. Several rows for one step are its commands in order.
+  - `settled`: a definition or a rule that a source states, such as what a column of an output means. `quote` is its sentence, word for word. `summary` is yours: what the sentence means for this case, or nothing.
+- `adapted`: the commands of a step of the author that cannot be sent to the device as he wrote them. The writer works from his own words where a step has no row. Several rows for one step are its commands in order, each with its own `action`.
   - `equivalent_form`: the same command written otherwise. Added quotes are such a form; `cmd-lookup.ts --check` tells whether a value needs them.
   - `structural_completion`: a command that the author implies and does not write; a name in it that he does not give can be any.
   - `parameter_change`: the manual or the command tree excludes what he wrote, and he expects success. The change is the smallest they allow and keeps the object, the action and the boundary under test (length, type, number). A case that tests a wrong value keeps it.

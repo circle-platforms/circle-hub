@@ -9,7 +9,7 @@ import { ROOT, fixture } from '../testing/recompose.ts';
 import { knowledgeNodes } from '../testing/recompose-frozen.ts';
 import { checkRecomposition } from './recompose-check.ts';
 
-const page = readFileSync(new URL('../tools/record-file.md', import.meta.url), 'utf8');
+const page = readFileSync(new URL('../recompose/tools/record-file.md', import.meta.url), 'utf8');
 const example = /```json\n([\s\S]*?)\n```/.exec(page)![1]!;
 
 test('the example of the page is a record that the whole check takes, with nothing to say of it', async () => {

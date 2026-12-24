@@ -72,15 +72,43 @@ test('a candidate never signs, and an atom the case does not have is refused', (
   assert.equal(recordFor(item(), { method, candidates: [{ ref: 'x', signing_authority: true }] }, 'scripted').traceability.candidates[0].signing_authority, false);
   // The refusal names the row, what stands there and which atoms can stand there.
   const known = { atom_id: 'a1', adjudication_state: 'settled' };
-  for (const [fields, path, received, allowed] of [
-    [{ preconditions: [known, { atom_id: 'a9', adjudication_state: 'conflict' }] }, '/preconditions/1/atom_id', '"a9", which is no atom', 'a1, a2, a3'],
-    [{ slots: [{ atom_id: 'a3' }, { atom_id: 'a1' }] }, '/slots/1/atom_id', '"a1", which is no expectation', 'a3'],
-    [{ adapted: [{ atom: 'a3', action: 'equivalent_form', equivalence_reason: 'r' }] }, '/adapted/0/atom_id', '"a3", which is no action', 'a1, a2'],
-    [{ parameter_bindings: [{ atom_id: 'a8', slot: 's' }] }, '/parameter_bindings/0/atom_id', '"a8", which is no atom', 'a1, a2, a3'],
-    [{ open_issues: [{ missing: 'm' }, { atom_id: 'a7', missing: 'm' }] }, '/open_issues/1/atom_id', '"a7", which is no atom', 'a1, a2, a3'],
+  for (const [fields, path, place, allowed] of [
+    [{ preconditions: [known, { atom_id: 'a9', adjudication_state: 'conflict' }] }, '/preconditions/1/atom_id', 'preconditions[1].atom_id is "a9", which is no atom', 'a1, a2, a3'],
+    [{ preconditions: [{ adjudication_state: 'settled', summary: 's' }] }, '/preconditions/0/atom_id', 'preconditions[0].atom_id is absent, which is no atom', 'a1, a2, a3'],
+    [{ slots: [{ atom_id: 'a3' }, { atom_id: 'a1' }] }, '/slots/1/atom_id', 'slots[1].atom_id is "a1", which is no expectation', 'a3'],
+    [{ adapted: [{ atom: 'a3', action: 'equivalent_form', equivalence_reason: 'r' }] }, '/adapted/0/atom_id', 'adapted[0].atom_id is "a3", which is no action', 'a1, a2'],
+    [{ parameter_bindings: [{ atom_id: 'a8', slot: 's' }] }, '/parameter_bindings/0/atom_id', 'parameter_bindings[0].atom_id is "a8", which is no atom', 'a1, a2, a3'],
+    [{ open_issues: [{ missing: 'm' }, { atom_id: 'a7', missing: 'm' }] }, '/open_issues/1/atom_id', 'open_issues[1].atom_id is "a7", which is no atom', 'a1, a2, a3'],
   ] as const) assert.throws(() => recordFor(item(), { method, ...fields }, 'scripted'),
-    (error: any) => error.path === path && error.fact.includes(`${path} is ${received}`) && error.next_action === `Allowed: ${allowed}`, path);
-  assert.throws(() => recordFor(item(), {}, 'scripted'), /missing top-level "method"/);
+    (error: any) => error.path === path && error.fact.includes(place) && error.next_action === `Allowed: ${allowed}`, path);
+  // Records of earlier packs have conditions of the whole case, with an id and a status of their own: they are taken as before.
+  assert.equal(recordFor(item(), { method, preconditions: [{ id: 'p', status: 'missing', summary: 's', source_refs: [] }] }, 'scripted').preconditions.length, 4);
+});
+
+test('what cannot be a record is refused with its place, what stands there and what is taken, and nothing of a row is left out without a word', () => {
+  for (const [file, fact, taken] of [
+    [{}, 'method is absent', 'It takes an object with kind (declared, recomposed, missing), text, sources and basis'],
+    [{ method: null }, 'method is null', 'It takes an object with kind (declared, recomposed, missing), text, sources and basis'],
+    [{ method: { kind: 'read' } }, 'method.kind is "read"', 'Allowed: declared, recomposed, missing'],
+    [{ method, adapted: { a1: 'x' } }, 'adapted is {"a1":"x"}', 'It takes a list of rows'],
+    [{ method, open_issues: [{ missing: 'm' }, null] }, 'open_issues[1] is null', 'It takes an object'],
+    [{ method, parameter_bindings: [{ atom_id: 'a1', literal: '192.0.2.10' }] }, 'parameter_bindings[0].original_literal is absent', 'It takes an address as the author wrote it, without a mask or a port'],
+  ] as const) assert.throws(() => recordFor(item(), file, 'scripted'), (error: any) => error.fact.endsWith(`: ${fact}`) && error.next_action === taken, fact);
+  assert.throws(() => recordFor(item(), { method, prerequisites: [] }, 'scripted'), (error: any) => error.fact.includes('has prerequisites, which the file does not take') && error.next_action.startsWith('Allowed: item, method, '));
+  // What a row has in a wrong form goes on into the record, whose shape is checked with the place in the file. It used to be dropped, and a text of the tool took the place of a summary that is absent.
+  const [row] = recordFor(item(), { method, preconditions: [{ atom_id: 'a1', adjudication_state: 'settled', source_refs: 'src:x' }] }, 'scripted').preconditions;
+  assert.deepEqual([row.source_refs, 'summary' in row], ['src:x', false]);
+});
+
+test('a condition keeps the words of a source apart from those of the recomposer, and the quoted places of the manual are cited for the Hub to read', () => {
+  const manual = `tree:${'b'.repeat(64)}/manual/widget@${'d'.repeat(64)}`, other = `tree:${'b'.repeat(64)}/manual/other@${'e'.repeat(64)}`, row = { atom_id: 'a3', adjudication_state: 'settled', source_refs: [manual] };
+  const [, , , ...none] = recordFor(item(), { method, preconditions: [] }, 'scripted').preconditions, built = (one: Record<string, unknown>) => recordFor(item(), { method, preconditions: [one] }, 'scripted').preconditions[2];
+  assert.deepEqual(none, []);
+  assert.deepEqual([built({ ...row, quote: '合成定义', summary: '合成读法' })].map(({ quote, summary }) => [quote, summary]), [['合成定义', '合成读法']]);
+  assert.deepEqual([built({ ...row, quote: '合成定义' })].map(({ quote, summary }) => [quote, summary]), [['合成定义', '“合成定义”']], 'without words of its own the quote is what other readers are shown');
+  const cited = (preconditions: unknown[]) => submissionFor({ run: 'run_x', items: [item('one')] }, [{ item: 'one', method, preconditions }], 'scripted').items[0].slots.record[0].grounds;
+  // A ground that the Hub cannot read has the whole hand-in refused: the places of rows without a quote are not among them.
+  assert.deepEqual([cited([{ ...row, quote: '合成定义' }, { ...row, source_refs: [other], summary: '合成' }]), cited([{ ...row, summary: '合成' }])], [[manual], undefined]);
 });
 
 test('an open issue says what is missing; who settles it and when is filled in, and what the file says of it stays', () => {
@@ -105,7 +133,7 @@ test('an address of the author is bound by its literal alone, and a method that 
   const whole = { slot: 'server', kind: 'seat_address', seat: 'srv0', address_family: 'ipv4', original_literal: '192.0.2.10' };
   assert.deepEqual(bindings([{ atom: 'a2', ...whole }]), [whole]);
   assert.deepEqual(bindings([{ atom_id: 'a2', slot: 'needed', kind: 'seat_address' }]), [{ slot: 'needed', kind: 'seat_address' }], 'without an address nothing is known of it');
-  for (const literal of ['vip1', '192.0.2.10/32', '192.0.2.10:80']) assert.throws(() => bindings([{ atom_id: 'a2', original_literal: literal }]), (error: any) => error.path === '/parameter_bindings/0/original_literal' && error.fact.includes(JSON.stringify(literal)) && error.next_action.includes('without a mask or a port'), literal);
+  for (const literal of ['vip1', '192.0.2.10/32', '192.0.2.10:80']) assert.throws(() => bindings([{ atom_id: 'a2', original_literal: literal }]), (error: any) => error.path === '/parameter_bindings/0/original_literal' && error.fact.includes(`parameter_bindings[0].original_literal is ${JSON.stringify(literal)}, which is no IP address`) && error.next_action.includes('without a mask or a port'), literal);
   assert.deepEqual(recordFor(item(), { method: { kind: 'missing' } }, 'scripted').expected_results.method, { text: null, sources: [], basis: null, kind: 'missing' });
 });
 
@@ -172,15 +200,23 @@ test('recordFor retains every same-action adaptation and combines compatible fac
   assert.ok(expected.every(part => !Object.hasOwn(part, 'parts')));
 });
 
+test('the rows of one step keep their own kinds, and the step has the one that changes the most of what the author wrote', () => {
+  const row = (action: string) => ({ atom: 'a2', action, equivalence_reason: '合成依据 ' + action }), kinds = ['equivalent_form', 'structural_completion', 'parameter_change'];
+  for (const [n, first] of kinds.entries()) for (const [m, second] of kinds.entries()) {
+    const { action, parts } = recordFor(item(), { method, adapted: [row(first), row(second)] }, 'scripted').test_inputs.actions[1].adaptation;
+    assert.deepEqual([action, parts.map((part: any) => part.action)], [kinds[Math.max(n, m)], [first, second]]);
+  }
+});
+
 test('recordFor refuses incompatible adaptation fields and duplicated slot or postcondition atoms', () => {
   const row = { atom: 'a2', action: 'parameter_change', equivalence_reason: '合成依据', authority: 'manual' };
-  for (const [field, value] of [['action', 'equivalent_form'], ['authority', 'catalog'], ['source_of_value', 'another-ref']])
+  for (const [field, value] of [['authority', 'catalog'], ['source_of_value', 'another-ref']])
     assert.throws(() => recordFor(item(), { method, adapted: [row, { ...row, [field]: value }] }, 'scripted'),
-      (error: any) => error.category === 'invalid_parameters' && error.message.includes(String(field)) && error.message.includes('/adapted/1'));
+      (error: any) => error.category === 'invalid_parameters' && error.path === `/adapted/1/${field}` && error.message.includes(`adapted[1].${field} is "${value}"`) && error.next_action.startsWith('Allowed: '));
   assert.throws(() => recordFor(item(), { method, slots: [{ atom: 'a3', proposal: '甲' }, { atom_id: 'a3', proposal: '乙' }] }, 'scripted'),
-    (error: any) => error.category === 'invalid_parameters' && error.message.includes('/slots/1'));
+    (error: any) => error.category === 'invalid_parameters' && error.message.includes('slots[1].atom_id is "a3", which an earlier row has'));
   assert.throws(() => recordFor(item(), { method, postconditions: [{ action_atom_id: 'a1', policy_expectation: 'keep' }, { action_atom_id: 'a1', policy_expectation: 'restore_to_initial' }] }, 'scripted'),
-    (error: any) => error.category === 'invalid_parameters' && error.message.includes('/postconditions/1'));
+    (error: any) => error.category === 'invalid_parameters' && error.message.includes('postconditions[1].action_atom_id is "a1", which an earlier row has'));
 });
 
 test('recordFor rejects compact input that supplies the generated parts field', () => {
@@ -190,7 +226,7 @@ test('recordFor rejects compact input that supplies the generated parts field', 
     { adapted: [{ atom: 'a2', parts: [] }] },
   ];
   for (const fields of cases) assert.throws(() => recordFor(item(), { method, ...fields }, 'scripted'),
-    (error: any) => error.category === 'invalid_parameters' && error.message.includes('/parts'));
+    (error: any) => error.category === 'invalid_parameters' && error.message.includes('[0].parts is []'));
 });
 
 test('a submission covers every frozen case, and only those', async () => {
@@ -318,7 +354,7 @@ test('H1/H3/H4: submit-records checks empty stdin, names --records and offending
   const runCaptureHere = runCapture;
   assert.throws(
     () => recordFor(item(), {}, 'scripted'),
-    (error: Error) => /missing top-level "method"/.test(error.message) && /\bmethod\b/.test(error.message) && /declared/.test(error.message),
+    (error: any) => /: method is absent$/.test(error.message) && /declared/.test(error.next_action),
   );
   assert.throws(
     () => recordFor(item(), { method: { kind: 'bogus', text: 'x', sources: [], basis: 'y' } }, 'scripted'),
@@ -326,11 +362,11 @@ test('H1/H3/H4: submit-records checks empty stdin, names --records and offending
   );
   assert.throws(
     () => recordFor(item(), { schema: 'recompose-record@2', test_case_identifier: { id: 'ORBIT-1' }, expected_results: { method } }, 'scripted'),
-    /compact shape.*recompose-record@2/,
+    /which the file does not take: the tool builds the full recompose-record@2 from it/,
   );
   assert.throws(
     () => recordFor(item(), { method, handling: 'handled' }, 'scripted'),
-    /compact shape.*handling/,
+    /has handling, which the file does not take/,
   );
 
   const dirBadJson = await mkdtemp(join(tmpdir(), 'cc-rec-bad-'));
@@ -353,13 +389,13 @@ test('H1/H3/H4: submit-records checks empty stdin, names --records and offending
   await writeFile(join(dirFullSchema, '00.json'), JSON.stringify({ item: 'n/case', schema: 'recompose-record@2', expected_results: { method } }));
   const fullRes = await runCapture(['--hub', 'http://127.0.0.1:1/mcp', '--run', 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', '--model', 'scripted', '--records', dirFullSchema], 'synthetic-token-1234');
   assert.equal(fullRes.code, 1);
-  assert.match(fullRes.err, /00\.json.*compact shape/);
+  assert.match(fullRes.err, /--records\/00\.json has schema, expected_results, which the file does not take/);
 
   const dirHandling = await mkdtemp(join(tmpdir(), 'cc-rec-wrap-'));
   await writeFile(join(dirHandling, '00.json'), JSON.stringify({ item: 'n/case', method, handling: 'handled' }));
   const handlingRes = await runCapture(['--hub', 'http://127.0.0.1:1/mcp', '--run', 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', '--model', 'scripted', '--records', dirHandling], 'synthetic-token-1234');
   assert.equal(handlingRes.code, 1);
-  assert.match(handlingRes.err, /00\.json.*compact shape.*handling/);
+  assert.match(handlingRes.err, /--records\/00\.json has handling, which the file does not take/);
 
   const dirValid = await mkdtemp(join(tmpdir(), 'cc-rec-empty-tok-'));
   await writeFile(join(dirValid, '00.json'), JSON.stringify({ item: 'n/case', method }));

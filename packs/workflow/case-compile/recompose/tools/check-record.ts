@@ -8,7 +8,7 @@ import { recordNotes } from '../functions/record-notes.ts';
 import { placeInFile } from '../functions/record-place.ts';
 import { CallFailure, englishCallError, englishFact, isRecord, parseCliOptions } from '../functions/text.ts';
 import type { CallErrorCategory } from '../functions/generated/vocabulary.ts';
-import { assertValidRecomposeShape, boundEvidenceSources, itemSubmission, submissionFor } from './submit-records.ts';
+import { assertValidRecomposeShape, boundEvidenceSources, itemSubmission, placeOf, submissionFor } from './submit-records.ts';
 import type { Verdict } from '../../../../../contracts/generated/vocabulary.ts';
 
 const OPTIONS: Record<string, boolean> = { file: true, run: false };
@@ -127,11 +127,11 @@ function problemOf({ entry, row, submitted }: Partial<CheckedFile>, { check, ite
     ...(facts.length ? { data: Object.fromEntries(facts) } : {}),
   };
 }
-/** What the builder of the record refused: the fact, what it takes, and the place in the file. */
-function refusedFile(file: string, error: unknown): RecordProblem {
+/** What cannot be read, or what the builder of the record refused: the fact and what is taken. read: the file was, so that the path of the error is a place in it. */
+function refusedFile(file: string, error: unknown, read: boolean): RecordProblem {
   if (!(error instanceof CallFailure)) return { file, message: englishFact(error) };
   const { fact, next_action } = error.for_model ?? error;
-  return { file, ...(error.path !== undefined ? { pointer: error.path } : {}), message: `${fact.replace(/[.。]+$/u, '')}. ${next_action}` };
+  return { file, ...(error.path === undefined ? {} : { ...(read ? { at: placeOf(error.path) } : {}), pointer: error.path }), message: `${fact.replace(/[.。]+$/u, '')}. ${next_action}` };
 }
 
 interface CheckedFile {
@@ -145,11 +145,12 @@ async function checkFile(name: string, path: string, label: string, frozen: Froz
   const problems: RecordProblem[] = [];
   let itemId: string | null = null;
   let methodKind: string | null = null;
-  let submitted: CheckedFile['submitted'], notes: CheckedFile['notes'];
+  let submitted: CheckedFile['submitted'], notes: CheckedFile['notes'], read = false;
   let row: RunRow | undefined;
   try {
     const bytes = await readSubmittedFileBytes(path, 'file');
     const parsed = parseSubmittedJson('file', name, bytes, '再做用例重组');
+    read = true;
     const validated = assertValidRecomposeShape(parsed, label, true);
     itemId = validated.item as string;
     methodKind = validated.method.kind as string;
@@ -172,7 +173,7 @@ async function checkFile(name: string, path: string, label: string, frozen: Froz
       }
     }
   } catch (error) {
-    problems.push(refusedFile(name, error));
+    problems.push(refusedFile(name, error, read));
   }
   return { entry: { file: name, ok: problems.length === 0, item: itemId, method_kind: methodKind, problems }, ...(problems.length === 0 && submitted !== undefined ? { row, submitted } : {}), ...(notes?.length ? { notes } : {}) };
 }

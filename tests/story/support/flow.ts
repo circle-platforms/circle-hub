@@ -121,7 +121,12 @@ const COMPILE_CACHE = process.env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'circle-h
 const TIMINGS = process.env.STORY_TIMINGS;
 const SAID = (id: string): string => 'synthetic interval was not applied on pool-a ' + id;
 /** The sentence of the synthetic specification that a recomposer cites for a case the specification excludes. */
-export const SPEC_UNSUPPORTED = '不支持 telnet 协议。';
+const SPEC_UNSUPPORTED = '不支持 telnet 协议。';
+/** A condition as a recomposer writes it that quotes an entry of the tree: the check of the record compares the words with the text the Hub reads there. */
+const quotedCondition = (runDir: string, atoms: ReadonlyArray<{ id: string; kind: string }>): unknown[] => {
+  const entry = citedEntry(runDir, GOOD_STEP)!;
+  return [{ atom_id: atoms.find((atom) => atom.kind === 'expectation')!.id, adjudication_state: 'settled', quote: entry.text, summary: '合成：间隔的单位是秒', source_refs: [entry.reference] }];
+};
 /** What the client hands a workflow of a command's output: its first 80,000 bytes, then a line that says where the rest is (Circle 1.22.0). */
 const HANDED_BACK = 80_000;
 function handedBack(output: string): string {
@@ -167,7 +172,7 @@ const heavy = (bytes = 0): string => '；核对预期输出'.repeat(Math.ceil(by
  * device failure) whose failure analyst ends without handing its conclusion back, the first `times` times it is asked in this launch (the client then fails that call),
  * `revision` the batch at whose first recomposition the product's command tree gets a newer revision and the Hub reads it (the runs of the batches before it are
  * open by then, those of this batch are not), `unsupported` the cases (named like a device failure) the specification says are unsupported: their recomposition record says so
- * in the registered field with a sentence of the specification, which this launch then binds (the titles of its cases name the requirement SPEC_PAGE.requirement), the devices
+ * in the registered field with a sentence of the specification, which this launch then binds (the titles of its cases name its requirement), and quotes the command tree beside a condition; the devices
  * refuse them in every round, and the failure analysis hands back that the target refuses (target_side) with the line the device said.
  */
 export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Promise<FlowRun> {
@@ -177,7 +182,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   if (!existsSync(commandTools)) cpSync(join(import.meta.dirname, '..', '..', '..', 'packs', 'skill', 'command-tools'), commandTools, { recursive: true });
   const reader = join(bed.scratch, 'mindmap-format');
   if (!existsSync(reader)) cpSync(join(import.meta.dirname, '..', '..', '..', 'packs', 'skill', 'mindmap-format'), reader, { recursive: true });
-  const original = mindmapOf(options.cases), token = bed.member.token, hubUrl = bed.world.hub.mcpUrl;
+  // A specification is bound to a mind map that names its requirement.
+  const original = mindmapOf(options.unsupported?.length ? options.cases.map((one) => ({ ...one, title: `合成需求 ${SPEC_PAGE.requirement} ${one.title ?? one.key}` })) : options.cases), token = bed.member.token, hubUrl = bed.world.hub.mcpUrl;
   // the member's words, kept as the main session keeps them: a later launch in the same folder adds its words below the earlier ones
   const words = options.only ? `把这份合成脑图里的这 ${options.only.length} 条用例编成自动化用例并上机验证：${options.only.join('、')}` : '把这份合成脑图的全部用例编成自动化用例并上机验证。';
   const card = join(folder, 'scope.md');
@@ -357,7 +363,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       put(join(st.records_dir, c.recompose.index + '.json'), {
         item: item.id, method: { kind: 'declared', text: '配置健康检查命令后核对预期输出' + heavy(options.weight?.record), sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' },
         // what a recomposer writes when the specification says the function is unsupported: its own words, and beside them a sentence of the bound specification
-        ...(refusedByDevice().has(String(c.autoid)) ? { open_issues: [{ missing: '合成规格书写明：这个组件不支持健康检查间隔', specification_unsupported: true, source_ref: json(join(folder, st.recompose_dir, 'sources.json')).find((one: any) => one.slot === 'evidence').reference, quote: SPEC_UNSUPPORTED }] } : {}),
+        ...(refusedByDevice().has(String(c.autoid)) ? { preconditions: quotedCondition(join(folder, st.recompose_dir), atoms), open_issues: [{ missing: '合成规格书写明：这个组件不支持健康检查间隔', specification_unsupported: true, source_ref: json(join(folder, st.recompose_dir, 'sources.json')).find((one: any) => one.slot === 'evidence').reference, quote: SPEC_UNSUPPORTED }] } : {}),
       });
       return 'done';
     }

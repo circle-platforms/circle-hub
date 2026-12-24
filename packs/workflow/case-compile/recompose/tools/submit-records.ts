@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { getRetrying, readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
+import { heaviestAction } from '../functions/recompose-check.ts';
 import { CallFailure, inEnglish, isRecord, parseCliOptions } from '../functions/text.ts';
 import RECOMPOSE_FORMAT from '../tables/recompose-format.json' with { type: 'json' };
 
@@ -17,48 +18,33 @@ const onward = (atom: string) => ({ action: '进入编写', object: atom, owner:
 
 const ALLOWED_RECOMPOSE_FILE_KEYS = new Set(['item', 'method', 'slots', 'preconditions', 'adapted', 'parameter_bindings', 'postconditions', 'open_issues', 'intent', 'expectation', 'candidates', 'execution_context', 'execution_parts']);
 const FULL_SCHEMA_KEYS = new Set(['schema', 'test_case_identifier', 'test_objective', 'traceability', 'test_inputs', 'expected_results', 'case', 'contract', 'atoms', 'expectation_slots', 'coverage', 'ledgers', 'sources']);
+const LISTS = ['slots', 'preconditions', 'adapted', 'parameter_bindings', 'postconditions', 'open_issues', 'candidates'] as const;
 const RECOMPOSE_METHOD_KINDS: readonly string[] = RECOMPOSE_FORMAT.method_kinds;
-const LITE_SHAPE_HINT =
-  `{"item":"<id from downloaded item>","method":{"kind":"declared|recomposed|missing","text":"how to verify","sources":["<ref>"],"basis":"why"}} (optional: ${[...ALLOWED_RECOMPOSE_FILE_KEYS].slice(2).join('/')}; omit full schema fields and "handling")`;
+const METHOD_FORM = `It takes an object with kind (${RECOMPOSE_METHOD_KINDS.join(', ')}), text, sources and basis`;
+
+const shown = (value: unknown): string => { const text = JSON.stringify(value) ?? 'absent'; return text.length > 200 ? `${text.slice(0, 200)}...` : text; };
+/** A place in the file that a recomposer wrote, as the check of the record writes it too: `adapted[0].commands[1]`. */
+export const placeOf = (path: string): string => path.split('/').slice(1).map((key, n) => (/^\d+$/.test(key) ? `[${key}]` : `${n ? '.' : ''}${key}`)).join('');
+/** What stands at a place of the file and cannot stand there, and what is taken in its place. `why` goes on from the value. */
+const refused = (label: string, path: string, value: unknown, why: string, taken: string): CallFailure =>
+  new CallFailure('invalid_parameters', `${label}: ${placeOf(path)} is ${shown(value)}${why}`, taken, { path });
 
 export function assertValidRecomposeShape(value: unknown, contextLabel: string, requireItem: boolean): Row {
-  if (!isRecord(value)) {
-    throw new CallFailure("invalid_parameters", `${contextLabel} is not a compact JSON object. Expected: ${LITE_SHAPE_HINT}`, "Rewrite as a single compact JSON object with item and method");
+  if (!isRecord(value)) throw new CallFailure('invalid_parameters', `${contextLabel} is ${shown(value)}`, 'It takes one JSON object with item and method');
+  const extra = Object.keys(value).filter((key) => !ALLOWED_RECOMPOSE_FILE_KEYS.has(key));
+  if (extra.length) throw new CallFailure('invalid_parameters', `${contextLabel} has ${extra.join(', ')}, which the file does not take${extra.some((key) => FULL_SCHEMA_KEYS.has(key)) ? ': the tool builds the full recompose-record@2 from it' : ''}`, `Allowed: ${[...ALLOWED_RECOMPOSE_FILE_KEYS].join(', ')}`, { path: `/${extra[0]}` });
+  for (const list of LISTS) {
+    const rows = value[list];
+    if (rows === undefined) continue;
+    if (!Array.isArray(rows)) throw refused(contextLabel, `/${list}`, rows, '', 'It takes a list of rows');
+    for (const [index, row] of rows.entries()) if (!isRecord(row)) throw refused(contextLabel, `/${list}/${index}`, row, '', 'It takes an object');
   }
-  const extraKeys = Object.keys(value).filter((key) => !ALLOWED_RECOMPOSE_FILE_KEYS.has(key));
-  if (extraKeys.length > 0) {
-    const hasFullSchema = extraKeys.some((key) => FULL_SCHEMA_KEYS.has(key));
-    const kindNote = hasFullSchema
-      ? 'full recompose-record@2 shape is not accepted; '
-      : '';
-    throw new CallFailure("invalid_parameters", `${contextLabel} requires compact shape (${kindNote}disallowed top-level keys: ${extraKeys.join(', ')}). Expected: ${LITE_SHAPE_HINT}`, "Remove disallowed top-level keys and keep only the compact shape; the tool generates full fields");
+  for (const list of ['preconditions', 'adapted'] as const) for (const [index, row] of (value[list] as Row[] | undefined ?? []).entries()) {
+    if (Object.hasOwn(row, 'parts')) throw refused(contextLabel, `/${list}/${index}/parts`, row.parts, ', a field that the tool writes into the full record', 'Leave it out: each condition and each adaptation is a row of its own');
   }
-  for (const listKey of ['slots', 'preconditions', 'adapted', 'parameter_bindings', 'postconditions', 'open_issues', 'candidates'] as const) {
-    if (value[listKey] !== undefined && !Array.isArray(value[listKey])) {
-      throw new CallFailure("invalid_parameters", `${contextLabel} top-level "${listKey}" requires an array, not a wrapper object. Expected: ${LITE_SHAPE_HINT}`, `Change "${listKey}" to a plain JSON array without a wrapper object`);
-    }
-  }
-  for (const key of ['preconditions', 'adapted'] as const) {
-    for (const [index, row] of list(value[key]).entries()) {
-      if (isRecord(row) && Object.hasOwn(row, 'parts')) {
-        const path = `/${key}/${index}/parts`;
-        throw new CallFailure("invalid_parameters", `${contextLabel}: ${path} received a field reserved for the generated record`, "Omit parts from the compact record; write each precondition or adaptation in its own array entry", { path });
-      }
-    }
-  }
-  if (requireItem && (typeof value.item !== 'string' || !value.item)) {
-    throw new CallFailure("invalid_parameters", `${contextLabel} is missing non-empty string "item". Expected: ${LITE_SHAPE_HINT}`, "Copy the non-empty id string from the downloaded item into item");
-  }
-  if (value.method === undefined) {
-    throw new CallFailure("invalid_parameters", `${contextLabel} is missing top-level "method". Expected {"kind":"declared|recomposed|missing","text":"how to verify","sources":["<ref>"],"basis":"why"}`, "Add top-level method with kind, text, sources, and basis, then re-check");
-  }
-  if (!isRecord(value.method)) {
-    throw new CallFailure("invalid_parameters", `${contextLabel} top-level "method" requires a JSON object (got ${typeof value.method}). Expected {"kind":"declared|recomposed|missing","text":"how to verify","sources":["<ref>"],"basis":"why"}`, "Rewrite method as an object with kind, text, sources, and basis");
-  }
-  const kind = value.method.kind;
-  if (typeof kind !== 'string' || !RECOMPOSE_METHOD_KINDS.includes(kind)) {
-    throw new CallFailure("invalid_parameters", `${contextLabel} method.kind (${String(kind ?? '')}) is invalid; allowed: ${RECOMPOSE_METHOD_KINDS.join(' | ')}`, "Set method.kind to one of the listed allowed values");
-  }
+  if (requireItem && (typeof value.item !== 'string' || !value.item)) throw refused(contextLabel, '/item', value.item, '', 'It takes the `id` at the top level of the item file');
+  if (!isRecord(value.method)) throw refused(contextLabel, '/method', value.method, '', METHOD_FORM);
+  if (typeof value.method.kind !== 'string' || !RECOMPOSE_METHOD_KINDS.includes(value.method.kind)) throw refused(contextLabel, '/method/kind', value.method.kind, '', `Allowed: ${RECOMPOSE_METHOD_KINDS.join(', ')}`);
   return value as Row;
 }
 
@@ -68,13 +54,15 @@ const statusFromState = (state: string | undefined): 'declared' | 'missing' | 'u
 function lowerPrecondition(aid: string, pre?: Row, defaultId = `pre-${aid}`): Row {
   const state = pre?.adjudication_state ?? pre?.state ?? 'settled';
   const status = pre?.status ?? statusFromState(state);
-  const refs = Array.isArray(pre?.source_refs) ? pre.source_refs : Array.isArray(pre?.prerequisites) ? pre.prerequisites : [];
+  // A row with a quote may leave its own words out: then the quote is what its readers are shown.
+  const summary = pre ? pre.summary ?? pre.reason ?? (typeof pre.quote === 'string' ? `“${pre.quote}”` : undefined) : '模型没有提出缺口';
   return {
     id: pre?.id ?? defaultId,
     atom_id: aid,
-    summary: pre?.summary ?? pre?.reason ?? '模型没有提出缺口',
+    ...(pre?.quote !== undefined ? { quote: pre.quote } : {}),
+    ...(summary !== undefined ? { summary } : {}),
     status,
-    source_refs: refs,
+    source_refs: pre?.source_refs ?? pre?.prerequisites ?? [],
     adjudication_state: state,
     adjudicated_by: pre?.adjudicated_by ?? null,
     exit: pre?.exit !== undefined ? pre.exit : onward(aid),
@@ -112,14 +100,11 @@ function combinedAdaptation(named: string, entries: readonly AdaptedEntry[]): Ro
   if (entries.length === 1) return entries[0]!.part;
   const parts = entries.map(({part}) => part);
   const first = parts[0]!, parent: Row = { ...first };
-  for (const { index, part } of entries.slice(1)) {
-    for (const field of ['action', 'source_of_value', 'authority'] as const) {
-      if (part[field] !== first[field]) {
-        const path = `/adapted/${index}/${field}`;
-        throw new CallFailure("invalid_parameters", `Test case ${named}: ${path} received ${JSON.stringify(part[field]) ?? 'missing'}, incompatible with ${JSON.stringify(first[field]) ?? 'missing'} in the first adaptation for the same action atom`, `Adaptations of the same action atom require compatible ${field} values`, { path });
-      }
-    }
+  for (const { index, part } of entries.slice(1)) for (const field of ['source_of_value', 'authority'] as const) {
+    if (part[field] !== first[field]) throw refused(`Test case ${named}`, `/adapted/${index}/${field}`, part[field], ', and the rows of one step have the same', `Allowed: ${shown(first[field])}, as in the first row of the step`);
   }
+  // Each row keeps its own kind. The step as a whole has the one that changes the most of what the author wrote, so that a change of a parameter is told of whatever stands beside it.
+  parent.action = heaviestAction(parts);
   // Preserve every occurrence, including duplicate commands and evidence, in the
   // order written by the model. The individual parts retain their own relationships.
   for (const field of ['commands', 'command_refs', 'equivalence_refs', 'conditions', 'changes'] as const) {
@@ -127,10 +112,7 @@ function combinedAdaptation(named: string, entries: readonly AdaptedEntry[]): Ro
     let present = false;
     for (const { index, part } of entries) {
       if (part[field] === undefined) continue;
-      if (!Array.isArray(part[field])) {
-        const path = `/adapted/${index}/${field}`;
-        throw new CallFailure("invalid_parameters", `Test case ${named}: ${path} received a non-array value; allowed: an array`, `Write ${field} as an array`, { path });
-      }
+      if (!Array.isArray(part[field])) throw refused(`Test case ${named}`, `/adapted/${index}/${field}`, part[field], '', 'It takes a list');
       present = true;
       values.push(...part[field]);
     }
@@ -140,10 +122,7 @@ function combinedAdaptation(named: string, entries: readonly AdaptedEntry[]): Ro
     const values: string[] = [];
     for (const { index, part } of entries) {
       if (part[field] === undefined) continue;
-      if (typeof part[field] !== 'string') {
-        const path = `/adapted/${index}/${field}`;
-        throw new CallFailure("invalid_parameters", `Test case ${named}: ${path} received a non-string value; allowed: a string`, `Write ${field} as text`, { path });
-      }
+      if (typeof part[field] !== 'string') throw refused(`Test case ${named}`, `/adapted/${index}/${field}`, part[field], '', 'It takes a text');
       values.push(part[field]);
     }
     if (values.length) parent[field] = values.join('\n');
@@ -160,17 +139,12 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   const quote = (a: Row | undefined) => a === undefined ? undefined : { text: a.text, quote_ref: a.reference, verbatim: true };
   const expectations = atoms.filter((a) => a.kind === 'expectation');
   /** A row of the file names an atom that cannot stand there. */
-  const foreign = (list: string, index: number, id: unknown, what: string, among: readonly Row[]): CallFailure => {
-    const path = `/${list}/${index}/atom_id`;
-    return new CallFailure('invalid_parameters', `Test case ${named}: ${path} is ${JSON.stringify(id) ?? 'absent'}, which is no ${what} of this test case`, `Allowed: ${among.map((a) => a.id).join(', ') || 'none, it has no such atom'}`, { path });
-  };
+  const foreign = (list: string, index: number, id: unknown, what: string, among: readonly Row[]): CallFailure =>
+    refused(`Test case ${named}`, `/${list}/${index}/atom_id`, id, `, which is no ${what} of this test case`, `Allowed: ${among.map((a) => a.id).join(', ') || 'none, it has no such atom'}`);
   const given = new Map<string, Row>();
   for (const [index, slot] of list(file.slots).entries()) {
     const aid = slot.atom_id ?? slot.atom;
-    if (given.has(aid)) {
-      const path = `/slots/${index}/atom_id`;
-      throw new CallFailure("invalid_parameters", `Test case ${named}: ${path} received duplicate expectation atom ${String(aid)}`, "Submit at most one slot entry for each expectation atom", { path });
-    }
+    if (given.has(aid)) throw refused(`Test case ${named}`, `/slots/${index}/atom_id`, aid, ', which an earlier row has', 'It takes one row for each expectation');
     given.set(aid, slot);
   }
   for (const [index, id] of [...given.keys()].entries()) if (!expectations.some((a) => a.id === id)) throw foreign('slots', index, id, 'expectation', expectations);
@@ -200,7 +174,9 @@ export function recordFor(item: Row, file: Row, model: string): Row {
       if (atom(aid) === undefined) throw foreign('preconditions', index, aid, 'atom', atoms);
       const rows = preByAtom.get(aid);
       if (rows) rows.push(pre); else preByAtom.set(aid, [pre]);
-    } else extraPre.push(pre);
+    // Records of earlier packs have conditions of the whole case, with an id and a status of their own.
+    } else if (pre.id === undefined && pre.status === undefined) throw foreign('preconditions', index, aid, 'atom', atoms);
+    else extraPre.push(pre);
   }
   // Generated IDs must not collide with explicit IDs or with default IDs on other
   // atoms. Explicit IDs are retained exactly as supplied, even if repeated.
@@ -225,13 +201,12 @@ export function recordFor(item: Row, file: Row, model: string): Row {
     const aid = row.atom_id ?? row.atom ?? defaultActionId;
     if (atom(aid) === undefined) throw foreign('parameter_bindings', index, aid, 'atom', atoms);
     const { atom: _a, atom_id: _aid, ...rest } = row, literal: unknown = rest.original_literal;
+    // Bindings of earlier packs name a slot, a kind or a seat in the place of the address.
+    if (literal === undefined && [rest.slot, rest.kind, rest.seat].every((one) => one === undefined)) throw refused(`Test case ${named}`, `/parameter_bindings/${index}/original_literal`, literal, '', 'It takes an address as the author wrote it, without a mask or a port');
     const kind = rest.kind ?? (rest.seat || literal !== undefined ? 'seat_address' : 'catalog_value');
     // An address of the author is told by itself: no program reads the name of its seat, and the family is seen in the address.
     const version = typeof literal === 'string' ? isIP(literal.trim()) : 0, told = version ? { slot: `address_${index + 1}`, seat: 'author_host', address_family: `ipv${version}` } : {};
-    if (literal !== undefined && !version && rest.address_family === undefined && kind === 'seat_address') {
-      const path = `/parameter_bindings/${index}/original_literal`;
-      throw new CallFailure('invalid_parameters', `Test case ${named}: ${path} is ${JSON.stringify(literal)}, which is no IP address`, 'Allowed: an address as the author wrote it, without a mask or a port', { path });
-    }
+    if (literal !== undefined && !version && rest.address_family === undefined && kind === 'seat_address') throw refused(`Test case ${named}`, `/parameter_bindings/${index}/original_literal`, literal, ', which is no IP address', 'It takes an address as the author wrote it, without a mask or a port');
     const seat = rest.seat ?? told.seat, family = rest.address_family ?? told.address_family;
     const binding = kind === 'seat_address'
       ? { slot: rest.slot ?? told.slot, kind, ...(seat !== undefined ? { seat } : {}), ...(family !== undefined ? { address_family: family } : {}), ...(literal !== undefined ? { original_literal: literal } : {}), ...(rest.description !== undefined ? { description: rest.description } : {}) }
@@ -241,13 +216,10 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   const postByAtom = new Map<string, Row>();
   for (const [index, post] of list(file.postconditions).entries()) {
     const aid = post.action_atom_id;
-    if (postByAtom.has(aid)) {
-      const path = `/postconditions/${index}/action_atom_id`;
-      throw new CallFailure("invalid_parameters", `Test case ${named}: ${path} received duplicate action atom ${String(aid)}`, "Submit at most one postcondition entry for each action atom", { path });
-    }
+    if (postByAtom.has(aid)) throw refused(`Test case ${named}`, `/postconditions/${index}/action_atom_id`, aid, ', which an earlier row has', 'It takes one row for each action');
     postByAtom.set(aid, post);
   }
-  const reqRefs = [...new Set([...list(file.method?.sources).filter((v: unknown): v is string => typeof v === 'string'), ...slots.flatMap((s) => list(s.evidence_refs) as unknown as string[])])];
+  const reqRefs = [...new Set([...list(file.method?.sources), ...slots.flatMap((s) => list(s.evidence_refs))].filter((v: unknown): v is string => typeof v === 'string' && v !== ''))];
   return {
     schema: 'recompose-record@2',
     ...(Array.isArray(fields.path_nodes) ? {path: fields.path_nodes} : {}),
@@ -288,7 +260,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
     })),
     status: 'pass',
     open_issues: list(file.open_issues).map((row, index) => {
-      if (isRecord(row) && row.atom_id !== undefined && atom(row.atom_id) === undefined) throw foreign('open_issues', index, row.atom_id, 'atom', atoms);
+      if (row.atom_id !== undefined && atom(row.atom_id) === undefined) throw foreign('open_issues', index, row.atom_id, 'atom', atoms);
       return openIssue(row);
     }),
   };
@@ -299,7 +271,6 @@ export function recordFor(item: Row, file: Row, model: string): Row {
  * or the author where he is contradicted by himself or by the specification (tables/recompose-format.json). What the file says itself stays.
  */
 function openIssue(row: Row): Row {
-  if (!isRecord(row)) return row;
   const { atom_id, ...issue } = row, contradicted = issue.contradicting_sentences !== undefined || issue.quote !== undefined && issue.specification_unsupported === undefined;
   return { ...(atom_id === undefined ? {} : { atom: atom_id }), ...RECOMPOSE_FORMAT.open_issue[contradicted ? 'author' : 'writer'], ...issue };
 }
@@ -328,13 +299,15 @@ export function boundEvidenceSources(run?: Row): ReadonlyMap<string, string> {
 
 function citedEvidence(data: Row, sources: ReadonlyMap<string, string>): string[] {
   const refs = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+  const conditions = list(data.preconditions).flatMap((row) => (Array.isArray(row.parts) ? list(row.parts) : [row]));
+  // The manual is read for a quote alone. A ground that cannot be read has the whole hand-in refused, and the rows without a quote cite many places.
+  const quoted = conditions.filter((row) => row.quote !== undefined).flatMap((row) => refs(row.source_refs)).filter((ref): ref is string => typeof ref === 'string' && ref.startsWith('tree:'));
   const cited: unknown[] = [
     ...refs(data.expected_results?.method?.sources),
     ...list(data.expected_results?.slots).flatMap(slot => refs(slot.evidence_refs)),
     ...list(data.traceability?.governing_sources).map(row => row.ref),
     ...list(data.traceability?.candidates).map(row => row.ref),
-    ...list(data.preconditions).flatMap(row =>
-      (Array.isArray(row.parts) ? list(row.parts) : [row]).flatMap(part => refs(part.source_refs))),
+    ...conditions.flatMap((row) => refs(row.source_refs)),
     ...list(data.postconditions).flatMap(row => refs(row.source_refs)),
     ...list(data.open_issues).map(row => row.source_ref),
     ...list(data.test_inputs?.actions).flatMap(action => [
@@ -344,7 +317,7 @@ function citedEvidence(data: Row, sources: ReadonlyMap<string, string>): string[
       ...list(action.parameter_bindings).flatMap(binding => [binding.value_ref, binding.source_of_value, binding.authority]),
     ]),
   ];
-  return [...new Set(cited.filter((ref): ref is string => typeof ref === 'string' && sources.has(ref)))];
+  return [...new Set([...cited.filter((ref): ref is string => typeof ref === 'string' && sources.has(ref)), ...quoted])];
 }
 
 export function itemSubmission(item: Row, file: Row, model: string, run?: Row): Row {

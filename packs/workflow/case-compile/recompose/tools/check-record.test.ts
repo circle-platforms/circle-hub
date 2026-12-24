@@ -226,7 +226,7 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
     );
     const rFull = await runCli(['--file', fullSchema]);
     assert.equal(rFull.code, 1);
-    assert.match(rFull.out, /full recompose-record@2 shape is not accepted/);
+    assert.match(rFull.out, /the tool builds the full recompose-record@2 from it/);
 
     const noItem = join(root, 'no-item.json');
     await writeFile(noItem, JSON.stringify({ method: { kind: 'declared' } }), 'utf8');
@@ -483,8 +483,13 @@ test('a refusal of the self-check names the row and the field of the file, what 
 
     // what the builder of the record refuses comes with what it takes, which the file of the check used to drop
     const slot = await one({ slots: [{ atom_id: act.id, knowledge_location: 'has_verification_knowledge' }] });
-    assert.equal(slot.pointer, '/slots/0/atom_id');
-    assert.match(slot.message, /\/slots\/0\/atom_id is "a\d+", which is no expectation of this test case\. Allowed: a\d+/);
+    assert.deepEqual([slot.at, slot.pointer], ['slots[0].atom_id', '/slots/0/atom_id']);
+    assert.match(slot.message, /slots\[0\]\.atom_id is "a\d+", which is no expectation of this test case\. Allowed: a\d+/);
+    // Of the method each field is named by itself, and an empty reference once, not a second time in a list that the tool makes.
+    for (const [method, at, said] of [[{ basis: '' }, 'method.basis', 'method.basis is ""; it takes a text'], [{ text: null }, 'method.text', 'method.text is null; it takes a text'], [{ sources: [] }, 'method.sources', 'method.sources is []; it takes at least one reference'],
+      [{ sources: [own, ''] }, 'method.sources[1]', 'method.sources[1]: got ""; expected at least 1 character(s)']] as const) { const found = await one({}, method); assert.deepEqual([found.at, found.message], [at, said]); }
+    const unsaid = await one({}, { kind: 'missing', text: null, sources: [], basis: null });
+    assert.deepEqual([unsaid.at, unsaid.message], ['method.kind', 'method.kind is "missing", and open_issues has no row that says what is missing']);
 
     // rows of one atom stand together in the record: the place is the one in the file
     const state = await one({ preconditions: [{ atom_id: act.id, summary: '甲', adjudication_state: 'settled' }, { atom_id: act.id, summary: '乙', adjudication_state: 'open' }] });
@@ -493,6 +498,12 @@ test('a refusal of the self-check names the row and the field of the file, what 
     const command = await one({ adapted: [adapted(['widget health interval pool1 5']), adapted(['widget pool add pool1', 'widget health interval pool1 x'])] });
     assert.equal(command.at, 'adapted[1].commands[1]', JSON.stringify(command));
     assert.ok(command.message.startsWith('adapted[1].commands[1]: ') && command.message.includes('"x"'), command.message);
+    // no placeholder is offered for a value that is missing: none is taken
+    assert.ok(command.message.endsWith('Write a complete command of the locked command tree'), command.message);
+    const unconditioned = await one({ adapted: [adapted(['widget health interval pool1 5']), { ...adapted(['widget pool add pool1']), action: 'parameter_change', load_bearing: true }] });
+    assert.deepEqual([unconditioned.at, unconditioned.message], ['adapted[1].conditions', 'adapted[1].conditions: load_bearing is true and conditions is empty; it takes a text for each condition under which the change is equivalent']);
+    const dropped = await one({ adapted: [adapted(['widget pool add pool1'])] });
+    assert.ok(dropped.at === 'adapted[0]' && dropped.message.includes(`the command /commands/widget/health/interval of the author in ${act.id} is left out`), JSON.stringify(dropped));
     const source = await one({}, { sources: [own, '合成文字'] });
     assert.equal(source.at, 'method.sources[1]');
     const scope = await one({ execution_context: { segment: null, depth: 0, quote: first.fields.path[0] } });
@@ -538,6 +549,40 @@ test('the mark that the specification excludes a function is compared with the p
   });
 });
 
+test('a condition quotes a source word for word: the specification, an entry of the tree or the author, and a quote that stands in none of them is refused with its place', async () => {
+  await withFrozenRun(async ({ runDir, recDir, frozen }) => {
+    const text = '# 合成规格书\n\n**列一**：剩余的\n   数量\\_总和。\n', reference = 'src:' + createHash('sha256').update(text).digest('hex'), media = 'text/markdown; charset=utf-8';
+    const [first] = frozen.items, file = join(recDir, '01.json'), result = first.fields.atoms.find((atom: Row) => atom.kind === 'expectation')!, bound = { slot: 'evidence', role: 'expected', reference, media_type: media };
+    await mkdir(join(runDir, 'sources'));
+    await writeFile(join(runDir, 'sources/evidence'), text);
+    await writeFile(join(runDir, 'sources.json'), JSON.stringify([{ ...bound, file: 'sources/evidence', sha256: reference.slice(4) }]));
+    await writeFile(join(runDir, 'run.json'), JSON.stringify({ ...frozen.run, sources: [...frozen.run.sources, bound], groups: frozen.run.groups.map((group: Row) => ({ ...group, inputs: [{ slot: 'evidence', parser: 'markdown@1', media_type: media, sha256: reference.slice(4) }] })) }));
+    const entry = (await readFile(join(runDir, 'knowledge/nodes.jsonl'), 'utf8')).split('\n').slice(1).filter(Boolean).flatMap((line) => JSON.parse(line).entries as Row[])[0]!;
+    const check = async (row: Record<string, unknown>, before: Record<string, unknown>[] = []): Promise<Row> => {
+      await writeFile(file, JSON.stringify(lite(first, {}, { preconditions: [...before, { atom_id: result.id, adjudication_state: 'settled', ...row }] })));
+      return JSON.parse((await runCli(['--file', file, '--run', runDir])).out);
+    };
+    // The marks of the markup and the end of a line are left out, as in every quote of a source.
+    for (const [quote, ref] of [['列一：剩余的数量_总和。', reference], [entry.statement, entry.reference], [result.text, result.reference]]) { const taken = await check({ quote, source_refs: [ref] }); assert.deepEqual([taken.ok, taken.notes], [true, undefined], JSON.stringify(taken.problems)); }
+
+    // The place is the one in the file, also where an earlier row is about the same sentence.
+    const other = { atom_id: result.id, adjudication_state: 'missing_prerequisite', summary: '合成前置', source_refs: [entry.reference] };
+    const invented = await check({ quote: '列一：已用的数量', summary: '合成', source_refs: [reference, entry.reference] }, [other]);
+    assert.deepEqual(invented.problems.map((problem: Row) => [problem.at, problem.code]), [['preconditions[1].quote', 'recompose.quote_not_verbatim']]);
+    assert.ok(invented.problems[0].message.includes('quote is "列一：已用的数量", and these words stand in none of the source_refs of the row'), invented.problems[0].message);
+    const nowhere = await check({ quote: '列一：剩余的', source_refs: ['src:' + '0'.repeat(64)] });
+    assert.deepEqual(nowhere.problems.map((problem: Row) => [problem.at, problem.verdict]), [['preconditions[0].source_refs[0]', 'inconc']]);
+    assert.ok(nowhere.problems[0].message.includes(`"src:${'0'.repeat(64)}", whose text could not be read`), nowhere.problems[0].message);
+    assert.deepEqual((await check({ quote: '列一：剩余的' })).problems.map((problem: Row) => problem.at), ['preconditions[0].source_refs']);
+
+    // Without a quote the row is taken, as in the records of earlier packs, and the recomposer is told whose words the writer will take it for.
+    const own = await check({ summary: '合成：剩余的就是可用的', source_refs: [reference] });
+    assert.deepEqual([own.ok, own.notes.map((note: Row) => note.at)], [true, ['preconditions[0]']]);
+    assert.match(own.notes[0].message, /has no quote: the writer of the plan gets its summary as your own words/);
+    assert.equal((await check({ ...other })).notes, undefined, 'a condition that has to be set up needs none');
+  });
+});
+
 test('two sentences of the author that exclude each other are his own words, and the record with them is accepted', async () => {
   await withFrozenRun(async ({ runDir, recDir, frozen }) => {
     const [first] = frozen.items, file = join(recDir, '01.json'), words = first.fields.atoms.map((atom: { text: string }) => atom.text);
@@ -571,5 +616,10 @@ test('an address that the author did not write is named in the self-check, and h
     assert.ok(foreign.notes[0].message.includes('has 192.0.2.77, which the author did not write'), foreign.notes[0].message);
     const placeholder = await check(['widget pool add "2001:db8::77"']);
     assert.deepEqual(placeholder.problems.map((problem: Row) => [problem.at, problem.code]), [['adapted[0].commands[1]', 'recompose.bound_to_bed']]);
+    // What he wrote once for the whole branch is his too. A recomposer that was told otherwise took its command out of the record.
+    first.fields.branch_notes = [{ text: '客户端地址是 192.0.2.77 和 2001:db8::77', reference: first.fields.source_ref + '/kityminder@1/n/note', node: 'n/note', depth: 0 }];
+    await writeFile(join(runDir, 'run.json'), JSON.stringify({ ...frozen.run, items: [first, ...frozen.items.slice(1)] }));
+    const branch = await check(['widget pool add "192.0.2.77"', 'widget pool add "2001:db8::77"']);
+    assert.deepEqual([branch.ok, branch.notes], [true, undefined], JSON.stringify(branch));
   });
 });

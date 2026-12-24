@@ -35,7 +35,8 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
   const adaptation = obj({ action: choice(T.actions), adapted_text: str, commands: array(str), command_refs: array(str), equivalence_reason: str, equivalence_refs: array(str), load_bearing: { type: 'boolean' }, conditions: array(str), source_of_value: str, authority: str, changes: array(obj({ role: choice(T.critical_roles), from_ref: str, to_ref: str })) }, ['action', 'commands', 'equivalence_reason', 'equivalence_refs', 'load_bearing', 'conditions']);
   const paramBinding = obj({ slot: str, kind: choice(T.binding_kinds), seat: str, address_family: choice(['ipv4', 'ipv6']), original_literal: str, description: str, value: scalar, value_ref: str, source_of_value: str, decided_by: str, source_kind: choice(T.value_origins), authority: str }, ['slot', 'kind']);
   const actionInput = obj({ atom_id: str, text: str, quote_ref: str, span, adaptation: withParts(adaptation), parameter_bindings: array(paramBinding) }, ['atom_id', 'text', 'quote_ref', 'parameter_bindings']);
-  const precondition = obj({ id: str, atom_id: str, summary: { type: 'string' }, status: choice(T.precondition_statuses), source_refs: array(str), missing_fact: str, next_action: str, adjudication_state: choice(T.states), adjudicated_by: nullable(str), exit: nullable(exit), conflicts: array(str), conflict_field: str }, ['id', 'summary', 'status', 'source_refs']);
+  // quote is a sentence of one of source_refs, compared with it (recompose-check.ts); summary is the model's own.
+  const precondition = obj({ id: str, atom_id: str, quote: str, summary: { type: 'string' }, status: choice(T.precondition_statuses), source_refs: array(str), missing_fact: str, next_action: str, adjudication_state: choice(T.states), adjudicated_by: nullable(str), exit: nullable(exit), conflicts: array(str), conflict_field: str }, ['id', 'summary', 'status', 'source_refs']);
   const postcondition = obj({ action_atom_id: str, policy_expectation: choice(T.postcondition_expectations), source_refs: array(str) }, ['action_atom_id', 'policy_expectation', 'source_refs']);
   const location = { type: 'integer', minimum: 0 };
   const claim = {
@@ -117,7 +118,7 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
     ['unmarked_load_bearing', '承载语义的改写未标 load_bearing', '标注并给等价条件；不标则该改写不生效'],
     ['bound_to_bed', '重组产物里出现具体测试环境事实或文档保留占位地址', '移到编写/计划阶段用 seat_address 座位绑定下沉'],
     ['atom_dropped', '用例原句/命令出现次数在改写后减少', '缺失次数留作义务，补回或写明作者同意删除的引用'],
-    ['command_syntax', '改写后的命令未匹配锁定命令目录、含未替换语法占位符或参数不符合声明签名', '按锁定命令目录填写完整可执行命令或 {{slot:...}} 模板占位后重新提交'],
+    ['command_syntax', '改写后的命令未匹配锁定命令目录、含未替换语法占位符或参数不符合声明签名', '按锁定命令目录填写完整可执行命令后重新提交'],
   ];
   setJson('tables/recompose-codes.json', {
     schema: 'recompose.codes@1',
@@ -145,9 +146,7 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
   }
   copy('authority', ['functions/recompose-authority.ts', 'tables/recompose-product.schema.json']);
   copy('recompose', ['functions/execution-context.ts']);
-  // The page on the record goes with the check of the record: a recomposition on its own reads it from this pack.
-  copy('recompose', ['tools/record-file.md']);
-  copy('recompose', ['functions/branch-notes.ts']);
+  copy('recompose', ['functions/branch-notes.ts', 'functions/specification-quote.ts']);
   copy('recompose', [
     'functions/client-cli.ts',
     'functions/source-cache.ts',
