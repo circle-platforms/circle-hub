@@ -292,8 +292,8 @@ test('what the Hub did not send is handed in again by the flow itself, whatever 
 // devices. `handled` is what the administrator or the member does between two launches. A stop ends its launch, so a launch that finds the stop recorded is a start again.
 const BASELINE_MISSING = { fact: '本次测试环境尚未登记所需基线', next_action: '联系管理员登记本次环境所需基线，完成后重新核对本次环境' };
 const MERGE_RUN = 'run_01mergemergemergemerge01';
-const STOP_FIRST = '暂时不可用：这次测试执行没有发到设备（本次测试环境尚未登记所需基线）。每隔 3 分钟原样重新提交一次，共 3 次，仍未发到设备；按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮测试执行，也不返工。';
-const STOP_AFTER_RESUBMIT = '暂时不可用：这次测试执行没有发到设备（本次测试环境尚未登记所需基线）。重新启动后已原样重新提交 1 次仍未发到设备；按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮测试执行，也不返工。';
+const STOP_FIRST = '暂时不可用：这次测试执行没有发到设备（本次测试环境尚未登记所需基线）。每隔 3 分钟原样重新提交一次，共 3 次，仍未发到设备；按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮测试执行，也不重新编写。';
+const STOP_AFTER_RESUBMIT = '暂时不可用：这次测试执行没有发到设备（本次测试环境尚未登记所需基线）。重新启动后已原样重新提交 1 次仍未发到设备；按这些原因处理（联系管理员登记本次环境所需基线，完成后重新核对本次环境），处理好后再启动 compile-flow（参数不变），它从状态接着做；这次不算一轮测试执行，也不重新编写。';
 /** The reason of a stop without the number of the job it names, which is the last submission's own. */
 const wordsOfStop = (reason: unknown): string => String(reason).replace(/，作业编号 \w+/, '');
 function refusingHub(refusal = BASELINE_MISSING) {
@@ -319,8 +319,8 @@ test('a launch that finds the flow stopped at a dispatch the Hub did not send re
   assert.deepEqual(shape(second).slice(0, 6), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts checkpoint', 'submit-plans.ts', 'pipeline.ts position', 'download-returns.ts'], 'the launch asks the Hub first (decision 236); the checkpoint is saved before the plans go out, and they go out before the refusal is read again');
   assert.deepEqual([ranTool(second, 'submit-plans.ts'), ranTool(second, 'open-merge.ts'), world.resubmits.slice(3)], [1, 0, [{ run: MERGE_RUN, model: 'synthetic-model', plans: 'plans-1' }]], 'the plans go once, as they are, and nothing is merged again');
   assert.equal(word(resubmit, '--timeout-sec'), '480');
-  assert.equal(world.labels[mark + second.indexOf(resubmit)], '重新启动后原样重新提交计划 ' + MERGE_RUN);
-  assert.ok(world.logs.includes('上次停在没有发到设备的测试执行上，这次重新启动：已原样重新提交 1 次（' + MERGE_RUN + '），再读回传'), world.logs.join('\n'));
+  assert.equal(world.labels[mark + second.indexOf(resubmit)], '重新启动后原样重新提交自动化用例 ' + MERGE_RUN);
+  assert.ok(world.logs.includes('上次停在没有发到设备的测试执行上，这次重新启动：已原样重新提交 1 次（' + MERGE_RUN + '），再读取设备输出'), world.logs.join('\n'));
   assert.equal(readJson('compile-checkpoint.json').relaunch_resubmits[MERGE_RUN], 'returns-5');
 });
 
@@ -578,7 +578,7 @@ test('a failed analysis brief is recorded and does not discard independently ava
   const failures = Object.entries(readJson('compile-checkpoint.json').idempotency).filter(([key]) => key.includes(':analysis_unavailable:'));
   assert.equal(failures.length, 1);
   assert.ok(String(failures[0]![1]).includes(fact));
-  const named = world.logs.flatMap((line) => /^失败分析 00 的任务书未生成，原因记在 (\S+)$/.exec(line)?.[1] ?? []);
+  const named = world.logs.flatMap((line) => /^失败分析 00 的任务简报没有生成，原因记在 (\S+)$/.exec(line)?.[1] ?? []);
   assert.deepEqual([named.length, readFileSync(named[0] ?? '', 'utf8').includes(fact), world.logs.some((line) => line.includes(fact))], [1, true, false], 'the log says what did not happen and names the file with the words of the tool');
   // The analyst hands back a code of the cause: which ones there are is a list, and what they are called in Chinese is for the report.
   const { attribution } = (asked[0] as { properties: Record<string, { enum?: string[]; description: string }> }).properties;
@@ -865,7 +865,7 @@ test('a batch whose cases are all written goes to the devices while a case of an
     intercept: (tool, argv) => { if (tool === 'pipeline.ts' && argv[0] === 'note') setTimeout(slow.open, 5); return undefined; } });
   const result = await w.run(startArgs());
   assert.equal(result.status, 'done', String(result.reason ?? ''));
-  assert.ok(w.logs.some((line) => line.startsWith('第 1 批没有还在写的用例了')), w.logs.join('\n').slice(0, 1500));
+  assert.ok(w.logs.some((line) => line.startsWith('第 1 批没有还在编写的用例了')), w.logs.join('\n').slice(0, 1500));
   const reads = w.commands.map((c) => (toolOf(c) === 'download-returns.ts' ? 'returns' : toolOf(c) === 'pipeline.ts' ? commandLine(c).split("'").at(2)!.trim().split(' ')[0]! : toolOf(c)));
   assert.ok(reads.indexOf('returns') < reads.indexOf('note') && reads.indexOf('note') < w.commands.findIndex((c) => c.includes('--finished ' + quote('编写 03'))), reads.join(' '));
   assert.ok(calledFor(w, 'open-merge.ts', 1) < calledFor(w, 'open-merge.ts', 2));
@@ -901,7 +901,7 @@ test('what goes wrong with a batch while others are written stops neither the wr
     intercept: (tool) => { if (tool !== 'download-returns.ts' || broken-- <= 0) return undefined; setTimeout(slow.open, 5); return { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的一次读取失败' }; } });
   const result = await w.run(startArgs());
   assert.equal(result.status, 'done', String(result.reason ?? ''));
-  assert.ok(w.logs.some((line) => line.startsWith('有一批没有上完机，编写结束后接着做：')), w.logs.join('\n').slice(0, 1500));
+  assert.ok(w.logs.some((line) => line.startsWith('有一批的测试执行没有做完，编写结束后接着做：')), w.logs.join('\n').slice(0, 1500));
   // Its workbook is with the Hub: it is waited for again before the other batch is merged, and handed in once.
   assert.ok(w.commands.findLastIndex((c) => toolOf(c) === 'download-returns.ts' && basename(word(c, '--out')) === 'returns-1') < calledFor(w, 'open-merge.ts', 2));
   assert.equal(w.commands.filter((c) => toolOf(c) === 'open-merge.ts' && word(c, '--batch') === '1').length, 5);
@@ -944,7 +944,7 @@ test('what the Hub refused of a batch while others were written is not counted f
         broken = true; return { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的一次读取失败' };
       } });
     // The last writer ends when the line beside the writers has used up its tries.
-    const waiting = setInterval(() => { if (w.logs.some((line) => line.startsWith('有一批没有上完机'))) slow.open(); }, 5);
+    const waiting = setInterval(() => { if (w.logs.some((line) => line.startsWith('有一批的测试执行没有做完'))) slow.open(); }, 5);
     try {
       if (breaks) {
         const stopped = await w.run(startArgs());
@@ -966,7 +966,7 @@ test('a launch whose writing stops waits for no further slice of the batch that 
   for (const job of [true, false]) {
     let launch = 1, broken = false, after = 0, waits = 0;
     const w = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, slices: 9,
-      ends: async (label) => { if (launch === 1 && label.startsWith('编写 03')) while (waits < 1 || !job && !w.logs.some((line) => line.startsWith('有一批没有上完机'))) await new Promise((resolve) => setTimeout(resolve, 2)); return true; },
+      ends: async (label) => { if (launch === 1 && label.startsWith('编写 03')) while (waits < 1 || !job && !w.logs.some((line) => line.startsWith('有一批的测试执行没有做完'))) await new Promise((resolve) => setTimeout(resolve, 2)); return true; },
       intercept: async (tool, argv) => {
         if (tool === 'download-returns.ts') { waits++; if (broken) after++; await new Promise((resolve) => setTimeout(resolve, 15)); if (!job && launch === 1) return noJob(argv[argv.indexOf('--run') + 1]!); }
         if (launch > 1 || tool !== 'pipeline.ts' || argv[0] !== 'next' || !argv.includes('编写 03')) return undefined;
@@ -994,7 +994,7 @@ test('where only the last cases of every batch are still written and the devices
   const pauses = w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' --after-sec ')).length, ranIn = (dir: string): string[] => readJson(join(dir, 'index.json')).jobs[0].rows.map((row: { item: string }) => row.item);
   assert.ok(pauses >= 12, 'the devices stood idle for six pauses before each of the two batches: ' + pauses);
   assert.deepEqual([ranIn('returns-1'), ranIn('returns-1-b2')], [[autoidOf(0), autoidOf(1)], [autoidOf(3), autoidOf(4)]]);
-  assert.ok(w.logs.some((line) => line === '设备空着，第 1 批先上机，不等还在写的 02：写好以后单独跑'), w.logs.join('\n').slice(0, 1500));
+  assert.ok(w.logs.some((line) => line === '设备空着，第 1 批先做测试执行，不等还在编写的 02：写好以后单独做测试执行'), w.logs.join('\n').slice(0, 1500));
   assert.deepEqual([...ranIn(join('reopen-1', 'returns-1')), ...ranIn(join('reopen-1', 'returns-1-b2'))], late, 'what was left out runs, and nothing else a second time');
   assertMatchesWorkflowCommands(w.commands);
 });

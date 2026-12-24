@@ -80,7 +80,7 @@ const WRITER_SCHEMA = {
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
 // After one call without an answer: a user may have stopped it, or it used up its requests, and the model service need not be the reason.
 const afterOne = (does) => '再启动 compile-flow（参数不变），它' + does + '；如果是模型服务出错，请等服务恢复后再启动'
-const DELIVERY_NEXT = '逐条补齐后' + again + '；交付会写入新的目录，已写出的这个目录不代表收尾完成，测试环境的预订也还没有释放'
+const DELIVERY_NEXT = '逐条补齐后' + again + '；交付会写入新的目录，已写出的这个目录不代表交付已经完成，测试环境的预订也还没有释放'
 
 const given = args ?? {}
 class Stop extends Error { constructor(result) { super(result.reason ?? result.question ?? 'stop'); this.result = result } }
@@ -524,7 +524,7 @@ async function analyze(g, s, rows, meanwhile = false) {
     const note = 'Plan executed this round: cases/' + r.k + '/ready/' + r.index + '.json; device returns directory: ' + r.returns + ' (index: index.json)' + (r.repeated ? '. The program ran the plan of round ' + (n - 1) + ' once more as it was' : '')
     const made = await sh(nodeCmd('task-brief.ts') + ' --role attribution --case ' + q(r.autoid) + ' --brief ' + q(r.log ? r.returns + '/' + r.log : r.returns) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q(taskFile) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '准备失败分析 ' + r.k)
     if (made.code !== EX.OK || firstLine(made.output) === '') {
-      await rememberUnavailable(r, '失败分析 ' + r.k + ' 的任务书未生成', firstLine(made.output) || '工具没有交回任务书（退出码 ' + made.code + '）')
+      await rememberUnavailable(r, '失败分析 ' + r.k + ' 的任务简报没有生成', firstLine(made.output) || '工具没有返回任务简报（退出码 ' + made.code + '）')
       continue
     }
     tasks.push({ row: r, prompt: made.output.trim() })
@@ -724,7 +724,7 @@ async function compile() {
     // A merge that is under way has its plans. Until its merge run is open nothing of it can be on the devices, and the hosts are looked at as they are now.
     if (!resume || s.merge.started === undefined) {
       // It looks at the test hosts too: what a case that was cut off left running there stands in the output of the next ones. It is told and nothing is ended.
-      const got = await pipeline('collect --state ' + q(ctx.state) + (resume ? '' : ' --out ' + q(plansDir) + (meanwhile ? ' --meanwhile yes' : '')) + ' ' + HUB + ' ' + ONE(), resume ? '看测试主机上有没有留下的进程' : '收拢就绪的计划')
+      const got = await pipeline('collect --state ' + q(ctx.state) + (resume ? '' : ' --out ' + q(plansDir) + (meanwhile ? ' --meanwhile yes' : '')) + ' ' + HUB + ' ' + ONE(), resume ? '看测试主机上有没有留下的进程' : '收集就绪的自动化用例')
       if (typeof got.hosts_left === 'string') log(got.hosts_left)
       if (Array.isArray(got.hosts_unread) && got.hosts_unread.length && !state.hostsUnread) { state.hostsUnread = true; log('测试主机上有没有留下的进程，这次没有读到：' + clip(got.hosts_unread.join('；'), 400)) }
       if (!resume) { g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
@@ -770,7 +770,7 @@ async function compile() {
       if (at === before) return
       before = at
       if (s.merge.run === null) {
-        if (!out) log(s.merge.unwritten ? '设备空着，第 ' + batch + ' 批先上机，不等还在写的 ' + s.merge.unwritten.join('、') + '：写好以后单独跑' : '第 ' + batch + ' 批没有还在写的用例了：先上机，其余的接着编写')
+        if (!out) log(s.merge.unwritten ? '设备空着，第 ' + batch + ' 批先做测试执行，不等还在编写的 ' + s.merge.unwritten.join('、') + '：写好以后单独做测试执行' : '第 ' + batch + ' 批没有还在编写的用例了：先做测试执行，其余的接着编写')
         if (await mergeSegmented(h, s, await plansFor(h, s, true), s.merge.dir, batch) !== null) return
       } else if (pendingResidueChecks(h, s).length) await nodes.residue_check(h)
       else await nodes[returnsStep(h, s)](h)
@@ -886,7 +886,7 @@ async function compile() {
     async write_cases(g) {
       const writing = { settled: [], partly: [], over: false, halted: false }, tell = () => { const go = writing.go; writing.news = new Promise((resolve) => { writing.go = resolve }); if (go) go() }
       tell()
-      const sending = sendSettled(g, writing).catch((error) => log('有一批没有上完机，编写结束后接着做：' + clip(String(error?.message ?? error).split('。')[0], 300)))
+      const sending = sendSettled(g, writing).catch((error) => log('有一批的测试执行没有做完，编写结束后接着做：' + clip(String(error?.message ?? error).split('。')[0], 300)))
       let stop
       try { await writeLoop(g, (step) => { writing.settled = step.settled ?? []; writing.partly = step.partly ?? []; tell() }) }
       catch (error) { stop = error; writing.halted = true }
@@ -906,7 +906,7 @@ async function compile() {
       g.resumeJudge = []
       return { event: 'next' }
     },
-    async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), s.stopped.length ? '处理停下的用例，新建运行' : s.counts.passed_already ? '以前通过过的 ' + s.counts.passed_already + ' 条移出这一轮' : '后来写好的 ' + s.counts.left_over + ' 条还没有上机，新建运行', s.judge); return { event: 'next' } },
+    async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), s.stopped.length ? '处理停下的用例，新建运行' : s.counts.passed_already ? '以前通过过的 ' + s.counts.passed_already + ' 条移出这一轮' : '后来写好的 ' + s.counts.left_over + ' 条还没有做测试执行，新建运行', s.judge); return { event: 'next' } },
     async reopen_refused(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新建运行', s.judge); return { event: 'next' } },
     async take_apart(g) {
       const s = g.pos.state, apart = await pipeline('apart --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --unjudged ' + q(s.unjudged), '拆开没有得到检查结论的一批')
@@ -986,7 +986,7 @@ async function compile() {
       if (tries < UNSENT_TRIES && resubmittable(s)) {
         log('测试执行没有发到设备' + (factText ? '（' + clip(factText, 600) + '）' : '') + '：' + UNSENT_WAIT / 60 + ' 分钟后原样重新提交，第 ' + (tries + 1) + '/' + UNSENT_TRIES + ' 次')
         g.cp.unsent_tries[run] = { dir: s.returns.dir, n: tries + 1 }; g.dirty = false; await saveCheckpoint(g.cp)
-        try { await resubmitPlans(s, '没有发到设备，隔几分钟原样重新提交计划 ' + run, UNSENT_WAIT) }
+        try { await resubmitPlans(s, '没有发到设备，隔几分钟原样重新提交自动化用例 ' + run, UNSENT_WAIT) }
         catch (error) { if (before) g.cp.unsent_tries[run] = before; else delete g.cp.unsent_tries[run]; await saveCheckpoint(g.cp).catch(() => {}); throw error }
         return { event: 'next' }
       }
@@ -997,7 +997,7 @@ async function compile() {
       // be long over, and a launch that ended meanwhile has told its user nothing of it. If the Hub refuses it then too, the launch stops.
       if (g.meanwhile) delete g.cp.unsent_tries[run]; else g.cp.stopped_unsent[run] = s.returns.dir
       g.dirty = false; await saveCheckpoint(g.cp)
-      throw failure(WORD.unavailable, '这次测试执行没有发到设备' + (factText ? '（' + clip(factText, 600) + '）' : '') + (s.returns.unsent_job ? '，作业编号 ' + s.returns.unsent_job : '') + residueSummary(g, s), (nextHint ? (tried ? tried + '；' : '') + '按这些原因处理（' + clip(nextHint, 300) + '），处理好后' : tried ? tried + '，请检查原因后' : '按这些原因处理后') + again + '；这次不算一轮测试执行，也不返工')
+      throw failure(WORD.unavailable, '这次测试执行没有发到设备' + (factText ? '（' + clip(factText, 600) + '）' : '') + (s.returns.unsent_job ? '，作业编号 ' + s.returns.unsent_job : '') + residueSummary(g, s), (nextHint ? (tried ? tried + '；' : '') + '按这些原因处理（' + clip(nextHint, 300) + '），处理好后' : tried ? tried + '，请检查原因后' : '按这些原因处理后') + again + '；这次不算一轮测试执行，也不重新编写')
     },
     async relaunch_resubmit(g) {
       phase('测试执行')
@@ -1005,14 +1005,14 @@ async function compile() {
       // Recorded and saved before the plans go out: this launch sends the plans of this returns directory at most once. A submission that failed is no resubmission, so it is not kept and the next launch
       // sends the plans (if that cannot be saved either, the failure of the submission is still the one reported).
       g.cp.relaunch_resubmits[run] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp)
-      try { await resubmitPlans(s, '重新启动后原样重新提交计划 ' + run) }
+      try { await resubmitPlans(s, '重新启动后原样重新提交自动化用例 ' + run) }
       catch (error) { delete g.cp.relaunch_resubmits[run]; await saveCheckpoint(g.cp).catch(() => {}); throw error }
-      log('上次停在没有发到设备的测试执行上，这次重新启动：已原样重新提交 1 次（' + run + '），再读回传'); return { event: 'next' }
+      log('上次停在没有发到设备的测试执行上，这次重新启动：已原样重新提交 1 次（' + run + '），再读取设备输出'); return { event: 'next' }
     },
     async analyze_and_rework(g) {
       const s = g.pos.state, todo = s.returns.rows.filter((r) => r.output && !s.notes.have.includes(r.index)), written = todo.length ? await analyze(g, s, todo) : 0
       if (g.dirty) { await saveCheckpoint(g.cp); g.dirty = false }
-      await pipeline('rework --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --returns ' + q(s.returns.done) + (s.notes.have.length + written > 0 ? ' --notes ' + q(s.notes.dir) : ''), '返工', s.judge)
+      await pipeline('rework --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --returns ' + q(s.returns.done) + (s.notes.have.length + written > 0 ? ' --notes ' + q(s.notes.dir) : ''), '准备重新编写', s.judge)
       return { event: 'next' }
     },
     async deliver(g) {
