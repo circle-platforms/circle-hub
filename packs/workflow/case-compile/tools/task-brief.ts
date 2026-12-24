@@ -32,6 +32,7 @@ import {
   resolveSubagentRole,
   subagentTypeFor,
   type ResolvedRoleReference,
+  siblingSkillDir,
   sizeWords,
   type SubagentRoleSpec,
 } from '../functions/subagent-roles.ts';
@@ -516,7 +517,7 @@ async function resolveHostReadConfig(
 async function readVerifiedRoleReferences(packReal: string, role: SubagentRoleSpec): Promise<ResolvedRoleReference[]> {
   const resolved: ResolvedRoleReference[] = [];
   for (const ref of role.referenceFiles) {
-    const fullPath = join(packReal, ref.relPath), st = await lstat(fullPath).catch(() => null);
+    const fullPath = join(ref.skill === undefined ? packReal : siblingSkillDir(packReal, ref.skill), ref.relPath), st = await lstat(fullPath).catch(() => null);
     if (!st || !st.isFile() || st.isSymbolicLink()) throw new Error(`Missing skill reference file ${ref.relPath} (at ${fullPath}); reinstall or check the skill directory`);
     await readFile(fullPath, 'utf8');
     resolved.push({ label: ref.label, relPath: ref.relPath, fullPath, size: st.size });

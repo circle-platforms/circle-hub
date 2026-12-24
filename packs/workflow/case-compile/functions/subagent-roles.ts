@@ -21,6 +21,8 @@ export const PACK_ID = 'case-compile';
 export interface RoleReferenceFile {
   readonly label: string;
   readonly relPath: string;
+  /** The skill that has the file, where it is not this one. Skills are installed beside each other. */
+  readonly skill?: string;
 }
 
 export interface ResolvedRoleReference {
@@ -63,6 +65,8 @@ export function resolveSkillReferencePath(skillDir: string, relPath: string): st
   const base = skillDir.endsWith('/') ? skillDir.slice(0, -1) : skillDir;
   return `${base}/${relPath}`;
 }
+
+export const siblingSkillDir = (skillDir: string, skill: string): string => join(dirname(skillDir.replace(/[\\/]+$/, '')), skill);
 
 export interface TaskBriefInput {
   role: SubagentRoleSpec;
@@ -107,9 +111,8 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
     localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools', forms: 'commands' },
     tools: ['read_file', 'write_file', 'edit_file', 'grep', 'execute'],
     forbiddenTools: [],
-    referenceFiles: [
-      { label: 'The record: what it holds, a complete file and its fields', relPath: 'tools/record-file.md' },
-    ],
+    // The page lies beside the check of the record, in the skill that is installed: the two are published together, so that neither is read with another version of the other.
+    referenceFiles: [{ label: 'Page on the record', relPath: 'tools/record-file.md', skill: 'recompose' }],
     body: `You recompose one test case of a mind map into a JSON record. Another model writes the automated test plan from the author's sentences and your record. Your task file names the item file, the sources, the commands and the file to write.
 
 1. Read the item file and the page on the record. \`fields.atoms\` of the item holds the author's sentences, \`fields.path\` the levels of the mind map above them, and \`fields.branch_notes\`, where there is one, what he wrote once for every case below such a level.
@@ -306,14 +309,14 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   }
 
   const quote = quotedPath;
+  const siblingDir = (skill: string): string => siblingSkillDir(skillDir, skill);
   const resolvedReferences =
     input.resolvedReferences ??
     role.referenceFiles.map((ref) => ({
       label: ref.label,
       relPath: ref.relPath,
-      fullPath: resolveSkillReferencePath(skillDir, ref.relPath),
+      fullPath: resolveSkillReferencePath(ref.skill === undefined ? skillDir : siblingDir(ref.skill), ref.relPath),
     }));
-  const siblingDir = (skill: string): string => join(dirname(skillDir.replace(/[\\/]+$/, '')), skill);
   const checkPlanRef = resolvedReferences.find((ref) => ref.relPath === 'tools/check-plan.ts');
   const checkSkillDir = role.localCheck?.skill ? siblingDir(role.localCheck.skill) : skillDir;
   const checkScriptPath = checkPlanRef?.fullPath ?? (role.localCheck ? resolveSkillReferencePath(checkSkillDir, `tools/${role.localCheck.script}`) : null);

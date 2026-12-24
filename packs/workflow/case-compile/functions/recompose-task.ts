@@ -26,7 +26,7 @@ export async function documentsOf(run: { canonical: string; relative: string }):
 }
 
 /**
- * The task file of a recomposer: the files and the commands of one case. Its role says what the work is and tools/record-file.md what a record holds, so neither
+ * The task file of a recomposer: the files and the commands of one case. Its role says what the work is and tools/record-file.md of the recompose skill, the page that is published with the check, what a record holds: neither
  * stands here again. Which document is the specification is said by the program: in a run without one, recomposers took the title of the mind map for it.
  */
 export function renderRecomposeTask(task: RecomposeTask, sizeWords: (bytes: number) => string): string {

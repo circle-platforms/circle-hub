@@ -5,8 +5,7 @@
 //                                                           block/recompose schemas & stage copies (testing/gen-block-schema.ts,
 //                                                           testing/gen-recompose.ts), agent definitions & writer extension prompt
 //                                                           block (from functions/subagent-roles.ts), the field lists the writer
-//                                                           reads (tools/plan-fields.md, tools/plan-ir.md), the version of the
-//                                                           recompose pack beside it (tables/needed-packs.json), the generator in
+//                                                           reads (tools/plan-fields.md, tools/plan-ir.md), the generator in
 //                                                           tables/workbook-format.json, the typed samples, and the golden digest
 //   node packs/workflow/case-compile/pack-files.ts --check   exits 1 when pack.json or one of those files is stale
 //   node packs/workflow/case-compile/pack-files.ts --stage <empty directory>   copies the pack there, ready to publish
@@ -121,19 +120,29 @@ function derived(mode: '--write' | '--check'): boolean {
   return spawnSync(process.execPath, [join(PACK_DIR, 'testing', 'refresh-workbook-samples.ts'), mode], { stdio: 'inherit' }).status === 0;
 }
 
-/**
- * The field lists the writer reads, each as the schema the pack ships now gives it, and the version of the recompose pack that lies beside this one: the page the
- * recomposer reads (tools/record-file.md) and the check of its record are made together and published apart, and opening a compile compares (tools/open-compile.ts).
- * It is a table and not a field of the manifest, because a Hub refuses a manifest with a field it does not know.
- */
+/** The field lists the writer reads, each as the schema the pack ships now gives it. */
 async function fieldLists(): Promise<Array<{ path: string; text: string }>> {
   const { planIrOutline, slotsOutline } = await import('./functions/schema-outline.ts');
   const json = async (path: string): Promise<unknown> => JSON.parse(await readFile(join(PACK_DIR, path), 'utf8'));
   return [
     { path: 'tools/plan-fields.md', text: slotsOutline(await json('slots.schema.json')) },
     { path: 'tools/plan-ir.md', text: planIrOutline(await json('functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json'), await json('tables/plan-ir-notes.json')) },
-    { path: 'tables/needed-packs.json', text: `${JSON.stringify({ recompose: (await json('recompose/pack.json') as { version: string }).version }, null, 2)}\n` },
   ];
+}
+
+/**
+ * tables/needed-packs.json names the lowest version of another pack that this one works with, and opening a compile compares it with what the Hub has published (tools/open-compile.ts). It is raised by hand, in
+ * the change that takes something new of that pack. Made from the version beside this pack, a version that was raised and is not published yet would stop every launch. It is a table and not a field of the
+ * manifest, because a Hub refuses a manifest with a field it does not know. What is needed has to exist: this says where it does not.
+ */
+export async function neededProblems(directory = PACK_DIR): Promise<string[]> {
+  const versionIn = async (path: string): Promise<Record<string, string>> => JSON.parse(await readFile(join(directory, path), 'utf8')) as Record<string, string>;
+  const problems: string[] = [];
+  for (const [pack, needed] of Object.entries(await versionIn('tables/needed-packs.json'))) {
+    const { version } = await versionIn(`${pack}/pack.json`);
+    if (needed.localeCompare(version!, 'en', { numeric: true }) > 0) problems.push(`tables/needed-packs.json asks for ${pack} ${needed}, and the one beside this pack is ${version}`);
+  }
+  return problems;
 }
 
 /** The pack's own agent definitions and the writer prompt block embedded in the standalone extension. */
@@ -165,6 +174,11 @@ async function agentFiles(): Promise<Array<{ path: string; text: string }>> {
 
 async function main(): Promise<void> {
   const arg = process.argv[2];
+  if (arg === '--write' || arg === '--check') {
+    const problems = await neededProblems();
+    for (const problem of problems) console.error(problem);
+    if (problems.length) process.exit(1);
+  }
   if (arg === '--write') {
     const { generateBlockSchema } = await import('./testing/gen-block-schema.ts');
     const { generateRecompose } = await import('./testing/gen-recompose.ts');
@@ -210,7 +224,7 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     for (const list of await fieldLists()) if (await readFile(join(PACK_DIR, list.path), 'utf8').catch(() => null) !== list.text) {
-      console.error(`${list.path} does not follow from the files the pack ships: ${RUN_WRITE}`);
+      console.error(`${list.path} is not the field list of the schema the pack ships: ${RUN_WRITE}`);
       process.exit(1);
     }
     const current = await readFile(join(PACK_DIR, 'pack.json'), 'utf8').catch(() => null);
