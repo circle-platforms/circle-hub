@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { autoidOf, LOG_LINE, makeWorld, startArgs, UNJUDGED, WHOLE_RECOMPOSE_RUN, type Options, type Out } from '../testing/flow-bench.ts';
+import { commandOf } from '../testing/step-names.ts';
 import type { ToolRun } from '../tools/pipeline.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import type { WholeRun } from '../functions/whole-run.ts';
@@ -16,6 +17,8 @@ const numbersOf = (autoids: readonly string[]): string => autoids.map((autoid) =
 const workbooks = (w: World): string[] => [...w.merges.values()].map((merge) => numbersOf(merge.cases));
 const calls = (w: World, tool: string): string[] => w.pipelineCalls.filter((call) => call.includes('/' + tool + ' '));
 const startsOf = (w: World, name: string): string[] => w.started.filter((label) => label.startsWith(name));
+/** What people are told that the devices are at work on, one after the other. */
+const waitedFor = (w: World): string[] => [...new Set(w.labels.filter((_, n) => commandOf(w.commands[n]!) === 'download-returns.ts'))].map((name) => name.replace('正在等设备执行', ''));
 /** Four cases in two batches, whose workbooks fit into one. */
 const world = (options: Options = {}) => makeWorld({ cases: 4, batchSize: 2, whole: (batches) => ({ workbooks: [{ batches, seconds: 1200 }], apart: {} }), ...options });
 /** The case fails in these runs, and every other passes in every one. */
@@ -33,6 +36,7 @@ test('when every case has passed, all cases run in one workbook on the records o
   assert.deepEqual(calls(w, 'open-compile.ts').map((call) => [call.includes('--recompose-run ' + WHOLE_RECOMPOSE_RUN), call.includes('--whole ')]), [[true, true]]);
   assert.deepEqual([w.delivered.length, cases.map((c) => c.stage)], [1, ['ready', 'ready', 'ready', 'ready']]);
   assert.ok(w.logs.some((line) => line.startsWith('第 1 次整份执行：4 条用例合成 1 份自动化用例 Excel')), w.logs.join('\n'));
+  assert.deepEqual(waitedFor(w), ['第 1 份', '第 2 份', '全部用例']);
 });
 
 test('no batch runs as a whole before the run of all cases: that comes as soon as each case has passed, in whatever runs', async () => {
@@ -71,7 +75,7 @@ test('a batch beside the workbook of the others that loses its last case does no
 test('a compile of one batch has run as a whole already and has no further run', async () => {
   const w = await world({ batchSize: 4 });
   assert.equal((await w.run(startArgs())).status, 'done');
-  assert.deepEqual([workbooks(w), state().whole], [['0123'], undefined]);
+  assert.deepEqual([workbooks(w), state().whole, waitedFor(w)], [['0123'], undefined, ['自动化用例']]);
 });
 
 test('a case that fails with all the others is analysed with that fact and written again, and the whole runs again', async () => {

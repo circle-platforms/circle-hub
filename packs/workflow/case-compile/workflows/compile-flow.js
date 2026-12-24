@@ -64,6 +64,12 @@ const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
 // For Circle's display: the subagents sent so far by stage, and the total last said for each stage.
 const SENT = { 重组: 0, 编写: 0, 审计: 0, 失败分析: 0 }, SAID = {}
+// The cases of those of them that handed back no result, by the same stages, for the last reply.
+const LOST = { 重组: [], 编写: [], 审计: [], 失败分析: [] }
+// How many of them brought an answer, and how many calls in a row have brought none since: several tell of the model service, one does not.
+let answered = 0, inARow = 0
+// Circle rejects the call of a subagent with a schema that has used up its model requests, with a message and no code. The message names the field of the role that sets their number, and by that name it is known here.
+const REQUESTS_USED_UP = '(maxTurns)'
 // What people see of a stage: the title of its phase, what a subagent of it does with a case, and what is then done with the result. The name of every step, of a command and of a subagent, says what is being
 // done and begins with 正在. Circle takes that word off a step that is over, so the rest has to read well alone. The stage and the task keep the pipeline's own names in commands and in the state.
 const SHOWN = {
@@ -72,21 +78,16 @@ const SHOWN = {
   审计: { title: '审核', doing: (k) => '正在审核 ' + k + ' 号', ended: (k) => '正在记录 ' + k + ' 号的审核结果' },
   失败分析: { title: '失败分析', doing: (k) => '正在分析 ' + k + ' 号为什么没有通过' },
 }
-// The cases of those of them that handed back no result, by the same stages, for the last reply.
-const LOST = { 重组: [], 编写: [], 审计: [], 失败分析: [] }
-// How many of them brought an answer, and how many calls in a row have brought none since: several tell of the model service, one does not.
-let answered = 0, inARow = 0
-// Circle rejects the call of a subagent with a schema that has used up its model requests, with a message and no code. The message names the field of the role that sets their number, and by that name it is known here.
-const REQUESTS_USED_UP = '(maxTurns)'
 // A subagent is named with the mind map's id of its case.
 const named = (name, autoid) => (autoid ? name + ' · ' + autoid : name)
 const shown = (label, autoid) => { const [stage, k] = label.split(' '); return named(SHOWN[stage].doing(k), autoid) }
 const shownEnd = (label) => { const [stage, k] = label.split(' '); return SHOWN[stage].ended(k) }
 // The pipeline's name of a task as people say it, in the log and in the reason of a stop.
 const taskName = (label) => label.replace(/^审计/, '审核')
-// The workbook that the round is at: by its number where the round has several, else by what is in it.
-const bookOf = (s) => (s.merge.batch !== undefined ? '第 ' + s.merge.batch + ' 份' : s.whole?.under_way ? '全部用例' : '自动化用例')
-const excelOf = (s) => bookOf(s) + (s.merge.batch === undefined && s.whole?.under_way ? '的' : '') + ' Excel'
+// The workbook that the round is at: the one of all cases, its number where the compile has several, or the only one.
+const ofAll = (s) => s.whole?.under_way === true && s.whole.books === 1
+const bookOf = (s) => (ofAll(s) ? '全部用例' : s.merge.batch !== undefined ? '第 ' + s.merge.batch + ' 份' : '自动化用例')
+const excelOf = (s) => bookOf(s) + (ofAll(s) ? '的' : '') + ' Excel'
 // The steps of the merge tool (tools/open-merge.ts), by what each does.
 const MERGE_STEP = { start_plan_run: '创建这一份的脚本编写运行', submit_plan: '把自动化用例交给 Hub 检查', build_and_upload_workbook: '生成 Excel', start_merge_run: '创建脚本合并运行', submit_merge: '把 Excel 交给 Hub 检查' }
 // What is done under new versions of the workflows or the manuals with what the compile has.

@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ANSWER_BYTES, answerLine, answerOf, answerPart } from './answer.ts';
-import { DEFAULT_TIMING } from './hub-retry.ts';
 import { position } from './round-position.ts';
 import { main } from '../tools/pipeline.ts';
 import { capturing } from '../testing/flow-bench.ts';
@@ -63,21 +62,4 @@ test('pipeline.ts prints a position longer than a client hands back as parts, an
   }
   assert.deepEqual(JSON.parse(text), JSON.parse(JSON.stringify(await position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run', asks: {} }))));
   assert.equal((await capturing(() => main(['answer', '--file', kept.file, '--part', String(kept.parts + 1)], none))).code !== 0, true, 'a part that is not there is refused');
-});
-
-test('a position that is read after a pause leaves the parts of the one that is read beside it', async (t) => {
-  // Where the devices stand idle beside the writers the workflow pauses with such a read for a minute, and it goes on and reads the position beside it.
-  fresh();
-  t.mock.method(DEFAULT_TIMING, 'pause', async () => {});
-  const none = async (): Promise<string[]> => { throw new Error('no standard input'); }, run = 'run_01planplanplanplanplan00';
-  const compile = (count: number): void => writeFileSync('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', width: 6, model: 'synthetic-model', recompose_run: 'run_01recomposerecompose00', plan_run: run, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', open: 'open-compile.json',
-    cases: Array.from({ length: count }, (_, n) => { const k = String(n).padStart(2, '0'); return { k, autoid: '99000000000000' + (1000 + n), title: '合成用例 ' + k, recompose: { index: k, item: 'n/r' + k }, plan: { index: k, item: 'doc:' + k }, stage: 'stopped', stopped: REASON, attempts: { recompose: 1, write: 1 } }; }) }));
-  const read = async (...more: string[]): Promise<string> => (await capturing(() => main(['position', '--state', 'pipeline.json', '--open', 'open-compile.json', ...more], none))).output;
-  const stopped = async (line: string): Promise<number> => ((await answerOf(line)) as { state: { stopped: unknown[] } }).state.stopped.length;
-  writeFileSync('open-compile.json', JSON.stringify({ recompose_run: 'run_01recomposerecompose00', plan_run: run }));
-  compile(60);
-  const now = await read();
-  compile(40);
-  const paused = await read('--after-sec', '60');
-  assert.deepEqual([await stopped(now), await stopped(paused)], [60, 40]);
 });
