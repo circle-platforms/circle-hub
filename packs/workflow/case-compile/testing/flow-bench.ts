@@ -77,6 +77,8 @@ export interface Options {
   cases?: number; batchSize?: number; hubUrl?: string; slices?: number | ((run: number) => number); card?: boolean;
   /** `run` counts the runs that are read, and one that is read again after a cut counts once more. `merge` is the run itself. */
   verdict?: (run: number, autoid: string, plan: string, merge: string) => string;
+  /** The runs whose results the Hub cannot prove: each of their rows keeps what the runner had reported, has no verdict, and names the fact that is missing for one. */
+  unproven?: (run: number) => boolean;
   /** A run that puts nothing on a device: the Hub does not send it, with the fact it gives, or the executor turns the whole workbook down, of which the Hub gives none (`outcome`). */
   unsent?: (asked: number, cases: readonly string[]) => string | { fact: string; next_action?: string } | { outcome: EffectOutcome } | undefined; abortedRun?: boolean;
   /** A run of which the Hub does not know what came of it, as long as this says so ('unknown'), and one that an administrator has settled without a result ('settled'). */
@@ -395,13 +397,15 @@ export async function makeWorld(options: Options = {}) {
         const job = folder + String(runNumber).padStart(52, '0'), sha256 = 'c'.repeat(64);
         const said = (autoid: string): string => options.says?.(autoid) ?? LOG_LINE, logOf = (autoid: string): string => stamp(0) + '步骤 1：widget init\n' + said(autoid) + '\n' + stamp(JOB_SECONDS) + '运行 ' + runNumber + '\n', sessionOf = (autoid: string): string => 'dut0# widget init\n' + said(autoid) + '\n';
         const source = (text: string) => { const digest = createHash('sha256').update(text).digest('hex'); outputs.set(digest, text); return 'src:' + digest; };
+        const lacking = new Map(options.unproven?.(runNumber) ? rows.filter((row) => row.log !== null).map((row) => [row.item, { runner_verdict: row.verdict, unproven: ['continuity'] }]) : []);
+        for (const row of rows) if (lacking.has(row.item)) Object.assign(row, { verdict: 'inconc', ...lacking.get(row.item) });
         for (const row of rows) {
           if (row.log === null) continue;
           await mkdir(join(out, folder, 'cases', row.item), { recursive: true });
           await writeFile(join(out, row.log), logOf(row.item));
           await writeFile(join(out, row.sessions['dut0.txt']!), sessionOf(row.item));
         }
-        const sealed = rows.map(({ item, verdict, log }) => ({ item, verdict, ...(log === null ? {} : { evidence: { log: source(logOf(item)), sessions: { 'dut0.txt': source(sessionOf(item)) } } }) }));
+        const sealed = rows.map(({ item, verdict, log }) => ({ item, verdict, ...(lacking.has(item) ? { reported_verdict: lacking.get(item)!.runner_verdict, missing_facts: lacking.get(item)!.unproven } : {}), ...(log === null ? {} : { evidence: { log: source(logOf(item)), sessions: { 'dut0.txt': source(sessionOf(item)) } } }) }));
         const binding = { job, plan_run: merge.plan, ended: 'done', outcome: 'effective' };
         jobsOf.set(run, { schema: 'run-jobs@1', run, jobs: [{ ...binding, verification_run: run, items: merge.cases, sha256, frozen: false, rows: sealed }] });
         await writeJson(join(out, 'jobs.json'), jobsOf.get(run));

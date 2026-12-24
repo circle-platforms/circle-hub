@@ -14,6 +14,9 @@ test('run31 keeps the mapped device judgment apart from the Hub no-verdict', () 
   assert.equal(result.history[0].report_check?.mapped_verdict, 'fail');
   assert.equal(result.history[0].verdict, 'inconc');
   assert.deepEqual(rootCause({ notes: { cases: {} } }, result), { sentence: '设备输出不完整，无法判断。', by: 'program' });
+  // The runner had reported a verdict, and the Hub could not prove it: people are told that, and not which fact was missing.
+  const unproven = assemble(['a'], [{ ...dispatch, rows: [{ item: 'a', verdict: 'inconc', reported_verdict: 'pass', missing_facts: ['continuity'] }] } as Dispatch]).cases[0];
+  assert.deepEqual([unproven.status, unproven.pending, rootCause({ notes: { cases: {} } }, unproven)], ['unsettled', ['没能证实这次测试执行的结果'], { sentence: '没能证实这次测试执行的结果。', by: 'program' }]);
 });
 test('run31 does not print internal references from model prose as a user explanation', () => {
   const outcome: CaseOutcome = { autoid: 'a', status: 'unrun', history: [], pending: ['没有取得具名结论'] };
