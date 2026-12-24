@@ -4662,7 +4662,7 @@ test('a batch of which the Hub judges nothing is not asked about down to each ca
   await apart([1, 2, 3], 5);
   const over = await apart([4], 6);
   assert.deepEqual([stagesNow(), state.cases.every((c) => c.stopped === BROKE)], [Array(8).fill('hub_unjudged'), true]);
-  assert.match(over.message, /^用例 04 单独交给 Hub 检查，两次都没有得到结论。它所在的那一批没有一条得到过结论：剩下的 7 条（01、02、03、04、05、06、07）不再逐条交给 Hub，先不放进这一轮，写好的自动化用例留着/);
+  assert.match(over.message, /^用例 04 单独交给 Hub 检查，两次都没有得到结论。它所在的那一份没有一条得到过结论：剩下的 7 条（01、02、03、04、05、06、07）不再逐条交给 Hub，先不放进这一轮，写好的自动化用例留着/);
 
   // Another case alone in each run of the compile, so that two that break the check do not keep the others out of every one.
   const later = await notJudged(4);
