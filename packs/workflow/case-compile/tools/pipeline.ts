@@ -32,7 +32,7 @@ import { carryPlansRun } from '../functions/carry-plans.ts';
 import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-knowledge.ts';
 import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
 import { passesOfFailedPlans } from '../functions/same-plan.ts';
-import { compileRuns, newestVerdicts, printedNothing } from '../functions/device-runs.ts';
+import { compileRuns, newestVerdicts, planIn, printedNothing } from '../functions/device-runs.ts';
 import { absentNote } from '../functions/output-trial.ts';
 import { checksOfRun, isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { gather, isAmong, isPlan, ownFile, planDigest, planText, spread, wholeBytes } from '../functions/plan-files.ts';
@@ -3252,7 +3252,13 @@ const lacksCheck = (c: CaseState): boolean => c.lacks !== undefined && (c.stage 
 export async function renew(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean; recompose?: boolean; opened?: string }, g: Gates): Promise<Step> {
   checkOpen(state, open);
   const ready = (c: CaseState): string => join('cases', c.k, 'ready', `${c.plan.index}.json`);
-  const passed = new Set(state.cases.filter((c) => c.device_passed === true));
+  const passed = new Set(state.cases.filter((c) => c.device_passed === true)), unnoted = state.cases.filter((c) => c.stage === 'ready' && !passed.has(c));
+  // Until 3.43.0 a pass was noted only where another case had failed in the same round. Of the others the returns say it, as long as the plan is the one that ran there.
+  const ranLast = unnoted.length ? await newestVerdicts(process.cwd(), roundDirectories(state), state.plan_dir, state.whole_aside) : null;
+  for (const c of unnoted) {
+    const last = ranLast!.get(c.autoid), ran = last?.verdict === 'pass' ? await planIn(dirname(last.returns), c.plan.item, c.plan.index) : null;
+    if (ran !== null && isPlan(planDigest(await readFile(ready(c))), await readFile(ran.file))) passed.add(c);
+  }
   // What the devices said of the round that is back and has not been reworked yet. The compile may have stopped before it was read.
   const returned = await lastRun(state), latest = returned === null ? null : await rowsOfRound(returned.dir), said = latest === null && !state.cases.some((c) => c.failed_in !== undefined) ? null : await withFailedBefore(state, latest ?? new Map());
   const blamed = culprits([...(said ?? new Map()).values()].map((found) => found.row));

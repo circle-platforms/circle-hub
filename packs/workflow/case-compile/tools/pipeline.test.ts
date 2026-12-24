@@ -3832,6 +3832,20 @@ test('where everything had passed before a renewal, the run for delivery is the 
   assert.deepEqual([state.volume, state.cases.some((c) => c.passed_in !== undefined || c.passed_before !== undefined)], [{ n: 1 }, false]);
 });
 
+// Until 3.43.0 the pass of a case was noted only where another case had failed in the same round. A compile that such a pack left during its run for the delivery lost the passes of its last round, and ran those cases once more.
+test('a renewal during the run for delivery finds in the returns what had passed, as long as the plan is the one that ran there', async () => {
+  const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' }))), changed = state.cases[2]!, openNow = () => JSON.parse(readFileSync(state.open!, 'utf8')) as Record<string, unknown>;
+  await writeFile('open-compile.json', JSON.stringify(OPENED)); await mkdir('plans-1');
+  const plan = (c: CaseState, line: string) => JSON.stringify({ item: c.plan.item, slots: { plan: [{ data: { bucket: line } }] } });
+  for (const c of state.cases) await writeFile(join('plans-1', c.k + '.json'), plan(c, 'as it ran'));
+  await renew(state, OPENED, {}, gates(t.run));
+  await reopen(state, openNow(), undefined, gates(t.run));
+  assert.deepEqual([state.volume, state.plan_dir], [{ n: 1 }, join('deliver-1', 'plan-run')]);
+  for (const c of state.cases) { delete c.device_passed; await writeFile(join('cases', c.k, 'ready', c.k + '.json'), plan(c, c === changed ? 'written anew since' : 'as it ran')); }
+  await renew(state, openNow(), {}, gates(t.run));
+  assert.deepEqual(state.cases.map((c) => [c.stage, c.device_passed, c.passed_before]), [['ready', true, 'returns-1'], ['ready', true, 'returns-1'], ['ready', undefined, undefined]]);
+});
+
 // In a rehearsal on the folder of 156 cases a second renewal gave all 110 plans that had passed and waited for their audit to writers: they named the record of the first, and had its first step.
 // The second time the auditor of the one that was handed in never answered, and the case waits.
 for (const waits of [false, true]) test(`a second renewal carries the plans whose audit was not over, and judges one that was handed in instead of having it written again${waits ? ', also where its auditor never answered' : ''}`, async () => {
