@@ -28,12 +28,12 @@ test('scope headings are declared syntax, never global keywords, ID substrings o
   const text = '## 全局其他文字\n使用者决定：不属于全局声明\n## Global extra\nUser decision: not global\n## 用例 case-ab\n使用者决定：不属于case-a\n## Case case-ab\nUser decision: not case-a\n## case-a（显示标题）\n```text\n使用者决定：这是引用\n用户决定：这是引用\nUser decision: fenced quote\n```\n使用者决定：这是明确记录\n### 未声明的标题\n使用者决定：没有明确归属\n';
   assert.deepEqual(extractScopeUserRulings(text, new Set(['case-a']), 'case-a'), [{ target: 'case-a', ruling: '使用者决定：这是明确记录' }]);
 });
-test('scope rulings accept both English and Chinese declared headings and all three ruling prefixes', () => {
+test('scope rulings accept both English and Chinese declared headings, all three ruling prefixes and a colon of either width', () => {
   const text = [
     '# Scope',
     '## Global',
     'User decision: use ipv4 only',
-    '- 用户决定：跳过对端重启',
+    '- 用户决定:跳过对端重启',
     '## Case case-a (display)',
     '- User decision: keep default port',
     '使用者决定：保留原超时',

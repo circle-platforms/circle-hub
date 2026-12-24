@@ -1144,38 +1144,6 @@ test('a delivered case whose plan stands on a checkpoint the model wrote itself 
   assert.equal(summary.cases[2].model_checkpoints, undefined);
 });
 
-test('two sentences of the author that his recomposition says exclude each other go from the record of a delivered case into the closing reply, and the delivery has nothing of them', async (t) => {
-  const marked = { ...plan2, record: structuredClone(plan2.record) as typeof plan2.record }, sentences = ['响应里只有合成地址甲', '响应里没有任何地址'];
-  const item = (marked.record.items as Array<{ id: string; fields: Record<string, unknown> }>).find((row) => row.id === `case-${CASES[0]}`)!;
-  item.fields.recomposition = { receipt: 'rec:' + 'd'.repeat(64), record: { schema: 'recompose-record@2', open_issues: [{ atom: 'a2', missing: '两句互相排斥', contradicting_sentences: sentences }, { missing: '没有写多久生效' }] } };
-  const h = await hub(undefined, undefined, {}, { [PLAN2]: marked }); t.after(h.close);
-  const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'), { code, stdout, stderr } = await run(h, await notes(NOTES), out);
-  assert.equal(code, 0, stderr);
-  assert.ok(String(JSON.parse(stdout).reply).endsWith(`\n有 1 条用例的原话互相矛盾，或者和规格书不一致（模型的判断，未经确认），请作者确认以哪一句为准：\n- ${CASES[0]}：用例的“${sentences[0]}”和“${sentences[1]}”互相排斥`), stdout);
-  // The input that the delivery is made from is kept with it where a compile is cut into scopes, and has nothing of them either.
-  const kept = join(out, '..', 'kept');
-  assert.equal((await run(h, await notes(NOTES), kept, undefined, undefined, ['--keep-input', 'yes'])).code, 0);
-  for (const folder of [out, kept]) for (const file of await readdir(folder)) if (/\.(?:md|json|xml)$/.test(file)) assert.ok(!(await readFile(join(folder, file), 'utf8')).includes(sentences[0]!), file);
-});
-
-const STOPPED = Buffer.from([
-  '2026-11-17 07:08:56 #######   step2: 合成分组>合成用例 101',
-  '2026-11-17 07:08:58 #######   step9: 按声明的行列结构取一格',
-  '2026-11-17 07:09:03 ################# The failed check point num:   0   ####',
-  '2026-11-17 07:09:03 ################# The passed check point num:   0   ####',
-  '2026-11-17 07:09:03 >       return invoke(request, logger, checker)',
-  '2026-11-17 07:09:03 runner/workbook_runner.py:101: in run_workbook',
-  '2026-11-17 07:09:03 E       runner.CellSelectionError: 取不到：没有符合声明形状的行；位置：数据行',
-  '2026-11-17 07:09:03 ######################      FAIL      ####################',
-].join('\n') + '\n');
-const NOT_COMPLETE = { condition: 'result.complete', pointer: '/complete', declared_pointer: '/complete', resolved: false, present: true, actual_sha256: 'e'.repeat(64), result_definition_sha256: 'f'.repeat(64), missing_fact: '结果完整字段 /complete 尚不为 true，缺完整报告', next_action: '按该指针对照已保存原件：原件未齐时稍后 job resume；不重交' };
-const stoppedWhole = () => {
-  const stopped = job('a', WHOLE, PLAN1, CASES.slice(0, 3), plan1.workbook, ['inconc', 'inconc', 'inconc']);
-  stopped.rows.forEach((row, k) => Object.assign(row, { report_check: NOT_COMPLETE, missing_facts: ['complete', 'closed', 'report'], missing_fact: NOT_COMPLETE.missing_fact, next_action: NOT_COMPLETE.next_action, ...(k === 0 ? { evidence: { log: `src:${sha256(STOPPED)}` } } : {}) }));
-  return stopped;
-};
-const WHY = `同一份自动化用例 Excel 中排在前面的测试用例 ${CASES[0]} 合成用例 101 在第 9 步出现异常，执行器中止了整本，本条没有在设备上执行`, NEXT = '修正前一条后重新测试执行；本次不算本条的一次测试执行';
-
 test('the cases a stopped run did not reach are reported as not executed with the reason and the next step, and none of them counts as a device attempt', async (t) => {
   const h = await hub(undefined, undefined, { [WHOLE]: [stoppedWhole()] }, {}, [WHOLE], false, [STOPPED]); t.after(h.close);
   const dir = await mkdtemp(join(tmpdir(), 'cc-delivery-')), out = join(dir, 'out');

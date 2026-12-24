@@ -60,9 +60,10 @@ export function extractScopeUserRulings(scopeText: string, caseIds: ReadonlySet<
   const result: Array<{target: string; ruling: string}> = [];
   const seen = new Set<string>();
   for (const {target, line} of linesOfCases(scopeText, caseIds, fallbackTarget)) {
-    const marked = /^ {0,3}(?:[-*+] +)?((?:User decision: |用户决定：|使用者决定：).+)$/.exec(line);
+    const marked = /^ {0,3}(?:[-*+] +)?((?:User decision: |(?:用户决定|使用者决定)[：:]).+)$/.exec(line);
     if (!marked) continue;
-    const ruling = marked[1], key = JSON.stringify([target, ruling]);
+    // The colon of either width is the user's: a line with the narrow one was no decision, and the launch asked for it again.
+    const ruling = marked[1]!.replace(/^(用户决定|使用者决定):/, '$1：'), key = JSON.stringify([target, ruling]);
     if (!seen.has(key)) { seen.add(key); result.push({target, ruling}); }
   }
   return result;

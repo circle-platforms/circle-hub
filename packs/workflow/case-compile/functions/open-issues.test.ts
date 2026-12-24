@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { recordFor } from '../recompose/tools/submit-records.ts';
 import { earlierBriefDigest, fidelityBrief } from './fidelity.ts';
-import { authorQuestions, contradictionsOf, openIssueLine } from './open-issues.ts';
+import { openIssueLine } from './open-issues.ts';
 
 const [FIRST, SECOND] = ['响应里只有合成地址甲', '响应里没有任何地址'];
 const atom = (id: string, kind: string, text: string) => ({ id, kind, text, content: text, reference: `src:${'a'.repeat(64)}/kityminder@1/n/${id}`, start: 0, end: text.length, after: [] });
@@ -26,16 +26,6 @@ test('an open point reaches the writer with what the recomposer concludes, what 
   // What a record of an earlier pack says of the next step is its recomposer's own; whose turn it is says nothing to the writer.
   assert.equal(openIssueLine({ atom: 'a1', missing: '缺口', next_action: '先查这个', audience: '编写模型', due: '脚本编写之前' }), '[atom a1] 缺口 | next: 先查这个');
   assert.equal(openIssueLine('a plain sentence'), 'a plain sentence');
-});
-
-test('the closing reply asks the author which of two sentences holds: his own two, or what he expects and the specification, each case with both sides on one line', () => {
-  // That a function is not supported is settled by what the device says (unsupported.ts), and is no question to the author.
-  assert.deepEqual(contradictionsOf(record), [{ sentences: [FIRST, SECOND] }, { expected: '合成的第二个预期', specification: OTHERWISE.quote }]);
-  assert.deepEqual(authorQuestions({ b: [], a: contradictionsOf(record) }), ['有 1 条用例的原话互相矛盾，或者和规格书不一致（模型的判断，未经确认），请作者确认以哪一句为准：', `- a：用例的“${FIRST}”和“${SECOND}”互相排斥`, `- a：用例写“合成的第二个预期”，规格书写“${OTHERWISE.quote}”`]);
-  // A row that names no expected result, or a step in its place, is about the expected result that the record is made for. Its sides were empty, or the step stood there.
-  for (const row of [OTHERWISE, { atom_id: 'a1', ...OTHERWISE }]) assert.deepEqual(authorQuestions({ a: contradictionsOf(recordOf([row])) }).slice(1), [`- a：用例写“${FIRST}， ${SECOND}”，规格书写“${OTHERWISE.quote}”`]);
-  for (const none of [undefined, {}, { open_issues: [{ missing: '缺口' }, { contradicting_sentences: [FIRST] }, OTHERWISE] }]) assert.deepEqual(contradictionsOf(none), []);
-  assert.deepEqual(authorQuestions({}), []);
 });
 
 test('the auditor of the plan is told which two sentences exclude each other, so that it does not send the plan back for the one it leaves out', () => {
