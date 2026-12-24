@@ -776,6 +776,11 @@ test('an analyst is given the log of another run in which the same plan passed',
   const [first, second] = asked as [(typeof asked)[number], (typeof asked)[number]], LINE = /\n\nThe same plan passed in another run of this compile\. The log of that run: (\S+)\n\n/;
   assert.deepEqual([asked.length, first.autoid, LINE.test(first.prompt), second.autoid], [2, autoidOf(1), false, autoidOf(0)]);
   assert.ok(existsSync(LINE.exec(second.prompt)![1]!), second.prompt);
+  // Where the first round froze other rules of the executor than the run for delivery this is said with it.
+  asked.length = 0;
+  const other = await makeWorld({ cases: 2, rules: (dir) => (dir === 'plan-run' ? '1' : '2').repeat(64), verdict: (run, autoid) => (run === (autoid === autoidOf(1) ? 1 : 3) ? 'fail' : 'pass'), attributor: ({ prompt, autoid }) => { asked.push({ prompt, autoid }); return undefined; } });
+  assert.equal((await other.run(startArgs())).status, 'done');
+  assert.match(asked[1]!.prompt, /\n\nThe same plan passed in another run of this compile\. The executor had other rules in that run\. The log of that run: \S+\n\n/);
 });
 
 // The owner wants no list of such words in what an analyst reads (2026-12-24): the program looks for them in what was handed in.
@@ -1641,6 +1646,21 @@ const leftOutOf = (w: World): string[] => w.pipelineCalls.filter((call) => call.
 const writersOf = (w: World, n: number): string[] => writersBriefs(w.pipelineCalls).filter((call) => call.includes(' ' + autoidOf(n) + ' '));
 const labelsOf = (w: World, name: string): number => w.started.filter((label) => label.startsWith(name)).length;
 const caseOf = (n: number) => readJson('pipeline.json').cases[n] as { stage: string; excluded?: string; stopped?: string; stop_kind?: string; next_round?: true; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; review: string[] };
+
+test('which test hosts were not read is told where a launch opens its first run and where it renews the compile, once for each thing the Hub says, and nothing where all were', async () => {
+  let unread: string | undefined = 'bed-a/client0 这次没能连上设备（原因在管理员记录里）', changed: string[] = [], refusing = true;
+  const w = await makeWorld({ cases: 2, unread: () => unread, inputs: () => (changed.length ? { changed } : undefined), verdict: (run) => (run === 1 ? 'fail' : 'pass'),
+    intercept: (tool) => (tool === 'open-merge.ts' && refusing ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成。' } : undefined) });
+  const told = async (): Promise<string[]> => { const mark = w.logs.length; await w.run(startArgs()); return w.logs.slice(mark).flatMap((line) => line.match(/测试主机没有都读到：[^。]+/g) ?? []); };
+  assert.deepEqual(await told(), ['测试主机没有都读到：' + unread]);
+  // The renewal opens a run, and the rework of the round after it another one.
+  changed = ['pack']; refusing = false;
+  assert.deepEqual(await told(), ['测试主机没有都读到：' + unread], w.logs.join('\n'));
+  assert.equal(inPipeline(w.commands, 'rework').length > 0, true);
+  const all = await makeWorld({ cases: 1 });
+  await all.run(startArgs());
+  assert.deepEqual(all.logs.filter((line) => line.includes('没有都读到')), []);
+});
 
 // On 2026-12-24 a renewal under new manuals handed 18 records in one after the other, each in 25 seconds: two commands of five minutes that said nothing of how far they were, and no audit began before both were over.
 test('what a renewal took along goes on in short commands that say how far it is, and the audits that come due begin beside them', async () => {

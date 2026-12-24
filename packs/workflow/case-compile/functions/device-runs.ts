@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { commandPath, policyOf, type BriefKnowledge, type BriefPolicy } from './authoring-brief.ts';
 import { SCOPES } from './compile-schedule.ts';
+import { otherRulesThan } from './executor-rules.ts';
 import { beginningMissing } from './failure-packet.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { misreadChecks, replyOwner } from './host-reply.ts';
@@ -38,8 +39,9 @@ export interface RunStep {
  * One run of one case. `round` counts the rounds of the compile that reached a device, from 1; `returns` is the directory of its device returns and `plan` the file of the plan that ran.
  * A pass whose checks were given the reply of another command says nothing of the plan, and its verdict is inconc here, with `misread`. `beginning_missing`: the log came back without its first steps.
  * `sent`: the lines its plan sends to the devices, without its cleanup, where the plan was read. The steps of a log have those of the runner as well, and the steps of a session have not.
+ * `other_rules`: the executor has published other rules since (executor-rules.ts).
  */
-export interface CaseRun { case: string; round: number; verdict: string; returns: string; plan: string; log: string; steps: readonly RunStep[]; sent?: readonly string[]; misread?: true; beginning_missing?: true }
+export interface CaseRun { case: string; round: number; verdict: string; returns: string; plan: string; log: string; steps: readonly RunStep[]; sent?: readonly string[]; misread?: true; beginning_missing?: true; other_rules?: true }
 /** One answer of a device to a command that only reads: the command as it was sent, the answer line by line, and the file it stands in. */
 export interface PastOutput { case: string; round: number; verdict: string; command: string; lines: string[]; log: string }
 
@@ -193,7 +195,7 @@ export async function returnsDigest(root: string): Promise<string | null> {
 export async function compileRuns(params: { root: string; run: string; knowledge: BriefKnowledge | null; own?: Pick<ReadonlySet<string>, 'has'>; others?: false }): Promise<{ runs: CaseRun[]; placeOf: (command: string) => string | null }> {
   const { root, knowledge } = params, run = resolve(root, params.run), build = await buildOf(dirname(run)), frozen = await json(join(run, 'run.json')), policy = policyOf(isRecord(frozen) ? frozen.command_policy : undefined);
   const profile = await json(join(run, 'sources', 'profile.json')), calls = { allowed: (isRecord(profile) && Array.isArray(profile.allowed) ? profile.allowed.filter(isRecord) : []) as never }, onHost = hostShellOf(calls), deviceLine = deviceLineOf(calls);
-  const placeOf = readPlaces(knowledge, policy);
+  const placeOf = readPlaces(knowledge, policy), underOther = await otherRulesThan(run);
   const runs: CaseRun[] = [];
   for (const { state, rounds } of await statesIn(root)) {
     const planOf = new Map(state.cases.filter(isRecord).map((c) => [String(c.autoid), isRecord(c.plan) ? { item: String(c.plan.item), index: String(c.plan.index) } : null]));
@@ -202,6 +204,7 @@ export async function compileRuns(params: { root: string; run: string; knowledge
       const returned = await roundReturns(join(root, round)).catch(() => []);
       if (returned.length) n++;
       if (await buildOf(join(root, round)) !== build) continue;
+      const other = returned.length > 0 && await underOther(join(root, round));
       for (const batch of returned) {
         const job = (batch.index.jobs as unknown[]).filter(isRecord).findLast((one) => Array.isArray(one.rows))!;
         for (const row of (job.rows as unknown[]).filter(isRecord).map((one) => asItEnded(one, batch.index))) {
@@ -214,7 +217,7 @@ export async function compileRuns(params: { root: string; run: string; knowledge
           const steps = sessions.length && ran ? await stepsOfSessions({ index: batch.index, row, log, sessions, dir: relative(root, batch.dir), plan: ran.plan, planRun: typeof job.plan_run === 'string' ? job.plan_run : '', read, onHost, deviceLine }).catch(() => null) ?? logged : logged;
           const misread = row.verdict === 'pass' && log !== null && misreadChecks(log, 'passed').length > 0;
           const sent = ran ? sentToDevices(ran.plan, onHost) : null;
-          if (steps?.length) runs.push({ case: autoid, round: n, verdict: misread ? 'inconc' : String(row.verdict ?? ''), ...(sent ? { sent } : {}), ...(misread ? { misread } : {}), ...(steps === logged && beginningMissing(log ?? '') ? { beginning_missing: true as const } : {}), returns: relative(root, batch.dir), plan: ran ? relative(root, ran.file) : '', log: typeof row.log === 'string' ? join(relative(root, batch.dir), row.log) : '', steps: steps.map((step) => { const place = step.host ? null : placeOf(step.command); return place === null ? step : { ...step, reads: place }; }) });
+          if (steps?.length) runs.push({ case: autoid, round: n, verdict: misread ? 'inconc' : String(row.verdict ?? ''), ...(sent ? { sent } : {}), ...(misread ? { misread } : {}), ...(steps === logged && beginningMissing(log ?? '') ? { beginning_missing: true as const } : {}), ...(other ? { other_rules: true as const } : {}), returns: relative(root, batch.dir), plan: ran ? relative(root, ran.file) : '', log: typeof row.log === 'string' ? join(relative(root, batch.dir), row.log) : '', steps: steps.map((step) => { const place = step.host ? null : placeOf(step.command); return place === null ? step : { ...step, reads: place }; }) });
         }
       }
     }

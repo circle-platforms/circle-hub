@@ -321,10 +321,14 @@ async function opening(command, label) {
   }
   return Object.assign(ran, { minutes: Math.max(1, Math.round((waited + (Number(lastJson(ran.output)?.waited_seconds) || 0)) / 60)) })
 }
+// What a tool tells people beside its answer, a line each. The same line is said once in a launch.
+const NOTED = new Set()
+const tellNotes = (value) => { for (const line of Array.isArray(value.notes) ? value.notes : []) if (!NOTED.has(line)) { NOTED.add(line); over(String(line)) } }
 async function pipeline(words, label, judge, run = sh) {
   const ran = await run(nodeCmd('pipeline.ts') + ' ' + words + (judge === undefined ? '' : ' ' + services(judge)), label)
   const value = await whole(ran, label)
   if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts ' + words.split(' ')[0])
+  tellNotes(value)
   return value
 }
 /** `batch`: the one batch that is asked about, where the round is at several. */
@@ -540,6 +544,7 @@ async function openCompile() {
   if (ran.code === EX.OK && dec?.schema === 'open-compile-ready@1') {
     over('运行已创建' + (dec.part ? '，第 ' + dec.part.number + ' 部分，共 ' + dec.part.total + ' 部分' : '') + (dec.cases ? '：共 ' + dec.cases + ' 条用例' + (dec.batches > 1 ? '，分 ' + dec.batches + ' 份做测试执行' : '') : ''), 'step')
     if (judge !== 'plumb') over(judge === 'model' ? '自动化用例由通用大模型审核，不使用 Plumb' : '自动化用例由外部服务 Jev 判断，测试步骤、命令和手册片段会发给它')
+    tellNotes(dec)
     return
   }
   if (ran.code !== EX.OK && dec?.schema === 'open-compile-decision@1') {
@@ -717,9 +722,9 @@ async function analyze(g, s, rows, meanwhile = false) {
   let noting = Promise.resolve()
   const analyseOne = async ({ row: r, prompt }) => {
     const label = '失败分析 ' + r.k
-    const before = r.whole?.before, passed = r.whole !== undefined
-      ? r.whole.cases + ' cases of this compile stood in one workbook in this run.' + (before ? ' The same plan passed before in a workbook of ' + before + (before === 1 ? ' case' : ' cases') + (r.passed_log === undefined ? '' : '. The log of that run: ' + r.passed_log) + '.' : '') + '\n\n'
-      : r.passed_log === undefined ? '' : 'The same plan passed in another run of this compile. The log of that run: ' + r.passed_log + '\n\n'
+    const before = r.whole?.before, rules = r.passed_other_rules ? ' The executor had other rules in that run.' : '', passed = r.whole !== undefined
+      ? r.whole.cases + ' cases of this compile stood in one workbook in this run.' + (before ? ' The same plan passed before in a workbook of ' + before + (before === 1 ? ' case.' : ' cases.') + rules + (r.passed_log === undefined ? '' : ' The log of that run: ' + r.passed_log + '.') : '') + '\n\n'
+      : r.passed_log === undefined ? '' : 'The same plan passed in another run of this compile.' + rules + ' The log of that run: ' + r.passed_log + '\n\n'
     const result = await invokeAgent(prompt + '\n\n' + passed + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) })
     const note = (answer) => sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '正在保存 ' + r.k + ' 号的失败分析')
     let words
@@ -947,7 +952,7 @@ const inputWord = (what) => INPUT_WORDS[what] ?? (String(what).startsWith('sourc
 async function inputsNow() {
   const ran = await sh(nodeCmd('pipeline.ts') + ' inputs --state ' + q(root.state) + ' ' + HUB + ' --open ' + q(root.open) + ' ' + ONE(), '正在检查脑图、手册和工作流有没有更新'), value = lastJson(ran.output)
   if (ctx.part && ran.code !== EX.OK) throw toolStop(ran, 'pipeline.ts inputs')
-  if (ran.code === EX.OK && value !== null && Array.isArray(value.changed) && Array.isArray(value.unknown)) return value
+  if (ran.code === EX.OK && value !== null && Array.isArray(value.changed) && Array.isArray(value.unknown)) { tellNotes(value); return value }
   return { changed: [], unknown: [{ what: 'hub', reason: clip(firstLine(ran.output) || '检查工具没有给出结果（退出码 ' + ran.code + '）', 200) }] }
 }
 

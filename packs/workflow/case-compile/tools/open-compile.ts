@@ -1,5 +1,5 @@
 import { parseSuccessors } from '../functions/delivery.ts';
-import { buildComparisonAvailable, installBinding, sameBuild, verifiedInstallJob, verifyInstalledBuild } from '../functions/install-readiness.ts';
+import { installBinding, readingsOf, sameBuild, unreadOf, verifiedInstallJob, verifyInstalledBuild } from '../functions/install-readiness.ts';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -161,7 +161,7 @@ export function specBindingProblems(binding: SpecBinding, index: number, texts: 
 }
 export interface CompileBatch { batch: number; total: number; count: number; cases: string[] }
 interface InstallReceipt { run: string; job: string; build: string }
-export interface Opened { installation?: InstallReceipt; booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; /** Whether the batches are the ones the Hub's record of the plan run names (the record was read). */ batchesRead: boolean }
+export interface Opened { installation?: InstallReceipt; booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; /** Whether the batches are the ones the Hub's record of the plan run names (the record was read). */ batchesRead: boolean; /** What the Hub says of the devices of the booking that it did not read, none of them under test. */ unread?: string }
 /**
  * The machine-readable part of an answer of the Hub that was kept as text (a saved answer file, the output of a tool that printed the answer):
  * the JSON after the last heading of the block the Hub writes for the model. `marked` refuses a text without that heading, for a file that
@@ -431,33 +431,30 @@ function bookedTargets(booking: string, envelope: Record<string, unknown> | null
   return targets.every(label => grants.has('bed/' + label)) ? targets : [];
 }
 
-/** Use only observations of the current booking, with a complete reading of every declared target. */
-export function currentTargetBuilds(booking: string, envelope: Record<string, unknown> | null, fresh: Record<string, unknown>, bookingRun: Record<string, unknown> | null): Array<{ label: string; build: string }> | null {
+/** What the Hub has just read of the devices under test of a booking: the build of each, or the names of those (`missing`) that it read none of. None is named where the answer is not of this booking and its devices. `unread`: what the Hub says of the devices that it did not read. */
+export type TargetBuilds = ({ builds: Array<{ label: string; build: string }> } | { builds: null; missing: string[] }) & { unread?: string };
+/** Use only observations of the current booking, with a reading of every declared target. */
+export function currentTargetBuilds(booking: string, envelope: Record<string, unknown> | null, fresh: Record<string, unknown>, bookingRun: Record<string, unknown> | null): TargetBuilds {
   return buildReadings(booking, envelope, fresh, bookedTargets(booking, envelope, bookingRun));
 }
-function buildReadings(booking: string, envelope: Record<string, unknown> | null, fresh: Record<string, unknown>, targets: string[] | undefined): Array<{ label: string; build: string }> | null {
-  const held = activeBookingsOf(envelope).get(booking)?.devices;
-  const devices = fresh.devices;
-  if (fresh.run !== booking || fresh.schema !== 'run-inputs@1' || !held || !isRecord(devices) || devices.reason ||
-      (devices.changed !== null && typeof devices.changed !== 'boolean') ||
-      !Array.isArray(devices.now) || devices.now.length === 0 || devices.now.some(row => !isRecord(row) || typeof row.label !== 'string' || !held.has(row.label))) return null;
-  const rows = devices.now;
-  if (new Set(rows.map(row => row.label)).size !== rows.length) return null;
-  if (targets === undefined) {
-    // Older runs may not contain the typed manifest. Their original complete-reading requirement still applies.
-    if (typeof devices.changed !== 'boolean' || rows.some(row => typeof row.build !== 'string' || !row.build.trim())) return null;
-    return rows.map(row => ({ label: String(row.label), build: String(row.build) }));
-  }
-  if (!targets.length || targets.some(label => !held.has(label)) || !buildComparisonAvailable(devices, new Set(targets))) return null;
-  const observed: Array<{ label: string; build: string }> = [];
-  for (const label of targets) {
-    const row = rows.find(row => row.label === label);
-    if (typeof row?.build !== 'string' || !row.build.trim()) return null;
-    observed.push({ label, build: row.build });
-  }
-  // The Hub's aggregate change comparison may be unknown when an auxiliary device has no version field.
-  return observed;
+function buildReadings(booking: string, envelope: Record<string, unknown> | null, fresh: Record<string, unknown>, targets: string[] | undefined): TargetBuilds {
+  const held = activeBookingsOf(envelope).get(booking)?.devices, read = held === undefined ? null : readingsOf(fresh, booking, held), said = unreadOf(fresh), unread = said === undefined ? {} : { unread: said };
+  const none = { builds: null, missing: [], ...unread };
+  if (read === null || held === undefined) return none;
+  const of = (labels: readonly string[]): TargetBuilds => {
+    const missing = labels.filter((label) => typeof read.get(label) !== 'string');
+    return missing.length ? { builds: null, missing, ...unread } : { builds: labels.map((label) => ({ label, build: read.get(label)! })), ...unread };
+  };
+  // Older runs may not contain the typed manifest. Which devices are under test is not known then, so their original complete-reading requirement still applies.
+  if (targets === undefined) { const all = of([...read.keys()]); return read.size && said === undefined && isRecord(fresh.devices) && typeof fresh.devices.changed === 'boolean' && all.builds ? all : none; }
+  // A test host that was not read is no question of the build. Until 3.43.1 one that was switched off kept a compile from being opened, although both devices under test had been read.
+  return targets.length && targets.every((label) => held.has(label)) ? of(targets) : none;
 }
+/** Names the devices under test that have no build, with what the Hub says of those it did not read. `targets`: all of them, for where it is not known which were not read. */
+const targetsUnread = ({ missing, unread }: { missing: string[]; unread?: string }, targets: readonly string[]): BookingRefusal =>
+  ofKind({ kind: 'build_unread', devices: missing.length ? missing : [...targets] }, new BookingRefusal('temporarily_unavailable', `${missing.length ? `没有读到被测设备 ${missing.join('、')} 的构建` : '未读到本次预订下所有被测设备的构建'}${unread === undefined ? '' : `：${unread}`}`, '检查设备读取通道'));
+/** What people are told of the devices that the Hub did not read where the compile goes on: they are none under test. */
+export const hostsUnread = (said: string): string => `测试主机没有都读到：${said}`;
 
 const observationMap = (envelope: Record<string, unknown> | null) => new Map(
   (isRecord(envelope?.context) && Array.isArray(envelope.context.observations) ? envelope.context.observations.filter(isRecord) : [])
@@ -553,8 +550,8 @@ async function requireInstaller(call: CallTool, booking: string) {
   }
 }
 
-/** Look only at install runs of this booking. A continuation never submits an install request. */
-async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: string, listed: ToolAnswer, readRun: ReadRun): Promise<InstallReceipt | undefined> {
+/** Look only at install runs of this booking. A continuation never submits an install request. `unread`: what the Hub says of the devices of the booking that it did not read, none of them under test. */
+async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: string, listed: ToolAnswer, readRun: ReadRun): Promise<{ installation?: InstallReceipt; unread?: string }> {
   if (options.installRun !== undefined && (!options.build || !options.booking || !RUN_ID.test(options.installRun))) {
     throw new NotReady('--install-run 需要装构建运行号和同次的 --booking、--build', SYSEXITS.EX_USAGE);
   }
@@ -581,16 +578,17 @@ async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: s
       await requireInstaller(call, booking);
     }
     const job = verifiedInstallJob(binding, jobs);
-    verifyInstalledBuild(binding, await options.inputsNow?.(booking) ?? null);
+    const fresh = await options.inputsNow?.(booking) ?? null, unread = unreadOf(fresh);
+    verifyInstalledBuild(binding, fresh);
     const rows = listed.envelope?.booking_documents;
     if (!Array.isArray(rows) || rows.length !== 1 || !isRecord(rows[0]) || typeof rows[0].manifest !== 'string' ||
         !rows[0].manifest.endsWith('@' + binding.inventory)) {
       throw ofKind({ kind: 'executor_unset' }, new BookingRefusal('temporarily_unavailable', '没有唯一的用例执行器绑定到装构建时的清单', '请管理员检查用例执行器覆盖的设备和清单修订'));
     }
-    return { run, job, build: target };
+    return { installation: { run, job, build: target }, ...(unread === undefined ? {} : { unread }) };
   }
   const build = options.build;
-  if (!build || !options.inputsNow) return;
+  if (!build || !options.inputsNow) return {};
   const fresh = await options.inputsNow(booking);
   if (!isRecord(fresh?.devices)) {
     if (Array.isArray(listed.envelope?.booking_documents) && !listed.envelope.booking_documents.length) {
@@ -599,16 +597,14 @@ async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: s
     throw ofKind({ kind: 'build_unread', devices: [...held?.devices ?? []] }, new BookingRefusal('temporarily_unavailable', '无法确认预订设备当前的构建', '请检查预订和设备读取通道'));
   }
   const bookingRun = await readRun(booking);
-  const rows = currentTargetBuilds(booking, listed.envelope, fresh, bookingRun);
-  if (rows === null) {
-    throw ofKind({ kind: 'build_unread', devices: bookedTargets(booking, listed.envelope, bookingRun) ?? [...held?.devices ?? []] }, new BookingRefusal('temporarily_unavailable', '未读到本次预订下所有被测设备的构建', '检查设备读取通道'));
-  }
-  if (rows.every(row => sameBuild(row.build, build))) return;
+  const read = currentTargetBuilds(booking, listed.envelope, fresh, bookingRun);
+  if (read.builds === null) throw targetsUnread(read, bookedTargets(booking, listed.envelope, bookingRun) ?? [...held?.devices ?? []]);
+  if (read.builds.every(row => sameBuild(row.build, build))) return read.unread === undefined ? {} : { unread: read.unread };
   await requireInstaller(call, booking);
   throw ofKind({ kind: 'build_other', build }, new BookingRefusal('temporarily_unavailable', `设备构建与目标 ${build} 不同`, '沿用本次预订，通过 bed-install 安装目标构建，再带 install_run 启动编译'));
 }
 
-export async function resolveCompileContext(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun: ReadRun = async () => null): Promise<{ installation?: InstallReceipt; booking: string; product?: string; build: string; version?: string; documents: CompileDocuments; undecided?: string[] }> {
+export async function resolveCompileContext(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun: ReadRun = async () => null): Promise<{ installation?: InstallReceipt; booking: string; product?: string; build: string; version?: string; documents: CompileDocuments; undecided?: string[]; unread?: string }> {
   const pickActiveBooking = async (): Promise<string> => {
     const overview = await call('list_task_packs', {});
     if (overview.failed) throw listFailure(overview);
@@ -642,8 +638,8 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
   const packs = Array.isArray(listedAnswer.envelope?.packs) ? listedAnswer.envelope.packs.filter(isRecord) : [];
   let frozenBooking: Promise<Record<string, unknown> | null> | undefined;
   const readContextRun: ReadRun = run => run === booking ? (frozenBooking ??= readRun(run)) : readRun(run);
-  let installation: InstallReceipt | undefined;
-  try { installation = await checkTargetBuild(call, options, booking, listedAnswer, readContextRun); }
+  let installation: InstallReceipt | undefined, unread: string | undefined;
+  try { ({ installation, unread } = await checkTargetBuild(call, options, booking, listedAnswer, readContextRun)); }
   catch (cause) { throw new BuildNotReady(booking, cause); }
   await checkReadiness(packs, skillsRoot, plumb, jev);
   if (options.autoid !== undefined && (options.scope !== undefined || options.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
@@ -668,13 +664,13 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
   if (build === undefined) {
     const targets = bookedTargets(booking, listedAnswer.envelope, bookingRun);
     if (targets !== undefined && options.inputsNow) {
-      const observed = current && buildReadings(booking, listedAnswer.envelope, current, targets);
-      if (!observed) throw new BuildNotReady(booking, ofKind({ kind: 'build_unread', devices: targets }, new BookingRefusal('temporarily_unavailable', '未读到本次预订下所有被测设备的构建', '检查设备读取通道')));
-      build = buildOfRows(observed)!;
+      const observed = buildReadings(booking, listedAnswer.envelope, current ?? {}, targets);
+      if (observed.builds === null) throw new BuildNotReady(booking, targetsUnread(observed, targets));
+      build = buildOfRows(observed.builds)!; unread = observed.unread;
     } else build = buildReadNow(current) ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
   }
   const reuseRun = options.reuse !== undefined && options.product === undefined ? await readRun(options.reuse.run) : null, { product, version, undecided } = await resolveProductAndVersion(call, packs, options, reuseRun);
-  return { booking, ...(installation ? { installation } : {}), ...(product !== undefined ? { product } : {}), build, ...(version ? { version } : {}), documents, ...(undecided ? { undecided } : {}) };
+  return { booking, ...(installation ? { installation } : {}), ...(product !== undefined ? { product } : {}), build, ...(version ? { version } : {}), documents, ...(undecided ? { undecided } : {}), ...(unread === undefined ? {} : { unread }) };
 }
 // What the tool says to stderr each time it asks the Hub again. Circle puts stderr and stdout into one output, so the flow leaves the lines that begin with it out of what it reads.
 const WAIT_NOTE = '等待：';
@@ -848,7 +844,7 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   const batches: CompileBatch[] = Array.isArray(planGroup?.batches)
     ? (planGroup.batches as CompileBatch[])
     : [{ batch: 1, total: 1, count: itemCount, cases: planItems.map((item) => (isRecord(item) && isRecord(item.fields) && typeof item.fields.autoid === 'string' ? item.fields.autoid : '')).filter(Boolean) }];
-  return { booking, product, build, ...(context.installation ? { installation: context.installation } : {}), ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches, batchesRead: frozen !== null };
+  return { booking, product, build, ...(context.installation ? { installation: context.installation } : {}), ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches, batchesRead: frozen !== null, ...(context.unread === undefined ? {} : { unread: context.unread }) };
 }
 
 function scopeFrom(path: string | undefined): OpenOptions['scope'] {
@@ -889,7 +885,7 @@ export async function openCompileToFile(input: { hub: string; bearer: string; pl
   // Against a Hub the batches have to be the Hub's: a compile that guessed them would merge other batches than the Hub judges, and find out after every case is written.
   if (connect === hubTools && !opened.batchesRead) throw ofKind({ kind: 'hub_failed' }, new NotReady(`脚本编写运行 ${opened.planRun} 已经开出，但读不到它的记录，不知道这些用例分几批，创建运行记录没有写。重跑本工具`, SYSEXITS.EX_UNAVAILABLE));
   const bookingAcquired = Boolean(input.bookingAcquired) && (input.booking === undefined || opened.booking === input.booking);
-  const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, install_run: opened.installation?.run, install_job: opened.installation?.job, booking_acquired: bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file) ?? (input.later?.spec.length ? input.later.spec : opts.evidence), judge: judge === 'model' || judge === 'jev' ? judge : undefined, source: input.later?.source ?? input.source, scope_offset: input.later?.offset || undefined, selection: input.selection });
+  const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, install_run: opened.installation?.run, install_job: opened.installation?.job, booking_acquired: bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file) ?? (input.later?.spec.length ? input.later.spec : opts.evidence), judge: judge === 'model' || judge === 'jev' ? judge : undefined, source: input.later?.source ?? input.source, scope_offset: input.later?.offset || undefined, builds_unread: opened.unread, selection: input.selection });
   if (input.later !== undefined) await mkdir(dirname(resolve(input.out)), { recursive: true, mode: 0o700 });
   await createFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n');
   // The record is written first and the index second: a launch killed between the two is told from a plain compile by the record's selection (readSchedule builds the index again from it).
@@ -1190,7 +1186,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     const scopeWords = scheduled?.plan === undefined ? '' : `；这是第 ${scheduled.plan.number} 个编译范围，共 ${scheduled.plan.total} 个，所选 ${scheduled.plan.cases} 条测试用例`;
     // The cut of the selection is kept in the record and the index; what is printed is the record of this scope.
     const { selection: _cut, ...shown } = record;
-    const readySignal = { schema: 'open-compile-ready@1', recompose_run: opened.recomposeRun, plan_run: opened.planRun, cases: opened.items, batches: opened.batches.length, ...(scheduled?.plan === undefined ? {} : { part: { number: scheduled.plan.number, total: scheduled.plan.total } }) };
+    const readySignal = { schema: 'open-compile-ready@1', recompose_run: opened.recomposeRun, plan_run: opened.planRun, cases: opened.items, batches: opened.batches.length, ...(scheduled?.plan === undefined ? {} : { part: { number: scheduled.plan.number, total: scheduled.plan.total } }), ...(opened.unread === undefined ? {} : { notes: [hostsUnread(opened.unread)] }) };
     process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例，同时最多派 ${agentsAtOnce()} 个子代理${batchWords}${scopeWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令验证只做命令树的程序检查，场景保真由独立审核判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令验证和场景保真由 Jev（TypeSafe 的线上判断服务）判断，测试用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(shown)}\n${JSON.stringify(readySignal)}\n`);
     return SYSEXITS.EX_OK;
   } catch (error) {

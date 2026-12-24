@@ -25,8 +25,9 @@ import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '.
 import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { runCheckPlan } from './check-plan.ts';
-import { collect, hostsLeft, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, stopCase, summary, takeApart, takeUp, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { collect, compileInputs, hostsLeft, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, stopCase, summary, takeApart, takeUp, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 import { shortReference } from '../functions/plan-defaults.ts';
+import { MANIFEST_DOC } from '../functions/test-support.ts';
 import { ATTRIBUTION_CAUSE, lackingCause } from '../functions/root-cause.ts';
 import { STOPS } from '../functions/stop-words.ts';
 import { HOST_PACKAGES_LINE } from '../functions/device-read-lines.ts';
@@ -3912,6 +3913,30 @@ test('a draft that names a tool of the pack before gets its text back, and the r
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).steps, [{ args: [], file: { path: '/tmp/900001_other.py', content: text } }]);
 });
 
+// A test host names no build, so the Hub never says of a booking with hosts that its devices are the same as they were. A compile that had been opened after an installation stopped at each launch after its first for that (matrix row 584).
+test('the devices of a compile are the same where each one under test was read and has the build it had: a test host that was not read is told, and only a device under test that was not read is unknown', async (t) => {
+  await world(1);
+  await writeFile('pipeline.json', JSON.stringify(await initState('recompose-run', 'plan-run', { ...OPENED }, 'synthetic-model'))); await writeFile('open-compile.json', JSON.stringify(OPENED));
+  await mkdir(join('plan-run', 'sources'), { recursive: true }); await writeFile(join('plan-run', 'sources', 'profile.json'), JSON.stringify({ bed: 'bed-a' }));
+  const inventory = join('plan-run', 'sources', 'inventory.json'), same = { changed: false }, off = 'bed-a/client0 这次没能连上设备（原因在管理员记录里）', gone = off.replace('client0', 'dut1');
+  const row = (name: string, build: string | null = null) => ({ label: 'bed-a/' + name, build, base: null }), under = [row('dut0', 'Build_A'), row('dut1', 'Build_A')];
+  let devices: Record<string, unknown> = {};
+  t.mock.method(globalThis, 'fetch', async (url: string | URL) => {
+    const run = String(url).split('/').at(-2)!, body = JSON.stringify({ schema: 'run-inputs@1', run, pack: same, knowledge: same, sources: [], devices: run === OPENED.plan_run ? { sealed: 'Build_A', changed: null, ...devices } : null });
+    return new Response(body, { status: 200, headers: { 'content-digest': `sha-256=:${createHash('sha256').update(body).digest('base64')}:` } });
+  });
+  const ask = async (now: object[], more: object = {}): Promise<unknown> => { devices = { now, ...more }; return compileInputs({ statePath: 'pipeline.json', openPath: 'open-compile.json', hub: 'http://127.0.0.1:9/mcp', token: 'synthetic-token-1234' }); };
+  const answer = (unknown: object[], notes?: string[]) => ({ schema: 'compile-inputs@1', changed: [], unknown, ...(notes ? { notes } : {}) }), run = OPENED.plan_run;
+  // Which devices are under test is said by the inventory the plan run is bound to. Without it nothing is taken for the same.
+  assert.deepEqual(await ask([...under, row('client0')]), answer([{ run, what: 'devices' }]));
+  await writeFile(inventory, JSON.stringify(MANIFEST_DOC));
+  assert.deepEqual(await ask([...under, row('client0')]), answer([]));
+  assert.deepEqual(await ask(under, { reason: off }), answer([], [`测试主机没有都读到：${off}`]));
+  assert.deepEqual(await ask([under[0]!, row('client0')], { reason: gone }), answer([{ run, what: 'devices', reason: gone }]));
+  assert.deepEqual(await ask([under[0]!, row('dut1'), row('client0')]), answer([{ run, what: 'devices' }]));
+  assert.deepEqual(await ask([under[0]!, row('dut1', 'Build_B')], { changed: true, reason: off }), { schema: 'compile-inputs@1', changed: [{ run, what: 'devices' }], unknown: [] });
+});
+
 const REC2 = 'run_01recomposerecompose01', REC3 = 'run_01recomposerecompose03', PLAN3 = 'run_01planplanplanplanplan03', PLAN4 = 'run_01planplanplanplanplan04', LATE2 = 'run_01latelatelatelatelate02', BATCH2 = 'run_01recomposerecompose02';
 const entryAt = (letter: string, path: string, n: number) => `tree:${letter.repeat(64)}/${path}@${String(n).padStart(64, '0')}`;
 const wordOf = (n: number) => `rec:${String(n).repeat(64)}`;
@@ -4005,6 +4030,15 @@ test('manuals published again: a record whose texts stand is handed in again wit
   await writeFile('pipeline.json', JSON.stringify(state));
   const aside = await setAside({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' });
   assert.deepEqual(['records', 'records-accepted', 'renew-1', 'recompose-run'].map((name) => aside.moved.includes(name)), [true, true, true, true]);
+});
+
+test('what was not read of the test hosts when a renewal opened its run is told beside its answer', async () => {
+  const { state, g } = await republished(), off = 'bed-a/client0 这次没能连上设备（原因在管理员记录里）';
+  await writeFile('pipeline.json', JSON.stringify(state));
+  // The opening tool keeps it in the record that it writes.
+  const run: RunTool = async (skill, tool, args, stdin) => { const ran = await g.run(skill, tool, args, stdin), out = flagOf(args, '--out')!; if (tool === 'open-compile.ts') writeFileSync(out, JSON.stringify({ ...JSON.parse(readFileSync(out, 'utf8')), builds_unread: off })); return ran; };
+  const renewed = await runPipe(['renew', '--state', 'pipeline.json', '--open', 'open-compile.json', '--recompose', 'yes', '--hub', 'http://127.0.0.1:9/mcp'], ['synthetic-token-1234'], run);
+  assert.deepEqual([renewed.code, JSON.parse(renewed.out || '{}').notes], [0, [`测试主机没有都读到：${off}`]], renewed.err);
 });
 
 test('beside the subagents that are at work resume goes on with what was taken along, some of it in each command, and leaves their cases alone; the command that takes the result of one of them leaves it what was taken along', async () => {

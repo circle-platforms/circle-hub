@@ -65,28 +65,25 @@ test('an old, missing, duplicate or foreign device read cannot confirm the insta
     [current[0], { ...current[1], label: 'another/second' }]]) {
     assert.throws(() => verifyInstalledBuild(binding, { ...live, devices: { now, changed: true } }));
   }
-  for (const bad of [null, { ...live, run }, { ...live, devices: { ...live.devices, reason: 'missing' } },
-    { ...live, devices: { ...live.devices, changed: null } }]) assert.throws(() => verifyInstalledBuild(binding, bad));
+  for (const bad of [null, { ...live, run }, { ...live, schema: 'run-jobs@1' }, { ...live, devices: null }]) assert.throws(() => verifyInstalledBuild(binding, bad));
 });
 
-test('a new reader supplies per-target observed evidence but cannot replace a missing comparison', () => {
-  const readings = current.map((r,i) => ({ ...r, reference: 'src:' + String(i).repeat(64), observed_at: '2026-01-01T00:00:00Z' }));
-  const devices = { now: readings, changed: null, sealed: null };
-  verifyInstalledBuild(binding, { ...live, devices });
-  for (const partial of [{ ...devices, sealed: build }, { ...devices, now: current },
-    { ...devices, now: [readings[0], { ...readings[1], reference: 'src:missing' }] },
-    { ...devices, now: [readings[0], { ...readings[1], observed_at: '' }] }]) {
-    assert.throws(() => verifyInstalledBuild(binding, { ...live, devices: partial }));
-  }
-});
-
-test('an unversioned auxiliary host cannot stand in for a missing installation target', () => {
-  const mixed = { sealed: build, changed: null, now: [...current, { label: 'room/router', build: null }] };
-  verifyInstalledBuild(binding, { ...live, devices: mixed });
+// Until 3.43.1 a reason in the answer, or a comparison of the whole booking that the Hub could not make, stopped a compile whose targets had all been read (matrix row 584).
+test('each installation target is confirmed by its own reading now, whatever the Hub did not read of the others or could not compare with the booking', () => {
+  const router = { label: 'room/router', build: null }, off = 'room/router 这次没能连上设备（原因在管理员记录里）';
   for (const devices of [
-    { ...mixed, now: mixed.now.slice(1) }, { ...mixed, reason: 'read failed' },
-    { ...mixed, now: [...mixed.now, current[0]] }, { ...mixed, sealed: null },
-    { ...mixed, now: [current[0], { ...current[1], build: null }, mixed.now[2]] },
-    { ...mixed, now: [...current, { label: 'room/unknown', build: null }] },
-  ]) assert.throws(() => verifyInstalledBuild(binding, { ...live, devices }));
+    { sealed: build, changed: null, now: [...current, router] },
+    { sealed: build, changed: null, now: current, reason: off },
+    { sealed: build, changed: null, now: [...current, router], reason: off },
+    // Nothing of the booking was read when it was made.
+    { sealed: null, changed: null, now: current.map((r, i) => ({ ...r, reference: 'src:' + String(i).repeat(64), observed_at: '2026-01-01T00:00:00Z' })) },
+  ]) verifyInstalledBuild(binding, { ...live, devices });
+});
+
+test('no other reading stands in for a missing installation target, and the target is named', () => {
+  const router = { label: 'room/router', build: null };
+  for (const [now, named] of [
+    [[current[1], router], 'first'], [[current[0], { ...current[1], build: null }, router], 'second'], [[router], 'first、second'],
+    [[...current, router, current[0]], 'first、second'], [[...current, { label: 'room/unknown', build: null }], 'first、second'],
+  ] as const) assert.throws(() => verifyInstalledBuild(binding, { ...live, devices: { sealed: build, changed: null, now, reason: 'read failed' } }), { message: new RegExp(`安装后未能确认${named} 均已运行目标构建`) }, named);
 });

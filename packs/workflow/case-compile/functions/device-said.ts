@@ -1,11 +1,13 @@
 // What the devices printed in the runs of one compile, for the plan that is written next: the runs its case has passed, and the replies to its read-only commands in every run of
 // every case. A writer was given the last failed run of its own case alone. It guessed at the words of an output that another case had already shown, and at a plan that had passed.
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { BriefKnowledge } from './authoring-brief.ts';
 import type { Verdict } from './generated/vocabulary.ts';
 import { HISTORY_DIRECTORY, HISTORY_FILE, parseDeviceHistory, type DeviceHistoryFile } from './device-history.ts';
 import { keptRuns, type CaseRun, type RunStep } from './device-runs.ts';
+import { rulesSince } from './executor-rules.ts';
+import type { PassedRun } from './last-round.ts';
 import { formsOf } from './sibling-reference.ts';
 
 const LINE_CHARS = 200, SENT_CHARS = 140, REPLY_CHARS = 600, COMMAND_CHARS = 1_800, READS_CHARS = 5_000, PASS_CHARS = 2_500, ALIKE = 2;
@@ -14,6 +16,8 @@ const clip = (text: string, chars: number): string => { const line = text.split(
 const ENDED: Partial<Record<Verdict, string>> = { pass: 'passed', fail: 'failed' }, endOf = (run: CaseRun): string => ENDED[run.verdict as Verdict] ?? 'no verdict';
 const logOf = (run: CaseRun): string => `${run.log || `case ${run.case}, ${run.returns}`} (${endOf(run)})`;
 const sent = (step: RunStep): string => `${step.call ? `${step.call}: ` : ''}${clip(step.command, SENT_CHARS)}`;
+/** The line above the newest run, in a list with the newest first, that was made under other rules of the executor than it has now; `n` counts this run and those below it, which are older. */
+const rulesLine = (n: number): string => rulesSince(n > 1 ? 'the runs below' : 'the run below');
 /** The lines of a reply. A device that rejects a command echoes it once more with a caret under the word it stopped at: without the caret the echo reads like an answer. */
 const linesOf = (reply: string): string[] => reply.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '').flatMap((line, at, all) => (line.trim() === '^' ? [] : [all[at + 1]?.trim() === '^' ? `${line.trim()}   (rejected as a syntax error)` : line]));
 /** Two lines that differ only in the time, and in numbers of four digits and more such as a port or an id, say the same. */
@@ -46,8 +50,9 @@ function freshLines(alike: number): (step: RunStep) => { lines: string[]; more: 
 export function passedRuns(runs: readonly CaseRun[], own: string, heading = '## Runs of this case that passed on the device'): string[] {
   const passed = runs.filter((run) => run.case === own && run.verdict === 'pass');
   if (!passed.length) return [];
-  const out = [heading];
+  const out = [heading], older = passed.findIndex((run) => run.other_rules);
   for (const [n, run] of passed.entries()) {
+    if (n === older) out.push(rulesLine(passed.length - n));
     out.push(`- log ${run.log || run.returns}, plan ${run.plan}${n === 0 ? '. Every check of the plan held. What was printed, lines that say the same once:' : ''}`);
     if (n > 0) continue;
     const fresh = freshLines(ALIKE);
@@ -70,15 +75,15 @@ export function passedRuns(runs: readonly CaseRun[], own: string, heading = '## 
  * number of reads that showed it, and at most two lines of a form, each with the log of a run that printed it, how that run ended, the command as it was sent and the last step before it that was no read. Lines of
  * reads with the keywords this case gives the command are taken first. How many reads brought nothing but the heading is said too: three writers built on a table that was empty in two
  * of three reads, and nothing told them so. The task has the output of the newest run of the case itself: its lines are not repeated, and a form it has comes last, with one line that
- * says something else.
+ * says something else. Of the runs that are named, those made under other rules of the executor than it has now are told by the directories they stand in.
  */
 export function repliesToReads(runs: readonly CaseRun[], own: string): string[] {
   const newest = runs.find((run) => run.case === own);
   const wanted = [...new Set((newest?.steps ?? []).flatMap((step) => (step.reads === undefined ? [] : [step.reads])))];
-  const out: string[] = [];
+  const out: string[] = [], named = new Set<CaseRun>();
   let room = READS_CHARS;
   for (const place of wanted) {
-    const forms = new Map<string, { reads: number; lines: Map<string, string[]>; given: boolean }>(), ownLines = new Set<string>();
+    const forms = new Map<string, { reads: number; lines: Map<string, [line: string, from: string, run: CaseRun]>; given: boolean }>(), ownLines = new Set<string>();
     const name = decodeURIComponent(place.split('/').slice(2).join(' ')), asked = new Set((newest?.steps ?? []).filter((step) => step.reads === place).flatMap((step) => formsOf(step.command)));
     const reads = runs.flatMap((run) => run.steps.flatMap((step, at) => (step.reads === place ? [{ run, step, at, near: formsOf(step.command).filter((form) => asked.has(form)).length, said: new Set(linesOf(step.reply).map(sameLine)) }] : [])));
     const others = reads.filter(({ run }) => run !== newest), of = others.length, answered = reads.filter(({ said }) => said.size), times = new Map<string, number>();
@@ -96,41 +101,44 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
         if (run === newest) { form.given = true; form.lines.delete(sameLine(line)); ownLines.add(sameLine(line)); continue; }
         if (!met.has(shape)) { met.add(shape); form.reads++; }
         const text = sameLine(line);
-        if (form.lines.size < ALIKE && !form.lines.has(text) && !ownLines.has(text)) form.lines.set(text, [`  · ${line.trim().slice(0, LINE_CHARS)}`, `      ${logOf(run)}, ${step.command.trim() === name ? '' : `sent as ${clip(step.command, SENT_CHARS)}, `}${before ? `after ${sent(before)}` : run.beginning_missing ? 'whose log does not show what was sent before' : 'before any other step'}`]);
+        if (form.lines.size < ALIKE && !form.lines.has(text) && !ownLines.has(text)) form.lines.set(text, [`  · ${line.trim().slice(0, LINE_CHARS)}`, `      ${logOf(run)}, ${step.command.trim() === name ? '' : `sent as ${clip(step.command, SENT_CHARS)}, `}${before ? `after ${sent(before)}` : run.beginning_missing ? 'whose log does not show what was sent before' : 'before any other step'}`, run]);
       }
     }
     const rows: string[] = [], shown = [...forms.values()].filter((form) => form.lines.size).sort((a, b) => Number(a.given) - Number(b.given) || b.reads - a.reads);
     let size = 0, cut = 0;
     for (const form of shown) {
-      const part = [...form.lines.values()].slice(0, form.given ? 1 : ALIKE).map(([line, from], n) => [n === 0 ? `${line!} (lines of this form: ${form.reads} read(s))` : line!, from!]);
+      const part = [...form.lines.values()].slice(0, form.given ? 1 : ALIKE).map(([line, from], n) => [n === 0 ? `${line} (lines of this form: ${form.reads} read(s))` : line, from]);
       while (part.length && size + part.flat().join('\n').length > Math.min(COMMAND_CHARS, room)) part.pop();
       if (!part.length) { cut++; continue; }
       size += part.flat().join('\n').length; rows.push(...part.flat());
+      for (const [, , run] of [...form.lines.values()].slice(0, part.length)) named.add(run);
     }
     if (!rows.length && !cut) continue;
     room -= size;
     out.push(`- ${name} (${of} more read(s)${empty > 0 && empty < known.length ? `; of the ${known.length} whose answer is kept, ${empty} printed nothing${answered.some(({ said }) => [...said].some(heading)) ? ' but the heading' : ''}, and it is not known whether there was anything to show` : ''})`, ...rows, ...(cut ? [`  ... (${cut} more form(s) of lines)`] : []));
   }
-  return out.length ? ['## What the devices printed for the read-only commands of the last plan in the other runs of this compile', ...out] : [];
+  const older = new Set([...named].flatMap(({ other_rules, returns }) => (other_rules ? [dirname(returns) === '.' ? returns : dirname(returns)] : [])));
+  return out.length ? ['## What the devices printed for the read-only commands of the last plan in the other runs of this compile', ...(older.size ? [rulesSince(`the runs in ${[...older].join(', ')}`)] : []), ...out] : [];
 }
 
 /** The file with a line for each run of the compile, the newest first, and the section of a task that names it. Nothing where no other case has run. */
 export const RUNS_FILE = join('tasks', 'runs.txt');
 export function runsListed(runs: readonly CaseRun[], own: ReadonlySet<string>): { said: string[]; text: string } | null {
   if (!runs.some((run) => !own.has(run.case))) return null;
-  return { said: ['## The other cases', `${RUNS_FILE} has a line for each run of this compile that came back, the newest first: the case, the round, how the run ended, its log and its plan.`],
-    text: runs.map((run) => `${run.case}  round ${run.round}  ${endOf(run)}  ${run.log || run.returns}  ${run.plan}`.trimEnd()).join('\n') + '\n' };
+  const rows = runs.map((run) => `${run.case}  round ${run.round}  ${endOf(run)}  ${run.log || run.returns}  ${run.plan}`.trimEnd()), older = runs.findIndex((run) => run.other_rules);
+  if (older >= 0) rows.splice(older, 0, rulesLine(runs.length - older));
+  return { said: ['## The other cases', `${RUNS_FILE} has a line for each run of this compile that came back, the newest first: the case, the round, how the run ended, its log and its plan.`], text: rows.join('\n') + '\n' };
 }
 
 /**
  * The passes of a case among the rounds that failed, by the logs of these, oldest first: `after` says how many of them came before. A history of failures alone does not say that a plan passed between two of
  * them, and a writer read logs in 47 requests to learn which run was which.
  */
-export function passesAmong(runs: readonly CaseRun[], own: string, failed: ReadonlyArray<string | null>): Array<{ after: number; plan: string; log: string }> {
+export function passesAmong(runs: readonly CaseRun[], own: string, failed: ReadonlyArray<string | null>): PassedRun[] {
   let after = 0;
   return runs.filter((run) => run.case === own).reverse().flatMap((run) => {
     after = Math.max(after, failed.findLastIndex((log) => log?.startsWith(`${run.returns}/`)) + 1);
-    return run.verdict === 'pass' ? [{ after, plan: run.plan, log: run.log || run.returns }] : [];
+    return run.verdict === 'pass' ? [{ after, plan: run.plan, log: run.log || run.returns, ...(run.other_rules ? { other_rules: true as const } : {}) }] : [];
   });
 }
 
@@ -139,7 +147,7 @@ export function passesAmong(runs: readonly CaseRun[], own: string, failed: Reado
  * failed. A plan that passed after it and then came back to a writer, by an audit or by a check newer than it, stood under that failure, with the proposals of an analysis that it had long carried out.
  * `failed` are the logs of that history, oldest first: a run that left no step is not among the runs, and may be the newer one.
  */
-export async function runsOfCase(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; code?: string | null; runs?: readonly CaseRun[]; failed: ReadonlyArray<string | null> }): Promise<{ last: { section: string[]; sent: readonly string[] } | null; passes: ReturnType<typeof passesAmong> }> {
+export async function runsOfCase(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; code?: string | null; runs?: readonly CaseRun[]; failed: ReadonlyArray<string | null> }): Promise<{ last: { section: string[]; sent: readonly string[] } | null; passes: PassedRun[] }> {
   const { failed, runs: read, ...of } = params, runs = (read ?? await keptRuns({ code: null, ...of })).filter((run) => params.caseIds.has(run.case)), last = runs[0], newest = failed.at(-1);
   if (last === undefined) return { last: null, passes: [] };
   const passed = last.verdict === 'pass' && (typeof newest !== 'string' || runs.some((run) => newest.startsWith(`${run.returns}/`)));

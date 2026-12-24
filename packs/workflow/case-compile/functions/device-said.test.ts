@@ -86,6 +86,21 @@ test('every run of the compile stands in one list with how it ended, its log and
   assert.equal(runsListed(runs.filter((one) => one.case === 'c1'), new Set(['c1'])), null, 'where no other case has run there is nothing to list');
 });
 
+test('where the executor has published other rules since, a list says so once above the runs it holds for, and quotations name the directories these runs stand in', () => {
+  const since = (what: string): string => `The executor has published other rules since ${what}.`, ran = (id: string, returns: string, verdict: string, hits: number, other_rules?: true): CaseRun => ({ ...run(id, returns, verdict, logOf('08:00:00', 'widget pool w1', 'fetch /a', hits)), ...(other_rules ? { other_rules } : {}) });
+  const runs = [ran('c1', 'rework-3/returns-1', 'pass', 0), ran('c2', 'rework-3/returns-1', 'fail', 0), ran('c1', 'rework-2/returns-1', 'pass', 5, true), ran('c2', 'returns-1', 'fail', 7, true), ran('c1', 'returns-1', 'pass', 9, true)];
+  const rows = (lines: readonly string[]): string[] => lines.filter((line) => /^(?:- log|The executor)/.test(line)).map((line) => /^- log [^,]+/.exec(line)?.[0] ?? line);
+  assert.deepEqual(rows(passedRuns(runs, 'c1')), ['- log rework-3/returns-1/c1.txt', since('the runs below'), '- log rework-2/returns-1/c1.txt', '- log returns-1/c1.txt']);
+  assert.deepEqual(rows(passedRuns(runs.slice(2, 4), 'c1')), [since('the run below'), '- log rework-2/returns-1/c1.txt']);
+  assert.deepEqual(runsListed(runs, new Set(['c1']))!.text.split('\n').map((line) => line.split('  ')[0]), ['c1', 'c2', since('the runs below'), 'c1', 'c2', 'c1', '']);
+  // Of a form that the newest run has too one line is quoted, here of the newest run that printed something else.
+  assert.deepEqual(rows(repliesToReads(runs, 'c1')), [since('the runs in rework-2')]);
+  assert.deepEqual(rows(repliesToReads([runs[0]!, runs[3]!, runs[1]!], 'c1')), [since('the runs in returns-1')], 'the first round has no directory of its own');
+  // Nothing where all were made under the rules it has now.
+  const same = runs.map(({ other_rules: _, ...one }) => one);
+  assert.doesNotMatch([...passedRuns(same, 'c1'), ...repliesToReads(same, 'c1'), runsListed(same, new Set(['c1']))!.text].join('\n'), /rules/);
+});
+
 test('it is said how many reads of a table brought nothing but its heading, and reads sent with the keywords of the case stand first, with the command as it was sent', () => {
   const heading = 'Client -> Server   Open   Age', row = (name: string, open: number) => `192.0.2.9 -> 192.0.2.70(${name})   ${open}   3(s)`;
   const one = (name: string, command: string, reply: string, file?: string): CaseRun => ({ case: name, round: 1, returns: 'returns-1', plan: 'plans-1/00.json', log: `returns-1/${name}.txt`, verdict: 'fail',

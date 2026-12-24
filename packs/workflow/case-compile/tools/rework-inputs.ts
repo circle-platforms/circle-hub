@@ -13,6 +13,7 @@ import {
   type PriorRoundRecord,
   type StreakAnalysis,
 } from '../functions/rework-history.ts';
+import { otherRulesThan } from '../functions/executor-rules.ts';
 import { deviceLineOf } from '../functions/profile.ts';
 import { CallFailure, isRecord } from '../functions/text.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
@@ -350,6 +351,8 @@ export async function loadCasePriorRounds(params: {
   /** The last round the case may come to; three where it is not said. */
   roundLimit?: number;
   markers?: readonly string[];
+  /** The directory of the plan run the task is of: a round whose runs were made under other rules of the executor than it froze is marked. */
+  planRun?: string;
 }): Promise<{
   rounds: PriorRoundRecord[];
   streak: StreakAnalysis;
@@ -382,6 +385,7 @@ export async function loadCasePriorRounds(params: {
   const answers = parseCommaRoundList(priorAnswersArg, priorCount, '--prior-answers');
   const notes = parseCommaRoundList(priorNotesArg, priorCount, '--prior-notes');
 
+  const underOther = params.planRun === undefined ? null : await otherRulesThan(params.planRun);
   const roundMap = new Map<number, PriorRoundRecord>();
   const ensureRound = (r: number): PriorRoundRecord => {
     let rec = roundMap.get(r);
@@ -429,6 +433,7 @@ export async function loadCasePriorRounds(params: {
         rec.plan = loadedPlan.snapshot;
       }
       if (deviceEvidence) rec.deviceEvidence = deviceEvidence;
+      if (returnsArg && await underOther?.(dirname(resolveExistingDirInsideCwd(cwd, returnsArg, '--prior-returns').canonical))) rec.otherRules = true;
       if (hubNotices.refusals.length > 0) rec.gateRefusals.push(...hubNotices.refusals);
       if (hubNotices.acceptedNotices.length > 0) {
         rec.acceptedNotices ??= [];

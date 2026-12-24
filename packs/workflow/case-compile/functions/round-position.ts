@@ -91,6 +91,7 @@ export interface ReturnRow {
   prior: Array<{ plans: string; returns: string; notes?: string }>;
   /** Of the run of all cases in one workbook: how many ran in it, and how many stood in the workbook in which this plan passed before, unless it was written since. */ whole?: { cases: number; before?: number };
   /** Of a failed run without an analysis (tools/pipeline.ts, forAnalysts): the log of the case in another run of the compile, in which the same plan passed. */ passed_log?: string;
+  /** That run was made under other rules of the executor than this one (executor-rules.ts). */ passed_other_rules?: true;
 }
 export interface ResidueCheck { device: string; line: string; out: string }
 export interface Position {
