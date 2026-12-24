@@ -19,7 +19,7 @@ import { replaceFile } from '../functions/whole-file.ts';
 import { envelopeOf, hubTools, readStdinLines, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { failedHandIn, submitPlansDir } from './submit-plans.ts';
 
-const USAGE = "open-merge.ts --hub <MCP地址> --open <open-compile.json> --plans <收拢的计划目录> --model <模型> --out <工作目录> [--batch <批号>] [--after-sec <秒>]";
+const USAGE = "open-merge.ts --hub <MCP地址> --open <open-compile.json> --plans <收拢的计划目录> --model <模型> --out <工作目录> [--batch <批号> [--without <autoid,...>]] [--after-sec <秒>]";
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export const SUBMIT_SECONDS = 480;
 /** What a client gives one command, less what the tool needs beside the hand-in: a pause before the hand-in takes its time from it. */
@@ -51,7 +51,7 @@ export class MergeUnjudged extends ExitFailure {
 
 export interface Merged { planRun: string; mergeRun: string; workbook: string; xlsx: string; items: number }
 export type MergeStep = 'start_plan_run' | 'submit_plan' | 'build_and_upload_workbook' | 'start_merge_run' | 'submit_merge' | 'done';
-export interface OpenMergeState { schema: typeof MERGE_STATE_SCHEMA; plan_run: string; recompose_run: string; product: string; build: string; batch?: number; /** The plan run of this batch alone: the plans of the batch are judged there, and the merge run follows it. */ batch_plan_run?: string; step: MergeStep; /** The plans of this step went to the Hub once already and it gave no judgement of them. */ asked?: true; plan_submitted?: boolean; client_key?: string; xlsx?: string; workbook?: string; merge_run?: string; items?: number; refused?: string }
+export interface OpenMergeState { schema: typeof MERGE_STATE_SCHEMA; plan_run: string; recompose_run: string; product: string; build: string; batch?: number; /** The cases of the batch that do not run with it. */ without?: readonly string[]; /** The plan run of this batch alone: the plans of the batch are judged there, and the merge run follows it. */ batch_plan_run?: string; step: MergeStep; /** The plans of this step went to the Hub once already and it gave no judgement of them. */ asked?: true; plan_submitted?: boolean; client_key?: string; xlsx?: string; workbook?: string; merge_run?: string; items?: number; refused?: string }
 export interface OpenMergeOperation { name: string; done: boolean; metadata: Record<string, unknown>; response?: Record<string, unknown>; error?: Record<string, unknown> }
 export interface OpenMergeDeps { submitPlans?: typeof submitPlansDir; fetchRun?: typeof fetchRunToDir; generateWorkbook?: typeof generateWorkbookFile; retry?: RetryControl }
 
@@ -171,8 +171,11 @@ async function readMergeState(out: string, planRun: string): Promise<OpenMergeSt
 }
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : []);
-/** `cut`: the number the Hub knows the batch by, which is another one for a part of a batch that was taken apart; `without`: the cases of that batch that are not in the part (functions/batch-runs.ts). */
-function batchCasesOf(open: Record<string, unknown>, batch: number | undefined): { batch?: number; cut?: number; cases?: string[]; without?: string[] } {
+/**
+ * `cut`: the number the Hub knows the batch by, which is another one for a part of a batch that was taken apart; `without`: the cases of that batch that are not in the part (functions/batch-runs.ts), and those
+ * that `left` names: a batch that goes to the devices while others are still written goes without its cases that have stopped or passed before.
+ */
+function batchCasesOf(open: Record<string, unknown>, batch: number | undefined, left: readonly string[]): { batch?: number; cut?: number; cases?: string[]; without?: string[] } {
   const batches = Array.isArray(open.batches) ? open.batches.filter(isRecord) : [], numbers = batches.map((b) => String(b.batch)).join('、');
   if (batch === undefined) {
     if (inBatches(open)) throw new MergeRefused(`本次编译分批，这一轮的批号是 ${numbers}，请用 --batch 指定当前批次`);
@@ -182,12 +185,14 @@ function batchCasesOf(open: Record<string, unknown>, batch: number | undefined):
   if (!batches.length) return { batch, cut: batch };
   const found = batches.find((b) => b.batch === batch);
   if (!found || !Array.isArray(found.cases) || !found.cases.every((v) => typeof v === 'string')) throw new MergeRefused(`--batch ${batch} 不在这一轮的批号里（${numbers}）`, '请传这些批号之一');
-  return { batch, cut: cutAs(found), cases: [...(found.cases as string[])], without: strings(found.without) };
+  const cases = found.cases as string[], strange = left.filter((one) => !cases.includes(one));
+  if (strange.length || left.length >= cases.length) throw new MergeRefused(strange.length ? `--without 里的 ${strange.join('、')} 不在第 ${batch} 批里` : `--without 写了第 ${batch} 批的全部用例，没有可合并的`, '只写这一批里不执行的用例', [], SYSEXITS.EX_USAGE);
+  return { batch, cut: cutAs(found), cases: cases.filter((one) => !left.includes(one)), without: [...strings(found.without), ...left] };
 }
 
 export async function openMergeStep(
   call: CallTool,
-  options: { hub: string; origin: string; open: Record<string, unknown>; openFile: string; plans: string; model: string; out: string; token: string; batch?: number; /** The seconds the command has waited before this step. */ after?: number },
+  options: { hub: string; origin: string; open: Record<string, unknown>; openFile: string; plans: string; model: string; out: string; token: string; batch?: number; /** The cases of the batch that do not run with it. */ without?: readonly string[]; /** The seconds the command has waited before this step. */ after?: number },
   deps: OpenMergeDeps = {},
 ): Promise<OpenMergeOperation> {
   const { open } = options;
@@ -195,7 +200,7 @@ export async function openMergeStep(
   if (!RUN_ID.test(planRun) || !RUN_ID.test(recomposeRun) || typeof open.product !== 'string' || typeof open.build !== 'string') {
     throw new MergeRefused('--open 不是 open-compile.ts 写的文件（缺 plan_run、recompose_run、product 或 build）');
   }
-  const resolvedBatch = batchCasesOf(open, options.batch);
+  const resolvedBatch = batchCasesOf(open, options.batch, options.without ?? []);
   // From its second batch on a compile has a recomposition run for each batch (functions/batch-runs.ts): the plans of the batch are judged against that one.
   const own = resolvedBatch.cut === undefined ? undefined : readBatchRuns(resolve(options.openFile)).get(resolvedBatch.cut);
   const batchRecomposeRun = own?.recompose_run ?? recomposeRun;
@@ -228,7 +233,7 @@ export async function openMergeStep(
   const fetchRun = deps.fetchRun ?? fetchRunToDir;
   const generateWorkbook = deps.generateWorkbook ?? generateWorkbookFile;
 
-  const started = { schema: MERGE_STATE_SCHEMA, plan_run: planRun, recompose_run: batchRecomposeRun, product: open.product, build: open.build, ...(resolvedBatch.batch ? { batch: resolvedBatch.batch } : {}) } as const;
+  const started = { schema: MERGE_STATE_SCHEMA, plan_run: planRun, recompose_run: batchRecomposeRun, product: open.product, build: open.build, ...(resolvedBatch.batch ? { batch: resolvedBatch.batch } : {}), ...(options.without?.length ? { without: options.without } : {}) } as const;
   // A batch of a compile is judged in a plan run of its own. One run for the plans of every batch does not serve: its result grows with the whole
   // mind map (69 MB for 151 cases on 2026-12-13, more than a tool reads), and once the merge run of the first batch follows it the Hub takes no
   // plans for it again, so the second batch could not be merged. The run the compile was opened with stays what the plans were written against.
@@ -279,7 +284,7 @@ export async function openMergeStep(
 
   if (!state || state.step === 'submit_plan') {
     // The directory holds the plans of every batch of the round. A case that waits for a judgement has left the round and its run has it still, so a batch is told by its own cases.
-    const held = (await readdir(options.plans)).filter((name) => name.endsWith('.json')).length, needed = resolvedBatch.cases?.length;
+    const held = (await readdir(options.plans)).filter((name) => name.endsWith('.json')).length, needed = resolvedBatch.cases?.filter((one) => !state?.without?.includes(one)).length;
     if (needed === undefined ? typeof open.items === 'number' && held !== open.items : held < needed) throw new MergeRefused(`${options.plans} 里有 ${held} 份计划，${needed === undefined ? `这次编译有 ${String(open.items)} 条` : `第 ${resolvedBatch.batch} 批有 ${needed} 条`}，没有提交`, '按缺失条目的编写状态补齐计划并重新收拢后重试');
     const at: OpenMergeState = state ?? { ...started, step: 'submit_plan' };
     const sent = await submitPlans({ hub: options.hub, bearer: options.token, run: judged, model: options.model, plans: options.plans, timeoutSec }, deps.retry);
@@ -339,7 +344,7 @@ export async function openMergeStep(
   }
   if (merged.unjudged.length || merged.said !== undefined) return notJudged(state, mergeRun, sent.itemsCount, merged);
   const items = merged.items.length;
-  const record = { schema: 'open-merge@1', plan_run: planRun, ...(state.batch_plan_run ? { batch: state.batch, batch_plan_run: state.batch_plan_run } : {}), merge_run: mergeRun, workbook: state.workbook, xlsx: state.xlsx, items };
+  const record = { schema: 'open-merge@1', plan_run: planRun, ...(state.batch_plan_run ? { batch: state.batch, batch_plan_run: state.batch_plan_run } : {}), merge_run: mergeRun, workbook: state.workbook, xlsx: state.xlsx, items, ...(state.without?.length ? { without: state.without } : {}) };
   await writeJson(recordPath, record);
   await writeJson(statePath, { ...settledStep(state), step: 'done', items });
   return { name: opName, done: true, metadata: { schema: 'open-merge-operation@1', plan_run: planRun, merge_run: mergeRun, step: 'done' }, response: record };
@@ -356,7 +361,7 @@ export async function openMerge(call: CallTool, options: { hub: string; open: Re
 export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinLines, connect: (origin: string, bearer: string) => CallTool = hubTools, deps: OpenMergeDeps = {}): Promise<number> {
   let planRun = '';
   try {
-    const args = parseCliOptions(argv, { hub: true, open: true, plans: true, model: true, out: true, batch: false, 'after-sec': false }, USAGE) as Record<string, string>;
+    const args = parseCliOptions(argv, { hub: true, open: true, plans: true, model: true, out: true, batch: false, without: false, 'after-sec': false }, USAGE) as Record<string, string>;
     const after = Number(args['after-sec'] ?? 0);
     if (!Number.isInteger(after) || after < 0 || after > 300) throw new MergeRefused(`--after-sec 写 0 到 300 的整数秒（看到 ${args['after-sec']!.slice(0, 20)}）`, '改成提交前要等的秒数后重试', [], SYSEXITS.EX_USAGE);
     let batch: number | undefined;
@@ -364,6 +369,8 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
       if (!/^[1-9][0-9]*$/.test(args.batch)) throw new MergeRefused('--batch 必须是从 1 开始的整数批号', '请传合法 --batch 后重试', [], SYSEXITS.EX_USAGE);
       batch = Number(args.batch);
     }
+    const without = (args.without ?? '').split(',').map((one) => one.trim()).filter(Boolean);
+    if (args.without !== undefined && (batch === undefined || !without.length)) throw new MergeRefused('--without 写这一批里不执行的用例编号，用逗号分开，并和 --batch 一起写', '补上 --batch 和用例编号，或不写 --without', [], SYSEXITS.EX_USAGE);
     if (!existsSync(resolve(args.plans))) throw new MergeRefused(`--plans ${args.plans} 不存在`, '先由流水线收拢就绪的计划后重试');
     let open: unknown;
     try { open = JSON.parse(readFileSync(resolve(args.open), 'utf8')); }
@@ -374,7 +381,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     const token = await requireBearerToken(async () => lines[0] ?? '');
     // A workflow has no clock of its own: the pause before the same plans go in once more is taken here.
     if (after > 0) { process.stderr.write(`等待：${after} 秒后原样重新提交\n`); await (deps.retry?.timing ?? DEFAULT_TIMING).pause(after * 1000); }
-    const op = await openMergeStep(connect(origin, token), { hub: args.hub, origin, open, openFile: args.open, plans: args.plans, model: args.model, out: args.out, token, after, ...(batch !== undefined ? { batch } : {}) }, deps);
+    const op = await openMergeStep(connect(origin, token), { hub: args.hub, origin, open, openFile: args.open, plans: args.plans, model: args.model, out: args.out, token, after, ...(batch !== undefined ? { batch } : {}), ...(without.length ? { without } : {}) }, deps);
     process.stdout.write(await answerLine(op, 'merge') + '\n');
     return SYSEXITS.EX_OK;
   } catch (error) {

@@ -531,6 +531,18 @@ export function planDisclosuresOf(submission: unknown, id: string): PlanDisclosu
   }
   return { unmet, replacements, claims };
 }
+/**
+ * The accounts of the author that the plan logs in with, and whose password it leaves to the executor: the author wrote `scheme://account:password@`, and no command of the plan has a password for that account
+ * any more. The executor puts in what the test environment has registered.
+ */
+export function loginsOfEnvironment(record: unknown, submission: unknown, id: string): string[] {
+  const actions = isRecord(record) && isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions.filter(isRecord) : [];
+  const entry = isRecord(submission) && Array.isArray(submission.items) ? submission.items.find((row) => isRecord(row) && row.item === id) : undefined, plans = isRecord(entry) && isRecord(entry.slots) && Array.isArray(entry.slots.plan) ? entry.slots.plan : [];
+  const data = isRecord(plans[0]) && isRecord(plans[0].data) ? plans[0].data : null, planned = data ? executableParameterTexts(data) : [];
+  const logins = (texts: readonly string[]): Array<{ scheme: string; account: string }> => texts.flatMap((text) => [...text.matchAll(/([a-z][a-z0-9+.-]*):\/\/([^\s:@/"']+):[^\s@/"']+@/gi)].map((found) => ({ scheme: found[1]!.toLowerCase(), account: found[2]! })));
+  const kept = logins(planned), goes = (scheme: string): boolean => planned.some((text) => text.toLowerCase().includes(`${scheme}://`));
+  return [...new Set(logins(actions.flatMap((action) => (typeof action.text === 'string' ? [action.text] : []))).filter(({ scheme, account }) => goes(scheme) && !kept.some((one) => one.scheme === scheme && one.account === account)).map(({ account }) => account))];
+}
 /** Who judged the command checks and the scenario audits of the compile: what its open record says (no field means Plumb). */
 export type JudgeMode = 'plumb' | 'jev' | 'model';
 export const JUDGE_LINES: Record<JudgeMode, string> = {
@@ -595,6 +607,8 @@ export interface ReportInput {
   rewrites?: Record<string, AuthorRewrite[]>;
   replacements?: Record<string, Array<{ case: string; bed: string }>>;
   claims?: Record<string, Array<{ case: string; bed: string }>>;
+  /** The accounts of the author whose password the executor put in (loginsOfEnvironment). */
+  logins?: Record<string, string[]>;
   /** For a delivered case: the analyses of earlier rounds that laid a failure on the device. */
   suspected?: Record<string, Array<{ round?: number; judged: string }>>;
   unmet?: Record<string, string[]>;
@@ -651,6 +665,7 @@ const bareSentence = (sentence: string): string => publicWords(sentence).replace
 const rewriteItems = (input: ReportInput, outcome: CaseOutcome): string[] => [
   ...(input.rewrites?.[outcome.autoid] ?? []).map((rewrite) => `- 原句“${bareSentence(rewrite.original)}”${rewrite.rewritten ? `改写为“${bareSentence(rewrite.rewritten)}”` : '被改写'}。模型的理由：${publicWords(rewrite.reason)}`),
   ...(input.replacements?.[outcome.autoid] ?? []).map((row) => `- 作者写的地址 ${row.case} 换成测试环境的 ${row.bed}`),
+  ...(input.logins?.[outcome.autoid] ?? []).map((account) => `- 作者写的账号 ${publicWords(account)} 的口令没有写进自动化用例：测试环境登记过账号的服务，由执行器登录`),
   ...(input.claims?.[outcome.autoid] ?? []).map((row) => `- 声明把作者地址 ${row.case} 换成 ${row.bed}，未核实该位置的实际换址`),
 ];
 function rewriteLines(input: ReportInput, outcome: CaseOutcome): string[] {
@@ -659,7 +674,7 @@ function rewriteLines(input: ReportInput, outcome: CaseOutcome): string[] {
 }
 /** How many cases carry a step the model rewrote, and how many such steps there are in all. */
 export function rewriteCounts(input: ReportInput): { cases: number; steps: number } {
-  const counts = input.assembly.cases.map((outcome) => (input.rewrites?.[outcome.autoid]?.length ?? 0) + (input.replacements?.[outcome.autoid]?.length ?? 0)).filter((count) => count > 0);
+  const counts = input.assembly.cases.map((outcome) => (input.rewrites?.[outcome.autoid]?.length ?? 0) + (input.replacements?.[outcome.autoid]?.length ?? 0) + (input.logins?.[outcome.autoid]?.length ?? 0)).filter((count) => count > 0);
   return { cases: counts.length, steps: counts.reduce((sum, count) => sum + count, 0) };
 }
 function checkpointLines(input: ReportInput, outcome: CaseOutcome): string[] {
@@ -836,7 +851,7 @@ export function deliveryReport(input: ReportInput): string {
   if (succeeded.length) {
     lines.push('', `## 生成成功的用例（${succeeded.length} 条）`, '');
     for (const outcome of succeeded) {
-      const drafted = input.checkpoints?.[outcome.autoid]?.length ?? 0, rewritten = (input.rewrites?.[outcome.autoid]?.length ?? 0) + (input.replacements?.[outcome.autoid]?.length ?? 0);
+      const drafted = input.checkpoints?.[outcome.autoid]?.length ?? 0, rewritten = (input.rewrites?.[outcome.autoid]?.length ?? 0) + (input.replacements?.[outcome.autoid]?.length ?? 0) + (input.logins?.[outcome.autoid]?.length ?? 0);
       const marks = [...(drafted ? [`${drafted} 处模型拟定的检查点`] : []), ...(rewritten ? [`${rewritten} 处模型改写的步骤`] : [])];
       lines.push(`- 测试用例 ${outcome.autoid} ${title(input, outcome.autoid)}${marks.length ? `（含 ${marks.join('、')}）` : ''}`);
     }

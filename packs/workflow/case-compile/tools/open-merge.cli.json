@@ -53,6 +53,14 @@
       "type": "int"
     },
     {
+      "name": "without",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<autoid,...>",
+      "type": "text"
+    },
+    {
       "name": "after-sec",
       "required": false,
       "kind": "string",
