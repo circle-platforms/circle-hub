@@ -17,8 +17,8 @@ export type NotWhole = { kind: 'time'; seconds: number; limit: number; workbooks
 export interface PassedApart { passed_in: string; part_before?: number; plan: string; part: number }
 /** The whole run in the state of a compile. It is under way as long as it has no result, or has passed: then every case of it passed in its last run, as the returns say. */
 export interface WholeRun {
-  /** How many runs of the whole have been opened, and how many plan runs the compile had before the first of them: the merges of the later ones are whole runs. `ran`: how many of them have been on the devices. */
-  n: number; from: number; ran?: number;
+  /** How many runs of the whole have been opened, and how many plan runs the compile had before the first of them: the merges of the later ones are whole runs. `not_passed`: how many of them were on the devices and did not pass. */
+  n: number; from: number; not_passed?: number;
   /** `failed`: none of the runs passed. `none`: there was none. The workbooks are delivered as they passed before then. */
   result?: 'failed' | 'none';
   why?: NotWhole;
@@ -90,7 +90,7 @@ export function whyDelivered(whole: WholeRun, workbooks: number, name: (k: strin
   const { why, passed } = whole, books = wholeBooks(whole), ruled = Object.keys(whole.ruled ?? {}), missed = `${whole.missed.length ? `整份执行时没有通过的用例：${whole.missed.map(name).join('、')}。` : ''}${ruled.length ? `其中用户决定属于设备缺陷的：${ruled.map(name).join('、')}，此前分别执行时通过，照常交付。` : ''}`;
   if (whole.result === 'failed' && why?.kind !== 'cut') {
     const then = why?.kind === 'refused' ? '，再合成的没有通过检查' : why?.kind === 'unsent' ? '，再合成的没有发到设备' : '';
-    return `${putInto(books)}执行了 ${whole.ran ?? 0} 次，${passed ? `有 ${passed} 份整份通过，其余的` : ''}没有一次全部通过${then}，所以${passed ? '其余用例' : ''}交付的是此前分别执行通过的文件。${why?.kind === 'time' ? whyNotWhole(why) : ''}${missed}`;
+    return `${putInto(books)}执行了 ${whole.not_passed ?? 0} 次，${passed ? `有 ${passed} 份整份通过，其余的` : ''}没有一次全部通过${then}，所以${passed ? '其余用例' : ''}交付的是此前分别执行通过的文件。${why?.kind === 'time' ? whyNotWhole(why) : ''}${missed}`;
   }
   if (why) return `${whyNotWhole(why, books)}${missed}`;
   return whole.split?.rows ? '一份放不下全部用例。' : undefined;

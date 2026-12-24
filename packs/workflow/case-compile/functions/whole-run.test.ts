@@ -36,10 +36,10 @@ test('a run was ended at the time limit where its last cases have no output, no 
 });
 
 test('a delivery of several workbooks says why, and which cases did not pass when all ran together', () => {
-  const whole = (over: Partial<WholeRun>): WholeRun => ({ n: 3, from: 2, ran: 3, apart: {}, missed: [], written: [], ...over }), name = (k: string): string => `case ${k}`;
+  const whole = (over: Partial<WholeRun>): WholeRun => ({ n: 3, from: 2, not_passed: 3, apart: {}, missed: [], written: [], ...over }), name = (k: string): string => `case ${k}`;
   assert.match(whyDelivered(whole({ result: 'failed', missed: ['02', '05'] }), 2, name)!, /3 次.*case 02、case 05/);
   // The last of them was turned down and never ran.
-  assert.match(whyDelivered(whole({ ran: 2, result: 'failed', missed: ['02'], why: { kind: 'refused', said: '' } }), 2, name)!, /2 次.*没有通过检查.*case 02/);
+  assert.match(whyDelivered(whole({ not_passed: 2, result: 'failed', missed: ['02'], why: { kind: 'refused', said: '' } }), 2, name)!, /2 次.*没有通过检查.*case 02/);
   assert.match(whyDelivered(whole({ n: 0, result: 'none', why: { kind: 'time', seconds: 4914, limit: 2400 } }), 2, name)!, /约 82 分钟，.*40 分钟/);
   assert.match(whyDelivered(whole({ n: 0, result: 'none', why: { kind: 'time', seconds: 4914, limit: 2400, more: true } }), 2, name)!, / 82 分钟以上，.*40 分钟/);
   assert.equal(whyDelivered(whole({ n: 1 }), 1, name), undefined);
@@ -47,5 +47,5 @@ test('a delivery of several workbooks says why, and which cases did not pass whe
   // The cases were put into two workbooks, and one of them passed as a whole and is delivered.
   const inTwo = { '00': { passed_in: 'returns-1', plan: '', part: 3 }, '01': { passed_in: 'returns-1-b2', plan: '', part: 4 } };
   assert.match(whyDelivered(whole({ result: 'failed', missed: ['01'], apart: inTwo, passed: 1 }), 3, name)!, /^用例合成 2 份执行了 3 次，有 1 份整份通过，其余的没有一次全部通过，所以其余用例交付的是此前分别执行通过的文件。.*case 01/);
-  for (const why of [{ kind: 'cut', limit: 2400 }, { kind: 'refused', said: '' }, { kind: 'unsent', said: '' }] as const) assert.match(whyDelivered(whole({ n: 1, ran: 1, result: why.kind === 'cut' ? 'failed' : 'none', apart: inTwo, passed: 1, why }), 3, name)!, /^用例合成 2 份.*有的.*没有全部整份/);
+  for (const why of [{ kind: 'cut', limit: 2400 }, { kind: 'refused', said: '' }, { kind: 'unsent', said: '' }] as const) assert.match(whyDelivered(whole({ n: 1, not_passed: 1, result: why.kind === 'cut' ? 'failed' : 'none', apart: inTwo, passed: 1, why }), 3, name)!, /^用例合成 2 份.*有的.*没有全部整份/);
 });

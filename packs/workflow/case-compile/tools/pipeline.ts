@@ -2441,7 +2441,8 @@ async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['re
   state.whole_aside = [...new Set([...(state.whole_aside ?? []), ...[...await wholeMerges(state)].filter((merge) => !stays.has(merge))])];
   run.result = result;
   if (why) run.why = why;
-  if (passed.size) run.passed = passed.size;
+  // Where one of its workbooks has passed the run was on the devices, also where the Hub refused another one before that had run.
+  if (passed.size) { run.passed = passed.size; run.not_passed ??= 1; }
   state.volume = { n: state.volume?.n ?? 0, result: 'passed' };
 }
 /** What is delivered of a whole run that was given up, for people. */
@@ -2527,7 +2528,7 @@ export async function endWhole(state: PipelineState, open: Record<string, unknow
   const back = await lastRun(state), why: NotWhole = end.cut ? { kind: 'cut', limit: jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null)) } : { kind: 'refused', said };
   const ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map();
   if (end.cut) {
-    run.ran = (run.ran ?? 0) + 1;
+    run.not_passed = (run.not_passed ?? 0) + 1;
     // What did not pass before the executor ended the run. The case that it was at has output too, and says nothing unless it had failed.
     const reached = [...ran].filter(([, { row }]) => hasOutput(row)), at = reached.at(-1)?.[0], missed = new Set(reached.flatMap(([autoid, { row }]) => (row.verdict === 'fail' || row.verdict !== 'pass' && autoid !== at ? [autoid] : [])));
     for (const c of state.cases) if (run.apart[c.k] !== undefined && missed.has(c.autoid) && !run.missed.includes(c.k)) run.missed.push(c.k);
@@ -2680,8 +2681,8 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
       await leaveWhole(state, together.n > 1 ? 'failed' : 'none', why, ran);
       return done(`${whyNotWhole(why, wholeBooks(together))}原因：${why.said}`);
     }
-    together.ran = (together.ran ?? 0) + 1;
     if (!notPassed.length) { state.volume!.result = 'passed'; return done(`${here.length} 条用例在同一次测试执行里全部通过`); }
+    together.not_passed = (together.not_passed ?? 0) + 1;
     for (const c of missed) if (!together.missed.includes(c.k)) together.missed.push(c.k);
     const ruledOff = await ruledDefects(state, failed), notes = new Map(await Promise.all(failed.map(async (c) => [c, notesDir ? await noteOfRound(c, notesDir) : undefined] as const)));
     // The run says nothing against a plan where the analysis puts the cause on something that passes, where its checks were given the replies of other commands, and where nothing of it was sent. It runs again as it is.
@@ -2691,10 +2692,10 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     const ruling = await notDecided(judged.length ? await inConflict(state, judged, ran, notesDir, g) : new Map()), again = judged.filter((c) => !ruling.has(c) && usedRounds(c) < MAX_ROUNDS), out = [...ruledOff.keys(), ...judged.filter((c) => !again.includes(c))];
     if (together.n >= MAX_WHOLE_RUNS || emptiesWhole(state, out)) {
       await leaveWhole(state, 'failed', undefined, ran);
-      return done(`第 ${together.ran} 次整份执行没有全部通过（${[...(missed.length ? [`没有通过：${listed(missed)}`] : []), ...(notPassed.length > missed.length ? [`${notPassed.length - missed.length} 条没有执行到`] : [])].join('；')}），${deliveredThen(state)}`);
+      return done(`第 ${together.not_passed} 次整份执行没有全部通过（${[...(missed.length ? [`没有通过：${listed(missed)}`] : []), ...(notPassed.length > missed.length ? [`${notPassed.length - missed.length} 条没有执行到`] : [])].join('；')}），${deliveredThen(state)}`);
     }
     for (const c of again) if (!together.written.includes(c.k)) together.written.push(c.k);
-    const ranAs = together.ran;
+    const ranAs = together.not_passed;
     return openVolume(state, open, inPlay, out, (c) => ruledOff.has(c) ? CLOSING.ruled_defect : ruling.get(c) ?? `第 ${ranAs} 次整份执行没有通过，轮次已经用完（判定：${verdictLabel(verdictOf(c))}）`, g, done, ran, [], undefined, { cases: again, notesDir, misread, said });
   }
   if (state.volume) {

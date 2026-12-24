@@ -108,7 +108,7 @@ test('a whole run goes ahead where it is not known how long its workbooks took, 
   const w = await world({ whole: (returns) => ({ workbooks: [{ returns, seconds: null }], apart: {} }), cutAfter: (run) => (run === 3 ? 2 : undefined), verdict: failsIn(1, 3) });
   assert.equal((await w.run(startArgs())).status, 'done');
   const { whole, cases } = state();
-  assert.deepEqual([workbooks(w), whole!.n, whole!.ran, whole!.result, whole!.why, whole!.missed], [['01', '23', '0123'], 1, 1, 'failed', { kind: 'cut', limit: 2400 }, ['01']]);
+  assert.deepEqual([workbooks(w), whole!.n, whole!.not_passed, whole!.result, whole!.why, whole!.missed], [['01', '23', '0123'], 1, 1, 'failed', { kind: 'cut', limit: 2400 }, ['01']]);
   assert.deepEqual([cases.map((c) => c.passed_in), startsOf(w, '失败分析')], [['returns-1', 'returns-1', 'returns-1-b2', 'returns-1-b2'], []]);
   assert.ok(w.logs.some((line) => line.startsWith('全部用例合成一份执行，到了这套测试环境一次执行的时限 40 分钟还没有执行完')), w.logs.join('\n'));
 });
