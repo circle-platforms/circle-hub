@@ -1,5 +1,5 @@
-// An executor can have a method that reads again: it sends one command through another method of the same object, once more after a pause, and ends early once every text it was given has stood in an output. It returns the
-// outputs one behind the other and judges nothing, so a check behind it that looks for a text holds when one of them has it. Which method this is, the methods it sends through and its bounds are what the contract declares
+// An executor can have a method that reads again: it sends one command through another method of the same object, once more after a pause, until one output has every text it was given. It returns that output, or the last one
+// where none had them all, and judges nothing: the checks behind it see one output, as with a single read. Which method this is, the methods it sends through and its bounds are what the contract declares
 // (runtime.block_model.repeat_methods and repeat_effect of the entry). Nothing here knows the name of a method or a command.
 import { runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
 import { isRecord } from './text.ts';

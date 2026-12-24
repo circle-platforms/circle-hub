@@ -43,14 +43,13 @@ export function repeatFixture(change: (document: Doc) => void = () => {}, opened
   return { ...f, contractDoc, profileDoc, contract: contract.contract, profile: profile.profile, subject: (data: unknown, extra: Record<string, unknown> = {}) => f.subject(data, { contract: contractDoc, profile: profileDoc, ...extra }) };
 }
 
-/** What such a method returns and logs, by its interface: outputs are what the device prints at each read, and the reads end when every pattern has stood in one, or with the last. */
-export function runRepeat({ args, keywords }: { args: readonly string[]; keywords: Readonly<Record<string, string | number>> }, outputs: readonly string[], began = Date.parse('2026-12-25T10:00:05Z')): { text: string; log: string[] } {
-  const [line, ...until] = args, times = Number(keywords.times), pause = Number(keywords.pause), waiting = new Set(until.keys()), read: string[] = [], log: string[] = [];
-  for (let n = 1; n <= times; n++) {
-    const text = `${line}\n${outputs[Math.min(n, outputs.length) - 1]}\nORBIT#`, seen = until.flatMap((pattern, at) => (new RegExp(pattern, 's').test(text) ? [at + 1] : []));
-    read.push(text); for (const at of seen) waiting.delete(at - 1);
-    log.push(`#### ${AGAIN} ${n}/${times} at=${new Date(began + (n - 1) * pause * 1000).toISOString().slice(0, 19)} lines=${text.split('\n').length} until=${seen.join(',') || '-'}`);
-    if (until.length && !waiting.size) break;
+/** What such a method returns and logs, by its interface: outputs are what the device prints at each read. The reads end with the first output that has every pattern, or with the last one, and that output alone is returned. */
+export function runRepeat({ args, keywords }: { args: readonly string[]; keywords: Readonly<Record<string, string | number>> }, outputs: readonly string[], began = Date.parse('2026-12-25T10:00:05Z')): { text: string; log: string[]; session: string[] } {
+  const [line, ...until] = args, times = Number(keywords.times), pause = Number(keywords.pause), log: string[] = [], session: string[] = [], stamp = (n: number): string => new Date(began + (n - 1) * pause * 1000).toISOString().slice(0, 19);
+  for (let n = 1; ; n++) {
+    const text = `${line}\n${outputs[Math.min(n, outputs.length) - 1]}\nORBIT#`, seen = until.flatMap((pattern, at) => (new RegExp(pattern, 's').test(text) ? [at + 1] : [])), found = until.length > 0 && seen.length === until.length;
+    session.push(`ORBIT#${text.replace(/\nORBIT#$/, '')}`);
+    log.push(`${stamp(n).replace('T', ' ')} 192.0.2.1 - sends command in enable: ${line}`, `${stamp(n).replace('T', ' ')} #### ${AGAIN} ${n}/${times} at=${stamp(n)} lines=${text.split('\n').length} until=${seen.join(',') || '-'}`);
+    if (found || n === times) return { text, session: [...session, 'ORBIT#'], log: [...log, `${stamp(n).replace('T', ' ')} #### ${AGAIN} end=${found ? 'found' : 'times'} reads=${n} seconds=${(n - 1) * pause}`] };
   }
-  return { text: read.join('\n'), log: [...log, `#### ${AGAIN} end=${until.length && !waiting.size ? 'found' : 'times'} reads=${read.length} seconds=${(read.length - 1) * pause}`] };
 }

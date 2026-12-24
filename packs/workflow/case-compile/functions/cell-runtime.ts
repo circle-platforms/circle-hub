@@ -95,8 +95,9 @@ function prepare(options: CellRuntimeOptions): CellRuntime | null {
   const rows = read.executions.slice(offset, offset + slots.steps.length + slots.expects.length).filter(r => !r.assertion);
   const bindings = new Map<number, () => BoundCommand | null>();
   const captured = new Map<number, string>();
-  for (const [i, row] of rows.entries()) {
-    const step = slots.steps[i], entry = runtimeMethod(contract, row.object, row.method);
+  for (const [i, sent] of rows.entries()) {
+    // A row that reads again sends its command through the method of the step, and that one says what the command may be.
+    const step = slots.steps[i], row = { ...sent, method: step.method }, entry = runtimeMethod(contract, row.object, row.method);
     const allowed = allowedCall(profile, row.object, row.method);
     if (!entry?.authority || !allowed) continue;
     const bound = bindArguments(entry, step, '');

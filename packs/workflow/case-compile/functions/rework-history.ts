@@ -9,6 +9,7 @@ import { foundIn, leavesOpen, stepAnswer, type Found, type StepAnswer } from './
 import { expandText, expandValue } from './length-literals.ts';
 import { ANSI_ESCAPE, collapseAnsiCrLine, decodeHorizontalScrollRedraw, lastCrSegment, promptAlone } from './terminal-line.ts';
 import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
+import { placedRuns, repeatRuns, type RepeatRun } from './repeat-log.ts';
 import { hostFileTexts, HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 import { planScripts, scriptCall, scriptLine, scriptTexts, type PlanScript } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
@@ -76,11 +77,11 @@ export interface PriorAttributionItem {
 /**
  * label and call name the step to a reader: its place in the plan, and the method it goes through with the host of a script. began: its second in the log. silent: the command ran and nothing came back:
  * nothing stands between it and the next prompt, or its executor wrote no file of it (PRINTED_NOTHING_MSG). rows: where the reply stands in sessionRows of its session, from the first row to the one
- * behind the last.
+ * behind the last. again: how often a command was read that the executor reads again, and where in the session all of it stands; what is said of its reply is then of the last read.
  */
 export interface StepDeviceExcerpt {
   stepIndex?: number; label?: string; began?: number; call?: string; stepSummary: string; commandText: string; source: 'syntax_rejected' | 'execution_refused' | 'pass_review' | 'log_step' | 'plan_step';
-  found: boolean; ambiguous?: boolean; sessionName?: string; sessionChars?: number; missingNotice?: string; excerpt?: string; silent?: true; rows?: [number, number];
+  found: boolean; ambiguous?: boolean; sessionName?: string; sessionChars?: number; missingNotice?: string; excerpt?: string; silent?: true; rows?: [number, number]; again?: Pick<RepeatRun, 'sends' | 'of' | 'reads' | 'seconds' | 'end'> & { rows?: Array<[number, number]> };
 }
 export interface DeviceReturnEvidence {
   round: number; verificationRun: string; job: string; verdict: string; runnerVerdict?: string; passReview: RowAudit | null;
@@ -1022,7 +1023,7 @@ export function extractCaseDeviceEvidence(params: {
     }
   }
 
-  interface LocateTarget { slotIdx: number; stepIndex?: number; label?: string; began?: number; objectName: string; methodName: string; host?: string; file?: string; stepSummary: string; commandText: string; source: StepDeviceExcerpt['source']; preferredSession?: string; important: boolean }
+  interface LocateTarget { slotIdx: number; stepIndex?: number; label?: string; began?: number; objectName: string; methodName: string; host?: string; file?: string; stepSummary: string; commandText: string; source: StepDeviceExcerpt['source']; preferredSession?: string; important: boolean; again?: RepeatRun }
   const locateTargets: LocateTarget[] = [], usedRefusalIndices = new Set<string>();
   const matchRefusalSource = (cmdText: string): { source: 'syntax_rejected' | 'execution_refused'; session?: string } | null => {
     const n = normWs(cmdText), u = unquoteSimpleTokens(n);
@@ -1039,7 +1040,7 @@ export function extractCaseDeviceEvidence(params: {
     return tryList(syntaxRejected, 'sr', 'syntax_rejected', () => true) ?? tryList(executionRefused, 'er', 'execution_refused', (er) => er.echo_cut === true);
   };
 
-  const plan = params.priorPlan, seconds = plan ? stepSeconds(logText, descriptionsOf(plan)) : new Map<number, number>();
+  const plan = params.priorPlan, seconds = plan ? stepSeconds(logText, descriptionsOf(plan)) : new Map<number, number>(), repeated = plan ? placedRuns((plan.isBlocks ? plan.blocks : plan.steps).map((row) => row.commandText), repeatRuns(logText), beginningMissing(logText)) : new Map<number, RepeatRun>();
   for (const [at, row] of (plan ? (plan.isBlocks ? plan.blocks : plan.steps) : []).entries()) {
     // Nothing is looked for where the plan leaves no reply to read: a wait, the line that widens the terminal, a part of a file.
     if (!row.commandText || row.commandText === HOST_WIDTH_LINE || row.sends?.part) continue;
@@ -1057,6 +1058,7 @@ export function extractCaseDeviceEvidence(params: {
       source: refMatch ? refMatch.source : 'plan_step',
       preferredSession: refMatch?.session,
       important: Boolean(refMatch) || !cleanup,
+      ...(repeated.has(at) ? { again: repeated.get(at)! } : {}),
     });
   }
   for (let i = 0; i < syntaxRejected.length; i++) {
@@ -1088,10 +1090,10 @@ export function extractCaseDeviceEvidence(params: {
     });
   }
 
-  const resolvedExcerpts: Array<StepDeviceExcerpt | null> = new Array(locateTargets.length).fill(null);
+  const resolvedExcerpts: Array<StepDeviceExcerpt | null> = new Array(locateTargets.length).fill(null), readsOf = ({ sends, of, reads, seconds, end }: RepeatRun): NonNullable<StepDeviceExcerpt['again']> => ({ sends, of, reads, seconds, end });
   const settle = (t: LocateTarget, result: Pick<StepDeviceExcerpt, 'found'> & Partial<StepDeviceExcerpt>): void => {
     const call = callName({ object: t.objectName, method: t.methodName, host: t.host });
-    resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), ...(t.label ? { label: t.label } : {}), ...(t.began === undefined ? {} : { began: t.began }), ...(call ? { call } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, ...result };
+    resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), ...(t.label ? { label: t.label } : {}), ...(t.began === undefined ? {} : { began: t.began }), ...(call ? { call } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, ...(t.again ? { again: readsOf(t.again) } : {}), ...result };
   };
 
   // The row of the workbook that a file is named after, where the executor returns each step in files of its own.
@@ -1160,11 +1162,16 @@ export function extractCaseDeviceEvidence(params: {
 
     for (const [sName, sTargets] of targetsBySession.entries()) {
       const rawLines = sessionRawLines.get(sName)!, session = params.sessionTexts.get(sName)!, isTruncatedLen = sessionCut(session.text, undefined, sName), place = { sessionName: sName, sessionChars: session.text.length };
-      const found = (t: LocateTarget, lineIndex: number): void => { const { excerpt, silent, rows } = extractExcerptAt(rawLines, lineIndex, !t.file, ofOneStep(sName)); settle(t, { found: true, ...place, excerpt, ...(silent ? { silent } : {}), rows }); };
+      // Of a command that was read again the session has every read, one behind the other: the last one is what is shown, and where the others stand is kept.
+      const found = (t: LocateTarget, ...lines: number[]): void => {
+        const reads = lines.map((line) => extractExcerptAt(rawLines, line, !t.file, ofOneStep(sName))), { excerpt, silent, rows } = reads.at(-1)!;
+        settle(t, { found: true, ...place, excerpt, ...(silent ? { silent } : {}), rows, ...(t.again ? { again: { ...readsOf(t.again), rows: reads.map((one) => one.rows) } } : {}) });
+      };
+      const sends = (t: LocateTarget): number => t.again?.sends ?? 1;
       // Where the gateway hides paths, the commands that differ in one only read alike: they are told apart by their order, as the repeats of one command are.
       const hides = session.text.includes(HIDDEN_PATH), form = (t: LocateTarget): string => (hides ? hidePaths(normWs(t.commandText)) : normWs(t.commandText));
       const cmdPlanCounts = new Map<string, number>();
-      for (const t of sTargets) { const cn = form(t); cmdPlanCounts.set(cn, (cmdPlanCounts.get(cn) ?? 0) + 1); }
+      for (const t of sTargets) { const cn = form(t); cmdPlanCounts.set(cn, (cmdPlanCounts.get(cn) ?? 0) + sends(t)); }
       const anchors: Array<{ pos: number; lineIndex: number }> = [];
       for (let pos = 0; pos < sTargets.length; pos++) {
         const t = sTargets[pos];
@@ -1187,7 +1194,7 @@ export function extractCaseDeviceEvidence(params: {
         }
         for (const grp of groups.values()) {
           const allCands = candidatesPerTargetSession[grp[0].slotIdx].get(sName) ?? [], winCands = allCands.filter((c) => c.lineIndex > win.lowLine && c.lineIndex < win.highLine);
-          if (winCands.length === grp.length && winCands.length > 0 && !winCands.some((c) => c.kind === 'ambiguous')) { grp.forEach((t, j) => found(t, winCands[j].lineIndex)); continue; }
+          if (winCands.length === grp.reduce((sum, t) => sum + sends(t), 0) && winCands.length > 0 && !winCands.some((c) => c.kind === 'ambiguous')) { const lines = winCands.map((c) => c.lineIndex); for (const t of grp) found(t, ...lines.splice(0, sends(t))); continue; }
           const missing = winCands.length > 0 ? { ambiguous: true, missingNotice: AMBIGUOUS_STEP_MSG } : { missingNotice: isTruncatedLen && win.lowLine === -1 && allCands.length === 0 ? MISSING_STEP_TRUNCATION_MSG : MISSING_STEP_NOT_FOUND_MSG };
           for (const t of grp) settle(t, { found: false, ...place, ...missing });
         }

@@ -11,6 +11,7 @@ import { misreadChecks } from './host-reply.ts';
 import { LEADING_PROMPT, type LongName } from './generated/skills/failure-attribution/attribution/core.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import type { NumberCheck } from './number-check.ts';
+import { withoutRepeatWords } from './repeat-log.ts';
 import { dividedReplies, scriptLines, type DeviceCall, type DividedReplies, type HostProgram, type LookedFor, type ScriptLines } from './packet-facts.ts';
 import { createHash } from 'node:crypto';
 
@@ -145,7 +146,7 @@ export function stepSeconds(logText: string, descriptions: ReadonlyArray<string 
   const words = (text: string): string => text.replace(/\s+/g, ' ').trim(), logged = new Map<string, number[]>(), planned = new Map<string, number[]>(), seconds = new Map<number, number>();
   for (const line of linesOf(logText)) {
     if (CLOSING_LIST.test(line)) break;
-    const [, day, time, named] = STEP_BEGINS.exec(line) ?? [];
+    const [, day, time, text] = STEP_BEGINS.exec(line) ?? [], named = text && withoutRepeatWords(text);
     if (named?.trim()) logged.set(words(named), [...(logged.get(words(named)) ?? []), Date.parse(`${day}T${time}Z`) / 1000]);
   }
   descriptions.forEach((text, at) => { if (text?.trim()) planned.set(words(text), [...(planned.get(words(text)) ?? []), at]); });
@@ -200,7 +201,7 @@ export function failedChecksOfLog(logText: string): { checks: LoggedCheck[]; dec
   let host: string | null = null;
   lines.forEach((text, at) => {
     const h = HOST_LINE.exec(text); if (h) { host = scriptLine(h[2]!) === null ? h[1]! : null; sentTo.set(h[1]!, [...(sentTo.get(h[1]!) ?? []), h[2]!]); } else if (/sends command in /.test(text)) host = null;
-    const s = STEP_LINE.exec(text); if (s) { step = Number(s[1]); described = /^.*?step\s*\d+\s*:\s*(.*?)\s*$/i.exec(text)?.[1] ?? null; }
+    const s = STEP_LINE.exec(text); if (s) { step = Number(s[1]); described = withoutRepeatWords(/^.*?step\s*\d+\s*:\s*(.*?)\s*$/i.exec(text)?.[1] ?? '') || null; }
     // The closing list repeats every check after the last step: it says nothing of the step a check belongs to.
     if (CLOSING_LIST.test(text)) { step = null; described = null; command = null; on = null; host = null; }
     const c = COMMAND_LINE.exec(text); if (c) { command = scriptLine(c[1]!) ?? c[1]!; on = SENT_TO.exec(text)?.[1] ?? null; }

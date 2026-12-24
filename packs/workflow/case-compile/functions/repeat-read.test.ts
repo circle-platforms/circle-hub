@@ -9,7 +9,8 @@ import { decodeG } from './generated/skills/runner-workbook/workbook-writer/g-sy
 import { specializePlanIrSchema } from './generated/skills/command-tools/plan-lowering/index.ts';
 import { BASE_IR_SCHEMA } from './plan-ir.ts';
 import { repeatMethods } from './repeat-method.ts';
-import { repeatedReads, withoutRepeatWords } from './repeat-read.ts';
+import { withoutRepeatWords } from './repeat-log.ts';
+import { repeatedReads } from './repeat-read.ts';
 import { sourceDocument } from './runtime-contract.ts';
 import { methodSource } from '../testing/contract-lookup-fixture.ts';
 import { assertion, call, EXPECTED, fixture, plan, positiveBlocks } from '../testing/blocks.ts';
@@ -48,10 +49,28 @@ test('a device command that only reads is read again until every text its checks
   assert.deepEqual([read!.E, read!.F, checks.map((row) => row.F)], ['ORBIT_0', AGAIN, ['found', 'abs_found', 'found']]);
   assert.match(read!.D!, /查看状态（要找的文字还没有出现就隔 2 秒再读，最多读 10 次）$/);
   assert.equal(withoutRepeatWords(read!.D!), read!.D!.split('（')[0]);
-  // The checks search the outputs of all reads with the patterns that ended them.
-  const { args, keywords } = decodeG(read!.G!), { text, log } = runRepeat({ args, keywords }, ['', 'state up', 'state up\nconns 4', `conns 9\n${EXPECTED}`]);
-  assert.deepEqual([args.slice(1).filter((one) => [checks[0]!.G, checks[2]!.G].includes(one)).length, log.length], [2, 5]);
+  // The checks search with the patterns that ended the reads, and see the one output that had them all.
+  const given = decodeG(read!.G!), whole = `state up\nconns 4\n${EXPECTED}`, { text, log } = runRepeat(given, ['', `state up\n${EXPECTED}`, 'conns 4', whole, 'never read']);
+  assert.deepEqual([given.args.slice(1).filter((one) => [checks[0]!.G, checks[2]!.G].includes(one)).length, text, log.filter((line) => line.includes(` ${AGAIN} `)).length], [2, `demo show\n${whole}\nORBIT#`, 5]);
   assert.ok(new RegExp(checks[0]!.G!).test(text) && text.includes(checks[1]!.G!) && new RegExp(checks[2]!.G!).test(text));
+});
+
+/** What the rows of the checks say of a text, as the executor makes them. */
+const holdsOn = (row: Record<string, string>, text: string): boolean => (row.F === 'not_found' ? !new RegExp(row.G!).test(text) : row.F === 'found_times' ? (text.match(new RegExp(row.G!, 'g')) ?? []).length === Number(row.I) : row.F === 'abs_found' ? text.includes(row.G!) : new RegExp(row.G!).test(text));
+test('an absent text is not waited for: it is judged on the output that has the texts that are wanted', () => {
+  const f = repeatFixture(), slots = observing([found(EXPECTED), { ...assertion('assertB', 'observe', 'not_found'), literal: 'state down' }]), { rows: [read, ...checks] } = rowsOf(f, slots), given = decodeG(read!.G!);
+  assert.deepEqual([read!.F, given.args], [AGAIN, ['demo show', PATTERN]]);
+  const judged = (outputs: string[]): boolean[] => { const { text } = runRepeat(given, outputs); return checks.map((row) => holdsOn(row, text)); };
+  assert.deepEqual(judged(['state down', `state up\n${EXPECTED}`]), [true, true], 'what an earlier read showed is not judged');
+  assert.deepEqual(judged(['', `${EXPECTED}\nstate down`, EXPECTED]), [true, false], 'the text that must be absent stands where the wanted one does');
+  assert.deepEqual(again(f, observing([{ ...assertion('assertB', 'observe', 'not_found'), literal: 'state down' }])), [], 'absences alone are read once');
+});
+
+test('a counted text is waited for as often as it is counted, and the count itself is judged on that output', () => {
+  const f = repeatFixture(), slots = observing([found('row x', 'assertA', { op: 'found_times', count: 3 })]), { rows: [read, check] } = rowsOf(f, slots), given = decodeG(read!.G!), rows = (n: number): string => Array(n).fill('row  x 1').join('\n');
+  const judged = (outputs: string[]): [boolean, number] => { const { text, log } = runRepeat(given, outputs); return [holdsOn(check!, text), log.filter((line) => / sends command /.test(line)).length]; };
+  assert.deepEqual([read!.F, check!.F, check!.I], [AGAIN, 'found_times', '3']);
+  assert.deepEqual([judged(['', rows(2), rows(3), rows(4)]), judged([rows(4), rows(3)]), judged([rows(2)])], [[true, 3], [false, 1], [false, 10]]);
 });
 
 test('one text that two checks look for is waited for once, and one with both kinds of quotes can be written', () => {
@@ -63,9 +82,8 @@ test('one text that two checks look for is waited for once, and one with both ki
 test('a step stays as it is where reading again would change what is checked, or where the program cannot tell', () => {
   const f = repeatFixture(), one = [found(EXPECTED)], observe = (extra: Check[]) => observing([...one, ...extra]);
   for (const [name, slots] of Object.entries({
-    'an absent text beside it': observe([{ ...assertion('assertB', 'observe', 'not_found'), literal: 'down' }]),
-    'a text that is counted': observe([found('x', 'assertB', { op: 'found_times', count: 2 })]),
     'a text of the command itself': observing([found('demo')]),
+    'a text of the command beside another one': observe([found('demo', 'assertB')]),
     'a command that configures': observing(one, { args: ['demo set 5'] }),
     'a command the tree does not know': observing(one, { args: ['demo look'] }),
     'a dialogue with the device': observing(one, { keywords: { prompt: 'sure?' } }),
@@ -76,6 +94,9 @@ test('a step stays as it is where reading again would change what is checked, or
     const slots = decoded(data), kept = new Set(slots.steps.flatMap((step, index) => (step.save_as !== undefined || slots.expects.some((expect) => expect.after === index + 1 && expect.register) ? [index] : [])));
     assert.ok(kept.size && again(f, slots).every(([index]) => !kept.has(index)), name);
   }
+  // The gateway of an executor looks for such words in all that the row of a device has, and would refuse the workbook.
+  const guarded = repeatFixture((doc) => { doc.destructive = { source: 'fixture/destructive.json', sha256: 'e'.repeat(64), exact: ['/commands/clear/all'], segments: ['reload'] }; });
+  assert.deepEqual([[found('state reload')], [found('last clear  all')], [found('reloaded')]].map((checks) => again(guarded, observing(checks)).length), [0, 0, 1]);
   assert.deepEqual(again(repeatFixture(undefined, ['ORBIT_0']), observing(one, { keywords: { timeout: 60 } })).map(([, , , keywords]) => keywords.timeout), [60]);
   assert.equal(again(f, observing(one))[0]![3].timeout, 15, 'the 10 seconds of the method are raised to the least that is given');
 });
