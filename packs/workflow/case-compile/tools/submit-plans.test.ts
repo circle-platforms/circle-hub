@@ -13,6 +13,8 @@ import { offlineValidation, type OfflineSubmissionItem } from '../testing/offlin
 import { earlierBriefDigest, fidelityBrief } from '../functions/fidelity.ts';
 import { formatFidelityForRunPack, main, parseRunPackVersion, planItems, type HeldRunItem } from './submit-plans.ts';
 import { assertEnglish } from '../testing/english.ts';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
+import PUBLISHED from '../../../../contracts/generated/tools.json' with { type: 'json' };
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa';
 const TOKEN = 'synthetic-token-1234';
@@ -100,6 +102,18 @@ test('the case files become one submit_result call in name order, with the token
   assert.deepEqual(checkSent(stub.seen[0].body.params.arguments, RUN_ITEMS), RUN_ITEMS.map(item => ({ item, ran: planChecks, problems: [] })));
   assert.doesNotMatch(result.out, new RegExp(TOKEN));
   assert.match(result.out, /2 份自动化用例已交给 Hub 做脚本合并/);
+});
+
+// The role tells every writer to say in its plan what it could not settle, also one whose file is in the form it was sent in. For one plan with that field the Hub refuses the whole call, and no case of the batch is merged.
+test('what a writer could not settle stays in the file of its plan and is not handed in: the Hub takes no such field, and refuses every plan of the call with it', async () => {
+  const taken = new AjvJsonSchemaValidator().getValidator(PUBLISHED.find((tool) => tool.name === 'submit_result')!.inputSchema as never), told = { ...item('doc:b'), unsettled: ['合成：没有查到单位'] };
+  assert.equal(taken({ run: RUN, model: 'synthetic-model', items: [item('doc:a'), told] }).valid, false);
+  const directory = await plans({ '01.json': item('doc:a'), '02.json': told }), stub = await hub(said('受理')), result = await run(stub.url, directory);
+  await stub.close();
+  assert.equal(result.code, 0, result.err);
+  const sent = stub.seen[0].body.params.arguments;
+  assert.deepEqual([taken(sent).errorMessage, sent.items], [undefined, [item('doc:a'), item('doc:b')]]);
+  assert.deepEqual(JSON.parse(await readFile(join(directory, '02.json'), 'utf8')), told, 'the next writer of the case finds it');
 });
 
 test('a skipped case passes through as written', async () => {

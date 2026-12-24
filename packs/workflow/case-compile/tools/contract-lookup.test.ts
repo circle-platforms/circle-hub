@@ -11,6 +11,7 @@ import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
 import { contractFixture, hostLiterals, writeContractDownload, type DownloadOptions } from '../testing/contract-lookup-fixture.ts';
 import { assertEnglish } from '../testing/english.ts';
 import { foreignCommands, shownCommands } from '../testing/shown-commands.ts';
+import { draftProblems } from '../functions/draft-shape.ts';
 import { main } from './contract-lookup.ts';
 
 const TOOL = fileURLToPath(new URL('./contract-lookup.ts', import.meta.url));
@@ -43,12 +44,13 @@ test('--method, --methods and --block answer from run sources, slots.schema and 
     answers.push(['--block block_context', (await run(['--run', runDir, '--block', 'block_context'], dir)).stdout], ['--methods widget-seat', methods.stdout], ['--method widget-seat.configure', (await run(['--run', runDir, '--method', 'widget-seat.configure'], dir)).stdout]);
     assert.ok(answers.reduce((n, [, t]) => n + shownCommands(t).length, 0) > 0);
     for (const [label, text] of answers) assert.deepEqual(foreignCommands(text), [], label);
-    assert.ok(answers.find(([l]) => l === '--block SELECT_CELL')![1].split('\n').some((l) => l.startsWith('{"kind":"SELECT_CELL"') && l.includes('"separator":"|"')));
+    // Every sample of the pack is shown as a whole draft of the form that a writer hands in.
+    const shown = (text: string): Record<string, unknown> => JSON.parse(text.split(/^# A whole draft with it, .*\n/m)[1]!.replace(/^#.*$/gm, '')) as Record<string, unknown>;
+    for (const [label, text] of answers.filter(([, t]) => t.includes('# A whole draft with it'))) { const draft = shown(text), kind = label.split(' ')[1]; assert.deepEqual(draftProblems(draft), [], label); assert.ok((draft.blocks as Array<{ kind: string }>).some((block) => block.kind === kind), label); }
+    assert.equal(answers.filter(([, t]) => t.includes('# A whole draft with it')).length, BLOCKS.kinds.filter((row) => row.kind !== 'LOOP').length - answers.filter(([, t]) => t.includes('# No synthetic example')).length);
 
     const config = await run(['--run', runDir, '--block', 'CONFIG'], dir);
     assert.match(config.stdout, /^# Block kind CONFIG: present in frozen plan schema \(run\.json slots\.schema, sha256 [0-9a-f]{12}\); tables\/blocks-format\.json marks it enabled\.\n/);
-    const sample = JSON.parse(await readFile(new URL('../samples/positive/typed-block-CONFIG.json', import.meta.url), 'utf8')) as { subject: { data: { blocks: Array<{ kind: string }> } } };
-    assert.ok(config.stdout.split('\n').includes(JSON.stringify(sample.subject.data.blocks.find((r) => r.kind === 'CONFIG')!)));
     assert.match((await run(['--run', runDir, '--block', 'CAPT'], dir)).stdout, /^# Block kinds starting with CAPT: CAPTURE, CAPTURE_COMPARE\.$/m);
     assert.match((await run(['--run', runDir, '--block', 'block_context'], dir)).stdout, /^# Plan member block_context: /m);
     assert.equal((await run(['--run', file, '--block', 'CONFIG'], dir)).code, 1);

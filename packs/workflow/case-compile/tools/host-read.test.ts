@@ -92,7 +92,9 @@ test('host-read calls test-bed read action, creates host-reads directory with 06
       parameters: { action: 'read', booking: BOOKING, device: 'client0', line, bed: 'bed-a' },
     },
   }]);
-  assert.deepEqual(JSON.parse(got.out), {
+  const [head, ...rest] = got.out.split('\n');
+  assert.deepEqual(rest, ['Linux 6.6', '/usr/bin/curl', ''], 'a short answer is printed as well');
+  assert.deepEqual(JSON.parse(head!), {
     read: true,
     file: 'host-reads/env-client0.txt',
     host: 'client0',
@@ -107,6 +109,18 @@ test('host-read calls test-bed read action, creates host-reads directory with 06
   assert.deepEqual(['client0', '"uname -sr; which curl nghttp; ss -tlnp"', '2026-01-02T03:04:05.000Z', 'cut'].filter((fact) => !kept.split('\n')[0]!.includes(fact)), [], kept);
   assert.ok(kept.endsWith('Linux 6.6\n/usr/bin/curl\n'));
   assert.equal(got.out.includes('synthetic-token-1234') || kept.includes('synthetic-token-1234'), false);
+});
+
+test('a long answer is kept in its file alone', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-read-long-'));
+  const got = await capture(() => main(
+    ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'ss -tln', '--out', 'host-reads/ports.txt'],
+    async () => 'synthetic-token-1234',
+    answering({ failed: false, text: '合成', envelope: observation('x'.repeat(2_001)) }),
+    dir,
+  ));
+  assert.deepEqual([got.code, (JSON.parse(got.out) as { chars: number }).chars], [0, 2_001], got.errors);
+  assert.ok((await readFile(join(dir, 'host-reads', 'ports.txt'), 'utf8')).endsWith('x'.repeat(2_001) + '\n'));
 });
 
 // The writer of a plan runs this tool. It was told "the Hub returned no output of it" and had to find the reason in a file that the answer did not name.

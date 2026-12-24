@@ -412,6 +412,8 @@ function stopped(marks: readonly Mark[], at: number, { process, readers }: Open)
 const counter = (): (() => number) => { let n = 0; return () => ++n; };
 /** What never ends by itself of the commands a line starts in the background, each as it is written. */
 export const backgroundEndless = (line: string): string[] => marksOf(line, 0, counter()).flatMap(({ started }) => (started?.open.some((open) => open.endless) ? [started.text] : []));
+/** The programs that a line runs, each once: those behind nohup, timeout and the like, and those in the text that a shell gets with -c, too. What the shell does itself, such as cd, is among them. */
+export const programsOf = (line: string): string[] => [...new Set(marksOf(line, 0, counter()).flatMap(({ run }) => (run && /^[A-Za-z][\w+.-]*$/.test(run.process.name) ? [run.process.name] : [])))];
 /** Whether a line stops what another one of the same terminal has put into the background. */
 export function stopsCommand(line: string, running: string): boolean {
   const next = counter(), marks = [...marksOf(`${running} &`, 0, next), ...marksOf(line, 1, next)], at = marks.findIndex((mark) => mark.started !== undefined), open = marks[at]?.started?.open ?? [];

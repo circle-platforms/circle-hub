@@ -180,3 +180,12 @@ test('a run that passed between two rounds stands between them, and rounds that 
   assert.deepEqual(earlierRoundLines([round(1), round(2)], [], passes).slice(1).map((line) => line.replace(/ \[.*?\](?=$)/, '')).map((line) => line.slice(0, 60)), ['- Round 1: fail', '- Then 2 runs passed on the device:', '- Round 2: fail', '- Then a run passed on the device:']);
   assert.deepEqual(earlierRoundLines([], [], []), []);
 });
+
+test('beside a run that passed stands what an audit found in its plan later, for a writer that would go back to it', () => {
+  const failed = record({}, { logFile: 'r2/log.txt' }), passes = [{ after: 0, plan: 'r0/01.json', log: 'r0/returns-1/j/log.txt' }, { after: 1, plan: 'r3/01.json', log: 'r3/returns-1/j/log.txt' }, { after: 1, plan: 'r4/01.json', log: 'r4/returns-1/j/log.txt' }];
+  const lines = (refused?: { in: string; why: string }): string[] => earlierRoundLines([failed], [], passes, refused).filter((line) => line.includes('passed on the device'));
+  assert.deepEqual(lines().map((line) => line.includes('audit')), [false, false]);
+  assert.deepEqual(lines({ in: 'r4/returns-1', why: 'a missing row passes too' }), [lines()[0], `${lines()[1]}. An audit sent the plan r4/01.json back: a missing row passes too`]);
+  assert.ok(lines({ in: 'r0/returns-1', why: 'a missing row passes too' })[0]!.endsWith('. An audit sent the plan r0/01.json back: a missing row passes too'));
+  assert.deepEqual(lines({ in: 'r9/returns-1', why: 'x' }), lines(), 'a run that is not among them is not told of');
+});

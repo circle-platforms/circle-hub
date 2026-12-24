@@ -4,7 +4,8 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { basename, join, parse } from 'node:path';
-import { MAX_BYTES } from './generated/skills/run-tools/hub-client/index.ts';
+import { canonicalJson } from './canonical-json.ts';
+import { MAX_BYTES, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { isPlanIr } from './plan-ir.ts';
 import { isRecord } from './text.ts';
 
@@ -49,6 +50,15 @@ function inLines(value: unknown, blanks: string): string {
 export const planText = (plan: unknown): string => inLines(plan, '') + '\n';
 /** The bytes of a writer's plan as one plan, which the digests of the pipeline and of the self-check are taken of: its own where everything stood in it, as in 3.39.0. */
 export const wholeBytes = (found: Buffer, written: unknown, whole: unknown): Buffer => (whole === written ? found : Buffer.from(planText(whole)));
+/**
+ * The digest that tells whether a writer has left another plan: of what stands in the file, whatever its order and its blanks, without `unsettled`, which is a word to the next writer and is not sent. By its bytes a plan
+ * with that field alone added was a new one: what an audit had sent back was audited once more, and what had failed on the device went there again. A file that is no JSON has the digest of its bytes.
+ */
+export function planDigest(bytes: Uint8Array): string {
+  try { const { unsettled: _said, ...plan } = JSON.parse(Buffer.from(bytes).toString('utf8')) as Record<string, unknown>; return sha256(canonicalJson(plan)); } catch { return sha256(bytes); }
+}
+/** Whether a digest in the state of a compile is that of this plan. A pack before 3.43 took them of the bytes. */
+export const isPlan = (digest: string | undefined, bytes: Uint8Array): boolean => digest !== undefined && (digest === planDigest(bytes) || digest === sha256(bytes));
 
 /** The places of a plan that hold such a text, in `field`, or have it in `file`, the file beside the plan. */
 function textsOf(plan: Record<string, unknown>): Array<{ at: string; row: Record<string, unknown>; field: 'program' | 'content'; file: unknown }> {

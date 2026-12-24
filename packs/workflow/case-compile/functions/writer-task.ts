@@ -3,8 +3,8 @@
 // a writer used about a third of its longest section. What check-plan.ts finds is not told here, and what a look-up prints is named with the line that prints it.
 import { dirname, join } from 'node:path';
 import { conditionKind, hostsAway, isSegmentScoped, managedCallLines, renderPriorDeviceHistoryLines, responderServiceLines, captureLines, serviceLines, type BriefKnowledge, type BriefNode, type CarriedOver, type CompileBriefV1 } from './authoring-brief.ts';
-import { hostFactLines, type HostRead } from './host-facts.ts';
-import { earlierRoundLines, lastRoundLines } from './last-round.ts';
+import { hostFactLines, type HostReads } from './host-facts.ts';
+import { earlierRoundLines, lastRoundLines, refusedWords, type PassedRun, type RefusedPass } from './last-round.ts';
 import { addressKey } from './manifest.ts';
 import { implicitAccessRefused } from './plan-commands.ts';
 import { shortReference } from './plan-defaults.ts';
@@ -40,9 +40,9 @@ export interface WriterTaskInput {
   brief: CompileBriefV1 | null; knowledge: BriefKnowledge | null; carried: readonly CarriedOver[];
   /** The runs of the case, oldest first, the log of each, and the sessions of the last one as they were returned. */
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>; sessions: Readonly<Record<string, string>>; unrecorded: PriorAttributionItem | null;
-  /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed, each by how many rounds came before it. */
-  passed?: readonly string[]; passes?: Parameters<typeof earlierRoundLines>[2];
-  specifications: readonly Specification[]; reads: { python: readonly HostRead[]; environment: readonly HostRead[] };
+  /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed; `refusedPass`: the one of them whose plan an audit sent back. */
+  passed?: readonly string[]; passes?: readonly PassedRun[]; refusedPass?: RefusedPass;
+  specifications: readonly Specification[]; reads: HostReads;
   calls: readonly AllowedCall[]; checks: RunChecks | null; references: readonly string[]; tools: ToolLines; workDir: string; scope: string;
   /** Command lines beside those of the recomposition whose signature the writer may need: those of the last plan, and those an analysis asked to be looked at. */
   lines: readonly string[];
@@ -56,9 +56,9 @@ function goal(input: WriterTaskInput): string[] {
     ...(input.branchNotes ?? []),
     ...input.atoms.map((atom) => `- ${atom.atom_id}, ${says(atom)}: ${atom.text}`),
     'The plan does these steps on the test environment, and each expected result has a check that would fail if the device did not do it.',
-    ...input.rulings.map((ruling) => `- Decided by the user: ${oneLine(ruling)}`), ...(input.brief?.task.exclusions.length ? [`- Not part of this compile: ${input.brief.task.exclusions.join('; ')}`] : []),
+    ...input.rulings.map((ruling) => `- Decided by the user: ${oneLine(ruling)}`),
     ...(isSegmentScoped(input.brief?.materials.original_case.execution) && input.calls.some((call) => call.method.startsWith('cmd_seg_'))
-      ? ['- The author works inside a partition. The methods cmd_seg_config and cmd_seg_enable of one device send a line there: the executor makes the partition before the first of them and removes it at the end.'] : []),
+      ? ['- The author works inside a partition. The executor makes it on one device, before the first line that cmd_seg_config or cmd_seg_enable sends there, and removes it at the end.'] : []),
     ...foreignAddresses(input),
     '', `Write the plan to ${input.out} (item ${input.item}).${heldWords(input)}`,
     ...(input.note ? ['', '## Why it comes to you', input.note] : [])];
@@ -76,13 +76,17 @@ function heldWords(input: WriterTaskInput): string {
   const beside = held.beside.length ? ` The file${held.beside.length > 1 ? 's' : ''} it names, ${list(held.beside)}, stand${held.beside.length > 1 ? '' : 's'} beside it.` : '';
   const plan = held.was === 'passed' ? 'the plan that passed in the last run' : held.was === 'new' ? 'a plan that no device has run yet' : rounds.length && !passedLast(input) ? `the plan of round ${rounds.at(-1)!.round}` : 'the plan';
   return held.form === 'draft' ? ` It holds ${plan}, as its writer left it, for you to change.${beside}`
-    : ` It holds ${plan}, in the form it was sent in (slots.plan), because its draft was not kept. check-plan.ts takes this form too; its fields are in tools/plan-fields.md of the skill.`;
+    : ` It holds ${plan}, in the form it was sent in (slots.plan), because its draft was not kept. check-plan.ts takes this form too; its fields are in tools/plan-fields.md of the skill, and \`unsettled\` stands at its top, beside item.`;
 }
 
 /** Whether the case passed in its last run: the rounds in its history, which failed, all came before. */
 const passedLast = ({ held, passed }: WriterTaskInput): boolean => held?.was === 'passed' || Boolean(passed?.length);
 function lastRun(input: WriterTaskInput): string[] {
-  if (passedLast(input)) return [...input.passed ?? []];
+  if (passedLast(input)) {
+    // Where the file still holds the plan of that run, what an audit found in it is why the case comes to this writer, and stands above.
+    const [heading, ...rows] = input.passed ?? [], runs = (input.passes ?? []).filter((one) => one.after >= input.rounds.length), audit = refusedWords(input.held?.was === 'passed' ? runs.slice(0, -1) : runs, input.refusedPass);
+    return heading === undefined ? [] : [heading, ...(audit === null ? [] : [audit]), ...rows];
+  }
   const last = input.rounds.at(-1), loose = input.unrecorded, label = last?.attribution?.label, another = input.held?.was === 'new';
   const other = loose === null || last?.attribution?.sourceFile === loose.sourceFile ? [] : [`An analysis that names no round says, unconfirmed as well: ${[loose.judged, loose.cause, loose.remedy].filter((text) => text).map((text) => oneLine(text!)).join(' / ')}`];
   if (!last) return other.length ? ['## An analysis of an earlier run', ...other] : [];
@@ -214,13 +218,18 @@ function checkLines(checks: RunChecks | null): string[] {
 }
 
 const has = (role: string) => (call: AllowedCall): boolean => Object.values(call.parameters).includes(role);
-/** The calls a step of this case can make, by what they send. The methods of a partition are there for a case in one, and what only the program writes is left out. */
+/**
+ * The calls a step of this case can make, by what they send. The methods of a partition are there for a case in one. Of the others the check takes two there, for a line that only reads (legacyPartitionGaps): listed with those
+ * of the partition they were taken for any line, and the check sent the plan back. What only the program writes is left out.
+ */
 function callLines(input: WriterTaskInput): string[] {
-  const inside = isSegmentScoped(input.brief?.materials.original_case.execution), partition = (call: AllowedCall): boolean => call.method.startsWith('cmd_seg_');
-  const calls = input.calls.filter((call) => !has('literal_assertion')(call) && !has('cell_source')(call) && (inside || !partition(call)));
+  const inside = isSegmentScoped(input.brief?.materials.original_case.execution), partition = (call: AllowedCall): boolean => call.method.startsWith('cmd_seg_'), split = inside && input.calls.some(partition);
+  const line = has('device_cli'), outside = (call: AllowedCall): boolean => split && line(call) && !partition(call);
+  const calls = input.calls.filter((call) => !has('literal_assertion')(call) && !has('cell_source')(call) && (inside || !partition(call)) && (!outside(call) || ['cmd_config', 'cmd_enable'].includes(call.method)));
   if (!calls.length) return [];
-  const line = has('device_cli'), kinds: Array<[string, (call: AllowedCall) => boolean]> = [
-    ['a line on the command line of a device', line], ['a line that only reads, in the Linux shell of a device', has('device_readonly_shell')],
+  const kinds: Array<[string, (call: AllowedCall) => boolean]> = [
+    ['a line on the command line of a device', (call) => line(call) && !outside(call)], ['a line that only reads, outside the partition', outside],
+    ['a line that only reads, in the Linux shell of a device', has('device_readonly_shell')],
     ['a line in the shell of a test host', has('host_shell')], ['a wait of so many seconds', has('wait')], ['a Python script on a test host', has('script_name')]];
   const rest = calls.filter((call) => !kinds.some(([, is]) => is(call)));
   // Objects that take the same methods stand together, and so do the hosts behind one object.
@@ -262,7 +271,7 @@ export function writerTools({ skillDir, run, out, host }: { skillDir: string; ru
 export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 'workDir'>): string[] {
   return ['## Look-ups and the check', `They run with execute, from ${workDir}, where every relative path of this file begins.`,
     `- A command of the device: \`${tools.command} --param '<command words>'\` gives its parameters, the manual's text and its undo, \`--heads '<prefix>'\` lists commands, \`--check '<command line>'\` judges a line, \`--text '<words>'\` finds passages of the manual, and \`--node '<path or reference>'\` prints one of its sections.`,
-    `- A call, a block or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`.`,
+    `- A call, a block, with a whole draft that has it, or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`.`,
     ...(tools.host ? ['- A test host as it is now, with a line that only reads:', '```sh', tools.host, '```'] : []),
     `- The plan: \`${tools.check}\``,
     'These commands and the file tools are approved; another command may have to wait for the user.'];
@@ -270,7 +279,7 @@ export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 
 
 export function renderWriterTask(input: WriterTaskInput, commandOf: (line: string) => string | null): string {
   const authored = (input.brief?.materials.original_case.recomposition.adaptation_parts ?? []).flatMap((part) => part.commands).flatMap((line) => commandOf(line) ?? []), named = input.brief?.materials.commands_and_manual.named_commands.map((one) => one.path) ?? [], history = input.brief?.prior_device_history;
-  const sections = [goal(input), lastRun(input), earlierRoundLines(passedLast(input) ? input.rounds : input.rounds.slice(0, -1), input.logs, (input.passes ?? []).filter((one) => one.after < input.rounds.length)),
+  const sections = [goal(input), lastRun(input), earlierRoundLines(passedLast(input) ? input.rounds : input.rounds.slice(0, -1), input.logs, (input.passes ?? []).filter((one) => one.after < input.rounds.length), input.refusedPass),
     history?.status === 'available' ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)] : [],
     conditions(input), specificationPart(input, authored.length ? authored : named), environment(input), callLines(input), commandLines(input, commandOf), candidates(input), example(input), lookUpLines(input),
   ].map((lines) => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)));

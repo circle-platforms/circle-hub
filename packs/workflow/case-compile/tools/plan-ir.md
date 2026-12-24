@@ -5,6 +5,7 @@ item*: string (non-empty) — The id of the case, as the task gives it
 handling*: "handled" | "skipped" — handled: there is a plan. skipped: there is none, and reason says why
 reason: string (non-empty) — With skipped: why the case has no plan, in Chinese, for the people who read the report
 text: string (non-empty) — One Chinese sentence: what this plan does
+unsettled: array of string (non-empty) — What you could not settle, one short Chinese sentence each, with the fact that is missing. The next writer of the case finds it here. No check reads it, and it is not sent
 address_bindings: object — The addresses of the test environment that the plan uses, each under a key of letters, digits and _. ${addr:<key>} stands for the address in a command, a program or a text that is looked for; an address of the environment that is written out there is refused:
   <name>: object:
     role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — custom: the address stands in literal. The other roles let the program choose: dut_interface an interface address of a device under test; client_host one of a host that is neither a device under test nor the console; backend_server one of a server or, with service, the address of that registered service whatever host it is on; leased_ip the lowest leased address. device, subnet, same_subnet_as, exclude_seats and service narrow the choice; of what is left an address on a segment of a device under test comes first. Once the form of the plan is right, the answer of check-plan.ts has the address that each key got
@@ -110,7 +111,7 @@ block_context: object — With blocks: how the blocks belong together:
   responders: array — One row for each block that runs a shell command on a test host and returns its output (OBSERVE_ASSERT, OBSERVE_ONLY, CAPTURE, STEP with output): {output: the id of that block, kind, ref, locator}. kind fixture: an earlier step of this plan answers, or wrote the file that is read, and ref is its id; device: ref is the name of the device; bed_service: ref is the host of the registered service; undetermined: with missing and next_action. An observation on a device and a script run by the executor need none, items:
     object; additional keys allowed:
       locator: same as plan-ir.block_context.preconditions[].locator
-criteria: array — Leave it out: the program writes one entry for each check, items:
+criteria: array — Leave it out: the program writes one entry for each check, but for one against a kept text (EXPECT_FROM, CAPTURE_COMPARE), whose block names its entry in criterion, items:
   id*: string (non-empty)
   expectation*: string (non-empty)
   locator*: Quote locator (see section below)

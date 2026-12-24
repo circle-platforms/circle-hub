@@ -86,7 +86,9 @@ test('the calls of a step stand by what they send; those of a partition only for
   const inside = structuredClone(briefOf());
   inside.materials.original_case.execution = { path: [], claims: [{ segment: { named: false }, quote: '分区内' }], scope: null, calls: [] };
   const partition = writerTask({ brief: inside, knowledge });
-  assert.ok(partition.includes('The author works inside a partition.') && partition.includes('SEAT_0: cmd_enable, cmd_config, cmd_seg_config'));
+  // The check takes two methods of the whole device in such a case, for a line that only reads, and sends the plan back for any other line: the list named these methods with those of the partition.
+  assert.ok(partition.includes('The author works inside a partition.') && partition.includes('- a line on the command line of a device: SEAT_0: cmd_seg_config\n- a line that only reads, outside the partition: SEAT_0: cmd_enable, cmd_config\n- a line in the shell'), partition);
+  assert.ok(!text.includes('outside the partition') && !writerTask({ brief: inside, knowledge, calls: CALLS.filter((call) => !call.method.startsWith('cmd_seg_')) }).includes('outside the partition'));
   assert.match(partition, /CLI_LEVEL_ENABLE, sent with cmd_seg_config:/, 'the only method there is inside');
 });
 
@@ -129,7 +131,7 @@ test('a rework says what its file holds and what the last run showed, and when a
   assert.ok(own.includes('A plan that is left unchanged is not run again.'));
   assert.deepEqual(sections(own).slice(0, 3), ['What this case has to show', 'The last run (round 2): fail', 'Earlier rounds of this case']);
   const device = text('target_side', { form: 'sent', beside: [] });
-  assert.ok(device.includes('It puts the cause on the device: the plan is run again as it is when you leave it unchanged.') && device.includes('in the form it was sent in (slots.plan)'));
+  assert.ok(device.includes('It puts the cause on the device: the plan is run again as it is when you leave it unchanged.') && device.includes('in the form it was sent in (slots.plan)') && device.includes('and `unsettled` stands at its top, beside item.'));
 });
 
 test('a plan that passed in the last run is said to have passed: the failures stand as earlier rounds, and a plan no device has run is not called that of a round', () => {
@@ -144,6 +146,15 @@ test('a plan that passed in the last run is said to have passed: the failures st
   const other = text('new');
   assert.ok(other.includes('## The last run (round 2): fail') && !other.includes('A plan that is left unchanged is not run again.'), 'what becomes of the plan that ran says nothing of the one in the file');
   assert.ok(text('ran').includes('It holds the plan of round 2, as its writer left it'));
+});
+
+// The second writer after such an audit read "The last run: pass ... Every check of the plan held", and nothing of what the audit had found: the plan that was written in between had not run.
+test('where the last run passed and an audit then sent its plan back, the section on that run says what was found as soon as the file holds another plan', () => {
+  const pass = (after: number, n: number) => ({ after, plan: `r${n}/01.json`, log: `r${n}/returns-1/j/log.txt` }), refused = (n: number) => ({ in: `r${n}/returns-1`, why: 'a missing row passes too' });
+  const last = (was: 'passed' | 'new', refusedPass: { in: string; why: string }) => { const text = writerTask({ held: { form: 'draft', beside: [], was }, passed: ['## The last run: pass', '- log r2/returns-1/j/log.txt, plan r2/01.json'], passes: [pass(0, 1), pass(0, 2)], refusedPass }), from = text.indexOf('## The last run'); return text.slice(from, text.indexOf('\n\n', from)); };
+  assert.equal(last('new', refused(2)), '## The last run: pass\nAn audit sent the plan r2/01.json back: a missing row passes too\n- log r2/returns-1/j/log.txt, plan r2/01.json');
+  assert.equal(last('passed', refused(2)), '## The last run: pass\n- log r2/returns-1/j/log.txt, plan r2/01.json', 'of the plan that is in the file it stands above, as the reason why the case comes to this writer');
+  for (const was of ['passed', 'new'] as const) assert.match(last(was, refused(1)), /^## The last run: pass\nAn audit sent the plan r1\/01\.json back: a missing row passes too\n/, 'nor is it lost of a run before');
 });
 
 test('what a specification says of the commands the recomposition names stands in the task with its file and lines, and of other commands nothing', () => {

@@ -170,7 +170,7 @@ In \`knowledge/\` and in the answers of the look-up a line \`· Ref tree:...\` s
 
 ## Handing back
 
-\`check-plan.ts\` says what is wrong with the plan, what it received and what it accepts. The plan is ready when it answers \`"ok": true\`; its \`advice\` is for you to weigh. Write only the plan file and the files beside it that it names. Your closing answer names, in a short line each, what you could not settle and which fact is missing.`,
+\`check-plan.ts\` says what is wrong with the plan, what it received and what it accepts. The plan is ready when it answers \`"ok": true\`; its \`advice\` is for you to weigh. Write only the plan file and the files beside it that it names. The plan's \`unsettled\` says, a short line each, what you could not settle and which fact is missing.`,
   },
   {
     key: 'fidelity',

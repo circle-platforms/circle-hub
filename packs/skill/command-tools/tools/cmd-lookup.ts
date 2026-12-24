@@ -50,6 +50,16 @@ const parseJson = (bytes: Uint8Array, label: string, next = RUN_DOWNLOAD_AGAIN):
   catch (error) { throw error instanceof CallFailure ? error : new CallFailure('invalid_parameters', `${label} is not valid JSON`, next); }
 };
 
+/** What a line begins with that the executor undoes by itself, from the contract among the sources of the run. A run without one, such as that of a recomposition, says nothing of it. */
+async function clearedStarts(directory: string): Promise<string[]> {
+  try {
+    const sources: unknown = JSON.parse(await readFile(join(directory, 'sources.json'), 'utf8')), row = Array.isArray(sources) ? sources.filter(isRecord).find((one) => one.slot === 'contract') : undefined;
+    if (typeof row?.file !== 'string' || !/^sources\/[\w.-]+$/.test(row.file)) return [];
+    const contract: unknown = JSON.parse(await readFile(join(directory, row.file), 'utf8')), cleanup = isRecord(contract) && isRecord(contract.cleanup) ? contract.cleanup : {};
+    return (Array.isArray(cleanup.rules) ? cleanup.rules : []).filter(isRecord).flatMap((rule) => (Array.isArray(rule.prefixes) ? rule.prefixes.filter((start): start is string => typeof start === 'string' && start !== '') : []));
+  } catch { return []; }
+}
+
 export async function readLookupSource(directory: string, withPositions = true): Promise<LookupSource> {
   const run = parseJson(await readFile(join(directory, 'run.json')), 'run.json');
   if (!isRecord(run) || typeof run.run !== 'string' || typeof run.root !== 'string') throw new CallFailure('invalid_parameters', 'run.json is missing run or root', RUN_DOWNLOAD_AGAIN);
@@ -60,13 +70,14 @@ export async function readLookupSource(directory: string, withPositions = true):
   catch (error) { throw error instanceof CallFailure ? error : new CallFailure('invalid_parameters', 'knowledge/nodes.jsonl is not line-delimited JSON', RUN_DOWNLOAD_AGAIN); }
   const tree = lockedTree(rows, { run: run.run, root: run.root });
   if (typeof tree === 'string') throw new CallFailure('invalid_parameters', tree, RUN_DOWNLOAD_AGAIN);
-  if (!withPositions) return { tree, run: run as unknown as LookupSource['run'] };
+  const cleared = await clearedStarts(directory), base = { tree, run: run as unknown as LookupSource['run'], ...(cleared.length ? { cleared } : {}) };
+  if (!withPositions) return base;
   const blocks = new Map<string, BlockPosition>();
   for (const name of ['commands.txt', 'manual.txt']) {
     const text = await knowledgeFile(directory, name);
     if (text !== null) for (const [path, at] of blockPositions(name, utf8(text, `knowledge/${name}`))) blocks.set(path, at);
   }
-  return { tree, run: run as unknown as LookupSource['run'], blocks };
+  return { ...base, blocks };
 }
 
 async function readCommandsFile(cwd: ReturnType<typeof resolveCwdRoots>, fileArg: string): Promise<string[]> {

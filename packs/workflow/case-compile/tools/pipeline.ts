@@ -34,9 +34,9 @@ import { hostShells, withHostWidth, type IsShell } from '../functions/host-width
 import { passesOfFailedPlans } from '../functions/same-plan.ts';
 import { compileRuns, newestVerdicts, printedNothing } from '../functions/device-runs.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
-import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
+import { gather, isAmong, isPlan, ownFile, planDigest, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, parsePriorPlanSnapshot, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
-import { asWritten } from '../functions/last-round.ts';
+import { asWritten, type RefusedPass } from '../functions/last-round.ts';
 import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
 import { canonicalPath, commandPath, policyOf } from '../functions/authoring-brief.ts';
 import { readBriefCommands, readKnowledge } from './authoring-brief.ts';
@@ -56,7 +56,7 @@ import { collapseJsonText } from '../functions/length-literals.ts';
 import { authorWords, chooseSiblings, neededShapes, ownCommands, planCheckedLines, planCommandLines, provedPlan, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { pythonOf } from '../functions/host-facts.ts';
 import { answerFiles, packageLines } from '../functions/package-names.ts';
-import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY, whyFile } from '../functions/device-read-lines.ts';
+import { deviceReadNote, HOST_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY, whyFile } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported, shownUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
@@ -139,7 +139,7 @@ export interface CaseState {
   action?: Action;
   pending?: string;
   ready_sha256?: string;
-  /** The digest of the plan as the writer now at work found it (writerPlan: with the texts of the files beside it); empty when there was none. */
+  /** The digest of the plan as the writer now at work found it (planDigest, of the plan with the texts of the files beside it); empty when there was none. */
   draft_sha256?: string;
   /** The digest of the plan that ran on the device last, as it was given back for the rework; absent where the file is a later draft. */
   ran_sha256?: string;
@@ -162,6 +162,11 @@ export interface CaseState {
   hub_refused?: true;
   /** What an audit found before the compile went on under another pack (renew), in the words for a writer. A writer is told it as that, until one has left another plan or an audit of this pack has judged the plan. */
   audit_before?: string;
+  /**
+   * The run in which a plan of the case passed that an audit sent back later, and what it found: every later writer reads of that run, and why its plan was given up. `again`: nobody has changed that plan since, and the audit
+   * of a newer pack judges it anew (renew).
+   */
+  refused_pass?: RefusedPass & { again?: true };
   /** Rounds in which an audit sent the plan back twice, so that the case did not run. They use up its rounds as its device rounds do. */
   audit_rounds?: number;
   /** The case is left out (stage 'excluded') of the round the compile is at and not of the compile: the next round has it written again. */
@@ -197,7 +202,7 @@ export interface PipelineState {
   /** Rounds that came back from the devices with a verdict, under the version of the pack the compile is at. Absent in a state of 3.38: the rounds of its cases say it there. */
   rounds?: number;
   device_reads?: { booking: string; inventory: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number>; tries?: Record<string, number> };
-  /** hosts: whose tools and ports are read; packages: whose Python packages are, every host a script can run on (absent in a state of 3.38). */
+  /** hosts: every host a plan can use. A state of 3.42 has three of them here and all of them in packages. */
   host_reads?: { booking: string; inventory: string; bed?: string; hosts: string[]; packages?: string[]; files: Record<string, string>; asked: Record<string, number>; tries?: Record<string, number> };
 }
 /** `autoid`: the mind map's id of the case the task is for; a display names the subagent by it. */
@@ -225,7 +230,7 @@ export interface ToolRun { code: number; stdout: string; stderr: string; english
 export type RunTool = (skill: string, tool: string, args: string[], stdin?: string) => Promise<ToolRun>;
 
 const RECOMPOSER = 'case-compile:compile-recomposer', WRITER = 'case-compile:compile-writer', AUDITOR = 'case-fidelity:fidelity-auditor';
-const NOTE_CHARS = 1500;
+const NOTE_CHARS = 1500, FOUND_CHARS = 700;
 const label = (stage: 'recompose' | 'write' | 'audit', k: string) => `${stage === 'recompose' ? '重组' : stage === 'write' ? '编写' : '审计'} ${k}`;
 const taskFor = (c: CaseState, stage: 'recompose' | 'write' | 'audit', subagent_type: string, description: string): Action => ({ label: label(stage, c.k), subagent_type, description, ...(c.autoid ? { autoid: c.autoid } : {}) });
 const RUNNING: Stage[] = ['recomposing', 'writing', 'auditing'];
@@ -407,12 +412,10 @@ async function hostReadsOf(planDir: string, open: Record<string, unknown>): Prom
     const selected = bedName ? beds.find((row) => row.name === bedName) : (beds.length === 1 ? beds[0] : undefined);
     if (!selected || !Array.isArray(selected.devices)) return undefined;
     const devices = selected.devices.filter((row): row is Record<string, unknown> => isRecord(row) && typeof row.name === 'string' && row.name.length > 0 && typeof row.type === 'string');
-    const clients = devices.filter((row) => row.type === 'client').slice(0, 1).map((row) => row.name as string);
-    const servers = devices.filter((row) => row.type === 'server').slice(0, 2).map((row) => row.name as string);
-    const hosts = [...new Set([...clients, ...servers])], packages = devices.filter((row) => ['client', 'server', 'router'].includes(row.type as string)).map((row) => row.name as string);
+    const hosts = [...new Set(devices.filter((row) => ['client', 'server', 'router'].includes(row.type as string)).map((row) => row.name as string))];
     if (hosts.length === 0) return undefined;
     const effectiveBed = typeof selected.name === 'string' && selected.name ? selected.name : bedName;
-    return { booking: open.booking, inventory: open.inventory, ...(effectiveBed ? { bed: effectiveBed } : {}), hosts, packages: [...new Set(packages)], files: {}, asked: {} };
+    return { booking: open.booking, inventory: open.inventory, ...(effectiveBed ? { bed: effectiveBed } : {}), hosts, files: {}, asked: {} };
   } catch { return undefined; }
 }
 
@@ -451,7 +454,7 @@ function writerFile(c: CaseState): string {
   return path;
 }
 
-/** What a writer left, as one plan with the texts of the files beside it, and the bytes of that plan, which every digest is taken of. `apart`: the file itself does not hold these bytes. */
+/** What a writer left, as one plan with the texts of the files beside it, and the bytes of that plan. `apart`: the file itself does not hold these bytes. */
 async function writerPlan(path: string): Promise<{ plan: unknown; bytes: Buffer; files: string[]; over: string[]; apart: boolean } | null> {
   const found = await ownFile(path);
   if (found === null) return null;
@@ -477,7 +480,7 @@ async function makeWhole(c: CaseState): Promise<void> {
 }
 /** The same plan in other words is still what ran, and what its writer found. */
 function sameInWords(c: CaseState, before: string | Uint8Array, after: string | Uint8Array): void {
-  for (const name of ['ran_sha256', 'draft_sha256', 'passed_sha256'] as const) if (c[name] === digestOf(before)) c[name] = digestOf(after);
+  for (const name of ['ran_sha256', 'draft_sha256', 'passed_sha256'] as const) if (isPlan(c[name], Buffer.from(before))) c[name] = planDigest(Buffer.from(after));
 }
 
 /** The plan as its writer handed it in, kept outside plan/ (whose other files are removed): the audit writes the converted plan over the draft, and a writer that is given that can only write the whole of it again. */
@@ -546,7 +549,7 @@ async function giveBackRun(state: PipelineState, c: CaseState): Promise<void> {
   const file = writerFile(c);
   await pruneStrayPlanFiles(dirname(file), basename(file), await giveBackDraft(state, c) ?? []);
   const bytes = await writerBytes(file);
-  if (bytes) c.ran_sha256 = digestOf(bytes); else delete c.ran_sha256;
+  if (bytes) c.ran_sha256 = planDigest(bytes); else delete c.ran_sha256;
   delete c.passed_sha256;
 }
 
@@ -571,9 +574,9 @@ async function boundToRecord(state: PipelineState, c: CaseState): Promise<void> 
  */
 function heldWas(c: CaseState, bytes: Uint8Array | null): string | undefined {
   if (bytes === null) return undefined;
-  if (c.device_passed === true || digestOf(bytes) === c.passed_sha256) return 'passed';
+  if (c.device_passed === true || isPlan(c.passed_sha256, bytes)) return 'passed';
   if (!c.prior?.length) return 'new';
-  return c.ran_sha256 === undefined ? undefined : digestOf(bytes) === c.ran_sha256 ? 'ran' : 'new';
+  return c.ran_sha256 === undefined ? undefined : isPlan(c.ran_sha256, bytes) ? 'ran' : 'new';
 }
 
 async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>, note?: string): Promise<Action> {
@@ -593,11 +596,15 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const history = prior.length ? ['--round', String(prior.length + 1), ...(roundLimit(c) !== MAX_ROUNDS ? ['--round-limit', String(roundLimit(c))] : []), '--prior-plans', prior.map((p) => p.plans).join(','), '--prior-returns', prior.map((p) => p.returns).join(','), ...(prior.some((p) => p.notes) ? ['--prior-notes', prior.map((p) => p.notes ?? '-').join(',')] : [])] : [];
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${attempt}.md` : `${c.k}-${attempt}.md`);
   const found = await writerBytes(file), held = heldWas(c, found);
-  const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : []), ...(given ? ['--given', given] : []), ...(held ? ['--held', held] : [])]);
+  // The plan of the run that passed ends here. What an audit found in it is said beside that run from now on.
+  const passedIn = c.passed_before ?? c.passed_in, why = foundIn(c.audit_note ?? c.audit_before);
+  if (held === 'passed' && passedIn !== undefined && why !== undefined) c.refused_pass = { in: passedIn, why };
+  const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : []), ...(given ? ['--given', given] : []), ...(held ? ['--held', held] : []), ...(c.refused_pass ? ['--refused-pass', JSON.stringify(c.refused_pass)] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
-  c.draft_sha256 = found ? digestOf(found) : '';
+  c.draft_sha256 = found ? planDigest(found) : '';
+  // Taken anew: the digest that a pack before 3.43 left does not know the plan again once a writer has said in it what it could not settle.
   if (decisions.length) c.told = decisions; else delete c.told;
-  if (held === 'passed') c.passed_sha256 = c.draft_sha256;
+  if (held === 'passed') c.passed_sha256 = c.draft_sha256; else if (held === 'ran') c.ran_sha256 = c.draft_sha256;
   c.stage = 'writing'; c.attempts.write = attempt; delete c.left_nothing; delete c.old_tools; delete c.pending; delete c.judge_gate; delete c.device_passed; delete c.taken_along; delete c.first_findings; delete c.passed_before; c.audits = 0;
   c.action = taskFor(c, 'write', WRITER, brief.stdout.trim());
   return c.action;
@@ -642,8 +649,9 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     reads.asked ??= {};
     const none = noneCome(reads, reads.files, now), busy = (await batchesOut(state)).length > 0;
     const { start, hub, token } = gates;
-    reads.packages ??= (await hostReadsOf(state.plan_dir, reads))?.packages ?? [];
-    const probes = [...reads.hosts.map((host) => ({ host, name: host, file: `env-${host}`, line: HOST_ENV_PROBE_LINE })), ...reads.packages.map((host) => ({ host, name: `python-${host}`, file: `python-${host}`, line: HOST_PACKAGES_LINE }))];
+    // A state of an earlier pack has three hosts here and the others in packages, or nowhere.
+    if (!Object.keys(reads.files).some((name) => name.startsWith('host-'))) { reads.hosts = [...new Set([...reads.hosts, ...(await hostReadsOf(state.plan_dir, reads))?.hosts ?? []])]; delete reads.packages; }
+    const probes = ([['host', HOST_LINE], ['python', HOST_PACKAGES_LINE]] as const).flatMap(([kind, line]) => reads.hosts.map((host) => ({ host, name: `${kind}-${host}`, line })));
     const ask = async (host: string, name: string, file: string, line: string) => {
       const send = start && hub && token ? (out: string) => start('case-compile', 'host-read.ts', ['--hub', hub, '--booking', reads.booking, '--inventory', reads.inventory, '--host', host, '--line', line, '--out', out, ...(reads.bed ? ['--bed', reads.bed] : []), ...READ_WAIT], `${token}\n`) : undefined;
       const got = await sentRead(reads, reads.files, name, join(hostReads, readFileName(file)), send, !none, now, busy);
@@ -651,8 +659,8 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
       return got;
     };
     const packages = new Map<string, { host: string; folder: string }>();
-    for (const { host, name, file, line } of probes) {
-      const got = await ask(host, name, file, line);
+    for (const { host, name, line } of probes) {
+      const got = await ask(host, name, name, line);
       if (got === 'missed') missed.push(host);
       else if (got === 'held') held.push(host);
       else if (got?.text !== null && got?.text !== undefined) {
@@ -672,7 +680,7 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     const text = await readFile(file, 'utf8').catch(() => null);
     if (text === null) continue;
     seenFiles.add(file);
-    have.push({ host: name.replace(/^env-/, '').replace(/\.txt$/, ''), file, lines: linesOf(text) });
+    have.push({ host: name.replace(/\.txt$/, ''), file, lines: linesOf(text) });
   }
   return hostReadNote(have, coming, own, missed, held);
 }
@@ -1513,10 +1521,21 @@ async function numbersIn(state: PipelineState, plan: string, findings: readonly 
   } catch { return null; }
 }
 /** The words of an auditor for a note among others: too long, they keep their end from the beginning of a sentence on, because an auditor says first what holds, and what does not at the end. For people. */
-function itsEnd(said: string, room: number): string {
+function itsEnd(said: string, room: number, before = (chars: number): string => `前面 ${chars} 字略去。`): string {
   if (said.length <= room) return said;
   const cut = said.length - room, next = said.slice(cut).search(/(?<=[。；！？]|[.;!?]\s)/), from = next > 0 && next < room / 2 ? cut + next : cut;
-  return `前面 ${from} 字略去。${said.slice(from)}`;
+  return `${before(from)}${said.slice(from)}`;
+}
+/** What an audit found, out of the note that it left for a writer (audit_note), as the runs of the case are told with it. */
+const foundIn = (note: string | undefined): string | undefined => { const said = /^- (.+)$/m.exec(note ?? '')?.[1]; return said === undefined ? undefined : itsEnd(said, FOUND_CHARS, (chars) => `(${chars} characters before this are left out) `); };
+/**
+ * An audit has judged the plan, and what one before found is over (audit_before). So it is beside the run in which that very plan had passed (refused_pass.again): what this audit found takes its place, and nothing does where it
+ * lets the plan go. The audit of 3.41 had sent back plans that passed and that the one of 3.42 let go.
+ */
+function judgedAnew(c: CaseState, found?: string): void {
+  delete c.audit_before;
+  if (!c.refused_pass?.again) return;
+  if (found === undefined) delete c.refused_pass; else c.refused_pass = { in: c.refused_pass.in, why: found };
 }
 /**
  * What it found, for people: each test step with the reason in the auditor's own words, and without what the writer is told to do about it. byAuditor: a judgment service is
@@ -1534,7 +1553,7 @@ async function setReady(c: CaseState): Promise<null> {
   await mkdir(dirname(kept), { recursive: true });
   await replaceFile(kept, await readFile(join('cases', c.k, 'plan', name)));
   c.ready_sha256 = await sha256File(kept);
-  c.stage = 'ready'; delete c.pending; delete c.audit_before;
+  c.stage = 'ready'; delete c.pending; judgedAnew(c);
   return null;
 }
 /**
@@ -1596,8 +1615,8 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     c.audit_refusal = auditFindings(applied, afterAudit);
     // The findings come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
     const numbers = existsSync(draftFile(c)) ? await numbersIn(state, plan, [findings, first ?? '']) : null;
-    delete c.audit_before;
     c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest.', ...advice, `- ${findings}`, ...(first === undefined || first === findings ? [] : [`- Another auditor, who judged the same plan apart: ${first}`]), ...(numbers ? [numbers] : [])].join('\n');
+    judgedAnew(c, foundIn(c.audit_note));
     if (c.audit_rewrite !== round) {
       c.audit_rewrite = round;
       (c.review ??= []).push(`场景保真：${planName(c)}被独立审核退回，带着退回原因重写一次（${auditFindings(applied, afterAudit, NOTE_CHARS)}）`);
@@ -1716,7 +1735,7 @@ function sameAgain(c: CaseState): string | null {
   return why === null ? null : `${why}. The plan may be handed in as it is and then runs once more, or it may be changed`;
 }
 /**
- * What a writer left is told from its file, not from the words it ended with. The file as the writer found it is no new plan: the case gets the one further writer of
+ * What a writer left is told from its file, not from the words it ended with. The plan as the writer found it is no new one (planDigest): the case gets the one further writer of
  * its round, and a rework does not send the plan of the last round to the device again, unless it may be the same (sameAgain) and the writer handed it in: one that
  * says it is blocked did not. A new file is checked and audited as any other, the one of a writer that used all its requests too. A call that ended without a hand-back
  * and left no new file says nothing of the case: nothing of it changes, and no other writer is sent for it (decision 388).
@@ -1724,23 +1743,23 @@ function sameAgain(c: CaseState): string | null {
 async function writerLeft(c: CaseState, notReturned?: string, blocked = false): Promise<'plan' | 'nothing' | 'unanswered'> {
   // Undefined: a file that cannot be taken. writeEnded says why.
   const file = writerFile(c), found = await writerPlan(file).catch(() => undefined), bytes = found?.bytes ?? null;
-  const asFound = c.draft_sha256 === undefined ? undefined : (bytes ? digestOf(bytes) : '') === c.draft_sha256;
-  if (asFound === false) { delete c.audit_note; delete c.audit_before; delete c.hub_refused; }
+  const asFound = c.draft_sha256 === undefined ? undefined : bytes ? isPlan(c.draft_sha256, bytes) : c.draft_sha256 === '';
+  if (asFound === false) { delete c.audit_note; delete c.audit_before; delete c.hub_refused; delete c.refused_pass?.again; }
   if (notReturned === undefined || asFound === false) delete c.taken_up;
   const nothing = (reason: string, forWriter: string): 'nothing' => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
-  const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan file as it was' : 'wrote no plan file';
+  const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan as it was' : 'wrote no plan file';
   if (notReturned !== undefined) {
     if (asFound !== false) return 'unanswered';
     noteOnce(c, `${planName(c)}的编写没有交回（${notReturned}），自动化用例是它停下前写好的，按同样的检查和审核判断`);
     return plan();
   }
-  if (blocked && asFound !== false) return nothing(`编写模型交回“没有写成”，${bytes ? '自动化用例文件没有改动' : '没有写出自动化用例文件'}`, `The writer before you handed back that it was blocked, and ${left}.`);
+  if (blocked && asFound !== false) return nothing(`编写模型交回“没有写成”，${bytes ? '自动化用例没有改动' : '没有写出自动化用例文件'}`, `The writer before you handed back that it was blocked, and ${left}.`);
   if (found === null) return nothing(`没有写出 ${file}`, `The writer before you ${left}.`);
   // The draft an audit sent back is not audited again as it is: another auditor's opinion of the same plan is no repair of it.
   if (bytes && asFound && c.audit_note !== undefined) { stop(c, `独立审核退回后，编写模型没有改动自动化用例，不再重复审核。退回原因：${c.audit_refusal ?? '见复核记录'}`, 'audit_refused'); return 'nothing'; }
   if (bytes && asFound && c.hub_refused) return nothing('编写模型没有改动 Hub 判为错误的自动化用例，没有再交给 Hub', 'The writer before you handed in the plan that the Hub had judged wrong as it was. It is not given to the Hub again unchanged.');
-  if (!bytes || digestOf(bytes) !== c.ran_sha256 || !c.prior?.length || sameAgain(c) !== null) return plan();
-  return nothing(`编写模型没有写出新的自动化用例，自动化用例文件和上一轮测试执行用的相同，没有再次测试执行`, 'The writer before you handed in the plan of the last round as it was. It did not pass on the device and does not run again unchanged.');
+  if (!bytes || !isPlan(c.ran_sha256, bytes) || !c.prior?.length || sameAgain(c) !== null) return plan();
+  return nothing(`编写模型没有写出新的自动化用例，自动化用例和上一轮测试执行用的相同，没有再次测试执行`, 'The writer before you handed in the plan of the last round as it was. It did not pass on the device and does not run again unchanged.');
 }
 
 /**
@@ -2044,7 +2063,7 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
       if (row.fidelity === 'stripped') { regate.push(c); continue; }
       const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
       await replaceFile(kept, plan);
-      c.ready_sha256 = await sha256File(kept); carried.push(c.k); delete c.audit_before;
+      c.ready_sha256 = await sha256File(kept); carried.push(c.k); judgedAnew(c);
     } else if (!handedIn.includes(c)) regate.push(c);
   }
   for (const c of regate) {
@@ -3045,12 +3064,14 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     }
     // What an audit found goes along. The plan it was about is audited first, where nobody has changed it and the pack is another one; the same pack has judged it, and it goes to a writer with what was found.
     const note = ['accepted', 'writing', 'stopped', 'excluded'].includes(c.stage) && c.record_accepted !== false && c.after_record === undefined && !leftBefore.has(c) ? c.audit_note : undefined;
-    const audited = note === undefined ? null : await writerBytes(writerFile(c)).catch(() => null), untouched = audited !== null && (c.stage !== 'writing' || digestOf(audited) === c.draft_sha256);
+    const audited = note === undefined ? null : await writerBytes(writerFile(c)).catch(() => null), untouched = audited !== null && (c.stage !== 'writing' || isPlan(c.draft_sha256, audited));
     const auditFirst = untouched && otherPack, judged = untouched && !otherPack;
     // Its first sentence tells a writer to change the plan. What is told of it now is what was found.
     if (note !== undefined && !judged) c.audit_before = note.replace(/^(?:An independent audit .*? and keep the rest\.)?\s*/, `An audit${otherPack ? ' under an earlier version of the pack' : ''} sent the plan of this case back, as the plan was then.\n`);
     if (auditFirst) {
-      if (digestOf(audited!) === c.passed_sha256) passed.add(c);
+      if (isPlan(c.passed_sha256, audited!)) passed.add(c);
+      // The finding beside that run is the one of the audit that sent this plan back.
+      if (c.refused_pass !== undefined && c.refused_pass.why === foundIn(note)) c.refused_pass.again = true;
       if (c.stage === 'stopped' || c.stage === 'excluded') { back.push(c); delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision; }
       c.stage = 'auditing'; c.attempts.write = 0; delete c.carry;
       noteOnce(c, '场景保真：以前版本的审核退回过这份自动化用例，之后没有改动；换到新版本后先重新检查，通过后再审核，没有通过才重新编写');
@@ -3061,8 +3082,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (failed) again.set(c, failed);
     if (failed && lost) unread.add(c);
     const stale = c.stopped !== undefined && c.ready_sha256 === undefined && (c.prior?.length ?? 0) > 0;
-    // Its writer left nothing new: the file is still what ran.
-    const ran = stale && existsSync(ready(c)) && await sha256File(ready(c)) === await sha256File(writerFile(c)).catch(() => null);
+    // Its writer left nothing new: the file still holds the plan that ran.
+    const left = stale && existsSync(ready(c)) ? await writerBytes(writerFile(c)).catch(() => null) : null, ran = left !== null && isPlan(planDigest(await readFile(ready(c))), left);
     if (ran) await giveBackRun(state, c);
     if (c.stage === 'stopped' || (c.stage === 'excluded' && !staysOut.has(c))) {
       // The earlier pack's verdict is reopened under a new pack (decision 261), so the words of its checks are not said to the next writer: the rule they name may not be there any more.
@@ -3084,7 +3105,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     else if (c.stage === 'auditing') { c.stage = 'accepted'; await giveBackDraft(state, c); if (!isPlanIr(await readJson(writerFile(c)).catch(() => null))) c.attempts.write = 0; else if (!auditFirst) handedIn.push(c); }
     else if (c.stage === 'writing') {
       c.stage = 'accepted'; c.attempts.write = 0;
-      const left = await writerBytes(writerFile(c)).catch(() => null), same = left !== null && digestOf(left) === c.ran_sha256 ? sameAgain(c) : null;
+      const left = await writerBytes(writerFile(c)).catch(() => null), same = left !== null && isPlan(c.ran_sha256, left) ? sameAgain(c) : null;
       if (same === null) delete c.carry; else c.carry = same;
     }
     else if (c.stage === 'recomposing') { c.stage = 'queued'; c.attempts.recompose = 0; }

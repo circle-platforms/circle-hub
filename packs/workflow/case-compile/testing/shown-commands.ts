@@ -41,6 +41,8 @@ export const SYNTHETIC = syntheticFixtures();
 function jsonValues(text: string): unknown[] {
   try { return [JSON.parse(text)]; } catch { /* not one JSON document: read its JSON lines */ }
   const values: unknown[] = [];
+  // A draft is shown over many lines, from a brace at the edge to the next one there.
+  for (const [document] of text.matchAll(/^\{\n[^]*?\n\}$/gm)) try { values.push(JSON.parse(document)); } catch { continue; }
   for (const line of text.split('\n')) {
     if (!/^\s*[[{]/.test(line)) continue;
     try { values.push(JSON.parse(line)); } catch { continue; }

@@ -10,6 +10,7 @@ import { isNumberOp } from './number-check.ts';
 import { CELL_FORMATS_UNLISTED } from './cell-selection.ts';
 import { parseRuntimeContract, refusedAccess, runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
 import { commandLine, type Authority, type Effect, type ValueType } from './typed-contract.ts';
+import { planText } from './plan-files.ts';
 import { CallFailure, clip, isRecord } from './text.ts';
 
 type Row = { [key: string]: any };
@@ -30,7 +31,7 @@ export const CONTRACT_BOUNDS = {
   objects: 60,
   fields: 40,
   fieldChars: 900,
-  exampleChars: 1200,
+  exampleChars: 2400,
   kinds: 40,
 } as const;
 
@@ -454,7 +455,8 @@ export function lookupMethods(source: MethodSource, name: string): string {
   return `${out.join('\n')}\n`;
 }
 
-export interface BlockExample { file: string; index: number; count: number; block: unknown }
+/** A sample plan of the pack that has a block of the kind. */
+export interface BlockExample { file: string; data: Row }
 export interface BlockSource {
   schema: unknown;
   schemaSha256: string | null;
@@ -620,6 +622,19 @@ function draftBlock(block: unknown): unknown {
   return { ...own, ...(quote === undefined ? {} : { locator }), ...(Array.isArray(block.assertions) ? { assertions: block.assertions.map((one) => (isRecord(one) ? { ...Object.fromEntries(Object.entries(one).filter(([field]) => !FILLED_IN.has(field))), rationale: '<one Chinese sentence>', locator } : one)) } : {}) };
 }
 
+/**
+ * The sample plan around a block, which is a lowered one, as the draft that a writer hands in: without the undo that the program writes and the copies it makes. The case it is made up for has one action, a1, which the block
+ * does that a link names as the cause, or else the first one, and one expected result, a2: a draft in which no block names an action is sent back, and so is a check against a kept text without its criterion, the only one that
+ * the program does not write.
+ */
+function draftAround(data: Row): Row {
+  const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(isRecord) : []), context = isRecord(data.block_context) ? data.block_context : {}, links = rows(context.causal_links).map(({ quote: _words, ...link }) => ({ ...link, locator: { reference: '<tree: reference of the manual>' } }));
+  const given = rows(data.blocks).filter((block) => block.cleanup !== true), does = rows(context.causal_links)[0]?.from ?? given[0]?.id, kept = given.find((block) => block.kind === 'EXPECT_FROM' || block.kind === 'CAPTURE_COMPARE');
+  const blocks = given.map((block) => ({ ...(draftBlock(block) as Row), ...(block === kept ? { criterion: 'c1' } : {}), ...(block.id === does ? { author_step_refs: ['a1'] } : {}) }));
+  const criterion = kept && { id: 'c1', expectation: '<reference of the expected result>', locator: { atom_id: 'a2' }, kind: 'capture_relation', operator: 'abs_found', ...(kept.relation === undefined ? {} : { relation: kept.relation }), rationale: '<one Chinese sentence>' };
+  return { schema: 'plan-ir@1', item: '<id of the case>', handling: 'handled', text: '<one Chinese sentence>', blocks, ...(criterion ? { criteria: [criterion] } : {}), block_context: { ...context, causal_links: links } };
+}
+
 /** Of the field list of a draft (tools/plan-ir.md), the part on one field: at its top, or wherever a field of that name stands inside another one. */
 export function lookupField(query: string): string {
   const typed = query.trim(), [head, ...sections] = planIrOutline(BASE_IR_SCHEMA, NOTES).split('\n## ');
@@ -734,9 +749,9 @@ export function lookupBlock(source: BlockSource, query: string): string {
     const example = source.example(typed);
     if (example === null) out.push('# No synthetic example for this block kind in the pack.');
     else {
-      const line = JSON.stringify(draftBlock(example.block));
-      out.push('# Example, for the fields alone; its objects, commands and references are made up:', clip(line, CONTRACT_BOUNDS.exampleChars));
-      if (line.length > CONTRACT_BOUNDS.exampleChars) cuts.note(`example: ${line.length} chars, showing ${CONTRACT_BOUNDS.exampleChars}`);
+      const text = planText(draftAround(example.data)).trimEnd();
+      out.push('# A whole draft with it, for the form alone; its objects, commands and references are made up:', clip(text, CONTRACT_BOUNDS.exampleChars));
+      if (text.length > CONTRACT_BOUNDS.exampleChars) cuts.note(`example: ${text.length} chars, showing ${CONTRACT_BOUNDS.exampleChars}`);
     }
   }
   out.push(...truncationLines(cuts));
