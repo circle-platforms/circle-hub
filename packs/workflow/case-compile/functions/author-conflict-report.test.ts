@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {caseConclusion,CLOSING,closeFailed,closingCounts,closingLine,deliveryReport,type CaseOutcome,type ReportInput} from './delivery.ts';
+import {caseConclusion,closeFailed,closingCounts,closingLine,deliveryReport,type CaseOutcome,type ReportInput} from './delivery.ts';
 import {labelOf} from './generated/vocabulary.ts';
 function inputOf(outcome:CaseOutcome):ReportInput{
  return {name:'synthetic',generatedAt:'2026-11-16 09:00',build:null,assembly:{cases:[outcome],pass:null,unsuccessful:null,totals:{cases:1,accepted:0,failed:0,unsettled:0,unrun:1}},notes:{cases:{a:{judged:'合成模型说明',remedy:'合成下一步'}}},originals:{a:{title:'合成标题',lines:[]}},excluded:[],files:{pass:null,unsuccessful:null},logs:{}};

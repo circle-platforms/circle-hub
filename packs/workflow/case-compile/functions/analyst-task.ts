@@ -11,7 +11,7 @@ import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-
 import { replyOwner } from './host-reply.ts';
 import { collapseText } from './length-literals.ts';
 import { programsOf } from './packet-facts.ts';
-import { diffPlanSnapshots, MISSING_STEP_TRUNCATION_MSG, OPEN_END, sanitizeTerminalExcerptLine, sessionRows, type PlanText, type PriorPlanSnapshot, type PriorRoundRecord } from './rework-history.ts';
+import { diffPlanSnapshots, MISSING_STEP_TRUNCATION_MSG, OPEN_END, sanitizeTerminalExcerptLine, sessionRows, type PlanText, type PriorRoundRecord } from './rework-history.ts';
 import { promptAlone } from './terminal-line.ts';
 import { wrapProseLine } from './text.ts';
 

@@ -62,7 +62,7 @@ import { recordedSessionSyntaxRejected } from '../functions/session-rejections.t
 import { extractScopeUserRulings } from '../functions/scope.ts';
 import { AttributionCallError, CLOSING, CONFLICT_CLOSING_BEFORE, culprits, deviceOutputs, failed as failedRow, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
-import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, inRun, itemFileIn, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, mergedBatches, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
+import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, inRun, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, mergedBatches, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
 import { DEFAULT_TIMING, getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
@@ -2751,7 +2751,7 @@ function ofRecord(plan: unknown, proof: unknown): unknown {
 }
 
 /** The closings after which a case is not run again before someone rules on it, as the delivery report says. A new pack is no ruling. */
-const AWAITS_RULING: ReadonlySet<string> = new Set([CLOSING.author_conflict, CONFLICT_CLOSING_BEFORE, CLOSING.unsupported, CLOSING.device_defect]);
+const AWAITS_RULING: ReadonlySet<string> = new Set([CLOSING.author_conflict, CONFLICT_CLOSING_BEFORE, CLOSING.unsupported]);
 
 /**
  * Goes on with the compile of this folder under the pack that is installed now (decision 261): what the folder holds is kept, and the Hub

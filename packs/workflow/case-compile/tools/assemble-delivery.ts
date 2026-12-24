@@ -173,7 +173,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     if (earlierRuns && halted === null) {
       // The quote and the number of its round belong to output this delivery does not hold.
       const { evidence: _quote, round: _round, ...kept } = note ?? { judged: '', remedy: '' };
-      candidates.push({ autoid, source: note ? 'analysis' : 'pipeline', analysis: note, note: note && (leftForConflict(c!.excluded) || c!.excluded === CLOSING.unsupported || c!.excluded === CLOSING.device_defect) ? kept : ranBeforeNote(c!, earlierRuns, note) });
+      candidates.push({ autoid, source: note ? 'analysis' : 'pipeline', analysis: note, note: note && (leftForConflict(c!.excluded) || c!.excluded === CLOSING.unsupported) ? kept : ranBeforeNote(c!, earlierRuns, note) });
       continue;
     }
     if (note) {

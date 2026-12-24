@@ -94,8 +94,8 @@ function linesAsWritten(text: string, from: number, to: number): string {
 }
 const ENDING = /\.(?:txt|log)$/i, nameIn = (file: string): string => file.split('/').at(-1)!.replace(ENDING, '');
 /**
- * What the output files of a run are called in the task of its analysis and in the conclusion: log, and the device or the host of each session, as the returns name their files. Files of one name are told
- * apart by their paths. Under numbers of their own (E1, S2) they came back in the sentences for the report and for the next writer, who know none, in 6 of 37 conclusions of a trial.
+ * What the output files of a run are called in the task of its analysis and in the conclusion: as the returns name them, without the ending. That is log, and for a session mostly its device or host. Files of
+ * one name are told apart by their paths. Under numbers of their own (E1, S2) they came back in the sentences for the report and for the next writer, who know none, in 6 of 37 conclusions of a trial.
  */
 export const outputNames = (files: readonly string[]): string[] => files.map((file) => (files.filter((other) => nameIn(other) === nameIn(file)).length === 1 ? nameIn(file) : file));
 const whole = (id: string, file: PacketFile, cut: boolean): PacketExcerpt => ({ id, kind: 'verbatim', source: { file: file.file, sha256: sha256Text(file.text), lines: linesOf(file.text).length }, from_line: 1, to_line: linesOf(file.text).length, text: file.text, ...(cut ? { cut: true } : {}) });

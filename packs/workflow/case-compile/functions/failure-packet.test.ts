@@ -103,7 +103,7 @@ test('evidence is taken by its reference: lines of a device output, by its id or
   assert.ok('problem' in evidenceOf(null, { excerpt: 'log', from_line: 1, to_line: 1 }));
 });
 
-test('an output file is called by its device or host, and two of one name by their paths; a conclusion may name it by that, by its file name or by its path', () => {
+test('an output file is called as the returns name it, and two of one name by their paths; a conclusion may name it by that, by its file name or by its path', () => {
   assert.deepEqual(outputNames(['r/log.txt', 'r/dut_192.0.2.1.txt', 'r/dut_192.0.2.2.txt', 'r/host1.txt']), ['log', 'dut_192.0.2.1', 'dut_192.0.2.2', 'host1']);
   assert.deepEqual(outputNames(['r/log.txt', 'r/a/host1.txt', 'r/b/host1.txt']), ['log', 'r/a/host1.txt', 'r/b/host1.txt']);
   const packet = buildFailurePacket(input()), at = { from_line: 3, to_line: 3 }, line = { text: '  member 192.0.2.11 state down (health check failed)' };
