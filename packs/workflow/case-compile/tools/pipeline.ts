@@ -2435,6 +2435,11 @@ async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['re
   state.volume = { n: state.volume?.n ?? 0, result: 'passed' };
 }
 const listed = (cases: readonly CaseState[]): string => cases.map((c) => c.k).join('、');
+/** Whether a workbook of the whole run has no case left when these leave. Its cases had passed in workbooks of their own, and those are delivered then (leaveWhole). */
+function emptiesWhole(state: PipelineState, out: readonly CaseState[]): boolean {
+  const apart = wholeUnderWay(state)?.apart ?? {}, kept = new Set(state.cases.flatMap((c) => (apart[c.k] !== undefined && c.stage !== 'excluded' && !out.includes(c) ? [apart[c.k]!.part] : [])));
+  return Object.values(apart).some(({ part }) => !kept.has(part));
+}
 /**
  * Once every batch has passed as a whole: all the cases that passed run once more in one workbook, or in as few as can hold them, and what passes there is delivered (functions/whole-run.ts). The first step hands the records of all batches in
  * to one recomposition run, the second opens the run. Neither opens anything at the Hub twice for one and the same whole run: each start has a client key. Where there is to be no such run the state says why, and the workbooks
@@ -2650,9 +2655,9 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     // The run says nothing against a plan where the analysis puts the cause on something that passes, where its checks were given the replies of other commands, and where nothing of it was sent. It runs again as it is.
     const judged = failed.filter((c) => !ruledOff.has(c) && notes.get(c)?.attribution !== 'transient' && !misread.has(c) && !neverSent(rows.get(c.autoid)!));
     for (const [c, words] of ruledOff) c.defect_ruled = words;
-    for (const c of judged) c.device_rounds = (c.device_rounds ?? 0) + 1;
+    for (const c of judged) if (usedRounds(c) < MAX_ROUNDS) c.device_rounds = (c.device_rounds ?? 0) + 1;
     const ruling = await notDecided(judged.length ? await inConflict(state, judged, ran, notesDir, g) : new Map()), again = judged.filter((c) => !ruling.has(c) && usedRounds(c) < MAX_ROUNDS), out = [...ruledOff.keys(), ...judged.filter((c) => !again.includes(c))];
-    if (together.n >= MAX_WHOLE_RUNS || [...Map.groupBy(here, (c) => c.part).values()].some((cases) => cases.every((c) => out.includes(c)))) {
+    if (together.n >= MAX_WHOLE_RUNS || emptiesWhole(state, out)) {
       await leaveWhole(state, 'failed', undefined, ran);
       return done(`第 ${together.n} 次整份执行没有全部通过（${[...(missed.length ? [`没有通过：${listed(missed)}`] : []), ...(notPassed.length > missed.length ? [`${notPassed.length - missed.length} 条没有执行到`] : [])].join('；')}），不再整份执行：交付此前分别执行通过的 Excel`);
     }
@@ -2778,6 +2783,11 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const spentSaid = spent.length ? `${spent.length} 条 ${MAX_ROUNDS} 次测试执行都没有得出结论，不再执行（${list(spent)}）` : '', halted = [...out, ...sentBack].filter((c) => !spent.includes(c));
   // The round that ended without a run is one of the case's, also where none follows it.
   for (const c of out) if (endsRound(c)) countRound(c);
+  // Of the run of all cases, as after one that failed (rework): four cases of a joint workbook failed in it, no writer left a new plan for any, and the compile ended with nothing delivered of what had passed.
+  if (emptiesWhole(state, out)) {
+    await leaveWhole(state, 'failed', undefined, ran);
+    return { ...summary(state, []), message: `${halted.length ? `停下的 ${halted.length} 条（${list(halted)}）没有能执行的自动化用例，` : ''}不再整份执行：交付此前分别执行通过的 Excel` };
+  }
   // Nothing else is left to run in this round, and it ends with what is back. No run is opened, and what passed before a renewal is left out of the round all the same.
   if (!members.length && (failedNow.length || ready.some((c) => c.failed_in !== undefined))) {
     for (const c of [...out, ...sentBack]) exclude(c, why(c));
