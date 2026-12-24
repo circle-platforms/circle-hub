@@ -661,7 +661,7 @@ interface CauseList { heading: string; said: string; judged: boolean; rows: Arra
 export function causeLists(input: ReportInput, cases: readonly CaseOutcome[] = input.assembly.cases): CauseList[] {
   const all = unpassed({ assembly: { cases } }).map((outcome) => ({ outcome, cause: rootCause(input, outcome) })), own = all.filter(({ cause }) => !cause.compile_fault), idle = own.filter(({ outcome }) => outcome.status === 'unrun').length;
   const list = (rows: typeof all, name: string, of = ''): CauseList => ({ heading: name + of, said: `${name} ${rows.length} 条`, judged: rows.some(({ cause }) => cause.by === 'model'), rows: rows.map(({ outcome: { autoid }, cause: { sentence } }) => ({ autoid, title: title(input, autoid), sentence })) });
-  return [list(own, idle === 0 ? '没有通过的' : idle < own.length ? '没有通过和没有执行的' : '没有执行的', '用例'), list(all.filter(({ cause }) => cause.compile_fault), '编译工具的问题')].filter(({ rows }) => rows.length);
+  return [list(own, idle === 0 ? '没有通过的' : idle < own.length ? '没有通过和没有执行的' : '没有执行的', '用例'), list(all.filter(({ cause }) => cause.compile_fault), '编译工作流的问题')].filter(({ rows }) => rows.length);
 }
 const cell = (text: string): string => text.replace(/\s+/gu, ' ').trim().replace(/[\\|<]/gu, '\\$&');
 const causeTable = ({ rows }: CauseList): string[] => ['| 编号 | 标题 | 原因 |', '| --- | --- | --- |', ...rows.map(({ autoid, title: name, sentence }) => `| ${autoid} | ${cell(name)} | ${cell(sentence)} |`)];
@@ -669,7 +669,7 @@ const causeTable = ({ rows }: CauseList): string[] => ['| 编号 | 标题 | 原�
 export function resultLine(input: ReportInput): string {
   const cases = input.assembly.totals?.cases ?? input.assembly.cases.length, passed = input.assembly.totals?.accepted ?? 0, causes = unpassed(input).map((outcome) => ({ idle: outcome.status === 'unrun', fault: rootCause(input, outcome).compile_fault }));
   const whole = input.scope?.totalCases ?? cases, faults = causes.filter(({ fault }) => fault).length, idle = causes.filter((one) => one.idle && !one.fault).length;
-  const counts = `通过 ${passed} 条，没有通过 ${cases - passed - idle - faults} 条${idle ? `，这次没有执行 ${idle} 条` : ''}${faults ? `，因为编译工具的问题没有做完 ${faults} 条` : ''}。`;
+  const counts = `通过 ${passed} 条，没有通过 ${cases - passed - idle - faults} 条${idle ? `，这次没有执行 ${idle} 条` : ''}${faults ? `，因为编译工作流的问题没有做完 ${faults} 条` : ''}。`;
   return whole === cases ? `测试脑图共 ${cases} 条测试用例：${counts}` : `测试脑图共 ${whole} 条测试用例，这次编译了其中 ${cases} 条：${counts}`;
 }
 /** The cases that passed and that a person should look at again, by what the reason is. The lists behind the counts are in delivery.json. */

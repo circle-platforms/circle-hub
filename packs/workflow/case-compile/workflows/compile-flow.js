@@ -683,8 +683,8 @@ async function nothingDelivered(pos) {
   const list = (name, rows) => (rows.length ? ['', name + ' ' + rows.length + ' 条：', ...rows.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + (r.cause ?? r.reason))] : [])
   const closed = await settleBookings('nothing_delivered')
   return {
-    status: 'done', delivery: null, reply: ['测试脑图共 ' + n + ' 条测试用例：通过 0 条，没有通过 ' + own.length + ' 条' + (faults.length ? '，因为编译工具的问题没有做完 ' + faults.length + ' 条' : '') + '。', '没有用例通过，所以没有自动化用例 Excel。',
-      ...list('没有通过的', own), ...list('编译工具的问题', faults), ...(closed.lines.length ? ['', ...closed.lines] : [])].join('\n'),
+    status: 'done', delivery: null, reply: ['测试脑图共 ' + n + ' 条测试用例：通过 0 条，没有通过 ' + own.length + ' 条' + (faults.length ? '，因为编译工作流的问题没有做完 ' + faults.length + ' 条' : '') + '。', '没有用例通过，所以没有自动化用例 Excel。',
+      ...list('没有通过的', own), ...list('编译工作流的问题', faults), ...(closed.lines.length ? ['', ...closed.lines] : [])].join('\n'),
     totals: { cases: n, accepted: 0, failed: 0, unsettled: 0, unrun: n }, files: [], judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
     ...(closed.booking ? { booking: closed.booking, bookings: closed.bookings } : {}),
   }

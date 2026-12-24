@@ -344,8 +344,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "92676dade777f8903f712cac18a0860a892b322e8b96f7de75b371f9d209e263",
-      "size": 86170
+      "sha256": "6cfda07c05656b070de9f87e86bf13e84f6078f2001655e6f01eae7cab8df258",
+      "size": 86176
     },
     {
       "path": "functions/device-history.ts",
@@ -1504,8 +1504,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "dacd1e920ea5009312d4324486268ae68575d493a414864891cfdd2c1cc02f2c",
-      "size": 19611
+      "sha256": "7bdad7a4de31942d1fc6727a1686b4cad1c55f93c757bee02ecb80d64dcd0794",
+      "size": 19614
     },
     {
       "path": "tools/device-read.cli.json",
@@ -1689,8 +1689,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "a13e42cbea99f6bd819d18c813605a371a8cfa40e6d51e8fc6292cc154264265",
-      "size": 99628
+      "sha256": "257b5d411056509b47138c82ce436edc719701f354d675dd0586f55ea21b1311",
+      "size": 99634
     }
   ]
 }

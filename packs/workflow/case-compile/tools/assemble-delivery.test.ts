@@ -228,7 +228,7 @@ test('the cause of a case comes from the one who knows it: the analysis of its l
     // What came to no end for a reason of the compile itself is told as that, and an analysis that has settled the cause still comes before it.
     const unjudged = { excluded: STOPS.hub_unjudged, stopped: '合成：检查超过了上限', stop_kind: 'hub_unjudged' }, faulty = await deliver('delivery-7', unjudged);
     assert.deepEqual([faulty.causes[0], faulty.rows.map((row: { compile_fault?: true }) => row.compile_fault)], [[stopCause('hub_unjudged'), 'program'], [undefined, true, undefined, undefined]]);
-    assert.ok((await readFile(join('delivery-7', 'delivery_report.md'), 'utf8')).includes(`\n## 编译工具的问题\n\n| 编号 | 标题 | 原因 |\n| --- | --- | --- |\n| ${CASES[1]} |`));
+    assert.ok((await readFile(join('delivery-7', 'delivery_report.md'), 'utf8')).includes(`\n## 编译工作流的问题\n\n| 编号 | 标题 | 原因 |\n| --- | --- | --- |\n| ${CASES[1]} |`));
     assert.deepEqual((await deliver('delivery-8', { excluded: STOPS.audit_refused, stopped: '合成：审核的原话', stop_kind: 'audit_refused' })).causes[0], [stopCause('audit_refused'), 'model'], 'that a plan does not test what was asked for is the judgement of a model');
     await analysis({ root_cause: '合成的命令在这个版本里没有。' });
     // What the run before came to is not why the case has no plan now.
