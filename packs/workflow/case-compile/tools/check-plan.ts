@@ -32,7 +32,7 @@ import { listedEnglish, listed, PLAN_DATA } from '../functions/refusal-form.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { formProblems, isPlanIr, lowerPlanIrRecord } from '../functions/plan-ir.ts';
-import { gather, wholeBytes, type Gathered } from '../functions/plan-files.ts';
+import { gather, unnamedBeside, wholeBytes, type Gathered } from '../functions/plan-files.ts';
 import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts';
 import { parsedPlanFile } from './submit-plans.ts';
 import { resolveCwdRoots, resolveExistingFileInsideCwd, resolveRun } from './workspace-path.ts';
@@ -826,6 +826,8 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
 
     // The programs and texts beside the plan are checked in their places of it. The pipeline puts the same bytes in the place of the plan, and finds this answer under them.
     const whole = await gather(parsed, dirname(args.file)), planBytes = wholeBytes(bytes, parsed, whole.plan);
+    // The folder of a writer has the files of one plan alone. In any other they may be those of another plan. It is said last: the next round takes the first lines of the advice along (keepRan).
+    const left = basename(dirname(resolve(args.file))) === 'plan' ? await unnamedBeside(parsed, dirname(args.file)) : [], unnamed = left.length ? [`Nothing in the plan names ${left.join(', ')} beside it, so ${left.length > 1 ? 'they are' : 'it is'} not sent.`] : [];
     parsed = whole.plan;
     // Not kept with the answer, whose key does not say what lies beside the plan.
     const told = (reply: CachedCheckReply): CachedCheckReply => {
