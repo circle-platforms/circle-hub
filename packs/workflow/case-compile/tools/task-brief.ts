@@ -720,9 +720,9 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       ...(unrecordedAttribution ? { unrecordedAttribution } : {}),
     });
   }
-  const atoms = Array.isArray(siblingFields.source_atoms) ? siblingFields.source_atoms.filter(isRecord).filter((atom) => typeof atom.text === 'string' && atom.text.trim() !== '') : [];
   if (role.key === 'attribute') {
     // The analyst judges a plan against what the author asked for; without the words it took a demand of the author for an addition of the writer.
+    const atoms = Array.isArray(siblingFields.source_atoms) ? siblingFields.source_atoms.filter(isRecord).filter((atom) => typeof atom.text === 'string' && atom.text.trim() !== '') : [];
     if (atoms.length) brief += '\n\n## What the author wrote (verbatim; a demand below is the author\'s, not an addition of the plan)\n' + atoms.map((atom) => `- ${atom.kind === 'expectation' ? 'expected' : 'action'} ${String(atom.id ?? '')}: ${JSON.stringify(atom.text)}`).join('\n');
   }
   if (role.key === 'attribute' && runCtx?.runMeta.build) {
@@ -761,7 +761,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     const commands = [...(compileBrief?.materials.commands_and_manual.named_commands ?? []), ...(packet?.packet.commands ?? [])].map((command) => command.path);
     // The task of a writer has them in their place, with the words themselves.
     if (role.key !== 'plan') add(await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, knowledge: runCtx.knowledge }));
-    const said = await deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge, authored: [caseTitle ?? '', ...atoms.map((atom) => String(atom.text))], code: codeDigest(new URL('../', import.meta.url)), ...(passedLast ? { passed: false as const } : {}) });
+    const said = await deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge, code: codeDigest(new URL('../', import.meta.url)), ...(passedLast ? { passed: false as const } : {}) });
     if (said.length && packet === null) add(['## How a test execution runs', ...(role.key === 'plan' ? WHAT_STAYS_ON_A_HOST : HOW_A_ROUND_RUNS)]);
     add(said);
   }

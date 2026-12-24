@@ -70,7 +70,7 @@ const NOTES_QUESTION = 'branch_notes is what the author wrote once for every cas
  * Asked besides where the plan goes to services of the test environment. Without it a plan that two earlier audits had released, and that had passed on the device twice, was sent back by four auditors of four
  * on 2026-12-24: they took the port, the file and the login of the service for conditions of the author that the writer had changed.
  */
-const SERVICES_QUESTION = 'services are registered in this test environment in the place of the servers the author names. A command that goes to one has its port, its file and its login: the plan cannot choose others, and like an address they are no condition that was changed. The protocol, the tool, its options and the expected results are the author\'s as before.';
+const SERVICES_QUESTION = 'services are registered in this test environment in the place of the servers the author names. A command that goes to one has its port, its account and password, and the path of its file. Where the author only names those of another server, they are like an address: no condition that was changed. Where the author asks something of them, that is a condition like any other. The protocol, the tool, its options and the expected results are the author\'s as before.';
 /** Stands behind the text on the conditions where a step or an expected result has a reading. */
 const AUDIT_READINGS = 'read_as and why, at a step or an expected result, are how another model read it for this build: they explain the words of the author, and add no condition and nothing to check.';
 /** When an entry under asserts holds, for the kinds that a plan has. */
@@ -628,15 +628,16 @@ function leftOut(blocks: readonly BriefBlock[], total: number): string {
   return runs.length ? `${runs.map((run) => (run.length > 1 ? `${run[0]}-${run.at(-1)}` : `${run[0]}`)).join(', ')}: steps that the program adds, and parts of a file whose text stands with the block that completes it` : '';
 }
 /**
- * An address of the author's words that stands for another one here. Where a command of the plan shows which (placed), the recomposition's word that it may be an address of some device is left out: it said so of
- * a network that a rule was not to match, and the auditor took it for the address of the server.
+ * An address of the author's words that stands for another one here. Where the plan shows or declares which, the recomposition's word that it may be an address of some device is left out: 59 of 108 briefs gave one
+ * address of the author two places, and an auditor took a network that a rule was not to match for the address of the server. Without `placed` the lines are those of release 1.5.0, which had both.
  */
-function addressLines(state: FidelityState, words: string, placed: NonNullable<AuditScope['placed']> = []): string[] {
+function addressLines(state: FidelityState, words: string, placed?: NonNullable<AuditScope['placed']>): string[] {
   const row = (author: string, here: string): string[] => (author && here && words.includes(author) ? [`${author} of the author is ${here} here`] : []);
-  const shown = new Set(placed.map((one) => one.from));
+  const shown = new Set(placed?.map((one) => one.from)), authorOf = (one: Record<string, unknown>): string => text(one.from) || text(one.original_literal);
+  const given = new Set(placed === undefined ? [] : [...shown, ...state.replacements.filter(isRecord).map((one) => text(one.case)), ...state.rebindings.filter(isRecord).filter((one) => text(one.to)).map(authorOf)]);
   return [...new Set([
-    ...placed.flatMap(({ from, to }) => row(from, to)),
-    ...state.rebindings.filter(isRecord).flatMap((one) => { const author = text(one.from) || text(one.original_literal); return shown.has(author) ? [] : row(author, text(one.to) || (text(one.seat) && `the ${text(one.address_family)} address of ${text(one.seat)}`)); }),
+    ...(placed ?? []).flatMap(({ from, to }) => row(from, to)),
+    ...state.rebindings.filter(isRecord).flatMap((one) => { const author = authorOf(one), to = text(one.to); return (to ? shown : given).has(author) ? [] : row(author, to || (text(one.seat) && `the ${text(one.address_family)} address of ${text(one.seat)}`)); }),
     ...state.replacements.filter(isRecord).flatMap((one) => row(text(one.case), text(one.bed))),
   ])];
 }
@@ -663,7 +664,7 @@ function briefBodies(item: string, original: unknown, plan: unknown, scope: Audi
     author_steps, expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer: AUDIT_ANSWER,
     };
   };
-  return { today: bodyWith(ASKED, addressLines(state, words, scope.placed), scope.services ?? [], state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) }))), before: () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations), indices: new Set<unknown>(state.blocks.map((block) => block.index)) };
+  return { today: bodyWith(ASKED, addressLines(state, words, scope.placed ?? []), scope.services ?? [], state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) }))), before: () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations), indices: new Set<unknown>(state.blocks.map((block) => block.index)) };
 }
 
 /** What an auditor reads: the author's case, the plan in one form, and the question. */

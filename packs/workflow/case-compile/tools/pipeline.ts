@@ -2217,8 +2217,8 @@ async function deviceFindings(state: PipelineState, failed: readonly CaseState[]
  * Of the cases that failed in a round, those somebody has to rule on before they run again, whatever rounds they have left, each with the closing that says why: what the specification says is unsupported and
  * the device has confirmed so, a test case in conflict with the manual or a bound specification, and a finding against the device that a second run of the plan has confirmed. `repeats`: those whose
  * finding lacks nothing but that second run.
- * The last way out is shut: of 505 failed runs of two compiles it would have ended two, 118 and 119 of the second, and both plans lacked a command that every case like them sent when it passed. Until the
- * cases that passed are compared with, such a case is written again as long as it has rounds.
+ * The last way out is shut: of 505 failed runs of two compiles it would have ended two, 118 and 119 of the second, and both plans lacked a command that every case like them sent when it passed.
+ * Such a case is written again as long as it has rounds.
  */
 async function toRuleOn(state: PipelineState, failed: readonly CaseState[], ran: Ran, notesDir: string | undefined, g: Pick<Gates, 'hub' | 'token'>): Promise<{ waits: Map<CaseState, { why: string; defect?: DeviceDefect }>; repeats: CaseState[] }> {
   const waits = new Map<CaseState, { why: string; defect?: DeviceDefect }>(), repeats: CaseState[] = [], left = (): CaseState[] => failed.filter((c) => !waits.has(c));
