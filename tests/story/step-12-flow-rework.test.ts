@@ -10,18 +10,22 @@ import { openBatchRunsToFile } from '../../packs/workflow/case-compile/functions
 import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
+import { assertLastIsDelivered, assertRuns, batchesOf, mergesOf, type MergeOf } from './support/runs.ts';
 
 const skip = COMPILE_SKIP;
 
 test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没有通过；失败分析、返工、第二轮分批上机之后全部交付，一次启动做完', { skip, timeout: 1_500_000 }, async () => {
-  const size = DISPATCH.batch_items, count = size + 2;
-  const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), width: 12, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }] });
+  const size = DISPATCH.batch_items, count = size + 2, ids = autoids(count);
+  const ran = await runCompileFlow(bed, { cases: standardCases(ids), width: 12, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }] });
   assert.equal(ran.schedule, undefined, 'the entire selection is one compile even though it exceeds Circle concurrency');
   assert.equal(json(join(ran.folder, 'pipeline.json')).width, 12);
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, all(count));
-  assert.deepEqual([ran.submissions, ran.failed.length], [[size, 2, 1, 1, size, 2, count], 2], '第一轮分两批发到设备上，有两条没有通过；第二轮只发这两条；都通过以后两批各整份执行一次，再合成一份执行一次');
+  // The second round runs only the two that failed. Then each batch runs as a whole, and all cases together.
+  assert.equal(ran.failed.length, 2);
+  assertRuns(ran.runs, { batches: batchesOf(ran.folder), delivered: ids });
+  assertLastIsDelivered(ran);
 
   // the rework: the two that did not pass were analysed and written again, each with the plan that ran, stamped with the run its batch was judged in
   const analysed = ran.agents.filter((label) => label.startsWith('失败分析 ')), rewritten = ran.agents.filter((label) => label.startsWith('编写 '));
@@ -31,26 +35,32 @@ test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没�
   const stages = ['重组', '编写', '审计', '失败分析'];
   assert.deepEqual(ran.agents.filter((label) => !/^(重组|编写|审计|失败分析) \d+ · \d+$/.test(label)), [], '每个子代理的名字带着它那条用例的脑图 id');
   assert.deepEqual(ran.totals, Object.fromEntries(stages.map((stage) => [stage, ran.agents.filter((label) => label.startsWith(stage + ' ')).length])), '各阶段报的总数就是派出的子代理数：' + JSON.stringify(ran.totals));
-  const opened = json(join(ran.folder, 'open-compile.json')), merges = ['merge-1', 'merge-1-b2'].map((dir) => json(join(ran.folder, dir, 'open-merge.json')));
-  assert.deepEqual(merges.map((one) => [one.plan_run, one.batch]), [[opened.plan_run, 1], [opened.plan_run, 2]]);
-  const judged = merges.map((one) => one.batch_plan_run as string);
-  assert.ok(judged.every((run) => typeof run === 'string' && run !== opened.plan_run) && judged[0] !== judged[1], '每一批在自己的脚本编写运行里核对');
+  // The first batch can go to the devices in two parts in the first round. What is left of the round goes under a plan run that is opened for it then.
+  const opened = json(join(ran.folder, 'open-compile.json')), merges = mergesOf(ran.folder), roundOne = merges.filter(({ dir }) => !/^(rework|deliver)-/.test(dir)), [ofOne, ofTwo] = [1, 2].map((batch) => roundOne.filter((one) => one.batch === batch)) as [MergeOf[], MergeOf[]];
+  assert.ok([1, 2].includes(ofOne.length) && ofOne.some((one) => one.plan_run === opened.plan_run) && ofTwo.length === 1 && roundOne.length === ofOne.length + 1, JSON.stringify(roundOne));
+  assert.ok(roundOne.every((one) => typeof one.batch_plan_run === 'string' && one.batch_plan_run !== one.plan_run) && new Set(roundOne.map((one) => one.batch_plan_run)).size === roundOne.length, '每一批在自己的脚本编写运行里核对');
   const state = json(join(ran.folder, 'pipeline.json'));
-  const stamps = ran.failed.map((autoid) => json(join(ran.folder, 'rework-2', 'prior-plans', state.cases.find((one: any) => one.autoid === autoid).plan.index + '.json')).plan_run as string);
-  assert.deepEqual(stamps, judged, '上一轮的计划各盖它那一批的脚本编写运行');
+  // The plan that failed is stamped with the run in which its workbook was judged.
+  const stamps = ran.failed.map((autoid) => {
+    const c = state.cases.find((one: any) => one.autoid === autoid), failedIn = json(join(ran.folder, c.prior[0].returns, 'index.json')).run as string;
+    return [json(join(ran.folder, 'rework-2', 'prior-plans', c.plan.index + '.json')).plan_run as string, roundOne.find((one) => one.merge_run === failedIn)?.batch_plan_run];
+  });
+  assert.ok(stamps.length === 2 && stamps.every(([stamp, run]) => run !== undefined && stamp === run), '上一轮的计划各盖它没有通过的那一份的脚本编写运行：' + JSON.stringify(stamps));
 
   // Decision 252: the second batch has a recomposition run and a plan run of its own, kept beside the open record. Its cases were handed
   // in to that run alone and its plans were judged against it in both rounds; the first batch stayed on the runs the compile was opened with.
   const second = json(join(ran.folder, 'open-compile.batches.json')).batches['2'] as { plan_run: string; recompose_run: string; recompose_record: string; late_run: string };
-  assert.deepEqual([second.plan_run, second.recompose_run !== opened.recompose_run, judged[1]], [opened.plan_run, true, second.late_run], '第二批第一次就在它自己的脚本编写运行里核对');
+  assert.deepEqual([second.plan_run, second.recompose_run !== opened.recompose_run], [opened.plan_run, true]);
+  // The run that was opened for it with its recomposition belongs to the plan run of the compile. It is judged there unless its round went on under another one.
+  assert.equal(ofTwo[0]!.batch_plan_run === second.late_run, ofTwo[0]!.plan_run === opened.plan_run, '第二批第一次就在它自己的脚本编写运行里核对');
   const scopeOf = async (run: string) => ((await bed.runRecord(run)).parameters as { scope?: { cases?: string[] } } | undefined)?.scope?.cases;
   assert.deepEqual(await scopeOf(second.recompose_run), opened.batches[1].cases, '第二批的用例重组运行只有这一批的用例');
   const boundTo = async (run: string) => ((await bed.runRecord(run)).sources as Array<{ slot: string; reference?: string }>).find((source) => source.slot === 'recomposition_run')?.reference;
-  const laterMerge = readdirSync(join(ran.folder, 'rework-2')).filter((name) => /^merge-\d+-b2$/.test(name) && existsSync(join(ran.folder, 'rework-2', name, 'open-merge.json')));
+  const laterMerge = merges.filter(({ dir, batch }) => dir.startsWith('rework-2/') && batch === 2);
   assert.equal(laterMerge.length, 1, '返工那一轮第二批合并了一次：' + readdirSync(join(ran.folder, 'rework-2')).join(', '));
-  const again = json(join(ran.folder, 'rework-2', laterMerge[0]!, 'open-merge.json')).batch_plan_run as string;
-  assert.ok(again !== second.late_run, '返工那一轮为第二批新开了核对的运行');
-  assert.deepEqual([await boundTo(judged[0]!), await boundTo(judged[1]!), await boundTo(again)], [opened.recompose_record, second.recompose_record, second.recompose_record], '各批的自动化用例对着各自的用例重组运行核对，返工那一轮也是');
+  assert.ok(![second.late_run, ofTwo[0]!.batch_plan_run].includes(laterMerge[0]!.batch_plan_run), '返工那一轮为第二批新开了核对的运行');
+  const bound = await Promise.all(merges.filter(({ dir }) => !dir.startsWith('deliver-')).map(async (one) => [one.dir, one.batch, await boundTo(one.batch_plan_run)] as const));
+  assert.deepEqual(bound.filter(([, batch, record]) => record !== (batch === 2 ? second.recompose_record : opened.recompose_record)), [], '各批的自动化用例对着各自的用例重组运行核对，返工那一轮也是');
   const recordOf = (autoid: string) => state.cases.find((one: any) => one.autoid === autoid).recompose.index + '.json';
   const handedIn = (dir: string) => readdirSync(join(ran.folder, dir)).filter((name) => /^\d+\.json$/.test(name)).sort();
   const ofSecond = (opened.batches[1].cases as string[]).map(recordOf).sort();
