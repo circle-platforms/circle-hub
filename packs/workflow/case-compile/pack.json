@@ -164,8 +164,8 @@
     },
     {
       "path": "functions/analyst-task.ts",
-      "sha256": "0538bbe13b4cfa30015ad5ff26741f7d6ab06ade8e95148dc505ffb6a4a8c62e",
-      "size": 35506
+      "sha256": "9b38c78211392005fd4cf8bd1641ab86b43d155e791d95e068a96bb3f8aae6a8",
+      "size": 35388
     },
     {
       "path": "functions/answer-statuses.ts",
@@ -394,8 +394,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "d297be389918475269cd5cd6ee29e1a9ab79250e7ebe8ab62bffe95f1362f3ea",
-      "size": 40185
+      "sha256": "4e9c5c85ff3ac04fd00e9ae80a7d4cd7fadde75e82825930d179ebb33cd88a78",
+      "size": 39855
     },
     {
       "path": "functions/fetch-run.ts",
@@ -889,8 +889,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "1d9e4025d68baf42207a8b55a2ea285f6daecc78e91ab17b15fa3cac4c1b1d82",
-      "size": 152534
+      "sha256": "acad8fb1490c76c1a02a300c3256f7b23631de639bc2a0a0bcff2c9c16a41242",
+      "size": 152151
     },
     {
       "path": "functions/root-cause.ts",
