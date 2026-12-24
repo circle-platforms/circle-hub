@@ -959,8 +959,8 @@
     },
     {
       "path": "functions/sibling-reference.ts",
-      "sha256": "fc651d7b153ff611f81481b835f43adb4af25bd012a7625bad49222e7ba96398",
-      "size": 14450
+      "sha256": "4481ba73640a7a34c94e3fe11716e52ad0f8af5287656f5c6c7f1b9b4f2b8003",
+      "size": 14474
     },
     {
       "path": "functions/slot-record.ts",
@@ -1059,8 +1059,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "450cde146dc5e69ba55b87315ad47e7d0434d1cb437bc6327970a52f4988daa2",
-      "size": 33785
+      "sha256": "972b9c5de8565d12c862cdb47ef8ae59e9004f2cfd21e2ba880ae1bb759cafe3",
+      "size": 33827
     },
     {
       "path": "policies/dispatch.json",
