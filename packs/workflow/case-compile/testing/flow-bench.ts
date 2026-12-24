@@ -84,6 +84,8 @@ export interface Options {
    * end of the writing, and a test that sets it holds a writer back with `ends`.
    */
   meanwhile?: true;
+  /** The carried plans whose release does not count under the pack of now: they are audited again. */
+  stripped?: (autoid: string) => boolean;
 }
 
 export async function makeWorld(options: Options = {}) {
@@ -157,7 +159,7 @@ export async function makeWorld(options: Options = {}) {
         const k = name.slice(0, -5), autoid = autoidOf(Number(k)), file = join(word('--plans'), name), text = JSON.stringify({ plan: k + ' carried' });
         if (again.includes(autoid)) return null;
         writeFileSync(file, text);
-        return { autoid, file, sha256: createHash('sha256').update(text).digest('hex') };
+        return { autoid, file, sha256: createHash('sha256').update(text).digest('hex'), ...(options.stripped?.(autoid) ? { fidelity: 'stripped' } : {}) };
       }).filter((row) => row !== null);
       return ok(JSON.stringify({ schema: 'carry-plans@1', carried, needs_recheck: [], skipped: { rework: again } }));
     }

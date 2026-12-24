@@ -3101,7 +3101,8 @@ test('where the checks of now send a plan back that an audit before had sent bac
     Object.assign(c, { stage: 'stopped', stop_kind: 'audit_refused', stopped: '合成', audit_note: before, carry: before });
     const told = () => flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args, '--note')!;
     await renew(state, OPENED, {}, gates(t.run));
-    assert.equal(c.stage, 'writing');
+    assert.deepEqual([c.stage, t.calls.some((call) => /fidelity/.test(call.tool) && call.args.join(' ').includes(join('cases', '01')))], ['writing', false], 'no audit was made');
+    assert.deepEqual(c.review, ['场景保真：以前版本的审核退回过这份计划，之后没有改动；换到新版本后先重新检查，通过后再审核，没有通过才重新编写'], 'and the report does not say that one was');
     assert.equal(told(), `Your plan was handed in, and the checks as they are now send it back: change what is named and keep the rest. The checks: Local plan check failed: /steps/3: a synthetic fault\nAn audit under an earlier version of the pack sent the plan of this case back, as the plan was then.\n${found}`);
     await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"another"}'); await next(state, '编写 01', gates(t.run));
     assert.deepEqual([c.stage, told()], ['writing', 'The checks sent back the plan that is in the plan file: change what they name and keep the rest. Local plan check failed: /steps/3: a synthetic fault']);
@@ -3109,6 +3110,41 @@ test('where the checks of now send a plan back that an audit before had sent bac
     await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"a third"}'); await next(state, '编写 01', gates(t.run));
     assert.deepEqual([c.stage, c.audit_before], ['ready', undefined]);
   }
+});
+
+test('a plan that passed on the device and lies unchanged with its writer has passed all the same: a new pack audits it and asks nobody about earlier outputs, and a writer it comes back to is told what it is', async () => {
+  const draft = (text: string) => JSON.stringify({ schema: 'plan-ir@1', item: 'doc:01', text }), plan = join('cases', '01', 'plan', '01.json');
+  for (const [file, stage, held] of [['as it ran', 'auditing', 'passed'], ['changed by its writer', 'writing', 'new']] as const) {
+    const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })), { judge: 'model', more: (tool, args) => {
+      if (tool === 'check-plan.ts' && flagOf(args, '--file') === plan) return ok(JSON.stringify({ mode: 'plan', ok: true, past_outputs: ['a synthetic fact of an earlier output'] }));
+      if (tool === 'fidelity-brief.ts') writeFileSync(join(flagOf(args, '--out')!, '01.x.brief.json'), '{}');
+      return tool === 'fidelity-apply.ts' ? ok(JSON.stringify({ ready: false, attention: [{ file: '01.json', state: '未确认', message: '合成：退回', english: 'a finding of now' }], rows: [] })) : undefined;
+    } }), c = state.cases[1]!, g = gates(t.run), writer = (name: string) => flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args, name);
+    // An audit after an earlier renewal sent it back, and its writer got it.
+    await writeFile(plan, draft('as it ran'));
+    Object.assign(c, { stage: 'accepted', device_passed: true, audit_note: AS_SENT_BACK, carry: AS_SENT_BACK });
+    await resume(state, g);
+    assert.deepEqual([c.stage, c.device_passed, writer('--held')], ['writing', undefined, 'passed']);
+    await writeFile(plan, draft(file));
+    await renew(state, { ...OPENED, judge: 'model' }, {}, g);
+    assert.equal(c.stage, stage, file);
+    if (stage === 'auditing') {
+      assert.equal(c.review!.some((note) => note.includes('以前的设备输出')), false, String(c.review));
+      for (const _ of [1, 2]) { await writeFile(join('cases', '01', 'audit', '01.x.verdict.json'), '{}'); await next(state, '审计 01', g); }
+    }
+    assert.deepEqual([c.stage, writer('--held')], ['writing', held], file);
+    assert.doesNotMatch(writer('--note')!, /no device has run/);
+  }
+});
+
+test('what an audit before found is over once a plan is released, also where the release was found by the next renewal and not by the launch that made it', async () => {
+  const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })), { judge: 'model', more: (tool, args) => { if (tool === 'fidelity-brief.ts') writeFileSync(join(flagOf(args, '--out')!, '01.x.brief.json'), '{}'); return undefined; } }), c = state.cases[1]!;
+  Object.assign(c, { stage: 'stopped', stop_kind: 'audit_refused', stopped: '合成', audit_note: AS_SENT_BACK, carry: AS_SENT_BACK });
+  await renew(state, { ...OPENED, judge: 'model' }, {}, gates(t.run));
+  assert.deepEqual([c.stage, c.audit_before !== undefined], ['auditing', true]);
+  // The audit lets the plan go, and the launch ends before the state says so. The carry of the next renewal finds the release in the plan.
+  await renew(state, JSON.parse(readFileSync(state.open!, 'utf8')) as Record<string, unknown>, {}, gates(t.run));
+  assert.deepEqual([c.stage, c.audit_before], ['ready', undefined]);
 });
 
 // A check with a dozen problems, or one whose answer began with what it had looked at, gave the writer 900 characters of JSON that ended before the problems.
@@ -3224,8 +3260,8 @@ test('a plan taken along that no device has run goes to a writer where its check
   assert.deepEqual(state.cases.map((c) => c.stage === 'writing'), [false, true, false]);
   const notes = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).map((call) => call.args[call.args.indexOf('--note') + 1]!);
   assert.equal(notes.length, 1);
-  assert.ok(notes[0]!.includes(`no device has run it. The checks take it, and its self-check says this of the outputs of earlier runs: ${fact} The plan may be handed in as it is, or it may be changed.`), notes[0]);
-  assert.ok(state.cases[1]!.review!.some((note) => note.includes('还没有测试执行过') && note.includes(fact)));
+  assert.equal(notes[0], `The plan in the plan file was taken along. The checks take it, and its self-check says this of the outputs of earlier runs: ${fact} The plan may be handed in as it is, or it may be changed.`);
+  assert.deepEqual(state.cases[1]!.review, [`第 1 版计划是沿用的；自检在以前的设备输出里查到和它不一致的事实，先交给编写模型决定改不改（${fact}）`]);
   // Handed in as it was, it goes on to its audit and does not come back to a writer.
   await next(state, '编写 01', gates(run));
   assert.deepEqual([state.cases[1]!.stage === 'writing', state.cases[1]!.stopped], [false, undefined]);
@@ -3961,6 +3997,47 @@ test('a writer that is sent out while a batch is out is told that the lines of t
   await again();
   assert.deepEqual(asked(), lines);
   assert.equal(await again(), 'What the device dev0 printed without the configuration of any case is in device-reads: "show widget name" is in show-widget-name.txt (1 line), "show widget size" is in show-widget-size.txt (1 line)');
+});
+
+test('a read is held only while a batch is out: not beside one that the Hub did not send and that nobody hands in again, and not where it has brought nothing three times', async () => {
+  const lines = ['show widget name', 'show widget size'], held = `Not read yet on the device dev0, while a batch of this compile is out for its test execution: ${lines.join(', ')}`, missed = `Not read on the device dev0: ${lines.join(', ')}`;
+  const begin = async (out: boolean) => {
+    const w = await readWorld((_line, file) => { if (w.answers) writeFileSync(file, '# 合成\n# 合成\nwidget-a 1\n'); else writeFileSync(`${file}.why`, '合成：这次没有读\n'); }).then((made) => ({ ...made, answers: false })), g = { ...gates(w.run), start: w.start };
+    for (const c of w.state.cases.slice(1)) Object.assign(c, { stage: 'excluded', excluded: '合成' });
+    if (out) await outAndBack.out();
+    /** What the writer is told eleven minutes later, and which lines are asked for then. */
+    const look = async (): Promise<[string | null, string[]]> => {
+      const c = w.state.cases[0]!, { asked } = w.state.device_reads!;
+      for (const line of Object.keys(asked)) asked[line]! -= 11 * 60_000;
+      Object.assign(c, { stage: 'accepted' }); delete c.action;
+      await resume(w.state, g);
+      return [w.noteOf(), w.started.splice(0).map(({ args }) => flagOf(args, '--line')!)];
+    };
+    await next(w.state, '重组 00', g);
+    assert.deepEqual(w.started.splice(0).map(({ args }) => flagOf(args, '--line')), lines);
+    return { w, look };
+  };
+  const run = 'run_01mergemergemergemerge01', goesIn = (kept: Record<string, unknown>) => writeFile('compile-checkpoint.json', JSON.stringify({ schema: 'compile-checkpoint@1', node: 'write_cases', ...kept }));
+  const notSent = async (n: number) => { await mkdir(`returns-${n}`, { recursive: true }); await writeFile(join(`returns-${n}`, 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ job: 'x', ended: 'done', outcome: 'not_dispatched', missing_facts: [{ fact: '合成', next_action: '合成' }], rows: [] }] })); };
+
+  // The batch is refused, handed in again by the flow and then by a new launch, and refused each time.
+  const refused = await begin(true);
+  assert.deepEqual(await refused.look(), [held, []]);
+  await notSent(1); await goesIn({ unsent_tries: { [run]: { dir: 'returns-2', n: 1 } } });
+  assert.deepEqual(await refused.look(), [held, []], 'its plans go in again');
+  await notSent(2); await goesIn({ relaunch_resubmits: { [run]: 'returns-3' } });
+  assert.deepEqual(await refused.look(), [held, []], 'and once more at the start of a launch');
+  await notSent(3); refused.w.answers = true;
+  assert.deepEqual((await refused.look())[1], lines, 'nothing is on the devices now');
+  assert.match((await refused.look())[0]!, /^What the device dev0 printed .*"show widget name" is in show-widget-name\.txt \(1 line\)/);
+
+  // Three times nothing before any batch went out.
+  const silent = await begin(false);
+  assert.deepEqual([(await silent.look())[1], (await silent.look())[1], await silent.look()], [lines, lines, [missed, []]]);
+  await outAndBack.out();
+  assert.deepEqual(await silent.look(), [missed, []], 'no batch is the reason');
+  await outAndBack.back();
+  assert.deepEqual(await silent.look(), [missed, []]);
 });
 
 test('writeEnded removes stray sibling json scratch files from cases/<k>/plan before running cmd-verify-plumb', async () => {

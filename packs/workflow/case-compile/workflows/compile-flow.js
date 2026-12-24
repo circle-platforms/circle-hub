@@ -673,6 +673,13 @@ function returnsStep(g, s) {
   // The plans went in again for this returns directory, by a start again or by the flow itself: what comes of it is read first.
   return s.returns.unsent && g.cp.stopped_unsent[s.merge.run] !== s.returns.dir && g.cp.unsent_tries[s.merge.run]?.dir !== s.returns.dir ? 'handle_unsent' : 'wait_returns'
 }
+/** The merge runs that the Hub has made no job of, as this launch has read. */
+const NO_JOB = new Set()
+/** What people are told of a batch that has gone to the devices and whose returns are not here, where the launch ends beside it. Null where there is none, or where the files cannot be read any more. */
+async function batchOut(g) {
+  const s = (await readPosition().catch(() => null))?.state, sent = s?.merge.run ?? s?.merge.started
+  return sent && !NO_JOB.has(sent) && !s.returns.done && returnsStep(g, s) === 'wait_returns' ? '第 ' + (s.merge.batch ?? 1) + ' 批已经提交测试执行，结果还没有取回，可能还在设备上执行；下次启动会取回结果' : null
+}
 const NEXT_SELF = { next: 'load_position' }
 const EDGES = {
   load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round', inputs_changed: 'set_aside', pack_changed: 'renew' },
@@ -880,15 +887,20 @@ async function compile() {
       // The launch does not end before the command that is at work on a batch: the next one would begin the same step beside it.
       writing.over = true; tell()
       await sending
-      if (stop !== undefined) throw stop
-      return { event: 'next' }
+      if (stop === undefined) return { event: 'next' }
+      // The user reads the reason of the stop alone, and may take the test environment for free.
+      const out = await batchOut(g)
+      if (out === null) throw stop
+      log(out)
+      const told = stop instanceof Stop ? stop.result : failure(WORD.unavailable, String(stop?.message ?? stop), again).result
+      throw new Stop({ ...told, reason: told.reason + sentence(out) })
     },
     async resume_judge(g) {
       for (const k of g.resumeJudge) await pipeline('resume-judge --state ' + q(ctx.state) + ' --case ' + q(k), '继续原稿的判定 ' + k)
       g.resumeJudge = []
       return { event: 'next' }
     },
-    async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), s.stopped.length ? '处理停下的用例，新建运行' : s.counts.passed_already ? '以前通过过的 ' + s.counts.passed_already + ' 条这一轮不执行，新建运行' : '后来写好的 ' + s.counts.left_over + ' 条还没有上机，新建运行', s.judge); return { event: 'next' } },
+    async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), s.stopped.length ? '处理停下的用例，新建运行' : s.counts.passed_already ? '以前通过过的 ' + s.counts.passed_already + ' 条移出这一轮' : '后来写好的 ' + s.counts.left_over + ' 条还没有上机，新建运行', s.judge); return { event: 'next' } },
     async reopen_refused(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新建运行', s.judge); return { event: 'next' } },
     async take_apart(g) {
       const s = g.pos.state, apart = await pipeline('apart --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --unjudged ' + q(s.unjudged), '拆开没有得到检查结论的一批')
@@ -925,6 +937,7 @@ async function compile() {
       let waited
       try { waited = await waitReturns(s, undefined, undefined, g.halted) }
       catch (error) {
+        if (error?.noJob) NO_JOB.add(s.merge.run)
         // The Hub refused the dispatch before it made a job of it: the next launch hands the plans in again, as after a refused job.
         if (error?.noJob && !g.meanwhile) { g.cp.stopped_unsent[s.merge.run] = s.returns.dir; delete g.cp.relaunch_resubmits[s.merge.run]; g.dirty = false; await saveCheckpoint(g.cp) }
         throw error
@@ -972,8 +985,10 @@ async function compile() {
       // What was tried already is said, so that it is not taken for something still to try.
       const relaunched = g.cp.relaunch_resubmits[run] !== undefined
       const tried = relaunched ? '重新启动后已原样重新提交 1 次仍未发到设备' : tries ? '每隔 ' + UNSENT_WAIT / 60 + ' 分钟原样重新提交一次，共 ' + tries + ' 次，仍未发到设备' : ''
-      // While others are written nothing stops, so no stop is recorded: the round comes to this batch again when the writing is over, and stops then.
-      if (!g.meanwhile) { g.cp.stopped_unsent[run] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp) }
+      // While others are written nothing stops, so no stop is recorded. The round comes to this batch again when the writing is over, maybe an hour later, and hands it in as often as any other: the reason may
+      // be long over, and a launch that ended meanwhile has told its user nothing of it. If the Hub refuses it then too, the launch stops.
+      if (g.meanwhile) delete g.cp.unsent_tries[run]; else g.cp.stopped_unsent[run] = s.returns.dir
+      g.dirty = false; await saveCheckpoint(g.cp)
       throw failure(WORD.unavailable, '这次测试执行没有发到设备' + (factText ? '（' + clip(factText, 600) + '）' : '') + (s.returns.unsent_job ? '，作业编号 ' + s.returns.unsent_job : '') + residueSummary(g, s), (nextHint ? (tried ? tried + '；' : '') + '按这些原因处理（' + clip(nextHint, 300) + '），处理好后' : tried ? tried + '，请检查原因后' : '按这些原因处理后') + again + '；这次不算一轮测试执行，也不返工')
     },
     async relaunch_resubmit(g) {

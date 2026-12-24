@@ -900,11 +900,10 @@ test('what goes wrong with a batch while others are written stops neither the wr
   assert.equal(w.commands.filter((c) => toolOf(c) === 'open-merge.ts' && word(c, '--batch') === '1').length, 5);
 });
 
-test('a batch that the Hub does not send while others are written stops the launch with the reasons when the writing is over, and only the launch after that hands it in once more', async () => {
+test('a batch that the Hub does not send while others are written stops the launch with the reasons when the writing is over and it is refused as often again, and only the launch after that hands it in once more', async () => {
   // The line beside the writers recorded a stop and did not stop. The same launch then took the record for a start again by the member, and a fifth refusal took the finished cases of the batch out of the compile.
-  const refusals = (n: number): { fact: string; next_action: string } | undefined => (n <= 4 ? BASELINE_MISSING : undefined);
-  const noJob = (run: string) => ({ code: SYSEXITS.EX_TEMPFAIL, output: '合成：没有这次测试执行的作业\n' + JSON.stringify({ name: 'operations/device-run/' + run, done: false, metadata: { schema: 'device-returns-operation@1', run, ended: [] }, error: { code: SYSEXITS.EX_TEMPFAIL, message: '合成：没有这次测试执行的作业' } }) });
-  for (const [way, submitted] of [['refused', 3], ['no job', 0]] as const) {
+  const refusals = (n: number): { fact: string; next_action: string } | undefined => (n <= 7 ? BASELINE_MISSING : undefined);
+  for (const [way, submitted] of [['refused', 6], ['no job', 0]] as const) {
     const slow = held();
     let launch = 1;
     const w = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, ends: async (label, start) => { if (label.startsWith('编写 03') && start === 1) await slow.gate; return true; },
@@ -926,22 +925,56 @@ test('a batch that the Hub does not send while others are written stops the laun
   }
 });
 
-test('a launch whose writing stops waits for no further slice of the batch that is on the devices, and the next launch fetches its returns', async () => {
-  let launch = 1, broken = false, after = 0, waits = 0;
-  const w = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, slices: 9,
-    ends: async (label) => { if (launch === 1 && label.startsWith('编写 03')) while (waits < 1) await new Promise((resolve) => setTimeout(resolve, 2)); return true; },
-    intercept: async (tool, argv) => {
-      if (tool === 'download-returns.ts') { waits++; if (broken) after++; await new Promise((resolve) => setTimeout(resolve, 15)); }
-      if (launch > 1 || tool !== 'pipeline.ts' || argv[0] !== 'next' || !argv.includes('编写 03')) return undefined;
-      broken = true; return { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的一次读取失败' };
-    } });
-  const stopped = await w.run(startArgs());
-  assert.deepEqual([stopped.status, after <= 1, existsSync(join('returns-1', 'index.json'))], ['stopped', true, false], `${after} slices after the writers had stopped`);
-  assert.match(String(stopped.reason), /合成的一次读取失败/);
-  launch = 2; broken = false;
-  const done = await w.run(startArgs());
-  assert.equal(done.status, 'done', String(done.reason ?? ''));
-  assert.deepEqual([existsSync(join('returns-1', 'index.json')), w.deviceRuns.n, w.resubmits.length], [true, 2, 0], 'each batch runs once');
+test('what the Hub refused of a batch while others were written is not counted for the round after the writing, nor for the next launch', async () => {
+  // A refusal of ten minutes early in the writing stopped the launch at its end, an hour after the reason was over. Where the launch had ended for another reason, the next one stopped too and asked the Hub nothing.
+  for (const way of ['the reason is over when the writing ends', 'the launch ends for a writer, and the member starts again'] as const) {
+    const slow = held(), breaks = way.startsWith('the launch');
+    let over = false, broken = false;
+    const w = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, unsent: () => (over ? undefined : BASELINE_MISSING),
+      ends: async (label, start) => { if (label.startsWith('编写 03') && start === 1) { await slow.gate; if (!breaks) over = true; } return true; },
+      intercept: (tool, argv) => {
+        if (!breaks || broken || tool !== 'pipeline.ts' || argv[0] !== 'next' || !argv.includes('编写 03')) return undefined;
+        broken = true; return { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的一次读取失败' };
+      } });
+    // The last writer ends when the line beside the writers has used up its tries.
+    const waiting = setInterval(() => { if (w.logs.some((line) => line.startsWith('有一批没有上完机'))) slow.open(); }, 5);
+    try {
+      if (breaks) {
+        const stopped = await w.run(startArgs());
+        assert.match(String(stopped.reason), /合成的一次读取失败/);
+        assert.doesNotMatch(String(stopped.reason), /测试执行/, 'the batch is on no device');
+        over = true;
+      }
+      const before = ranTool(w.commands, 'submit-plans.ts'), done = await w.run(startArgs());
+      assert.deepEqual([done.status, breaks ? before : 3, ranTool(w.commands, 'submit-plans.ts'), w.deviceRuns.n], ['done', 3, 4, 2], `${way}: ${done.reason}`);
+      assert.deepEqual(readJson('pipeline.json').cases.map((c: { stage: string }) => c.stage), ['ready', 'ready', 'ready', 'ready'], way);
+    } finally { clearInterval(waiting); }
+  }
+});
+
+/** What download-returns.ts says of a run that the Hub has made no job of. */
+const noJob = (run: string) => ({ code: SYSEXITS.EX_TEMPFAIL, output: '合成：没有这次测试执行的作业\n' + JSON.stringify({ name: 'operations/device-run/' + run, done: false, metadata: { schema: 'device-returns-operation@1', run, ended: [] }, error: { code: SYSEXITS.EX_TEMPFAIL, message: '合成：没有这次测试执行的作业' } }) });
+
+test('a launch whose writing stops waits for no further slice of the batch that is on the devices, says that it may still be there, and the next launch fetches its returns; of a batch without a job it says nothing', async () => {
+  for (const job of [true, false]) {
+    let launch = 1, broken = false, after = 0, waits = 0;
+    const w = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, slices: 9,
+      ends: async (label) => { if (launch === 1 && label.startsWith('编写 03')) while (waits < 1 || !job && !w.logs.some((line) => line.startsWith('有一批没有上完机'))) await new Promise((resolve) => setTimeout(resolve, 2)); return true; },
+      intercept: async (tool, argv) => {
+        if (tool === 'download-returns.ts') { waits++; if (broken) after++; await new Promise((resolve) => setTimeout(resolve, 15)); if (!job && launch === 1) return noJob(argv[argv.indexOf('--run') + 1]!); }
+        if (launch > 1 || tool !== 'pipeline.ts' || argv[0] !== 'next' || !argv.includes('编写 03')) return undefined;
+        broken = true; return { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的一次读取失败' };
+      } });
+    const stopped = await w.run(startArgs());
+    assert.deepEqual([stopped.status, after <= 1, existsSync(join('returns-1', 'index.json'))], ['stopped', true, false], `${after} slices after the writers had stopped`);
+    // The user reads the reason of the stop alone, and may take the test environment for free.
+    const why = '暂时不可用：合成的一次读取失败。再启动 compile-flow（参数不变），它从状态接着做。', beside = '第 1 批已经提交测试执行，结果还没有取回，可能还在设备上执行；下次启动会取回结果';
+    assert.deepEqual([stopped.reason, w.logs.at(-1) === beside], [job ? why + beside + '。' : why, job]);
+    launch = 2; broken = false;
+    const done = await w.run(startArgs());
+    assert.equal(done.status, 'done', String(done.reason ?? ''));
+    assert.deepEqual([existsSync(join('returns-1', 'index.json')), w.deviceRuns.n, w.resubmits.length], [true, 2, 0], 'each batch runs once');
+  }
 });
 
 test('where only the last cases of every batch are still written and the devices stand idle, a batch goes without them, and they run in one run of their own when they are written', async () => {
@@ -1853,6 +1886,38 @@ test('a round whose last cases the Hub refuses after it was opened anew ends wit
   const w = await makeWorld({ cases: 3, batchSize: 1, ...delivers, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(0) ? 'fail' : 'pass'), refuse: (n) => (n === 2 ? refused(1) : n === 3 ? refused(2) : undefined) }), done = await w.run(startArgs());
   assert.deepEqual([done.status, stages(), merged(w), w.deviceRuns.n], ['done', ['ready', 'excluded', 'excluded'], [[0], [0]], 2], String(done.reason ?? ''));
   assert.deepEqual([(done.excluded as Array<{ kind: string }>).map((row) => row.kind), inPipeline(w.commands, 'rework').length], [['hub_refused', 'hub_refused'], 1]);
+});
+
+// Such a round is over, whatever became of the merge of its last cases. Each of the three steps that asked what was left of it had an answer of its own, and every launch stopped at the same place.
+test('a round whose cases have all been on the devices while others were written ends, whether what is left of it rests since a renewal, gets no judgement of the Hub or is never sent', async () => {
+  const early: Options = { batchSize: 1, meanwhile: true, attributor: () => ({ judged: '未通过', cause: '合成', remedy: '合成', evidence: LOG_LINE, attribution: 'producer_error' }) };
+  const until = async (there: () => boolean): Promise<void> => { for (let n = 0; n < 2000 && !there(); n++) await new Promise((resolve) => setTimeout(resolve, 5)); };
+  const kept = () => readJson('pipeline.json').cases as Array<{ stage: string; stop_kind?: string; excluded?: string; prior?: unknown[] }>;
+
+  // Case 0 passed before the renewal, and its audit is open while the batch of case 1, the only one of the round, fails on the device.
+  let updated = false;
+  const rests = await makeWorld({ cases: 2, ...early, verdict: (run, autoid) => (autoid === autoidOf(1) && run <= 4 ? 'fail' : 'pass'), inputs: () => (updated ? { changed: ['pack'] } : undefined), stripped: (autoid) => updated && autoid === autoidOf(0),
+    ends: async (label) => { if (label.startsWith('审计 00')) { await until(() => existsSync(join('renew-1', 'returns-1-b2', 'index.json'))); writeFileSync(join('cases', '00', 'audit', '00.1.verdict.json'), '{}'); } return true; },
+    gate: (tool, args) => { if (tool === 'fidelity-plumb.ts' && updated && args.join('/').includes('/00/')) writeFileSync(join(args[args.indexOf('--briefs') + 1]!, '00.1.brief.json'), '{}'); return undefined; },
+    intercept: (tool, argv) => (tool === 'pipeline.ts' && argv[0] === 'rework' && !updated ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的停下' } : undefined) });
+  assert.equal((await rests.run(startArgs())).status, 'stopped');
+  updated = true;
+  const rested = await rests.run(startArgs());
+  assert.deepEqual([rested.status, kept().map((c) => c.stage)], ['done', ['ready', 'ready']], String(rested.reason ?? ''));
+
+  // Case 1 fails in its batch while case 0 is written, and the audit sends case 2 back. The run opened anew has case 0 alone, which the Hub gives no judgement of, or refuses to send, until the round is over.
+  for (const way of ['no judgement', 'not sent'] as const) {
+    let failed = false;
+    const w = await makeWorld({ cases: 3, ...early, ...delivers, verdict: (_run, autoid) => { if (autoid !== autoidOf(1) || failed) return 'pass'; failed = true; return 'fail'; }, gate: auditor((k, n) => k === '02' && n <= 2),
+      ends: async (label, start) => { if (label.startsWith('编写 00') && start === 1) await until(() => existsSync(join('returns-1-b2', 'index.json'))); return true; },
+      ...(way === 'not sent' ? { unsent: () => (failed && !existsSync('rework-2') ? BASELINE_MISSING : undefined) } : { unjudged: ({ cases }) => (cases.includes(autoidOf(0)) && !existsSync('rework-2') ? cases : undefined) }) });
+    let ended = await w.run(startArgs());
+    if (way === 'not sent') { assert.equal(wordsOfStop(ended.reason), STOP_FIRST); ended = await w.run(startArgs()); }
+    assert.equal(ended.status, 'done', `${way}: ${ended.reason}`);
+    // The one that failed has its rework, and the one that was sent back its next round. The one that was not judged is taken up again when they have ended; the one that was never sent leaves with the reason, which the user has read.
+    assert.deepEqual(kept().map((c) => [c.stage, c.prior?.length ?? 0]), [[way === 'not sent' ? 'excluded' : 'ready', 0], ['ready', 1], ['ready', 0]], way);
+    if (way === 'not sent') assert.match(kept()[0]!.excluded!, /^测试执行没有发到设备（本次测试环境尚未登记所需基线）/);
+  }
 });
 
 test('a compile of which the Hub judges nothing stops with what the Hub said and keeps its booking; the next launch hands the same plans in again', async () => {
