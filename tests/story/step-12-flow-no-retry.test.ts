@@ -50,7 +50,7 @@ test('S12 a refused record, a skipped plan and a plan the audit refuses in every
   assert.deepEqual(rows.map(row => row.stage), ['excluded', 'ready', 'excluded', 'ready', 'excluded', 'ready']);
   const ended = [recompose, skipped, changed];
   assert.ok(rows.filter(row => ended.includes(row.autoid)).every(row => row.excluded && row.attempts.recompose === 1 && row.attempts.write <= (row === rows[4] ? 6 : 1)));
-  assert.deepEqual(['再请一位审核，两位都这样认为才退回', '带着退回原因重写一次', '这一轮带着退回原因重新编写'].map(words => rows[4].review.filter((line: string) => line.includes(words)).length), [6, 3, 2]);
+  assert.deepEqual(['又请了第二位审核', '没有通过审核，带着原因又写了一次', '这一轮带着原因重新编写'].map(words => rows[4].review.filter((line: string) => line.includes(words)).length), [6, 3, 2]);
   const record = json(join(run.folder, state.records_dir, rows[0].recompose.index + '.json'));
   assert.deepEqual(record.method.sources, []);
   const originalPlan = (row: any) => json(join(run.folder, 'cases', row.k, 'plan', row.plan.index + '.json'));
