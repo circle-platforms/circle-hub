@@ -334,8 +334,8 @@
     },
     {
       "path": "functions/contract-lookup.ts",
-      "sha256": "a3880d0eb59c87085946677bb342fe9f2b7bf770e5827d4c0b8b9e4956207f5d",
-      "size": 56807
+      "sha256": "df4c677f1bc61369eb8fabae18e278411cec892ebc8fbc025573c995ab393f40",
+      "size": 57797
     },
     {
       "path": "functions/delivery.ts",
@@ -1354,8 +1354,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "77f1e7dc76115ff36633cfcb7a0b1776413926bca669080a2cefafea2ad6c9c5",
-      "size": 15612
+      "sha256": "8f4fc540544753ca89bf14ac6494b7240984d7efc30dc5d132739f663250e23c",
+      "size": 15718
     },
     {
       "path": "tables/quotes.json",
@@ -1589,8 +1589,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "5d817245d4910dbce84a326f1280dcc085aac1723c8a3fe92cd7a76dcdce642c",
-      "size": 16583
+      "sha256": "56ef3d98b5929e515233d30e3ec55d0febe14c2b06e02ce2250834a641a0e014",
+      "size": 16689
     },
     {
       "path": "tools/record-file.md",

@@ -79,7 +79,7 @@
     "block_context.preconditions": "[] where there is none. Otherwise {id, state: present, absent or unmet, for: the id of the block it holds for, established_by: ids of earlier blocks that show it, locator}; with unmet also missing and next_action",
     "block_context.causal_links": "One row for each block that configures the device: {from: its id, to: the id of an observation block at or after it (OBSERVE_ONLY counts), locator: the words of the manual that say the setting shows there}",
     "block_context.responders": "One row for each block that runs a shell command on a test host and returns its output (OBSERVE_ASSERT, OBSERVE_ONLY, CAPTURE, STEP with output): {output: the id of that block, kind, ref, locator}. kind fixture: an earlier step of this plan answers, or wrote the file that is read, and ref is its id; device: ref is the name of the device; bed_service: ref is the host of the registered service; undetermined: with missing and next_action. An observation on a device and a script run by the executor need none",
-    "criteria": "Leave it out: the program writes one entry for each check",
+    "criteria": "Leave it out: the program writes one entry for each check, but for one against a kept text (EXPECT_FROM, CAPTURE_COMPARE), whose block names its entry in criterion",
     "criteria[].kind": "count for found_times; capture_relation for a check against a kept value; literal for every other",
     "obligations": "Leave it out: the program writes one entry for each expected result",
     "scripts": "The Python programs of this case for test hosts, each a file beside the plan file. A step runs one by its name",

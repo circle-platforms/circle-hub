@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { assertEnglish } from '../testing/english.ts';
-import { EXPECTED, EXPECTED_REF, fixture } from '../testing/blocks.ts';
+import { cellFixture, EXPECTED, EXPECTED_REF, fixture } from '../testing/blocks.ts';
 import { caseGroup, frozenRun, writeDownload } from '../testing/frozen-run.ts';
 import { lockedTreeOf, type FlatCatalog } from '../testing/locked-tree.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
@@ -24,8 +24,8 @@ import { main as contractLookup } from './contract-lookup.ts';
 
 // The self-check takes a draft as the lowering, the Hub and the executor read it: what one of them drops or refuses is told here, at its place.
 const LOCATOR = { reference: EXPECTED_REF };
-function world(change: (contract: Record<string, any>) => void = () => {}, opened: (method: string) => boolean = () => true) {
-  const f = fixture(), doc = structuredClone(f.contractDoc) as Record<string, any>, profileDoc = structuredClone(f.profileDoc) as Record<string, any>;
+function world(change: (contract: Record<string, any>) => void = () => {}, opened: (method: string) => boolean = () => true, more: Record<string, unknown> = {}, f: Pick<ReturnType<typeof fixture>, 'fields' | 'catalog'> & { contractDoc: unknown; profileDoc: unknown; inventory: unknown } = fixture()) {
+  const doc = structuredClone(f.contractDoc) as Record<string, any>, profileDoc = structuredClone(f.profileDoc) as Record<string, any>;
   change(doc);
   const contractDoc = signTypedRuntime(doc as never), contract = parseRuntimeContract(contractDoc), beds = parseManifest(f.inventory);
   assert.ok(contract.ok && beds.ok, JSON.stringify(contract));
@@ -34,7 +34,7 @@ function world(change: (contract: Record<string, any>) => void = () => {}, opene
   const profile = parseProfile(profileDoc, contract.contract, beds.beds);
   assert.ok(profile.ok, JSON.stringify(profile));
   const group = caseGroup({ contract: contractDoc, profile: profileDoc, manifest: f.inventory }, { leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } });
-  const fields = { ...f.fields, expected_nodes: [{ reference: EXPECTED_REF, text: EXPECTED }] }, item = { id: 'synthetic-case', label: '合成', location: EXPECTED_REF, fields };
+  const fields = { ...f.fields, expected_nodes: [{ reference: EXPECTED_REF, text: EXPECTED }], ...more }, item = { id: 'synthetic-case', label: '合成', location: EXPECTED_REF, fields };
   const run = frozenRun({ groups: [group.group], sources: group.sources, items: [item], root: f.catalog.root, command_policy: f.catalog.policy }), catalog = lockedTreeOf(f.catalog);
   const lower = (draft: Record<string, unknown>): PlanSlots => {
     const lowered = lowerPlanIrRecord(draft, { run, item, catalog, objects: group.objects });
@@ -195,6 +195,23 @@ test('the task names the ops of a check in steps, and the task and the look-up a
   await rm(file); await writeFile(file, JSON.stringify(run));
   assert.deepEqual(await offered(), []);
   assert.ok(world().check(compared('same', 'both_reverse')).ok, 'the second check of a comparison, which the program makes, may be named too');
+});
+
+// None of these drafts named a step of the author at first, and two lacked the criterion of a check against a kept text: a writer that kept to one was sent back for it.
+test('the draft that the look-up shows around a kind of block is taken by the check once the values in <> are filled in', async (t) => {
+  const record = { schema: 'recompose-record@2', test_case_identifier: { id: 'SYN-BLOCK-1' }, traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: '合成动作', quote_ref: 'src:x' }, { id: 'a2', kind: 'expectation', text: EXPECTED, quote_ref: EXPECTED_REF }] }, test_inputs: { actions: [] }, expected_results: { slots: [] }, preconditions: [], open_issues: [] };
+  const dir = await mkdtemp(join(tmpdir(), 'check-plan-drafts-')), more = { recomposition: { receipt: `rec:${'9'.repeat(64)}`, record } };
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // Not RESTORE_FROM: whatever its form, the lowering refuses a command without an undo of its own, and takes no restore for one.
+  for (const [name, w, kinds] of [['run', world(undefined, undefined, more), ['CONFIG', 'OBSERVE_ASSERT', 'OBSERVE_ONLY', 'CAPTURE', 'CAPTURE_COMPARE', 'EXPECT_FROM', 'SLEEP', 'STEP']], ['cells', world(undefined, undefined, more, cellFixture()), ['SELECT_CELL']]] as const) {
+    await w.download(join(dir, name));
+    for (const kind of kinds) {
+      let look = '';
+      assert.equal(await contractLookup(['--run', name, '--block', kind], { cwd: dir, out: (text) => { look += text; }, err: (text) => { look += text; } }), 0, look);
+      const shown = look.split(/^# A whole draft with it, .*\n/m)[1]!.replaceAll('<id of the case>', 'synthetic-case').replace(/<(?:tree: )?reference of the (?:manual|expected result)>/g, EXPECTED_REF);
+      assert.deepEqual(w.check(JSON.parse(shown)).problems, [], kind);
+    }
+  }
 });
 
 test('an op that expects does not have is refused with what a check there can say: writers put the found of blocks into it', () => {

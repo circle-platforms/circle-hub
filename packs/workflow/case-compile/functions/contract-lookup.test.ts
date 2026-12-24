@@ -357,7 +357,7 @@ test('a block is shown in a whole draft, without what the program writes, and th
   const data = { bucket: 'b', blocks: [block, checked, { ...block, id: 'undo', cleanup: true }], steps: [], expects: [], block_context: { preconditions: [], causal_links: [{ from: 'configure', to: 'ask', quote: { reference: 'r', text: 't' } }], responders: [] }, criteria: [], obligations: [] };
   const answer = lookupBlock(blockSource({ example: (kind) => (kind === 'CONFIG' ? { file: 'samples/positive/typed-block-CONFIG.json', data } : null) }), 'CONFIG'), [, shown] = answer.split('# A whole draft with it, for the form alone; its objects, commands and references are made up:\n');
   const draft = JSON.parse(shown!) as Record<string, unknown>;
-  assert.deepEqual(draft, { schema: 'plan-ir@1', item: '<id of the case>', handling: 'handled', text: '<one Chinese sentence>', blocks: [block, { ...checked, assertions: [{ op: 'found', literal: 'up', rationale: '<one Chinese sentence>', locator: { atom_id: 'a2' } }] }],
+  assert.deepEqual(draft, { schema: 'plan-ir@1', item: '<id of the case>', handling: 'handled', text: '<one Chinese sentence>', blocks: [{ ...block, author_step_refs: ['a1'] }, { ...checked, assertions: [{ op: 'found', literal: 'up', rationale: '<one Chinese sentence>', locator: { atom_id: 'a2' } }] }],
     block_context: { preconditions: [], causal_links: [{ from: 'configure', to: 'ask', locator: { reference: '<tree: reference of the manual>' } }], responders: [] } });
   assert.deepEqual(draftProblems(draft), [], 'a draft of this form is taken');
   hasLine(lookupBlock(blockSource(), 'CONFIG'), '# No synthetic example for this block kind in the pack.');

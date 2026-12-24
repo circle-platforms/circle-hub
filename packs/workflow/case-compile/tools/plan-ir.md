@@ -111,7 +111,7 @@ block_context: object — With blocks: how the blocks belong together:
   responders: array — One row for each block that runs a shell command on a test host and returns its output (OBSERVE_ASSERT, OBSERVE_ONLY, CAPTURE, STEP with output): {output: the id of that block, kind, ref, locator}. kind fixture: an earlier step of this plan answers, or wrote the file that is read, and ref is its id; device: ref is the name of the device; bed_service: ref is the host of the registered service; undetermined: with missing and next_action. An observation on a device and a script run by the executor need none, items:
     object; additional keys allowed:
       locator: same as plan-ir.block_context.preconditions[].locator
-criteria: array — Leave it out: the program writes one entry for each check, items:
+criteria: array — Leave it out: the program writes one entry for each check, but for one against a kept text (EXPECT_FROM, CAPTURE_COMPARE), whose block names its entry in criterion, items:
   id*: string (non-empty)
   expectation*: string (non-empty)
   locator*: Quote locator (see section below)
