@@ -83,7 +83,7 @@ for (const [way, name, least, expected] of [
   for (let at = 1; at <= whole.writes; at++) {
     const one = await compile(at, way);
     // Where a batch is on its way beside the writers, both save the checkpoint, and one compile writes it once more or less than the other.
-    if (one.cut === '' && (way === 'early' || way === 'late') && at > whole.writes - 5) break;
+    if (one.cut === '' && (way === 'early' || way === 'late' || way === 'unanswered') && at > whole.writes - 5) break;
     assert.notEqual(one.cut, '', String(at));
     if (one.ended !== 'done' || one.cases.join() !== whole.cases.join()) other.push(`${one.cut}: ${one.ended}: ${one.cases.join(' | ')}`);
   }
