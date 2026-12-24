@@ -751,8 +751,9 @@ const problemsOf = (run: ToolRun): Record<string, unknown>[] => {
 const PROBLEM_CHARS = 1_300;
 /** The same in words, each problem whole and as many as there is room for. Cut to the room of a task, the answer itself ended before them. */
 function problemsInWords(run: ToolRun): string | undefined {
-  // The check of a record says in its message where the fault is in the file (at). Its pointer is a place in the record that the tool builds from the file, which the recomposer does not see.
-  const rows = problemsOf(run).map(({ at, pointer, file, message }) => [at === undefined ? pointer ?? file : '', message].filter(Boolean).join(': ').replace(/[.\s]+$/, '')).map((row) => (row.length > PROBLEM_CHARS ? `${row.slice(0, PROBLEM_CHARS)}… [${row.length - PROBLEM_CHARS} more characters]` : row));
+  // The check of a record says in its message where the fault is in the file (at). A pointer into the record that the tool builds from the file is a place that the recomposer does not see.
+  const place = ({ at, pointer, file }: Record<string, unknown>): unknown => (at !== undefined || /^\/(?:slots\/)?record\b/.test(String(pointer ?? '')) ? '' : pointer ?? file);
+  const rows = problemsOf(run).map((row) => [place(row), row.message].filter(Boolean).join(': ').replace(/[.\s]+$/, '')).map((row) => (row.length > PROBLEM_CHARS ? `${row.slice(0, PROBLEM_CHARS)}… [${row.length - PROBLEM_CHARS} more characters]` : row));
   let room = PROBLEM_CHARS;
   const told = rows.filter((row, n) => (room -= row.length) >= 0 || n === 0);
   return rows.length ? [...told, ...(told.length < rows.length ? [`${rows.length - told.length} more, which the check names`] : [])].join('; ') : undefined;
@@ -1516,8 +1517,8 @@ async function setReady(c: CaseState): Promise<null> {
   return null;
 }
 /**
- * Whether the audit that released a plan taken along still holds, as where the workflow pack alone is new (carry-plans.ts): an auditor would be given the brief that was judged. Of the 64 plans
- * that went along with their records under a new recomposition pack in a rehearsal on 2026-12-24, 62 were audited again for nothing. A judgment that does not hold is taken out of the plan.
+ * Whether the audit that released a plan taken along still holds: an auditor would be given the very brief that was judged. Without this a new recomposition pack, or manuals published again, had every plan
+ * audited once more whose question had not changed. A plan that was released under other words of the audit is audited anew. A judgment that does not hold is taken out of the plan.
  */
 async function stillReleased(state: PipelineState, c: CaseState, g: Gates): Promise<boolean> {
   const plans = join('cases', c.k, 'plan'), file = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit'), plan = await readJson(file).catch(() => null);

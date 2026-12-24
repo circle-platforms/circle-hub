@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { canonicalJson } from './canonical-json.ts';
-import { auditHolds, fidelityScope, fidelityBrief, fidelityJudgmentProblems } from './fidelity.ts';
+import { fidelityScope, fidelityBrief, fidelityProblems, fidelityJudgmentProblems, staysReleased } from './fidelity.ts';
 import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
 import { planDataOf } from './subject.ts';
 import { overlayOf, readLateFile, recompositionRecordOf } from './late.ts';
@@ -464,7 +464,10 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
 
       const embeddedFidelity = isRecord(data) ? data.fidelity : undefined;
       // What 3.41.0 released is not audited anew, to save about an hour. The texts of today find a few more plans that check nothing (17 of 19 where those found 14), so a few may be among these releases.
-      let fidelityOk = auditHolds(brief, embeddedFidelity);
+      let fidelityOk =
+        isRecord(embeddedFidelity) &&
+        (embeddedFidelity.brief_sha256 === brief.brief_sha256 || staysReleased(brief, embeddedFidelity)) &&
+        fidelityProblems(brief, embeddedFidelity).problems.length === 0;
 
       let briefPair: Awaited<ReturnType<typeof verifySourceBriefPair>> = null;
       if (fidelityOk && sourceBriefs) {
