@@ -5,10 +5,11 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudged } from './delivery.ts';
+import { CLOSING, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudged } from './delivery.ts';
 import type { DeviceDefect } from './device-defect.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { leftOut, WAITS, type LeftOut, type StopKind } from './stop-words.ts';
+import { deviceDefectRulings } from './scope.ts';
 import { HISTORY_DIRECTORY } from './device-history.ts';
 import { CHECKPOINT_FILE } from './booking.ts';
 import { inBatches } from './batch-runs.ts';
@@ -47,7 +48,7 @@ export function judgeRefusedStop(c: { stop_kind?: StopKind; stopped?: string }):
 
 /** What this module reads of a pipeline state; the types of tools/pipeline.ts satisfy it. */
 export interface CaseView {
-  k: string; autoid: string; title: string; plan: { index: string; item: string }; stage: string;
+  k: string; autoid: string; title: string; plan: { index: string; item: string }; recompose?: { item: string }; stage: string;
   stopped?: string; stop_kind?: StopKind; judge_gate?: { stage: string; plan_run: string; plan_sha256: string; code?: string }; excluded?: string; run_index?: string; device_rounds?: number; review?: string[];
   /** The case is not in the run the compile is at: it passed in the run with these returns. `whole`: its workbook passed as a whole there, and is what is delivered. */
   passed_in?: string; whole?: true;
@@ -63,6 +64,8 @@ export interface CaseView {
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
   /** The program sent the plan of the last run once more, to confirm a finding against the device. `defect`: what the two runs have established. */
   repeated?: true; defect?: DeviceDefect;
+  /** The user's words by which the failure of the case is a defect of the device: it is out for that (CLOSING.ruled_defect). */
+  defect_ruled?: string[];
 }
 export interface StateView {
   schema: string; width?: number; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
@@ -114,7 +117,7 @@ export interface Position {
     merge_runs: string[];
     /** What the Hub said of the merge of the batch the round is at, where it gave no judgement of it: the batch is to be taken apart (tools/pipeline.ts apart). */
     unjudged?: string;
-    /** The cases that wait for a judgement with what is finished of them (WAITS). They are among the excluded: the round goes on without them. */
+    /** The cases that wait for a judgement with what is finished of them (WAITS), and those whose ruling is gone from scope.md (rulingGone). They are among the excluded: the round goes on without them. */
     waiting?: Array<{ k: string; autoid: string; reason: string }>;
     delivery: { dir: string };
     /**
@@ -143,6 +146,11 @@ const unfinished = (c: CaseView): boolean => RUNNING.has(c.stage) || handInCut(c
  * asked it each in its own way did not agree on a round whose cases had all gone to the devices while others were written, and every launch stopped at the same place (2026-12-24).
  */
 export const inRun = (c: Pick<CaseView, 'passed_in' | 'failed_in'>): boolean => c.passed_in === undefined && c.failed_in === undefined;
+/**
+ * Whether a case is out because the user had ruled its failure a defect of the device, and scope.md (`card`) holds that ruling no more. It is taken up again like a case that waits, once the others have ended, here and in
+ * tools/pipeline.ts (takeUp).
+ */
+export const rulingGone = (c: Pick<CaseView, 'autoid' | 'plan' | 'recompose' | 'stage' | 'excluded'>, card: string): boolean => c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect && !deviceDefectRulings(card, new Set([c.autoid, c.plan.item, c.recompose?.item ?? ''].filter(Boolean))).length;
 /** Whether a case runs in this round: its plan is ready, it is in the run, and it has not passed before a renewal. */
 const runsNow = (c: CaseView): boolean => c.stage === 'ready' && inRun(c) && c.passed_before === undefined;
 const casesOfRow = (rows: ReadonlyArray<Record<string, unknown>>, batch: number): string[] => rows.flatMap((row) => (Number(row.batch) === batch && Array.isArray(row.cases) ? row.cases.map(String) : []));
@@ -588,7 +596,8 @@ export async function position(input: { state: string; open: string; recomposeDi
   const notesDir = join(round, NOTES_DIRECTORY);
   const have = (await readdir(notesDir).catch(() => [] as string[])).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort();
   // A batch of which no case is left in the run is not taken apart.
-  const unjudgedFile = run === null && latest !== undefined && !nothingLeft ? join(latest.dir, UNJUDGED_FILE) : undefined, waits = state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind));
+  const unjudgedFile = run === null && latest !== undefined && !nothingLeft ? join(latest.dir, UNJUDGED_FILE) : undefined;
+  const card = await readFile('scope.md', 'utf8').catch(() => ''), gone = state.cases.filter((c) => rulingGone(c, card)), waits = [...state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind)), ...gone];
   const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length;
   const already = state.cases.filter((c) => c.stage === 'ready' && c.passed_in === undefined && c.passed_before !== undefined).length;
   return {
@@ -608,7 +617,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}), ...(busy && input.batch !== undefined && without(at) !== undefined ? { can_go: true as const } : {}), ...(without(at)?.length ? { without: without(at)!, ...(unwritten(at).length ? { unwritten: unwritten(at) } : {}) } : {}), ...(ahead !== undefined && latestPlanDir !== undefined ? { ahead: { dir: dirOfBatch(round, MERGE_PREFIX, 1, ahead), batch: ahead, ...(without(ahead)?.length ? { without: without(ahead)! } : {}) } } : {}) },
       merge_runs: everyRun,
-      ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: c.excluded ?? '' })) } : {}),
+      ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: gone.includes(c) ? '设备缺陷的裁定已经撤回' : c.excluded ?? '' })) } : {}),
       delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },
       returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(input.batch !== undefined && isBack(input.batch) ? { back: true as const } : {}), ...(soFar.length ? { so_far: soFar } : {}), ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), ...(unsentJob === undefined ? {} : { unsent_job: unsentJob }), passed, ...(before.length ? { passed_before: before.length } : {}), all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),

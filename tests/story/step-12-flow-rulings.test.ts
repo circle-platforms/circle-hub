@@ -1,12 +1,13 @@
 // A case that waits for a ruling while the pack and the manuals are published again: it stays out, the report goes on saying what it waits for, and once the user has
 // ruled it comes back with its record, its last plan, its device returns and its analysis. The first test is the order in which a compile of 75 cases goes: renewed on
-// new manuals, ruled on later, renewed again for the next pack.
+// new manuals, ruled on later, renewed again for the next pack. The last test is of the other ruling: the failure of a case is a defect of the device, and the case is not written again for as
+// long as the user says so.
 import assert from 'node:assert/strict';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { test } from 'node:test';
 import { CLOSING } from '../../packs/workflow/case-compile/functions/delivery.ts';
-import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
+import { COMPILE_SKIP, autoids, caseSection, standardCases } from './support/compile.ts';
 import { bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
 
@@ -42,4 +43,35 @@ test('S12 a compile whose only case waits for a ruling opens nothing when the ma
   assert.ok(String(second.result.reply).includes('测试用例与手册冲突'), String(second.result.reply));
   assert.equal(json(join(first.folder, 'pipeline.json')).plan_run, plan);
   assert.deepEqual(second.agents, []);
+});
+
+test('S12 a case whose failure the user has ruled a defect of the device is not written again, under the next pack and on new manuals neither; the report has the ruling, the analysis and the output, and once the ruling is gone the case is written again', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
+  const cases = standardCases(autoids(3)), id = cases[1]!.autoid!, words = 'User decision (device defect): the device keeps the interval it had';
+  const folder = mkdtempSync(join(bed.scratch, 'flow-')), card = join(folder, 'scope.md');
+  writeFileSync(card, `# User verbatim scope (recorded by main session)\n\n## Case ${id}\n${words}\n\n## Global\n`);
+  const caseIn = (run: Run) => json(join(run.folder, 'pipeline.json')).cases.find((one: { autoid: string }) => one.autoid === id);
+  const delivery = (run: Run): string => resolve(run.folder, String(run.result.delivery)), told = (run: Run) => json(join(delivery(run), 'delivery.json')).cases.find((one: { autoid: string }) => one.autoid === id);
+  const given = (run: Run): string[] => run.agents.filter((label) => /^(重组|编写)/.test(label));
+  const reported = (run: Run, ...more: string[]): void => { const section = caseSection(readFileSync(join(delivery(run), 'delivery_report.md'), 'utf8'), id); for (const fact of [words, '设备上这一条的健康检查间隔没有生效', 'synthetic interval was not applied on pool-a ' + id, ...more]) assert.ok(section.includes(fact), fact + '\n' + section); };
+
+  // It would fail in every round. It is written once, runs once and leaves with its analysis; the others are delivered.
+  const first = await runCompileFlow(bed, { cases, folder, fail: [{ batch: 1, at: 1, rounds: 9 }] });
+  assert.deepEqual([first.result.status, accepted(first), given(first).filter((label) => label.startsWith('编写')).length, first.submissions], ['done', 2, 3, [3, 2]], JSON.stringify(first.result));
+  assert.deepEqual([caseIn(first).excluded, caseIn(first).device_rounds, told(first).closing, told(first).ruling], [CLOSING.ruled_defect, 1, 'ruled_defect', { words: [words] }]);
+  reported(first);
+
+  // The only run of the case is no run of the deliveries that follow. They have what the device said in it all the same.
+  for (const newer of [() => bed.newerPack(), () => bed.newerKnowledge()]) {
+    await newer();
+    const next = await runCompileFlow(bed, { cases, folder });
+    assert.deepEqual([next.result.status, accepted(next), given(next)], ['done', 2, []], JSON.stringify(next.result));
+    assert.deepEqual([caseIn(next).excluded, caseIn(next).record_accepted, told(next).closing, told(next).ruling.words], [CLOSING.ruled_defect, true, 'ruled_defect', [words]]);
+    reported(next, '换编译包以前最后一次测试执行的记录');
+  }
+
+  // Nothing else has changed since: the case alone is taken up again, with its record, its last plan, the returns and the analysis.
+  writeFileSync(card, readFileSync(card, 'utf8').replace(words + '\n', ''));
+  const last = await runCompileFlow(bed, { cases, folder });
+  assert.deepEqual([last.result.status, accepted(last), given(last).map((label) => label.slice(0, 2)), last.submissions], ['done', 3, ['编写'], [1]], JSON.stringify(last.result));
+  assert.deepEqual([caseIn(last).prior.length, caseIn(last).defect_ruled], [1, undefined]);
 });

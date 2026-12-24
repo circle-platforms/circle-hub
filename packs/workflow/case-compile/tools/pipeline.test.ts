@@ -3360,6 +3360,111 @@ test('under a new pack a case that left for a conflict with the manual stays out
   }
 });
 
+// The user has ruled that the failure of a case is a defect of the device (functions/scope.ts): thirteen cases of one compile were written again for rounds that could change nothing, on 2026-12-24.
+const ruledOn = (...cases: CaseState[]): void => writeFileSync('scope.md', `# User verbatim scope (recorded by main session)\n${cases.map((c) => `## Case ${c.autoid}\nUser decision (device defect): as reported for ${c.k}\n`).join('')}`);
+const wordsFor = (c: CaseState): string[] => [`User decision (device defect): as reported for ${c.k}`];
+
+test('a failure that the user has ruled a defect of the device is not written again with rounds left; one that an analysis alone lays on the device is, and so is a run that sent the device nothing', async () => {
+  const { state, t } = await afterDevice(([a, b, c, d]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'fail' }, { item: d, verdict: 'inconc', sessions: { 'diag-1': 'diag.txt' } }], { count: 4 }), [, b, c, d] = state.cases as [CaseState, CaseState, CaseState, CaseState];
+  await writeFile(join('returns-1', 'diag.txt'), 'the runner does not know this widget\n');
+  for (const row of [b, c]) await writeFile(join('notes', `${row.plan.index}.json`), JSON.stringify({ round: 1, cases: { [row.autoid]: { round: 1, judged: 'x', remedy: 'y', attribution: 'target_side' } } }));
+  ruledOn(b, d);
+  const step = await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  assert.deepEqual([b.stage, b.excluded, b.defect_ruled, b.device_rounds, b.gave_up], ['excluded', CLOSING.ruled_defect, wordsFor(b), 1, undefined]);
+  assert.deepEqual([c, d].map((row) => [row.stage, row.defect_ruled]), [['writing', undefined], ['writing', undefined]]);
+  assert.ok(flagOf(openCalls(t.calls)[0]!, '--exclude')!.split(',').includes(b.autoid));
+  assert.match(step.message, /1 条的失败由用户裁定为设备缺陷，不再返工（01）/);
+});
+
+test('in a run for delivery a case that does not pass for the second time leaves with the ruling of the user in the place of another round', async () => {
+  for (const [ruled, stage, excluded] of [[true, 'excluded', CLOSING.ruled_defect], [false, 'writing', undefined]] as const) {
+    const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), b = state.cases[1]!;
+    state.volume = { n: 2 }; b.volume_fails = 1;
+    if (ruled) ruledOn(b);
+    await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+    assert.deepEqual([b.stage, b.excluded, b.defect_ruled], [stage, excluded, ruled ? wordsFor(b) : undefined]);
+  }
+});
+
+test('the ruling holds under a new pack whatever the case was at, unless the device has passed it since, and once it is gone from scope.md the case is written again with what it had', async () => {
+  const { state, t } = await afterDevice((ids) => ids.map((item, n) => ({ item, verdict: n === 4 || n === 5 ? 'pass' : 'fail' })), { count: 6 }), [spent, writing, ready, refused, passed, plain] = state.cases as [CaseState, CaseState, CaseState, CaseState, CaseState, CaseState];
+  await writeFile('open-compile.json', JSON.stringify(OPENED));
+  const before = [{ plans: 'plans-0', returns: 'returns-0' }];
+  Object.assign(spent, { stage: 'excluded', excluded: '测试执行 3 轮仍未通过', gave_up: '测试执行 3 轮仍未通过', device_rounds: 3, prior: structuredClone(before) });
+  Object.assign(writing, { stage: 'writing', prior: structuredClone(before) });
+  // Its plan of the next round is ready and has not run, in a round of its own.
+  Object.assign(ready, { prior: structuredClone(before) });
+  Object.assign(refused, { stage: 'excluded', excluded: '合成', stopped: '合成', stop_kind: 'audit_refused', next_round: true, audit_note: 'the audit said so', prior: structuredClone(before) });
+  ruledOn(spent, writing, ready, refused, passed);
+  const step = await renew(state, OPENED, {}, gates(t.run)), out = [spent, writing, ready, refused];
+  for (const c of out) assert.deepEqual([c.stage, c.excluded, c.defect_ruled, c.stopped, c.stop_kind, c.next_round, c.gave_up, c.prior], ['excluded', CLOSING.ruled_defect, wordsFor(c), undefined, undefined, undefined, undefined, before], c.k);
+  assert.deepEqual([passed, plain].map((c) => [c.stage, c.passed_before, c.defect_ruled]), [['ready', 'returns-1', undefined], ['ready', 'returns-1', undefined]]);
+  assert.equal(flagOf(openCalls(t.calls).at(-1)!, '--exclude'), out.map((c) => c.autoid).join(','));
+  assert.match(step.message, /；4 条的失败由用户裁定为设备缺陷，不再编写（00、01、02、03）/);
+
+  // Under the next pack again, where their runs are not looked for any more, and then the user takes the word on one of them back.
+  await rm('open-compile.json');
+  await renew(state, writtenOpen(state), {}, gates(t.run));
+  assert.ok(out.every((c) => c.excluded === CLOSING.ruled_defect && c.prior!.length === 1));
+  ruledOn(writing, ready, refused);
+  const back = await renew(state, writtenOpen(state), {}, gates(t.run)), task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
+  assert.deepEqual([spent.stage, spent.excluded, spent.defect_ruled, spent.prior!.map((one) => one.returns)], ['writing', undefined, undefined, ['returns-0', 'returns-1']]);
+  assert.match(flagOf(task, '--note')!, /has withdrawn that\. The case is written again/);
+  assert.match(back.message, /此前停下或没有放进编译的 1 条重新放进来，其中 00 的设备缺陷裁定已经撤回/);
+  assert.ok([writing, ready, refused].every((c) => c.excluded === CLOSING.ruled_defect));
+});
+
+test('where the user has ruled on every case that is left, a renewal opens nothing', async () => {
+  const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'fail' })), { count: 2 });
+  ruledOn(...state.cases);
+  const step = await renew(state, OPENED, {}, gates(t.run));
+  assert.deepEqual([step.kept, openCalls(t.calls).length, state.cases.map((c) => c.excluded)], [true, 0, [CLOSING.ruled_defect, CLOSING.ruled_defect]]);
+  assert.equal(step.message, '没有要编译的用例，编译照原样留着：2 条的失败由用户裁定为设备缺陷');
+});
+
+test('a ruling that was written while the case was written again takes effect at the next launch: the case leaves with the run that is opened without it, and a plan that is ready runs as it is', async () => {
+  const { state, t } = await afterDevice(([a, b, c, d]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'fail' }, { item: d, verdict: 'fail' }], { count: 4 }), [, b, c, d] = state.cases as [CaseState, CaseState, CaseState, CaseState];
+  await writeFile('open-compile.json', JSON.stringify(OPENED));
+  await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  assert.deepEqual([b, c, d].map((row) => row.stage), ['writing', 'writing', 'writing']);
+  await writeFile(join('cases', '03', 'plan', '03.json'), '{"plan":"03 round 2"}'); await next(state, '编写 03', gates(t.run));
+  ruledOn(b, d);
+  const step = await resume(state, gates(t.run));
+  assert.deepEqual([[b.stage, b.stop_kind], [c.stage], [d.stage, d.excluded]], [['stopped', 'defect_ruled'], ['writing'], ['ready', undefined]]);
+  assert.deepEqual(step.actions.map((action) => action.label), ['编写 02']);
+  await writeFile(join('cases', '02', 'plan', '02.json'), '{"plan":"02 round 2"}'); await next(state, '编写 02', gates(t.run));
+  const opened = await reopen(state, writtenOpen(state), undefined, gates(t.run));
+  assert.deepEqual([b.stage, b.excluded, b.defect_ruled, b.stopped, b.stop_kind, b.unwritten_rounds], ['excluded', CLOSING.ruled_defect, wordsFor(b), undefined, undefined, undefined]);
+  assert.match(opened.message, /；1 条的失败由用户裁定为设备缺陷，不再编写（01）/);
+  // Of a case that is out of the round and would come back in the next one, the rework reads it.
+  Object.assign(c, { stage: 'excluded', excluded: '合成', stopped: '合成', stop_kind: 'audit_refused', next_round: true }); ruledOn(b, c, d);
+  const dir = join(dirname(state.plan_dir), 'returns-1');
+  await returned(dir, [{ item: d.autoid, verdict: 'pass' }]);
+  await rework(state, writtenOpen(state), dir, undefined, gates(t.run));
+  assert.deepEqual([c.excluded, c.next_round, d.stage, d.excluded, state.volume], [CLOSING.ruled_defect, undefined, 'ready', undefined, { n: 1 }]);
+});
+
+test('once the others have ended a case whose ruling is gone from scope.md is written again with the rounds it has left, and one without any is out for that', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'fail' }]), [a, b, c] = state.cases as [CaseState, CaseState, CaseState];
+  await writeFile(join('notes', '01.json'), JSON.stringify({ round: 1, cases: { [b.autoid]: { round: 1, judged: 'x', remedy: 'y', attribution: 'target_side' } } }));
+  c.device_rounds = 2; ruledOn(b, c);
+  await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  const volume = join(dirname(state.plan_dir), 'returns-1');
+  await returned(volume, [{ item: a.autoid, verdict: 'pass' }]);
+  await rework(state, writtenOpen(state), volume, undefined, gates(t.run));
+  assert.deepEqual([state.volume!.result, b.excluded, c.excluded], ['passed', CLOSING.ruled_defect, CLOSING.ruled_defect]);
+  await writeFile('pipeline.json', JSON.stringify(state));
+  const waiting = async () => (await position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' })).state!.waiting;
+  assert.equal(await waiting(), undefined);
+  await rm('scope.md');
+  assert.deepEqual((await waiting())!.map((one) => [one.k, one.reason]), [['01', '设备缺陷的裁定已经撤回'], ['02', '设备缺陷的裁定已经撤回']]);
+  const step = await takeUp(state, writtenOpen(state), {}, gates(t.run)), task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
+  assert.deepEqual([b.stage, b.excluded, b.defect_ruled, b.device_rounds, b.prior!.map((one) => [one.returns, one.attribution])], ['writing', undefined, undefined, 1, [['returns-1', 'target_side']]]);
+  assert.match(flagOf(task, '--note')!, /has withdrawn that/);
+  assert.deepEqual([c.stage, c.excluded, c.gave_up, c.defect_ruled], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定：未通过）', c.excluded, undefined]);
+  assert.match(step.message, /^其余的用例都已结束，设备缺陷的裁定已经撤回的 1 条（01）重新编写：新开脚本编写运行 /);
+});
+
 test('a renewal before the rework of the round that is back leaves a conflict with the manual to a ruling too, and writes the case again where scope.md holds one; one with a specification waits when two analyses have named it or no round is left', async (t) => {
   const { createServer } = await import('node:http'), { RETURNS_FORMAT } = await import('../functions/returns-format.ts');
   const MERGE = `run_01${'b'.repeat(24)}`, plan = `run_01${'a'.repeat(24)}`, root = 'c'.repeat(64), workbook = 'e'.repeat(64), author = '配置合成间隔 61', manual = '间隔只可取 1 到 60', reference = `tree:${root}/manual/interval@${'1'.repeat(64)}`;
