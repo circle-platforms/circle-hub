@@ -66,7 +66,7 @@ test('S12 a case whose failure the user has ruled a defect of the device is not 
     const next = await runCompileFlow(bed, { cases, folder });
     assert.deepEqual([next.result.status, accepted(next), given(next)], ['done', 2, []], JSON.stringify(next.result));
     assert.deepEqual([caseIn(next).excluded, caseIn(next).record_accepted, told(next).closing, told(next).ruling.words], [CLOSING.ruled_defect, true, 'ruled_defect', [words]]);
-    reported(next, '换编译包以前最后一次测试执行的记录');
+    reported(next, '工作流更新以前最后一次测试执行的记录');
   }
 
   // Nothing else has changed since: the case alone is taken up again, with its record, its last plan, the returns and the analysis.
