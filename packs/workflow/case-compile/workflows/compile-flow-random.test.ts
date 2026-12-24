@@ -50,8 +50,10 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   /** The decisions on a case that have stood since the command before last: whatever that command did, it could read them. */
   let standing = new Map<string, string[]>();
   const decisionsOn = (k: string): string[] => card.flatMap((line) => (line.k === k && line.plain ? [`用户决定：${line.words}`] : []));
+  /** The cases with a line now that calls their failure a defect of the device, and the launch in which the last such line of a case was taken back. */
+  const lined = new Set<string>(), tookBack = new Map<string, number>();
   const writeCard = (): void => {
-    for (const k of all) if (!lineFor(k)) { without.add(k); stoodAtStart.delete(k); }
+    for (const k of all) if (lineFor(k)) lined.add(k); else { if (lined.delete(k)) tookBack.set(k, launch); without.add(k); stoodAtStart.delete(k); }
     for (const kept of [standing, decidedAtStart]) for (const [k, words] of kept) { const now = decisionsOn(k); kept.set(k, words.filter((one) => now.includes(one))); }
     writeFileSync('scope.md', '# 使用者原话，由主会话记录\n\n整份脑图。\n' + [...Map.groupBy(card, (line) => line.k)].map(([k, lines]) => `\n${headingOf(k)}\n\n${lines.map((line, i) => (line.plain ? `用户决定：${line.words}` : i % 2 ? `- User decision (device defect): ${line.words}` : `用户决定（设备缺陷）：${line.words}`)).join('\n')}\n`).join(''));
   };
@@ -234,7 +236,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (c.stage === 'excluded' && c.stop_kind === 'hub_refused' && rounds < MAX_ROUNDS) wrong.push(`${c.k} is out for a plan the Hub judged wrong, and has used ${rounds} rounds`);
       if (tries !== undefined && tries !== '3' || c.excluded?.startsWith('测试执行第')) wrong.push(`${c.k} is out for “${c.excluded}”`);
       // A decision that stood when the launch began: a case it is on waits for no decision, and is not out without having been worked on with it, unless nothing can be opened for it any more.
-      const decided = c.stage !== 'excluded' || ruled || WAITS.has(c.stop_kind as StopKind) || state.volume?.result === 'failed' ? [] : decidedAtStart.get(c.k) ?? [];
+      // Nor where the user has ruled its failure a defect of the device. A ruling taken back while a launch runs is out of force for the next one: the last step that reads scope.md may be behind it.
+      const ends = ruled || c.excluded === CLOSING.ruled_defect && tookBack.get(c.k) === launch, decided = c.stage !== 'excluded' || ends || WAITS.has(c.stop_kind as StopKind) || state.volume?.result === 'failed' ? [] : decidedAtStart.get(c.k) ?? [];
       if (decided.length) met.add('a case is out although the user has decided on it');
       if (decided.length && (leftForConflict(c.excluded) || decided.some((words) => !c.told?.includes(words)))) wrong.push(`${c.k} is out for “${c.excluded}”, and nobody was sent for it with what the user had decided before the launch began: ${decided.join('; ')}`);
       // A line that stood when the launch began: only where a step that opens a run, or the end of the compile, came after it can it have been read.

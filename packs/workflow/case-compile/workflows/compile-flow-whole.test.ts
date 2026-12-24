@@ -227,6 +227,18 @@ test('a case that the user brings back after the whole run passes by itself firs
   }
 });
 
+// Until 2026-12-24 such a case had no round left in the next whole run and was out at its first failure there.
+test('the rounds a case used in a whole run that was given up are not counted: when the user brings another case back, it has those it had before', async () => {
+  let launch = 1, last = 0;
+  const w = await world({ verdict: (run, autoid, _plan, merge) => (autoid === autoidOf(2) ? launch === 1 : autoid === autoidOf(3) && w.merges.get(merge)!.cases.length > 2 && (launch === 1 || last++ === 0)) ? 'fail' : 'pass' });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual([state().whole!.result, state().cases[3]!.device_rounds], ['failed', undefined]);
+  launch = 2; writeFileSync('scope.md', readFileSync('scope.md', 'utf8') + '\n## 用例 ' + autoidOf(2) + '\n\n用户决定：合成的决定。\n');
+  assert.equal((await w.run(startArgs())).status, 'done');
+  const { whole, cases } = state();
+  assert.deepEqual([whole!.n, whole!.result, cases.map((c) => c.stage), cases[3]!.device_rounds], [2, undefined, ['ready', 'ready', 'ready', 'ready'], 1]);
+});
+
 test('a launch that ends at any command of the last step is followed by one that goes on from there: the same whole runs, and nothing is opened or written twice', async () => {
   const ends: string[] = [];
   for (let at = 1; ends.at(-1) !== 'assemble-delivery.ts'; at++) {
