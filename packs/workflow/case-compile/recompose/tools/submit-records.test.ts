@@ -1,5 +1,6 @@
 import '../../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -454,6 +455,16 @@ test('parallel per-case submissions take turns, each reading the directory insid
     await checkSent(run, seen[1]!, 'pass');
     await assert.rejects(readFile(join(directory, '.submit.lock')), 'the lock is gone afterwards');
   } finally { process.stdout.write = quiet; server.closeAllConnections(); await new Promise((done) => server.close(done)); }
+});
+
+test('the lock of a hand-in whose process is gone is taken over at once, and that of one that is alive is waited for', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'records-')), lock = join(directory, '.submit.lock'), options = { waitMs: -1, staleMs: 60_000, stepMs: 1 };
+  const gone = spawnSync(process.execPath, ['-e', '']).pid;
+  await writeFile(lock, `${gone} 2026-01-01T00:00:00.000Z\n`);
+  assert.equal(await withRecordsLock(directory, async () => 'handed in', options), 'handed in');
+  await assert.rejects(readFile(lock), 'the lock is gone afterwards');
+  await writeFile(lock, `${process.pid} 2026-01-01T00:00:00.000Z\n`);
+  await assert.rejects(withRecordsLock(directory, async () => undefined, options), /另一次提交占着/);
 });
 
 test('a hand-in that cannot begin is told to the people who read why a compile stopped, with the English beside it for a model that runs the tool', async () => {

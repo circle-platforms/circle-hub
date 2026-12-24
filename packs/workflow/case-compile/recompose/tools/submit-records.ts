@@ -1,6 +1,6 @@
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { realpathSync } from 'node:fs';
-import { open, rm, stat, writeFile } from 'node:fs/promises';
+import { open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -347,6 +347,13 @@ export function submissionFor(run: Row, files: Row[], model: string, partial = f
   };
 }
 
+/** Whether the process that wrote a lock is gone: one that was stopped while it handed in leaves its lock, and the next one waited ten minutes for it until its caller gave up (2026-12-25). Of a lock without a process number nothing is known. */
+async function abandoned(lock: string): Promise<boolean> {
+  const pid = Number(/^(\d+) /.exec(await readFile(lock, 'utf8').catch(() => ''))?.[1]);
+  if (!Number.isSafeInteger(pid) || pid < 1) return false;
+  try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
+}
+
 export async function withRecordsLock<T>(directory: string, work: () => Promise<T>, options: { waitMs: number; staleMs: number; stepMs: number } = { waitMs: 20 * 60_000, staleMs: 30 * 60_000, stepMs: 500 }): Promise<T> {
   const lock = join(directory, '.submit.lock');
   const started = Date.now();
@@ -360,7 +367,7 @@ export async function withRecordsLock<T>(directory: string, work: () => Promise<
       if (code === 'ENOENT' || code === 'ENOTDIR') return await work();
       if (code !== 'EEXIST') throw error;
       const age = await stat(lock).then((s) => Date.now() - s.mtimeMs, () => 0);
-      if (age > options.staleMs) { await rm(lock, { force: true }); continue; }
+      if (age > options.staleMs || await abandoned(lock)) { await rm(lock, { force: true }); continue; }
       if (Date.now() - started > options.waitMs) { const waited = Math.round((Date.now() - started) / 1000); throw new CallFailure('occupied', `另一次提交占着 ${lock}（已经等了 ${waited} 秒）`, '等那次提交结束后重试；确认没有提交在进行，就删除这个锁文件后重试', inEnglish(`Another submission holds ${lock} (waited ${waited}s)`, 'Wait for that submission to finish and rerun; if none is active, delete the lock file and rerun')); }
       await new Promise((done) => setTimeout(done, options.stepMs));
     }
