@@ -1812,7 +1812,7 @@
           "program": {
             "type": "string",
             "minLength": 1,
-            "description": "The whole program, for Python 3 with its standard library. It takes addresses, ports and counts as arguments, prints what the checks look for, and exits with 0 when it ran as meant."
+            "description": "The whole program, for Python 3. An exit status other than 0 fails the case."
           }
         }
       }

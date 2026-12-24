@@ -83,7 +83,7 @@ blocks: array — The other form of a plan, for one that looks for the absence o
   criterion: string (non-empty)
   table: object — Each line of the kept output is cut at every place where separator stands, as plain text. A line that gives another number of parts than columns is no row:
     format*: string (non-empty) — delimited: columns parts. key_value: two parts, cut at the first separator
-    separator*: string — A text that does not begin or end with a blank and is not all digits. A table whose columns only blanks divide cannot be cut: its values are checked by a text that runs over the columns
+    separator*: string — A text that does not begin or end with a blank and is not all digits. A table whose columns only blanks divide cannot be cut
     columns*: integer (1..) — The number of parts
     header*: boolean — true leaves out the first row
   column: integer (1..) — The part that is taken, from 1. It has 1 to 255 characters out of A-Z a-z 0-9 . _ + : - and no blank
@@ -92,7 +92,7 @@ blocks: array — The other form of a plan, for one that looks for the absence o
     id: string (non-empty) — Left out: made by the program
     output: string (non-empty) — Leave it out: this block
     op: string (non-empty) — found (also when it is left out), not_found, abs_found, found_times, number_before, number_after or equals. contract-lookup.ts --block OBSERVE_ASSERT says which of them the executor of this run carries out. A not_found stands beside a check of the same output that finds something, or after the undo of what the plan configured
-    literal: string (non-empty) — The text, as the output prints it. Every sign stands for itself and a run of blanks matches any run of blanks, so that one text can run over several columns of a row; for abs_found and equals blanks too are compared one by one. The log of a finished case shows the pattern made from it: status:[ \t]+NOERROR for the text status: NOERROR. Left out: the words of the expected result
+    literal: string (non-empty) — The text, as the output prints it. Every sign stands for itself and a run of blanks matches any run of blanks, so that one text can run over several columns of a row; for abs_found and equals blanks too are compared one by one. The log of a finished case shows the pattern made from it: state:[ \t]+up for the text state: up. Left out: the words of the expected result
     count: integer (1..) — With found_times: how often the text stands in the whole output, counted without overlap. The echo of a device or shell command at the beginning of the output counts too; what a script printed has no echo
     min: integer (0..) — With number_before or number_after, and max with it: a number from min to max, both included, stands directly before or after the literal somewhere in the output, with blanks between them or none
     max: integer (0..)

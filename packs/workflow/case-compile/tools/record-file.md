@@ -65,7 +65,7 @@ One JSON object for one test case. `check-record.ts` builds the full record from
 - `parameter_bindings`: `kind: "seat_address"` for an address of the test environment (`seat`, `address_family`, and `original_literal` when the author wrote an address; no `value`). `author_value`, `catalog_value` for a value that stays or comes from the command tree (`value`, `value_ref`, `decided_by: "model"`).
 - `open_issues`: `missing`, `next_action`, `audience` and `due` are all required and not empty. Optional: `atom`, `specification_unsupported: true`.
 - `postconditions`: leave it out. The tool writes `unknown` for each action.
-- `execution_context`, `execution_parts`: only when the mind-map path itself names a partition or an identity. A path such as "Function > QDNAME" names neither: leave both out.
+- `execution_context`, `execution_parts`: only when the mind-map path itself names a partition or an identity. A path such as "Function > Timers" names neither: leave both out.
 
 ## References
 
