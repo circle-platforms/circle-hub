@@ -13,7 +13,7 @@ import { runCompileFlow } from './support/flow.ts';
 const skip = COMPILE_SKIP;
 
 test('S12 整条流程：九条第一轮没有通过，同时在做的失败分析不超过流水线的并发数；其中三条每一轮都没有通过，最后一轮之后放下，其余的重新上机验证后交付', { skip, timeout: 1_500_000 }, async () => {
-  const size = DISPATCH.max_items, count = size + 2, never = 9;
+  const size = DISPATCH.batch_items, count = size + 2, never = 9;
   const fail = [...Array.from({ length: 8 }, (_, at) => ({ batch: 1, at, rounds: at < 2 ? never : 1 })), { batch: 2, at: 0, rounds: never }];
   // The size of a scope is frozen when it is opened. An interrupted client is restarted with six subagents.
   // This preserves the original scenario of more failed cases than the available places.

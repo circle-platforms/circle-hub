@@ -92,7 +92,7 @@ test('S12 a scope none of whose subagents is answered stops the launch once and 
 
 // Each analyst is sent for once. From 3.40.0 to 3.42.0 the pack sent for one without an answer twice more, which decision 388 leaves to the client.
 test('S12 the failure analyses of two batches: an analyst that brings no answer leaves its case to the device results, and nobody is sent for twice', { skip, timeout: 1_500_000 }, async () => {
-  const size = DISPATCH.max_items, count = size + 2, cases = standardCases(autoids(count));
+  const size = DISPATCH.batch_items, count = size + 2, cases = standardCases(autoids(count));
   const run = await runCompileFlow(bed, { cases, width: count, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 1, at: 5, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }],
     slip: { batch: 1, at: 3, times: 1 }, ends: [{ batch: 1, at: 5, stage: 'analysis', kind: 'none', times: 9 }] });
   noPackRestart(run);

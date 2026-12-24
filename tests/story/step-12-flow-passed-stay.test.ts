@@ -17,7 +17,7 @@ import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
 
 test('S12 whole flow: one case of each batch fails in round one and only those two run in round two; a case that had passed fails once by chance in the delivery run, only its workbook runs again, and the one file delivered is made of the workbooks that passed as a whole', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
-  const size = DISPATCH.max_items, count = size + 2, ids = autoids(count);
+  const size = DISPATCH.batch_items, count = size + 2, ids = autoids(count);
   const ran = await runCompileFlow(bed, { cases: standardCases(ids), width: 12, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }, { batch: 1, at: 5, passes: 1, rounds: 1 }] });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], 'one launch reaches the delivery and no command fails: ' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));

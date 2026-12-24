@@ -28,7 +28,7 @@ export function refuse(path: string, received: unknown, allowed: string): never 
 }
 
 /**
- * The size of a scope as the caller passes it: a positive whole number, with no default and no upper bound (above what one test execution holds,
+ * The size of a scope as the caller passes it: a positive whole number, with no default and no upper bound (above what a batch has,
  * policies/dispatch.json, a scope is several batches, which the batch code of one compile cuts, functions/project.ts). It comes from Circle through the
  * calling program and not from a person, so a wrong one is a fault of the program, thrown as one and not refused as a parameter. It is checked because
  * 0 and a negative size never end (slices without end), a fractional size cuts slices of uneven length, and NaN or no size cuts one empty slice, which selects nothing.

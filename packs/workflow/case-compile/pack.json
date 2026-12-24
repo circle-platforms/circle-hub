@@ -84,8 +84,8 @@
     },
     {
       "path": "checks.json",
-      "sha256": "27cb8bc8167aed5e7f983e08e81c23361f332a5884515aa116007e781d3546ad",
-      "size": 7385
+      "sha256": "e594cd64a72ecb8663dba0b15e60ac38f5aa5083e9494160ad2738590dee8223",
+      "size": 7505
     },
     {
       "path": "examples/bed-topology.json",
@@ -334,8 +334,8 @@
     },
     {
       "path": "functions/compile-scopes.ts",
-      "sha256": "a7096453201d00c1f89d3ed39468e239e6b351709797fb27f3c0ce1481da02af",
-      "size": 10842
+      "sha256": "20d65678bd4fb500d9303b04bc0398d82d4586acd28ddd3eb5404691322ae198",
+      "size": 10829
     },
     {
       "path": "functions/contract-lookup.ts",
@@ -804,8 +804,8 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "1a64042a4bd82228bdbeb40019b91cc08d26bd80fe701d86e1f09162b95708da",
-      "size": 36949
+      "sha256": "9ca03caf08c77bd941784713204fcb229f7f8dd9c5df603aa7037de601be7213",
+      "size": 37873
     },
     {
       "path": "functions/put-together.ts",
@@ -1054,8 +1054,8 @@
     },
     {
       "path": "functions/workbook.ts",
-      "sha256": "83b443bf1040528c2a25b28e0d335a633fe0d39541d02bf58d0cea42aecf9234",
-      "size": 41258
+      "sha256": "e4cf04e080658039479fff96637cea9563ae11eabb3002d196ab1231c946bc6a",
+      "size": 41402
     },
     {
       "path": "functions/writer-task.ts",
@@ -1064,8 +1064,8 @@
     },
     {
       "path": "policies/dispatch.json",
-      "sha256": "3b762bfac10ffa89072114a7a14a9b551f9acb886f889409747f579375fde506",
-      "size": 611
+      "sha256": "820819b7e8d5f6ad0ec077bb93da8a1c03871073f11831e5ae5b99fec5bf70c0",
+      "size": 625
     },
     {
       "path": "requirements.json",
@@ -1159,8 +1159,8 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "8b9d36407e70f54fe006a086942163a921d9a44dbfd0c7c8d17850f845eaa806",
-      "size": 31067
+      "sha256": "bf3e4f76ce28f9294acdf601b7447f56691a53db3ac59a70f7d6b3c5ad5f9dc9",
+      "size": 26962
     },
     {
       "path": "samples/negative/typed-expected_sources.json",
@@ -1289,8 +1289,8 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "456f35a0919d5e50521dbde50eec192fee9c10c6b2b2d8f1dd78a5d2ed4a709d",
-      "size": 31020
+      "sha256": "c77829cd17371d5313f2cb65c62ba97d6ce618774cc2669ec823249fd4c1a6b4",
+      "size": 26915
     },
     {
       "path": "samples/positive/typed-effect-budget.json",
@@ -1679,8 +1679,8 @@
     },
     {
       "path": "workflow.json",
-      "sha256": "42a3e3c4d1e97bb67953dcff7337f5af0880cb218aa41f33f638fd4380859ae5",
-      "size": 8957
+      "sha256": "f97877909516bc7d6e1d86118cc35f05ce16d4f8a01e9d1449c8848de782fc95",
+      "size": 9381
     },
     {
       "path": "workflows/compile-flow.commands.json",

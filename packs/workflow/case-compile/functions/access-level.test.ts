@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { parseRuntimeContract, refusedAccess } from './runtime-contract.ts';
 import { planSubject } from './subject.ts';
-import { coreModel, workbookCheckInput } from '../testing/workbook-model.ts';
+import { coreModel, judgedAtStart, workbookCheckInput } from '../testing/workbook-model.ts';
 import { generationFixture } from '../testing/workbook.ts';
 import { executionVolumes, generateWorkbook, generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { verifiedContext } from './managed-sessions.ts';
@@ -183,7 +183,7 @@ test('a partition method is bound to its own recipe, including mixed delivery, w
     item: i ? 'doc-1:c-2' : input.subject.item, fields: r.fields, plan: r.slots,
     command_catalog: r.fields.command_catalog, command_identities: r.fields.command_identities,
   }));
-  const subject = { ...workbookCheckInput(bytes).subject, ...input.subject, fields: base.fields, plan_set };
+  const subject = judgedAtStart({ ...workbookCheckInput(bytes).subject, ...input.subject, fields: base.fields }, plan_set, inside);
   const verified = checkWorkbook({ subject, objects: input.objects });
   assert.deepEqual(verified.map(r => r.verdict), ['pass'], JSON.stringify(verified));
   assert.equal(verified[0].data?.execution_contexts, undefined);
@@ -242,14 +242,14 @@ test('a verified anonymous global method remains bound to the frozen author acti
   assert.equal(read.execution_runtime, undefined);
   assert.deepEqual(read.executions.filter(r => r.object === 'widget-seat' && !r.assertion).map(r => r.method), ['cmd_config', 'configure']);
   const plan_set = [inside, outside].map((r, i) => ({ item: i ? 'doc-1:c-2' : input.subject.item, fields: r.fields, plan: r.slots, command_catalog: r.fields.command_catalog, command_identities: r.fields.command_identities }));
-  const subject = { ...workbookCheckInput(bytes).subject, ...input.subject, fields: { ...base.fields, source_atoms: sourceAtoms }, plan_set };
+  const unjudged = { ...workbookCheckInput(bytes).subject, ...input.subject, fields: { ...base.fields, source_atoms: sourceAtoms } }, subject = judgedAtStart(unjudged, plan_set, inside);
   const verified = checkWorkbook({ subject, objects: input.objects });
   assert.deepEqual(verified.map(row => row.verdict), ['pass'], JSON.stringify(verified));
   assert.equal(verified[0].data?.execution_contexts, undefined);
   const incomplete = { ...inside, fields: { ...fields, source_atoms: undefined } };
   assert.throws(() => generateWorkbook(incomplete));
   assert.equal(readWorkbook(book, [incomplete, outside]).ok, false);
-  const forged = { ...subject, plan_set: [{ ...plan_set[0], fields: incomplete.fields }, plan_set[1]] };
+  const forged = judgedAtStart(unjudged, [{ ...plan_set[0], fields: incomplete.fields }, plan_set[1]], inside);
   assert.ok(checkWorkbook({ subject: forged, objects: input.objects }).every(row => row.verdict !== 'pass'));
   const wrong = { ...inside, slots: { ...slots, steps: [{ ...slots.steps[0], method: 'cmd_seg_config' }, ...slots.steps.slice(1)] } };
   assert.throws(() => generateWorkbook(wrong));

@@ -7,6 +7,7 @@ import {acceptsPack, envelope} from './recompose-evidence.ts';
 import RECOMPOSE_FORMAT from '../tables/recompose-format.json' with { type: 'json' };
 import { isRecord, refusal, type PackWarning } from './text.ts';
 import { packed } from './packed.ts';
+import { frozenWorkbook } from './workbook.ts';
 import { parseRuntimeContract } from './runtime-contract.ts';
 import { bookingProblem, parseProfile, templateProblem } from './profile.ts';
 import { executionCriteria } from './runner-version.ts';
@@ -149,15 +150,18 @@ export function projectItems(input: unknown): unknown {
   // Isolate unresolved choices only when this environment actually offers incompatible destinations.
   const authorized = profileRead.profile.execution_contexts ?? [], criteria = executionCriteria(profileRead.profile), services = serviceFacts(manifestRead.beds.find((bed) => bed.name === profileRead.profile.bed));
   const alternatives = new Set(authorized.map(s => JSON.stringify([s.segment,s.identity])));
+  // The run of a whole compile has its cases in one batch, whatever their number and their identity: the client has seen that one workbook can hold them, and leaves the others out of the run (exclude).
+  const together = parameters.whole === true;
   const resources = new Set(profileRead.profile.certification?.methods.flatMap(m =>
     m.observations.map(rule => rule.resource ?? null)));
   const assigned = taken.map((c, index) => {
+    if (together) return totalBatches = 1;
     const scope = contextOf(c.node).execution_context;
     const identities = !scope ? [] : (Array.isArray(scope) ? scope : [scope]).map(x => JSON.stringify([x.segment,x.identity]));
     const separate = (!scope && alternatives.size > 1) || resources.size > 1;
     const key = separate ? String(index) : JSON.stringify([...new Set(identities)].sort());
     let group = buckets.get(key);
-    if (!group || group.size === DISPATCH.max_items) {
+    if (!group || group.size === DISPATCH.batch_items) {
       group = { batch: ++totalBatches, size: 0 };
       buckets.set(key,group);
     }
@@ -325,11 +329,13 @@ export function projectItems(input: unknown): unknown {
       return refusal('workbook_context', `本次脚本合并运行选出 ${items.length} 条用例，所检查的脚本编写运行受理了 ${(accepted.partitions.accepted as unknown[]).length} 条，两次运行的 parameters.scope 或 parameters.exclude 不一致`, '脚本合并运行与脚本编写运行必须传入相同的 parameters.scope 和 parameters.exclude；若需更换范围，请重新用 start_run 开启新的脚本编写运行', [], excluded.size ? '/parameters' : '/parameters/scope');
     }
   }
-  // The contents stand in the object that the Hub builds for the check of each case, beside the plan of that case, and it refuses an object of more than 8 MiB:
-  // on 2026-12-23 it refused those of all 24 cases of a batch, and judged none.
-  const contents = workbook ? packed({ model: compactModel(readWorkbookModel(workbook.model)!), plan_set: planSet }) : null;
+  // The workbook of several cases is judged here, once, against all their plans (functions/workbook.ts), and the check of each case takes the outcome from the run. One case alone can be handed in with a plan that the run does
+  // not know, so its check is given the workbook, packed: the Hub refuses an object of more than 8 MiB.
+  const criteriaReview = {result:slotOf(inputs,'criteria_review')??null,run:slotOf(inputs,'criteria_review_run')??null}, manifestSha256 = typeof inventorySlot.sha256 === 'string' ? inventorySlot.sha256 : '';
+  const judged = workbook && planSet !== null ? frozenWorkbook(workbook.model, planSet, { contract: contractRead.contract, profile: profileRead.profile, plan_run: String(parameters.plan_run), build: String(context.build) }, { bed_services: manifestRead.beds.find((bed) => bed.name === profileRead.profile.bed)?.services, manifest_sha256: manifestSha256, criteria_review: criteriaReview }) : null;
+  const contents = workbook && judged === null ? packed({ model: compactModel(readWorkbookModel(workbook.model)!) }) : null;
   if (contents && contents.packed.length > WORKBOOK_FORMAT.max_contents_bytes) return refusal('workbook_input', `自动化用例 Excel 连同其中的自动化用例压缩后有 ${contents.packed.length} 字节，超过检查一条用例时能带的 ${WORKBOOK_FORMAT.max_contents_bytes} 字节`, '减少用例内的非必要内容，或把脑图拆成几份分别上传、各开一次运行（也可填 autoid 一次编一条）后重新生成；不能截断模型或拆掉要执行的行', [], '/inputs/workbook');
-  const batchSize = DISPATCH.max_items;
+  const batchSize = DISPATCH.batch_items;
   const batches = batchesMeta;
   const batchNote = batches.length > 1 ? `；自动分 ${batches.length} 批（每批最多 ${batchSize} 条）` : '';
   const scopeNote = frozenScope ? `（按创建运行 scope 纳入 ${items.length} 条${excluded.size ? `，scope 里另有 ${excluded.size} 条由 exclude 排除` : ''}，另有 ${outOfScopeCases.length} 条未纳入本次范围）` : '';
@@ -349,17 +355,17 @@ export function projectItems(input: unknown): unknown {
         kind: 'case-compile',
         projection_report: read.structure,
         recomposition_requested:recompositionRequested,
-        criteria_review:{result:slotOf(inputs,'criteria_review')??null,run:slotOf(inputs,'criteria_review_run')??null},
+        criteria_review:criteriaReview,
         ...(frozenScope ? { scope: { words: frozenScope.words, cases: frozenScope.cases, out_of_scope: outOfScopeCases } } : {}),
         contract: docRef(contractSlot, 'contract'),
         manifest: docRef(inventorySlot, 'inventory'),
         profile: docRef(profileSlot, 'profile'),
-        manifest_sha256: typeof inventorySlot.sha256 === 'string' ? inventorySlot.sha256 : '',
+        manifest_sha256: manifestSha256,
         bed: profileRead.profile.bed,
         ...(profileRead.profile.execution_contexts ? { execution_contexts: profileRead.profile.execution_contexts } : {}),
         ...(criteria.length ? { execution_criteria: criteria } : {}),
         ...(services.length ? { services } : {}),
-        workbook: workbook ? { contents, sha256: workbook.sha256, source: `src:${workbook.sha256}` } : null,
+        workbook: workbook ? { ...(judged ?? { contents }), sha256: workbook.sha256, source: `src:${workbook.sha256}` } : null,
         generation: { plan_run: parameters.plan_run ?? null, build: context.build ?? null, generator: WORKBOOK_FORMAT.generator },
         batches,
         leases: { now: typeof frozenLeases.now === 'string' ? frozenLeases.now : new Date(0).toISOString(), entries: Array.isArray(frozenLeases.entries) ? frozenLeases.entries : [] },
