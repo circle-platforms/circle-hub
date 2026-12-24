@@ -141,7 +141,7 @@ test('of a log without its beginning it is said where the seconds count from, an
 test('the lines an excerpt left out are counted as lines, a second line that widens a terminal is the writer\'s, and what the executor clears behind the undo is told with it', () => {
   const rows = [step(1, 'host1', 'cmd', HOST_WIDTH_LINE), step(2, 'host1', 'cmd', HOST_WIDTH_LINE), step(3, 'SEAT_0', 'cmd_enable', 'show widget'), step(4, 'SEAT_0', 'cmd_config', 'widget off w1', { cleanup: true })];
   const many = [...Array.from({ length: 28 }, (_, i) => `w${i}`), '... (168 lines, 5000 characters left out) ...', 'w197', 'w198', 'w199'].join('\n');
-  const log = ['10.0.0.1 - sends command in enable: show widget', '10.0.0.1 - sends command in config: widget off w1', '10.0.0.1 - sends command in config: clear widgets', '10.0.0.1 - sends command in config: clear widgets'].map((line) => `2026-01-02 10:00:01 ${line}`).join('\n');
+  const log = ['192.0.2.1 - sends command in enable: show widget', '192.0.2.1 - sends command in config: widget off w1', '192.0.2.1 - sends command in config: clear widgets', '192.0.2.1 - sends command in config: clear widgets'].map((line) => `2026-01-02 10:00:01 ${line}`).join('\n');
   const lines = lastRoundLines({ log, record: record({ steps: rows, expects: [] }, { stepExcerpts: [reply(3, 'show widget', many)] }) });
   assert.ok(lines.includes('1  host1.cmd: stty cols 4000 2>/dev/null || true') && lines.includes('2  SEAT_0.cmd_enable: show widget'), lines.join('\n'));
   assert.ok(lines.includes('    | ... (2 more lines)'), 'behind the first thirty stand two');
