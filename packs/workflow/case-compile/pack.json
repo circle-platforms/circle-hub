@@ -79,8 +79,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "c50ca9f52dc561a14866e29b8a4d4945f5b0a61eb8ea8390376428f1759040a0",
-      "size": 5192
+      "sha256": "dd51a41950dfa86a9df660be3bc8593d41c708395bc92dbc307bdb9d7676eb59",
+      "size": 5207
     },
     {
       "path": "checks.json",
@@ -999,8 +999,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "f65be0bbe1bad8c85328f4552a5b32e703fdc8054219b4c34e2e30c8d77c5386",
-      "size": 27036
+      "sha256": "9da2cfa6ff957a865ea73ab680817bf315276b6ccf14584dbfe87f0005f2c233",
+      "size": 27051
     },
     {
       "path": "functions/subject.ts",
@@ -1394,8 +1394,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "4250af1440d5c5a92c79a4c167725a05992e49064f767d3a6fd9922d5f89e063",
-      "size": 15737
+      "sha256": "e24ef164f9224901740b0b7d727d1e7af7f6705c8cfa9ca4d46be72a96fdcc44",
+      "size": 15733
     },
     {
       "path": "tables/quotes.json",
@@ -1629,8 +1629,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "6e8cf387d0d7d73534f496aaed76d3946dcc83e3326124e2f237c7009f446881",
-      "size": 16706
+      "sha256": "16488f921e857d38e58d491a13cd8345536d7ae9299936668e4f6ea8e1f74a51",
+      "size": 16702
     },
     {
       "path": "tools/restart.md",
