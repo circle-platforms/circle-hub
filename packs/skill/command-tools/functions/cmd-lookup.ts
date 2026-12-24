@@ -53,21 +53,16 @@ interface Index {
   heads: HeadRow[];
   definitions: CommandDefinition[];
   grammar: CommandGrammar;
-  /** Every entry that is no definition of a command, node by node, each node in the order of its source. */
+  /** Every entry outside the command tree, node by node, each node in the order of its source. */
   manual: Located[];
   /** The headings by each command they name, and by the words they are written in. */
   places: Map<string, Place[]>;
   written: Map<string, Place[]>;
   /** The table rows that describe a parameter of a command. */
   rows: Map<string, Located[]>;
-  /** What the manual says of a command at the node of the command itself, by the path of the node. */
-  beside: Map<string, Located[]>;
 }
 const indexes = new WeakMap<LockedTree, Index>();
 const into = <K, V>(map: Map<K, V[]>, key: K): V[] => map.get(key) ?? map.set(key, []).get(key)!;
-
-/** The number of the block of the manual an entry was taken from, where its source counts blocks and not lines. */
-const blockOf = (entry: Row): number => Number(/\/b\/(\d+)(?:\/|$)/.exec(String((Array.isArray(entry.fragments) ? entry.fragments : [])[0] ?? ''))?.[1] ?? 0);
 
 /** The words of a heading before its first parameter, and one line for each word it offers there: "pool mode {on|off}" is asked for as "pool mode" and as "pool mode on". */
 function writtenAs(name: string): string[] {
@@ -79,7 +74,7 @@ function indexOf(tree: LockedTree): Index {
   const known = indexes.get(tree);
   if (known !== undefined) return known;
   const definitions: CommandDefinition[] = [];
-  const index: Index = { heads: [], definitions, grammar: compileGrammar([]), manual: [], places: new Map(), written: new Map(), rows: new Map(), beside: new Map() };
+  const index: Index = { heads: [], definitions, grammar: compileGrammar([]), manual: [], places: new Map(), written: new Map(), rows: new Map() };
   const headings = placeUnderCommands([...tree.nodes.values()]), located = new Map<unknown, Located>();
   for (const node of tree.nodes.values()) {
     if (isCommandsNode(String(node.path))) {
@@ -89,9 +84,6 @@ function indexOf(tree: LockedTree): Index {
         index.heads.push({ words, node, def: entry });
         definitions.push({ path: String(node.path), words, signatures: entry.data.signatures as CommandDefinition['signatures'] });
       }
-      // The tree of some builds has the manual of a command at the node of the command and not in a chapter. A search that passed these by said of eight texts that no entry has them.
-      const own = (node.entries as Row[]).filter((entry) => !isDefinition(entry) && formOf(entry) !== 'signature').sort((a, b) => blockOf(a) - blockOf(b));
-      for (const entry of own) { const item: Located = { entry, node, at: sourceLines(entry as EntryText) }; index.manual.push(item); into(index.beside, String(node.path)).push(item); }
       continue;
     }
     for (const entry of inSourceOrder(node.entries as unknown as EntryText[]) as unknown as Row[]) {
@@ -327,16 +319,9 @@ const manualRoom = (): Room => ({ entries: LOOKUP_BOUNDS.windowEntries, chars: L
  * The manual on one command. Several headings may name it: one for the command, and one for each value of an argument. The heading for the values that the
  * question gives comes first, then that of the command; the others follow while there is room, and are named where there is none.
  */
-function commandPlaces(source: LookupSource, index: Index, path: string, head: string, longer: readonly string[], given: readonly string[], used: Set<string>, cuts: string[], addRef: RefCollector): string[] {
+function commandPlaces(source: LookupSource, index: Index, head: string, longer: readonly string[], given: readonly string[], used: Set<string>, cuts: string[], addRef: RefCollector): string[] {
   const all = index.places.get(head) ?? [], headings = all.some((place) => !place.heading.inText) ? all.filter((place) => !place.heading.inText) : all;
   if (!headings.length) {
-    const own = index.beside.get(path) ?? [];
-    if (own.length) {
-      const cut = bounded(own, LOOKUP_BOUNDS.windowEntries, LOOKUP_BOUNDS.windowChars);
-      for (const l of own) used.add(String(l.entry.reference));
-      for (const l of cut.shown) addRef(String(l.entry.reference), 'manual');
-      return [`# Manual at this command (${cut.shown.length}/${own.length} entries):`, ...groupedLines(source, cut.shown), ...leftOut('manual window', own, cut, cuts)];
-    }
     // The manual may write as a parameter what the tree has as a word: its heading is shorter than the command, and no command itself.
     const words = head.split(' '), shorter = words.flatMap((_, at) => index.written.get(words.slice(0, -1 - at).join(' ')) ?? []).find((place) => !place.heading.commands.length);
     if (shorter !== undefined) return [`# Manual: no heading names this command. The heading "${shorter.heading.name}", which it begins with, is no command of the tree:`, ...placeLines(source, shorter, manualRoom(), used, cuts, addRef)];
@@ -499,7 +484,7 @@ function lookupParamData(source: LookupSource, query: string): LookupStructuredR
   if (below > 0) out.push(`# Subcommands (${below}): ${list(childNames(found.node).slice(0, 12))}${childNames(found.node).length > 12 ? '...' : ''}; run --heads '${head}'.`);
   out.push(...policyLines(source, { node: found.node, def, words: headWords }, refs.add));
   const used = new Set<string>();
-  out.push(...commandPlaces(source, index, String(found.node.path), head, childNames(found.node), rest.map((token) => token.value), used, cuts, refs.add));
+  out.push(...commandPlaces(source, index, head, childNames(found.node), rest.map((token) => token.value), used, cuts, refs.add));
   // Rows that the import linked to the command and that stand beneath none of its headings.
   const beneath = new Set((index.places.get(head) ?? []).flatMap((place) => place.entries)), linked = (index.rows.get(head) ?? []).filter((l) => !used.has(String(l.entry.reference)) && !beneath.has(l));
   if (linked.length > 0) {

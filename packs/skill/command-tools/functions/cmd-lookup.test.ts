@@ -526,7 +526,7 @@ test('oversized results leave intact entries in the correct positions and the re
 });
 
 /** A run with a small manual of its own. Each chapter lists its texts with their line; without `placed` the entries have no line numbers, as an older Hub gives them. */
-function smallRun(heads: Record<string, number>, chapters: Record<string, Array<[number, string, Record<string, unknown>?]>>, placed = true, beside: Record<string, Array<[block: number, statement: string]>> = {}): LookupSource {
+function smallRun(heads: Record<string, number>, chapters: Record<string, Array<[number, string, Record<string, unknown>?]>>, placed = true): LookupSource {
   const nodes = new Map<string, { path: string; name: string; children: Array<{ name: string; path: string }>; entries: unknown[] }>([['/', { path: '/', name: '', children: [], entries: [] }]]);
   const at = (names: string[]) => names.reduce((parent, name) => {
     const path = `${parent.path === '/' ? '' : parent.path}/${name.replaceAll('/', '%2F')}`, node = nodes.get(path) ?? { path, name, children: [], entries: [] };
@@ -538,7 +538,6 @@ function smallRun(heads: Record<string, number>, chapters: Record<string, Array<
     node.entries.push({ entry, kind, statement, reference: `tree:${fixture.root}${node.path}@${entry}`, data, ...(line === undefined ? {} : { fragments: [`src:${SOURCE_CLI}/text@1/l/${line}`] }) });
   };
   for (const [line, count] of Object.entries(heads)) add(at(['commands', ...line.split(' ')]), 'definition', line, { words: line.split(' '), signatures: [{ id: '1', params: Array.from({ length: count }, (_, i) => ({ name: `arg${i + 1}`, type: 'string', optional: true })), reference: `src:${SOURCE_CLI}/xml@1/x/${line.replaceAll(' ', '/')}` }] });
-  for (const [line, texts] of Object.entries(beside)) for (const [block, statement] of texts) { const node = at(['commands', ...line.split(' ')]); add(node, 'behaviour', statement, { form: 'text', section_path: ['Box'], words: line.split(' ') }); Object.assign(node.entries.at(-1)!, { fragments: [`src:${SOURCE_CLI}/markdown@1/b/${block}/Box`] }); }
   at(['manual']);
   for (const [chapter, texts] of Object.entries(chapters)) for (const [line, statement, data] of texts) add(at(['manual', 'box', chapter]), 'behaviour', statement, { form: 'text', manual_name: 'box', section_path: [chapter], ...data }, placed ? line : undefined);
   const tree = lockedTree([{ schema: 'run-knowledge@1', run: fixture.run, root: fixture.root, nodes: nodes.size, entries: 0 }, ...nodes.values()], { run: fixture.run, root: fixture.root });
@@ -621,15 +620,6 @@ test('node prints one node from its path, from the names as they are, or from th
   refused(`tree:${'0'.repeat(64)}${path}`, /of the root 000000000000, and this run holds the root/);
   refused(`tree:${fixture.root}${path}@${'f'.repeat(64)}`, /has no entry ffffffffffff/);
   refused('Modes', /"Modes", which is no path and no reference/);
-});
-
-// The tree of one build has the manual of each command at its node. Writers were told of eight texts that no entry has them, and of 14 commands that the manual does not name them.
-test('what the manual says at the node of a command is found by its words, and stands in the answer about the command in the order of the manual', () => {
-  const box = smallRun({ 'pool on': 0, 'pool off': 0 }, {}, true, { 'pool on': [[8, 'Example: Box#pool on'], [7, 'It is not supported in a partition.']] }), on = answerTo(box, 'param', 'pool on').text;
-  assert.match(on, /^# Manual at this command \(2\/2 entries\):\n# \/commands\/pool\/on$/m);
-  assert.deepEqual(shown(on).slice(-2).map((e) => e.statement), ['It is not supported in a partition.', 'Example: Box#pool on']);
-  assert.match(answerTo(box, 'text', 'not supported in a partition').text, /^# Manual text: 1 of 2 entries have "not supported in a partition":\n# \/commands\/pool\/on$/m);
-  assert.match(answerTo(box, 'param', 'pool off').text, /^# Manual: /m, 'another command does not get it');
 });
 
 test('a manual without line numbers is searched for the words of the command instead of being denied', () => {
