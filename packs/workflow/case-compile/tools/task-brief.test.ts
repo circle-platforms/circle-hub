@@ -1040,7 +1040,7 @@ test('authoring, recomposition and attribution rules allow sourced preconditions
     assert.equal(text.includes('不能加原始用例没写的对象或动作'), false, `${label} still has unqualified blocker`);
   }
 
-  assert.ok(attributor.includes('Where what it held to be the cause was changed and the same answer came back, that was not the cause.') && /falsif/i.test(deliveryDoc));
+  assert.ok(/falsif/i.test(deliveryDoc));
   for (const [label, text] of [['failure-attributor', attributor], ['delivery.md', deliveryDoc]] as const) {
     assert.ok(text.includes('缺资料'), `${label} missing 缺资料 narrow rule`);
     // Two analysts had the right cause from the specification and from the output of another case, and dropped it: a manual entry alone counted as a ground.
@@ -1070,7 +1070,6 @@ test('authoring, recomposition and attribution rules allow sourced preconditions
 test('attribution instructions disclose marker observations and consume generated reason labels', () => {
   const body = resolveSubagentRole('attribute')!.body;
   for (const code of ATTRIBUTION) assert.ok(body.includes(labelOf('attribution', code)), code);
-  assert.ok(body.includes('A refusal shows that a command was refused, not why.'));
   assert.ok(!body.includes('属于本条自动化用例自己的命令顺序'));
 });
 

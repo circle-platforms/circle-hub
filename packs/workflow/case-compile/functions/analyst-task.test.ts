@@ -98,7 +98,7 @@ test('a check that was given the reply to an earlier command says so in place of
   const steps: Step[] = [{ call: 'host1.shell', line: 'dig @192.0.2.1 one.example', reply: dig('one.example'), at: 2, checks: [{ text: '192.0.2.9' }] }, late], run = ran(steps, { sessions: ({ 'host1.txt': text = '', ...rest }) => ({ ...rest, 'dut0.txt': 'DUT#', 'host1.txt': text.split('\r\n').slice(-1).join('') }) }), { text } = told(run);
   assert.match(text, /^1 .*one\.example\n {4}In log:\n {4}\d+ \| dig @192\.0\.2\.1 one\.example\n {4}\d+ \| ; <<>> DiG 9 <<>> @192\.0\.2\.1 one\.example$/m);
   assert.match(text, /^2 .*two\.example\n {4}The check was given the reply to an earlier command of this host, dig @192\.0\.2\.1 one\.example \(log lines \d+-\d+\)\.$/m);
-  assert.match(text, /^ {2}It was given the reply to an earlier command of this host \(.*\): the readings of the host run one command behind\. It says nothing of the device or of what the plan expects\.$/m);
+  assert.match(text, /^ {2}It was given the reply to an earlier command of this host \(.*\): the readings of the host run one command behind\.$/m);
 });
 
 const READ_LOG = (line: string, reply: string[], at: number): Step => ({ call: 'host1.shell', line, reply, at });

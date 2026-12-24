@@ -74,8 +74,8 @@
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "f9e1e3a524bf1088c12fdd0522a88650e1a4d06c0af8340286e090afeba1f47b",
-      "size": 1958
+      "sha256": "f8358cc835484d62ea79a43b156805768614c06c95b1bac30d028faf9130e23d",
+      "size": 1703
     },
     {
       "path": "agents/compile-writer.md",
@@ -164,8 +164,8 @@
     },
     {
       "path": "functions/analyst-task.ts",
-      "sha256": "0538bbe13b4cfa30015ad5ff26741f7d6ab06ade8e95148dc505ffb6a4a8c62e",
-      "size": 35506
+      "sha256": "694bd49b337f95db0014fefef5ea38226ada32b866d254c5cb98aa53de955a46",
+      "size": 35447
     },
     {
       "path": "functions/answer-statuses.ts",
@@ -534,8 +534,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "73499cf1e8c8d547df1386053b0e5838827918f1c8eacc305b3e01140817dac7",
-      "size": 5938
+      "sha256": "28d3f851d85e785cf770e1c0e79969a8bf29c646539c906eb8eaa3ce16dc1d59",
+      "size": 4956
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -849,8 +849,8 @@
     },
     {
       "path": "functions/recompose-task.ts",
-      "sha256": "5c170f687a1bab7ba3f0b31f3de174d0ccaa1c0a35a6961902753ff4f3356c6f",
-      "size": 5729
+      "sha256": "a2dae77c9557876444ab22f6482b2e07ef3ad82dab60bb431ef61f1d4e4db6c9",
+      "size": 5695
     },
     {
       "path": "functions/recomposition.ts",
@@ -999,8 +999,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "586a0d8714a5db699e187f002294b407af0219d9e1b4a5df00f8a48ea9faa4e2",
-      "size": 26550
+      "sha256": "5bbeb17be1f703b5127fef267a565e44e542f919b9b2d544544d471c42281209",
+      "size": 26295
     },
     {
       "path": "functions/subject.ts",
