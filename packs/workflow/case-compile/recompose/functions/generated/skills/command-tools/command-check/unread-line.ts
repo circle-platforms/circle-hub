@@ -22,10 +22,19 @@ export function argumentReadings(grammar: CommandGrammar, text: string, options?
   return [...ways.values()];
 }
 
+/** The required argument that a line ends before. A line that lacked one was only said to match no command of the tree. */
+function missingArgument(grammar: CommandGrammar, text: string, options?: CommandGrammarOptions): string | null {
+  for (const definition of begun(grammar, text, options).sort((a, b) => b.words.length - a.words.length)) for (const signature of definition.signatures) for (let kept = signature.params.length - 1; kept >= 0; kept--) {
+    const next = signature.params.findIndex((param: { optional?: boolean }, at: number) => at >= kept && param.optional !== true);
+    if (next >= 0 && parseCommandState(only(grammar, { ...definition, signatures: [{ ...signature, params: signature.params.slice(0, kept) }] }), text, options).status === 'parsed') return `${definition.words.join(' ')} needs argument ${next + 1}, ${signature.params[next]!.name}, and the line ends before it`;
+  }
+  return null;
+}
+
 /** Null where the tree says no more than that the line matches none of its commands, and where the line has one. */
 export function unreadReason(grammar: CommandGrammar, text: string, options?: CommandGrammarOptions): string | null {
   const state = parseCommandState(grammar, text, options);
-  if (state.status === 'not_command') return state.english ?? null;
+  if (state.status === 'not_command') return state.english ?? missingArgument(grammar, text, options);
   if (state.status === 'parameters_unchecked') {
     const at = (status: string): string[] => [...new Set(begun(grammar, text, options).filter((definition) => parseCommandState(only(grammar, definition), text, options).status === status).map((definition) => definition.path))];
     const fits = at('parsed'), untyped = at('parameters_unchecked');

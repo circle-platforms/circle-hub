@@ -17,6 +17,10 @@ const grammar = compileGrammar([
 test('a line the tree leaves open is told why: where it fits, how it can be read, or which argument has no type', () => {
   assert.equal(unreadReason(grammar, 'widget drop p1'), null, 'a line that is one command needs no reason');
   assert.equal(unreadReason(grammar, 'widget dorp p1'), null, 'a line that matches none has no other reason');
+  assert.equal(unreadReason(grammar, 'widget drop'), 'widget drop needs argument 1, name, and the line ends before it');
+  assert.equal(unreadReason(grammar, 'widget set p1'), 'widget set needs argument 2, port, and the line ends before it');
+  assert.equal(unreadReason(grammar, 'widget set all'), 'widget set all needs argument 1, weight, and the line ends before it', 'the longest command that the line begins with is the one that is meant');
+  assert.equal(unreadReason(grammar, 'widget set all x'), null, 'a wrong value is no missing one');
   assert.equal(unreadReason(grammar, 'widget set p1 80'), '/commands/widget/set reads its arguments in 2 ways: name = p1, port = 80 | tag = p1, text = 80');
   assert.equal(unreadReason(grammar, 'widget set all 80'), 'it is a complete command at 2 places of the locked command tree (/commands/widget/set, /commands/widget/set/all)');
   assert.equal(unreadReason(grammar, 'widget raw p1'), 'the locked command tree declares no type to check an argument of it by at /commands/widget/raw');
