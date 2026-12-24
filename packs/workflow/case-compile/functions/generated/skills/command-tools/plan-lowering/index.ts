@@ -825,8 +825,11 @@ const PLACES = new WeakMap<object, (pointer: string) => WrittenPlace>();
  */
 export const writtenPlaces = (payload: object): ((pointer: string) => WrittenPlace) | undefined => PLACES.get(payload);
 
-/** Deterministically lower a validated ModelPlanIr into Hub slots.schema.json shape. addresses: what each key of address_bindings became, which its writer cannot work out: it does not have the seats of the executor. */
-export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[] } {
+/**
+ * Deterministically lower a validated ModelPlanIr into Hub slots.schema.json shape. addresses: the address that each key of address_bindings got, also where the plan is refused for something else. Its writer cannot work
+ * them out: it does not have the seats of the executor.
+ */
+export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[]; addresses?: Record<string, string> } {
   const guardProblems = assertNoLoweredLiterals(rawIr, { bed: ctx.bed, leases: ctx.leases, now: ctx.now });
   // An address of the environment that is written out keeps nothing else of the plan from being read.
   if (guardProblems.some((row) => row.code !== 'forbidden_bed_literal')) return { ok: false, problems: guardProblems };
@@ -835,6 +838,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const problems: PlanLoweringProblem[] = [...guardProblems], quotes: Array<{ reference: string; text: string }> = [];
   const addrResult = resolveAddressBindings(ir.address_bindings, ctx);
   problems.push(...addrResult.problems);
+  const addresses = Object.fromEntries(Object.keys(ir.address_bindings ?? {}).flatMap((key) => { const got = addrResult.resolved.get(key); return got ? [[key, got.ip]] : []; }));
   const uses: AddressUse[] = [], quotedAt: string[] = [];
   const quoteOf = (locator: unknown, pointer: string, q = resolveQuoteLocator(locator as QuoteLocator, ctx, pointer, problems)) => {
     if (q && !quotes.some((e) => e.reference === q.reference && e.text === q.text)) { quotes.push(q); quotedAt.push(pointer); }
@@ -1079,7 +1083,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   for (const [i, script] of (Array.isArray(ir.scripts) ? ir.scripts : []).entries()) if (isRecord(script) && script.program === undefined)
     problems.push({ code: 'script_invalid', pointer: `/scripts/${i}`, message: `the program of ${JSON.stringify(script.name) ?? 'a script without a name'} was not put into this plan: a script without program is the file of its name beside the plan` });
   const scripts = sub(ir.scripts, '/scripts');
-  if (problems.length) return { ok: false, problems };
+  if (problems.length) return { ok: false, problems, addresses };
   // The Hub names the assertion of a linear plan by its place; the writer may name it by the id it gave the expectation. Where every name the slots give is an id
   // they are ids. Numbers that are all places are places otherwise, also where the ids are numbers that no longer agree with them.
   const unnamed = ir.blocks?.length ? 0 : (ir.expects ?? []).filter((e) => e.id === undefined).length;
@@ -1098,5 +1102,5 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   };
   const payload: LoweredPlanPayload = { item: ir.item, handling: 'handled', slots: { plan: [{ text: ir.text ?? '程序由 plan-ir@1 确定性下沉', quotes, data }] } };
   PLACES.set(payload, placesIn(ir, { list: blocks.length ? 'blocks' : 'steps', origins, written, bindings: applied.keys, quotedAt }));
-  return { ok: true, payload, addresses: Object.fromEntries(Object.keys(ir.address_bindings ?? {}).map((key) => [key, addrResult.resolved.get(key)!.ip])) };
+  return { ok: true, payload, addresses };
 }

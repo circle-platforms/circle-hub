@@ -95,6 +95,8 @@ test('a malformed address binding is refused with its place, what stands there a
   const w = world(), bound = (binding: unknown) => w.check(draft({ address_bindings: { a: binding }, steps: [{ ...device, object: 'client', method: 'shell', args: ['echo ${addr:a}'] }, device], expects: [{ after: 2, locator: LOCATOR }] }));
   const chosen = bound({ role: 'client_host', family: 'ipv4', device: 'client0' });
   assert.deepEqual([refusals(chosen), Object.keys(chosen.addresses!)], [[], ['a']]);
+  const refused = w.check(draft({ address_bindings: { a: { role: 'client_host', family: 'ipv4', device: 'client0' }, b: { role: 'client_host', family: 'ipv4', device: 'clientO' } } }));
+  assert.deepEqual([refusals(refused), refused.addresses], [['/address_bindings/b/device'], chosen.addresses], 'a plan that is refused for something else has the addresses that its keys got');
   const lowered = w.lower(draft({ address_bindings: { a: { role: 'client_host', family: 'ipv4', device: 'client0' } }, steps: [{ ...device, object: 'client', method: 'shell', args: ['echo ${addr:a}'] }, device], expects: [{ after: 2, locator: LOCATOR }] }));
   assert.ok(lowered.steps.some((step) => step.args[0] === `echo ${chosen.addresses!.a}`), 'the address that the answer names is the one that is sent');
   for (const [binding, places, ...words] of [

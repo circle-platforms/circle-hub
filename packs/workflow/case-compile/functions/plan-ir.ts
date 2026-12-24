@@ -234,7 +234,7 @@ export function formProblems(parsed: Record<string, unknown>): PlanLoweringProbl
   return [...literals, ...draftProblems(parsed).filter((row) => !named.has(row.pointer))];
 }
 
-export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[] } {
+export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[]; addresses?: Record<string, string> } {
   const form = formProblems(parsed);
   if (form.length) return { ok: false, problems: form };
   const built = buildLoweringContext(params);
@@ -244,7 +244,7 @@ export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run
   const { plan, problems } = withDefaults(bindObservationSlots(normalized, record), params.item, record);
   const lowered = lowerPlanIr(plan, built.ctx);
   // What the draft does not say of its checks is told with what the lowering finds, each place once.
-  if (problems.length) { const named = new Set(problems.map((row) => row.pointer)); return { ok: false, problems: [...problems, ...(lowered.ok ? [] : lowered.problems.filter((row) => !named.has(row.pointer)))] }; }
+  if (problems.length) { const named = new Set(problems.map((row) => row.pointer)); return { ok: false, problems: [...problems, ...(lowered.ok ? [] : lowered.problems.filter((row) => !named.has(row.pointer)))], addresses: lowered.addresses }; }
   return lowered.ok ? { ok: true, value: lowered.payload, addresses: lowered.addresses } : lowered;
 }
 

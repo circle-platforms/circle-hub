@@ -403,7 +403,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   let written: Record<string, unknown> | null = null, author: unknown = null;
   // A script that Python does not take, or a name that a package lacks, does not keep the rest of the plan from being checked. Its place is one of the file as the writer has it.
   let missing: CheckProblem[] = [];
-  let addresses: Record<string, string> = {};
+  let addresses: Pick<PlanCheckResult, 'addresses'> = {};
   if (isPlanIr(expanded.value)) {
     written = expanded.value;
     const preProblems = [...notRead, ...formProblems(expanded.value)];
@@ -417,11 +417,11 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     const items = Array.isArray(run.items) ? run.items : [];
     const frozenItem = items.find((row) => isRecord(row) && row.id === item) as Record<string, unknown> | undefined;
     const lowered = lowerPlanIrRecord(expanded.value, { run, item: frozenItem, catalog, late, objects });
+    if (Object.keys(lowered.addresses ?? {}).length) addresses = { addresses: lowered.addresses };
     if (!lowered.ok) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, disclosure: notChecked(...(lowered.problems.some((row) => row.code === 'missing_input') ? ['lowering' as const] : []), 'hub'), expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...lowered.problems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, ...addresses, disclosure: notChecked(...(lowered.problems.some((row) => row.code === 'missing_input') ? ['lowering' as const] : []), 'hub'), expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...lowered.problems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
     expanded = { value: lowered.value, expansions: expanded.expansions };
-    addresses = lowered.addresses;
   }
 
   const expandedRecord = isRecord(expanded.value) ? expanded.value : {};
@@ -517,7 +517,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       item,
       handling,
       kind: slots === null ? null : slots.blocks.length > 0 ? 'blocks' : 'flat',
-      ...(written !== null ? { ir_lowered: true, ...(Object.keys(addresses).length ? { addresses } : {}) } : {}),
+      ...(written !== null ? { ir_lowered: true, ...addresses } : {}),
       expansions: expansionsInEnglish(file, expanded.expansions),
       ...(state.coverage !== undefined ? { hub_checks: state.coverage } : {}),
       cleanup_checked: state.cleanupChecked,
