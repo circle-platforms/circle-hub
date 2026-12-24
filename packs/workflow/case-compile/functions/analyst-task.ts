@@ -5,7 +5,7 @@
 import { basename } from 'node:path';
 import { conditionKind, renderPriorDeviceHistoryLines, type CompileBriefV1 } from './authoring-brief.ts';
 import { factLines, HOW_A_ROUND_RUNS, searchedText, withoutPacked, type CheckName, type FailurePacket, type StepName } from './failure-packet.ts';
-import { allTold, CELL_RULE, clip, clipMiddle, earlierRoundLines, excerptOf, failuresOf, hadInstead, looksFor, notTaken, numbered, oneLine, OWN_LINES, passLine, saysOf, stepsOf, type Failure, type RunStep } from './last-round.ts';
+import { allTold, CELL_RULE, clearedBehind, clip, clipMiddle, earlierRoundLines, excerptOf, failuresOf, hadInstead, looksFor, notTaken, numbered, oneLine, OWN_LINES, passLine, saysOf, stepsOf, type Failure, type RunStep } from './last-round.ts';
 import { LEADING_PROMPT } from './generated/skills/failure-attribution/attribution/core.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { replyOwner } from './host-reply.ts';
@@ -124,6 +124,9 @@ function logReplies(log: string, numbers: ReturnType<typeof numbered>): Map<RunS
   return found;
 }
 
+/** What the executor does of its own between two cases, by its rules (decision 112). Analysts of 3.42.1 spent 12,500 characters of thinking on what an earlier case could have left on the devices, which no line told them. */
+const betweenCases = ({ brief }: AnalystTaskInput): string[] => ((own) => (own ? [`- Behind the last step of a case, before the next one begins, the executor clears ${own.objects.join(', ')} with commands of its own. What these do not clear, the plan of the case undoes at its end.`] : []))(brief?.materials.commands_and_manual?.runner_cleanup);
+
 /** The run step by step: what was sent, when, and what came back, each line of output with its number. */
 function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[]; facts: string[]; files: TextFile[] } {
   const { packet, record, log, sessions } = run, evidence = record.deviceEvidence, plan = record.plan, out = [`## The run: ${packet.verdict.value}`];
@@ -202,15 +205,15 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
       } else if (excerpt?.missingNotice && !step.wait) silent.set(excerpt.missingNotice, [...(silent.get(excerpt.missingNotice) ?? []), step.own]);
       for (const check of step.checks) out.push(`    check ${saysOf(check)}: ${failed.has(check) ? 'FAILED' : told ? 'held' : 'not known'}`);
     }
-    const undo = steps.filter((step) => step.cleanup).map((step) => clipMiddle(collapseText(oneLine(step.line)).text, 220)).filter(Boolean);
-    if (undo.length) out.push(`At the end the program undid the configuration: ${undo.join('; ')}`);
+    const undo = steps.filter((step) => step.cleanup), sent = (lines: readonly string[]): string => lines.map((line) => clipMiddle(collapseText(oneLine(line)).text, 220)).filter(Boolean).join('; '), undid = sent(undo.map((step) => step.line)), cleared = sent(clearedBehind(log ?? '', undo));
+    if (undid) out.push(`At the end the program undid the configuration: ${undid}${cleared && `. Then the executor sent: ${cleared}`}`);
     if (out.some((line) => /\{\{(?:name|domain):\d+\|/.test(line))) out.push('{{name:64|abc}} stands here for a name of exactly 64 characters that begins with abc, {{domain:255|abc}} for a domain name.');
     for (const [why, names] of silent) out.push(`No output is here for ${names.join(', ')}: ${why.replace(/\.$/, '')}.`);
     for (const { id, rows } of rowsOf.values()) for (const row of rows) if (REMARK.test(row.text) && !stood.has(`${id}:${row.line}`)) out.push(`The executor itself wrote in ${id}, line ${row.line}: ${clip(oneLine(row.text), 300)}`);
   }
   else out.push('The plan of this run cannot be read here, so its steps are not told.');
   if (log && !failures.length && !evidence?.stepExcerpts.some((one) => one.found)) { const last = logRows.map((text, n) => ({ line: n + 1, text: sanitizeTerminalExcerptLine(text) })).filter((row) => row.text.trim() !== '').slice(-30); out.push(`No step can be told apart in the log. Its end, in ${logName}:`, ...shownRows(last, 3_000)); }
-  out.push(...(under.get(null)?.length ? ['Texts of the plan that no step names:', ...under.get(null)!] : []), ...HOW_A_ROUND_RUNS,
+  out.push(...(under.get(null)?.length ? ['Texts of the plan that no step names:', ...under.get(null)!] : []), HOW_A_ROUND_RUNS[0]!, ...betweenCases(input), ...HOW_A_ROUND_RUNS.slice(1),
     `The whole output of the run: ${packet.excerpts.map((one) => `${one.id} ${one.source.file} (${one.source.lines} lines${one.cut ? ', without its beginning' : one.cut_end ? ', without its end' : ''})`).join('; ')}. \`evidence\` names lines of these files.${packet.plan ? ` The plan as it was sent: ${packet.plan.source.file}.` : ''}`);
   if (packet.unknown.length) out.push(...packet.unknown.map((line) => `Not established: ${line}`));
   const nameOf: StepName = (number) => { const step = steps.find((one) => String(one.at) === /(\d+)\]$/.exec(number)?.[1]); return step ? { name: `step ${step.own ?? step.name}`, at: times.get(step.at) } : { name: number }; };

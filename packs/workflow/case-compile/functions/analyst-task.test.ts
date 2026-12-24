@@ -8,7 +8,7 @@ import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/
 import { extractCaseDeviceEvidence, parsePriorPlanSnapshot, type PriorRoundRecord } from './rework-history.ts';
 
 const ITEM = 'doc-1:c-1', CASE = '990000000000000007', DIR = 'round/returns-1/j', LOG = `${DIR}/log.txt`;
-interface Step { call: string; line: string; reply: string[]; at: number; checks?: Array<{ text: string; fails?: true }>; session?: string; script?: string }
+interface Step { call: string; line: string; reply: string[]; at: number; checks?: Array<{ text: string; fails?: true }>; session?: string; script?: string; cleanup?: true }
 const QUOTE = { reference: `src:${'1'.repeat(64)}/kityminder@1/n/e1`, text: '合成期望' };
 
 /** A run in the shapes the executor and the gateway return: a log that prints what a check searched, and a session for each device and host. */
@@ -27,7 +27,7 @@ function ran(steps: readonly Step[], over: { scripts?: Array<{ name: string; pro
   log.push(`2026-01-02 08:01:00 ################# The failed check point num:   ${failed.length}   ####`, ...failed);
   const texts = Object.fromEntries(Object.entries(sessions).map(([name, lines]) => [name, [...lines, name === 'host1.txt' ? 'root@host1:~# ' : 'DUT#'].join('\r\n')])), held = over.sessions?.(texts) ?? texts, logText = (over.log?.(log) ?? log).join('\n');
   const plan = parsePriorPlanSnapshot({ item: ITEM, handling: 'handled', slots: { plan: [{ text: '编写者的话', quotes: [], data: { bucket: 'bed-a', blocks: [], replacements: [], ...(over.scripts ? { scripts: over.scripts.map((one) => ({ ...one, purpose: '合成脚本' })) } : {}),
-    steps: steps.map((step, n) => { const [object, method] = step.call.split('.'); return { object, method, args: step.script ? ['host1', step.script, '80'] : [step.line], keywords: {}, description: `步骤${n}` }; }), expects: steps.flatMap((step, n) => (step.checks ?? []).map(({ text }) => ({ text, after: n + 1, quote: QUOTE }))) } }] } }, new Set([ITEM, CASE]));
+    steps: steps.map((step, n) => { const [object, method] = step.call.split('.'); return { object, method, args: step.script ? ['host1', step.script, '80'] : [step.line], keywords: {}, description: `步骤${n}`, ...(step.cleanup ? { cleanup: true } : {}) }; }), expects: steps.flatMap((step, n) => (step.checks ?? []).map(({ text }) => ({ text, after: n + 1, quote: QUOTE }))) } }] } }, new Set([ITEM, CASE]));
   const files = Object.entries(held).map(([name, text]) => ({ name, file: `${DIR}/${name}`, text })), index = { jobs: [{ job: 'j', plan_run: null, rows: [{ item: CASE, verdict: 'fail', log: 'j/log.txt', sessions: Object.fromEntries(files.map((one) => [one.name, `j/${one.name}`])), syntax_rejected: [], execution_refused: over.rejected ? [{ command: steps[0]!.line, prompt: 'DUT#', reply: ['no room'], session: 'dut0.txt' }] : [] }] }] };
   const deviceEvidence = extractCaseDeviceEvidence({ round: 2, returnsIndex: index, caseIds: new Set([CASE]), sessionTexts: new Map(files.map((one) => [one.name, { path: one.file, text: one.text }])), logText, logPath: LOG, priorPlan: plan });
   const sent = { steps: steps.map((step, n) => ({ number: `[${n + 1}]`, description: `步骤${n}`, command: `${step.call}: ${step.script ?? step.line}` })), expects: steps.flatMap((step, n) => (step.checks ?? []).map(({ text }) => ({ text, after: n + 1 }))) };
@@ -153,6 +153,14 @@ test('an expected result stands with how the recomposition read it, and what is 
   assert.ok(text.includes('- a1, step: 开启部件\n- a2, expected result: 显示 w1  up\n  How another model read it for this build: 看 w1 那一行的 state 列\n- Decided by the user: 只看 w1\n'), text);
   assert.ok(text.includes('- Has to be set up first: 先有 w1\n- Left open: [atom a2] 没有写在哪里看 (next: 由编写时选定)\n- Left open: [atom a1] 没有写名字\n'), text);
   assert.doesNotMatch(text, /owner|due:|在全局配置里开启/);
+});
+
+test('what the executor cleared stands behind the undo of the plan, and what it clears between two cases where its rules say so', () => {
+  const undo = 'widget off', steps: Step[] = [{ call: 'dut0.config', line: 'widget on', reply: [], at: 1 }, READ, { call: 'dut0.config', line: undo, reply: [], at: 10, cleanup: true }];
+  const run = ran(steps, { log: (lines) => lines.flatMap((line) => (line.endsWith(`: ${undo}`) ? [line, line.replace(undo, 'clear widget all'), line.replace(undo, 'clear log')] : [line])) });
+  const brief = { materials: { original_case: { recomposition: { unresolved_unknowns: [] } }, bed_facts: { facts_status: 'manifest_unavailable' }, prerequisites: { from_product_catalog: [], from_recompose_states: [] }, commands_and_manual: { runner_cleanup: { objects: ['dut0', 'dut1'] } } } } as unknown as CompileBriefV1;
+  assert.match(told(run, { brief }).text, /^At the end the program undid the configuration: widget off\. Then the executor sent: clear widget all; clear log\n- The cases run one after another [^\n]*\n- Behind the last step of a case, before the next one begins, the executor clears dut0, dut1 with commands of its own\. /m);
+  assert.match(told(ran(steps)).text, /^At the end the program undid the configuration: widget off\n- The cases run one after another [^\n]*\n- A check reads /m);
 });
 
 test('a run whose plan cannot be read says so, and one whose sessions do not fit its plan', () => {

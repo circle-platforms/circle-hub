@@ -164,8 +164,8 @@
     },
     {
       "path": "functions/analyst-task.ts",
-      "sha256": "c98b3782e63be6beff2b76390004052b4ce6a1a36a2cfe5751e094657278961a",
-      "size": 34040
+      "sha256": "2a9289dedcaf4c16d54e16a2c08dbd895b9b8dcd91fb118441984507119d3f38",
+      "size": 34869
     },
     {
       "path": "functions/answer-statuses.ts",
@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/last-round.ts",
-      "sha256": "c635fb5628afb68045e1dea2a382f66e7d5516ca2296196ac059e8e008967b38",
-      "size": 28142
+      "sha256": "c622f133a62871a675d861b778a8da4cd43c23e92aaea00e26feebb1c3964fdb",
+      "size": 28149
     },
     {
       "path": "functions/late.ts",
