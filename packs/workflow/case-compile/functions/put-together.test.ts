@@ -16,11 +16,12 @@ function ranOf(k: number, made: GenerationInput[]): PassedWorkbook {
 }
 /** Its cases have as many lines as told. */
 const ran = (k: number, cases: Array<[string, number]>): PassedWorkbook => ranOf(k, cases.map(([autoid, lines]) => recipe(autoid, Array(lines).fill(SHOW))));
-test('batches go into one workbook as long as it has room for their rows and cases, and else into the first that has', () => {
-  const batch = (n: number, rows: number, cases = 1) => ({ batch: n, cases, rows });
-  assert.deepEqual([inFewest([batch(1, 40), batch(2, 60)], 100), inFewest([], 100), inFewest([batch(1, 200)], 100)], [[[1, 2]], [], [[1]]]);
-  assert.deepEqual(inFewest([batch(1, 60), batch(2, 60), batch(3, 40), batch(4, 40)], 100), [[1, 3], [2, 4]]);
-  assert.deepEqual(inFewest([batch(1, 1, 150), batch(2, 1, 60), batch(3, 1, 50)], 100), [[1, 3], [2]]);
+test('batches go into one workbook as long as it has room for their rows, bytes and cases, and else into the first that has', () => {
+  const batch = (n: number, rows: number, cases = 1, bytes = 1) => ({ batch: n, cases, rows, bytes }), room = { rows: 100, bytes: 1_000 };
+  assert.deepEqual([inFewest([batch(1, 40), batch(2, 60)], room), inFewest([], room), inFewest([batch(1, 200)], room)], [[[1, 2]], [], [[1]]]);
+  assert.deepEqual(inFewest([batch(1, 60), batch(2, 60), batch(3, 40), batch(4, 40)], room), [[1, 3], [2, 4]]);
+  assert.deepEqual(inFewest([batch(1, 1, 1, 600), batch(2, 1, 1, 600), batch(3, 1, 1, 400), batch(4, 1, 1, 400)], room), [[1, 3], [2, 4]]);
+  assert.deepEqual(inFewest([batch(1, 1, 150), batch(2, 1, 60), batch(3, 1, 50)], room), [[1, 3], [2]]);
 });
 
 test('the rows that a workbook has room for are those with which the generator still makes it', () => {

@@ -556,7 +556,8 @@ test('the auditor of a plan reads in its task where a text the plan expects to b
     assert.deepEqual((await next(state, '编写 00', gates(t.run))).actions.map((a) => a.label), ['审计 00']);
     return t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args;
   };
-  assert.equal(flagOf(await audited(), '--note'), `Of texts that the plan expects to be absent: ${seen}`);
+  const first = await audited();
+  assert.deepEqual([flagOf(first, '--note'), flagOf(first, '--rules')], [`Of texts that the plan expects to be absent: ${seen}`, 'plan-run']);
   found = undefined; turned = ["The plan has 198.51.100.0/24 in the place of the author's 192.0.2.0/24. The author's 192.0.2.9 lies inside 192.0.2.0/24, but 203.0.113.5, which stands in its place, lies outside 198.51.100.0/24."];
   assert.equal(flagOf(await audited(), '--note'), turned[0]);
   turned = undefined; again = ['The executor sends the command of block 3 again until one output has every text that has to be there.'];

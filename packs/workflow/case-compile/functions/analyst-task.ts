@@ -4,6 +4,7 @@
 // what was sent and what came back, step by step. The analyst has it in that form too, with the numbers of the lines a conclusion quotes, and what a look-up answers is named with its file.
 import { basename } from 'node:path';
 import { conditionKind, renderPriorDeviceHistoryLines, type CompileBriefV1 } from './authoring-brief.ts';
+import { executorFactLines } from './executor-rules.ts';
 import { factLines, HOW_A_ROUND_RUNS, searchedText, withoutPacked, type CheckName, type FailurePacket, type StepName } from './failure-packet.ts';
 import { allTold, CELL_RULE, clearedBehind, cutRead, clip, clipMiddle, earlierRoundLines, excerptOf, failuresOf, hadInstead, looksFor, notTaken, numbered, oneLine, OWN_LINES, passLine, saysOf, stepsOf, type Failure, type RunStep } from './last-round.ts';
 import { LEADING_PROMPT } from './generated/skills/failure-attribution/attribution/core.ts';
@@ -37,6 +38,8 @@ export interface AnalystTaskInput {
   tried: readonly string[];
   /** What the other runs of the compile say (deviceSaid), the specifications (specificationSection), what was left on the hosts, and what there is from before the compile. */
   said: readonly string[]; specifications: readonly string[]; left: readonly string[]; before: readonly string[];
+  /** What the rules of the executor say that it does by itself (RuntimeContract.facts). */
+  executorFacts?: readonly string[];
   /** The files to search, a line each, and the words of the user on this compile. */
   files: readonly string[]; workDir: string; scope: string;
 }
@@ -292,7 +295,7 @@ function hosts({ brief, run }: AnalystTaskInput): string[] {
 export function renderAnalystTask(input: AnalystTaskInput): { text: string; files: TextFile[] } {
   const { run, brief } = input, told = run ? runLines(input, run) : { lines: ['## The run', `Not attached: ${input.skipped ?? 'nothing of it can be read here'}.`], facts: [], files: [] }, history = brief?.prior_device_history;
   const earlier = earlierRoundLines(input.rounds, input.logs), { facts } = told, tried = input.tried.length ? [...(facts.length ? [] : ['## What the program computed from this run']), '### What the plan asks of an output, tried on those of this compile so far, this run included', ...input.tried.map((line) => `- ${line}`)] : [];
-  const sections = [goal(input), told.lines, [...facts, ...tried], input.said, earlier.length ? [...earlier, ...lastChange(input)] : [],
+  const sections = [goal(input), told.lines, executorFactLines(input.executorFacts), [...facts, ...tried], input.said, earlier.length ? [...earlier, ...lastChange(input)] : [],
     history?.status === 'available' && history.entries.some((entry) => entry.verdict === 'pass') ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)] : [], askedCommands(input), input.specifications, conditions(input), hosts(input), input.left, input.before,
     ['## Where to look things up', `Relative paths start at ${input.workDir}.`, ...input.files.map((line) => `- ${line}`)]];
   const wrapped = (lines: readonly string[]): string => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)).join('\n');

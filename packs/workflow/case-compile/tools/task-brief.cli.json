@@ -99,6 +99,14 @@
       "type": "path"
     },
     {
+      "name": "rules",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<run dir>",
+      "type": "path"
+    },
+    {
       "name": "item",
       "required": false,
       "kind": "string",
@@ -396,6 +404,11 @@
           "name": "batch",
           "placeholder": "<audit dir>",
           "optional": false
+        },
+        {
+          "name": "rules",
+          "placeholder": "<run dir>",
+          "optional": true
         }
       ]
     },
@@ -476,6 +489,11 @@
           "name": "task-dir",
           "placeholder": "<audit task dir>",
           "optional": false
+        },
+        {
+          "name": "rules",
+          "placeholder": "<run dir>",
+          "optional": true
         }
       ]
     },
@@ -506,6 +524,11 @@
           "name": "task-file",
           "placeholder": "<task file>",
           "optional": false
+        },
+        {
+          "name": "rules",
+          "placeholder": "<run dir>",
+          "optional": true
         }
       ]
     },

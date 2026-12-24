@@ -113,6 +113,12 @@ export function roomForCases(profile: Pick<RuntimeProfile, 'workbook' | 'prepara
   const { headerRow, lastRow } = readTemplate(profile.workbook);
   return Math.min(FORMAT.max_rows, lastRow - headerRow) - 2 - (profile.certification?.initialization_sha256 ? 0 : profile.preparation?.length ?? 0);
 }
+/** What stands in a workbook beside the rows of its template and those of its cases takes no more: who made it and of what, its last row, the calls that prepare the devices, the headings of its other sheets and the directory of the file. */
+const OWN_BYTES = 16_384;
+/** How many bytes the cases of a workbook of this environment have room for (max_workbook_bytes, README): every row of the template stands in the file, used or not. */
+export function bytesForCases(profile: Pick<RuntimeProfile, 'workbook'>): number {
+  return FORMAT.max_workbook_bytes - OWN_BYTES - readTemplate(profile.workbook).members.reduce((sum, { bytes }) => sum + bytes.length, 0);
+}
 /** Rows are constructed only here; the independent workbook reader does not call this routine to interpret input. */
 export function generateWorkbook(input: GenerationInput): Uint8Array { return generateWorkbookSet([input]); }
 export function generateWorkbookSet(given: GenerationInput[], options: { merged?: boolean; findings?: RecipeFindings } = {}): Uint8Array {

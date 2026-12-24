@@ -4,6 +4,7 @@
 import { dirname, join } from 'node:path';
 import { conditionKind, hostsAway, isSegmentScoped, managedCallLines, renderPriorDeviceHistoryLines, responderServiceLines, captureLines, serviceLines, type BriefKnowledge, type BriefNode, type CarriedOver, type CompileBriefV1 } from './authoring-brief.ts';
 import { hostFactLines, type HostReads } from './host-facts.ts';
+import { executorFactLines } from './executor-rules.ts';
 import { earlierRoundLines, lastRoundLines, refusedWords, type PassedRun, type RefusedPass } from './last-round.ts';
 import { addressKey } from './manifest.ts';
 import { implicitAccessRefused } from './plan-commands.ts';
@@ -45,6 +46,8 @@ export interface WriterTaskInput {
   /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed; `refusedPass`: the one of them whose plan an audit sent back. */
   passed?: readonly string[]; passes?: readonly PassedRun[]; refusedPass?: RefusedPass;
   specifications: readonly Specification[]; reads: HostReads;
+  /** What the rules of the executor say that it does by itself (RuntimeContract.facts). */
+  executorFacts?: readonly string[];
   calls: readonly AllowedCall[]; checks: RunChecks | null; references: readonly string[]; tools: ToolLines; workDir: string; scope: string;
   /** Command lines beside those of the recomposition whose signature the writer may need: those of the last plan, and those an analysis asked to be looked at. */
   lines: readonly string[];
@@ -292,7 +295,7 @@ export function renderWriterTask(input: WriterTaskInput, commandOf: (line: strin
     history?.status === 'available' ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)]
       // Words that no source has cost eight writers and analysts of 3.42.1 88,000 characters of thinking, and nothing said that these replies are not to be had. The reason is for the people who run the Hub, and in their language.
       : history?.status === 'unavailable_from_hub' ? ['## Runs of this case before this compile', 'It is not known whether there are any: no reply of a device to this case from before this compile is here.'] : [],
-    conditions(input), specificationPart(input, authored.length ? authored : named), environment(input), callLines(input), commandLines(input, commandOf), candidates(input), example(input), lookUpLines(input),
+    conditions(input), specificationPart(input, authored.length ? authored : named), environment(input), callLines(input), executorFactLines(input.executorFacts), commandLines(input, commandOf), candidates(input), example(input), lookUpLines(input),
   ].map((lines) => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)));
   // The words of the user stand as they are, however long a line of them is.
   return [...sections, ['## What the user asked for, word for word', input.scope.trim()]].filter((lines) => lines.some(Boolean)).map((lines) => lines.join('\n')).join('\n\n');

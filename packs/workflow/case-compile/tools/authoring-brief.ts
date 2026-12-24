@@ -242,6 +242,8 @@ export interface RunStructuredContext {
   bedFactsData: BedFacts | null;
   triggerTypes: string[];
   failureMarkers: string[];
+  /** What the rules of the executor say that it does by itself (RuntimeContract.facts). */
+  executorFacts: string[];
   runnerCleanup: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
   certification?: Certification;
@@ -270,6 +272,7 @@ async function loadOptionalBoundSources(
   bedFactsData: BedFacts | null;
   triggerTypes: string[];
   failureMarkers: string[];
+  executorFacts: string[];
   runnerCleanup: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
   certification?: Certification;
@@ -283,9 +286,9 @@ async function loadOptionalBoundSources(
   try {
     rawSources = parsed('sources.json', await readFile(join(directory, 'sources.json'), 'utf8'));
   } catch {
-    return { bedFactsData: null, triggerTypes: [], failureMarkers: [], runnerCleanup: null };
+    return { bedFactsData: null, triggerTypes: [], failureMarkers: [], executorFacts: [], runnerCleanup: null };
   }
-  if (!Array.isArray(rawSources)) return { bedFactsData: null, triggerTypes: [], failureMarkers: [], runnerCleanup: null };
+  if (!Array.isArray(rawSources)) return { bedFactsData: null, triggerTypes: [], failureMarkers: [], executorFacts: [], runnerCleanup: null };
 
   const root = realpathSync(directory);
   const readSlotJson = async (slot: string): Promise<unknown> => {
@@ -328,6 +331,7 @@ async function loadOptionalBoundSources(
     bedFactsData,
     triggerTypes: [...triggerSet].sort(),
     failureMarkers,
+    executorFacts: contract?.facts ?? [],
     runnerCleanup: contract?.cleanup ?? null,
     sessions: profile?.execution_contexts,
     certification: profile?.certification,
@@ -338,6 +342,9 @@ async function loadOptionalBoundSources(
     maxWaitSeconds: profile?.max_wait_seconds ?? null,
   };
 }
+
+/** The one thing an auditor is told of a run: what the rules of its executor say that it does by itself. */
+export const executorFactsOf = async (directory: string): Promise<string[]> => (await loadOptionalBoundSources(directory, null)).executorFacts;
 
 export async function loadRunStructuredContext(directory: string): Promise<RunStructuredContext | null> {
   const knowledge = await readKnowledge(directory);
@@ -350,7 +357,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
   const bedHint =
     groups.map((g) => (typeof g.bed === 'string' ? g.bed : isRecord(g.profile) && typeof g.profile.bed === 'string' ? g.profile.bed : null)).find((v) => v !== null) ?? null;
 
-  const { bedFactsData, triggerTypes, failureMarkers, runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts, maxWaitSeconds } = await loadOptionalBoundSources(directory, bedHint);
+  const { bedFactsData, triggerTypes, failureMarkers, executorFacts, runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts, maxWaitSeconds } = await loadOptionalBoundSources(directory, bedHint);
   const params = isRecord(runRec.parameters) ? runRec.parameters : {};
   const exclusions = Array.isArray(params.exclude) ? params.exclude.filter((v): v is string => typeof v === 'string') : [];
   const runMeta = {
@@ -374,7 +381,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
     late: readLateFile(directory, runMeta.run || undefined),
     bedFactsData,
     triggerTypes,
-    failureMarkers,
+    failureMarkers, executorFacts,
     runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts, maxWaitSeconds,
   };
 }

@@ -49,6 +49,7 @@ import {
   buildSingleCaseStructuredBrief,
   loadPlumbCandidates,
   loadPriorDeviceHistory,
+  executorFactsOf,
   loadRunStructuredContext,
   type RunStructuredContext,
 } from './authoring-brief.ts';
@@ -84,6 +85,7 @@ export const TASK_OPTIONS: Record<string, boolean> = {
   round: false,
   'round-limit': false,
   run: false,
+  rules: false,
   'brief-json': false,
   item: false,
   'prior-plans': false,
@@ -98,7 +100,7 @@ export const TASK_OPTIONS: Record<string, boolean> = {
   'refused-pass': false,
 };
 const USAGE =
-  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] [--given '<lines of reference>'] [--held <passed|ran|silent|new>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
+  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--rules <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] [--given '<lines of reference>'] [--held <passed|ran|silent|new>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
 const DEFAULT_SCOPE = 'scope.md';
 const MAX_SCOPE_BYTES = 16_384;
 export const VERBATIM_LINE_DISCLOSURE_THRESHOLD = 1_800;
@@ -116,6 +118,8 @@ export interface BuildTaskBriefOptions {
   note?: string;
   round?: number | string;
   runDir?: string;
+  /** For an auditor, who is told nothing else of it: the run of the plan, whose executor may say in its rules what it does by itself. */
+  rulesDir?: string;
   briefJsonPath?: string;
   itemPath?: string;
   priorPlans?: string;
@@ -739,6 +743,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const runs = runCtx ? await keptRuns({ root: cwd.canonical, run: runCtx.directory, knowledge: runCtx.knowledge, code: codeDigest(new URL('../', import.meta.url)) }) : [], listed = runsListed(runs, caseIds);
   const deviceWords = async (over: { passed?: false } = {}): Promise<string[]> => (runCtx ? deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge, runs, ...over }) : []);
   const before = role.key === 'fidelity' ? [] : await beforeThisCompile(cwd.canonical);
+  const executorFacts = runCtx?.executorFacts ?? (options.rulesDir === undefined ? [] : await executorFactsOf(resolveExistingDirInsideCwd(cwd, options.rulesDir, '--rules').canonical));
   let brief = '', packet: FailurePacketBuilt | null = null, texts: TextFile[] = [];
   const add = (lines: readonly string[]): void => { if (lines.length) brief += '\n\n' + lines.join('\n'); };
   if (role.key === 'plan') {
@@ -753,7 +758,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       autoid: compileBrief?.identity.autoid || caseRef, item: itemId, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem), round, out: outPath,
       held: await heldPlan(cwd.canonical, outPath, options.held), passes, ...(passed ? { passed: passed.section } : {}), ...(options.refusedPass ? { refusedPass: JSON.parse(options.refusedPass) as RefusedPass } : {}), ...(options.note?.trim() ? { note: options.note.trim() } : {}), rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling),
       brief: compileBrief ?? null, knowledge, carried: carriedOver(recompositionRecordOf(siblingItem, runCtx?.late ?? null)), seen: seenBy(recompositionRecordOf(siblingItem, runCtx?.late ?? null)), rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), sessions: await sessionsOf(cwd.canonical, latest?.deviceEvidence), unrecorded: unrecordedAttribution,
-      specifications: runCtx ? await specificationsOf(cwd.canonical, runCtx.directory) : [], reads: await hostReads(cwd.canonical, devices, hostShellOf({ allowed: calls })), calls, checks: runCtx ? await checksOfRun(runCtx.directory) : null, references: (options.given ?? '').split('\n').map((line) => line.trim()).filter(Boolean),
+      specifications: runCtx ? await specificationsOf(cwd.canonical, runCtx.directory) : [], reads: await hostReads(cwd.canonical, devices, hostShellOf({ allowed: calls })), calls, executorFacts, checks: runCtx ? await checksOfRun(runCtx.directory) : null, references: (options.given ?? '').split('\n').map((line) => line.trim()).filter(Boolean),
       tools: writerTools({ skillDir: packReal, run: runArg ?? '<run dir>', out: outPath, host: hostRead }),
       workDir: cwd.canonical, scope: scopeText, lines: [...sent, ...await askedCommands(cwd.canonical, options.priorNotes, outPath)],
     }, (line) => (knowledge === null || line.trim() === '' ? null : commandPath(knowledge, line)));
@@ -775,7 +780,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), texts: join(dirname(outPath), `${basename(outPath, '.json')}.texts`), said: [...others, ...(others.length && listed ? [''] : []), ...(listed?.said ?? [])], tried: runCtx && packet ? await triedOnOutputs(cwd, runCtx, packet.run, packet.packet.case.autoid) : [], workDir: cwd.canonical, scope: scopeText,
       specifications: runCtx ? await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, asked: (packet?.run.asked ?? []).map((one) => one.path), knowledge: runCtx.knowledge }) : [], before,
       left: runCtx ? leftForModels(keptLeft(await readFile(join(cwd.canonical, HOST_READS_DIRECTORY, HOSTS_LEFT_FILE), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null), runCtx.runMeta.run)) : [],
-      files: await lookUpFiles(cwd, runCtx, (packet?.packet.commands ?? []).map((command) => command.path)),
+      executorFacts, files: await lookUpFiles(cwd, runCtx, (packet?.packet.commands ?? []).map((command) => command.path)),
     });
     brief = told.text; texts = told.files;
   } else {
@@ -798,6 +803,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       ...(compileBrief ? { compileBrief } : {}),
       ...(priorRounds && streak ? { priorRounds, streak } : {}),
       ...(unrecordedAttribution ? { unrecordedAttribution } : {}),
+      executorFacts,
       ...(role.key === 'recompose' && options.runDir !== undefined ? await documentsOf(resolveRunDirectory(options.runDir, cwd)) : {}),
     });
     add(before);
@@ -1009,6 +1015,7 @@ async function resolveBatchItems(
     ...(args.note !== undefined ? { note: args.note } : {}),
     ...(args.round !== undefined ? { round: args.round } : {}),
     ...(args.run !== undefined ? { runDir: args.run } : {}),
+    ...(args.rules !== undefined ? { rulesDir: args.rules } : {}),
     packRoot: packReal,
     cwd: cwd.canonical,
   };
@@ -1120,6 +1127,7 @@ const HELP_TEXT = [
   '  recompose     Generate task brief for single or batch recomposition (--out must end in .json)',
   '  write         Generate task brief for single-case plan authoring (--out must end in .json; alias: plan)',
   '  fidelity      Generate blind scenario-fidelity audit task brief (--out must end in .json; disallows --brief-json/--run/--prior-*)',
+  '                --rules <run dir> puts what the rules of the executor of that run say of it into the audit task, and nothing else of the run',
   '  attribution   Generate task brief for single-case test-execution failure attribution (alias: attribute)',
   '',
   'Batch mode:',
@@ -1149,6 +1157,7 @@ export function taskOptions(argv: readonly string[] | Record<string, string | un
     ...(args.note !== undefined ? { note: args.note } : {}),
     ...(args.round !== undefined ? { round: args.round } : {}),
     ...(args.run !== undefined ? { runDir: args.run } : {}),
+    ...(args.rules !== undefined ? { rulesDir: args.rules } : {}),
     ...(args['brief-json'] !== undefined ? { briefJsonPath: args['brief-json'] } : {}),
     ...(args.item !== undefined ? { itemPath: args.item } : {}),
     ...(args['prior-plans'] !== undefined ? { priorPlans: args['prior-plans'] } : {}),

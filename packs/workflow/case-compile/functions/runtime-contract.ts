@@ -32,7 +32,8 @@ export interface RunnerCleanup { source: string; sha256: string; objects: string
 export interface DestructiveCommands { source: string; sha256: string; exact: string[]; prefixes: string[]; segments: string[] }
 export interface FailureMarkers { source: string; sha256: string; lines: string[] }
 export interface RefusedAccess { source: string; sha256: string; rows: Array<{ object: string; method: string; access: string[] }> }
-export interface RuntimeContract { cellOutputType?: 'ipv4'|'ipv6'; runtimeVersion: string; digest: string; pinned: PinnedIdentity; objects: string[]; enabled: RuntimeEntry[]; cleanup?: RunnerCleanup; destructive?: DestructiveCommands; failureMarkers?: FailureMarkers; refusedAccess?: RefusedAccess }
+/** facts: what the executor says that it does by itself (runtime.block_model.facts), one line of English each. Nothing is checked by them: the tasks of the models have them word for word (executor-rules.ts). */
+export interface RuntimeContract { cellOutputType?: 'ipv4'|'ipv6'; runtimeVersion: string; digest: string; pinned: PinnedIdentity; objects: string[]; enabled: RuntimeEntry[]; cleanup?: RunnerCleanup; destructive?: DestructiveCommands; failureMarkers?: FailureMarkers; refusedAccess?: RefusedAccess; facts?: string[] }
 export function refusedAccess(contract: RuntimeContract, object: string, method: string): string[] {
   return contract.refusedAccess?.rows.find((row) => row.object === object && row.method === method)?.access ?? [];
 }
@@ -68,6 +69,8 @@ export type ParsedRuntimeContract = { ok: true; contract: RuntimeContract } | { 
 const SHA = /^[a-f0-9]{64}$/;
 const pointer = (value: string): string => value.replaceAll('~', '~0').replaceAll('/', '~1');
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+const isLine = (value: unknown, most: number): value is string => nonempty(value) && value.length <= most && value === value.trim() && !/[\r\n]/.test(value);
+const FACTS = 20, FACT_CHARS = 500;
 
 /** Python-compatible sorted compact JSON, with UTF-8 text preserved. Unsafe numbers cannot prove original identity. */
 export function contractCanonical(value: unknown): string {
@@ -165,6 +168,9 @@ export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion
       (runtime.cell_output_type !== 'ipv4' && runtime.cell_output_type !== 'ipv6'))) {
     issue('/runtime/cell_output_type', '取格类型须由类型化的执行器规则声明为 ipv4 或 ipv6', 'cell_output_type has to be ipv4 or ipv6, and only runtime-contract@2 can declare it');
   }
+  const facts = isRecord(runtime.block_model) ? runtime.block_model.facts : undefined;
+  if (facts !== undefined && (value.schema !== 'runtime-contract@2' || !Array.isArray(facts) || facts.length > FACTS)) issue('/runtime/block_model/facts', `执行器自己做的事只能是 runtime-contract@2 里最多 ${FACTS} 条文字的列表`, `facts can only be a list in runtime-contract@2, of at most ${FACTS} texts`);
+  else for (const [k, fact] of (facts as unknown[] ?? []).entries()) if (!isLine(fact, FACT_CHARS)) issue(`/runtime/block_model/facts/${k}`, `这一条不是一行 1 到 ${FACT_CHARS} 个字符、首尾没有空白的文字`, `this entry of facts is not one line of 1 to ${FACT_CHARS} characters without white space at either end`);
   for (const field of ['minimum_version', 'runner_source']) if (!nonempty(runtime[field])) issue(`/runtime/${field}`, '缺少运行时标识或源文件名', 'the identifier of the runtime or the name of its source file is missing');
   if (typeof runtime.runner_sha256 !== 'string' || !SHA.test(runtime.runner_sha256)) issue('/runtime/runner_sha256', '源文件摘要写法无效', 'this is not a valid digest of a source file');
   if (typeof runtime.found_times_supported !== 'boolean') issue('/runtime/found_times_supported', '能力标志不是布尔值', 'this capability flag is not a boolean');
@@ -261,9 +267,8 @@ export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion
   let failureMarkers: FailureMarkers | undefined;
   if (value.exec_failure_markers !== undefined) {
     const m = value.exec_failure_markers;
-    const line = (v: unknown): boolean => typeof v === 'string' && v.length > 0 && v.length <= 200 && v === v.trim() && !/[\r\n]/.test(v);
     if (value.schema !== 'runtime-contract@2' || !isRecord(m) || Object.keys(m).some((key) => !['source', 'sha256', 'lines'].includes(key)) || !nonempty(m.source) || typeof m.sha256 !== 'string' || !SHA.test(m.sha256)
-      || !Array.isArray(m.lines) || m.lines.length === 0 || m.lines.length > 32 || !m.lines.every(line) || new Set(m.lines).size !== m.lines.length) {
+      || !Array.isArray(m.lines) || m.lines.length === 0 || m.lines.length > 32 || !m.lines.every((one) => isLine(one, 200)) || new Set(m.lines).size !== m.lines.length) {
       issue('/exec_failure_markers', '执行失败标记只能是 runtime-contract@2 里的 source、sha256 和 lines（1–32 条不重复的单行文字，每条最多 200 字，首尾无空白）', 'the failure markers can only stand in runtime-contract@2, with source, sha256 and lines (1 to 32 different single lines, each of at most 200 characters, without white space at either end)');
     } else failureMarkers = { source: String(m.source), sha256: m.sha256 as string, lines: [...m.lines as string[]] };
   }
@@ -354,7 +359,7 @@ export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion
   if (problems.length) return { ok: false, problems };
   const block = isRecord(runtime.block_model) ? runtime.block_model : {}, formats = Array.isArray(block.cell_table_formats) ? block.cell_table_formats.filter(nonempty) : [];
   for (const entry of formats.length ? enabled : []) if (Array.isArray(block.cell_methods) && block.cell_methods.some((row) => isRecord(row) && row.object === entry.object && row.method === entry.method)) entry.cellFormats = formats;
-  const contract: RuntimeContract = { ...(runtime.cell_output_type === 'ipv4' || runtime.cell_output_type === 'ipv6' ? {cellOutputType:runtime.cell_output_type} : {}), digest, runtimeVersion: String(runtime.minimum_version), pinned, objects: [...objects.keys()], enabled, ...(cleanup ? { cleanup } : {}), ...(destructive ? { destructive } : {}), ...(failureMarkers ? { failureMarkers } : {}), ...(refused ? { refusedAccess: refused } : {}) };
+  const contract: RuntimeContract = { ...(runtime.cell_output_type === 'ipv4' || runtime.cell_output_type === 'ipv6' ? {cellOutputType:runtime.cell_output_type} : {}), digest, runtimeVersion: String(runtime.minimum_version), pinned, objects: [...objects.keys()], enabled, ...(cleanup ? { cleanup } : {}), ...(destructive ? { destructive } : {}), ...(failureMarkers ? { failureMarkers } : {}), ...(refused ? { refusedAccess: refused } : {}), ...(Array.isArray(facts) && facts.length ? { facts: [...facts as string[]] } : {}) };
   sourceDocuments.set(contract, value);
   return { ok: true, contract };
 }

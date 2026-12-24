@@ -2,7 +2,7 @@ import { coversOriginals } from './runner-version.ts';
 import { checkBlockExpected } from './block-expected.ts';
 import { configuredExpectedSources } from './flat-expected.ts';
 import { verifiedContext } from './managed-sessions.ts';
-import { CallFailure, isRecord } from './text.ts';
+import { CallFailure, inEnglish, isRecord } from './text.ts';
 import { ofKind } from './failure.ts';
 import { readManifestSlots, readSourceBytes } from './source-materials.ts';
 import { planStateOf } from './plan-state.ts';
@@ -12,12 +12,13 @@ import {selectedExpectedNodes} from './expected-nodes.ts';
 import { lstat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import REQUIREMENTS from '../requirements.json' with { type: 'json' };
+import FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 import { canonicalJson } from './canonical-json.ts';
 import { parseRuntimeContract } from './runtime-contract.ts';
 import { parseManifest } from './manifest.ts';
 import { parseProfile } from './profile.ts';
 import { readSlots } from './slots.ts';
-import { generateWorkbookSet, GENERATOR, type GenerationInput } from './generate.ts';
+import { generateWorkbookSet, GENERATOR, roomForCases, rowsOfCase, type GenerationInput } from './generate.ts';
 import { movedText, volumeOrder, type MovedCase } from './channels.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { readSubmittedFileBytes, parseSubmittedJson } from './hub-retry.ts';
@@ -144,8 +145,17 @@ export async function recipesOfFiles(input: RunFiles): Promise<GenerationInput[]
   const [runBytes, result, submission, contract, profile, inventory] = await Promise.all([readRunFileBytes(runPath, 'run'), readRunFileBytes(input.resultPath, 'result'), readRunFileBytes(input.submissionPath, 'submission'), sourceBytes('contract'), sourceBytes('profile'), sourceBytes('inventory')]);
   return satisfiedRecipes({ run: parseSubmittedJson('run', runPath, runBytes, '重新检查后生成工作簿'), result: parseSubmittedJson('result', input.resultPath, result, '重新检查后生成工作簿'), submission: parseSubmittedJson('submission', input.submissionPath, submission, '重新检查后生成工作簿'), contract, profile, inventory });
 }
+/** The workbook that is sent to an executor. Where the cases do not go into one, the error has a kind of its own: the flow then runs the batches as they are, if these were to be all cases in one workbook, and stops if they are a batch. */
+export function workbookToRun(recipes: GenerationInput[]): Uint8Array {
+  const full = (what: string, english: string): CallFailure => ofKind({ kind: 'workbook_full' }, new CallFailure('invalid_parameters', `一份自动化用例 Excel 放不下这 ${recipes.length} 条用例：${what}`, '把脑图拆成几份，分别编译', inEnglish(`One workbook cannot hold these ${recipes.length} cases: ${english}`, 'Compile the mind map in parts')));
+  const rows = recipes.reduce((sum, { slots }) => sum + rowsOfCase(slots), 0), room = recipes.length ? roomForCases(recipes[0]!.profile) : 0;
+  if (rows > room) throw full(`它们要 ${rows} 行，这套测试环境的模板只有 ${room} 行`, `they take ${rows} rows, and the template of this environment has ${room}`);
+  const bytes = generateWorkbookSet(recipes);
+  if (bytes.length > FORMAT.max_workbook_bytes) throw full(`它有 ${bytes.length} 字节，最多 ${FORMAT.max_workbook_bytes} 字节`, `it has ${bytes.length} bytes, and ${FORMAT.max_workbook_bytes} are the most`);
+  return bytes;
+}
 export async function generateWorkbookFile(input: RunFiles & { outPath: string }): Promise<GeneratedWorkbookResult> {
-  const recipes = await recipesOfFiles(input), bytes = generateWorkbookSet(recipes);
+  const recipes = await recipesOfFiles(input), bytes = workbookToRun(recipes);
   await writeFile(input.outPath, bytes, { flag: 'wx', mode: 0o600 });
   const moved = volumeOrder(recipes).moved, titles = new Map(recipes.map((recipe) => [recipe.fields.autoid, recipe.fields.title] as const));
   return { sha256: sha256(bytes), generator: GENERATOR, bytes: bytes.length, ...(moved.length ? { moved_tail: moved, moved_text: movedText(moved, titles) } : {}) };

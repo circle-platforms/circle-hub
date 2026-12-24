@@ -322,7 +322,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<nothing_delivered|not_opened|cut|refused>",
+      "placeholder": "<nothing_delivered|not_opened|cut|full|refused>",
       "type": "text"
     },
     {

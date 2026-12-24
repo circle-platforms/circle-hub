@@ -13,8 +13,8 @@ import { mindmapSubject } from './parsed-mindmap.ts';
 import { TEMPLATE_HEADER_ROW, templateDocument } from './template.ts';
 import { coreModel, digest } from './workbook-model.ts';
 
-/** The synthetic profile with a template of as many rows as a workbook may have. */
-const PROFILE = { ...PROFILE_DOC, workbook: { ...PROFILE_DOC.workbook, template: templateDocument(PROFILE_DOC.workbook, CONTRACT_DOC.runtime.minimum_version, CONTRACT_DOC.original.contract_sha256, TEMPLATE_HEADER_ROW, FORMAT.max_rows) } };
+/** The synthetic profile with a template of so many rows. */
+const withRows = (rows: number): typeof PROFILE_DOC => ({ ...PROFILE_DOC, workbook: { ...PROFILE_DOC.workbook, template: templateDocument(PROFILE_DOC.workbook, CONTRACT_DOC.runtime.minimum_version, CONTRACT_DOC.original.contract_sha256, TEMPLATE_HEADER_ROW, rows) } });
 const PLAN_RUN = 'run_00000000000000000000000000', BUILD = 'Fixture_Build_A', STEP_CHARS = 1900;
 /** What a case brings beside its plan in a real batch: about 146 KB of command catalog, the same commands in most of the cases. */
 const CATALOG_BYTES = 146_000;
@@ -38,7 +38,9 @@ export interface LargeMerge {
   planBytes: number;
   sha256: string;
 }
-export function largeMerge(cases: number, planBytes: number): LargeMerge {
+/** `stepChars`: how long a line of a plan is, by which its bytes are more or fewer rows. `templateRows`: as many as a workbook may have where nothing is said. */
+export function largeMerge(cases: number, planBytes: number, { stepChars = STEP_CHARS, templateRows = FORMAT.max_rows }: { stepChars?: number; templateRows?: number } = {}): LargeMerge {
+  const PROFILE = withRows(templateRows);
   const subject = mindmapSubject(Array.from({ length: cases }, (_, k) => ({ id: `case-${k + 1}`, autoid: String(990000000000000100n + BigInt(k)), title: `合成用例 ${k + 1}`, step: '配置健康检查间隔', expect: '健康检查间隔设置成功' })));
   const documents = [{ slot: 'contract', model: CONTRACT_DOC }, { slot: 'inventory', model: MANIFEST_DOC }, { slot: 'profile', model: PROFILE }];
   const objects = packObjects(documents.map(({ slot, model }) => [slot, model])), digests = Object.keys(objects);
@@ -53,8 +55,8 @@ export function largeMerge(cases: number, planBytes: number): LargeMerge {
     return out;
   };
   const contract = contractOf(), profile = parseProfile(PROFILE, contract, bedsOf()); if (!profile.ok) throw new Error('invalid synthetic profile');
-  const steps = Math.max(1, Math.round(planBytes / cases / STEP_CHARS));
-  const planOf = (k: number): PlanSlots => { const plan = goodData(), [configure, observe, pause] = plan.steps; plan.steps = [configure, ...Array.from({ length: steps }, (_, i) => ({ ...observe, args: [`echo ${prose(k * 4096 + i + 1, STEP_CHARS - 120)}`] })), pause]; return plan; };
+  const steps = Math.max(1, Math.round(planBytes / cases / stepChars)), chars = Math.max(20, stepChars - 1 - bytesOf({ ...goodData().steps[1], args: ['echo '] }));
+  const planOf = (k: number): PlanSlots => { const plan = goodData(), [configure, observe, pause] = plan.steps; plan.steps = [configure, ...Array.from({ length: steps }, (_, i) => ({ ...observe, args: [`echo ${prose(k * 4096 + i + 1, chars)}`] })), pause]; return plan; };
   const filler = Array.from({ length: 24 }, (_, i) => ({ words: ['widget', `option-${i}`], reference: `tree:${COMMAND_CATALOG.root}/commands/widget/option-${i}`, signatures: [{ id: `option-${i}`, reference: `src:${COMMAND_CATALOG.root}/xml@1/x/option-${i}`, params: [{ name: 'value', type: 'enum', values: prose(i + 1, CATALOG_BYTES / 24 - 400).split(' ') }] }] }));
   const plans = Array.from({ length: cases }, (_, k) => planOf(k));
   const catalogs = plans.map((plan) => { const catalog = planCommands(contract, profile.profile, plan, COMMAND_CATALOG).catalog as Record<string, any>; return { ...catalog, entries: [...catalog.entries, ...filler] }; });

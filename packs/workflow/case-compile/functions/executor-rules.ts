@@ -19,3 +19,11 @@ export async function otherRulesThan(planRun: string): Promise<(round: string) =
 
 /** The fact in the words of a task, which has it once for each group of runs. */
 export const rulesSince = (runs: string): string => `The executor has published other rules since ${runs}.`;
+
+/**
+ * What the rules of the executor say that it does by itself (runtime.block_model.facts), as a section of a task: word for word, and nothing of the program's beside the heading, which says whose words they are. An executor
+ * that makes a partition before the first step of a case said so nowhere. A writer read the device, saw no partition and wrote the command that makes one, which that executor does not send: a round for nothing (2026-12-25).
+ */
+export const executorFactLines = (facts: readonly string[] = [], heading = '## What the rules of the executor say of it, word for word'): string[] => (facts.length ? [heading, ...facts.map((fact) => `- ${fact}`)] : []);
+/** The heading for an auditor, whose role is to judge from the brief and from the note on the case, and from nothing else. */
+export const AS_A_NOTE = '## Note on this case: what the rules of the executor say of it, word for word';

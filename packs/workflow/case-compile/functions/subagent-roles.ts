@@ -1,5 +1,6 @@
 import { FAILURE_ATTRIBUTOR_ROLE } from './generated/skills/failure-attribution/attribution/index.ts';
 import type { ExecutionScope } from './execution-context.ts';
+import { AS_A_NOTE, executorFactLines } from './executor-rules.ts';
 import { FIDELITY_AUDITOR_ROLE } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
 import { dirname, join } from 'node:path';
 import { CallFailure, wrapProseLine } from './text.ts';
@@ -90,6 +91,8 @@ export interface TaskBriefInput {
   priorRounds?: readonly PriorRoundRecord[];
   streak?: StreakAnalysis;
   unrecordedAttribution?: PriorAttributionItem | null;
+  /** For an auditor: what the rules of the executor say that it does by itself (RuntimeContract.facts). */
+  executorFacts?: readonly string[];
   /** For a recomposer: the documents of its run. */
   sources?: RecomposeTask['sources'];
   manual?: RecomposeTask['manual'];
@@ -338,6 +341,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
       'The check of the form, once the verdict is written:',
       `\`${check}\``,
       '',
+      ...((lines) => (lines.length ? [...lines, ''] : []))(executorFactLines(input.executorFacts, AS_A_NOTE)),
     ].join('\n');
   }
   const scopeBlock = scopeText.replace(/\r\n/g, '\n').replace(/\n+$/, '');
