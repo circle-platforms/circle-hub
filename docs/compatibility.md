@@ -16,7 +16,7 @@
 | `foundation/circle` | Circle **1.0.4** 源基线，冻结 | `references/README.md` 的来源记录 | 只是源码参考，不装、不跑它的安装器；不是 hub 的运行依赖 |
 | circle-packs | 见其 CHANGELOG | circle-packs 仓库 | 存放已退役服务器用的包（`modules.json`、`product-line/1`、`hub-*/1`），重建后的 Hub 不读取它们；第一个里程碑不改这个仓库 |
 | 执行器网关 | **0.6.12**，已发布 | compile-excel-server 的发布记录、绑定的执行器规则与文档 | 设备编号维持原值，主机编号随设备数量，网关支持主机名查询，并按明确的只读选项检查主机命令。测试环境中实际运行的程序版本由登记与预检确认，本轮目标环境在 Excel 交付后再升级（决定 368） |
-| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.43.0、`command-tools` 1.8.0、`case-fidelity` 1.7.0、`runner-workbook` 1.2.2、`failure-attribution` 1.5.0、`run-tools` 1.0.8、`judge-tools` 1.0.5、`jev-judge` 1.0.5、`plumb` 1.0.9、`recompose` 1.5.12、`recompose-authority` 1.2.8、`recompose-adjudication` 1.2.9、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
+| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.43.1、`command-tools` 1.8.0、`case-fidelity` 1.7.0、`runner-workbook` 1.2.2、`failure-attribution` 1.5.0、`run-tools` 1.0.8、`judge-tools` 1.0.5、`jev-judge` 1.0.5、`plumb` 1.0.9、`recompose` 1.5.12、`recompose-authority` 1.2.8、`recompose-adjudication` 1.2.9、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
 | 会话回放 | Circle Harness **1.17.0、1.22.0、1.25.0、1.26.0、1.26.1、1.26.2** | `scripts/real/replay`、冻结的历史资料及回放报告 | 匹配记录版本及候选版本的回放结果分别记录。真实设备结果仍用测试执行记录验证（决定 387） |
 
 ## 包函数的隔离
@@ -57,6 +57,7 @@
 
 ## 历史
 
+- 2026-12-25 编译工作流 3.43.1（其余的包不变）：每条用例都通过以后直接合成一份整份执行，各份不再先单独再执行；执行器的规则登记了 `repeat_methods` 时，只读的设备命令读到为止，最多 10 次、60 秒（决定 404 到 406）。没有登记的执行器照旧使用，生成的 Excel 不变。3.39.0 起开始的编译可以换到这一版接着做。Hub 不用升级。
 - 2026-12-24 编译工作流 3.43.0 与用例重组 1.5.12、命令工具 1.8.0、场景保真 1.7.0、失败分析 1.5.0、`runner-workbook` 1.2.2：作者的一条预期点了几件事，每件都要检查到；作者写过的地址都可以换成测试环境的；各份都通过以后，全部用例合成一份 Excel 再从头到尾执行一次，交付的就是这一份（决定 402、403）。运行档案（`runtime-profile@1`）可以多写一项 `job_seconds`，是执行器一次作业的时限，不写按 2,400 秒；旧版本会忽略它。3.39.0 起开始的编译可以换到这一版接着做：用例重组换了版本，少数用例重新重组；以前放行的自动化用例重新审核一次。发布次序是先用例重组，再各 skill，最后编译工作流，中间不要启动编译；次序反了，启动时会停下并写明两边的版本。执行器和 Hub 都不用升级。
 - 2026-12-24 编译工作流 3.42.2：检查的退回都用两种语言写，给人看的是中文，给模型看的是英文；作者在步骤或预期里写过的地址都可以替换；被遮住口令的输出能认出来，设备没有打印内容的命令照实说明（其余的包不变）。3.39.0 起开始的编译可以换到这一版接着做。Hub 不用升级。
 - 2026-12-24 编译工作流 3.42.1 与场景保真 1.6.1、失败分析 1.4.2：没有通过的用例只写一句根本原因；用户在 `scope.md` 里写明是设备缺陷的，以及手册写明不支持、设备也说不支持的，不再重新编写；自动化用例可以比较两次读数的差，需要声明了这项能力的执行器，其他执行器照旧使用（决定 401）。3.39.0 起开始的编译可以换到这一版接着做。Hub 不用升级。
