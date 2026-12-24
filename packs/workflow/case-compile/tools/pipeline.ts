@@ -2428,6 +2428,7 @@ async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['re
   for (const c of went) {
     const was = run.apart[c.k]!;
     if (passed.has(was.part)) continue;
+    if (c.defect_ruled?.length) (run.ruled ??= {})[c.k] = c.defect_ruled;
     const plan = await readFile(was.plan);
     for (const file of [readyFile(c), writerFile(c)]) { await mkdir(dirname(file), { recursive: true }); await replaceFile(file, plan); }
     for (const key of ['excluded', 'stopped', 'stop_kind', 'gave_up', 'defect_ruled', 'lacks', 'next_round', 'waits_to_end', 'failed_in', 'passed_before', 'volume_fails', 'carry', 'left_nothing', 'pending', 'audit_waits', 'audit_note', 'audit_refusal', 'audit_rewrite', 'first_findings', 'write_again', 'hub_refused', 'taken_up', 'part'] as const) delete c[key];

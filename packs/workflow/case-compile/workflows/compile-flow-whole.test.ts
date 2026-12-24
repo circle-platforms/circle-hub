@@ -76,6 +76,14 @@ test('when none of three whole runs passes, the workbooks are delivered as they 
   assert.ok(w.logs.some((line) => line.startsWith('第 3 次整份执行没有全部通过（没有通过：02），不再整份执行：交付此前分别执行通过的 Excel')), w.logs.join('\n'));
 });
 
+test('a case that the user ruled a defect of the device for its failure in a whole run is delivered as it had passed when the whole is given up, and the ruling stays with that run', async () => {
+  const w = await world({ verdict: (run, autoid) => (run > 2 && [autoidOf(1), autoidOf(2)].includes(autoid) ? 'fail' : 'pass'), ran: (rows) => { if (rows.length === 4) writeFileSync('scope.md', '# 使用者原话，由主会话记录\n\n整份脑图。\n\n## 用例 ' + autoidOf(2) + '\n\n用户决定（设备缺陷）：合成的决定\n'); } });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  const { whole, cases } = state();
+  assert.deepEqual([workbooks(w), whole!.result, whole!.missed, whole!.ruled], [['01', '23', '0123', '013', '013'], 'failed', ['01', '02'], { '02': ['合成的决定'] }]);
+  assert.deepEqual(cases.map((c) => [c.stage, c.passed_in]), [['ready', 'returns-1'], ['ready', 'returns-1'], ['ready', 'returns-1-b2'], ['ready', 'returns-1-b2']]);
+});
+
 test('a case without a round left leaves the whole, and the others run again without it', async () => {
   // It uses two rounds in its batch, and the third in the whole run.
   const w = await world({ verdict: (run, autoid, _plan, merge) => (autoid === autoidOf(2) && (run === 2 || run === 3 || w.merges.get(merge)!.cases.length === 4) ? 'fail' : 'pass') });

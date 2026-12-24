@@ -94,8 +94,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (rounds > MAX_ROUNDS) wrong.push(`${c.k} has used ${rounds} rounds`);
       const ruled = c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect;
       if (ruled && !out.has(c.k)) { out.add(c.k); met.add('a case leaves for a ruling'); if (lineFor(c.k)) without.delete(c.k); if (last.get(c.k) !== 'fail') wrong.push(`${c.k} left for a ruling, and its last run says ${last.get(c.k) ?? 'nothing: it has not run'}`); }
-      // One that is back in the workbook it had passed in is delivered with that pass, whatever was ruled of its failure in the run of all cases.
-      if (!ruled && out.delete(c.k)) { if (c.stage !== 'excluded') met.add('a case goes on when its line is gone'); if (!without.has(c.k) && !(kept().whole?.result && kept().whole!.apart[c.k])) wrong.push(`${c.k} was out for a ruling whose line stood all the time, and it is ${c.stage}`); }
+      // One that is back in the workbook it had passed in is delivered with that pass, and what was ruled of its failure in the run of all cases is kept with that run.
+      if (!ruled && out.delete(c.k)) { if (c.stage !== 'excluded') met.add('a case goes on when its line is gone'); if (!without.has(c.k) && !(kept().whole?.result && kept().whole!.ruled?.[c.k]?.length)) wrong.push(`${c.k} was out for a ruling whose line stood all the time, and it is ${c.stage}`); }
     }
     standing = new Map(all.map((k) => [k, decisionsOn(k)]));
   }

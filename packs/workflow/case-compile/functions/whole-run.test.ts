@@ -43,6 +43,7 @@ test('a delivery of several workbooks says why, and which cases did not pass whe
   assert.match(whyDelivered(whole({ n: 0, result: 'none', why: { kind: 'time', seconds: 4914, limit: 2400 } }), 2, name)!, /约 82 分钟，.*40 分钟/);
   assert.match(whyDelivered(whole({ n: 0, result: 'none', why: { kind: 'time', seconds: 4914, limit: 2400, more: true } }), 2, name)!, / 82 分钟以上，.*40 分钟/);
   assert.equal(whyDelivered(whole({ n: 1 }), 1, name), undefined);
+  assert.match(whyDelivered(whole({ result: 'failed', missed: ['02', '05'], ruled: { '05': ['a defect'] } }), 2, name)!, /case 02、case 05。其中用户决定属于设备缺陷的：case 05，此前分别执行时通过，照常交付。$/);
   // The cases were put into two workbooks, and one of them passed as a whole and is delivered.
   const inTwo = { '00': { passed_in: 'returns-1', plan: '', part: 3 }, '01': { passed_in: 'returns-1-b2', plan: '', part: 4 } };
   assert.match(whyDelivered(whole({ result: 'failed', missed: ['01'], apart: inTwo, passed: 1 }), 3, name)!, /^用例合成 2 份执行了 3 次，有 1 份整份通过，其余的没有一次全部通过，所以其余用例交付的是此前分别执行通过的文件。.*case 01/);

@@ -30,6 +30,8 @@ export interface WholeRun {
   apart: Record<string, PassedApart>;
   /** The cases that did not pass in one of the runs, and those that were written again since the first of them: their plans had not passed before. */
   missed: string[]; written: string[];
+  /** By case (k), the user's words by which its failure there is a defect of the device, where the run was given up after that. The case is back in the workbook that it had passed in, and is delivered. */
+  ruled?: Record<string, string[]>;
 }
 
 const readJson = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, 'utf8').catch(() => 'null'));
@@ -85,7 +87,7 @@ const putInto = (books: number): string => (books > 1 ? `用例合成 ${books} �
 /** Why the delivered workbooks are several, for people: what kept the cases from running in one, and which did not pass where they did. `name` gives a case as people know it. */
 export function whyDelivered(whole: WholeRun, workbooks: number, name: (k: string) => string): string | undefined {
   if (workbooks < 2) return undefined;
-  const { why, passed } = whole, books = wholeBooks(whole), missed = whole.missed.length ? `整份执行时没有通过的用例：${whole.missed.map(name).join('、')}。` : '';
+  const { why, passed } = whole, books = wholeBooks(whole), ruled = Object.keys(whole.ruled ?? {}), missed = `${whole.missed.length ? `整份执行时没有通过的用例：${whole.missed.map(name).join('、')}。` : ''}${ruled.length ? `其中用户决定属于设备缺陷的：${ruled.map(name).join('、')}，此前分别执行时通过，照常交付。` : ''}`;
   if (whole.result === 'failed' && why?.kind !== 'cut') {
     const then = why?.kind === 'refused' ? '，再合成的没有通过检查' : why?.kind === 'unsent' ? '，再合成的没有发到设备' : '';
     return `${putInto(books)}执行了 ${whole.ran ?? 0} 次，${passed ? `有 ${passed} 份整份通过，其余的` : ''}没有一次全部通过${then}，所以${passed ? '其余用例' : ''}交付的是此前分别执行通过的文件。${why?.kind === 'time' ? whyNotWhole(why) : ''}${missed}`;
