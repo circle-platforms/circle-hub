@@ -71,8 +71,8 @@ const NOTES_QUESTION = 'branch_notes is what the author wrote once for every cas
  * on 2026-12-24: they took the port, the file and the login of the service for conditions of the author that the writer had changed.
  */
 const SERVICES_QUESTION = 'services are registered in this test environment in the place of the servers the author names. A command that goes to one has its port, its file and its login: the plan cannot choose others, and like an address they are no condition that was changed. The protocol, the tool, its options and the expected results are the author\'s as before.';
-/** Stands behind the text on the conditions where a step has a reading. */
-const AUDIT_READINGS = 'read_as and why are how another model read the step for this build: they explain the words of the author, and add no condition and nothing to check.';
+/** Stands behind the text on the conditions where a step or an expected result has a reading. */
+const AUDIT_READINGS = 'read_as and why, at a step or an expected result, are how another model read it for this build: they explain the words of the author, and add no condition and nothing to check.';
 /** When an entry under asserts holds, for the kinds that a plan has. */
 const ENTRY_HOLDS: Readonly<Record<string, string>> = {
   found: 'its whole text stands somewhere in the output of the block, with the values in it; behind a text that is only a name any value may stand',
@@ -239,8 +239,12 @@ export interface BriefBlock { index: number; id?: string; host: string; method: 
 export interface FidelityBrief {
   schema: typeof BRIEF_SCHEMA; item: string; question: readonly string[]; an_entry_holds_when?: Record<string, string>;
   path?: readonly string[]; branch_notes?: AuditScope['notes']; intent?: string; runs_in?: ExecutionScope | null;
-  /** text has the author's own words. read_as and why are what the recomposition made of them: terse words, such as the size of a header table in a step, are read in two ways without them. */
-  author_steps: Array<{ n: string; text: string; read_as?: string; why?: string }>; expectations: Array<{ expectation_id: string; text: string }>;
+  /**
+   * text has the author's own words. read_as and why are what the recomposition made of them: terse words, such as the size of a header table in a step, are read in two ways without them. The writer of a
+   * plan has its reading of the expected results too. On 2026-12-24 all six auditors of three plans, who had only the one of the steps, wanted another number than the plan and sent it back. With this one
+   * fact more six auditors of six let these plans go.
+   */
+  author_steps: Array<{ n: string; text: string; read_as?: string; why?: string }>; expectations: Array<{ expectation_id: string; text: string; read_as?: string }>;
   addresses?: string[]; services?: readonly string[]; blocks_left_out?: string; blocks: BriefBlock[]; lengths_counted_by_program?: LiteralLength[];
   answer: typeof AUDIT_ANSWER; brief_sha256: string;
 }
@@ -484,7 +488,18 @@ export interface AuditScope {
 }
 
 /** The state of a plan with what the brief of an auditor takes besides: the author's title, the assertions with all they say, and which expectation a reference names. */
-interface Read { state: FidelityState; title: string; checks: PlanCheck[]; cited: ReadonlyMap<string, string> }
+interface Read { state: FidelityState; title: string; checks: PlanCheck[]; cited: ReadonlyMap<string, string>; readings: ReadonlyMap<string, string> }
+/** What a record says of an atom that its model had nothing to say of. */
+const NOTHING_SAID = '模型没有提出缺口';
+/** What the recomposition says of each atom, by its id. */
+function readingsOf(preconditions: readonly Record<string, unknown>[]): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const { atom_id, summary } of preconditions) {
+    const atom = text(atom_id), said = text(summary).trim();
+    if (atom && said && said !== NOTHING_SAID) found.set(atom, [found.get(atom), said].filter(Boolean).join('\n'));
+  }
+  return found;
+}
 /** recorded: the earlier form of the brief whose digest is made, where one is. */
 function readPlan(item: string, original: unknown, plan: unknown, scope: AuditScope, recorded: EarlierBrief | null): Read | null {
   const legacy = recorded === '@2';
@@ -523,7 +538,7 @@ function readPlan(item: string, original: unknown, plan: unknown, scope: AuditSc
     return [{ for: text(row.for), established_by, quote: { reference: text(row.quote.reference), text: text(row.quote.text) } }];
   });
   const checks = planChecks(blocks, expects, scope.checks);
-  return { title: normalized.intent, checks, cited: normalized.cited, state: {
+  return { title: normalized.intent, checks, cited: normalized.cited, readings: readingsOf(normalized.preconditions), state: {
     item,
     intent: legacy ? cut(normalized.intent, LEGACY_CUTS.intent) : intent.filter(Boolean).join('\n'),
     author_steps: normalized.steps,
@@ -628,7 +643,7 @@ function addressLines(state: FidelityState, words: string, placed: NonNullable<A
 /** A run of the characters of a name that is long enough to be counted wrong by eye. */
 const NAME_RUN = /[A-Za-z0-9_][A-Za-z0-9._-]{31,}/g;
 
-/** What the brief of a plan has, with the texts of a release and what that release knew of addresses and services. */
+/** What the brief of a plan has, with the texts of a release and what that release knew of addresses, of services and of the reading of the expected results. */
 function briefBodies(item: string, original: unknown, plan: unknown, scope: AuditScope) {
   const read = readPlan(item, original, plan, scope, null);
   if (!read) return null;
@@ -638,16 +653,17 @@ function briefBodies(item: string, original: unknown, plan: unknown, scope: Audi
   const kinds = [...new Set(blocks.flatMap((block) => (block.asserts ?? []).map((one) => one.op)))], left = leftOut(blocks, total);
   const names = literalLengths(blocks.flatMap((block) => [...strings(block.commands), ...(block.asserts ?? []).map((one) => text(one.text))]).flatMap((line) => line.match(NAME_RUN) ?? []));
   const words = JSON.stringify([scope.path ?? [], title, author_steps.map((step) => step.text), state.expectations]);
-  const bodyWith = ({ question, readings, holds }: Asked, addresses: string[], services: readonly string[]) => {
-    const asked = author_steps.some((step) => 'read_as' in step) ? [...question.slice(0, 2), readings, ...question.slice(2)] : [...question], held = kinds.flatMap((op) => (holds[op] ? [[op, holds[op]] as const] : []));
+  const read_as = (id: string): { read_as?: string } => { const said = read.readings.get(id); return said === undefined ? {} : { read_as: said }; };
+  const bodyWith = ({ question, readings, holds }: Asked, addresses: string[], services: readonly string[], expectations: FidelityBrief['expectations']) => {
+    const asked = [...author_steps, ...expectations].some((one) => 'read_as' in one) ? [...question.slice(0, 2), readings, ...question.slice(2)] : [...question], held = kinds.flatMap((op) => (holds[op] ? [[op, holds[op]] as const] : []));
     return {
     schema: BRIEF_SCHEMA, item, question: [...asked.slice(0, -1), ...(services.length ? [SERVICES_QUESTION] : []), ...asked.slice(-1), ...(read.checks.some((check) => check.min !== undefined) ? [AUDIT_RANGES] : []), ...(scope.notes?.length ? [NOTES_QUESTION] : [])], ...(held.length ? { an_entry_holds_when: Object.fromEntries(held) } : {}),
     ...(scope.path?.length ? { path: scope.path } : {}), ...(scope.notes?.length ? { branch_notes: scope.notes } : {}), ...(title && !scope.path?.includes(title) && !author_steps.some((step) => step.text === title) ? { intent: title } : {}),
     ...(scope.declared !== undefined ? { runs_in: scope.declared } : {}),
-    author_steps, expectations: state.expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer: AUDIT_ANSWER,
+    author_steps, expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer: AUDIT_ANSWER,
     };
   };
-  return { today: bodyWith(ASKED, addressLines(state, words, scope.placed), scope.services ?? []), before: () => bodyWith(ASKED_150, addressLines(state, words), []), indices: new Set<unknown>(state.blocks.map((block) => block.index)) };
+  return { today: bodyWith(ASKED, addressLines(state, words, scope.placed), scope.services ?? [], state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) }))), before: () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations), indices: new Set<unknown>(state.blocks.map((block) => block.index)) };
 }
 
 /** What an auditor reads: the author's case, the plan in one form, and the question. */
