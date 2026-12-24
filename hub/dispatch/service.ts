@@ -1801,9 +1801,11 @@ export class DispatchService {
     const bed = options?.seal === false && !pending ? null : await this.finishBed(binding, d, client, context);
     await stopHeartbeat();
     if (!options?.execution && await this.effectivelyComplete(binding.job)) return this.status(by, binding.job);
-    // The lease has to hold while the run is on the devices, which is until the target reports its end. A read that fails after that breaks the lease as well (pendingRead), and says nothing of what ran.
-    const written=await this.journal.events(binding.job),begun=written.findLastIndex(e=>e.body.detail.phase==='intent'),ended=written.findIndex((e,index)=>index>begun&&e.body.detail.phase==='terminal');
-    const leaseInterrupted=options?.execution?(options.execution.lease_interrupted??false):written.slice(0,ended<0?undefined:ended).some(e=>e.body.detail.lease_interrupted===true);
+    // The lease has to hold while the run is on the devices. Once the target has reported the end, a read that fails gives the lease up as well (pendingRead), and neither that nor a refusal after it says anything of what ran.
+    // A refusal before it counts, also where it comes in after the end: the lease may have been lost while the run was still going.
+    const written=await this.journal.events(binding.job),phaseAfter=(phase:string,from:number)=>written.findIndex((e,index)=>index>from&&e.body.detail.phase===phase);
+    const ended=phaseAfter('terminal',written.findLastIndex(e=>e.body.detail.phase==='intent')),givenUp=ended<0?-1:phaseAfter('read_pending',ended);
+    const leaseInterrupted=options?.execution?(options.execution.lease_interrupted??false):written.slice(0,givenUp<0?undefined:givenUp).some(e=>e.body.detail.lease_interrupted===true);
     const contextsCertified = !!input.execution_contexts && await this.certified(binding,d,client,'execution_contexts');
     const certifiedRuntime = certifiedRuntimeOf(d);
     const ownershipCertified = await this.certified(binding,d,client,'result_ownership');

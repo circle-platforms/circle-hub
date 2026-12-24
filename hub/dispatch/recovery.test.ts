@@ -152,6 +152,19 @@ test('a result that nobody could read after the run had ended is read later, whe
   }
 });
 
+test('a lease that the target refuses to extend while the result is read for the first time counts as broken, as it may have been lost before the end', async t => {
+  let ended = false;
+  const c = await setup({ delay: { read_blob: 2500 }, ttl: 1800, alter: (name, value) => {
+    if (name === 'inspect_blob' && value.state === 'ended') ended = true;
+    return name === 'touch_slot' && ended ? { ...value, ok: false } : value;
+  } }); t.after(() => c.close());
+  const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(state.outcome, 'effective');
+  const events = await c.service.journal.events(state.job), at = (test: (detail: Record<string, unknown>) => boolean) => events.findIndex(e => test(e.body.detail));
+  assert.ok(at(d => d.phase === 'terminal') < at(d => d.lease_interrupted === true), 'the refusal came in after the end');
+  assert.deepEqual(await integrityOf(c, state.job), { continuity: false, lease_interrupted: true });
+});
+
 test('a lease that broke while the run was still on the devices is not made good by a result that is read later', async t => {
   const delay = { inspect_blob: 1200 }, c = await setup({ delay, callTimeouts: { status: 300 } }); t.after(() => c.close());
   let state = await c.service.dispatch(c.admin, c.run, c.executor.id);
