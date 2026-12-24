@@ -899,8 +899,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "8abeb78c6cbf0c40d74e941de946aa929d9afc6aad6ff4e65c0ae72f20cb57c5",
-      "size": 62141
+      "sha256": "bd1f2e93f4046aa3e0f8c5ce9fa90af09c07df80197299292fa5b07f8138c5f5",
+      "size": 63681
     },
     {
       "path": "functions/runner-version.ts",
@@ -994,8 +994,8 @@
     },
     {
       "path": "functions/stop-words.ts",
-      "sha256": "d55cc530e3a07aaf5fd2d4412cd57b8983a2418bc86afcb3fc1a1f6df3de7aa2",
-      "size": 5488
+      "sha256": "3262853beff38d849ecd0cc81f9fa7c9b2c535dc01d2e216f55687e1e496833f",
+      "size": 5627
     },
     {
       "path": "functions/subagent-roles.ts",
@@ -1689,8 +1689,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "257b5d411056509b47138c82ce436edc719701f354d675dd0586f55ea21b1311",
-      "size": 99634
+      "sha256": "7c4dc13886f32bc5af446817dd7da057ca84ea4273666647af32061e3cc3a7b0",
+      "size": 99870
     }
   ]
 }

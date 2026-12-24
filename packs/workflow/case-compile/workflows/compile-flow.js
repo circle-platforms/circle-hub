@@ -678,13 +678,14 @@ async function stopCompile() {
 // Nothing was delivered and the compile is over: its bookings are settled as a delivery settles them, and the reply says what became of each. There is no delivery.json then:
 // what the tool, the Hub or the model said of a case that stopped is in `excluded` alone.
 async function nothingDelivered(pos) {
-  // A case that a fault of the compile itself kept from a result is told apart from the others, as in a delivery (causeLists of functions/delivery.ts).
+  // A case that a fault of the compile itself kept from a result is told apart from the others, as in a delivery (causeLists of functions/delivery.ts). No workbook has gone
+  // out since the compile was opened or last went on under a newer pack: a delivery calls such cases not executed.
   const s = pos.state, n = s.excluded.length, faults = s.excluded.filter((r) => r.compile_fault), own = s.excluded.filter((r) => !r.compile_fault)
-  const list = (name, rows) => (rows.length ? ['', name + ' ' + rows.length + ' 条：', ...rows.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + (r.cause ?? r.reason))] : [])
+  const list = (name, rows) => (rows.length ? ['', name + ' ' + rows.length + ' 条：', ...rows.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + r.cause), ...(rows.some((r) => r.judged) ? ['', '这些原因没有经过人工确认。'] : [])] : [])
   const closed = await settleBookings('nothing_delivered')
   return {
-    status: 'done', delivery: null, reply: ['测试脑图共 ' + n + ' 条测试用例：通过 0 条，没有通过 ' + own.length + ' 条' + (faults.length ? '，因为编译工作流的问题没有做完 ' + faults.length + ' 条' : '') + '。', '没有用例通过，所以没有自动化用例 Excel。',
-      ...list('没有通过的', own), ...list('编译工作流的问题', faults), ...(closed.lines.length ? ['', ...closed.lines] : [])].join('\n'),
+    status: 'done', delivery: null, reply: ['这次编译了 ' + n + ' 条测试用例：通过 0 条' + (own.length ? '，没有执行 ' + own.length + ' 条' : '') + (faults.length ? '，因为编译工作流的问题没有做完 ' + faults.length + ' 条' : '') + '。', '没有用例通过，所以没有自动化用例 Excel。',
+      ...list('没有执行的', own), ...list('编译工作流的问题', faults), ...(closed.lines.length ? ['', ...closed.lines] : [])].join('\n'),
     totals: { cases: n, accepted: 0, failed: 0, unsettled: 0, unrun: n }, files: [], judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
     ...(closed.booking ? { booking: closed.booking, bookings: closed.bookings } : {}),
   }

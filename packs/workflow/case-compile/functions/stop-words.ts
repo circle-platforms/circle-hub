@@ -1,4 +1,4 @@
-import { stopCause } from './root-cause.ts';
+import { stopCause, stopJudged } from './root-cause.ts';
 
 /**
  * Why a case stopped before it ran, as the people who read a delivery are told it. What a tool, the Hub or a model said itself stands beside it, in the state, in the
@@ -55,8 +55,8 @@ export const stopWords = (kind: StopKind | undefined, said?: string): string =>
 
 /**
  * A case that is left out, as a position, the result of a launch and the index of the scopes hold it: the reason people are told, and what the tool, the Hub or the model said where one stopped the case.
- * `cause`: the sentence a last reply gives for it where nothing is delivered. `compile_fault`: what stopped it is a fault of the compile itself.
+ * `cause`: the sentence a last reply gives for it where nothing is delivered. `judged`: that sentence is a model's. `compile_fault`: what stopped it is a fault of the compile itself.
  */
-export interface LeftOut { autoid: string; title: string; reason: string; cause?: string; compile_fault?: true; kind?: StopKind; said?: string }
+export interface LeftOut { autoid: string; title: string; reason: string; cause?: string; judged?: true; compile_fault?: true; kind?: StopKind; said?: string }
 export const leftOut = (c: { autoid: string; title?: string; excluded?: string; stopped?: string; stop_kind?: StopKind }): LeftOut =>
-  ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '', ...(c.stopped === undefined ? {} : { cause: stopCause(c.stop_kind, c.stopped), ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}), ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped }) });
+  ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '', ...(c.stopped === undefined ? {} : { cause: stopCause(c.stop_kind, c.stopped), ...(stopJudged(c.stop_kind, c.stopped) ? { judged: true as const } : {}), ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}), ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped }) });
