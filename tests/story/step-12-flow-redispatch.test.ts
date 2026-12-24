@@ -5,7 +5,7 @@
 // unrelated cases still finish and that no case is lost by a call without an answer.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
 import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
@@ -52,7 +52,9 @@ test('S12 the case of a recomposer the client refuses is taken up when the other
   });
   noPackRestart(first);
   assert.deepEqual(first.result.totals, { cases: 6, accepted: 5, failed: 0, unsettled: 0, unrun: 1 });
-  assert.deepEqual(first.sent.map(one => one.ids), [passed, late], 'the others do not wait for it, and do not run again with it');
+  // The late case passes in a workbook of its own. Then all that passed run once in one workbook, which is the one that is delivered (decision 403).
+  assert.deepEqual(first.sent.map(one => one.ids), [passed, late, ids.filter(id => !waiting.includes(id))], 'the others do not wait for it, and run again only when all of them run together');
+  assert.ok(readFileSync(resolve(first.folder, String(first.result.delivery), 'case.xlsx')).equals(first.sent.at(-1)!.payload));
   assert.deepEqual([calls(first, '重组', ids[1]!).length, calls(first, '编写', ids[1]!).length], [2, 1]);
   assert.deepEqual([calls(first, '编写', ids[2]!).length, calls(first, '审计', ids[2]!).length], [2, 1]);
   // Once while the others are at work, and once more when they have ended.
@@ -61,9 +63,10 @@ test('S12 the case of a recomposer the client refuses is taken up when the other
   // The second writer of the round is told what became of what the first one left.
   const rewritten = state(first).cases.find((one: { autoid: string }) => one.autoid === ids[2]);
   assert.match(readFileSync(join(first.folder, 'tasks', 'write', rewritten.k + '-2.md'), 'utf8'), /The checks sent back the plan that is in the plan file/);
-  // Opening the finished compile again asks for the one judgement that is missing, and for nothing else.
+  // Opening the finished compile again asks for the one judgement that is missing, and for nothing else. The case passes by itself, and then all six run in one workbook.
   const again = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
-  assert.deepEqual([again.result.status, again.result.totals, again.agents.map(label), again.submissions], ['done', all(6), ['审计 03'], [1]]);
+  assert.deepEqual([again.result.status, again.result.totals, again.agents.map(label), again.sent.map(one => one.ids)], ['done', all(6), ['审计 03'], [waiting, ids]]);
+  assert.ok(readFileSync(resolve(first.folder, String(again.result.delivery), 'case.xlsx')).equals(again.sent.at(-1)!.payload));
   assert.deepEqual(await bed.held(), []);
 });
 
