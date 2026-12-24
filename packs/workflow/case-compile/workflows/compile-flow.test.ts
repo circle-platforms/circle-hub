@@ -1148,6 +1148,12 @@ test('a stop given another booking than the compile was opened under releases bo
   assert.deepEqual([same.environment_released, (same.booking as { run: string }).run, released], [true, BOOKING, [BOOKING]]);
 });
 
+test('where nothing is delivered, the reply keeps what the compile itself did not get done apart from the cases that no plan was written for', async () => {
+  const w = await makeWorld({ cases: 2, writes: (label) => !label.startsWith('编写 '), gate: (tool, args) => (tool === 'task-brief.ts' && args.includes('write') && args.includes(autoidOf(1)) ? { code: 1, stdout: '', stderr: '合成：任务没有生成' } : undefined) }), done = await w.run(startArgs());
+  assert.deepEqual([done.status, done.delivery, String(done.reply).split('\n').slice(0, 8)], ['done', null, ['测试脑图共 2 条测试用例：通过 0 条，没有通过 1 条，因为编译工具的问题没有做完 1 条。', '没有用例通过，所以没有自动化用例 Excel。',
+    '', '没有通过的 1 条：', `- ${autoidOf(0)} 合成用例 00：没有写出自动化用例。`, '', '编译工具的问题 1 条：', `- ${autoidOf(1)} 合成用例 01：脚本编写的任务没有生成。`]]);
+});
+
 test('a compile that ends with nothing to deliver settles its bookings as a delivery does, and the reply says what became of them; the booking of the member stays', async (t) => {
   const hub = await bookingHub(t), { released } = hub;
   const world = await makeWorld({ cases: 1, writes: () => false, hubUrl: hub.url });

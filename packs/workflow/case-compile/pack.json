@@ -729,8 +729,8 @@
     },
     {
       "path": "functions/own-words.ts",
-      "sha256": "765e996cdc167433a480938b1a8bd29f3246a88e8e00c5c3798de19c8f02ec2b",
-      "size": 2869
+      "sha256": "ae4bd5268e407438666938a46751a8361e35b705fecd9a365cbfbd31edd39c55",
+      "size": 2958
     },
     {
       "path": "functions/package-names.ts",

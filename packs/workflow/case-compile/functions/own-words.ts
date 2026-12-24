@@ -1,6 +1,6 @@
 // The words of the compile's own workings that a sentence for people does not have. The analyst hands in the root cause of a case for readers who have seen neither the plan nor its run. Of the first 25
 // that a real model wrote ten had such a word: a round, a check of the plan, a script, or a word its writers use among themselves. Such a sentence goes back where it is handed in, with the word, while the
-// model can still write another one.
+// model can still write another one. With this form in its hand-in the same model wrote thirteen sentences, and none had one.
 //
 // A word is refused in its own sense alone. 轮询 is a method and three 轮 of health checks are the device's; 轮 behind 本, 上一 or 第 3 is a round of the compile. And a word that the author of the case
 // uses is a word of the case.
