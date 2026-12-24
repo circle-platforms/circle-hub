@@ -884,8 +884,8 @@
     },
     {
       "path": "functions/repeat-log.ts",
-      "sha256": "35bc0a6f60864d76b6948c9d8b40d13e812d119047e2a09427af2b3157181390",
-      "size": 7049
+      "sha256": "84ddf3ba2cbbc2f97e0d0aa89f29c48f481a7c5bda1de0bf2ddf693bce8c74ba",
+      "size": 7327
     },
     {
       "path": "functions/repeat-method.ts",
