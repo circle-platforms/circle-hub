@@ -14,7 +14,7 @@ import { WAITS, type StopKind } from '../functions/stop-words.ts';
 import { MAX_WHOLE_RUNS, type WholeRun } from '../functions/whole-run.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 
-interface Case { k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; plan: { index: string } }
+interface Case { k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; after_record?: { waits?: string }; plan: { index: string } }
 interface Kept { cases?: Case[]; plan_run?: string; plan_dir?: string; volume?: { n: number; result?: string }; whole?: WholeRun; whole_aside?: string[] }
 const readJson = (path: string): any => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const kept = (): Kept => readJson('pipeline.json') ?? {};
@@ -78,10 +78,12 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const out = new Set<string>(), away = new Set<string>(), waitsFor = new Map<string, string>();
   function look(): void {
     for (const c of kept().cases ?? []) {
+      // The record of a case that is out goes along to a new recomposition run. It is out all the while.
+      const closing = c.stage === 'excluded' ? c.excluded ?? '' : c.after_record?.waits;
       // One that comes back begins its rounds anew, and its runs without a conclusion.
-      if (c.stage === 'excluded') away.add(c.k); else if (away.delete(c.k)) for (const plan of [...noVerdict.keys()]) if (plan.split(' ')[1] === c.k) noVerdict.delete(plan);
-      const why = c.stage === 'excluded' && (leftForConflict(c.excluded) || leftAsUnsupported(c.excluded)) ? c.excluded! : undefined, stood = standing.get(c.k) ?? [];
-      if (why === undefined) { if (waitsFor.delete(c.k) && c.stage !== 'excluded') met.add('a case comes back by a decision or a new version'); }
+      if (closing !== undefined) away.add(c.k); else if (away.delete(c.k)) for (const plan of [...noVerdict.keys()]) if (plan.split(' ')[1] === c.k) noVerdict.delete(plan);
+      const why = leftForConflict(closing) || leftAsUnsupported(closing) ? closing : undefined, stood = standing.get(c.k) ?? [];
+      if (why === undefined) { if (waitsFor.delete(c.k) && closing === undefined) met.add('a case comes back by a decision or a new version'); }
       else if (waitsFor.get(c.k) !== why) {
         waitsFor.set(c.k, why);
         // A closing that an older version left behind is judged by the renewal, not here.
@@ -90,14 +92,14 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
         if (why === CLOSING.author_conflict && askedOf(c.k) === 'conflict' && used && used < MAX_ROUNDS) wrong.push(`${c.k} left for a conflict with the manual after ${used} rounds`);
         if (leftForConflict(why) ? stood.length : stood.some((words) => !c.told?.includes(words))) wrong.push(`${c.k} left for “${why}”, and the user had decided on it: ${stood.join('; ')}`);
       }
-      if (stood.length && c.stage !== 'excluded') met.add('a case with a decision goes on');
+      if (stood.length && closing === undefined) met.add('a case with a decision goes on');
       if (c.hub_refused && planIn.has(c.autoid)) judgedWrong.add(planIn.get(c.autoid)!);
       const rounds = (c.device_rounds ?? 0) + (c.audit_rounds ?? 0) + (c.unwritten_rounds ?? 0);
       if (rounds > MAX_ROUNDS) wrong.push(`${c.k} has used ${rounds} rounds`);
-      const ruled = c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect;
+      const ruled = closing === CLOSING.ruled_defect;
       if (ruled && !out.has(c.k)) { out.add(c.k); met.add('a case leaves for a ruling'); if (lineFor(c.k)) without.delete(c.k); if (last.get(c.k) !== 'fail') wrong.push(`${c.k} left for a ruling, and its last run says ${last.get(c.k) ?? 'nothing: it has not run'}`); }
       // One that is back in the workbook it had passed in is delivered with that pass, and what was ruled of its failure in the run of all cases is kept with that run.
-      if (!ruled && out.delete(c.k)) { if (c.stage !== 'excluded') met.add('a case goes on when its line is gone'); if (!without.has(c.k) && !(kept().whole?.result && kept().whole!.ruled?.[c.k]?.length)) wrong.push(`${c.k} was out for a ruling whose line stood all the time, and it is ${c.stage}`); }
+      if (!ruled && out.delete(c.k)) { if (closing === undefined) met.add('a case goes on when its line is gone'); if (!without.has(c.k) && !(kept().whole?.result && kept().whole!.ruled?.[c.k]?.length)) wrong.push(`${c.k} was out for a ruling whose line stood all the time, and it is ${c.stage}`); }
     }
     standing = new Map(all.map((k) => [k, decisionsOn(k)]));
   }
