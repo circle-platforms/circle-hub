@@ -35,6 +35,9 @@ test('the program says what it has recorded itself, whatever a model wrote of th
   assert.deepEqual(said({ ...unrun, closing: 'missing_fact', missing: { kind: 'data_gap', request_kind: 'clarification', plan_run: 'p', requirement: 'r', missing: 'm' } }, model), [RECORDED_CAUSE.unclear, 'program']);
   assert.deepEqual(said({ ...unrun, closing: 'authoring_failure', missing: { kind: 'repair_exhausted', plan_run: 'p', requirement: 'r', missing: 'm' } }, model), [RECORDED_CAUSE.unfit, 'program']);
   assert.deepEqual(said(unrun, model, { unsent: [{ run: 'r', job: 'j', plan_run: 'p', sha256: '0'.repeat(64), items: ['a'], missing_facts: [] }] }), [RECORDED_CAUSE.no_environment, 'program']);
+  // Who mends it is another one where the executor turned the workbook down. The last hand-in of the case counts.
+  const unsent = (by_executor?: true) => ({ run: 'r', job: 'j', plan_run: 'p', sha256: '0'.repeat(64), items: ['a'], missing_facts: [], ...(by_executor ? { by_executor } : {}) });
+  assert.deepEqual([said(unrun, model, { unsent: [unsent(), unsent(true)] }), said(unrun, model, { unsent: [unsent(true), unsent()] })], [[RECORDED_CAUSE.turned_down, 'program'], [RECORDED_CAUSE.no_environment, 'program']]);
   assert.deepEqual(said({ ...unrun, unwritten: true, claims_by_program: ['root_cause'] }, note({ root_cause: stopCause('no_session') })), [stopCause('no_session'), 'program']);
   assert.deepEqual(said({ ...unrun, unwritten: true }), [RECORDED_CAUSE.unfit, 'program']);
 });

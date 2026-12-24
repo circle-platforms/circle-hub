@@ -13,6 +13,7 @@ export const RECORDED_CAUSE = {
   unfit: UNFIT,
   left_out: '用户要求这次不编译这条用例。',
   no_environment: '测试环境没有准备好，用例没有执行。',
+  turned_down: '执行器没有执行这份自动化用例 Excel。',
   cut_short: '前面的用例出错，执行器提前停止了。',
   no_output: '执行器没有交回设备输出。',
   part_output: '设备输出不完整，无法判断。',

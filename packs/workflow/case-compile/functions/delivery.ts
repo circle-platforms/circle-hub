@@ -7,7 +7,7 @@ import { STOPS } from './stop-words.ts';
 import { placeIn, type QuotePlace } from './specification-quote.ts';
 import { numberCheck, type NumberCheck } from './number-check.ts';
 import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, readableSentence, RECORDED_CAUSE, UNKNOWN_CAUSE } from './root-cause.ts';
-import type { DeliveryDisposition } from '../../../../contracts/generated/vocabulary.ts';
+import type { DeliveryDisposition, EffectOutcome } from '../../../../contracts/generated/vocabulary.ts';
 import { labelOf, isAttribution, isVerdict, type Attribution, type Verdict } from './generated/vocabulary.ts';
 import { FIDELITY_MAX_EST_TOKENS } from './generated/skills/case-fidelity/fidelity-audit/render.ts';
 import {
@@ -71,14 +71,21 @@ type ContextCheck = {
 export interface JobRow { execution_contexts?: ContextCheck; report_check?: { mapped_verdict?: string; [key: string]: unknown }; reported_verdict?: string | null; qualifier?: { epistemic: string; marks: string[] }; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; item: string; verdict: string; evidence?: { log?: string; sessions?: Record<string, string> }; audit?: RowAudit; not_executed?: NotExecuted }
 export interface ExportedJob { job: string; verification_run: string; plan_run: string; items: string[]; sha256: string; ended: 'done' | 'unknown' | null; outcome: string; frozen: boolean; result: string | null; device_return: string | null; rows: JobRow[] | null;
   missing_facts?: Array<{ fact: string; next_action: string }>; member_missing_facts?: Array<{ fact: string; next_action: string }>; next_action?: string }
+/**
+ * The outcomes of a job that put nothing on a device: the Hub did not send it, or the executor did not take the workbook, or is known not to have run it. The Hub tries each of them again when the same plans are handed
+ * in once more, so the workflow does the same after any of them.
+ */
+const NOT_ON_A_DEVICE: ReadonlySet<unknown> = new Set<EffectOutcome>(['not_dispatched', 'target_rejected', 'proven_not_executed']);
+export const reachedNoDevice = (outcome: unknown): boolean => NOT_ON_A_DEVICE.has(outcome);
 export function neverReachedBed(run: string, jobs: readonly ExportedJob[]): boolean {
   const own = jobs.filter((job) => job.verification_run === run);
-  return own.length > 0 && own.every((job) => job.ended === 'done' && job.outcome === 'not_dispatched');
+  return own.length > 0 && own.every((job) => job.ended === 'done' && reachedNoDevice(job.outcome));
 }
-export interface Unsent { run: string; job: string; plan_run: string; sha256: string; items: string[]; missing_facts: Array<{ fact: string; next_action: string }>; member_missing_facts?: Array<{ fact: string; next_action: string }>; next_action?: string }
+/** `by_executor`: the executor did not take the workbook or did not run it. Else the Hub did not send it. */
+export interface Unsent { run: string; job: string; plan_run: string; sha256: string; items: string[]; missing_facts: Array<{ fact: string; next_action: string }>; member_missing_facts?: Array<{ fact: string; next_action: string }>; next_action?: string; by_executor?: true }
 export function unsentOf(run: string, jobs: readonly ExportedJob[]): Unsent {
   const last = jobs.filter((job) => job.verification_run === run).at(-1)!;
-  return { run, job: last.job, plan_run: last.plan_run, sha256: last.sha256, items: [...last.items], missing_facts: structuredClone(last.missing_facts ?? []), ...(last.member_missing_facts !== undefined ? { member_missing_facts: structuredClone(last.member_missing_facts) } : {}), ...(last.next_action ? { next_action: last.next_action } : {}) };
+  return { run, job: last.job, plan_run: last.plan_run, sha256: last.sha256, items: [...last.items], missing_facts: structuredClone(last.missing_facts ?? []), ...(last.member_missing_facts !== undefined ? { member_missing_facts: structuredClone(last.member_missing_facts) } : {}), ...(last.next_action ? { next_action: last.next_action } : {}), ...(last.outcome === 'not_dispatched' ? {} : { by_executor: true as const }) };
 }
 const reportFacts = (u: Unsent) => u.member_missing_facts ?? u.missing_facts;
 export interface Dispatch { run: string; job: string; plan_run: string; sha256: string; items: string[]; rows: JobRow[] }
@@ -89,13 +96,30 @@ const RUN = /^run_[0-9a-z]{26}$/;
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === 'string' && v.length > 0);
 
 const CHECK_JOBS = 'The maintainer checks the export of the jobs on the Hub; then read it again';
+/** What people are told of a workbook that the executor turned down as a whole, where the Hub names no fact: only the record of the job has the reason. */
+const TURNED_DOWN: Partial<Record<EffectOutcome, { fact: string; next_action: string }>> = {
+  target_rejected: { fact: '执行器没有接收这份自动化用例 Excel', next_action: '请管理员在 Hub 上查看执行器拒绝的原因，并处理执行器' },
+  proven_not_executed: { fact: '执行器没有执行这份自动化用例 Excel', next_action: '请管理员在 Hub 上查看执行器没有执行的原因，并处理执行器' },
+};
+/** What people are told of a case in a job whose outcome stayed unknown until an administrator settled it. */
+const SETTLED_WITHOUT_ROWS = '测试执行的结果未知，管理员已经处置，没有逐条结果';
+/**
+ * A job that is over, with what the export of the Hub leaves open. One that an administrator has settled without a result will have none: each of its cases came to no conclusion in it, as after a report that lacks them.
+ * Read as a job without rows, it ended every later launch at the same place.
+ */
+function overWith(job: ExportedJob): ExportedJob {
+  if (job.ended !== 'done' || job.frozen || job.rows !== null) return job;
+  if (job.outcome === 'unknown') return { ...job, rows: job.items.map((item) => ({ item, verdict: 'none', missing_fact: SETTLED_WITHOUT_ROWS })) };
+  const told = Object.hasOwn(TURNED_DOWN, job.outcome) && !job.missing_facts?.length && !job.member_missing_facts?.length ? TURNED_DOWN[job.outcome as EffectOutcome]! : null;
+  return told === null ? job : { ...job, missing_facts: [{ ...told }], next_action: told.next_action };
+}
 /** The writer of a plan is told why an earlier test execution is not there: download-run.ts keeps the English of a refusal for its brief. */
 export function parseRunJobs(value: unknown, run: string): ExportedJob[] {
   if (!isRecord(value) || value.schema !== 'run-jobs@1' || value.run !== run || !Array.isArray(value.jobs)) failCall('temporarily_unavailable', `Hub 返回的测试执行信息不完整或不属于本次测试执行`, '请维护者检查 Hub 作业导出的结构和运行绑定后重试', inEnglish('What the Hub returned about the test executions is not complete, or it belongs to another run', CHECK_JOBS));
   return value.jobs.map((job) => {
     if (!isRecord(job) || typeof job.job !== 'string' || !RUN.test(String(job.verification_run)) || !RUN.test(String(job.plan_run)) || !strings(job.items) || !SHA.test(String(job.sha256)) || typeof job.frozen !== 'boolean' || typeof job.outcome !== 'string') failCall('temporarily_unavailable', `Hub 返回的测试执行信息不完整`, '请维护者检查 Hub 作业导出的结构和运行绑定后重试', inEnglish('What the Hub returned about a test execution is not complete', CHECK_JOBS));
     if (job.rows !== null && (!Array.isArray(job.rows) || job.rows.some((row) => !isRecord(row) || typeof row.item !== 'string' || typeof row.verdict !== 'string'))) failCall('temporarily_unavailable', `Hub 返回的测试用例结论不完整`, '请维护者检查 Hub 作业导出的结构和运行绑定后重试', inEnglish('What the Hub returned about the verdicts of the test cases is not complete', CHECK_JOBS));
-    return job as unknown as ExportedJob;
+    return overWith(job as unknown as ExportedJob);
   });
 }
 
@@ -119,7 +143,7 @@ export function settledDispatch(run: string, jobs: ExportedJob[]): Dispatch {
     const open = own.find((j) => j.ended === null);
     if (open) failCall('temporarily_unavailable', `测试执行还没有结束，请等结束后生成交付报告`, '请读取原作业的进展，取得完整且未冻结的逐条结果后重试');
     const frozen = own.find((j) => j.frozen || j.ended === 'unknown');
-    if (frozen) failCall('temporarily_unavailable', `测试执行状态未知，原因还没查清；下一步由用户联系管理员处理，再生成交付报告`, '请读取原作业的进展，取得完整且未冻结的逐条结果后重试');
+    if (frozen) failCall('temporarily_unavailable', '测试执行的结果未知', '请管理员在 Hub 上处置这次测试执行，处置后再生成交付报告');
     failCall('temporarily_unavailable', `尚未执行测试，或设备输出缺少逐条结论；--runs 请只选择已结束的测试执行`, '请读取原作业的进展，取得完整且未冻结的逐条结果后重试');
   }
   const rows = job.rows!;
@@ -601,7 +625,8 @@ export function rootCause(input: Pick<ReportInput, 'notes' | 'unsent'>, outcome:
   if (outcome.closing === 'missing_fact') return program(outcome.missing?.request_kind === 'clarification' ? RECORDED_CAUSE.unclear : RECORDED_CAUSE.lacking);
   if (outcome.missing?.kind === 'repair_exhausted') return program(RECORDED_CAUSE.unfit);
   if (!last && !outcome.closing) {
-    if (input.unsent?.some((sent) => sent.items.includes(outcome.autoid))) return program(RECORDED_CAUSE.no_environment);
+    const unsent = input.unsent?.findLast((one) => one.items.includes(outcome.autoid));
+    if (unsent) return program(unsent.by_executor ? RECORDED_CAUSE.turned_down : RECORDED_CAUSE.no_environment);
     if (outcome.not_executed?.length) return program(RECORDED_CAUSE.cut_short);
   }
   const said = (text: string | undefined): string | undefined => { const sentence = readableSentence(text); return sentence !== undefined && reportableProse(sentence) ? sentence : undefined; };

@@ -11,6 +11,7 @@ import { basename, dirname, join } from 'node:path';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { COMMAND_CATALOG, QUOTE } from '../functions/test-support.ts';
 import { caseGroup, frozenRun, writeDownload } from './frozen-run.ts';
+import { parseRunJobs } from '../functions/delivery.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
 import { readOpeningBatchRuns, writeBatchRuns } from '../functions/batch-runs.ts';
@@ -29,12 +30,18 @@ export const autoidOf = (n: number): string => '99000000000000' + String(1000 + 
 const two = (n: number): string => String(n).padStart(2, '0');
 const planOf = (k: string, how: string, ir = false) => (ir ? { schema: 'plan-ir@1', item: 'doc:' + k, handling: 'handled', text: '合成计划', steps: [{ object: 'dut0', method: 'exec', args: ['widget init ' + how], keywords: {} }], expects: [] } : { item: 'doc:' + k, handling: 'handled', slots: { plan: [{ text: '合成计划', data: { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [{ object: 'dut0', method: 'exec', args: ['widget init ' + how], keywords: {}, description: '一步' }] } }] } });
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
+/** What the readers of the jobs say of a workbook that the executor turned down, where the Hub gives no fact. */
+const turnedDown = (outcome: string): { fact: string; next_action: string } => parseRunJobs({ schema: 'run-jobs@1', run: 'x', jobs: [{ job: 'j', verification_run: 'run_01' + 'a'.repeat(24), plan_run: 'run_01' + 'b'.repeat(24), items: ['x'], sha256: 'c'.repeat(64), frozen: false, ended: 'done', outcome, rows: null }] }, 'x')[0]!.missing_facts![0]!;
 const planRunOf = (n: number, width = 2): string => 'run_01planplanplanplanplan' + String(n).padStart(width, '0');
 const mergeRunOf = (n: number, width = 2): string => 'run_01mergemergemergemerge' + String(n).padStart(width, '0');
 const batchPlanRunOf = (n: number, width = 2): string => 'run_01batchplanbatchplanba' + String(n).padStart(width, '0');
-/** What a command of the flow writes: 'state' the state of the compile, 'alone' the state with the run or the round it points at, a tool by its name its own files, and 'reads' nothing that another command writes. */
+/**
+ * What a command of the flow writes: 'state' the state of the compile, 'alone' the state with the run or the round it points at, a tool by its name its own files, and 'reads' nothing that another command writes. 'pause': it
+ * reads the position after a while for no one, only to let that while go by, and may still be at that when the flow has gone on.
+ */
 function kindOf(command: string): string {
   const [, tool, sub] = /\/tools\/([a-z-]+\.ts)["']?(?: ([a-z-]+))?/.exec(command) ?? [];
+  if (tool === 'pipeline.ts' && sub === 'position' && command.includes(' --after-sec ')) return 'pause';
   if (tool !== 'pipeline.ts') return tool === 'download-returns.ts' || tool === 'open-merge.ts' ? tool : 'reads';
   return ['resume', 'next', 'stop-case'].includes(sub!) ? 'state' : ['init', 'resume-judge', 'rework', 'apart', 'reopen', 'renew', 'set-aside', 'finish-scope'].includes(sub!) ? 'alone' : sub === 'checkpoint' ? sub : 'reads';
 }
@@ -58,8 +65,13 @@ export const draftPlan = (index: string, interval = 60) => JSON.stringify({
 
 export interface Out { code: number; output: string }
 export interface Options {
-  cases?: number; batchSize?: number; hubUrl?: string; verdict?: (run: number, autoid: string, plan: string) => string; slices?: number | ((run: number) => number); card?: boolean;
-  unsent?: (asked: number) => string | { fact: string; next_action?: string } | undefined; abortedRun?: boolean;
+  cases?: number; batchSize?: number; hubUrl?: string; slices?: number | ((run: number) => number); card?: boolean;
+  /** `run` counts the runs that are read, and one that is read again after a cut counts once more. `merge` is the run itself. */
+  verdict?: (run: number, autoid: string, plan: string, merge: string) => string;
+  /** A run that puts nothing on a device: the Hub does not send it, with the fact it gives, or the executor turns the whole workbook down, of which the Hub gives none (`outcome`). */
+  unsent?: (asked: number, cases: readonly string[]) => string | { fact: string; next_action?: string } | { outcome: 'target_rejected' | 'proven_not_executed' } | undefined; abortedRun?: boolean;
+  /** A run of which the Hub does not know what came of it, as long as this says so ('unknown'), and one that an administrator has settled without a result ('settled'). */
+  lost?: (run: string, asked: number) => 'unknown' | 'settled' | undefined;
   cleanupProbe?: { device: string; bed?: string; command: string };
   intercept?: (tool: string, words: string[], count: number) => Out | Promise<Out | undefined> | undefined;
   gate?: (tool: string, args: string[]) => ToolRun | undefined;
@@ -74,7 +86,8 @@ export interface Options {
   /** What the open tool says to stderr before its answer when it had to wait for the Hub: Circle puts stderr and stdout into one output, so these lines come first. */
   openNotes?: () => string[];
   deviceRead?: (call: { booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }) => Out | undefined;
-  refuse?: (attempt: number) => { kind: 'plan' | 'merge'; cases: Array<{ item: string; requirement: string; words: string }> } | undefined;
+  /** The cases of a hand-in that the Hub judges wrong, at the check of the plans or at that of their workbook (`stage`). `plans`: what is handed in, by case. */
+  refuse?: (attempt: number, handIn: { cases: string[]; stage: 'plan' | 'merge'; plans: Record<string, string> }) => { kind: 'plan' | 'merge'; cases: Array<{ item: string; requirement: string; words: string }> } | undefined;
   /** Of the cases of one hand-in to the Hub (the plans of a merge, then its workbook), those the Hub gives no judgement of. Kept as tools/open-merge.ts keeps it: asked once more, then in unjudged.json. */
   unjudged?: (handIn: { cases: string[]; stage: 'plan' | 'merge'; n: number }) => string[] | undefined;
   /** What the Hub answers when a launch asks whether the inputs of the folder's compile are the same now; by default, that nothing changed. */
@@ -96,7 +109,7 @@ export interface Options {
   /** The line a device answers a case with, in its log and its session. LOG_LINE where nothing is given. */
   says?: (autoid: string) => string | undefined;
   /** The cases of a workbook that the Hub was given for the devices, and the rows of a run that is back. */
-  handedIn?: (cases: readonly string[]) => void; ran?: (rows: ReadonlyArray<{ item: string; verdict: string }>) => void;
+  handedIn?: (cases: readonly string[], run: string) => void; ran?: (rows: ReadonlyArray<{ item: string; verdict: string }>, run: string) => void;
 }
 
 export async function makeWorld(options: Options = {}) {
@@ -190,8 +203,8 @@ export async function makeWorld(options: Options = {}) {
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<Out> => {
     // The state of a compile has no lock. The commands of the writers' loop come one after another, and a batch may be merged and waited for beside them, by commands that do not write it; one that opens a run or
     // a round anew has nothing beside it. The checkpoint, a merge and a wait are files of their own, each written by one command at a time.
-    const name = kindOf(command.split('\n')[0]!);
-    assert.ok(!running.includes('alone') && (name !== 'alone' || running.length === 0) && (name === 'reads' || !running.includes(name)), 'commands side by side that write the same: ' + [...running, name].join(', '));
+    const name = kindOf(command.split('\n')[0]!), beside = running.filter((one) => one !== 'pause');
+    assert.ok(name === 'pause' || !beside.includes('alone') && (name !== 'alone' || beside.length === 0) && (name === 'reads' || !beside.includes(name)), 'commands side by side that write the same: ' + [...running, name].join(', '));
     running.push(name);
     try {
       commands.push(command); labels.push(opts.label ?? '');
@@ -234,6 +247,7 @@ export async function makeWorld(options: Options = {}) {
         const allCases = readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => autoidOf(Number(name.slice(0, -5))));
         const matchedBatch = batchNo ? opened.batches?.find((b) => String(b.batch) === batchNo) : undefined;
         const without = at(argv, '--without')?.split(',') ?? [], cases = matchedBatch ? allCases.filter((id) => matchedBatch.cases.includes(id) && !without.includes(id)) : allCases;
+        const plansOf = (): Record<string, string> => Object.fromEntries(readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => [autoidOf(Number(name.slice(0, -5))), readFileSync(join(plans, name), 'utf8')]));
         const notJudged = async (stage: 'plan' | 'merge'): Promise<Out | undefined> => {
           const left = options.unjudged?.({ cases, stage, n: tally('hand-in') }) ?? [], step = stage === 'plan' ? 'submit_plan' : 'submit_merge';
           const { asked: before, ...at } = st ?? { step };
@@ -254,7 +268,7 @@ export async function makeWorld(options: Options = {}) {
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'start_plan_run', next_step: 'submit_plan', batch_plan_run: batchPlanRun, poll_interval_seconds: 0 } }) };
         }
         if (!st || st.step === 'submit_plan') {
-          const refusal = options.refuse?.(tally('merge attempt'));
+          const refusal = options.refuse?.(tally('merge attempt'), { cases, stage: 'plan', plans: plansOf() });
           if (refusal?.kind === 'plan') {
             const msg = '参数无效：Hub 没有判正确的计划有 ' + refusal.cases.length + ' 条，不能合并';
             return { code: SYSEXITS.EX_DATAERR, output: msg + '\n' + lroOut(op, true, {}, 'error', { code: SYSEXITS.EX_DATAERR, message: msg, cases: refusal.cases }) };
@@ -270,12 +284,12 @@ export async function makeWorld(options: Options = {}) {
         }
         if (st.step === 'start_merge_run') {
           const merge = st.merge_run ?? mergeRunOf(merges.size + 1, digits);
-          planTexts.set(merge, Object.fromEntries(readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => [autoidOf(Number(name.slice(0, -5))), readFileSync(join(plans, name), 'utf8')])));
+          planTexts.set(merge, plansOf());
           if (!merges.has(merge)) merges.set(merge, { plan: st.batch_plan_run ?? opened.plan_run, cases });
           await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'submit_merge', merge_run: merge });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, merge_run: merge, step: 'start_merge_run', next_step: 'submit_merge', poll_interval_seconds: 0 } }) };
         }
-        const merge = st.merge_run!, refusal = options.refuse?.(tally('merge submit'));
+        const merge = st.merge_run!, refusal = options.refuse?.(tally('merge submit'), { cases, stage: 'merge', plans: plansOf() });
         if (refusal?.kind === 'merge') {
           const refusedPath = join(out, 'refused.json');
           await writeJson(refusedPath, { schema: 'merge-refused@1', plan_run: opened.plan_run, merge_run: merge, cases: refusal.cases });
@@ -287,7 +301,7 @@ export async function makeWorld(options: Options = {}) {
         if (open) return open;
         const made = { schema: 'open-merge@1', plan_run: opened.plan_run, ...(st.batch_plan_run ? { batch: Number(batchNo), batch_plan_run: st.batch_plan_run } : {}), merge_run: merge, workbook: st.workbook!, xlsx: st.xlsx!, items: cases.length, ...(st.without ? { without: st.without } : {}) };
         await writeJson(join(out, 'open-merge.json'), made);
-        options.handedIn?.(cases);
+        options.handedIn?.(cases, merge);
         await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'done' });
         return { code: 0, output: lroOut(op, true, { schema: 'open-merge-operation@1', plan_run: opened.plan_run, merge_run: merge, step: 'done' }, 'response', made) };
       }
@@ -301,16 +315,33 @@ export async function makeWorld(options: Options = {}) {
           return { code: SYSEXITS.EX_TEMPFAIL, output: msg + '\n' + lroOut(op, false, { schema: 'device-returns-operation@1', run, ended: ['running'], poll_interval_seconds: 20 }, 'error', { code: SYSEXITS.EX_TEMPFAIL, message: msg }) };
         }
         sliceLeft.n = -1;
-        const missingRaw = options.unsent?.(tally('device run asked for'));
+        const lost = options.lost?.(run, tally('lost ' + run));
+        if (lost !== undefined) {
+          const job = 'c'.repeat(62) + run.slice(-2);
+          if (lost === 'unknown') {
+            const msg = '测试执行的结果未知，设备输出没有取回';
+            return { code: SYSEXITS.EX_TEMPFAIL, output: '暂时不可用：' + msg + '。请管理员在 Hub 上处置这次测试执行，处置后用同一命令读取。\n' + lroOut(op, false, { schema: 'device-returns-operation@1', run, ended: ['unknown'], outcome_unknown: [job], poll_interval_seconds: 20 }, 'error', { code: SYSEXITS.EX_TEMPFAIL, message: msg }) };
+          }
+          const binding = { job, plan_run: merge.plan, ended: 'done', outcome: 'unknown' };
+          jobsOf.set(run, { schema: 'run-jobs@1', run, jobs: [{ ...binding, verification_run: run, items: merge.cases, sha256: 'c'.repeat(64), frozen: false, rows: null }] });
+          await writeJson(join(out, 'jobs.json'), jobsOf.get(run));
+          const rows = merge.cases.map((item) => ({ item, verdict: 'none', log: null, sessions: {} }));
+          await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ ...binding, workbook_sha256: 'c'.repeat(64), missing_facts: [], rows }] });
+          options.ran?.(rows, run);
+          return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: { unknown: 1 } }, 'response', { outcomes: { unknown: 1 }, missing_facts: [], run, out, jobs: 1, ended: ['done'], verdicts: { none: merge.cases.length } }) };
+        }
+        const missingRaw = options.unsent?.(tally('device run asked for'), merge.cases);
         if (missingRaw !== undefined) {
-          const mf = typeof missingRaw === 'string' ? { fact: missingRaw, next_action: '合成：补齐后重交' } : { fact: missingRaw.fact, next_action: missingRaw.next_action ?? '合成：补齐后重交' };
+          const outcome = typeof missingRaw === 'object' && 'outcome' in missingRaw ? missingRaw.outcome : 'not_dispatched';
+          const mf = typeof missingRaw === 'string' ? { fact: missingRaw, next_action: '合成：补齐后重交' } : 'outcome' in missingRaw ? turnedDown(missingRaw.outcome) : { fact: missingRaw.fact, next_action: missingRaw.next_action ?? '合成：补齐后重交' };
           // The Hub keeps a refused job for every submission of the plans of a run (the merge itself, then each submit-plans.ts) and lists them all; here each carries the facts of this read.
           const refused = 1 + resubmits.filter((call) => call.run === run).length, facts = Array.from({ length: refused }, () => mf);
-          await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: facts.map((fact, k) => ({ outcome: 'not_dispatched', missing_facts: [fact], job: 'bbbb' + (k ? String(k) : ''), plan_run: merge.plan, ended: 'done', rows: [] })) });
-          const resp = { outcomes: { not_dispatched: refused }, missing_facts: facts, message: '有 ' + refused + ' 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写', run, out, jobs: refused, ended: facts.map(() => 'done'), verdicts: {} };
+          await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: facts.map((fact, k) => ({ outcome, missing_facts: [fact], job: 'bbbb' + (k ? String(k) : ''), plan_run: merge.plan, ended: 'done', rows: [] })) });
+          jobsOf.set(run, { schema: 'run-jobs@1', run, jobs: facts.map((fact) => ({ job: 'bbbb', verification_run: run, plan_run: merge.plan, items: merge.cases, sha256: 'c'.repeat(64), frozen: false, ended: 'done', outcome, missing_facts: [fact], rows: null })) });
+          const resp = { outcomes: { [outcome]: refused }, unsent: refused, missing_facts: facts, message: '有 ' + refused + ' 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写', run, out, jobs: refused, ended: facts.map(() => 'done'), verdicts: {} };
           return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: refused, ended: resp.ended, outcomes: resp.outcomes }, 'response', resp) };
         }
-        const runNumber = ++deviceRuns.n, folder = 'a'.repeat(12), rows = merge.cases.map((autoid) => ({ item: autoid, verdict: options.verdict?.(runNumber, autoid, planTexts.get(run)?.[autoid] ?? '') ?? 'pass', log: join(folder, 'cases', autoid, 'log.txt'), sessions: { 'dut0.txt': join(folder, 'cases', autoid, 'dut0.txt') } }));
+        const runNumber = ++deviceRuns.n, folder = 'a'.repeat(12), rows = merge.cases.map((autoid) => ({ item: autoid, verdict: options.verdict?.(runNumber, autoid, planTexts.get(run)?.[autoid] ?? '', run) ?? 'pass', log: join(folder, 'cases', autoid, 'log.txt'), sessions: { 'dut0.txt': join(folder, 'cases', autoid, 'dut0.txt') } }));
         const job = folder + String(runNumber).padStart(52, '0'), sha256 = 'c'.repeat(64);
         const said = (autoid: string): string => options.says?.(autoid) ?? LOG_LINE, logOf = (autoid: string): string => '步骤 1：widget init\n' + said(autoid) + '\n运行 ' + runNumber + '\n', sessionOf = (autoid: string): string => 'dut0# widget init\n' + said(autoid) + '\n';
         const source = (text: string) => { const digest = createHash('sha256').update(text).digest('hex'); outputs.set(digest, text); return 'src:' + digest; };
@@ -325,7 +356,7 @@ export async function makeWorld(options: Options = {}) {
         await writeJson(join(out, 'jobs.json'), jobsOf.get(run));
         const aborted = options.abortedRun ? { by: { item: merge.cases[0], step: 1 }, reason: '运行器断开', next_action: '核对设备残留后重试' } : undefined;
         await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ ...binding, workbook_sha256: sha256, missing_facts: [], ...(aborted ? { aborted } : {}), rows }] });
-        options.ran?.(rows);
+        options.ran?.(rows, run);
         const verdicts: Record<string, number> = {}; for (const row of rows) verdicts[row.verdict] = (verdicts[row.verdict] ?? 0) + 1;
         const resp = { outcomes: { effective: 1 }, missing_facts: [], run, out, jobs: 1, ended: ['done'], verdicts, files: rows.length * 2 + 2, withheld: [], syntax_rejected: 0, execution_refused: 0 };
         return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: resp.outcomes }, 'response', resp) };

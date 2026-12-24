@@ -1,6 +1,7 @@
 // A normal subagent hand-back may contain a validly shaped but invalid result. The
 // owner changed the policy on 2026-12-21: keep the actual refusal and the supplied
 // bytes, skip that case, and continue the ready cases, without another assignment.
+// A plan that the Hub refuses is written again since 2026-12-24, as one that a check here refuses.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -75,24 +76,25 @@ test('S12 a refused record, a skipped plan and a plan the audit refuses in every
   assert.ok(existsSync(join(deliveryOf(run), 'case.xlsx')));
 });
 
-test('S12 自检后 Hub 发现计划引文不实，只提交拒绝的内容一次，其余通过的计划照常合并交付', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
+test('S12 自检后 Hub 发现计划引文不实：其余的先执行，这一条带着 Hub 的原话重写一次，最后整份交付', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
   const [bad, good] = autoids(2) as [string, string];
   const run = await runCompileFlow(bed, {
     cases: standardCases([bad, good]),
     businessFailures: { [bad]: 'invalid_quote' },
   });
   assert.equal(run.result.status, 'done', JSON.stringify(run.result));
-  assert.deepEqual([calls(run, '编写', bad), calls(run, '编写', good)], [1, 1]);
-  assert.deepEqual(run.result.totals, { cases: 2, accepted: 1, failed: 0, unsettled: 0, unrun: 1 });
-  assert.deepEqual(run.sent.map(one => one.ids), [[good]]);
+  assert.deepEqual([calls(run, '编写', bad), calls(run, '编写', good)], [2, 1]);
+  assert.deepEqual(run.result.totals, { cases: 2, accepted: 2, failed: 0, unsettled: 0, unrun: 0 });
+  assert.deepEqual(run.sent.map(one => one.ids), [[good], [bad], [bad, good]]);
   // A plan-run refusal is returned in the actual open-merge operation's error.cases.
   // There is exactly one such invocation and the named item is the rejected plan.
-  const halted = stateOf(run).cases.find((row: { autoid: string }) => row.autoid === bad);
+  const again = stateOf(run).cases.find((row: { autoid: string }) => row.autoid === bad);
   assert.equal(run.mergeRefusals.length, 1, JSON.stringify(run.mergeRefusals));
-  assert.deepEqual([...new Set(run.mergeRefusals[0]!.map(row => row.item))], [halted.plan.item]);
+  assert.deepEqual([...new Set(run.mergeRefusals[0]!.map(row => row.item))], [again.plan.item]);
   assert.ok(run.mergeRefusals[0]!.every(row => row.words.trim()));
-  assert.equal(halted.stage, 'excluded');
-  assert.ok(halted.excluded);
-  const draft = json(join(run.folder, 'cases', halted.k, 'plan', halted.plan.index + '.json'));
-  assert.ok(draft.slots.plan[0].quotes.some((quote: { text: string }) => quote.text === '合成引文不在来源中'));
+  assert.deepEqual([again.stage, again.unwritten_rounds, again.device_rounds], ['ready', 1, undefined]);
+  const tasks = join(run.folder, 'tasks', 'write'), told = readdirSync(tasks).filter(name => name.startsWith(again.k + '-')).map(name => readFileSync(join(tasks, name), 'utf8'));
+  assert.deepEqual([told.length, told.filter(text => text.includes('At the merge the Hub judged the plan wrong, in these words: ')).length], [2, 1], 'the second writer is told what the Hub said');
+  const plan = json(join(run.folder, 'cases', again.k, 'plan', again.plan.index + '.json'));
+  assert.ok(!JSON.stringify(plan).includes('合成引文不在来源中'));
 });
