@@ -132,14 +132,14 @@ function shown(reply: readonly string[]): string[] {
  */
 function analysisLines(item: PriorAttributionItem): string[] {
   const plan = item.label !== 'target_side' && item.label !== 'transient';
-  return [`- ${oneLine(item.judged)}`, ...(item.cause ? [`- Cause: ${oneLine(item.cause)}`] : []), ...(item.remedy && plan ? [`- Proposed for the next plan: ${oneLine(item.remedy)}`] : []),
+  return [`- ${oneLine(item.judged)}`, ...(item.cause ? [`- Cause: ${oneLine(item.cause)}`] : []), ...(item.remedy && plan ? [`- It proposes: ${oneLine(item.remedy)}`] : []),
     ...(item.defectCandidate ? [`- It takes this for a defect of the product: expected ${oneLine(item.defectCandidate.expected)}; seen ${clip(oneLine(item.defectCandidate.actual), CAUSE_CHARS)}`] : []),
     ...(item.authorConflict ? [`- It sees a conflict between the author (${oneLine(item.authorConflict.author)}) and the ${quotesSpecification(item.authorConflict.reference) ? 'specification' : 'manual'} (${oneLine(item.authorConflict.manual)})`] : [])];
 }
 
 const SENT_TO_DEVICE = / - sends command in \w+\s*:\s*(.*)$/;
 /** What the executor sent the devices of itself behind the undo of the plan, from the log. Told of the undo alone, a writer took a setting without one for a leak into the cases after it. */
-function clearedBehind(log: string, undo: readonly RunStep[]): string[] {
+export function clearedBehind(log: string, undo: readonly RunStep[]): string[] {
   const sent = log.split('\n').flatMap((line) => SENT_TO_DEVICE.exec(line)?.[1] ?? []).map(oneLine), own = new Set(undo.map((step) => oneLine(step.line))), last = sent.findLastIndex((line) => own.has(line));
   return last < 0 ? [] : [...new Set(sent.slice(last + 1))];
 }

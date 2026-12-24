@@ -77,9 +77,12 @@ test('every call of the plan that ran has the second at which it began by the lo
 
 test('a verdict without a failed check says what it rests on, and the commands the device did not take are told with whether anybody looked for them', async () => {
   const quiet = '2026-12-23 12:00:00 ####### step2: 开启\n2026-12-23 12:00:00 ################# The failed check point num:   0   ####', plan = planOf({ steps: STEPS, scripts: SCRIPTS });
-  const said = async (row: Record<string, unknown>) => { const { text } = await packetOf(plan, { log: quiet, row }), run = text.slice(text.indexOf('## The run:'), text.indexOf('\n\n', text.indexOf('## The run:'))).split('\n').slice(1); return { basis: /^What the returns say of this verdict: (.*)\.$/.exec(run[0] ?? '')?.[1], taken: run.filter((line) => line.startsWith('- ')) }; };
+  const said = async (row: Record<string, unknown>, log = quiet) => { const { text } = await packetOf(plan, { log, row }), run = text.slice(text.indexOf('## The run:'), text.indexOf('\n\n', text.indexOf('## The run:'))).split('\n').slice(1); return { basis: /^What the returns say of this verdict: (.*)\.$/.exec(run[0] ?? '')?.[1], taken: run.filter((line) => line.startsWith('- ')), ...(run[0]?.startsWith('What came back does not say what this verdict rests on') ? { open: true } : {}) }; };
   const refusal = { command: 'widget on "w1"', reply: ['no room'], session: 'dut0.txt', names: [{ chars: 71, in: 'command', head: 'wwww', tail: 'xxxx' }] };
-  assert.deepEqual(await said({}), { basis: undefined, taken: [] });
+  assert.deepEqual(await said({}), { basis: undefined, taken: [], open: true });
+  // A managed run: its log has the digests of the lines of the framework, and marks no check.
+  const digests = ['#######   begin case: 990000000000000001', `framework bytes=258 sha256=${'a'.repeat(64)}`, '#######   end case: 990000000000000001', ''].join('\n');
+  assert.deepEqual(await said({ execution_contexts: { checked: true }, runner_verdict: 'fail' }, digests), { basis: undefined, taken: [], open: true });
   assert.deepEqual(await said({ execution_refused: [refusal] }), { basis: 'the device rejected or refused 1 command(s), listed below', taken: ['- The device refused: widget on "w1" (it said no room)', '- In the command of widget on "w1" a name has 71 characters: wwww...xxxx'] });
   assert.equal((await said({ execution_contexts: { checked: true, observed: 'fail' } })).basis, 'the criteria the plan binds do not hold as the executor measured them, by its records in the sessions below; the partition and the identity of every managed step were proved');
   assert.equal((await said({ verdict: 'inconc', pass_review: { where: 'log.txt', line: 'Traceback' }, misread: ['STATUS 200'] })).basis, 'the executor reported pass, and its log has a marker of a failure: Traceback; the executor reported pass, and a check that passed was given the reply to another command: STATUS 200');

@@ -61,7 +61,7 @@ test('an analyst is given the files of the manual and of the command tree to sea
   assert.match(text, /- Its command tree, [^\n]*: plan-run\/knowledge\/commands\.txt \([^)]+\)\./);
   assert.ok(text.includes('that have them: `widget on` tree 4-5; `show widget stats` tree 1-2, manual 2-3.'), text.slice(-1500));
   // The command whose output the failed check read has its entry in the task, and the words of the specification on it.
-  assert.match(text, /## The commands whose output a failed check read, and those the device did not take\n- `show widget stats`:\n {2}· Ref tree:\S+\n {2}show widget stats\n/);
+  assert.match(text, /## The commands whose output a failed check read, and those the device did not take\nThese are their own entries, without the passages of the manual on them\. [^\n]*\n- `show widget stats`:\n {2}· Ref tree:\S+\n {2}show widget stats\n/);
   assert.match(text, /On `show widget stats`, recompose-run\/sources\/evidence\.md lines 3-6:\n {2}\*\*show widget stats\*\*\n {2}查看统计。\n {2}输出 hits 与 pool 两列。\n/);
   // It has grep and no look-up tool.
   assert.doesNotMatch(text, /cmd-lookup|before authoring|don't read or search/);

@@ -130,7 +130,7 @@ test('a cell that was not taken is told by what the plan asked for and by the ru
 test('the analysis is given as a judgement, and an earlier round has one line with its verdict, what it missed, its cause and its files', () => {
   const attribution = { round: 2, sourceFile: 'n', confidence: 'hypothesis', judged: '未通过', cause: '部件没有启用', remedy: '先启用部件', evidenceQuotes: ['never shown'] };
   const lines = lastRoundLines({ log: null, record: record({}, {}, { attribution }) });
-  assert.deepEqual(lines.slice(-4), ['What an analysis says of this run. It is the judgement of a model that nobody has confirmed:', '- 未通过', '- Cause: 部件没有启用', '- Proposed for the next plan: 先启用部件']);
+  assert.deepEqual(lines.slice(-4), ['What an analysis says of this run. It is the judgement of a model that nobody has confirmed:', '- 未通过', '- Cause: 部件没有启用', '- It proposes: 先启用部件']);
   for (const [reference, source] of [[`tree:${'a'.repeat(64)}/manual/x@${'b'.repeat(64)}`, 'manual'], [`src:${'d'.repeat(64)}`, 'specification']]) assert.equal(lastRoundLines({ log: null, record: record({}, {}, { attribution: { ...attribution, authorConflict: { author: '给出错误', manual: '不报错', reference } } }) }).at(-1), `- It sees a conflict between the author (给出错误) and the ${source} (不报错)`);
   assert.deepEqual(earlierRoundLines([record({}, { logFile: 'returns-1/log.txt', syntaxRejected: [{ command: 'show wdget', prompt: 'DEMO#' }] }, { round: 1, attribution, errorSignatures: ['runner_fail:<ts> #### Fail Num <n>: fail to find hits[ \\t]+9 in:', 'runner_fail:<ts> #### Fail Num <n>: fail to find: hits[ \\t]+9'] })]), [
     '## Earlier rounds of this case\nThe steps of a plan named here stand under slots.plan[0].data of its file.', '- Round 1: fail; not found: "hits 9". The device rejected as a syntax error: DEMO# show wdget. The analysis then: 部件没有启用 [plan rework-2/prior-plans/01.json, log returns-1/log.txt]']);
@@ -159,7 +159,7 @@ test('the lines an excerpt left out are counted as lines, a second line that wid
 
 test('what an analysis proposes is told where it lays the failure on the plan, and not where the plan may run again as it is', () => {
   const said = (label: string): string => lastRoundLines({ log: null, record: record({}, {}, { attribution: { round: 2, sourceFile: 'n', confidence: 'hypothesis', judged: '未通过', cause: '原因', remedy: '换一个端口再看一次', label, evidenceQuotes: [] } }) }).join('\n');
-  assert.ok(said('producer_error').includes('- Proposed for the next plan: 换一个端口再看一次'));
+  assert.ok(said('producer_error').includes('- It proposes: 换一个端口再看一次'));
   for (const label of ['target_side', 'transient']) assert.ok(said(label).includes('- Cause: 原因') && !said(label).includes('换一个端口'), label);
 });
 

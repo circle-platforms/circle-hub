@@ -2,8 +2,8 @@
 // that a real model wrote ten had such a word: a round, a check of the plan, a script, or a word its writers use among themselves. Such a sentence goes back where it is handed in, with the word, while the
 // model can still write another one. With this form in its hand-in the same model wrote thirteen sentences, and none had one.
 //
-// A word is refused in its own sense alone. 轮询 is a method and three 轮 of health checks are the device's; 轮 behind 本, 上一 or 第 3 is a round of the compile. And a word that the author of the case
-// uses is a word of the case.
+// A word is refused in its own sense alone. 轮询 is a method and three 轮 of health checks are the device's; 轮 behind 本, 上一 or 第 3 is a round of the compile. 签名方案 is a term of a protocol, and 方案
+// alone is what analysts call the plan: the user refused such a cause on 2026-12-24. And a word that the author of the case uses is a word of the case.
 
 /** `find`: where the word has the sense that is meant. `why`: what the model reads of it. */
 export interface OwnWord { word: string; find: string; why: string }
@@ -15,6 +15,7 @@ export const OWN_WORDS: readonly OwnWord[] = [
   { word: '检查点', find: '检查点', why: `no 检查点: ${NO_CHECK}` },
   { word: '判定行', find: '判定[行点]', why: `no 判定行 or 判定点: ${NO_CHECK}` },
   { word: '计划', find: '计划(?!任务|备份|重启|维护|停机)', why: 'no 计划: its readers know an 自动化用例' },
+  { word: '方案', find: '(?:^|[^证权密名码缩度份署])方案', why: 'no 方案: its readers know an 自动化用例' },
   { word: '脚本', find: '脚本', why: 'no 脚本: its readers know of no script of a plan' },
   { word: 'index.json', find: '[A-Za-z0-9_-]+\\.(?:json|md|py|sh|js|ts|log|txt|xlsx)\\b', why: 'no file, such as index.json or check.py: its readers have none' },
   { word: '在册', find: '在册', why: `no 在册: ${UNKNOWN_WORD}` },

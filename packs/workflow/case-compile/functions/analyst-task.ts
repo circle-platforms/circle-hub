@@ -5,7 +5,7 @@
 import { basename } from 'node:path';
 import { conditionKind, renderPriorDeviceHistoryLines, type CompileBriefV1 } from './authoring-brief.ts';
 import { factLines, HOW_A_ROUND_RUNS, searchedText, withoutPacked, type CheckName, type FailurePacket, type StepName } from './failure-packet.ts';
-import { allTold, CELL_RULE, clip, clipMiddle, earlierRoundLines, excerptOf, failuresOf, hadInstead, looksFor, notTaken, numbered, oneLine, OWN_LINES, passLine, saysOf, stepsOf, type Failure, type RunStep } from './last-round.ts';
+import { allTold, CELL_RULE, clearedBehind, clip, clipMiddle, earlierRoundLines, excerptOf, failuresOf, hadInstead, looksFor, notTaken, numbered, oneLine, OWN_LINES, passLine, saysOf, stepsOf, type Failure, type RunStep } from './last-round.ts';
 import { LEADING_PROMPT } from './generated/skills/failure-attribution/attribution/core.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { replyOwner } from './host-reply.ts';
@@ -45,11 +45,12 @@ export interface AnalystTaskInput {
  */
 const readingsOf = ({ brief, rulings }: AnalystTaskInput, atom: Atom): string[] => (atom.kind === 'expectation' ? brief?.materials.prerequisites.from_recompose_states ?? [] : [])
   .filter((row) => row.atom === atom.atom_id && conditionKind(row) === 'settled' && row.reason.trim() !== '' && !rulings.includes(row.reason)).map((row) => `  How another model read it for this build: ${clip(oneLine(row.reason), CONDITION_CHARS)}`);
+/** The first entry of a path is the title of the mind map. Without a word on whose it is, analysts of 3.42.1 took one for a sentence of the specification, and two cases were closed as not supported (matrix row 150). */
 function goal(input: AnalystTaskInput): string[] {
   const { autoid, path, branchNotes, atoms, rulings, round, limit, note } = input;
   return [`# Why test case ${autoid} failed in round ${round}${limit ? ` of at most ${limit}` : ''}`, '',
     'What kept the device from showing in this run what the author expects, and what has to change in the plan? Or why can no plan show it?', '',
-    '## What the case has to show', ...(path.length ? [`Path: ${path.join(' > ')}`] : []), ...(branchNotes ?? []),
+    '## What the case has to show', ...(path.length ? [`Path${path.length > 1 ? ' in the mind map of the author, its title first' : ''}: ${path.join(' > ')}`] : []), ...(branchNotes ?? []),
     ...atoms.flatMap((atom) => [`- ${atom.atom_id}, ${atom.kind === 'expectation' ? 'expected result' : 'step'}: ${atom.text}`, ...readingsOf(input, atom)]),
     ...rulings.map((ruling) => `- Decided by the user: ${oneLine(ruling)}`), ...(note ? [`- ${note}`] : [])];
 }
@@ -123,6 +124,9 @@ function logReplies(log: string, numbers: ReturnType<typeof numbered>): Map<RunS
   return found;
 }
 
+/** What the executor does of its own between two cases, by its rules (decision 112). Analysts of 3.42.1 spent 12,500 characters of thinking on what an earlier case could have left on the devices, which no line told them. */
+const betweenCases = ({ brief }: AnalystTaskInput): string[] => ((own) => (own ? [`- Behind the last step of a case, before the next one begins, the executor clears ${own.objects.join(', ')} with commands of its own. What these do not clear, the plan of the case undoes at its end.`] : []))(brief?.materials.commands_and_manual?.runner_cleanup);
+
 /** The run step by step: what was sent, when, and what came back, each line of output with its number. */
 function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[]; facts: string[]; files: TextFile[] } {
   const { packet, record, log, sessions } = run, evidence = record.deviceEvidence, plan = record.plan, out = [`## The run: ${packet.verdict.value}`];
@@ -136,8 +140,10 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
     out.push(...notTaken(evidence).map((text) => `- ${text}`));
     for (const line of evidence.anomalyLines) if (!OWN_LINES.test(line) && line !== passLine(evidence)) out.push(`- A line that counts as a failure: ${clip(oneLine(line), 300)}`);
     if (evidence.passReview) out.push(`- The run counts as failed for this line of ${evidence.passReview.where}: ${clip(oneLine(evidence.passReview.line), 300)}`);
-    out.push(...(evidence.criteria ?? []).map((line) => `- ${line}`));
   }
+  // Of 40 tasks two said that the run had failed and that no check had, and nothing else: the log of a managed run holds the digests of its lines (matrix row 378).
+  if (out.length === 1) out.push('What came back does not say what this verdict rests on: no check is marked as failed there.');
+  out.push(...(evidence?.criteria ?? []).map((line) => `- ${line}`));
   for (const { command, names } of packet.rejected) for (const name of names ?? []) out.push(`- In the ${name.in} of ${clip(oneLine(command), 60)} a name has ${name.chars} characters${name.final_dot ? ', without the dot behind it' : ''}: ${name.head}...${name.tail}`);
   if (packet.not_looked_for) out.push(`- Rejected and refused commands: ${packet.not_looked_for}`);
   const idOf = new Map(packet.excerpts.map((one) => [one.source.file, one.id])), logName = idOf.get(packet.checks.counted_from ?? '') ?? 'log', rowsOf = new Map(Object.entries(sessions).map(([name, { path, text }]) => [name, { id: idOf.get(path) ?? name, rows: sessionRows(text) }]));
@@ -201,15 +207,15 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
       } else if (excerpt?.missingNotice && !step.wait) silent.set(excerpt.missingNotice, [...(silent.get(excerpt.missingNotice) ?? []), step.own]);
       for (const check of step.checks) out.push(`    check ${saysOf(check)}: ${failed.has(check) ? 'FAILED' : told ? 'held' : 'not known'}`);
     }
-    const undo = steps.filter((step) => step.cleanup).map((step) => clipMiddle(collapseText(oneLine(step.line)).text, 220)).filter(Boolean);
-    if (undo.length) out.push(`At the end the program undid the configuration: ${undo.join('; ')}`);
+    const undo = steps.filter((step) => step.cleanup), sent = (lines: readonly string[]): string => lines.map((line) => clipMiddle(collapseText(oneLine(line)).text, 220)).filter(Boolean).join('; '), undid = sent(undo.map((step) => step.line)), cleared = sent(clearedBehind(log ?? '', undo));
+    if (undid) out.push(`At the end the program undid the configuration: ${undid}${cleared && `. Then the executor sent: ${cleared}`}`);
     if (out.some((line) => /\{\{(?:name|domain):\d+\|/.test(line))) out.push('{{name:64|abc}} stands here for a name of exactly 64 characters that begins with abc, {{domain:255|abc}} for a domain name.');
     for (const [why, names] of silent) out.push(`No output is here for ${names.join(', ')}: ${why.replace(/\.$/, '')}.`);
     for (const { id, rows } of rowsOf.values()) for (const row of rows) if (REMARK.test(row.text) && !stood.has(`${id}:${row.line}`)) out.push(`The executor itself wrote in ${id}, line ${row.line}: ${clip(oneLine(row.text), 300)}`);
   }
   else out.push('The plan of this run cannot be read here, so its steps are not told.');
   if (log && !failures.length && !evidence?.stepExcerpts.some((one) => one.found)) { const last = logRows.map((text, n) => ({ line: n + 1, text: sanitizeTerminalExcerptLine(text) })).filter((row) => row.text.trim() !== '').slice(-30); out.push(`No step can be told apart in the log. Its end, in ${logName}:`, ...shownRows(last, 3_000)); }
-  out.push(...(under.get(null)?.length ? ['Texts of the plan that no step names:', ...under.get(null)!] : []), ...HOW_A_ROUND_RUNS,
+  out.push(...(under.get(null)?.length ? ['Texts of the plan that no step names:', ...under.get(null)!] : []), HOW_A_ROUND_RUNS[0]!, ...betweenCases(input), ...HOW_A_ROUND_RUNS.slice(1),
     `The whole output of the run: ${packet.excerpts.map((one) => `${one.id} ${one.source.file} (${one.source.lines} lines${one.cut ? ', without its beginning' : one.cut_end ? ', without its end' : ''})`).join('; ')}. \`evidence\` names lines of these files.${packet.plan ? ` The plan as it was sent: ${packet.plan.source.file}.` : ''}`);
   if (packet.unknown.length) out.push(...packet.unknown.map((line) => `Not established: ${line}`));
   const nameOf: StepName = (number) => { const step = steps.find((one) => String(one.at) === /(\d+)\]$/.exec(number)?.[1]); return step ? { name: `step ${step.own ?? step.name}`, at: times.get(step.at) } : { name: number }; };
@@ -246,10 +252,13 @@ function lastChange({ rounds, run, round }: AnalystTaskInput): string[] {
   return [...remedy, ...(lines.length ? [`What the plan of this run changed against that of round ${last.round}, its checks aside:`, ...kept.map((line) => `  ${line}`), ...(kept.length < lines.length ? [`  ... (${lines.length - kept.length} more changes)`] : [])] : [`The plan of this run sends what that of round ${last.round} sent; only checks differ.`])];
 }
 
-/** The entries of the commands in question. Without them every analyst looked them up, and one that the manual does not have was looked for up to eight times. */
+/**
+ * The entries of the commands in question. Without them every analyst looked them up, and one that the manual does not have was looked for up to eight times. Under a heading that promised the manual's text on them the
+ * analysts of 3.42.1 looked for it here: a passage of a chapter stands in the manual alone.
+ */
 function askedCommands({ run }: AnalystTaskInput): string[] {
   const asked = run?.asked ?? [];
-  return asked.length ? ['## The commands whose output a failed check read, and those the device did not take', ...asked.flatMap(({ path, entries, manual, at }) => {
+  return asked.length ? ['## The commands whose output a failed check read, and those the device did not take', ...(asked.some((one) => one.manual) ? ['These are their own entries, without the passages of the manual on them. "Where to look things up" names the lines of the first of those.'] : []), ...asked.flatMap(({ path, entries, manual, at }) => {
     const rows = entries.flatMap((entry) => entry.split('\n')), kept: string[] = [];
     let room = ENTRY_CHARS;
     for (const row of rows) { if (row.length + 3 > room) break; room -= row.length + 3; kept.push(row); }
