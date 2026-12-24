@@ -79,8 +79,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "b9a70a8824dcc3b36a578854b6de8654e3f1ea5abc39848ccda8461549404c53",
-      "size": 4952
+      "sha256": "b10d1a020ea1434b70752bad689d689eeedb2d40c27df5fd91c44ba5104ddc0c",
+      "size": 5060
     },
     {
       "path": "checks.json",
@@ -999,8 +999,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "179dc75bb3316ecb544200691c37291d98989098d1f58a95b0b7015d4e219138",
-      "size": 26796
+      "sha256": "561e2831e6c39a5b430df4fab1e6503cb16c89abf582153459ce1974fa7e8554",
+      "size": 26904
     },
     {
       "path": "functions/subject.ts",
