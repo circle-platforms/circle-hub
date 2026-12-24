@@ -344,8 +344,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "157d39db511307dbcfc03b9d2c291510c654a016a7cd10e1e8bdb8ef075eabca",
-      "size": 86133
+      "sha256": "92676dade777f8903f712cac18a0860a892b322e8b96f7de75b371f9d209e263",
+      "size": 86170
     },
     {
       "path": "functions/device-history.ts",
@@ -1504,8 +1504,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "8866d20d4862070e7ceeb477336931c3b81f3a6cfef7aedd8cc30841bf2da068",
-      "size": 19568
+      "sha256": "dacd1e920ea5009312d4324486268ae68575d493a414864891cfdd2c1cc02f2c",
+      "size": 19611
     },
     {
       "path": "tools/device-read.cli.json",

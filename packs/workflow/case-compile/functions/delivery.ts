@@ -619,7 +619,7 @@ export function rootCause(input: Pick<ReportInput, 'notes' | 'unsent'>, outcome:
   if (outcome.missing?.kind === 'repair_exhausted') return program(RECORDED_CAUSE.unfit);
   if (!last && !outcome.closing) {
     const unsent = input.unsent?.findLast((one) => one.items.includes(outcome.autoid));
-    if (unsent) return program(unsent.by_executor ? RECORDED_CAUSE.turned_down : RECORDED_CAUSE.no_environment);
+    if (unsent) return unsent.by_executor ? { ...program(RECORDED_CAUSE.turned_down), compile_fault: true } : program(RECORDED_CAUSE.no_environment);
     if (outcome.not_executed?.length) return program(RECORDED_CAUSE.cut_short);
   }
   const said = (text: string | undefined): string | undefined => { const sentence = readableSentence(text); return sentence !== undefined && reportableProse(sentence) ? sentence : undefined; };
