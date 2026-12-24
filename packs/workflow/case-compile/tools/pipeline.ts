@@ -1513,12 +1513,12 @@ async function pendingBriefs(audits: string): Promise<string[]> {
 function auditDue(c: CaseState): null { c.stage = 'auditing'; c.audit_waits = true; delete c.pending; return null; }
 const auditWaits = (c: CaseState) => c.stage === 'auditing' && c.audit_waits === true;
 
-async function dispatchAudit(c: CaseState, g: Pick<Gates, 'run'>): Promise<Action> {
+async function dispatchAudit(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'>): Promise<Action> {
   const audits = join('cases', c.k, 'audit'), brief = (await pendingBriefs(audits))[0]!;
   const attempt = (c.audits ?? 0) + 1;
   const task = join('tasks', 'audit', `${c.k}-${c.attempts.write}-${attempt}.md`);
   const note = [c.decision, ...absentNote(c.absent_seen), ...(c.turned_networks ?? []), ...(c.read_again ?? [])].filter(Boolean).join(' ');
-  const made = await g.run('case-compile', 'task-brief.ts', ['--role', 'fidelity', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, ...(note ? ['--note', note] : [])]);
+  const made = await g.run('case-compile', 'task-brief.ts', ['--role', 'fidelity', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, '--rules', state.plan_dir, ...(note ? ['--note', note] : [])]);
   if (made.code !== 0) throw new Error(`生成保真审核任务失败（${c.autoid}）：${words(made)}`);
   c.stage = 'auditing'; c.audits = attempt; delete c.pending; delete c.audit_waits;
   return (c.action = taskFor(c, 'audit', AUDITOR, made.stdout.trim()));
@@ -1706,7 +1706,7 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
     for (const c of state.cases) {
       if (running() >= state.width) break;
       if (!auditWaits(c) || !due(c)) continue;
-      try { actions.push(await dispatchAudit(c, g)); }
+      try { actions.push(await dispatchAudit(state, c, g)); }
       catch (error) { stop(c, `场景保真审计没有做完：${error instanceof Error ? error.message : String(error)}`, 'audit_unfinished'); }
     }
   };

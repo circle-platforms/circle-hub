@@ -236,6 +236,14 @@ for (const [name, mutate] of Object.entries({
   assert.equal(read.ok, false); if (!read.ok) assert.ok(read.problems.some((p) => p.pointer.startsWith('/original') || p.pointer === '/contract_sha256'));
 });
 
+const withFacts = (facts: unknown) => signRuntime({ ...CONTRACT_DOC, runtime: { ...CONTRACT_DOC.runtime, block_model: { facts } } });
+test('what the executor says that it does by itself is read word for word, and a contract without it is read as before', () => {
+  const read = (document: unknown) => { const one = parseRuntimeContract(document); assert.ok(one.ok, JSON.stringify(one)); return (one as Extract<typeof one, { ok: true }>).contract; };
+  const facts = ['Before the first step the executor makes `part 0`, and it removes it after the case.', 'x'.repeat(500)], { facts: said, digest: _changed, ...rest } = read(withFacts(facts)), plain = read(CONTRACT_DOC), { digest: _own, ...before } = plain;
+  assert.deepEqual([said, rest], [facts, before], 'the identity of the original and all else stay');
+  for (const contract of [plain, read(withFacts([]))]) assert.ok(!Object.hasOwn(contract, 'facts'));
+});
+
 // ---- what is wrong with a contract, for the people of the Hub and for the writer of a plan ----
 const receipts = `device_receipt_set:${'a'.repeat(64)}`, promoted = (method: string) => ({ object: 'widget-seat', method, status_authority: receipts, reason: 'synthetic' });
 const BROKEN: Record<string, [() => unknown, Array<[string, string]>]> = {
@@ -321,6 +329,10 @@ const BROKEN: Record<string, [() => unknown, Array<[string, string]>]> = {
     ['/original', '去掉 @2 增补后恢复不出原执行器规则的规范身份'],
     ['/refused_access/rows/0', '这一行写的对象方法不是执行器规则启用的组合'],
   ]],
+  'what the executor says that it does by itself, not as a list': [() => withFacts('synthetic'), [['/runtime/block_model/facts', '执行器自己做的事只能是 runtime-contract@2 里最多 20 条文字的列表']]],
+  'more of it than a list may have': [() => withFacts(Array.from({ length: 21 }, (_, k) => `synthetic ${k}`)), [['/runtime/block_model/facts', '执行器自己做的事只能是 runtime-contract@2 里最多 20 条文字的列表']]],
+  'it in a contract of the original form': [() => { const raw = runtimeDocument(); return signRuntime({ ...raw, runtime: { ...raw.runtime, block_model: { facts: ['synthetic'] } } }); }, [['/runtime/block_model/facts', '执行器自己做的事只能是 runtime-contract@2 里最多 20 条文字的列表']]],
+  'entries of it that are not one line': [() => withFacts(['synthetic', '', ' synthetic', 'synthetic\nsynthetic', 5, 'x'.repeat(501)]), [1, 2, 3, 4, 5].map((k) => [`/runtime/block_model/facts/${k}`, '这一条不是一行 1 到 500 个字符、首尾没有空白的文字'])],
   'an original that is not declared': [() => signRuntime({ ...CONTRACT_DOC, original: null }), [['/original', 'runtime-contract@2 必须显式带原执行器规则的规范身份与字节摘要']]],
   'an interface with another identity': [() => signRuntime({ ...CONTRACT_DOC, original: { ...CONTRACT_DOC.original, interface_sha256: 'x' } }), [['/original/interface_sha256', '声明的接口身份与按原执行器规则重算的不一致']]],
   'no document at all': [() => 'x', [['', '执行器规则不是对象']]],

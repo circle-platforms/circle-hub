@@ -15,6 +15,7 @@ import {
   subagentTypeFor,
 } from '../functions/subagent-roles.ts';
 import { writerTools } from '../functions/writer-task.ts';
+import { AS_A_NOTE, executorFactLines } from '../functions/executor-rules.ts';
 import { ATTRIBUTION, labelOf } from '../functions/generated/vocabulary.ts';
 import { expandText } from '../functions/length-literals.ts';
 import { CONTRACT_DOC } from '../functions/test-support.ts';
@@ -1130,6 +1131,41 @@ test('the writer is taught the command lookup: its task file prints the command 
     for (const role of SUBAGENT_ROLES.filter((candidate) => candidate.key !== 'plan' && candidate.key !== 'recompose')) {
       assert.ok(!renderAgentDefinition(role).includes('cmd-lookup'), `${role.agentName} role text`);
       if (role.key === 'fidelity') assert.ok(!renderTaskBrief({ role, caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'out.json', skillDir: packDir, scopeText: '范围' }).includes('cmd-lookup'), `${role.agentName} task file`);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('what the rules of the executor say that it does by itself stands word for word in the tasks of the writer, the auditor and the analyst, and is all that it adds to them', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cc-task-brief-facts-'));
+  try {
+    const packDir = realpathSync(await stage(join(root, 'skill')));
+    await mkdir(join(root, 'work'));
+    const workDir = realpathSync(join(root, 'work')), sources = join(workDir, 'plan-run', 'sources');
+    await writeLookupDownload(join(workDir, 'plan-run'), lookupFixture());
+    for (const dir of [sources, join(workDir, 'briefs'), join(workDir, 'audit'), join(workDir, 'returns-1')]) await mkdir(dir, { recursive: true });
+    await writeFile(join(workDir, 'scope.md'), '只做 101 一条用例。', 'utf8');
+    await writeFile(join(workDir, 'briefs', '01.md'), '# 合成编写简报\n', 'utf8');
+    await writeFile(join(workDir, 'audit', '01.abcd1234.brief.json'), '{}', 'utf8');
+    const given = { caseRef: 'case-101', cwd: workDir, packRoot: packDir };
+    const tasks = async (facts?: string[]): Promise<Record<string, string>> => {
+      const bytes = JSON.stringify(signTypedRuntime({ ...CONTRACT_DOC, runtime: { ...CONTRACT_DOC.runtime, ...(facts ? { block_model: { facts } } : {}) } }));
+      await writeFile(join(sources, 'contract.json'), bytes);
+      await writeFile(join(workDir, 'plan-run', 'sources.json'), JSON.stringify([{ slot: 'contract', file: 'sources/contract.json', reference: `src:${createHash('sha256').update(bytes).digest('hex')}` }]));
+      return {
+        writer: await buildTaskBrief({ ...given, role: 'write', briefPath: 'briefs/01.md', outPath: 'plans/01.json', runDir: 'plan-run' }),
+        auditor: await buildTaskBrief({ ...given, role: 'fidelity', briefPath: 'audit/01.abcd1234.brief.json', outPath: 'audit/01.abcd1234.verdict.json', rulesDir: 'plan-run' }),
+        analyst: await buildTaskBrief({ ...given, role: 'attribution', briefPath: 'returns-1', outPath: 'analysis/01.json', runDir: 'plan-run' }),
+      };
+    };
+    const facts = ['Before the first step of a case that has a step in a part, the executor makes `part 0`, and it removes it after the case.', `A plan does not send these: ${'part name, '.repeat(40)}part user.`];
+    const said = await tasks(facts), before = await tasks();
+    for (const [who, task] of Object.entries(said)) {
+      for (const fact of facts) assert.equal(task.split(`\n- ${fact}\n`).length, 2, `${who}: ${fact}\n${task}`);
+      // An auditor judges from the brief and from the note on the case.
+      const section = executorFactLines(facts, ...(who === 'auditor' ? [AS_A_NOTE] : []));
+      assert.equal(task.replace(`\n\n${section.join('\n')}`, ''), before[who], who);
     }
   } finally {
     await rm(root, { recursive: true, force: true });
