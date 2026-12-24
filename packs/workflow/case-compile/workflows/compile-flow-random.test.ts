@@ -14,7 +14,7 @@ import { WAITS, type StopKind } from '../functions/stop-words.ts';
 import { MAX_WHOLE_RUNS, type WholeRun } from '../functions/whole-run.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 
-interface Case { k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; batch?: number; part?: number; after_record?: { waits?: string }; plan: { index: string } }
+interface Case { k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; ready_sha256?: string; batch?: number; part?: number; after_record?: { waits?: string }; plan: { index: string } }
 interface Kept { cases?: Case[]; plan_run?: string; plan_dir?: string; volume?: { n: number; result?: string }; whole?: WholeRun; whole_aside?: string[] }
 const readJson = (path: string): any => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const kept = (): Kept => readJson('pipeline.json') ?? {};
@@ -113,8 +113,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const saidOf = new Map<string, string>();
 
   // The runs of all cases in one workbook: in some compiles cases fail there that pass alone, with every plan of theirs or by chance, in some the executor ends such a run at its limit, and in some the Hub gives no judgement of a hand-in.
-  const wholes = new Set<string>(), casesOf = new Map<string, readonly string[]>(), plansOf = new Map<string, Record<string, string>>(), together = of([0, 0.15, 0.4, 0.8], 'fails together'), byChance = of([0, 0.1], 'by chance'), cutShort = of([0, 0, 0.25], 'cut short'), blind = of([0, 0, 0.08], 'blind');
-  let handed: Record<string, string> = {};
+  const wholes = new Set<string>(), begun = new Map<string, { from: number; run: string }>(), casesOf = new Map<string, readonly string[]>(), plansOf = new Map<string, Record<string, string>>(), together = of([0, 0.15, 0.4, 0.8], 'fails together'), byChance = of([0, 0.1], 'by chance'), cutShort = of([0, 0, 0.25], 'cut short'), blind = of([0, 0, 0.08], 'blind');
+  let handed: Record<string, string> = {}, takenUp = 0;
   const w = await makeWorld({
     cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true,
     // What a renewal took along goes on in several commands: a hand-in takes the time of one.
@@ -152,6 +152,13 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     unsent: (asked) => { if (drawn('turned down', asked) >= turnedDown) return undefined; met.add('a workbook is turned down'); return { outcome: of(['target_rejected', 'proven_not_executed'] as const, 'how', asked) }; },
     says: (autoid) => (askedOf(caseOf(autoid)) === 'refused' ? REFUSED : undefined),
     handedIn: (cases, run) => { look(); plansOf.set(run, handed); casesOf.set(run, [...cases]); if (kept().whole && kept().whole!.result === undefined) wholes.add(run); for (const c of kept().cases ?? []) if (cases.includes(c.autoid) && c.stage !== 'ready') wrong.push(`${c.k} is ${c.stage}${c.excluded ? ` (${c.excluded})` : ''} and goes to the devices`);
+      // Where the devices have run all cases together and that was given up, it is not begun anew with the same cases and plans.
+      const series = kept().whole;
+      if (series?.n === 1 && series.result === undefined) {
+        const same = JSON.stringify([version, kept().cases!.flatMap((c) => (c.stage === 'ready' ? [[c.k, c.ready_sha256]] : []))]), earlier = begun.get(same);
+        if (earlier && earlier.from !== series.from && readBefore.has(earlier.run)) wrong.push(`all cases run together again with the plans of ${earlier.run}, which was given up`);
+        begun.set(same, { from: series.from, run });
+      }
       // Until a run of all cases was given up, a case that has passed goes to the devices with all of them only. That of a compile of one batch is a run for the delivery (volume), and the Hub may give no judgement of it: then its parts run. A case
       // that was set aside because nobody answered for it, or the Hub gave no judgement of it, is taken up in a workbook of its own.
       const before = kept(), books = new Set(before.cases?.filter((c) => c.stage === 'ready').map((c) => c.part ?? c.batch ?? 1));
@@ -213,6 +220,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       look();
       const step = tool === 'pipeline.ts' ? words[0]! : tool;
       if (['download-returns.ts', 'assemble-delivery.ts', 'rework', 'reopen', 'renew'].includes(step)) user(step);
+      if (step === 'reopen' && words.includes('--waiting')) takenUp = launch;
       if (step === 'resume' && words.includes('--meanwhile')) met.add('what a renewal took along goes on beside the subagents');
       return step === 'inputs' ? { code: 0, output: JSON.stringify({ schema: 'compile-inputs@1', changed: readJson(join(kept().plan_dir ?? 'plan-run', 'run.json'))?.pack === `x@${version}` ? [] : [{ run: kept().plan_run, what: 'pack' }, ...(manuals(version) ? [{ run: kept().plan_run, what: 'knowledge' }] : [])], unknown: [] }) } : undefined;
     },
@@ -252,7 +260,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (tries !== undefined && tries !== '3' || c.excluded?.startsWith('测试执行第')) wrong.push(`${c.k} is out for “${c.excluded}”`);
       // A decision that stood when the launch began: a case it is on waits for no decision, and is not out without having been worked on with it, unless nothing can be opened for it any more.
       // Nor where the user has ruled its failure a defect of the device. A ruling taken back while a launch runs is out of force for the next one: the last step that reads scope.md may be behind it.
-      const ends = ruled || c.excluded === CLOSING.ruled_defect && tookBack.get(c.k) === launch, decided = c.stage !== 'excluded' || ends || WAITS.has(c.stop_kind as StopKind) || state.volume?.result === 'failed' ? [] : decidedAtStart.get(c.k) ?? [];
+      // A launch takes up once what was decided. Of a case that leaves in the run of all cases after that, the next launch does.
+      const ends = ruled || c.excluded === CLOSING.ruled_defect && tookBack.get(c.k) === launch || takenUp === launch && whole?.result === undefined && whole?.missed.includes(c.k) === true, decided = c.stage !== 'excluded' || ends || WAITS.has(c.stop_kind as StopKind) || state.volume?.result === 'failed' ? [] : decidedAtStart.get(c.k) ?? [];
       if (decided.length) met.add('a case is out although the user has decided on it');
       if (decided.length && (leftForConflict(c.excluded) || decided.some((words) => !c.told?.includes(words)))) wrong.push(`${c.k} is out for “${c.excluded}”, and nobody was sent for it with what the user had decided before the launch began: ${decided.join('; ')}`);
       // A line that stood when the launch began: only where a step that opens a run, or the end of the compile, came after it can it have been read. It is about no run that was set aside with a run of all cases.
