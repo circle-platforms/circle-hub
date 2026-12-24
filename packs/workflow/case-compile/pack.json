@@ -179,8 +179,8 @@
     },
     {
       "path": "functions/authoring-brief.ts",
-      "sha256": "90f259aa598460c5fad990d2c3dd2d99a52a216661efe55f1b643d16d49cde4b",
-      "size": 110615
+      "sha256": "4255cffde4c164980bf71ea062c5bda594465d858888baf10432c93ba02c3022",
+      "size": 109670
     },
     {
       "path": "functions/batch-runs.ts",

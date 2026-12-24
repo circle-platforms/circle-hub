@@ -233,26 +233,17 @@ function readOnlyForm(knowledge: BriefKnowledge, prefix: string, path: string): 
 }
 
 /**
- * The draft of one case before its writer: plan-ir@1 with the item, the expected results and their slots. What the plan of the Hub has beside
- * these is written when the draft is lowered. `observed`: the managed calls of the run carry criteria of their own, and the program binds the
- * expected results to those.
+ * The draft of one case before its writer: plan-ir@1 with the item and the expected results. What the plan of the Hub has beside these is
+ * written when the draft is lowered, the slots of the recomposition as well: a draft that has them is taken at its word (plan-defaults.ts).
+ * `observed`: the managed calls of the run carry criteria of their own, and the program binds the expected results to those.
  */
 export function planShell(item: unknown, observed = false): Record<string, unknown> | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   if (!isRecord(item) || typeof item.id !== 'string' || !fields) return null;
-  const record = recompositionRecordOf(item), rows = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter(isRecord) : []);
   const references = observed ? [] : expectedNodes(fields).map((node) => node.reference);
-  const atoms = rows(isRecord(record) && isRecord(record.traceability) ? record.traceability.source_atoms : null);
-  const slots = observed ? [] : rows(isRecord(record) && isRecord(record.expected_results) ? record.expected_results.slots : null).filter((slot) => typeof slot.slot_id === 'string');
-  // In a plan with steps the id of an assertion is its position in expects.
-  const assertions = (slot: Record<string, unknown>): string[] => {
-    const said = atoms.find((atom) => atom.id === slot.atom_id)?.quote_ref;
-    return references.flatMap((reference, at) => reference === said ? [String(at + 1)] : []);
-  };
   return {
     schema: 'plan-ir@1', item: item.id, handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', steps: [],
     expects: references.map((reference) => ({ locator: { reference } })),
-    ...(slots.length ? { slot_bindings: slots.map((slot) => ({ slot: slot.slot_id, assertions: assertions(slot) })) } : {}),
   };
 }
 
@@ -267,7 +258,7 @@ function planShellLines(shell: Record<string, unknown>, nodes: ReadonlyArray<{ r
   const said = expects.map((row, at) => [String(at + 1), ...nodes.filter((node) => node.reference === row.locator.reference).slice(0, 1).map((node) => JSON.stringify(node.text))].join(' '));
   return [
     `One JSON file per item: a draft in the format plan-ir@1 (fields in tools/plan-ir.md). check-plan.ts makes of it the plan that the Hub takes and writes bucket (the test environment${bed === null ? '' : ` ${bed}`}), recomposition, replacements, quote.text and cleanup into that; a draft with one of these fields is refused.${
-      said.length ? ` Filled in are the item, one entry of expects for each expected result (${said.join(', ')}) and the slots these answer. Still empty are text (one sentence on the plan), address_bindings and steps, and an entry of expects needs after, the number of the step whose output it checks. An assertion id in slot_bindings is the position in expects; in a plan with blocks it is the id of the assertion.` : ' Filled in is the item; text is one sentence on the plan.'
+      said.length ? ` Filled in are the item and one entry of expects for each expected result (${said.join(', ')}). Still empty are text (one sentence on the plan), address_bindings and steps, and an entry of expects needs after, the number of the step whose output it checks.` : ' Filled in is the item; text is one sentence on the plan.'
     } Use op:"not_found" for absence/no-residue checks, and model checkpoints only when an expected node has no literal declaration.`,
     '',
     '```json', JSON.stringify(shell, null, 2), '```',
