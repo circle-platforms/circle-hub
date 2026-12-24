@@ -74,10 +74,9 @@ test('the calls of a step stand by what they send; those of a partition only for
   const inside = structuredClone(briefOf());
   inside.materials.original_case.execution = { path: [], claims: [{ segment: { named: false }, quote: '分区内' }], scope: null, calls: [] };
   const partition = writerTask({ brief: inside, knowledge });
-  // The check of the plan sent back every line that a method of the whole device sent in such a case, and the list named these methods with those of the partition.
-  assert.ok(partition.includes('The author works inside a partition.') && partition.includes('- a line on the command line of a device: SEAT_0: cmd_seg_config\n- a line in the shell'), partition);
-  assert.ok(writerTask({ brief: inside, knowledge, outside: true }).includes('SEAT_0: cmd_seg_config\n- a command that the product has only outside a partition: SEAT_0: cmd_enable, cmd_config\n'));
-  assert.ok(!writerTask({ brief: briefOf(), knowledge, outside: true }).includes('outside a partition'));
+  // The check takes two methods of the whole device in such a case, for a line that only reads, and sends the plan back for any other line: the list named these methods with those of the partition.
+  assert.ok(partition.includes('The author works inside a partition.') && partition.includes('- a line on the command line of a device: SEAT_0: cmd_seg_config\n- a line that only reads, outside the partition: SEAT_0: cmd_enable, cmd_config\n- a line in the shell'), partition);
+  assert.ok(!text.includes('outside the partition') && !writerTask({ brief: inside, knowledge, calls: CALLS.filter((call) => !call.method.startsWith('cmd_seg_')) }).includes('outside the partition'));
   assert.match(partition, /CLI_LEVEL_ENABLE, sent with cmd_seg_config:/, 'the only method there is inside');
 });
 

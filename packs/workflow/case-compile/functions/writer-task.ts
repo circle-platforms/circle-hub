@@ -46,8 +46,6 @@ export interface WriterTaskInput {
   calls: readonly AllowedCall[]; checks: RunChecks | null; references: readonly string[]; tools: ToolLines; workDir: string; scope: string;
   /** Command lines beside those of the recomposition whose signature the writer may need: those of the last plan, and those an analysis asked to be looked at. */
   lines: readonly string[];
-  /** The product has commands that run outside a partition alone. */
-  outside?: boolean;
 }
 
 
@@ -218,16 +216,16 @@ function checkLines(checks: RunChecks | null): string[] {
 
 const has = (role: string) => (call: AllowedCall): boolean => Object.values(call.parameters).includes(role);
 /**
- * The calls a step of this case can make, by what they send. The methods of a partition are there for a case in one, whose other lines go to a device outside it only where the product has commands that run there alone:
- * listed with them, the methods of the whole device were taken, and the check sent the plan back. What only the program writes is left out.
+ * The calls a step of this case can make, by what they send. The methods of a partition are there for a case in one. Of the others the check takes two there, for a line that only reads (legacyPartitionGaps): listed with those
+ * of the partition they were taken for any line, and the check sent the plan back. What only the program writes is left out.
  */
 function callLines(input: WriterTaskInput): string[] {
   const inside = isSegmentScoped(input.brief?.materials.original_case.execution), partition = (call: AllowedCall): boolean => call.method.startsWith('cmd_seg_'), split = inside && input.calls.some(partition);
   const line = has('device_cli'), outside = (call: AllowedCall): boolean => split && line(call) && !partition(call);
-  const calls = input.calls.filter((call) => !has('literal_assertion')(call) && !has('cell_source')(call) && (inside || !partition(call)) && (!outside(call) || input.outside === true && ['cmd_config', 'cmd_enable'].includes(call.method)));
+  const calls = input.calls.filter((call) => !has('literal_assertion')(call) && !has('cell_source')(call) && (inside || !partition(call)) && (!outside(call) || ['cmd_config', 'cmd_enable'].includes(call.method)));
   if (!calls.length) return [];
   const kinds: Array<[string, (call: AllowedCall) => boolean]> = [
-    ['a line on the command line of a device', (call) => line(call) && !outside(call)], ['a command that the product has only outside a partition', outside],
+    ['a line on the command line of a device', (call) => line(call) && !outside(call)], ['a line that only reads, outside the partition', outside],
     ['a line that only reads, in the Linux shell of a device', has('device_readonly_shell')],
     ['a line in the shell of a test host', has('host_shell')], ['a wait of so many seconds', has('wait')], ['a Python script on a test host', has('script_name')]];
   const rest = calls.filter((call) => !kinds.some(([, is]) => is(call)));
