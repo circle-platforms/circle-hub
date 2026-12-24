@@ -1,5 +1,6 @@
 // A synthetic world for workflows/compile-flow.js using the real pipeline.ts and delivery tools in a scratch directory.
 import '../../../../hub/testing/own-folder.ts';
+import type { EffectOutcome } from '../../../../contracts/generated/vocabulary.ts';
 import { RETURNS_FORMAT } from '../functions/returns-format.ts';
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -69,7 +70,7 @@ export interface Options {
   /** `run` counts the runs that are read, and one that is read again after a cut counts once more. `merge` is the run itself. */
   verdict?: (run: number, autoid: string, plan: string, merge: string) => string;
   /** A run that puts nothing on a device: the Hub does not send it, with the fact it gives, or the executor turns the whole workbook down, of which the Hub gives none (`outcome`). */
-  unsent?: (asked: number, cases: readonly string[]) => string | { fact: string; next_action?: string } | { outcome: 'target_rejected' | 'proven_not_executed' } | undefined; abortedRun?: boolean;
+  unsent?: (asked: number, cases: readonly string[]) => string | { fact: string; next_action?: string } | { outcome: EffectOutcome } | undefined; abortedRun?: boolean;
   /** A run of which the Hub does not know what came of it, as long as this says so ('unknown'), and one that an administrator has settled without a result ('settled'). */
   lost?: (run: string, asked: number) => 'unknown' | 'settled' | undefined;
   cleanupProbe?: { device: string; bed?: string; command: string };

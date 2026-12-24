@@ -270,7 +270,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const env: NodeJS.ProcessEnv = { ...process.env, TZ: 'UTC', NODE_COMPILE_CACHE: COMPILE_CACHE };
   delete env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS;
   if (options.width !== undefined) env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = String(options.width);
-  let analysing = 0, mostAnalysing = 0, resubmissions = 0;
+  let analysing = 0, mostAnalysing = 0, resubmissions = 0, drafts = 0;
   let roots: FlowRun['roots'], revising: Promise<NonNullable<FlowRun['roots']>> | undefined;
   // The pause before the flow hands plans in again is minutes long; a story waits a second of it.
   const expand = (command: string): string => command.replace(/ --after-sec \d+/, ' --after-sec 1').replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', options.plumb?.url ?? '%PLUMB_URL%').replaceAll('%PLUMB_API_KEY%', options.plumb?.key ?? '%PLUMB_API_KEY%');
@@ -396,7 +396,9 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       // command), which the quote check of the pack reads: the two ways a reference of a real plan is read
       const entry = citedEntry(join(folder, st.plan_dir), step);
       if (entry !== null) { data.steps[2].precondition_source = entry; cited.add(entry.reference.slice(5, 69)); }
-      const plan: any = { text: '合成计划' + heavy(options.weight?.plan), quotes: [data.expects[0].quote, ...(entry === null ? [] : [entry])], data };
+      // One whose plan is sent back each time writes another each time: the same plan is not audited again.
+      const anew = failsBusiness(String(c.autoid), 'changed_verdict') ? ' ' + ++drafts : '';
+      const plan: any = { text: '合成计划' + anew + heavy(options.weight?.plan), quotes: [data.expects[0].quote, ...(entry === null ? [] : [entry])], data };
       // The local tool defers top-level claim quotation checks to the Hub. Keep the real reference but change its text.
       if (failsBusiness(String(c.autoid), 'invalid_quote')) plan.quotes.push({ reference: data.expects[0].quote.reference, text: '合成引文不在来源中' });
       attachRecompositionFields({ id: item.id, fields: { recomposition: proof } }, proof.receipt, plan.data);
@@ -408,7 +410,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     if (kind === '审计') {
       const autoid = String(caseOf(k).autoid);
       if (failsBusiness(autoid, 'missing_verdict')) return 'done';
-      // A plan sent back is written and audited once more. The scripted writer hands in the same plan, so this auditor keeps to its verdict.
+      // A plan sent back is written and audited once more, and this auditor keeps to its verdict.
       const changed = options.businessFailures?.[autoid] === 'changed_verdict';
       const audits = join('cases', k, 'audit'), names = readdirSync(join(folder, audits));
       const pending = names.filter((name) => name.endsWith('.brief.json') && !names.includes(name.replace(/\.brief\.json$/, '.verdict.json'))).sort();

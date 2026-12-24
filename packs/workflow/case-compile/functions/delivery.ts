@@ -76,8 +76,8 @@ export interface ExportedJob { job: string; verification_run: string; plan_run: 
  * The outcomes of a job that put nothing on a device: the Hub did not send it, or the executor did not take the workbook, or is known not to have run it. The Hub tries each of them again when the same plans are handed
  * in once more, so the workflow does the same after any of them.
  */
-const NOT_ON_A_DEVICE: ReadonlySet<unknown> = new Set<EffectOutcome>(['not_dispatched', 'target_rejected', 'proven_not_executed']);
-export const reachedNoDevice = (outcome: unknown): boolean => NOT_ON_A_DEVICE.has(outcome);
+const NOT_ON_A_DEVICE: Partial<Record<EffectOutcome, true>> = { not_dispatched: true, target_rejected: true, proven_not_executed: true };
+export const reachedNoDevice = (outcome: unknown): boolean => Object.hasOwn(NOT_ON_A_DEVICE, String(outcome));
 export function neverReachedBed(run: string, jobs: readonly ExportedJob[]): boolean {
   const own = jobs.filter((job) => job.verification_run === run);
   return own.length > 0 && own.every((job) => job.ended === 'done' && reachedNoDevice(job.outcome));
