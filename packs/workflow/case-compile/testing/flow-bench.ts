@@ -12,6 +12,7 @@ import { basename, dirname, join } from 'node:path';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { COMMAND_CATALOG, QUOTE } from '../functions/test-support.ts';
 import { caseGroup, frozenRun, writeDownload } from './frozen-run.ts';
+import { assertStepName, stageOf, taskOf } from './step-names.ts';
 import { parseRunJobs } from '../functions/delivery.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
@@ -230,6 +231,7 @@ export async function makeWorld(options: Options = {}) {
     try {
       commands.push(command); labels.push(opts.label ?? '');
       assert.ok(opts.timeout !== undefined && opts.timeout <= 600 && opts.label, 'each command names itself and takes at most what a command may');
+      assertStepName(opts.label);
       const [first, ...rest] = command.split('\n'), heredoc = first!.endsWith(" <<'EOF'");
       const line = first!.replace(/^\(echo [^)]*\) \| /, '');
       const words = wordsOf(heredoc ? line.slice(0, -" <<'EOF'".length) : line);
@@ -412,7 +414,7 @@ export async function makeWorld(options: Options = {}) {
   };
 
   const agent = async (prompt: string, opts: { agentType?: string; label?: string; phase?: string; schema?: object; model?: string; maxDurationMs?: number }): Promise<unknown> => {
-    const label = opts.label!;
+    const label = taskOf(opts.label!);
     const refusal = options.refuses?.(opts.agentType ?? '', label);
     if (refusal !== undefined) throw new Error(refusal);
     if (opts.agentType === 'failure-attribution:failure-attributor') {
@@ -423,7 +425,7 @@ export async function makeWorld(options: Options = {}) {
     }
     const [kind, k] = label.split(' ') as [string, string];
     assert.equal(opts.agentType, kind === '重组' ? 'case-compile:compile-recomposer' : kind === '编写' ? 'case-compile:compile-writer' : 'case-fidelity:fidelity-auditor');
-    assert.equal(opts.phase, kind); started.push(label);
+    assert.equal(stageOf(opts.phase!), kind); started.push(label);
     const start = started.filter((name) => name === label).length;
     working++; most = Math.max(most, working);
     await new Promise((done) => setTimeout(done, 1));
@@ -445,8 +447,8 @@ export async function makeWorld(options: Options = {}) {
   await mkdir('records', { recursive: true });
   if (options.card !== false) await writeFile('scope.md', '# 使用者原话，由主会话记录\n\n整份脑图。\n');
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
-  const source = readFileSync(FLOW, 'utf8'), body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', source.replace(/^export const meta = /, 'const meta = '));
-  return { dir, run: async (args: Record<string, unknown>) => (await body(agent, execute, args, (line: string) => logs.push(line), (title: string, said?: { total?: number }) => { phases.push(title); if (said?.total !== undefined) totals[title] = said.total; })) as Record<string, unknown>, commands, labels, logs, phases, totals, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, exported, most: () => most, source };
+  const source = readFileSync(FLOW, 'utf8'), titles = new Set([...source.slice(0, source.indexOf('\n}\n')).matchAll(/\{ title: '([^']+)' \}/g)].map((m) => m[1]!)), body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', source.replace(/^export const meta = /, 'const meta = '));
+  return { dir, run: async (args: Record<string, unknown>) => (await body(agent, execute, args, (line: string) => logs.push(line), (title: string, said?: { total?: number }) => { assert.ok(titles.has(title), title); const stage = stageOf(title); phases.push(stage); if (said?.total !== undefined) totals[stage] = said.total; })) as Record<string, unknown>, commands, labels, logs, phases, totals, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, exported, most: () => most, source };
 }
 
 /** Two commands can run side by side in the one process of a test, and each has an output of its own. */

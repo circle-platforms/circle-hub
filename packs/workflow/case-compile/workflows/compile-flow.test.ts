@@ -65,8 +65,9 @@ test('workflow metadata, VM determinism, generated vocabulary labels, and comman
   assert.equal(/^export const meta = \{[\s\S]*?\bname:\s*['"]([A-Za-z0-9][A-Za-z0-9_-]{0,63})['"]/.exec(SOURCE.slice(0, 4000))?.[1], 'compile-flow');
   const stripped = SOURCE.replace(/^\/\/.*$/gm, '');
   for (const p of [/\bimport\b/, /\brequire\(/, /Date\.now|new Date\b|\bDate\(/, /Math\.random/, /Intl\.\w+\(\s*\)/, /setTimeout|setInterval/, /process\./]) assert.ok(!p.test(stripped), String(p));
-  const titles = new Set(meta.phases.map((p) => p.title));
-  for (const used of [...SOURCE.matchAll(/phase\('([^']+)'\)|phase:\s*'([^']+)'/g)].map((m) => (m[1] ?? m[2])!)) assert.ok(titles.has(used), used);
+  const titles = new Set(meta.phases.map((p) => p.title)), used = [...SOURCE.matchAll(/phase\('([^']+)'[,)]|phase:\s*'([^']+)'|title: '([^']+)', doing:/g)].map((m) => (m[1] ?? m[2] ?? m[3])!);
+  assert.deepEqual([...new Set(used)].filter((title) => !titles.has(title)), []);
+  assert.deepEqual([...titles].filter((title) => !used.includes(title)), [], 'a phase that is declared is entered');
   assert.ok(!existsSync(new URL('./compile-loop.js', import.meta.url)));
   const words = /const WORD = \{ invalid: '([^']+)', missing: '([^']+)', denied: '([^']+)', occupied: '([^']+)', unavailable: '([^']+)' \}/.exec(SOURCE)!;
   assert.deepEqual([words[1], words[2], words[3], words[4], words[5]], ['invalid_parameters', 'not_found', 'permission_denied', 'occupied', 'temporarily_unavailable'].map((c) => labelOf('call_error_category', c as any)));
@@ -325,7 +326,7 @@ test('a launch that finds the flow stopped at a dispatch the Hub did not send re
   assert.deepEqual(shape(second).slice(0, 6), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts checkpoint', 'submit-plans.ts', 'pipeline.ts position', 'download-returns.ts'], 'the launch asks the Hub first (decision 236); the checkpoint is saved before the plans go out, and they go out before the refusal is read again');
   assert.deepEqual([ranTool(second, 'submit-plans.ts'), ranTool(second, 'open-merge.ts'), world.resubmits.slice(3)], [1, 0, [{ run: MERGE_RUN, model: 'synthetic-model', plans: 'plans-1' }]], 'the plans go once, as they are, and nothing is merged again');
   assert.equal(word(resubmit, '--timeout-sec'), '480');
-  assert.equal(world.labels[mark + second.indexOf(resubmit)], '重新启动后原样重新提交自动化用例 ' + MERGE_RUN);
+  assert.equal(world.labels[mark + second.indexOf(resubmit)], '正在重新提交自动化用例，上次没有发到设备');
   assert.ok(world.logs.includes('上次停在没有发到设备的测试执行上，这次重新启动：已原样重新提交 1 次（' + MERGE_RUN + '），再读取设备输出'), world.logs.join('\n'));
   assert.equal(readJson('compile-checkpoint.json').relaunch_resubmits[MERGE_RUN], 'returns-5');
 });
@@ -1709,7 +1710,7 @@ test('a delivery run waits for the plan that takes the place of one the Hub refu
   assert.deepEqual([done.status, workbooks(w), writersOf(w, 1).length, caseOf(1).device_rounds, caseOf(1).unwritten_rounds, readJson('pipeline.json').volume], ['done', ['012', '1', '012'], 3, 1, 1, { n: 1 }], String(done.reason));
 
   // The first batch is refused while the last case of the second is still written: the others of it run when the writing is over, and case 1 in the next round.
-  const early = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, refuse: refusesCaseOne('plan', (nth) => nth === 1), ends: async (label, start) => { if (label.startsWith('编写 03') && start === 1) for (let n = 0; n < 2000 && !early.labels.includes('合并（第 2 步）'); n++) await new Promise((resolve) => setTimeout(resolve, 5)); return true; } });
+  const early = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, refuse: refusesCaseOne('plan', (nth) => nth === 1), ends: async (label, start) => { if (label.startsWith('编写 03') && start === 1) for (let n = 0; n < 2000 && ranTool(early.commands, 'open-merge.ts') < 2; n++) await new Promise((resolve) => setTimeout(resolve, 5)); return true; } });
   const ended = await early.run(startArgs());
   assert.deepEqual([ended.status, workbooks(early).flatMap((one) => [...one]).sort(), early.deviceRuns.n, stages()], ['done', ['0', '0', '1', '1', '2', '3'], 4, Array(4).fill('ready')], String(ended.reason) + workbooks(early).join(' '));
 });
