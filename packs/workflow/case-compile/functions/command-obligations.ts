@@ -330,11 +330,18 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
    }
    rest.push(step);
   }
-  // Whether each configuration has an undo command of its own among the written ones, wherever it stands. Only then can the order be what is wrong.
-  const spare=[...rest],allWritten=ordered.every(operation=>{const at=spare.findIndex(step=>inverseProblem(operation,step)===null);if(at<0)return clearsLater(operation);spare.splice(at,1);return true;});
-  let next=0;
-  for(const operation of ordered){
-   if(next<rest.length&&inverseProblem(operation,rest[next])===null){next++;continue;}
+  type Written=typeof own[number];
+  const undoes=(operation:typeof main[number],step:Written|undefined)=>step!==undefined&&inverseProblem(operation,step)===null;
+  // A left-over step that is the declared inverse of a live configuration of the same device stands out of reverse order; only
+  // one that undoes nothing still live there is without an executed command.
+  const leftOver=(extra:Written)=>{
+   const undone=ordered.find(operation=>undoes(operation,extra));
+   note(extra.pointer,undone?`清理步骤是第 ${ordinal(undone.pointer)+1} 步配置“${undone.line}”的撤销命令，但不在同一设备的逆序位置：同一设备上后执行的配置先清理`:'清理段含没有对应执行命令的额外配置操作'+(extra.line?`：“${extra.line}”不是本设备任何配置的声明撤销命令`:'')+(runnerOwned.length?`；本设备 ${runnerOwned.length} 条配置由执行器清理收尾，不用写清理，删掉这步`:''),
+    undone?`this cleanup undoes "${undone.line}" at ${placeOf(undone.pointer)}, but not at its place in reverse order: on one device, what was configured later is cleaned up first`:'the cleanup has a further configuring command that matches no command the plan runs'+(extra.line?`: "${extra.line}" is not the declared undo command of any configuration of this device`:'')+(runnerOwned.length?`; the executor itself cleans up ${runnerOwned.length} configuring command(s) of this device, which need no cleanup in the plan: remove this step`:''));
+  };
+  const placed=new Set<Written>();let next=0;
+  for(const [n,operation]of ordered.entries()){
+   if(undoes(operation,rest[next])){placed.add(rest[next++]);continue;}
    if(clearsLater(operation))continue;
    if(proposed){
     // With no written cleanup, only a single fully parsed inverse is an automatic choice.
@@ -350,19 +357,17 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
     proposed.set(operation.pointer,candidate&&modifies(candidate)?candidate:{no_undo:inverseProblem(operation,undefined)?.english??'no undo command is known for it',forms});
     continue;
    }
-   const problem=inverseProblem(operation,rest[next]),undo=problem&&allWritten&&rest.find(step=>inverseProblem(operation,step)===null);
-   // All the undo commands can be there and only their order be wrong: told that three commands had no cleanup, a writer read the source of this check to find out what it lacked.
-   if(undo)note(operation.pointer,`配置命令“${operation.line}”的撤销命令“${undo.line}”写了，但不在逆序的位置：同一台设备上，后执行的配置先撤销`,`the undo "${undo.line}" of "${operation.line}" is written, but not at its place: on one device, what was configured later is undone first`,'fail',problem.obligation);
+   // An undo command that is missing, or one too many, moves none of the others from its place, and all of them can be there and only their order be wrong: told that three commands had no cleanup, a writer read the
+   // source of this check to find out what it lacked.
+   const undo=rest.find(step=>!placed.has(step)&&undoes(operation,step)),at=undo?rest.indexOf(undo):-1,isLater=(step:Written|undefined)=>ordered.slice(n+1).some(later=>undoes(later,step));
+   while(next<at&&!isLater(rest[next]))leftOver(rest[next++]);
+   if(undo&&next===at){placed.add(undo);next++;continue;}
+   const lacks=!undo&&isLater(rest[next]),problem=inverseProblem(operation,lacks?undefined:rest[next]);
+   if(undo)note(operation.pointer,`配置命令“${operation.line}”的撤销命令“${undo.line}”写了，但不在逆序的位置：同一台设备上，后执行的配置先撤销`,`the undo "${undo.line}" of "${operation.line}" is written, but not at its place: on one device, what was configured later is undone first`,'fail',problem?.obligation);
    else if(problem)note(problem.pointer,problem.message,problem.english,problem.verdict,problem.obligation);
-   next++;
+   if(!lacks)next++;
   }
-  // A left-over step that is the declared inverse of a live configuration of the same device stands out of reverse order; only
-  // one that undoes nothing still live there is without an executed command.
-  for(const extra of rest.slice(next)){
-   const undoes=ordered.find(operation=>inverseProblem(operation,extra)===null);
-   note(extra.pointer,undoes?`清理步骤是第 ${ordinal(undoes.pointer)+1} 步配置“${undoes.line}”的撤销命令，但不在同一设备的逆序位置：同一设备上后执行的配置先清理`:'清理段含没有对应执行命令的额外配置操作'+(extra.line?`：“${extra.line}”不是本设备任何配置的声明撤销命令`:'')+(runnerOwned.length?`；本设备 ${runnerOwned.length} 条配置由执行器清理收尾，不用写清理，删掉这步`:''),
-    undoes?`this cleanup undoes "${undoes.line}" at ${placeOf(undoes.pointer)}, but not at its place in reverse order: on one device, what was configured later is cleaned up first`:'the cleanup has a further configuring command that matches no command the plan runs'+(extra.line?`: "${extra.line}" is not the declared undo command of any configuration of this device`:'')+(runnerOwned.length?`; the executor itself cleans up ${runnerOwned.length} configuring command(s) of this device, which need no cleanup in the plan: remove this step`:''));
-  }
+  for(const extra of rest.slice(next))leftOver(extra);
   covered?.push(...runnerOwned);
  }
  return gaps;

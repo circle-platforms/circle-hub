@@ -40,10 +40,12 @@ test('a cleanup that is missing, wrong or cannot be written is said to both read
  // Both undo commands are there, one before the other: only their order is wrong.
  const swapped=gapsOf([POOL,'demo feature on',cleanup('no demo pool add a'),cleanup('demo feature off')]);
  assert.deepEqual(swapped.map(gap=>gap.english),['the undo "demo feature off" of "demo feature on" is written, but not at its place: on one device, what was configured later is undone first',`the undo "no demo pool add a" of "${POOL}" is written, but not at its place: on one device, what was configured later is undone first`]);
- // One undo command is missing, and what is left stands in the right order: only the missing one is named.
- const lacking=gapsOf([POOL,'demo feature on',cleanup('no demo pool add a')]);
- assert.equal(lacking.some(gap=>/not at its place: on one device/.test(gap.english??'')),false);
- saidToBoth(lacking.slice(0,1),['配置命令 /commands/demo/feature 缺同设备、逆序的清理操作（声明的枚举互逆：demo feature off）']);
+ // One undo command is missing or one is too many, and the others stand in the right order: only that one is named.
+ const FEATURE='配置命令 /commands/demo/feature 缺同设备、逆序的清理操作（声明的枚举互逆：demo feature off）',off=cleanup('demo feature off'),shut=cleanup('demo relay disable');
+ saidToBoth(gapsOf([POOL,'demo feature on',cleanup(UNDO)]),[FEATURE]);
+ saidToBoth(gapsOf([POOL,'demo feature on','demo relay enable',shut,cleanup(UNDO)]),[FEATURE]);
+ for(const undos of [[shut,off,cleanup(UNDO)],[off,shut,cleanup(UNDO)],[off,cleanup(UNDO),shut]])saidToBoth(gapsOf([POOL,'demo feature on',...undos]),['清理段含没有对应执行命令的额外配置操作：“demo relay disable”不是本设备任何配置的声明撤销命令']);
+ assert.deepEqual(gapsOf([POOL,'demo feature on','demo relay enable',cleanup(UNDO),off]).map(gap=>/ has no cleanup | is written, but not at its place/.exec(gap.english)?.[0]),[' has no cleanup ',' is written, but not at its place',' is written, but not at its place'],'one is missing, and the other two stand in the wrong order');
  saidToBoth(gapsOf([POOL,cleanup('no demo pool add b')]),['配置命令 /commands/demo/pool/add 在逆序位置的清理参数不等于声明的前导身份参数：no demo pool add a']);
  const open={inverse_rules:[{source_prefix:'/commands/demo/pool',inverse_prefix:'/commands/no/demo/pool'}]};
  const several=gapsOf([POOL,cleanup('no demo pool add b')],catalogWith({'no demo pool add':[[native('string')],[native('string'),native('int')]]},open));
@@ -55,9 +57,9 @@ test('a cleanup that is missing, wrong or cannot be written is said to both read
 test('a cleanup at the wrong place is said to both readers, and the English one names the other step by its pointer',()=>{
  const origins=[{origin:'/blocks/4/call'},{origin:'/blocks/5/call'},{origin:'/blocks/6/call'}];
  for(const [steps,at] of [[undefined,'/steps/0'],[origins,'/blocks/4/call']] as const){
-  const late=gapsOf([POOL,cleanup('demo lamp dim'),cleanup(UNDO)],catalog,{steps:steps as never});
-  assert.equal(late.length,2);saidToBoth(late.slice(1),['清理步骤是第 1 步配置“demo pool add a 1”的撤销命令，但不在同一设备的逆序位置：同一设备上后执行的配置先清理']);
-  assert.equal(late[1]!.english,`this cleanup undoes "demo pool add a 1" at ${at}, but not at its place in reverse order: on one device, what was configured later is cleaned up first`);
+  const late=gapsOf([POOL,cleanup(UNDO),cleanup(UNDO)],catalog,{steps:steps as never});
+  saidToBoth(late,['清理步骤是第 1 步配置“demo pool add a 1”的撤销命令，但不在同一设备的逆序位置：同一设备上后执行的配置先清理']);
+  assert.equal(late[0]!.english,`this cleanup undoes "demo pool add a 1" at ${at}, but not at its place in reverse order: on one device, what was configured later is cleaned up first`);
   const runner={source:'fixture/clear',sha256:'a'.repeat(64),pinned:true,objects:['D'],rules:[{prefixes:['demo switch'],clears:['clear demo all'],line:7}]};
   const cleared=gapsOf(['demo switch on','clear demo all','demo switch off'],catalogWith({'clear demo all':[[]]},{read_only:['/commands/clear']}),{runner,steps:steps as never});
   saidToBoth(cleared,['清除“clear demo all”之前必须先执行同设备的产品声明撤销命令“demo switch off”；第 1 步“demo switch on”仍未撤销']);
