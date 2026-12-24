@@ -929,8 +929,8 @@
     },
     {
       "path": "functions/scope-delivery.ts",
-      "sha256": "f13f47b07989d55a4bb76b9ae6439a1f5a02d5dca254dd9e494b268571c40346",
-      "size": 42180
+      "sha256": "60b5aaf3226c97b04382b652daec66ced6c3e267828e1617c4a2145398859abc",
+      "size": 42187
     },
     {
       "path": "functions/scope.ts",
@@ -1469,8 +1469,8 @@
     },
     {
       "path": "tools/assemble-scopes.ts",
-      "sha256": "ba85f2d300990196babaab9a653aa8ee988c71ce2d90daad9a0eb1666609c004",
-      "size": 24571
+      "sha256": "6ac0c6a201afc94202f873795807664b48fffe3552be86a347fbd9f71110db67",
+      "size": 24670
     },
     {
       "path": "tools/authoring-brief.ts",

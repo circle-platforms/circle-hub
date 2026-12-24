@@ -31,7 +31,7 @@ import { stopCause, stopJudged } from './root-cause.ts';
 import { failCall, isRecord } from './text.ts';
 
 /** The workbook names the delivery of a scope holds: case.xlsx, and where there are several case-1.xlsx and so on beside it (put-together.ts names them). */
-const WORKBOOK_NAME = /^case(?:-[1-9][0-9]*)?\.xlsx$/;
+export const WORKBOOK_NAME = /^case(?:-[1-9][0-9]*)?\.xlsx$/;
 export const relativePath = (...parts: string[]): string => parts.filter((part) => part !== '').join('/');
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
