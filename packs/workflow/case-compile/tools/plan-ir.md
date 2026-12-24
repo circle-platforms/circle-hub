@@ -32,8 +32,8 @@ manual_cleanup_blocks: array — With cleanup_mode manual: the undo of each comm
   description: string (non-empty)
   author_step_refs: array (minItems 1) of string (non-empty)
   precondition_locator: Quote locator (see section below) — As in steps[]
-  reason*: string (non-empty)
-  rationale*: string (non-empty)
+  reason: string (non-empty)
+  rationale: string (non-empty)
 slot_bindings: array — Leave it out: the program binds the slots of the recomposed record to the checks of the expected result they stand for, items:
   slot*: string (non-empty) — Id of a slot in the recomposed record
   assertions*: array (minItems 1) of string (non-empty) — Ids of the assertions; in a plan with steps the number of an entry of expects, written as a string

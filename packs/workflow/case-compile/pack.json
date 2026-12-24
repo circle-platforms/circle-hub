@@ -524,13 +524,13 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "a6af83af86921292a5d1390f134e7b7e89c4409f0ba80e8d5fe8e71b0aa16fd2",
-      "size": 90503
+      "sha256": "775c91ec81c9759c2d7f0b365c230ec6d629c532476b8e55866382bea37e33de",
+      "size": 90100
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
-      "sha256": "ba9bb38869096daa5476098e42572eff5bdead7c69ecaf7d8ca75deccd3fc564",
-      "size": 18448
+      "sha256": "eb660331cefa12855456b649b2e7fc0d16bd636a374f55f24aa1bcb3a4410439",
+      "size": 18405
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
@@ -774,8 +774,8 @@
     },
     {
       "path": "functions/plan-ir.ts",
-      "sha256": "4951e61d28b4c2eac47d33e8785fb0c51b9014bf0fe80779e1bf435972e096b8",
-      "size": 28102
+      "sha256": "5e427470991e302c6fee356c9213f61e0222d6f9b6165054524d657c0a306cd4",
+      "size": 27905
     },
     {
       "path": "functions/plan-state.ts",
@@ -1454,8 +1454,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "2d22ed597c5c41eb796088f9977570836dbc2b663f9fd90896f2d2d74ea3a8e4",
-      "size": 67911
+      "sha256": "5cf5487f254db7ad37bdf453cd3612b94d43815c8612211d3cbfe952bf45d78c",
+      "size": 67717
     },
     {
       "path": "tools/contract-lookup.cli.json",
@@ -1594,8 +1594,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "24ee40795c144664a32cd9015899ad06ba88d76e9d01bb8625bc17449af979ea",
-      "size": 16319
+      "sha256": "208b041108ebdecbd2a8d3120c3d93b41b928dec5902cda13a66c71415ad4de2",
+      "size": 16317
     },
     {
       "path": "tools/record-file.md",

@@ -31,7 +31,7 @@ import { blockPointer } from '../functions/blocks.ts';
 import { listedEnglish, listed, PLAN_DATA } from '../functions/refusal-form.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
-import { formProblems, isPlanIr, lowerPlanIrRecord, type PlanReviewFlag } from '../functions/plan-ir.ts';
+import { formProblems, isPlanIr, lowerPlanIrRecord } from '../functions/plan-ir.ts';
 import { gather, wholeBytes, type Gathered } from '../functions/plan-files.ts';
 import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts';
 import { parsedPlanFile } from './submit-plans.ts';
@@ -95,7 +95,6 @@ export interface PlanCheckResult {
   handling: string | null;
   kind: 'flat' | 'blocks' | 'skipped' | null;
   ir_lowered?: boolean;
-  review_flags?: PlanReviewFlag[];
   /** The address that each key of address_bindings got. */
   addresses?: Record<string, string>;
   expansions: string[];
@@ -404,7 +403,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   let written: Record<string, unknown> | null = null, author: unknown = null;
   // A script that Python does not take, or a name that a package lacks, does not keep the rest of the plan from being checked. Its place is one of the file as the writer has it.
   let missing: CheckProblem[] = [];
-  let reviewFlags: PlanReviewFlag[] = [], addresses: Record<string, string> = {};
+  let addresses: Record<string, string> = {};
   if (isPlanIr(expanded.value)) {
     written = expanded.value;
     const preProblems = [...notRead, ...formProblems(expanded.value)];
@@ -422,7 +421,6 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       return { ok: false, file, item, handling, kind: null, ir_lowered: true, disclosure: notChecked(...(lowered.problems.some((row) => row.code === 'missing_input') ? ['lowering' as const] : []), 'hub'), expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...lowered.problems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
     expanded = { value: lowered.value, expansions: expanded.expansions };
-    reviewFlags = lowered.review_flags;
     addresses = lowered.addresses;
   }
 
@@ -519,7 +517,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       item,
       handling,
       kind: slots === null ? null : slots.blocks.length > 0 ? 'blocks' : 'flat',
-      ...(written !== null ? { ir_lowered: true, ...(reviewFlags.length ? { review_flags: reviewFlags } : {}), ...(Object.keys(addresses).length ? { addresses } : {}) } : {}),
+      ...(written !== null ? { ir_lowered: true, ...(Object.keys(addresses).length ? { addresses } : {}) } : {}),
       expansions: expansionsInEnglish(file, expanded.expansions),
       ...(state.coverage !== undefined ? { hub_checks: state.coverage } : {}),
       cleanup_checked: state.cleanupChecked,

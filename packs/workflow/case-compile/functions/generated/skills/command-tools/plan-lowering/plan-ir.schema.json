@@ -129,9 +129,7 @@
         "additionalProperties": false,
         "required": [
           "step_or_block_id",
-          "call",
-          "reason",
-          "rationale"
+          "call"
         ],
         "properties": {
           "step_or_block_id": {

@@ -15,7 +15,7 @@ export type QuoteLocator = { reference: string; line_range?: [number, number]; s
 /** A writer may keep a long text in a file beside its plan: from names it. The program that reads the plan puts it in; the lowering reads no file and takes the text only. */
 export interface IrHostFile { path: string; content?: string; from?: string }
 export interface IrCall { object: string; method: string; args: string[]; keywords: Record<string, string | number>; file?: IrHostFile }
-export interface ManualCleanupSpec { step_or_block_id: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason: string; rationale: string }
+export interface ManualCleanupSpec { step_or_block_id: string; call: IrCall; description?: string; author_step_refs?: string[]; precondition_locator?: QuoteLocator; reason?: string; rationale?: string }
 export interface ModelPlanIr {
   schema: 'plan-ir@1'; item: string; handling: string; reason?: string; text?: string;
   address_bindings?: Record<string, AddressBindingSpec>; cleanup_mode?: CleanupMode; manual_cleanup_blocks?: ManualCleanupSpec[]; slot_bindings?: Array<{ slot: string; assertions: string[] }>;
@@ -49,7 +49,6 @@ export interface PlanLoweringContext {
   requiredInverses?: (operations: readonly CleanupSource[]) => ReadonlyMap<string, string | null | { unread: string | null } | { no_undo: string; forms: string[] }>;
 }
 export interface PlanLoweringProblem { code: string; pointer: string; message: string }
-export interface PlanReviewFlag { block_id: string; pointer: string; code: string; status: 'unconfirmed'; reason: string }
 /**
  * A place in the file a plan was written in. `added` says what the program put the step there in for; a step its writer wrote has none. `made` is the
  * name of the field the program makes from the one that stands there, where a lowered plan has it under another name. `line` is the command of an
@@ -826,14 +825,14 @@ const PLACES = new WeakMap<object, (pointer: string) => WrittenPlace>();
  */
 export const writtenPlaces = (payload: object): ((pointer: string) => WrittenPlace) | undefined => PLACES.get(payload);
 
-/** Deterministically lower a validated ModelPlanIr into Hub slots.schema.json shape + review_flags. addresses: what each key of address_bindings became, which its writer cannot work out: it does not have the seats of the executor. */
-export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; review_flags: PlanReviewFlag[]; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[] } {
+/** Deterministically lower a validated ModelPlanIr into Hub slots.schema.json shape. addresses: what each key of address_bindings became, which its writer cannot work out: it does not have the seats of the executor. */
+export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[] } {
   const guardProblems = assertNoLoweredLiterals(rawIr, { bed: ctx.bed, leases: ctx.leases, now: ctx.now });
   // An address of the environment that is written out keeps nothing else of the plan from being read.
   if (guardProblems.some((row) => row.code !== 'forbidden_bed_literal')) return { ok: false, problems: guardProblems };
   const ir = rawIr as ModelPlanIr;
-  if (ir.handling === 'skipped') return { ok: true, payload: { item: ir.item, handling: 'skipped', ...(ir.reason ? { reason: ir.reason } : {}) }, review_flags: [], addresses: {} };
-  const problems: PlanLoweringProblem[] = [...guardProblems], quotes: Array<{ reference: string; text: string }> = [], review_flags: PlanReviewFlag[] = [];
+  if (ir.handling === 'skipped') return { ok: true, payload: { item: ir.item, handling: 'skipped', ...(ir.reason ? { reason: ir.reason } : {}) }, addresses: {} };
+  const problems: PlanLoweringProblem[] = [...guardProblems], quotes: Array<{ reference: string; text: string }> = [];
   const addrResult = resolveAddressBindings(ir.address_bindings, ctx);
   problems.push(...addrResult.problems);
   const uses: AddressUse[] = [], quotedAt: string[] = [];
@@ -902,7 +901,6 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         coveredIds.add(m.step_or_block_id);
         coveredIds.add(stepId);
         out.push({ id: cleanId, object: call.object, method: call.method, line: call.args[0] ?? '', refs: m.author_step_refs, session, origin: { at: `/manual_cleanup_blocks/${i}` } });
-        review_flags.push({ block_id: cleanId, pointer: `/manual_cleanup_blocks/${i}`, code: 'manual_inverse_unverified', status: 'unconfirmed', reason: m.reason });
       }
     }
     const cli = entries.filter(e => e.line && isCliCall(e.object, e.method));
@@ -1081,5 +1079,5 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   };
   const payload: LoweredPlanPayload = { item: ir.item, handling: 'handled', slots: { plan: [{ text: ir.text ?? '程序由 plan-ir@1 确定性下沉', quotes, data }] } };
   PLACES.set(payload, placesIn(ir, { list: blocks.length ? 'blocks' : 'steps', origins, written, bindings: applied.keys, quotedAt }));
-  return { ok: true, payload, review_flags, addresses: Object.fromEntries(Object.keys(ir.address_bindings ?? {}).map((key) => [key, addrResult.resolved.get(key)!.ip])) };
+  return { ok: true, payload, addresses: Object.fromEntries(Object.keys(ir.address_bindings ?? {}).map((key) => [key, addrResult.resolved.get(key)!.ip])) };
 }

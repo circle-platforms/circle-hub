@@ -98,7 +98,6 @@ test('a problem of a step the program put in names the step it belongs to, and s
  assert.deepEqual(said(w.check(blocks(steps))),[['/blocks/1/call',AT_UNDO+needs]]);
  const manual={cleanup_mode:'manual',manual_cleanup_blocks:[{step_or_block_id:'none',call:device('no demo set'),reason:'r',rationale:'r'}]},given=w.check(flat([FILE,device()],manual));
  assert.deepEqual(given.problems.filter(row=>row.message.includes(needs)).map(row=>[row.pointer,row.message]),[['/manual_cleanup_blocks/0',needs]],'an undo that the writer gave is his own');
- assert.deepEqual(given.review_flags!.map(flag=>flag.pointer),['/manual_cleanup_blocks/0']);
 });
 
 test('a number of a step becomes the pointer of the file in an English text and the number of the file in a Chinese one, also for a step of the program and for one whose undo the writer gave',()=>{
