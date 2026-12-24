@@ -8,6 +8,7 @@ import { commandPath, type BriefKnowledge } from './authoring-brief.ts';
 import { stepsOfLog, type CaseRun, type RunStep } from './device-runs.ts';
 import { failedChecksOfLog, lineSaid, searched } from './failure-packet.ts';
 import { hostFileTexts } from './generated/skills/command-tools/plan-lowering/host-file.ts';
+import { workOf } from './same-plan.ts';
 import { readSlots } from './slots.ts';
 import { commandPassages, type Specification } from './specification.ts';
 import { planDataOf } from './subject.ts';
@@ -55,14 +56,6 @@ function givenBy(plan: unknown): { hosts: string; all: string } | null {
   const steps = read.slots.steps.map((step) => ({ object: step.object, line: [...step.args, ...Object.values(step.keywords ?? {})].map(String).join(' ') })), texts = hostFileTexts(steps), scripts = (read.slots.scripts ?? []).map((script) => script.program);
   return { hosts: [...texts.filter((text, i) => text !== steps[i]!.line), ...scripts].join('\n'), all: [...texts, ...scripts].join('\n') };
 }
-/** What a plan sends and expects, whatever run and audit it carries: two runs were given the same where this is the same. Null where it is no plan. */
-export function workOf(plan: unknown): string | null {
-  const data = isRecord(plan) ? planDataOf(plan) : undefined;
-  if (!isRecord(data)) return null;
-  const { fidelity: _judged, ...work } = data;
-  return JSON.stringify(work);
-}
-
 /** What is known of the case and of the commands: the lines the author wrote, the place of a device command in the locked tree, and what the manual and the bound specifications say of the command there. */
 export interface DefectGround { authored: readonly string[]; placeOf(command: string): string | null; statedOn(place: string): readonly ExpectationSource[] }
 /**

@@ -39,11 +39,41 @@ test('the program says what it has recorded itself, whatever a model wrote of th
   assert.deepEqual(said({ ...unrun, unwritten: true }), [RECORDED_CAUSE.unfit, 'program']);
 });
 
+test('a fault of the compile itself stands in a class of its own, told apart from the cases that failed and from those that were not executed', () => {
+  const fault = (autoid: string): CaseOutcome => ({ autoid, status: 'unrun', history: [], unwritten: true, claims_by_program: ['root_cause'], ended: { by: 'program', compile_fault: true } }), sentence = stopCause('hub_unjudged');
+  const over = { originals: { a: { title: '合成甲', lines: [] }, b: { title: '合成乙', lines: [] }, c: { title: '合成丙', lines: [] } }, notes: { cases: { a: note({ root_cause: '设备不支持合成协议。', attribution: 'target_side' }), b: note({ root_cause: sentence }), c: note({ root_cause: stopCause('no_session') }) } } };
+  const of = (cases: CaseOutcome[]) => input(failed(), undefined, { ...over, assembly: { cases, pass: null, unsuccessful: null, totals: { cases: cases.length, accepted: 0, failed: 0, unsettled: 0, unrun: 0 } } });
+  const made = of([failed(), fault('b'), { ...fault('c'), ended: { by: 'program' } }]), head = '| 编号 | 标题 | 原因 |\n| --- | --- | --- |', lines = replyText('/out', ['delivery_report.md'], made.assembly.cases, made);
+  assert.ok(deliveryReport(made).includes(`测试脑图共 3 条测试用例：通过 0 条，没有通过 1 条，这次没有执行 1 条，因为编译工具的问题没有做完 1 条。\n\n## 没有通过和没有执行的用例\n\n${head}\n| a | 合成甲 | 设备不支持合成协议。 |\n| c | 合成丙 | ${stopCause('no_session')} |\n\n这些原因没有经过人工确认。\n\n## 编译工具的问题\n\n${head}\n| b | 合成乙 | ${sentence} |\n\n## 交付的文件\n`), deliveryReport(made));
+  assert.ok(unsuccessfulReport(made).endsWith(`\n\n## 编译工具的问题\n\n${head}\n| b | 合成乙 | ${sentence} |\n`), unsuccessfulReport(made));
+  assert.ok(lines.includes(`\n\n没有通过和没有执行的 2 条：\n- a 合成甲：设备不支持合成协议。\n- c 合成丙：${stopCause('no_session')}\n\n这些原因没有经过人工确认。\n\n编译工具的问题 1 条：\n- b 合成乙：${sentence}\n`), lines);
+  assert.deepEqual(made.assembly.cases.map((outcome) => caseRecord(made, outcome).compile_fault), [undefined, true, undefined]);
+  assert.equal(junitXmlReport(made).split('<property name="compile_fault" value="true"/>').length, 2);
+  const alone = of([fault('b')]);
+  assert.deepEqual([deliveryReport(alone).match(/^## .*$/gm), unsuccessfulReport(alone).split('\n')[0]], [['## 编译工具的问题', '## 交付的文件'], '# 编译工具的问题 — synthetic']);
+});
+
+test('where the plan that failed has passed as it is in another run, nothing is said against the device or the test case, and a cause that lies in the plan is shown', () => {
+  const both = (over: Partial<CaseOutcome> = {}) => failed({ passed_too: { failed: 'rework-1/returns-1', passed: 'returns-1' }, ...over }), varies = [RECORDED_CAUSE.varies, 'program'];
+  for (const attribution of ATTRIBUTION) assert.deepEqual(said(both(), note({ root_cause: '合成请求发得太早。', attribution })), attribution === 'producer_error' ? ['合成请求发得太早。', 'model'] : varies, attribution);
+  assert.deepEqual([said(both()), said(both({ closing: 'device_defect' }), note({ root_cause: '设备丢弃了合成请求。', attribution: 'target_side' })), said(both({ ended: { by: 'program' } }), note({ root_cause: stopCause('plan_refused') }))], [varies, varies, varies]);
+  // What came to no end after that run, and what the user has ruled, is why the case has no result.
+  assert.deepEqual(said(both({ ended: { by: 'program', compile_fault: true } }), note({ root_cause: stopCause('audit_unanswered') })), [stopCause('audit_unanswered'), 'program']);
+  assert.deepEqual(said(both({ closing: 'ruled_defect' }), note({ root_cause: '设备丢弃了合成请求。', attribution: 'target_side' })), ['设备丢弃了合成请求。', 'model']);
+});
+
+test('the cases of the mind map without an automation number are told in one line below the result, and only where there are any', () => {
+  const said = (unnumbered?: number) => { const made = input(failed(), undefined, unnumbered === undefined ? {} : { unnumbered }); return [deliveryReport(made), replyText('/out', ['delivery_report.md'], made.assembly.cases, made)]; };
+  for (const text of said(110)) assert.ok(text.includes('没有通过 1 条。\n另有 110 条没有自动化编号，没有编译。\n'), text);
+  for (const text of [...said(), ...said(0)]) assert.ok(!text.includes('自动化编号'), text);
+});
+
 test('an analysis that has not settled the cause gives none, and one without the sentence says what its code or its closing says', () => {
   assert.deepEqual(said(failed(), note({ attribution: 'unattributed', root_cause: '也许是设备，也许是环境。' })), [UNKNOWN_CAUSE, 'program']);
   const long = `${'合成的很长的经过，'.repeat(20)}最后没有得到预期的回答。`;
   for (const code of ATTRIBUTION) assert.deepEqual(said(failed(), note({ attribution: code, cause: long })), [ATTRIBUTION_CAUSE[code], code === 'unattributed' ? 'program' : 'model'], code);
   assert.deepEqual(said(failed(), note({ attribution: 'target_side', cause: '设备拒绝了合成命令。后面还有很多经过' })), ['设备拒绝了合成命令。', 'model'], 'the first sentence of an earlier analysis, where it can be read');
+  assert.deepEqual(said(failed(), note({ attribution: 'target_side', cause: '第 2 轮的合成断言没有通过。' })), [ATTRIBUTION_CAUSE.target_side, 'model'], 'an earlier analysis wrote for the next plan');
   assert.deepEqual(said(failed({ closing: 'unsupported' }), note({ cause: long })), [CLOSED_CAUSE.unsupported, 'model']);
   assert.deepEqual([said(failed()), said(failed(), note({ absent: true }))], [[UNKNOWN_CAUSE, 'program'], [UNKNOWN_CAUSE, 'program']]);
 });

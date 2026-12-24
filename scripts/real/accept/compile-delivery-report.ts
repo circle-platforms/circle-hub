@@ -9,7 +9,7 @@
 //                     the parent of compile-scopes/. A scope without delivery has not been delivered; delivery null means no automated-case Excel was made for it.
 //   scope delivery    <scope folder>/delivery-N/delivery.json (case-delivery@1): generated_at, incomplete, cases[].{autoid, status, verdict, disposition, dispatches[], not_executed},
 //                     pass_volume = one workbook {file, sha256, run, job, plan_run, items} or {workbooks: [{file, sha256, run, job, plan_run, items}], items}. Each workbook is bound
-//                     to the test execution (the verification run and its job) that ran those very bytes.
+//                     to the test execution (the verification run and its job) that ran those very bytes. Workbooks of batches that passed apart are put together, in the form of the final delivery.
 //   final delivery    delivery-final/delivery.json: the same fields, with pass_volume = {file, sha256, items, composed_of: [{run, job, plan_run, sha256, items, ...}]} for the merged
 //                     case.xlsx, which was not executed as a whole, or the one-workbook form of a scope delivery when the compile had one part.
 // Everything counted is proved by the Hub, never by the local files alone: the Hub's job for each workbook must be settled, effective and all passed, and carry the end time and the
@@ -71,7 +71,7 @@ export type Part = z.infer<typeof part>;
 
 /**
  * The executed workbooks a pass_volume binds, whatever form the delivery wrote it in. filesHere says whether the workbooks are files of the delivery's own directory:
- * a merged case.xlsx is not an executed workbook, it lists the executed workbooks it was put together from (composed_of), and those files stay in their scopes.
+ * a merged case.xlsx is not an executed workbook, it lists the executed workbooks it was put together from (composed_of), and those files stay in their scopes or in the folders of their merges.
  */
 export function bindingsOf(volume: unknown): { parts: Part[]; items: string[]; filesHere: boolean } {
   if (volume === null || volume === undefined) return { parts: [], items: [], filesHere: true };

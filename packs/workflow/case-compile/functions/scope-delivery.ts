@@ -33,7 +33,7 @@ import type { LeftOut } from './stop-words.ts';
 import { stopCause } from './root-cause.ts';
 import { failCall, isRecord } from './text.ts';
 
-/** The workbook names the delivery of a scope holds: case.xlsx, or for several workbooks case-1.xlsx and so on with the last one case.xlsx (assemble-delivery.ts names them). */
+/** The workbook names the delivery of a scope holds: case.xlsx, and where there are several case-1.xlsx and so on beside it (put-together.ts names them). */
 const WORKBOOK_NAME = /^case(?:-[1-9][0-9]*)?\.xlsx$/;
 export const relativePath = (...parts: string[]): string => parts.filter((part) => part !== '').join('/');
 
@@ -354,6 +354,9 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   // A delivery that repeats the device result of an earlier delivery of its own directory says so in its own report. The final delivery is no device run and has no such earlier delivery.
   repeats: () => undefined,
   composedHead: (c) => c.args.composedHead,
+  composed: (c) => (c.args.composedHead ? ['case.xlsx'] : undefined),
+  // Every scope is opened on the same mind map and counts these in the whole of it.
+  unnumbered: (c) => c.inputs.reduce<number | undefined>((most, { unnumbered = 0 }) => Math.max(most ?? 0, unnumbered) || undefined, undefined),
 };
 /** The fields of the report input, as the rules decide them. */
 export const MERGED_FIELDS = Object.keys(RULES) as Field[];
@@ -380,8 +383,8 @@ export function mergeReportInputs(args: MergeArguments): ReportInput {
   for (const entry of args.scopes) {
     if (!isDelivered(entry)) {
       for (const [at, autoid] of entry.cases.entries()) {
-        const note = unwrittenNote(entry.reasons[at] ?? '', entry.excluded?.find((row) => row.autoid === autoid));
-        place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true, claims_by_program: programTexts(note) });
+        const stop = entry.excluded?.find((row) => row.autoid === autoid), note = unwrittenNote(entry.reasons[at] ?? '', stop);
+        place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true, claims_by_program: programTexts(note), ended: { by: 'program', ...(stop?.compile_fault ? { compile_fault: true as const } : {}) } });
         notes[autoid] = note;
         excluded.add(autoid);
       }

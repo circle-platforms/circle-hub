@@ -97,6 +97,9 @@ function compilable(rows: readonly unknown[]): { cases: string[]; skipped: Skipp
   return { cases: order.filter((id) => times.get(id) === 1), skipped: { duplicates: order.filter((id) => times.get(id)! > 1), unnumbered } };
 }
 
+/** How many cases of a mind map have no automation number, by the structure of it that every plan run keeps (projection_report of functions/project.ts). */
+export const unnumberedIn = (report: unknown): number => (isRecord(report) && Array.isArray(report.cases) ? report.cases.filter((row) => isRecord(row) && row.autoid === null && !(Array.isArray(row.excluded) && row.excluded.length)).length : 0);
+
 /**
  * A list of case ids the member named (scope.cases, exclude), checked against the cases a run can be opened for. An id that is not one of them
  * would drop out of the selection without a word (the member's case not compiled, or the member's exclusion not applied), and the Hub could

@@ -5,12 +5,13 @@
 // second batch cannot be merged that way: once the merge run of the first batch follows the plan run, the Hub takes no plans for it
 // again. And a delivery counted one verification only, so the cases of every other batch were left without a verdict.
 // Each batch is now judged in a plan run of its own, merged and verified after the batch before it has come back, and the delivery
-// takes each case from the volume that verified it.
+// takes each case from the volume that verified it, into the one file that the owner asked for (decision 383).
 //
 // The real tools of the workflow run here against the story's Hub: open-merge.ts, download-returns.ts and assemble-delivery.ts.
 //
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-12-batches.test.ts
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
@@ -153,7 +154,7 @@ test('S12 batches: the tool that opens a compile takes the batches from the Hub\
   assert.deepEqual(record.batches, (await bed.runRecord(record.plan_run) as { groups: Array<{ batches: Batch[] }> }).groups[0].batches);
 });
 
-test('S12 batches: a mind map of more cases than a batch holds is judged and verified a batch at a time, each in runs of its own, and delivered byte for byte per verified workbook', { skip, timeout: 900_000 }, async () => {
+test('S12 batches: a mind map of more cases than a batch holds is judged and verified a batch at a time, each in runs of its own, and delivered as one file that names the workbook of each batch, which ran', { skip, timeout: 900_000 }, async () => {
   const booked = await bed.book();
   const compile = await bed.startCompile({ cases: standardCases(autoids(CASES)), booking: booked.run });
   assert.ok(compile.recomposition, 'the recomposition of the whole mind map was accepted');
@@ -172,16 +173,16 @@ test('S12 batches: a mind map of more cases than a batch holds is judged and ver
   const delivery = await bed.deliver(compile, merged.map((one) => one.mergeRun));
   assert.equal(delivery.code, 0, delivery.stderr + JSON.stringify(delivery.out));
   assert.deepEqual(delivery.summary?.totals, { cases: CASES, accepted: CASES, failed: 0, unsettled: 0, unrun: 0 });
-  assert.ok(delivery.files.includes('case.xlsx') && !delivery.files.includes('unsuccessful_cases.xlsx'), delivery.files.join(' '));
-  const volumes = (delivery.summary?.pass_volume as { workbooks: Array<{ file: string; run: string; items: string[] }> }).workbooks;
-  assert.equal(volumes.length, merged.length);
-  assert.equal(new Set(volumes.map(v => v.file)).size, merged.length);
+  assert.deepEqual(delivery.files.filter((name) => name.endsWith('.xlsx')), ['case.xlsx']);
+  const volume = delivery.summary?.pass_volume as { sha256: string; items: string[]; executed_as_whole: boolean; composed_of: Array<{ run: string; sha256: string; items: string[] }> };
+  const digest = async (file: string): Promise<string> => createHash('sha256').update(await readFile(file)).digest('hex');
+  assert.deepEqual([volume.sha256, volume.executed_as_whole, volume.items.length, volume.composed_of.length], [await digest(join(delivery.dir, 'case.xlsx')), false, CASES, merged.length]);
   for (const one of merged) {
-    const volume = volumes.find(v => v.run === one.mergeRun)!;
-    assert.deepEqual([...volume.items].sort(), [...batches[one.batch - 1].cases].sort());
-    const mergedPath = join(folder, one.batch === 1 ? 'merge-1' : 'merge-1-b' + one.batch, 'case.xlsx');
-    assert.deepEqual(await readFile(join(delivery.dir, volume.file)), await readFile(mergedPath));
+    const ran = volume.composed_of.find((v) => v.run === one.mergeRun)!;
+    assert.deepEqual([...ran.items].sort(), [...batches[one.batch - 1].cases].sort());
+    assert.equal(ran.sha256, await digest(join(folder, one.batch === 1 ? 'merge-1' : 'merge-1-b' + one.batch, 'case.xlsx')), 'the bytes that ran');
   }
+  assert.ok(delivery.report?.includes(`case.xlsx：通过的 ${CASES} 条用例，由 ${merged.length} 份分别执行通过的 Excel 合成，合成后没有再执行。`), String(delivery.report));
 });
 
 test('S12 batches: a batch whose Excel did not pass as a whole delivers none of its cases, and the batch that passed is delivered as it ran', { skip, timeout: 900_000 }, async () => {

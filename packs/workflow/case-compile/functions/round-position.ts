@@ -83,6 +83,8 @@ export interface ReturnRow {
   /** The directory of that plan run, where it is not the one the compile is at. */ plan_dir?: string;
   prior: Array<{ plans: string; returns: string; notes?: string }>;
   /** This run was of the plan of the last one, sent once more by the program. */ repeated?: true;
+  /** Of a failed run without an analysis (tools/pipeline.ts, forAnalysts): the log of the case in another run of the compile, in which the same plan passed. */ passed_log?: string;
+  /** Of the same: those of the words that a sentence for people does not have (functions/own-words.ts) that the author of the case uses. */ own_words?: string[];
 }
 export interface ResidueCheck { device: string; line: string; out: string }
 export interface Position {
@@ -105,6 +107,8 @@ export interface Position {
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
     attribution_codes: Array<{ code: string; label: string }>;
+    /** The form of the one sentence of an analysis that people read, where a failed run has no analysis yet. */
+    plain_form?: Array<{ word: string; pattern: string; description: string }>;
     /** The cases that are out of the compile, with the reason each was left out. */
     excluded: LeftOut[];
     /** The review notes of the cases still in play (collect puts them in the final report). */
@@ -273,6 +277,16 @@ export async function judgedPlanRun(round: string, planRun: string, mergeRun: st
     if (isRecord(made) && made.schema === schema && made.plan_run === planRun && made.merge_run === mergeRun) return typeof made.batch_plan_run === 'string' ? made.batch_plan_run : planRun;
   }
   return null;
+}
+
+/** Where the work folder keeps the workbooks that went to the devices, by the run of the merge, which is that of their test execution. */
+export async function sentWorkbooks(state: Pick<StateView, 'plan_dir' | 'plan_history'>): Promise<Map<string, string>> {
+  const kept = new Map<string, string>();
+  for (const round of roundDirectories(state)) for (const { dir } of await batchDirs(round, MERGE_PREFIX)) {
+    const made = await readJson(join(dir, 'open-merge.json'));
+    if (isRecord(made) && made.schema === 'open-merge@1' && typeof made.merge_run === 'string' && typeof made.xlsx === 'string') kept.set(made.merge_run, made.xlsx);
+  }
+  return kept;
 }
 
 type Rounds = { device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number };

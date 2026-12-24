@@ -30,7 +30,8 @@ import { openBatchRunsToFile } from '../functions/open-batch.ts';
 import { carryPlansRun } from '../functions/carry-plans.ts';
 import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-knowledge.ts';
 import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
-import { settleFindings, workOf, type DeviceDefect } from '../functions/device-defect.ts';
+import { settleFindings, type DeviceDefect } from '../functions/device-defect.ts';
+import { passesOfFailedPlans, workOf } from '../functions/same-plan.ts';
 import { compileRuns, keptRuns, newestVerdicts, printedNothing } from '../functions/device-runs.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
@@ -60,6 +61,7 @@ import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported, shownUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { deviceDefectRulings, extractScopeUserRulings } from '../functions/scope.ts';
+import { ownWordsIn, plainForm } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, CONFLICT_CLOSINGS_BEFORE, culprits, deviceOutputs, failed as failedRow, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, inRun, itemFileIn, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, mergedBatches, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
@@ -84,6 +86,8 @@ export interface CaseState {
   record_accepted?: boolean;
   /** The checked bytes of a recomposer that has ended, kept until the records of its batch are handed in together (`next --defer yes`, then one `next` without it). */
   deferred_record?: { sha256: string; local?: string };
+  /** The Hub has accepted the record of the case and was not to be reached when the brief of its writer was asked for: what the tool said. The case keeps its place, and the next command asks again. */
+  hub_away?: string;
   /** The Hub took the record of the case and gave no judgement of it: the same record goes in once more. */
   record_asked?: true;
   /** The checked bytes and response files of the particular hand-in that may have reached the Hub. */
@@ -740,7 +744,7 @@ const noteFor = (c: CaseState, note?: string) => {
 const runIndex = (c: CaseState) => c.run_index ?? c.plan.index;
 /** reason: what was said, in the words of whoever said it. kind: what the people who read the delivery are told of it (stop-words.ts). */
 function stop(c: CaseState, reason: string, kind?: StopKind) {
-  c.stage = 'stopped'; c.stopped = reason; delete c.pending;
+  c.stage = 'stopped'; c.stopped = reason; delete c.pending; delete c.hub_away;
   if (kind === undefined) delete c.stop_kind; else c.stop_kind = kind;
 }
 const gateError = (run: ToolRun) => (run.code !== 0 ? parsePlumbGateError(run.stderr) : null);
@@ -1065,9 +1069,12 @@ async function promoteAccepted(state: PipelineState, g: Gates, sending?: Readonl
         // A saved state without this field also cannot prove that no later submission occurred.
         handIn.late_checked = true;
         await g.save?.();
-        let problem: string | null;
-        try { problem = await verifyRecoveredBinding(state, c, answer, g); }
+        let problem: string | null, away = false;
+        const asking: Gates = { ...g, run: async (...call) => { const ran = await g.run(...call); away ||= unavailable(ran); return ran; } };
+        try { problem = await verifyRecoveredBinding(state, c, answer, asking); }
         catch (error) { problem = error instanceof Error ? error.message : String(error); }
+        // A Hub that is only not to be reached has said nothing of the record. The case waits as it did, and a later command asks again. The others of this one would find the Hub no more than it did.
+        if (away) { delete handIn.late_checked; await g.save?.(); return; }
         if (problem !== null) {
           stopRecomposition(c, `Hub 曾受理这条用例的重组记录，当前晚绑定未核实：${problem}`, 'The Hub accepted a record of this case earlier, and it could not be shown that the plan run has it now', 'record_unverified');
           break;
@@ -1253,10 +1260,13 @@ async function flushRecomposed(state: PipelineState, g: Gates, actions: Action[]
 }
 
 async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>): Promise<Action | null> {
+  delete c.hub_away;
   if (!existsSync(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`))) {
     c.stage = 'accepted';
     if (!g.hub || !g.token) return null;
     const refreshed = await refreshCase(state, c, g);
+    // A Hub that is only not to be reached has said nothing of the case.
+    if (unavailable(refreshed)) { c.hub_away = (words(refreshed) || '没有输出').slice(0, NOTE_CHARS); return null; }
     if (refreshed.code !== 0 || !existsSync(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`))) { stop(c, `重组已被 Hub 受理，但脚本编写运行刷新不到这一条：${words(refreshed) || '没有写出编写简报'}`, 'task_not_made'); return null; }
   }
   return dispatchWrite(state, c, g);
@@ -1601,16 +1611,20 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
     if (running() >= state.width) break;
     if (c.stage !== 'queued') continue;
     try { actions.push(await dispatchRecompose(state, c, g)); }
-    catch (error) { stop(c, `重组任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'); }
+    catch (error) { stop(c, `重组任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'record_task_not_made'); }
   }
+  let away = false;
   for (const c of state.cases) {
     if (running() >= state.width) break;
     if (c.stage !== 'accepted' || c.after_record) continue;
+    // A Hub that did not answer for the brief of one case is not asked for those of the others in the same command.
+    if (away && !existsSync(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`))) continue;
     let action: Action | null = null;
     // A case whose writer task cannot be made stops with what the brief tool said, wherever the pipeline was about to send it: thrown on, the same words ended the whole call without a reason
     // and without saving the state, so every launch after it stopped at the same place (a real compile, 2026-12-14).
     try { action = await toWriter(state, c, g); } catch (error) { (failed ?? taskNotMade)(c, error); }
     if (action) actions.push(action);
+    away ||= c.hub_away !== undefined;
   }
   await audit((c) => c.passed_before !== undefined);
 }
@@ -1631,7 +1645,8 @@ export function summary(state: PipelineState, actions: Action[]): Step {
   const before = (...stages: Stage[]) => state.cases.filter((c) => stages.includes(c.stage)).length;
   const pending = { recompose: before('queued'), write: before('queued', 'recomposing', 'accepted') - state.cases.filter((c) => c.after_record?.plan).length, audit: before('queued', 'recomposing', 'accepted', 'writing') + state.cases.filter(auditWaits).length };
   const waiting = state.cases.filter((c) => c.pending && c.stage !== 'stopped' && c.stage !== 'ready').map((c) => ({ label: c.stage === 'accepted' ? c.k : label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k), reason: c.pending! }));
-  const unanswered = state.cases.filter((c) => handInWaits(c) && c.after_record?.unanswered !== undefined).map((c) => ({ label: label('recompose', c.k), reason: c.after_record!.unanswered! }));
+  const taken = state.cases.filter((c) => handInWaits(c) && c.after_record?.unanswered !== undefined), away = state.cases.filter((c) => c.stage === 'accepted' && c.hub_away !== undefined);
+  const unanswered = [...taken.map((c) => ({ label: label('recompose', c.k), reason: c.after_record!.unanswered! })), ...away.map((c) => ({ label: label('write', c.k), reason: c.hub_away! }))];
   const message = [
     actions.length ? `等待启动 ${actions.length} 个子代理` : '',
     running.length ? `正在进行 ${running.length} 个` : '',
@@ -1641,7 +1656,8 @@ export function summary(state: PipelineState, actions: Action[]): Step {
     excluded.length ? `${excluded.length} 条不放进自动化用例 Excel` : '',
     toCome ? `${toCome} 条留到下一轮重新编写` : '',
     waiting.length ? `等待 ${waiting.length} 条` : '',
-    unanswered.length ? `${unanswered.length} 条沿用的重组记录 Hub 还没有答复` : '',
+    taken.length ? `${taken.length} 条沿用的重组记录 Hub 还没有答复` : '',
+    away.length ? `${away.length} 条在等 Hub 恢复，还没有开始编写` : '',
   ].filter(Boolean).join('，');
   return { actions, running, ready, stopped, queued, all_done: allDone, message, pending, ...(waiting.length ? { waiting } : {}), ...(unanswered.length ? { unanswered } : {}), ...(excluded.length ? { excluded } : {}) };
 }
@@ -3554,9 +3570,30 @@ function batchNumber(value: string): number {
   return Number(value);
 }
 
+/**
+ * What the flow gives an analyst of a failed run beside its task: the form of the sentence for people, less the words that the author of the case uses himself, and the log of another run of the compile in which the
+ * same plan passed.
+ */
+async function forAnalysts<T extends LaunchPosition>(at: T, stateFile: string): Promise<T> {
+  const rows = at.state === null ? [] : [...at.state.returns.rows, ...(at.state.returns.so_far ?? [])].filter((row) => row.failed && row.output && !at.state!.notes.have.includes(row.index));
+  if (!rows.length) return at;
+  const state = await readJson(stateFile) as PipelineState, passed = passesOfFailedPlans(state);
+  at.state!.plain_form = plainForm();
+  for (const row of rows) {
+    const c = state.cases.find((one) => one.autoid === row.autoid)!, item = await readJson(row.item_file).catch(() => null), own = ownWordsIn(isRecord(item) ? wordsOfAuthor(fieldsOf(item)) : []), log = (await passed(c, row.returns))?.log;
+    if (own.length) row.own_words = own;
+    if (log !== undefined) row.passed_log = log;
+  }
+  return at;
+}
+const wordsOfAuthor = (fields: Record<string, unknown>): string[] => {
+  const texts = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(texts) : isRecord(value) ? [value.text, value.content, value.expected].flatMap(texts) : []);
+  return [fields.title, fields.path, fields.steps, fields.expected, fields.source_atoms].flatMap(texts);
+};
+
 export async function positionOf(root: { state: string; open: string; recomposeDir: string; planDir: string; batch?: number }, asks: { scope?: string; autoid?: string; exclude?: string }): Promise<LaunchPosition> {
   const index = await readSchedule(root.open);
-  if (index === null) return position({ ...root, asks });
+  if (index === null) return forAnalysts(await position({ ...root, asks }), root.state);
   const now = activeScope(index), paths = scopePaths(index, root);
   const first = await readJson(root.open) as { selection?: { asked?: unknown; cases?: string[] }; install_run?: string };
   const empty = now.complete && index.scopes.every(row => row.delivery === null);
@@ -3569,7 +3606,7 @@ export async function positionOf(root: { state: string; open: string; recomposeD
   current.schedule = { number: now.number, total: now.total, state: paths.state, open: paths.open, planDir: paths.planDir, recomposeDir: paths.recomposeDir, dir: now.dir, complete: now.complete,
     ...(now.complete ? { summary: await scopeSummary(index), nothing_delivered: empty } : {}),
     ...(index.final === undefined ? {} : { final: index.final }) };
-  return current;
+  return forAnalysts(current, paths.state);
 }
 
 // The three stdin lines are read by position (token, Plumb key, Jev key): a blank line stays a line, so a key that expands to

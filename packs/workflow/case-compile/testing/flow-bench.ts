@@ -177,7 +177,7 @@ export async function makeWorld(options: Options = {}) {
       mkdirSync(word('--plans'), { recursive: true });
       const again = (args.includes('--rework') ? word('--rework') : args.includes('--exclude') ? word('--exclude') : '').split(',').filter(Boolean);
       const carried = readdirSync(word('--source-plans')).filter((name) => name.endsWith('.json')).map((name) => {
-        const k = name.slice(0, -5), autoid = autoidOf(Number(k)), file = join(word('--plans'), name), text = JSON.stringify({ plan: k + ' carried' });
+        const k = name.slice(0, -5), autoid = autoidOf(Number(k)), file = join(word('--plans'), name), text = readFileSync(join(word('--source-plans'), name), 'utf8');
         if (again.includes(autoid)) return null;
         writeFileSync(file, text);
         return { autoid, file, sha256: createHash('sha256').update(text).digest('hex'), ...(options.stripped?.(autoid) ? { fidelity: 'stripped' } : {}) };

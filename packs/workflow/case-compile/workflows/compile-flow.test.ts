@@ -607,6 +607,27 @@ test('an analysis is asked for its cause in one way, also where it finds none, a
   assert.deepEqual((readJson(join('notes', '00.json')).cases[autoidOf(0)] as { attribution: string }).attribution, 'unattributed');
 });
 
+// The sentence that people read is held to its form where it is handed in, while the model can still write another one.
+test('the sentence for people goes back with a word of the compile in it, unless the author of the case uses that word, and an analyst is given the log of another run in which the same plan passed', async () => {
+  type Asked = { autoid: string; prompt: string; schema: { properties: { root_cause: { allOf: Array<{ pattern: string; description: string }> } } } };
+  const failing = async (options: Partial<Parameters<typeof makeWorld>[0]>): Promise<Asked[]> => {
+    const asked: Asked[] = [], w = await makeWorld({ ...options, attributor: ({ prompt, autoid, schema }) => { asked.push({ prompt, autoid, schema: schema as Asked['schema'] }); return undefined; } });
+    assert.equal((await w.run(startArgs())).status, 'done');
+    return asked;
+  };
+  const back = ({ schema }: Asked, sentence: string) => schema.properties.root_cause.allOf.filter(({ pattern }) => !new RegExp(pattern, 'u').test(sentence)).map(({ description }) => description);
+  // Case 0 passes in the first round, and with the same plan it fails in the run for delivery.
+  const [first, second] = await failing({ cases: 2, verdict: (run, autoid) => (run === (autoid === autoidOf(1) ? 1 : 3) ? 'fail' : 'pass') }) as [Asked, Asked];
+  assert.deepEqual([back(first, '设备不支持合成协议。'), back(first, '本轮的脚本没有等应答。').length], [[], 2]);
+  for (const description of back(first, '本轮的脚本没有等应答。')) assert.match(description, /本轮|脚本/);
+  const LINE = /\n\nThe same plan passed in another run of this compile\. The log of that run: (\S+)\n\n/;
+  assert.deepEqual([first.autoid, LINE.test(first.prompt), second.autoid], [autoidOf(1), false, autoidOf(0)]);
+  assert.ok(existsSync(LINE.exec(second.prompt)![1]!), second.prompt);
+  const [own] = await failing({ verdict: (run) => (run === 1 ? 'fail' : 'pass'), quoted: { author: '执行合成脚本', root: 'e'.repeat(64), entries: [] } }) as [Asked];
+  assert.deepEqual(back(own, '脚本没有执行。'), []);
+  assert.equal(back(own, '本轮没有执行。').length, 1);
+});
+
 test('an analysis that got no answer is not recorded as made: a round in which none was answered stops the launch once, and the next launch asks again', async () => {
   let silent = true;
   const w = await makeWorld({ cases: 2, verdict: (r) => (r < 2 ? 'fail' : 'pass'), refuses: (agentType) => (silent && agentType === 'failure-attribution:failure-attributor' ? '合成：模型服务按每分钟额度拒绝' : undefined) });
@@ -1468,7 +1489,7 @@ test('a case whose plan the audit sends back in every round is left out when its
   const w = await makeWorld({ cases: 2, ...twoAuditors((k) => k === '01'), assemble: () => assembled(2, 1) }), done = await w.run(startArgs());
   assert.equal(done.status, 'done', String(done.reason));
   assert.deepEqual([workbooks(w), writersOf(w, 1).length, [0, 1].map((n) => labelsOf(w, '审计 0' + n)), w.deviceRuns.n, caseOf(1).audit_rounds], [['0'], 2 * MAX_ROUNDS, [1, 4 * MAX_ROUNDS], 1, MAX_ROUNDS]);
-  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '独立审核没有放行写好的自动化用例', cause: '没有写出能通过检查的自动化用例。', kind: 'audit_refused', said: '场景保真审计没有通过：测试步骤 a1 有反例，设备做错了自动化用例也会通过：合成理由 12' }]);
+  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '独立审核没有放行写好的自动化用例', cause: '自动化用例没有测到作者要测的内容。', kind: 'audit_refused', said: '场景保真审计没有通过：测试步骤 a1 有反例，设备做错了自动化用例也会通过：合成理由 12' }]);
   assert.match((w.delivered[0]!.notes.cases as Record<string, { cause: string }>)[autoidOf(1)]!.cause, /^没有写成，没有测试执行：独立审核没有放行写好的自动化用例$/);
 });
 
