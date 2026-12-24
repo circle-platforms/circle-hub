@@ -290,8 +290,8 @@
     },
     {
       "path": "tools/submit-records.ts",
-      "sha256": "77e6ae2a05026028332532739b23d521ba7060f65fd9cc7c24aa2e421b2f6958",
-      "size": 28516
+      "sha256": "7de12b6e2152733ff8d6650d009a6bb8993abbacbeff536498ee92b1ff1a9b39",
+      "size": 29129
     },
     {
       "path": "workflow.json",
