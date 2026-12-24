@@ -119,6 +119,8 @@ export interface Position {
     unjudged?: string;
     /** The cases that wait for a judgement with what is finished of them (WAITS), and those whose ruling is gone from scope.md (rulingGone). They are among the excluded: the round goes on without them. */
     waiting?: Array<{ k: string; autoid: string; reason: string }>;
+    /** The excluded cases whose failure the user has ruled a defect of the device since they were left out (ruledSince). */
+    ruled_since?: string[];
     delivery: { dir: string };
     /**
      * The device returns of the batch the round is at: where they go next, and what was not sent. `done` is set once every batch of the round has come
@@ -151,6 +153,15 @@ export const inRun = (c: Pick<CaseView, 'passed_in' | 'failed_in'>): boolean => 
  * tools/pipeline.ts (takeUp).
  */
 export const rulingGone = (c: Pick<CaseView, 'autoid' | 'plan' | 'recompose' | 'stage' | 'excluded'>, card: string): boolean => c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect && !deviceDefectRulings(card, new Set([c.autoid, c.plan.item, c.recompose?.item ?? ''].filter(Boolean))).length;
+/**
+ * The cases that are out for another reason and whose failure the user has ruled a defect of the device since. No other step asks that once the others have ended: tools/pipeline.ts (takeUp) takes the ruling into the
+ * state, and the report has the user's words. The newest run of such a case is a failure, as takeUp asks it to be.
+ */
+async function ruledSince(state: StateView, card: string): Promise<CaseView[]> {
+  const out = state.cases.filter((c) => c.stage === 'excluded' && c.excluded !== CLOSING.ruled_defect && !c.next_round && deviceDefectRulings(card, new Set([c.autoid, c.plan.item, c.recompose?.item ?? ''].filter(Boolean))).length), last = new Map<string, string>();
+  for (const round of out.length ? roundDirectories(state).reverse() : []) for (const [autoid, { row }] of roundRows(await roundReturns(round))) if (!last.has(autoid) && row.not_executed === undefined) last.set(autoid, String(row.verdict));
+  return out.filter((c) => last.get(c.autoid) === 'fail');
+}
 /** Whether a case runs in this round: its plan is ready, it is in the run, and it has not passed before a renewal. */
 const runsNow = (c: CaseView): boolean => c.stage === 'ready' && inRun(c) && c.passed_before === undefined;
 const casesOfRow = (rows: ReadonlyArray<Record<string, unknown>>, batch: number): string[] => rows.flatMap((row) => (Number(row.batch) === batch && Array.isArray(row.cases) ? row.cases.map(String) : []));
@@ -597,7 +608,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const have = (await readdir(notesDir).catch(() => [] as string[])).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort();
   // A batch of which no case is left in the run is not taken apart.
   const unjudgedFile = run === null && latest !== undefined && !nothingLeft ? join(latest.dir, UNJUDGED_FILE) : undefined;
-  const card = await readFile('scope.md', 'utf8').catch(() => ''), gone = state.cases.filter((c) => rulingGone(c, card)), waits = [...state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind)), ...gone];
+  const card = await readFile('scope.md', 'utf8').catch(() => ''), gone = state.cases.filter((c) => rulingGone(c, card)), since = await ruledSince(state, card), waits = [...state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind)), ...gone];
   const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length;
   const already = state.cases.filter((c) => c.stage === 'ready' && c.passed_in === undefined && c.passed_before !== undefined).length;
   return {
@@ -617,7 +628,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}), ...(busy && input.batch !== undefined && without(at) !== undefined ? { can_go: true as const } : {}), ...(without(at)?.length ? { without: without(at)!, ...(unwritten(at).length ? { unwritten: unwritten(at) } : {}) } : {}), ...(ahead !== undefined && latestPlanDir !== undefined ? { ahead: { dir: dirOfBatch(round, MERGE_PREFIX, 1, ahead), batch: ahead, ...(without(ahead)?.length ? { without: without(ahead)! } : {}) } } : {}) },
       merge_runs: everyRun,
-      ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: gone.includes(c) ? '用户不再认定是设备的缺陷' : c.excluded ?? '' })) } : {}),
+      ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: gone.includes(c) ? '用户不再认定是设备的缺陷' : c.excluded ?? '' })) } : {}), ...(since.length ? { ruled_since: since.map((c) => c.k) } : {}),
       delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },
       returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(input.batch !== undefined && isBack(input.batch) ? { back: true as const } : {}), ...(soFar.length ? { so_far: soFar } : {}), ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), ...(unsentJob === undefined ? {} : { unsent_job: unsentJob }), passed, ...(before.length ? { passed_before: before.length } : {}), all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),

@@ -3321,7 +3321,7 @@ test('under a new pack a case that used its rounds is written again with its las
   await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   assert.equal(state.cases[1]!.stage, 'excluded');
   const step = await renew(state, { ...OPENED, plan_run: state.plan_run }, {}, gates(t.run));
-  assert.match(step.message, /2 条写好的自动化用例原样沿用.*1 条要编写，其中 1 条带着最后一轮的回传和分析重写/);
+  assert.match(step.message, /2 条写好的自动化用例原样沿用.*1 条要编写，其中 1 条带着最后一轮的设备输出和分析重写/);
   const again = state.cases[1]!;
   assert.equal(again.stage, 'writing');
   assert.deepEqual([again.device_rounds, again.gave_up, again.excluded], [undefined, undefined, undefined]);
@@ -3351,7 +3351,7 @@ test('under a new pack a case that left for a conflict with the manual stays out
   assert.deepEqual([refused.left.stage, refused.left.excluded, refused.excluded], ['excluded', CLOSING.unsupported, refused.left.autoid], 'what the manual and the device both say is not supported waits for nobody');
   const ruled = await left('## Case <case>\nUser decision: test it as the author wrote it');
   assert.deepEqual([ruled.left.stage, ruled.left.excluded, ruled.excluded], ['writing', undefined, undefined]);
-  assert.match(ruled.step.message, /1 条要编写，其中 1 条带着最后一轮的回传和分析重写/);
+  assert.match(ruled.step.message, /1 条要编写，其中 1 条带着最后一轮的设备输出和分析重写/);
   assert.match(ruled.note!, /The user has ruled on/);
   // An earlier pack ended the rounds of a case whose analysis had not settled the cause and asked for another run. Its writer is not told of a ruling that nobody gave.
   // Neither has one analysis settled a conflict with a specification, which it named in the last round of the case.
@@ -3433,6 +3433,9 @@ test('a ruling that was written while the case was written again takes effect at
   ruledOn(b, d);
   const step = await resume(state, gates(t.run));
   assert.deepEqual([[b.stage, b.stop_kind], [c.stage], [d.stage, d.excluded]], [['stopped', 'defect_ruled'], ['writing'], ['ready', undefined]]);
+  // Its writer brought no answer, and is put aside after the ruling was read.
+  stopCase(state, '01', '编写 01 的子代理没有交回结果');
+  assert.deepEqual([b.stage, b.stop_kind, b.stopped], ['stopped', 'defect_ruled', CLOSING.ruled_defect]);
   assert.deepEqual(step.actions.map((action) => action.label), ['编写 02']);
   await writeFile(join('cases', '02', 'plan', '02.json'), '{"plan":"02 round 2"}'); await next(state, '编写 02', gates(t.run));
   const opened = await reopen(state, writtenOpen(state), undefined, gates(t.run));
@@ -3465,6 +3468,25 @@ test('once the others have ended a case whose ruling is gone from scope.md is wr
   assert.match(flagOf(task, '--note')!, /has withdrawn that/);
   assert.deepEqual([c.stage, c.excluded, c.gave_up, c.defect_ruled], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定：未通过）', c.excluded, undefined]);
   assert.match(step.message, /^其余的用例都已结束，用户不再认定是设备缺陷的 1 条（01）重新编写：新开脚本编写运行 /);
+});
+
+test('a ruling on a case that is out for another reason is taken in at the next launch too, when the others have ended and no step opens a run', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), [a, b, c] = state.cases as [CaseState, CaseState, CaseState];
+  await writeFile('open-compile.json', JSON.stringify(OPENED)); b.device_rounds = 2;
+  await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  const volume = join(dirname(state.plan_dir), 'returns-1');
+  await returned(volume, [a, c].map((row) => ({ item: row.autoid, verdict: 'pass' })));
+  await rework(state, writtenOpen(state), volume, undefined, gates(t.run));
+  assert.deepEqual([state.volume!.result, b.stage, b.excluded], ['passed', 'excluded', b.gave_up]);
+  const at = async () => { await writeFile('pipeline.json', JSON.stringify(state)); return (await position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' })).state!; };
+  assert.deepEqual([(await at()).ruled_since, (await at()).waiting], [undefined, undefined]);
+  // Also one for a case that passed, which stays as it is.
+  ruledOn(b, c);
+  assert.deepEqual([(await at()).ruled_since, (await at()).waiting], [['01'], undefined]);
+  const runs = t.calls.length, step = await takeUp(state, writtenOpen(state), {}, gates(t.run));
+  assert.deepEqual([step.kept, step.message, t.calls.length - runs], [true, '1 条用户已认定是设备的缺陷，不再重新编写（01）', 0]);
+  assert.deepEqual([b.excluded, b.defect_ruled, b.gave_up, c.stage], [CLOSING.ruled_defect, wordsFor(b), undefined, 'ready']);
+  assert.equal((await at()).ruled_since, undefined);
 });
 
 test('a renewal before the rework of the round that is back leaves a conflict with the manual to a ruling too, and writes the case again where scope.md holds one; one with a specification waits when two analyses have named it or no round is left', async (t) => {
@@ -3537,7 +3559,7 @@ test('a compile that stopped before the rework of the round that is back sends n
   const step = await renew(state, OPENED, {}, gates(t.run));
   assert.deepEqual(state.cases.map((c) => [c.stage, c.device_passed]), [['ready', true], ['writing', undefined], ['ready', undefined]], 'one that came to no verdict is run again');
   assert.deepEqual(state.cases[1]!.prior!.at(-1), { plans: join('renew-1', 'prior-plans'), returns: 'returns-1', notes: 'notes', attribution: 'producer_error' });
-  assert.match(step.message, /2 条写好的自动化用例原样沿用.*1 条要编写，其中 1 条带着最后一轮的回传和分析重写/);
+  assert.match(step.message, /2 条写好的自动化用例原样沿用.*1 条要编写，其中 1 条带着最后一轮的设备输出和分析重写/);
   const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
   assert.match(flagOf(task, '--note')!, /did not pass its last run, and is written again under a newer version/);
 });
