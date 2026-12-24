@@ -119,13 +119,18 @@ test('the fixed reads of a host are lines every gate on their way takes', () => 
   }
 });
 
-test('the read of a host brings the names of its programs, one a line, from every directory of programs that it has', (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'host-programs-')), put = (path: string): void => { mkdirSync(join(root, path), { recursive: true }); };
+// On one of eight hosts /bin is a folder of its own, with ss in it. Left out there, ss, grep and the like were said to be on the seven others alone.
+test('the read of a host brings the names of its programs, each once, from every directory of programs that it has, whether /bin is one of its own or a link', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'host-programs-')), programs = ['usr/bin/probe', 'usr/bin/x86_64-tool-ld', 'usr/bin/runtime3.8', 'usr/local/bin/meter', 'usr/sbin/sniffer'];
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const path of ['usr/bin/probe', 'usr/bin/x86_64-tool-ld', 'usr/bin/runtime3.8', 'usr/local/bin/meter', 'usr/sbin/sniffer']) put(path);
-  const listing = /ls .*$/.exec(HOST_LINE)![0].replaceAll('/usr/', `${root}/usr/`), answer = spawnSync('sh', ['-c', listing], { encoding: 'utf8' });
-  const [plain] = hostFactLines({ python: [], environment: [{ host: 'host1', text: answer.stdout }, { host: 'host2', text: 'probe' }], run: ['probe', 'meter', 'sniffer', 'runtime3', 'cd'] });
-  assert.ok(plain!.endsWith(' Of the programs that plans of this compile run there, meter is on host1 alone and sniffer is on host1 alone.'), plain);
+  const answer = (host: string, own: boolean): string => {
+    for (const path of [...programs, ...(own ? ['bin/reader', 'sbin/router'] : ['usr/bin/reader', 'usr/sbin/router'])]) mkdirSync(join(root, host, path), { recursive: true });
+    if (!own) for (const name of ['bin', 'sbin']) symlinkSync(`usr/${name}`, join(root, host, name));
+    return spawnSync('sh', ['-c', /ls .*$/.exec(HOST_LINE)![0].replace(/ (?=\/)/g, ` ${join(root, host)}`)], { encoding: 'utf8' }).stdout;
+  }, texts = [answer('host1', true), answer('host2', false)], names = (text: string): string[] => text.split('\n').filter((line) => /^\w+$/.test(line));
+  assert.deepEqual(texts.map(names), Array(2).fill(['meter', 'probe', 'reader', 'router', 'sniffer']));
+  const [plain] = hostFactLines({ python: [], environment: [...texts.map((text, i) => ({ host: `host${i + 1}`, text })), { host: 'host3', text: 'probe' }], run: ['probe', 'meter', 'reader', 'runtime3', 'cd'] });
+  assert.ok(plain!.endsWith(' Some hosts lack a program that plans of this compile run: meter and reader are on host1 and host2.'), plain);
 });
 
 test('a line that the Hub cannot read as words is refused before it is sent, exactly where the Hub refuses it, with the character that does it', () => {

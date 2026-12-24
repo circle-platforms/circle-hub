@@ -4,11 +4,12 @@ import { commandTokens } from './generated/skills/command-tools/command-check/gr
 export const READS_DIRECTORY = 'device-reads';
 export const HOST_READS_DIRECTORY = 'host-reads';
 /**
- * What the program reads of every test host for all writers: the system, the listening ports, without the padding of ss (1,965 characters instead of 7,993), the routes, and the names of its programs. Until 3.42 six names
- * were asked for, two of them of one protocol, and a compile of another protocol was told nothing of its own tools. The texts of a compile give no names instead: those of the authors of two mind maps named no program.
- * Names with a dot or a dash, half of them and mostly of versions and tool chains, are left out, because the Hub gives the first 16,000 characters of an answer.
+ * What the program reads of every test host for all writers: the system, the listening ports, without the padding of ss (1,965 characters instead of 7,993), the routes, and the names of its programs, each once. On most hosts
+ * /bin and /sbin are links into /usr; on one of eight they are folders of their own, with ss and the like in them. Until 3.42 six names were asked for, two of them of one protocol, and a compile of another protocol was told
+ * nothing of its own tools. The texts of a compile give no names instead: those of the authors of two mind maps named no program. Names with a dot or a dash, half of them and mostly of versions and tool chains, are left out,
+ * because the Hub gives the first 16,000 characters of an answer.
  */
-export const HOST_LINE = 'uname -sr; ss -tlnp | tr -s " " ; ip route; ip -6 route; ls /usr/local/bin /usr/local/sbin /usr/bin /usr/sbin | grep -v -E "[.-]"';
+export const HOST_LINE = 'uname -sr; ss -tlnp | tr -s " " ; ip route; ip -6 route; ls /usr/local/bin /usr/local/sbin /usr/bin /usr/sbin /bin /sbin | grep -v -E "[.-]" | sort -u';
 /**
  * The Python of a host: what python3 is, and the packages beside the standard library that a script of a plan may import, one line of names with their
  * versions for each folder (77 packages in 1,336 characters on one host, where their paths take 4,388). Python can change a host and is not run: the link of

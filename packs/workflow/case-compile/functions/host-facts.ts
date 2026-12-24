@@ -34,38 +34,56 @@ const ranges = (ports: readonly number[]): string => {
   return out.map(([from, to]) => (from === to ? String(from) : to === from + 1 ? `${from}, ${to}` : `${from}-${to}`)).join(', ');
 };
 const portsOf = (text: string): number[] => [...new Set(text.split('\n').flatMap((line) => { const hit = /^LISTEN\s+\S+\s+\S+\s+\S*:(\d+)\s/.exec(line); return hit ? [Number(hit[1])] : []; }))].sort((a, b) => a - b);
-/** The ports that every host listens on stand once. */
-function portLines(reads: readonly HostRead[]): string[] {
-  const rows = reads.map(({ host, text }) => ({ host, ports: portsOf(text) })).filter((row) => row.ports.length), common = rows.length > 1 ? rows[0]!.ports.filter((port) => rows.every((row) => row.ports.includes(port))) : [];
-  const own = rows.flatMap(({ host, ports }) => { const more = ports.filter((port) => !common.includes(port)); return more.length ? [`${host} ${ranges(more)}`] : []; });
-  return rows.length ? [`- Ports in use: ${[...(common.length ? [`${ranges(common)} on ${rows.length > 2 ? 'each of them' : 'both'}`] : []), ...own].join('; ')}.`] : [];
+/** The ports that all these hosts listen on stand once. The hosts are named unless they are those of the line on Python above: said of "each of them", the ports of three hosts were those of five more that nobody had read. */
+function portLines({ python, environment, before = [] }: HostReads): string[] {
+  const reads = [...environment, ...before], rows = reads.map(({ host, text }) => ({ host, ports: portsOf(text) })).filter((row) => row.ports.length), hosts = rows.map((row) => row.host);
+  const above = python.flatMap((read) => pythonOf(read)?.host ?? []), same = above.length === hosts.length && above.every((host) => hosts.includes(host));
+  const common = rows.length > 1 ? rows[0]!.ports.filter((port) => rows.every((row) => row.ports.includes(port))) : [];
+  const own = rows.flatMap(({ host, ports }) => { const more = ports.filter((port) => !common.includes(port)); return more.length ? [`${host} ${common.length ? 'also ' : ''}${ranges(more)}`] : []; });
+  return rows.length ? [`- Ports in use: ${[...(common.length ? [`${ranges(common)} on ${same ? (hosts.length > 2 ? 'each of them' : 'both') : list(hosts)}`] : []), ...own].join('; ')}${days(reads)}.`] : [];
 }
 
 /** A read that came back without its end (headOf of device-read.ts). The programs stand last in it. */
 const isCut = ({ text }: HostRead): boolean => / is cut$/.test(text.split('\n', 1)[0]!);
 /** The names of the programs in the read of a host (HOST_LINE), each a line of one word. */
 const programsIn = ({ text }: HostRead): ReadonlySet<string> => new Set(text.split('\n').filter((line) => /^[A-Za-z0-9][\w+]*$/.test(line)));
+interface HostPrograms { host: string; programs: ReadonlySet<string> }
+/** On which of these hosts the programs are, once for the hosts that have the same. */
+function whereOn(names: readonly string[], hosts: readonly HostPrograms[]): string {
+  const sets = new Map<string, string[]>();
+  for (const name of names) { const on = list(hosts.filter((one) => one.programs.has(name)).map((one) => one.host)); if (on) sets.set(on, [...(sets.get(on) ?? []), name]); }
+  return [...sets].map(([on, these]) => `${list(these)} ${these.length > 1 ? 'are' : 'is'} on ${on}`).join('; ');
+}
 /**
- * Of the programs that plans of this compile run on a test host (`run`) those that only a part of the hosts has. One that no host has is not told: what the shell does itself, such as cd, is among them and stands in no
- * directory. Which programs there are on a host is in its file.
+ * Of the programs that plans of this compile run on a test host (`run`) those that some of the hosts read lack. One that no host has is not told: what the shell does itself, such as cd, is among them and stands in no directory.
+ * Which programs there are on a host is in its file.
  */
 function programWords(reads: readonly HostRead[], run: readonly string[]): string {
-  const cut = reads.filter(isCut).map((read) => read.host), hosts = reads.filter((read) => !isCut(read)).map((read) => ({ host: read.host, programs: programsIn(read) }));
-  const apart = run.flatMap((name) => { const having = hosts.filter((one) => one.programs.has(name)).map((one) => one.host); return having.length && having.length < hosts.length ? [`${name} is on ${list(having)} alone`] : []; });
-  return `${apart.length ? ` Of the programs that plans of this compile run there, ${list(apart)}.` : ''}${cut.length ? ` The list of ${list(cut)} was cut, so a program can be there that it does not have.` : ''}`;
+  const cut = reads.filter(isCut).map((read) => read.host), hosts = reads.filter((read) => !isCut(read)).map((read) => ({ host: read.host, programs: programsIn(read) })), apart = whereOn(run.filter((name) => !hosts.every((one) => one.programs.has(name))), hosts);
+  return `${apart ? ` Some hosts lack a program that plans of this compile run: ${apart}.` : ''}${cut.length ? ` The list of ${list(cut)} was cut, so a program can be there that it does not have.` : ''}`;
 }
 
-/** What was read of the hosts: `environment` is the system of each with its ports, routes and programs, `run` the programs that plans of this compile run there. */
-export interface HostReads { python: readonly HostRead[]; environment: readonly HostRead[]; run?: readonly string[] }
+/**
+ * What was read of the hosts: `environment` is the system of each with its ports, routes and programs, and `run` the programs that plans of this compile run there. `before`: of a host that this pack has not read yet, the read
+ * of a pack before 3.43, which has its ports and which of six tools it has. The first of the new reads took nearly three minutes, and none is made while a batch is out: the tasks written until then would name neither.
+ */
+export interface HostReads { python: readonly HostRead[]; environment: readonly HostRead[]; before?: readonly HostRead[]; run?: readonly string[] }
+/** The tools that a pack before 3.43 found, each a line with its path. That of python3 is told with the packages. */
+function toolLines(before: readonly HostRead[]): string[] {
+  const hosts = before.map(({ host, text }) => ({ host, programs: new Set(text.split('\n').flatMap((line) => /^\/\S*\/([\w.-]+)$/.exec(line.trim())?.[1] ?? []).filter((tool) => tool !== 'python3')) })), found = whereOn([...new Set(hosts.flatMap((one) => [...one.programs]))], hosts);
+  return found ? [`- ${found}.`] : [];
+}
 /** Where the rest of the reads stands. */
 function fileLine({ python, environment, run = [] }: HostReads): string[] {
   const files = [...(environment.length ? ['host-<host>.txt has the routes of a host and each program without a dot or a dash in its name'] : []), ...(python.length ? [environment.length ? 'python-<host>.txt the Python packages of its operating system' : 'python-<host>.txt has the Python packages of the operating system of a host'] : [])];
   return files.length ? [`- In host-reads${days([...environment, ...python])}, ${list(files)}.${programWords(environment, run)}`] : [];
 }
-/** The hosts of which only the packages were read: a list of the hosts that have something reads as if the others had it not. Writers may have read those hosts since, so nothing is said of that. */
-function unread({ python, environment }: HostReads): string[] {
-  const hosts = python.map((read) => read.host).filter((host) => !environment.some((read) => read.host === host));
-  return hosts.length && environment.length ? [`- The ports, programs and routes of ${list(hosts)} were not read.`] : [];
+/** The hosts of which only the packages, or beside them the ports, were read: a list of the hosts that have something reads as if the others had it not. Writers may have read those hosts since, so nothing is said of that. */
+function unread({ python, environment, before = [] }: HostReads): string[] {
+  const among = (reads: readonly HostRead[], host: string): boolean => reads.some((read) => read.host === host);
+  const rest = environment.length || before.length ? python.map((read) => read.host).filter((host) => !among(environment, host)) : [];
+  const said = (what: string, hosts: readonly string[]): string[] => (hosts.length ? [`- The ${what} of ${list(hosts)} were not read.`] : []);
+  return [...said('ports, programs and routes', rest.filter((host) => !among(before, host))), ...said('routes and the other programs', rest.filter((host) => among(before, host)))];
 }
 
-export const hostFactLines = (reads: HostReads): string[] => [...pythonLines(reads.python), ...portLines(reads.environment), ...fileLine(reads), ...unread(reads)];
+export const hostFactLines = (reads: HostReads): string[] => [...pythonLines(reads.python), ...toolLines(reads.before ?? []), ...portLines(reads), ...fileLine(reads), ...unread(reads)];

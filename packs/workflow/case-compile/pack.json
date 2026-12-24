@@ -354,8 +354,8 @@
     },
     {
       "path": "functions/device-read-lines.ts",
-      "sha256": "3725fa11ea12571ea9cbafdd31865dfba53b470dc58622edb5cd536d7870edd5",
-      "size": 9740
+      "sha256": "b89d8ed43b624f9d799c0c13db76679c696ce7c7c9fb9f9664285a68e07a43b9",
+      "size": 9902
     },
     {
       "path": "functions/device-runs.ts",
@@ -639,8 +639,8 @@
     },
     {
       "path": "functions/host-facts.ts",
-      "sha256": "69de2df9c85bed8d1817c7c80c46076dfe93e2889d4958c94bd54f92a0967b8c",
-      "size": 7192
+      "sha256": "53551ad283b8fc77cb7ad15de6d98913e69fcb2c7e0b0531f8894d8a068d29cf",
+      "size": 9339
     },
     {
       "path": "functions/host-history.ts",
@@ -1629,8 +1629,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "bdc7b237ecfb2832cb36827b53f71f3f3edd176322ec64cdcdbd58acc3dce18b",
-      "size": 61463
+      "sha256": "a475561093e9cd52180f05b61f7160ed54681c3beed859b7c26f43e7cde73567",
+      "size": 61646
     },
     {
       "path": "tools/workspace-path.ts",
@@ -1639,8 +1639,8 @@
     },
     {
       "path": "tools/writer-task-inputs.ts",
-      "sha256": "fa5623b5418e49eabec4c4a41df482eb8dfefe1525d6884bf208050a6fd45a08",
-      "size": 5324
+      "sha256": "1c41d622b6a909b3b8541766389a03752876ba4ca20623fde85267f56943a61f",
+      "size": 5755
     },
     {
       "path": "workflow.json",

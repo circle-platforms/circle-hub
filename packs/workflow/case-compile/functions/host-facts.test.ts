@@ -16,15 +16,38 @@ const read = (host: string, ports: number[], programs: string[], cut = false) =>
 
 test('the ports that every host has in use stand once, and the others by host', () => {
   assert.deepEqual(hostFactLines({ python: [], environment: [read('host1', [80, 22, 8001, 8002, 8003], []), read('host2', [22], []), read('host3', [22, 443], [])] }), [
-    '- Ports in use: 22 on each of them; host1 80, 8001-8003; host3 443.',
+    '- Ports in use: 22 on host1, host2 and host3; host1 also 80, 8001-8003; host3 also 443 (read 2026-01-03).',
     '- In host-reads (read 2026-01-03), host-<host>.txt has the routes of a host and each program without a dot or a dash in its name.']);
-  assert.equal(hostFactLines({ python: [], environment: [read('host1', [22, 80], [])] })[0], '- Ports in use: host1 22, 80.');
+  assert.equal(hostFactLines({ python: [], environment: [read('host1', [22, 80], [])] })[0], '- Ports in use: host1 22, 80 (read 2026-01-03).');
+});
+
+// "22, 53, 80 on each of them" stood behind the names of eight hosts of which three had been read.
+test('no port is said of a host that was not read: the hosts of the common ports are named unless they are those of the line above', () => {
+  const python3 = ['host1', 'host2', 'host3'].map((host) => python(host, '3.8', [])), ports = (hosts: string[]): string => hostFactLines({ python: python3, environment: hosts.map((host) => read(host, [22], [])) }).find((line) => line.startsWith('- Ports'))!;
+  assert.equal(ports(['host1', 'host2', 'host3']), '- Ports in use: 22 on each of them (read 2026-01-03).');
+  assert.equal(ports(['host1', 'host3']), '- Ports in use: 22 on host1 and host3 (read 2026-01-03).');
+  assert.equal(hostFactLines({ python: python3, environment: [read('host1', [22], []), read('host2', [22], []), read('host3', [], [])] })[1], '- Ports in use: 22 on host1 and host2 (read 2026-01-03).', 'nor of one that has none');
+});
+
+test('until a host is read anew, the read of a pack before 3.43 tells its ports and the tools that it found there', () => {
+  const python3 = ['host1', 'host2', 'host3'].map((host) => python(host, '3.8', [])), before = (host: string) => ({ host, text: `# 主机 ${host} 的只读输出（2026-01-02T10:00:00.000Z 读到）\nLinux 5.4.0\n/usr/bin/probe\nState   Recv-Q  Send-Q\nLISTEN   0        128      127.0.0.1:22   *:*` });
+  assert.deepEqual(hostFactLines({ python: python3, environment: [], before: [before('host1'), before('host2')] }).slice(1), [
+    '- probe is on host1 and host2.',
+    '- Ports in use: 22 on host1 and host2 (read 2026-01-02).',
+    '- In host-reads (read 2026-01-01 to 2026-01-03), python-<host>.txt has the Python packages of the operating system of a host.',
+    '- The ports, programs and routes of host3 were not read.',
+    '- The routes and the other programs of host1 and host2 were not read.']);
+  const mixed = hostFactLines({ python: python3, environment: [read('host1', [22, 80], ['probe']), read('host3', [22], [])], before: [before('host2')], run: ['probe'] });
+  assert.deepEqual(mixed.slice(1, 3), ['- probe is on host2.', '- Ports in use: 22 on each of them; host1 also 80 (read 2026-01-02 to 2026-01-03).']);
+  assert.ok(mixed[3]!.endsWith(' Some hosts lack a program that plans of this compile run: probe is on host1.'), mixed[3]);
+  assert.deepEqual(mixed.slice(4), ['- The routes and the other programs of host2 were not read.']);
 });
 
 test('of the programs that plans run those are named that some of the hosts lack, and none that nobody can tell: one that no host has may be of the shell itself, and a list that was cut may miss any', () => {
   const said = (environment: ReturnType<typeof read>[], run: string[]): string => hostFactLines({ python: [], environment, run }).at(-1)!.replace(/^.* in its name\./, '');
   const hosts = [read('host1', [], ['probe', 'meter']), read('host2', [], ['probe', 'meter']), read('host3', [], ['probe'])];
-  assert.equal(said(hosts, ['cd', 'meter', 'probe']), ' Of the programs that plans of this compile run there, meter is on host1 and host2 alone.');
+  assert.equal(said(hosts, ['cd', 'meter', 'probe']), ' Some hosts lack a program that plans of this compile run: meter is on host1 and host2.');
+  assert.equal(said([read('host1', [], ['probe', 'meter', 'sniffer']), read('host2', [], ['probe', 'meter']), read('host3', [], [])], ['meter', 'probe', 'sniffer']), ' Some hosts lack a program that plans of this compile run: meter and probe are on host1 and host2; sniffer is on host1.', 'once for the hosts that have the same');
   assert.equal(said(hosts, ['cd', 'probe']), '');
   assert.equal(said([...hosts.slice(0, 2), read('host3', [], ['probe'], true)], ['meter', 'probe']), ' The list of host3 was cut, so a program can be there that it does not have.');
 });

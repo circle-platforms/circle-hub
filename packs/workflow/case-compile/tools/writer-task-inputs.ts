@@ -26,12 +26,15 @@ export async function heldPlan(cwd: string, out: string, became?: string): Promi
   return { form: 'draft', beside: [...new Set(names.filter((name): name is string => typeof name === 'string' && basename(name) === name && existsSync(join(cwd, dirname(out), name))))], ...known };
 }
 
-/** `onHost` says which call of a plan is a line in the shell of a test host. */
-export async function hostReads(cwd: string, onHost: (object: string, method: string) => boolean = () => false): Promise<HostReads> {
+/**
+ * The reads that were made of the test hosts for all writers. `devices` are those of the inventory: writers choose the names of their own reads in the same folder, and a file such as host-<host>-routes.txt was taken for one more
+ * host, which has no program. `onHost` says which call of a plan is a line in the shell of a test host.
+ */
+export async function hostReads(cwd: string, devices: ReadonlySet<string>, onHost: (object: string, method: string) => boolean = () => false): Promise<HostReads> {
   const dir = join(cwd, HOST_READS_DIRECTORY), names = (await readdir(dir).catch(() => [] as string[])).sort();
-  const of = async (kind: string): Promise<HostRead[]> => { const found: HostRead[] = []; for (const name of names) { const hit = new RegExp(`^${kind}-(.+)\\.txt$`).exec(name), words = hit && await text(join(dir, name)); if (hit && words) found.push({ host: hit[1]!, text: words }); } return found; };
-  const environment = await of('host');
-  return { python: await of('python'), environment, run: environment.length > 1 ? await programsRun(cwd, onHost) : [] };
+  const of = async (kind: string): Promise<HostRead[]> => { const found: HostRead[] = []; for (const name of names) { const host = new RegExp(`^${kind}-(.+)\\.txt$`).exec(name)?.[1], words = host !== undefined && devices.has(host) && await text(join(dir, name)); if (words) found.push({ host: host!, text: words }); } return found; };
+  const environment = await of('host'), before = (await of('env')).filter(({ host }) => !environment.some((read) => read.host === host));
+  return { python: await of('python'), environment, before, run: environment.length > 1 ? await programsRun(cwd, onHost) : [] };
 }
 /** The programs that the drafts of this compile run on test hosts, as their writers wrote them. */
 async function programsRun(cwd: string, onHost: (object: string, method: string) => boolean): Promise<string[]> {

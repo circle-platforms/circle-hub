@@ -22,10 +22,11 @@ test('the output file is said to hold a draft with the files beside it that it n
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('the reads of the hosts are told apart by their names', async () => {
-  const root = await folder({ 'host-reads/host-host1.txt': 'h', 'host-reads/env-host1.txt': 'e', 'host-reads/python-host1.txt': 'p', 'host-reads/36-host-host1.txt': 'x' });
+// The task shows writers the names of these files, and they keep their own reads in the same folder: one of the routes of a host was taken for a host without a program.
+test('the reads of the hosts are told apart by their names, and only a device of the inventory is a host; one of a pack before 3.43 counts until the host is read anew', async () => {
+  const root = await folder({ 'host-reads/host-host1.txt': 'h', 'host-reads/env-host1.txt': 'e', 'host-reads/env-host2.txt': 'e2', 'host-reads/python-host1.txt': 'p', 'host-reads/36-host-host1.txt': 'x', 'host-reads/host-host1-routes6.txt': 'x', 'host-reads/python-host2-grpc.txt': 'x' });
   try {
-    assert.deepEqual(await hostReads(root), { python: [{ host: 'host1', text: 'p' }], environment: [{ host: 'host1', text: 'h' }], run: [] });
+    assert.deepEqual(await hostReads(root, new Set(['dut0', 'host1', 'host2'])), { python: [{ host: 'host1', text: 'p' }], environment: [{ host: 'host1', text: 'h' }], before: [{ host: 'host2', text: 'e2' }], run: [] });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -33,7 +34,7 @@ test('the programs that plans run on the test hosts are those of the drafts of t
   const call = (object: string, line: string) => ({ object, method: 'cmd', args: [line], keywords: {} });
   const root = await folder({ 'host-reads/host-host1.txt': 'h', 'host-reads/host-host2.txt': 'h', 'cases/01/source/01.json': { schema: 'plan-ir@1', steps: [call('SEAT_0', 'show widget'), call('host1', 'nohup timeout 5 probe 192.0.2.1 >/tmp/a 2>&1 &')] }, 'cases/02/source/02.json': { schema: 'plan-ir@1', blocks: [{ kind: 'STEP', call: call('host2', "sh -c 'meter | tail -1'") }] }, 'cases/03/source/03.json': '{' });
   try {
-    assert.deepEqual((await hostReads(root, (object) => object.startsWith('host'))).run, ['meter', 'probe', 'tail']);
+    assert.deepEqual((await hostReads(root, new Set(['host1', 'host2']), (object) => object.startsWith('host'))).run, ['meter', 'probe', 'tail']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
