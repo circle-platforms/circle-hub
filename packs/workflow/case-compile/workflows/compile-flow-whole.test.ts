@@ -43,6 +43,7 @@ test('no batch runs as a whole before the run of all cases: that comes as soon a
   const w = await world({ cases: 5, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(1) || run === 2 && autoid === autoidOf(2) || run < 8 && autoid === autoidOf(4) ? 'fail' : 'pass') });
   assert.equal((await w.run(startArgs())).status, 'done');
   // Case 4 fails three times and is out.
+  assert.ok(w.logs.some((line) => line.includes('4 条用例都已经通过，1 条不再执行（用例 ' + autoidOf(4) + ' 合成用例 04）')), w.logs.join('\n'));
   assert.deepEqual([workbooks(w), state().cases.map((c) => c.stage)], [['01', '23', '4', '1', '2', '4', '4', '0123'], ['ready', 'ready', 'ready', 'ready', 'excluded']]);
 });
 
@@ -52,6 +53,7 @@ test('where the whole is given up each batch runs as a whole, unless it has pass
   assert.equal((await w.run(startArgs())).status, 'done');
   const { whole, volume, cases } = state();
   assert.deepEqual([workbooks(w), whole!.result, volume], [['01', '23', '1', '0123', '0123', '0123', '01'], 'failed', { n: 1 }]);
+  assert.ok(w.logs.some((line) => line.includes('；不再合在一起执行，各份分开执行，通过后交付')), w.logs.join('\n'));
   assert.deepEqual(cases.map((c) => [c.stage, c.passed_in]), [['ready', undefined], ['ready', undefined], ['ready', 'returns-1-b2'], ['ready', 'returns-1-b2']]);
   assert.deepEqual(state().whole_aside, [...w.merges.keys()].slice(3, 6));
 });
@@ -283,6 +285,7 @@ test('the runs of all cases that were given up are not begun anew when nothing h
     assert.equal((await w.run(startArgs())).status, 'done', 'launch ' + launch);
     assert.deepEqual([workbooks(w), state().whole!.n, state().whole!.result, state().cases[4]!.stage, w.delivered.length], [first, 3, 'failed', 'excluded', launch]);
   }
+  assert.ok(w.logs.some((line) => line.includes('这些用例以前合在一起执行过 3 次，没有一次全部通过；不再合在一起执行，用各份分开执行时通过的 Excel 交付')), w.logs.join('\n'));
   // With case 4 it is another run.
   assert.equal((await w.run(startArgs())).status, 'done');
   assert.deepEqual(workbooks(w), [...first, '4', '01234', '01234', '01234']);
