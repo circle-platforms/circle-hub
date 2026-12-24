@@ -343,6 +343,16 @@ test('a file that a plan puts on a host stands once, line by line, with the bloc
   assert.deepEqual(fidelityProblems(today, { ...judged, brief_sha256: today.brief_sha256 }).problems.map((p) => p.code), ['fidelity_shape']);
 });
 
+test('no line of a brief is longer than what read_file shows of one, and the brief that is read back is the one that was made', () => {
+  const said = (sign: string): string => sign.repeat(900), reading = { id: 'p1', atom_id: 'e1', summary: said('读'), quote: said('引'), status: 'declared', adjudication_state: 'settled', source_refs: [] };
+  const record = { ...RECORD, traceability: { source_atoms: RECORD.traceability.source_atoms.map((atom) => (atom.id === 'e1' ? { ...atom, text: said('望') } : atom)) }, preconditions: [reading] };
+  const brief = fidelityBrief('r-1', record, { steps: [{ object: 'dut0', method: 'cmd', args: [said('a'), said('b'), said('c')], keywords: {}, author_step_refs: ['a1', 'a2'] }] })!, text = briefText(brief), lines = text.split('\n');
+  assert.ok(JSON.stringify(brief.expectations[0]).length > 2_000 && JSON.stringify(brief.blocks[0]).length > 2_000, 'each was one line');
+  assert.deepEqual(lines.filter((line) => line.length > 2_000), []);
+  assert.deepEqual(JSON.parse(text), brief);
+  assert.ok(isFidelityBrief(JSON.parse(text)), 'the digest is taken of what the brief says, and not of its lines');
+});
+
 test('a brief has the length of a long name, the address that stands for one of the author, and which of several expectations an assertion is for', () => {
   const record = { ...RECORD, traceability: { source_atoms: [...RECORD.traceability.source_atoms.map((atom) => (atom.id === 'e1' ? { ...atom, quote_ref: 'src:e1' } : atom)), { id: 'e2', kind: 'expectation', text: '名称完整', quote_ref: 'src:e2' }] } };
   const step = { object: 'dut0', method: 'cmd', args: [`name "${LONG_NAME}"`], keywords: {}, author_step_refs: ['a2'] };

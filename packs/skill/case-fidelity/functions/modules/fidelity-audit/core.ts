@@ -712,11 +712,19 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
   return brief;
 }
 
-/** A brief as the file an auditor reads: a line for each block and for each line of a text, because read_file shows the first 2,000 characters of a line. */
+/** What fits into a line of a brief beside its indent, its key and its comma: read_file shows the first 2,000 characters of a line. */
+const LINE_CHARS = 1_950;
+/**
+ * A brief as the file an auditor reads: a line for each block and for each line of a text. What is too long for a line has one for each of its parts: with the reading of the recomposition one line
+ * had 2,104 to 2,634 characters in 10 of 192 briefs, and their auditors read twice. A single string stays on its line, because the digest of the brief is taken of what it says.
+ */
 export function briefText(brief: FidelityBrief): string {
   const print = (value: unknown, pad: string, open: boolean): string => {
-    if (Array.isArray(value)) return open && value.length ? `[\n${value.map((one) => `${pad} ${print(one, `${pad} `, false)}`).join(',\n')}\n${pad}]` : `[${value.map((one) => print(one, pad, false)).join(',')}]`;
-    return isRecord(value) ? `{${Object.entries(value).map(([key, one]) => `${JSON.stringify(key)}:${print(one, pad, key === 'text')}`).join(',')}}` : JSON.stringify(value);
+    if (!Array.isArray(value) && !isRecord(value)) return JSON.stringify(value);
+    const [left, right] = Array.isArray(value) ? ['[', ']'] : ['{', '}'], inner = `${pad} `;
+    const parts = (at: string): string[] => (Array.isArray(value) ? value.map((one) => print(one, at, false)) : Object.entries(value).map(([key, one]) => `${JSON.stringify(key)}:${print(one, at, key === 'text')}`));
+    const line = Array.isArray(value) && value.length && open ? null : `${left}${parts(pad).join(',')}${right}`;
+    return line !== null && line.split('\n').every((one) => one.length <= LINE_CHARS) ? line : `${left}\n${parts(inner).map((part) => inner + part).join(',\n')}\n${pad}${right}`;
   };
   return `{\n${Object.entries(brief).map(([key, value]) => ` ${JSON.stringify(key)}: ${print(value, ' ', true)}`).join(',\n')}\n}\n`;
 }
