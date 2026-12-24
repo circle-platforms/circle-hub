@@ -17,11 +17,13 @@ export type NotWhole = { kind: 'time'; seconds: number; limit: number; workbooks
 export interface PassedApart { passed_in: string; part_before?: number; plan: string; part: number }
 /** The whole run in the state of a compile. It is under way as long as it has no result, or has passed: then every case of it passed in its last run, as the returns say. */
 export interface WholeRun {
-  /** How many runs of the whole have been opened, and how many plan runs the compile had before the first of them: the merges of the later ones are whole runs. */
-  n: number; from: number;
+  /** How many runs of the whole have been opened, and how many plan runs the compile had before the first of them: the merges of the later ones are whole runs. `ran`: how many of them have been on the devices. */
+  n: number; from: number; ran?: number;
   /** `failed`: none of the runs passed. `none`: there was none. The workbooks are delivered as they passed before then. */
   result?: 'failed' | 'none';
   why?: NotWhole;
+  /** How many of its workbooks passed as a whole all the same, where it takes more than one. They are delivered as they ran there. */
+  passed?: number;
   /** Why it takes more than one workbook, where it does. */
   split?: { rows?: true };
   /** By case (k). */
@@ -77,27 +79,32 @@ export async function planWhole(passed: ReadonlyArray<{ returns: string; merge: 
   return { ...rest, workbooks: await Promise.all(workbooks.map(async (parts) => { const returns = parts.map((part) => part.returns), took = await Promise.all(returns.map(secondsOnDevice)); return { returns, seconds: secondsNeeded(took), ...(took.includes(null) ? { more: true as const } : {}) }; })) };
 }
 
+/** How many workbooks the cases were put into for it. */
+export const wholeBooks = (whole: WholeRun): number => new Set(Object.values(whole.apart).map(({ part }) => part)).size;
+const putInto = (books: number): string => (books > 1 ? `用例合成 ${books} 份` : '全部用例合成一份');
 /** Why the delivered workbooks are several, for people: what kept the cases from running in one, and which did not pass where they did. `name` gives a case as people know it. */
 export function whyDelivered(whole: WholeRun, workbooks: number, name: (k: string) => string): string | undefined {
   if (workbooks < 2) return undefined;
-  const turnedDown = whole.why?.kind === 'refused' || whole.why?.kind === 'unsent' ? whole.why : undefined, ran = turnedDown ? whole.n - 1 : whole.n, missed = whole.missed.length ? `合成一份执行时没有通过的用例：${whole.missed.map(name).join('、')}。` : '';
-  if (whole.result === 'failed' && whole.why?.kind !== 'cut') return `全部用例合成一份执行了 ${ran} 次，没有一次全部通过${turnedDown ? `，再合成的一份没有${turnedDown.kind === 'refused' ? '通过 Hub 的检查' : '发到设备'}` : ''}，所以交付的是此前分别执行通过的文件。${missed}`;
-  if (whole.why) return `${whyNotWhole(whole.why)}${missed}`;
+  const { why, passed } = whole, books = wholeBooks(whole), missed = whole.missed.length ? `整份执行时没有通过的用例：${whole.missed.map(name).join('、')}。` : '';
+  if (whole.result === 'failed' && why?.kind !== 'cut') {
+    const then = why?.kind === 'refused' ? '，再合成的没有通过检查' : why?.kind === 'unsent' ? '，再合成的没有发到设备' : '';
+    return `${putInto(books)}执行了 ${whole.ran ?? 0} 次，${passed ? `有 ${passed} 份整份通过，其余的` : ''}没有一次全部通过${then}，所以${passed ? '其余用例' : ''}交付的是此前分别执行通过的文件。${why?.kind === 'time' ? whyNotWhole(why) : ''}${missed}`;
+  }
+  if (why) return `${whyNotWhole(why, books)}${missed}`;
   return whole.split?.rows ? '一份放不下全部用例。' : undefined;
 }
 
 const upTo = (seconds: number): number => Math.ceil(seconds / 60), within = (seconds: number): number => Math.floor(seconds / 60);
-/** Why the workbooks were not run as one, in one sentence for people. */
-export function whyNotWhole(why: NotWhole): string {
+/** Why the workbooks were not run as one, in one sentence for people. `books`: how many the cases were put into for it. */
+export function whyNotWhole(why: NotWhole, books = 1): string {
   switch (why.kind) {
     case 'time': {
       const needs = `要执行${why.more ? ` ${upTo(why.seconds)} 分钟以上` : `约 ${upTo(why.seconds)} 分钟`}，超过这套测试环境一次执行的时限 ${within(why.limit)} 分钟`;
       return why.workbooks === undefined ? `全部用例合成一份${needs}，所以没有整份执行。` : `全部用例要合成 ${why.workbooks} 份，其中一份${needs}，所以这一份没有整份执行。`;
     }
-    case 'cut': return `全部用例合成一份执行，到了这套测试环境一次执行的时限 ${within(why.limit)} 分钟还没有执行完，所以没有整份通过。`;
+    case 'cut': return `${putInto(books)}执行，${books > 1 ? '有的' : ''}到了这套测试环境一次执行的时限 ${within(why.limit)} 分钟还没有执行完，所以没有${books > 1 ? '全部' : ''}整份通过。`;
     case 'rows': return '一份 Excel 放不下更多的用例，所以没有合成一份整份执行。';
-    case 'refused': return '全部用例合成一份以后没有通过 Hub 的检查，所以没有整份执行。';
-    case 'unsent': return '全部用例合成一份以后没有发到设备，所以没有整份执行。';
+    case 'refused': case 'unsent': return `${putInto(books)}以后${books > 1 ? '，有的' : ''}没有${why.kind === 'refused' ? '通过检查' : '发到设备'}，所以没有${books > 1 ? '全部' : ''}整份执行。`;
     case 'batches': return '有的 Excel 一直没有整份通过，所以没有把全部用例合成一份整份执行。';
   }
 }

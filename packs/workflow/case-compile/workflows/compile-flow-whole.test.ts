@@ -95,10 +95,10 @@ test('where one workbook of all cases would take longer than a job may, there is
 });
 
 test('a whole run goes ahead where it is not known how long its workbooks took, and is over when the executor ends it at the time limit', async () => {
-  const w = await world({ whole: (returns) => ({ workbooks: [{ returns, seconds: null }], apart: {} }), cutAfter: (run) => (run === 3 ? 2 : undefined) });
+  const w = await world({ whole: (returns) => ({ workbooks: [{ returns, seconds: null }], apart: {} }), cutAfter: (run) => (run === 3 ? 2 : undefined), verdict: failsIn(1, 3) });
   assert.equal((await w.run(startArgs())).status, 'done');
   const { whole, cases } = state();
-  assert.deepEqual([workbooks(w), whole!.n, whole!.result, whole!.why], [['01', '23', '0123'], 1, 'failed', { kind: 'cut', limit: 2400 }]);
+  assert.deepEqual([workbooks(w), whole!.n, whole!.ran, whole!.result, whole!.why, whole!.missed], [['01', '23', '0123'], 1, 1, 'failed', { kind: 'cut', limit: 2400 }, ['01']]);
   assert.deepEqual([cases.map((c) => c.passed_in), startsOf(w, '失败分析')], [['returns-1', 'returns-1', 'returns-1-b2', 'returns-1-b2'], []]);
   assert.ok(w.logs.some((line) => line.startsWith('全部用例合成一份执行，到了这套测试环境一次执行的时限 40 分钟还没有执行完')), w.logs.join('\n'));
 });
@@ -113,7 +113,8 @@ test('of two whole workbooks the one that passed stays, and the cases of the one
   const w = await world({ cases: 8, whole: (returns) => ({ workbooks: [{ returns: returns.slice(0, 2), seconds: 1200 }, { returns: returns.slice(2), seconds: 1200 }], apart: { rows: true } }), verdict: failsIn(5, 6, 7, 8) });
   assert.equal((await w.run(startArgs())).status, 'done');
   const { whole, cases } = state();
-  assert.deepEqual([workbooks(w), whole!.result, whole!.missed], [['01', '23', '45', '67', '0123', '4567', '4567', '4567'], 'failed', ['05']]);
+  assert.deepEqual([workbooks(w), whole!.result, whole!.passed, whole!.missed], [['01', '23', '45', '67', '0123', '4567', '4567', '4567'], 'failed', 1, ['05']]);
+  assert.ok(w.logs.some((line) => line.startsWith('第 3 次整份执行没有全部通过（没有通过：05），不再整份执行：整份通过的 1 份照这样交付，其余用例交付此前分别执行通过的 Excel')), w.logs.join('\n'));
   assert.deepEqual(cases.map((c) => c.part), [5, 5, 5, 5, undefined, undefined, undefined, undefined]);
   // The run of the first of them holds, and the three of the other are set aside.
   assert.deepEqual(state().whole_aside, [...w.merges.keys()].slice(5));
@@ -136,7 +137,7 @@ test('where the Hub does not take the workbook of all cases, the compile deliver
     const { whole, cases } = state(), why = whole!.why as { kind: string; said: string };
     assert.deepEqual([w.deviceRuns.n, whole!.n, whole!.result, why.kind, cases.map((c) => c.stage), cases.map((c) => c.part)], [2, opened, 'none', 'refused', ['ready', 'ready', 'ready', 'ready'], [undefined, undefined, undefined, undefined]]);
     assert.ok(why.said.length > 0 && (options.unjudged === undefined || why.said.includes(UNJUDGED)), why.said);
-    assert.ok(w.logs.some((line) => line.startsWith('全部用例合成一份以后没有通过 Hub 的检查，所以没有整份执行。')), w.logs.join('\n'));
+    assert.ok(w.logs.some((line) => line.startsWith('全部用例合成一份以后没有通过检查，所以没有整份执行。')), w.logs.join('\n'));
   }
 });
 
