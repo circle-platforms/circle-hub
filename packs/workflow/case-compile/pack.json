@@ -969,8 +969,8 @@
     },
     {
       "path": "functions/stop-words.ts",
-      "sha256": "d2cad277bec0cfef798c7749ec4b4f306665667fc5fa7240dd675bbee8b8e47a",
-      "size": 3957
+      "sha256": "786e622e857b4c2eff7ee55c8061de2e6879bfa7c7251c4acd472f38f6663832",
+      "size": 4092
     },
     {
       "path": "functions/subagent-roles.ts",
@@ -1584,8 +1584,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "7c5f53f456994b7ce2c91e041fd0842a402848a43293a8558c91c1270f3c70f0",
-      "size": 323695
+      "sha256": "04544c140e8fd4b1b9d0f39822c305e5f3068a662d988d06721f77159ddeb476",
+      "size": 324248
     },
     {
       "path": "tools/plan-fields.md",
@@ -1659,8 +1659,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "e108f1e76ef88bde14680682581b00fb107f9fba02b3076dc9f2d968886a5ac7",
-      "size": 89429
+      "sha256": "f3c3412752f1926ee0c408dd0b91e916f9f0cb262baccf4d3dc0bebd1860fd58",
+      "size": 89679
     }
   ]
 }

@@ -25,7 +25,7 @@ import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '.
 import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { runCheckPlan } from './check-plan.ts';
-import { collect, hostsLeft, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, summary, takeApart, takeUp, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { collect, hostsLeft, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, stopCase, summary, takeApart, takeUp, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 import { shortReference } from '../functions/plan-defaults.ts';
 import { HOST_PACKAGES_LINE } from '../functions/device-read-lines.ts';
 import { packageLines } from '../functions/package-names.ts';
@@ -1205,9 +1205,12 @@ test('a plan of which its writer changed neither the file nor a text beside it i
   for (const from of ['3.39.0', '3.39.0, and a stop after it', 'now']) {
     const { state, c, g } = await givenBack();
     if (from !== 'now') await older(c);
-    const stop = from.includes('stop');
-    if (stop) await resume(state, g);
-    await next(state, '编写 01', g, false, stop ? '编写 01 的子代理调用结束' : undefined);
+    if (from.includes('stop')) {
+      await resume(state, g);
+      const before = structuredClone(state), step = await next(state, '编写 01', g, false, '编写 01 的子代理调用结束');
+      assert.deepEqual([step.nothing_left, step.actions, step.running, state], [true, [], ['编写 01'], before], 'a call that brought nothing changes nothing of the case');
+    }
+    await next(state, '编写 01', g);
     assert.deepEqual([c.stage, c.attempts.write, readdirSync(CASE1).length], ['writing', 2, 4], `${from}: one more writer of the round, with the texts in files`);
     await next(state, '编写 01', g);
     assert.deepEqual([c.stage, c.stopped], ['stopped', '编写模型没有写出新的计划，计划文件和上一轮测试执行用的相同，没有再次测试执行'], from);
@@ -1313,9 +1316,9 @@ test('a run in which the runner sent the device nothing of a case takes none of 
   assert.deepEqual([once.reworked, state.cases.map((row) => [row.device_rounds ?? 0, row.unsent_rounds ?? 0])], [['01'], [[0, 0], [0, 1], [0, 0]]]);
   const note = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').at(-1)!.args;
   assert.ok(note[note.indexOf('--note') + 1]!.includes(`The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said}`), note[note.indexOf('--note') + 1]);
-  // A writer whose call ended has made no use of that reason, which stands nowhere else in its task: the next one is given it as well.
-  await next(state, '编写 01', gates(t.run), false, '合成：没有交回');
-  assert.ok(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!.includes(`ended without a hand-back, and it left the plan file as it was. The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said}`));
+  // A writer that says it is blocked has made no use of that reason, which stands nowhere else in its task: the next one is given it as well.
+  await next(state, '编写 01', gates(t.run), false, undefined, true);
+  assert.ok(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!.includes(`it was blocked, and left the plan file as it was. The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said}`));
   Object.assign(state.cases[1]!, { stage: 'ready', unsent_rounds: 2 });
   await returned('returns-2', [unsent(state.cases[1]!.autoid)]);
   const last = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
@@ -1350,7 +1353,7 @@ test('a rework whose writer left the plan of the last round as it was sends noth
   }
 });
 
-test('a writer whose call ended without a hand-back is judged by the file it left: a new plan goes through the checks and says so in the review, the file as it was found gives the case one more writer, and then stops it with the fact', async () => {
+test('a writer whose call ended without a hand-back is judged by the file it left: a new plan goes through the checks and says so in the review, the file as it was found says nothing of the case, which stands as it was', async () => {
   const fact = '编写 01 的子代理调用结束：用满 100 次请求';
   const start = async () => {
     const made = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }], { judge: 'model', more: (tool, args) => {
@@ -1360,12 +1363,8 @@ test('a writer whose call ended without a hand-back is judged by the file it lef
     await rework(made.state, { ...OPENED, judge: 'model' }, 'returns-1', undefined, gates(made.t.run));
     return made;
   };
-  const left = await start();
-  await next(left.state, '编写 01', gates(left.t.run), false, fact);
-  assert.deepEqual([left.state.cases[1]!.stage, left.state.cases[1]!.attempts.write], ['writing', 2]);
-  assert.ok(left.state.cases[1]!.review!.some((line) => line.startsWith('第 1 版计划没有写成，带着原因再派一次编写')));
-  await next(left.state, '编写 01', gates(left.t.run), false, fact);
-  assert.deepEqual([left.state.cases[1]!.stage, left.state.cases[1]!.stopped], ['stopped', fact]);
+  const left = await start(), before = structuredClone(left.state), calls = left.t.calls.length, step = await next(left.state, '编写 01', gates(left.t.run), false, fact);
+  assert.deepEqual([step.nothing_left, step.actions, left.state, left.t.calls.length], [true, [], before, calls], 'no other writer is sent for, and nothing is judged');
   const wrote = await start();
   await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"01 round 2"}');
   await next(wrote.state, '编写 01', gates(wrote.t.run), false, fact);
@@ -3981,7 +3980,7 @@ test('a record the Hub gave no judgement of goes in once more with the next hand
       return tool === 'carry-plans.ts' ? ok(JSON.stringify({ carried: [] })) : undefined;
     });
     const step = await reopen(state, OPENED, undefined, gates(opened.run));
-    assert.match(step.message, /；没有得到判断的 1 条先不放进这一轮，其余的结束后接着做（00）。/);
+    assert.match(step.message, /；没有得到回答或判断的 1 条先不放进这一轮，其余的结束后接着做（00）。/);
     assert.deepEqual([a.stage, a.excluded, a.stop_kind], ['excluded', `重组后的用例交给 Hub 检查，没有得到结论（Hub 的答复：${BROKE}）`, 'record_unjudged']);
   }
 });
@@ -4078,7 +4077,7 @@ test('a case that waits is handed in again when the others have ended: a run is 
   assert.deepEqual([flagOf(args, '--exclude'), flagOf(args, '--booking'), flagOf(args, '--booking-acquired'), flagOf(args, '--out')], [[ids[0], ids[1]].join(','), 'run_01anotherbookinganother0', 'yes', join('reopen-1', 'open-compile.json')]);
   assert.deepEqual([a, b, c].map((row) => [row.stage, row.passed_in, row.whole, row.stop_kind, row.part]), [['ready', 'returns-1-b2', true, undefined, 2], ['ready', 'returns-1-b2', true, undefined, 2], ['ready', undefined, undefined, undefined, undefined]]);
   assert.deepEqual([readFileSync(join('cases', '02', 'ready', '02.json'), 'utf8'), state.volume, state.device_reads?.booking, step.ready], ['{"plan":"02 carried"}', undefined, 'run_01anotherbookinganother0', ['00', '01', '02']]);
-  assert.match(step.message, /^其余的用例都已结束，没有得到判断的 1 条（02）从停下的地方接着做：新开脚本编写运行 /);
+  assert.match(step.message, /^其余的用例都已结束，没有得到回答或判断的 1 条（02）从停下的地方接着做：新开脚本编写运行 /);
   assert.deepEqual((JSON.parse(readFileSync(state.open!, 'utf8')).batches as Array<{ batch: number; cases: string[] }>).map((row) => [row.batch, row.cases]), [[1, [ids[2]]]], 'the Hub is given the batch whole again, with what is left of it');
 });
 
@@ -4122,6 +4121,29 @@ test('a record the Hub never answered for waits, and goes in again as it was onc
   await resume(state, gates(t.run));
   assert.deepEqual([handed, a.stage, b.whole], [[record, record], 'writing', true]);
   assert.deepEqual(t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').map((call) => flagOf(call.args, '--role')), ['write']);
+});
+
+// Decision 388: until 3.42.0 the pack sent one more writer in the round, and a case whose second one brought no answer either had used the round.
+test('a case whose writer brought no answer waits with its rounds, its draft and what its writer was told, and goes to a writer with them when the others have ended', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), c = state.cases[1]!, fact = '编写 01 的子代理没有交回结果';
+  const briefs = () => t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).map((call) => call.args), plan = join('cases', '01', 'plan', '01.json');
+  await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+  // The checks sent back what the first writer of the round left, and the call of the second brought no answer.
+  Object.assign(c, { write_again: 1, carry: 'The checks sent back the plan that is in the plan file: a synthetic fault', attempts: { recompose: 1, write: 2 } });
+  await writeFile(plan, '{"plan":"01 the draft that was sent back"}'); c.draft_sha256 = shaOf('{"plan":"01 the draft that was sent back"}');
+  const kept = structuredClone(c), step = await next(state, '编写 01', gates(t.run), false, fact);
+  assert.deepEqual([step.nothing_left, c], [true, kept]);
+  stopCase(state, '01', fact);
+  assert.deepEqual([c.stage, c.stop_kind, c.stopped], ['stopped', 'write_unanswered', fact]);
+  const open = () => JSON.parse(readFileSync(state.open!, 'utf8')) as Record<string, unknown>;
+  // Nothing else is left to run in the round: the others are verified for the delivery without it, and it is not written in between.
+  const written = briefs().length, others = await reopen(state, open(), undefined, gates(t.run));
+  assert.deepEqual([c.stage, c.excluded, c.next_round, c.unwritten_rounds, briefs().length, others.queued], ['excluded', '编写没有交回结果，也没有留下新的自动化用例', undefined, undefined, written, 0]);
+  await returned(join(dirname(state.plan_dir), 'returns-1'), state.cases.filter((one) => one !== c).map((one) => ({ item: one.autoid, verdict: 'pass' })));
+  const up = await takeUp(state, open(), {}, gates(t.run)), args = briefs().at(-1)!;
+  assert.deepEqual([up.actions.map((action) => action.label), briefs().length, c.stage, c.stop_kind, c.stopped, c.excluded, c.write_again, c.prior?.length, c.device_rounds, c.unwritten_rounds], [['编写 01'], written + 1, 'writing', undefined, undefined, undefined, 1, 1, 1, undefined], up.message);
+  assert.deepEqual([flagOf(args, '--note'), flagOf(args, '--round'), flagOf(args, '--prior-returns'), readFileSync(plan, 'utf8')], [kept.carry, '2', 'returns-1', '{"plan":"01 the draft that was sent back"}']);
+  assert.ok(!t.calls.some((call) => call.tool === 'case-compile/carry-plans.ts' && existsSync(join(flagOf(call.args, '--source-plans')!, '01.json')) && flagOf(call.args, '--target') === state.plan_dir), 'its draft is no finished plan');
 });
 
 test('the plan of a case whose auditor never answered is audited when the others have ended: as its writer handed it in, or along with the finished ones where a renewal took it along or no draft is kept', async () => {

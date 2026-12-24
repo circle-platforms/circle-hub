@@ -21,16 +21,17 @@ export const STOPS = {
   hub_refused: 'Hub 没有收下写好的自动化用例',
   recompose_unanswered: '用例重组没有得到模型的回答',
   record_unjudged: '重组后的用例交给 Hub 检查，没有得到结论',
+  write_unanswered: '编写没有交回结果，也没有留下新的自动化用例',
   audit_unanswered: '写好的自动化用例没有得到独立审核的回答',
   hub_unjudged: '写好的自动化用例交给 Hub 检查，没有得到结论',
 } as const;
 export type StopKind = keyof typeof STOPS;
 /**
- * Stops that say nothing of the case: whoever was to judge it gave no judgement. The Hub took what was handed in, twice, and came to none, or never answered for a record; every call of a subagent
- * brought no answer; or the audit of a plan was not made, or left no verdict that can be used, from a second auditor either. Only a judgement that was made ends a case, so this one waits: what was
- * finished of it stays as it is, and it goes on from there once the others have ended and at every later launch (tools/pipeline.ts reopen --waiting).
+ * Stops that say nothing of the case: whoever was to judge it gave no judgement. The Hub took what was handed in, twice, and came to none, or never answered for a record; the call of its
+ * subagent brought no answer; or the audit of a plan was not made, or left no verdict that can be used, from a second auditor either. Only a judgement that was made ends a case, so this one waits: what was
+ * finished of it stays as it is, none of its rounds is used, and it goes on from there once the others have ended and at every later launch (tools/pipeline.ts reopen --waiting).
  */
-export const WAITS: ReadonlySet<StopKind | undefined> = new Set<StopKind>(['recompose_unanswered', 'record_unanswered', 'record_unjudged', 'audit_unanswered', 'audit_unfinished', 'hub_unjudged']);
+export const WAITS: ReadonlySet<StopKind | undefined> = new Set<StopKind>(['recompose_unanswered', 'record_unanswered', 'record_unjudged', 'write_unanswered', 'audit_unanswered', 'audit_unfinished', 'hub_unjudged']);
 /** Of these, the ones whose plan is finished and has had no audit to its end. */
 export const auditOpen = (kind: StopKind | undefined): boolean => kind === 'audit_unanswered' || kind === 'audit_unfinished';
 /**
