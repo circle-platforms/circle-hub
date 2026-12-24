@@ -3467,6 +3467,25 @@ test('once the others have ended a case whose ruling is gone from scope.md is wr
   assert.match(step.message, /^其余的用例都已结束，用户不再认定是设备缺陷的 1 条（01）重新编写：新开脚本编写运行 /);
 });
 
+test('a ruling on a case that is out for another reason is taken in at the next launch too, when the others have ended and no step opens a run', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), [a, b, c] = state.cases as [CaseState, CaseState, CaseState];
+  await writeFile('open-compile.json', JSON.stringify(OPENED)); b.device_rounds = 2;
+  await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  const volume = join(dirname(state.plan_dir), 'returns-1');
+  await returned(volume, [a, c].map((row) => ({ item: row.autoid, verdict: 'pass' })));
+  await rework(state, writtenOpen(state), volume, undefined, gates(t.run));
+  assert.deepEqual([state.volume!.result, b.stage, b.excluded], ['passed', 'excluded', b.gave_up]);
+  const at = async () => { await writeFile('pipeline.json', JSON.stringify(state)); return (await position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' })).state!; };
+  assert.deepEqual([(await at()).ruled_since, (await at()).waiting], [undefined, undefined]);
+  // Also one for a case that passed, which stays as it is.
+  ruledOn(b, c);
+  assert.deepEqual([(await at()).ruled_since, (await at()).waiting], [['01'], undefined]);
+  const runs = t.calls.length, step = await takeUp(state, writtenOpen(state), {}, gates(t.run));
+  assert.deepEqual([step.kept, step.message, t.calls.length - runs], [true, '1 条用户已认定是设备的缺陷，不再重新编写（01）', 0]);
+  assert.deepEqual([b.excluded, b.defect_ruled, b.gave_up, c.stage], [CLOSING.ruled_defect, wordsFor(b), undefined, 'ready']);
+  assert.equal((await at()).ruled_since, undefined);
+});
+
 test('a renewal before the rework of the round that is back leaves a conflict with the manual to a ruling too, and writes the case again where scope.md holds one; one with a specification waits when two analyses have named it or no round is left', async (t) => {
   const { createServer } = await import('node:http'), { RETURNS_FORMAT } = await import('../functions/returns-format.ts');
   const MERGE = `run_01${'b'.repeat(24)}`, plan = `run_01${'a'.repeat(24)}`, root = 'c'.repeat(64), workbook = 'e'.repeat(64), author = '配置合成间隔 61', stated = '间隔只可取 1 到 60', reference = `tree:${root}/manual/interval@${'1'.repeat(64)}`;

@@ -2034,12 +2034,14 @@ async function ruledDefects(state: PipelineState, cases: readonly CaseState[]): 
  * Asked wherever a case could go to a writer again: one that is ruled on leaves with the user's words, whatever is being done for it. While it is in the run the compile is at it stops, and leaves with the run that is opened
  * without it (reopen). A plan that is ready stays: it runs as it is, and the rework after that asks again.
  */
-async function endRuled(state: PipelineState): Promise<void> {
+async function endRuled(state: PipelineState): Promise<CaseState[]> {
   const open = state.cases.filter((c) => c.stage !== 'ready' && c.excluded !== CLOSING.ruled_defect && c.record_accepted !== false && c.after_record === undefined && c.hand_in === undefined);
-  for (const [c, words] of await ruledDefects(state, open)) {
+  const ruled = await ruledDefects(state, open);
+  for (const [c, words] of ruled) {
     c.defect_ruled = words;
     if (c.stage === 'excluded') exclude(c, CLOSING.ruled_defect); else stop(c, CLOSING.ruled_defect, 'defect_ruled');
   }
+  return [...ruled.keys()];
 }
 /**
  * The round of the case ended without a run. The audit ended it: it sent the plan back twice, or once and the writer changed nothing. Or its two writers left nothing new, or a plan that the
@@ -2619,7 +2621,7 @@ export async function takeApart(state: PipelineState, openFile: string, file: st
  */
 export async function takeUp(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean }, g: Gates): Promise<Step> {
   checkOpen(state, open); knowParts(state, open);
-  await endRuled(state);
+  const ruledNow = await endRuled(state);
   const card = await readFile('scope.md', 'utf8').catch(() => ''), gone = state.cases.filter((c) => rulingGone(c, card)), withdrawn = gone.filter((c) => usedRounds(c) < MAX_ROUNDS);
   // With no round left it is out for that, as it would be without the ruling.
   for (const c of gone) if (!withdrawn.includes(c)) { c.gave_up = roundsUsedUp(c, vocabLabel('verdict', 'fail')); c.excluded = c.gave_up; delete c.defect_ruled; }
@@ -2627,7 +2629,7 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再接着做`, '等待所有条目走完流水线后再试');
   const back = await latestReturns(roundDirectory(state.plan_dir)), { whole, again } = await settled(ready, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map());
-  if (!due.length || again.length) return { ...summary(state, []), kept: true, message: due.length ? `还有 ${again.length} 条用例的自动化用例 Excel 没有整份通过，等着的 ${due.length} 条这次不接着做` : '没有等着接着做的用例' };
+  if (!due.length || again.length) return { ...summary(state, []), kept: true, message: due.length ? `还有 ${again.length} 条用例的自动化用例 Excel 没有整份通过，等着的 ${due.length} 条这次不接着做` : ruledNow.length ? `${ruledNow.length} 条用户已认定是设备的缺陷，不再重新编写（${ruledNow.map((c) => c.k).join('、')}）` : '没有等着接着做的用例' };
   let n = 1;
   while (existsSync(join(workRoot(state), `reopen-${n}`))) n++;
   const base = join(workRoot(state), `reopen-${n}`), others = state.cases.filter((c) => !due.includes(c)).map((c) => c.autoid), plans = due.filter((c) => c.stop_kind === 'hub_unjudged'), handedIn: CaseState[] = [];
@@ -2918,7 +2920,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const staysOut = new Set(waiting.filter((c) => !ruled.has(c) && !unsettled.has(c)));
   // What failed in the round that is back and someone has to rule on waits for that from here on, as a rework would have left it.
   const failedNow = said === null ? [] : state.cases.filter((c) => { const row = c.stage === 'ready' && (inRun(c) || c.failed_in !== undefined) && !hasRuling(c) && !ruledOff.has(c) ? said.get(c.autoid)?.row : undefined; return row !== undefined && failedRow(row, blamed); });
-  const { waits: waitsNow } = await toRuleOn(state, failedNow, said ?? new Map(), join(roundDirectory(state.plan_dir), NOTES_DIRECTORY), g), toRule = [...waitsNow.keys()];
+  const { waits: waitsNow } = await toRuleOn(state, failedNow, said ?? new Map(), join(roundDirectory(state.plan_dir), NOTES_DIRECTORY), g), toRule = [...waitsNow.keys()], refusedNow = toRule.filter((c) => waitsNow.get(c)!.why === CLOSING.unsupported);
   for (const c of [...toRule, ...ruledOff.keys()]) staysOut.add(c);
   // Left out by whoever launched the compile, not by the flow: the cases the open record leaves out that the pipeline never had.
   const had = new Set(state.cases.map((c) => c.autoid)), leftOut = recordedExclude(open).filter((autoid) => !had.has(autoid));
@@ -3105,7 +3107,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     ? `手册、命令树或用例重组包有了新版本：新开用例重组运行 ${opened.recompose.run} 和脚本编写运行 ${opened.target}（${opened.openFile}），${taken.length} 条用例引用的手册原文没有变，重组记录沿用、由 Hub 重新受理，其中 ${plansTaken} 条的计划也沿用、重新过关口${anew ? `；${anew} 条要重新重组` : ''}`
     : `工作流包有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划原样结转、由 Hub 重新检查${regated ? `，${regated} 条重新过关口` : ''}`;
   const resting = state.cases.filter((c) => c.passed_before !== undefined).length;
-  const message = `${what}${toAudit ? `（${toAudit} 条在等审核）` : ''}${resting ? `；${resting} 条以前测试执行正确、计划没有改，审核通过后这一轮不执行，交付时整份验证` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${corrected.length ? `，其中 ${corrected.map((c) => c.k).join('、')} 引用的手册原文已经改了，不再等裁定` : ''}${withdrawn.size ? `，其中 ${[...withdrawn].map((c) => c.k).join('、')} 用户不再认定是设备的缺陷` : ''}${toRule.length ? `；${toRule.length} 条等作者或用户裁定，不再编写（${toRule.map((c) => c.k).join('、')}）` : ''}${ruledOff.size ? `；${ruledOff.size} 条用户已认定是设备的缺陷，不再重新编写（${[...ruledOff.keys()].map((c) => c.k).join('、')}）` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的回传和分析重写` : ''}` : ''}。${step.message}`;
+  const message = `${what}${toAudit ? `（${toAudit} 条在等审核）` : ''}${resting ? `；${resting} 条以前测试执行正确、计划没有改，审核通过后这一轮不执行，交付时整份验证` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${corrected.length ? `，其中 ${corrected.map((c) => c.k).join('、')} 引用的手册原文已经改了，不再等裁定` : ''}${withdrawn.size ? `，其中 ${[...withdrawn].map((c) => c.k).join('、')} 用户不再认定是设备的缺陷` : ''}${toRule.length > refusedNow.length ? `；${toRule.length - refusedNow.length} 条等作者或用户裁定，不再编写（${toRule.filter((c) => !refusedNow.includes(c)).map((c) => c.k).join('、')}）` : ''}${refusedNow.length ? `；${refusedNow.length} 条设备不支持，手册或规格书也这样写明，不再编写（${refusedNow.map((c) => c.k).join('、')}）` : ''}${ruledOff.size ? `；${ruledOff.size} 条用户已认定是设备的缺陷，不再重新编写（${[...ruledOff.keys()].map((c) => c.k).join('、')}）` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的回传和分析重写` : ''}` : ''}。${step.message}`;
   return { ...step, message };
 }
 

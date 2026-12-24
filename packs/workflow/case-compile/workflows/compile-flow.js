@@ -873,8 +873,8 @@ async function compile() {
       const out = !s.returns.done && (s.merge.run !== null || s.merge.started !== undefined)
       // What passed before a renewal does not run in this round. The run for delivery has it in its workbook, and verifies it there.
       if (!out && (s.stopped.length || s.counts.passed_already || s.counts.left_over)) return { event: 'reopen_stopped' }
-      // The others have ended: what waits for an answer or a judgement is taken up again first, once in a launch.
-      const over = { event: s.waiting?.length && !g.waitingAsked ? 'reopen_waiting' : 'deliver' }
+      // The others have ended: what waits for an answer or a judgement is taken up again first, and so is a ruling of the user on a case that is out for another reason, once in a launch.
+      const over = { event: (s.waiting?.length || s.ruled_since?.length) && !g.waitingAsked ? 'reopen_waiting' : 'deliver' }
       // Nothing left to deliver, or every workbook of what is left has passed as a whole.
       if (s.counts.ready === 0 || s.counts.in_run === 0) return over
       if (s.unjudged) return { event: 'take_apart' }
@@ -915,12 +915,12 @@ async function compile() {
     },
     // A run that cannot be opened now (the booking is over, the Hub does not answer) holds back nothing: the others are delivered, and the next launch takes these up again.
     async reopen_waiting(g) {
-      const s = g.pos.state, recorded = (g.pos.opened.record ?? {}).booking
+      const s = g.pos.state, waiting = s.waiting ?? [], recorded = (g.pos.opened.record ?? {}).booking
       g.waitingAsked = true; g.lastMark = ''
       // Those that brought no answer in this launch when they had been taken up already are for the next one.
-      if (s.waiting.every((c) => g.unanswered[c.k] > 1)) return { event: 'next' }
+      if (!s.ruled_since?.length && waiting.every((c) => g.unanswered[c.k] > 1)) return { event: 'next' }
       try { log((await pipeline(['reopen --state ' + q(ctx.state), '--open ' + q(s.open), '--waiting yes', ...launchBooking(recorded)].join(' '), '接着做先前留下的用例', s.judge, opening)).message) }
-      catch (error) { if (!(error instanceof Stop)) throw error; log('先前留下的 ' + s.waiting.length + ' 条这次没有接着做：' + clip(error.message.split('。')[0], 300)) }
+      catch (error) { if (!(error instanceof Stop)) throw error; log('先前留下的 ' + waiting.length + ' 条这次没有接着做：' + clip(error.message.split('。')[0], 300)) }
       return { event: 'next' }
     },
     async merge_step(g) {
