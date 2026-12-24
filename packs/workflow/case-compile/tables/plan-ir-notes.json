@@ -55,7 +55,7 @@
     "blocks[].left": "A register",
     "blocks[].right": "Another register",
     "blocks[].relation": "same or differs",
-    "blocks[].table": "Each line of the kept output is cut at every place where separator stands, as plain text; with format blanks, at every run of blanks inside it, and separator is empty. A line that gives another number of parts than columns is no row",
+    "blocks[].table": "Each line of the kept output is cut at every place where separator stands, as plain text; with format blanks, which not every executor has, at every run of blanks inside it, and separator is empty: a cell without text gives no part there, and the parts behind it move up. A line that gives another number of parts than columns is no row",
     "blocks[].table.format": "delimited: columns parts. key_value: two parts, cut at the first separator",
     "blocks[].table.separator": "A text that does not begin or end with a blank and is not all digits",
     "blocks[].table.columns": "The number of parts",
