@@ -613,6 +613,31 @@ test('a writer whose call has no hand-back: the plan it finished is judged, and 
   assertMatchesWorkflowCommands(world.commands.filter((command) => toolOf(command) === 'pipeline.ts' && command.includes(' next ')));
 });
 
+// What Circle rejects the call of a subagent with a schema with that has made all the model requests of its role. On 2026-12-24 a writer did so in 85 minutes and handed back nothing: it was taken for one that got no answer.
+const usedUp = (): never => { throw new Error("the agent's output did not fit its schema after 1 try: the agent used all 100 model requests (maxTurns) and handed back no result"); };
+const HANDED_BACK = { outcome: 'written', reason: '' }, KEEPS_NOTHING = (label: string, start: number): boolean => !(/^编写 0[12]/.test(label) && start === 1);
+test('a writer that used up its model requests has had its attempt: the plan it left is judged, and without one the round of its case is over, with no other writer in it and no word of a call that brought no answer', async () => {
+  const w = await makeWorld({ cases: 4, ...delivers, writes: KEEPS_NOTHING, writerResult: (label, start) => (start === 1 && !label.startsWith('编写 03') ? usedUp() : HANDED_BACK) }), done = await w.run(startArgs());
+  assert.deepEqual([done.status, stages(), [0, 1, 2, 3].map((n) => writersOf(w, n).length), workbooks(w)[0]], ['done', Array(4).fill('ready'), [1, 2, 2, 1], '03'], String(done.reason ?? ''));
+  assert.deepEqual([0, 1, 2, 3].map((n) => caseOf(n).unwritten_rounds), [undefined, 1, 1, undefined], 'the round without a plan is used');
+  assert.ok(caseOf(0).review.some((line) => line.includes('编写子代理用完了请求次数') && line.includes('按同样的检查和审核判断')), caseOf(0).review.join('\n'));
+  assert.match(writersOf(w, 1)[1]!, /The writer before you used up its model requests, and wrote no plan file\./);
+  assert.deepEqual(w.commands.filter((command) => command.includes(' --used-up ')).map((command) => word(command, '--finished')).sort(), ['编写 00', '编写 01', '编写 02']);
+  assertMatchesWorkflowCommands(w.commands);
+  assert.equal(done.reply, '合成回复', 'none of them is among those that handed back no result');
+  assert.ok(w.logs.includes('编写 01 的子代理用完了请求次数') && w.logs.every((line) => !line.includes('没有交回结果')), w.logs.join('\n'));
+});
+
+test('writers and analysts that used up their requests say nothing of the model service: the launch goes on, and a case for which every writer ended so is left out when its rounds are used up', async () => {
+  const w = await makeWorld({ cases: 9, ...delivers, writes: (label, start) => !label.startsWith('编写') || start > 1, writerResult: (_label, start) => (start === 1 ? usedUp() : HANDED_BACK) }), done = await w.run(startArgs());
+  assert.deepEqual([done.status, stages(), done.reply], ['done', Array(9).fill('ready'), '合成回复'], String(done.reason ?? ''));
+  const judged = await makeWorld({ cases: 2, ...delivers, verdict: (run) => (run === 1 ? 'fail' : 'pass'), attributor: usedUp }), ended = await judged.run(startArgs());
+  assert.deepEqual([ended.status, stages(), [0, 1].map((n) => writersOf(judged, n).length)], ['done', ['ready', 'ready'], [2, 2]], String(ended.reason ?? ''));
+  assert.equal(ended.reply, `合成回复\n这次启动里没有交回结果的子代理：失败分析 2 个。它们处理的测试用例：${[0, 1].map(autoidOf).join('、')}。`);
+  const never = await makeWorld({ cases: 1, writes: (label) => !label.startsWith('编写'), writerResult: usedUp }), out = await never.run(startArgs());
+  assert.deepEqual([out.status, writersOf(never, 0).length, out.excluded], ['done', MAX_ROUNDS, [{ autoid: autoidOf(0), title: '合成用例 00', reason: '编写没有交出新的自动化用例', cause: '没有写出自动化用例。', kind: 'plan_missing', said: '编写子代理用完了请求次数，没有交出自动化用例' }]], String(out.reason ?? ''));
+});
+
 test('a failed analysis brief is recorded and does not discard independently available device evidence or other analyses', async () => {
   const fact = '合成：这条失败分析的任务书缺少设备输出', asked: object[] = [];
   const world = await makeWorld({ cases: 2, verdict: run => run === 1 ? 'fail' : 'pass',

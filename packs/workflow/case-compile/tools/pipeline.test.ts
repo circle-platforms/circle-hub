@@ -794,6 +794,7 @@ test('a label that is not the one this tool gave, or a case not at that stage, i
   // What only a writer hands back is taken with the label of one, and the option has one value.
   state.cases[0]!.stage = 'recomposing';
   await assert.rejects(next(state, '重组 00', gates(t.run), false, undefined, true), /--blocked 收到 --finished 重组 00，只适用于编写标签/);
+  await assert.rejects(next(state, '重组 00', gates(t.run), false, undefined, false, true), /--used-up 收到 --finished 重组 00，只适用于编写标签/);
   assert.equal(t.calls.length, 0);
   const refused = await runPipe(['next', '--state', 'pipeline.json', '--finished', '编写 00', '--hub', 'http://127.0.0.1:9/mcp', '--blocked', 'no'], []);
   assert.match(refused.err, /--blocked 收到 no，只能写 yes/);

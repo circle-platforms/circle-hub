@@ -1739,17 +1739,19 @@ function sameAgain(c: CaseState): string | null {
  * What a writer left is told from its file, not from the words it ended with. The plan as the writer found it is no new one (planDigest): the case gets the one further writer of
  * its round, and a rework does not send the plan of the last round to the device again, unless it may be the same (sameAgain) and the writer handed it in: one that
  * says it is blocked did not. A new file is checked and audited as any other, the one of a writer that used all its requests too. A call that ended without a hand-back
- * and left no new file says nothing of the case: nothing of it changes, and no other writer is sent for it (decision 388).
+ * and left no new file says nothing of the case: nothing of it changes, and no other writer is sent for it (decision 388). A writer that used up its requests (`usedUp`) was answered each time: where it left
+ * no new file the round of the case is over, without the one further writer, which would have as many requests for the same task.
  */
-async function writerLeft(c: CaseState, notReturned?: string, blocked = false): Promise<'plan' | 'nothing' | 'unanswered'> {
+async function writerLeft(c: CaseState, notReturned?: string, blocked = false, usedUp = false): Promise<'plan' | 'nothing' | 'unanswered'> {
   // Undefined: a file that cannot be taken. writeEnded says why.
   const file = writerFile(c), found = await writerPlan(file).catch(() => undefined), bytes = found?.bytes ?? null;
   const asFound = c.draft_sha256 === undefined ? undefined : bytes ? isPlan(c.draft_sha256, bytes) : c.draft_sha256 === '';
   if (asFound === false) { delete c.audit_note; delete c.audit_before; delete c.hub_refused; delete c.refused_pass?.again; }
-  if (notReturned === undefined || asFound === false) delete c.taken_up;
+  if (notReturned === undefined || usedUp || asFound === false) delete c.taken_up;
   const nothing = (reason: string, forWriter: string): 'nothing' => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
   const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan as it was' : 'wrote no plan file';
   if (notReturned !== undefined) {
+    if (usedUp && asFound !== false) { c.left_nothing = `The writer before you used up its model requests, and ${left}.`; stop(c, `${notReturned}，没有交出自动化用例`, 'plan_missing'); return 'nothing'; }
     if (asFound !== false) return 'unanswered';
     noteOnce(c, `${planName(c)}的编写没有交回（${notReturned}），自动化用例是它停下前写好的，按同样的检查和审核判断`);
     return plan();
@@ -1766,20 +1768,21 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false): 
 /**
  * A finished subagent's label. With defer a recomposer that ended is only checked and its bytes kept: the workflow gives the labels of the recomposers that ended
  * together, all but the last with defer, and the last label without it hands the records of every batch in once (and what the others kept with it).
- * Of a writer: `notReturned`, how its call ended without a hand-back; `blocked`, that it handed back that it left no plan.
+ * Of a writer: `notReturned`, how its call ended without a hand-back; `blocked`, that it handed back that it left no plan; `usedUp`, that its call ended because it had used up its model requests.
  */
-export async function next(state: PipelineState, finished: string, g: Gates, defer = false, notReturned?: string, blocked = false): Promise<Step> {
+export async function next(state: PipelineState, finished: string, g: Gates, defer = false, notReturned?: string, blocked = false, usedUp = false): Promise<Step> {
   const match = /^(重组|编写|审计) (\d+)$/.exec(finished.trim());
   if (!match) throw new ExitFailure('invalid_parameters', `--finished 写派发时的标签，形如“重组 03”“编写 03”或“审计 03”（看到 ${finished.slice(0, 40)}）`, '传入正确标签后重试', { exitCode: SYSEXITS.EX_USAGE });
   const c = state.cases.find((row) => row.k === match[2]);
   const expected: Stage = match[1] === '重组' ? 'recomposing' : match[1] === '编写' ? 'writing' : 'auditing';
   if (!c || c.stage !== expected || c.deferred_record) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}${c.deferred_record ? '，它的重组记录已经收下' : ''}` : '没有这一条'}`, '检查状态文件里的阶段和序号后重试');
-  const ofWriters = notReturned !== undefined ? '--not-returned' : blocked ? '--blocked' : null;
+  const ofWriters = notReturned !== undefined ? '--not-returned' : blocked ? '--blocked' : usedUp ? '--used-up' : null;
   if (ofWriters !== null && expected !== 'writing') throw new CallFailure('invalid_parameters', `${ofWriters} 收到 --finished ${finished}，只适用于编写标签`, `写编写标签（如“编写 03”），或不写 ${ofWriters}`);
   if (defer && expected !== 'recomposing') throw new CallFailure('invalid_parameters', `--defer yes 收到 --finished ${finished}，只适用于重组标签`, '写重组标签（如“重组 03”），或不写 --defer');
   const actions: Action[] = [];
   const grouped = defer || state.cases.some((row) => row.deferred_record);
-  const left = expected === 'writing' ? await writerLeft(c, notReturned, blocked) : 'plan';
+  if (usedUp) notReturned = '编写子代理用完了请求次数';
+  const left = expected === 'writing' ? await writerLeft(c, notReturned, blocked, usedUp) : 'plan';
   if (left === 'unanswered') return { ...summary(state, []), nothing_left: true };
   const action = left === 'nothing' ? null : grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
   if (left === 'plan' && notReturned !== undefined && (c.stage as Stage) === 'stopped') c.stopped = `${notReturned}\n${c.stopped}`.slice(0, NOTE_CHARS);
@@ -3729,10 +3732,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await withSettled(state, await resume(state, gates)));
     }
     if (command === 'next') {
-      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false, 'not-returned': false, blocked: false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] [--not-returned '<编写没有交回的事实>'] [--blocked yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
-      for (const name of ['defer', 'blocked']) if (a[name] !== undefined && a[name] !== 'yes') throw new CallFailure('invalid_parameters', `--${name} 收到 ${a[name]!.slice(0, 40)}，只能写 yes`, `写 --${name} yes，或不写这个选项`);
+      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false, defer: false, 'not-returned': false, blocked: false, 'used-up': false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] [--not-returned '<编写没有交回的事实>'] [--blocked yes] [--used-up yes] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      for (const name of ['defer', 'blocked', 'used-up']) if (a[name] !== undefined && a[name] !== 'yes') throw new CallFailure('invalid_parameters', `--${name} 收到 ${a[name]!.slice(0, 40)}，只能写 yes`, `写 --${name} yes，或不写这个选项`);
       const { state, gates } = await serviceState(a);
-      return reply(a.state, state, await withSettled(state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned'], a.blocked === 'yes')));
+      return reply(a.state, state, await withSettled(state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned'], a.blocked === 'yes', a['used-up'] === 'yes')));
     }
     if (command === 'collect') {
       const a = parseCliOptions(rest, { state: true, out: false, meanwhile: false, hub: false }, 'pipeline.ts collect --state <文件> [--out <计划目录> [--meanwhile yes]] [--hub <MCP地址>]') as Record<string, string>;
