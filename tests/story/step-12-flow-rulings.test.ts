@@ -1,9 +1,9 @@
 // A case that waits for a ruling while the pack and the manuals are published again: it stays out, the report goes on saying what it waits for, and once the user has
 // ruled it comes back with its record, its last plan, its device returns and its analysis. The first test is the order in which a compile of 75 cases goes: renewed on
-// new manuals, ruled on later, renewed again for the next pack. In the second no other case is left: the compile stops and asks for the ruling. The last test is of the other ruling: the failure of a case is a defect of the device, and the case is not written again for as
+// new manuals, ruled on later, renewed again for the next pack. In the second no other case is left: the compile is delivered and its reply asks for the ruling. The last test is of the other ruling: the failure of a case is a defect of the device, and the case is not written again for as
 // long as the user says so.
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { test } from 'node:test';
 import { CLOSING } from '../../packs/workflow/case-compile/functions/delivery.ts';
@@ -14,43 +14,50 @@ import { runCompileFlow } from './support/flow.ts';
 type Run = Awaited<ReturnType<typeof runCompileFlow>>;
 const accepted = (run: Run) => (run.result.totals as { accepted?: number } | undefined)?.accepted;
 
-test('S12 a case that waits for a ruling through new manuals comes back after the ruling with what it had, under the next pack', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
-  const cases = standardCases(autoids(3)), id = cases[1]!.autoid!;
+test('S12 a case that waits for a ruling through new manuals comes back after the ruling with what it had, under the next pack; one in conflict with the manual alone is written again as long as it has rounds', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
+  const cases = standardCases(autoids(3)), id = cases[1]!.autoid!, conflict = { [id]: 'specification', [cases[2]!.autoid!]: 'manual' } as const;
   const caseIn = (run: Run) => json(join(run.folder, 'pipeline.json')).cases.find((one: { autoid: string }) => one.autoid === id);
   const told = (run: Run) => json(resolve(run.folder, String(run.result.delivery), 'delivery.json')).cases.find((one: { autoid: string }) => one.autoid === id);
-  const first = await runCompileFlow(bed, { cases, fail: [{ batch: 1, at: 1, rounds: 1 }], conflict: true });
-  assert.deepEqual([first.result.status, accepted(first), caseIn(first).excluded, told(first).closing], ['done', 2, CLOSING.author_conflict, 'author_conflict'], JSON.stringify(first.result));
+  // Two analyses in a row set the same sentence of the author against the specification, and that is left to the user. The manual is a reference (decision 254): the case in conflict with it goes on, and passes in its last round.
+  const first = await runCompileFlow(bed, { cases, fail: [{ batch: 1, at: 1, rounds: 2 }, { batch: 1, at: 2, rounds: 2 }], conflict });
+  assert.deepEqual([first.result.status, accepted(first), caseIn(first).excluded, told(first).closing, first.submissions], ['done', 2, CLOSING.author_conflict, 'author_conflict', [3, 2, 1, 2]], JSON.stringify(first.result));
 
   await bed.newerKnowledge();
-  const second = await runCompileFlow(bed, { cases, folder: first.folder });
+  const second = await runCompileFlow(bed, { cases, folder: first.folder, conflict });
   assert.deepEqual([second.result.status, accepted(second), second.agents.filter((label) => /^(重组|编写)/.test(label))], ['done', 2, []], JSON.stringify(second.result));
-  // The conflict names the manuals of the run before. The report still says that the case waits for a ruling, and on what.
+  // The specification is the one the runs before were bound to. The report still says that the case waits for a ruling, and on what.
   assert.deepEqual([caseIn(second).excluded, caseIn(second).record_accepted, told(second).closing], [CLOSING.author_conflict, true, 'author_conflict']);
 
   appendFileSync(join(first.folder, 'scope.md'), `\n## Case ${id}\nUser decision: test it as the author wrote it\n`);
   await bed.newerPack();
-  const third = await runCompileFlow(bed, { cases, folder: first.folder });
+  const third = await runCompileFlow(bed, { cases, folder: first.folder, conflict });
   assert.deepEqual([third.result.status, accepted(third), third.agents.filter((label) => /^(重组|编写)/.test(label)).length], ['done', 3, 1], JSON.stringify(third.result));
-  assert.equal(caseIn(third).prior.length, 1, 'its writer has the last plan, the returns and the analysis');
+  assert.equal(caseIn(third).prior.length, 2, 'its writer has the last plan, the returns and the analysis, and those of the round before');
 });
 
-test('S12 a compile whose only case waits for a ruling stops and asks for it, when the manuals are published again too, and goes on by what the user writes where the stop says', { skip: COMPILE_SKIP, timeout: 1_200_000 }, async () => {
-  const cases = standardCases(autoids(1)), id = cases[0]!.autoid!, planRun = (run: Run) => json(join(run.folder, 'pipeline.json')).plan_run;
+test('S12 a compile whose only case waits for a ruling is delivered and its reply asks for it, when the manuals and the pack are published again too, and it goes on by what the user writes where the reply says', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
+  const cases = standardCases(autoids(1)), id = cases[0]!.autoid!, conflict = { [id]: 'specification' } as const, planRun = (run: Run) => json(join(run.folder, 'pipeline.json')).plan_run;
+  // The report and the workbook that ran are there each time, and the booking of the launch is released as after any delivery.
   const asks = (run: Run): void => {
-    const reason = String(run.result.reason);
-    assert.deepEqual([run.result.status, reason.startsWith(`没有别的用例可以接着编译，1 条测试用例都要您决定：\n- ${id} `)], ['stopped', true], JSON.stringify(run.result));
-    for (const words of ['：合成的手册不允许这个取值。', 'scope.md', `“## 用例 ${id}”`, '“用户决定：”']) assert.ok(reason.includes(words), reason);
+    const reply = String(run.result.reply), files = readdirSync(resolve(run.folder, String(run.result.delivery)));
+    assert.deepEqual([run.result.status, accepted(run), files.includes('delivery_report.md'), files.filter((name) => name.endsWith('.xlsx')).length], ['done', 0, true, 1], JSON.stringify(run.result));
+    for (const words of [`- ${id} `, '：合成的规格书不允许这个取值。', '没有别的用例可以接着编译，1 条测试用例都要您决定。', 'scope.md', `“## 用例 ${id}”`, '“用户决定：”', '“用户决定（设备缺陷）：”', '先重新预订测试环境']) assert.ok(reply.includes(words), `${words}: ${reply}`);
   };
-  const first = await runCompileFlow(bed, { cases, fail: [{ batch: 1, at: 0, rounds: 1 }], conflict: true });
+  const first = await runCompileFlow(bed, { cases, fail: [{ batch: 1, at: 0, rounds: 2 }], conflict });
   asks(first);
-  await bed.newerKnowledge();
-  const plan = planRun(first), second = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
-  asks(second);
-  assert.deepEqual([planRun(second), second.agents], [plan, []]);
+  const plan = planRun(first);
+  // Under the next version of the pack too: no run is opened with it, and what is delivered are the runs that the version before checked.
+  for (const publish of [bed.newerKnowledge, bed.newerPack]) {
+    await publish();
+    const again = await runCompileFlow(bed, { cases, folder: first.folder, conflict });
+    asks(again);
+    assert.deepEqual([planRun(again), again.agents], [plan, []]);
+  }
 
   appendFileSync(join(first.folder, 'scope.md'), `\n## 用例 ${id}\n\n用户决定：按用例原句测试。\n`);
-  const third = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
-  assert.deepEqual([third.result.status, accepted(third), third.agents.filter((label) => label.startsWith('编写')).length], ['done', 1, 1], JSON.stringify(third.result));
+  const decided = await runCompileFlow(bed, { cases, folder: first.folder, conflict });
+  assert.deepEqual([decided.result.status, accepted(decided), decided.agents.filter((label) => label.startsWith('编写')).length], ['done', 1, 1], JSON.stringify(decided.result));
+  assert.ok(!String(decided.result.reply).includes('都要您决定'), String(decided.result.reply));
 });
 
 test('S12 a case whose failure the user has ruled a defect of the device is not written again, under the next pack and on new manuals neither; the report has the ruling, the analysis and the output, and once the ruling is gone the case is written again', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {

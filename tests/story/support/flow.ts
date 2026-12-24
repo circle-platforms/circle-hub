@@ -56,8 +56,11 @@ export interface FlowOptions {
   /** Start with the records that an earlier version's scheduled opener would have created. */
   legacyScopes?: boolean;
   fail?: DeviceFailure[];
-  /** The analysis of a failure finds the test case in conflict with the manual: the step of the author against the entry its plan cites, both word for word. */
-  conflict?: true;
+  /**
+   * The analysis of each failure of these cases (by autoid) finds the test case in conflict: the step of the author against the entry of the manual that its plan cites, or against a line of the specification that this launch
+   * then binds, both word for word. A later launch in the same folder names them too: the titles of the mind map name the requirement of the specification.
+   */
+  conflict?: Record<string, 'manual' | 'specification'>;
   skip?: { cases: string[]; reason: string; afterDeviceFailure?: boolean };
   weight?: { record?: number; plan?: number };
   slip?: CasePlace & { times: number };
@@ -122,6 +125,8 @@ const TIMINGS = process.env.STORY_TIMINGS;
 const SAID = (id: string): string => 'synthetic interval was not applied on pool-a ' + id;
 /** The sentence of the synthetic specification that a recomposer cites for a case the specification excludes. */
 const SPEC_UNSUPPORTED = '不支持 telnet 协议。';
+/** The line of it that an analysis sets against the interval of the author. */
+const SPEC_RANGE = '合成健康检查的间隔只可取 1 到 30。';
 /** A condition as a recomposer writes it that quotes an entry of the tree: the check of the record compares the words with the text the Hub reads there. */
 const quotedCondition = (runDir: string, atoms: ReadonlyArray<{ id: string; kind: string }>): unknown[] => {
   const entry = citedEntry(runDir, GOOD_STEP)!;
@@ -182,8 +187,10 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   if (!existsSync(commandTools)) cpSync(join(import.meta.dirname, '..', '..', '..', 'packs', 'skill', 'command-tools'), commandTools, { recursive: true });
   const reader = join(bed.scratch, 'mindmap-format');
   if (!existsSync(reader)) cpSync(join(import.meta.dirname, '..', '..', '..', 'packs', 'skill', 'mindmap-format'), reader, { recursive: true });
+  const inConflict = Object.values(options.conflict ?? {}).includes('specification'), specified = inConflict || Boolean(options.unsupported?.length);
+  if (inConflict) bed.rewriteSpec(`${SPEC_PAGE.body}\n${SPEC_RANGE}\n`);
   // A specification is bound to a mind map that names its requirement.
-  const original = mindmapOf(options.unsupported?.length ? options.cases.map((one) => ({ ...one, title: `合成需求 ${SPEC_PAGE.requirement} ${one.title ?? one.key}` })) : options.cases), token = bed.member.token, hubUrl = bed.world.hub.mcpUrl;
+  const original = mindmapOf(specified ? options.cases.map((one) => ({ ...one, title: `合成需求 ${SPEC_PAGE.requirement} ${one.title ?? one.key}` })) : options.cases), token = bed.member.token, hubUrl = bed.world.hub.mcpUrl;
   // the member's words, kept as the main session keeps them: a later launch in the same folder adds its words below the earlier ones
   const words = options.only ? `把这份合成脑图里的这 ${options.only.length} 条用例编成自动化用例并上机验证：${options.only.join('、')}` : '把这份合成脑图的全部用例编成自动化用例并上机验证。';
   const card = join(folder, 'scope.md');
@@ -221,7 +228,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     assert.ok(id, 'case position in the story: ' + JSON.stringify(place));
     return id;
   };
-  if (options.unsupported?.length) writeFileSync(join(folder, 'spec.json'), JSON.stringify([{ file: SPEC_PAGE.file, requirement: SPEC_PAGE.requirement, spec_quote: SPEC_PAGE.header, subject_quote: '合成需求 ' + SPEC_PAGE.requirement }]));
+  if (specified) writeFileSync(join(folder, 'spec.json'), JSON.stringify([{ file: SPEC_PAGE.file, requirement: SPEC_PAGE.requirement, spec_quote: SPEC_PAGE.header, subject_quote: '合成需求 ' + SPEC_PAGE.requirement }]));
   /** The cases the specification says are unsupported: the devices refuse them in every round. */
   const refusedByDevice = (): Set<string> => new Set((options.unsupported ?? []).flatMap(place => idOf(place) ?? []));
   const chooseFailing = (): void => {
@@ -441,9 +448,11 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
         return { judged: '合成失败分析', cause: '合成原因', root_cause: '合成的根本原因。', remedy: '合成修正', evidence: { excerpt: 'log', from_line: beyond, to_line: beyond } };
       }
       // handed back as a real analysis does since decision 263: the line of the log by its number, and the program takes the text
-      if (options.conflict) {
-        const step = options.cases.find((one) => one.autoid === autoid)!.step ?? GOOD_STEP, entry = citedEntry(join(folder, state().plan_dir), step)!;
-        return { judged: '测试用例与手册说法相反（模型的判断，未经确认）', cause: '合成：作者的步骤和手册条目不一致', root_cause: '合成的手册不允许这个取值。', remedy: '由作者或用户裁定', attribution: 'author_input', evidence: { excerpt: 'log', from_line: at + 1, to_line: at + 1 }, author_conflict: { author: step, manual: entry.text, reference: entry.reference } };
+      const against = options.conflict?.[autoid];
+      if (against !== undefined) {
+        const step = options.cases.find((one) => one.autoid === autoid)!.step ?? GOOD_STEP, source = against === 'manual' ? '手册' : '规格书';
+        const line = against === 'manual' ? citedEntry(join(folder, state().plan_dir), step)! : { text: SPEC_RANGE, reference: json(join(folder, state().recompose_dir, 'sources.json')).find((one: any) => one.slot === 'evidence').reference };
+        return { judged: `测试用例与${source}说法相反（模型的判断，未经确认）`, cause: `合成：作者的步骤和${source}不一致`, root_cause: `合成的${source}不允许这个取值。`, remedy: '由作者或用户裁定', attribution: 'author_input', evidence: { excerpt: 'log', from_line: at + 1, to_line: at + 1 }, author_conflict: { author: step, manual: line.text, reference: line.reference } };
       }
       const refused = refusedByDevice().has(autoid);
       if (options.fail?.some(one => one.rejected !== undefined && idOf(one) === autoid)) return {
@@ -469,7 +478,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', readFileSync(join(skill, 'workflows', 'compile-flow.js'), 'utf8').replace(/^export const meta = /, 'const meta = '));
   const args = { skill, subject, product: bed.product.names[0], build: bed.site.RELEASED, booking, booking_acquired: true,
     judge: options.judge ?? 'model', model: 'synthetic-scripted-model', ...(scopeFile ? { scope: scopeFile } : {}),
-    ...(options.unsupported?.length ? { spec: 'spec.json' } : {}),
+    ...(specified ? { spec: 'spec.json' } : {}),
     ...(options.keepBooking ? { keep_booking: true } : {}), ...(options.stop ? { stop: true } : {}),
   };
   if (options.legacyScopes) {
