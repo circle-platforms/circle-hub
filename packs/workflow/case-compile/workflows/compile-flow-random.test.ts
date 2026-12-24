@@ -11,10 +11,11 @@ import { cutAt, power } from '../testing/power.ts';
 import { autoidOf, makeWorld, specificationOf, startArgs } from '../testing/flow-bench.ts';
 import { assemble, CLOSING, CONFLICT_CLOSINGS_BEFORE, leftAsUnsupported, leftForConflict, MAX_ROUNDS, neverReachedBed, parseRunJobs, settledDispatch, UNSUPPORTED_CLOSING_BEFORE } from '../functions/delivery.ts';
 import { WAITS, type StopKind } from '../functions/stop-words.ts';
+import { MAX_WHOLE_RUNS, type WholeRun } from '../functions/whole-run.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 
 interface Case { k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; plan: { index: string } }
-interface Kept { cases?: Case[]; plan_run?: string; plan_dir?: string; volume?: { n: number; result?: string } }
+interface Kept { cases?: Case[]; plan_run?: string; plan_dir?: string; volume?: { n: number; result?: string }; whole?: WholeRun; whole_aside?: string[] }
 const readJson = (path: string): any => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const kept = (): Kept => readJson('pipeline.json') ?? {};
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -38,7 +39,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const older = seed % 3 === 0, renewals = int(older ? 1 : 0, 2, 'renewals'), cuts = [1, 2, 3].map((launch) => (drawn('cut', launch) < 0.3 ? int(1, 40 + 20 * n, 'cut at ' + launch) : 0));
   // Of the plans of a compile the Hub judges some wrong, some runs judge nothing of a case, and some workbooks come to nothing on the devices.
   const refused = of([0, 0, 0.2, 0.4], 'refused by the Hub'), silentRuns = of([0, 0, 0.15, 0.4], 'no conclusion'), lost = of([0, 0, 0.2], 'lost'), turnedDown = of([0, 0, 0.15], 'turned down'), leaves = of([0, 0, 0.3], 'left as it was');
-  const wrong: string[] = [], met = new Set<string>(), all = Array.from({ length: n }, (_, at) => labelOf(at)), last = new Map<string, string>(), counted = new Map<string, number>();
+  const wrong: string[] = [], met = new Set<string>(), all = Array.from({ length: n }, (_, at) => labelOf(at)), last = new Map<string, string>(), counted = new Map<string, number>(), room = of(['one workbook', 'one workbook', 'one workbook', 'no time', 'none'] as const, 'room');
   let version = 1, launch = 0;
   const askedOf = (k: string): Asked => { const asked = every ? 'conflict' : drawn('quotes', k) >= quotes ? null : of(['refused', 'refused', 'only the manual says so', 'conflict'] as const, 'asked', k); return asked === 'conflict' && drawn('specification', k) < 0.6 ? 'a specification' : asked; };
   const causeOf = (k: string): string => every ? 'author_input' : of(['author_input', 'author_input', 'target_side', 'producer_error'], 'cause', k);
@@ -104,7 +105,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const saidOf = new Map<string, string>();
 
   const w = await makeWorld({
-    cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true, pack: () => `x@${version}`, quoted: { author: AUTHOR, root: ROOT, entries: [entryOf(NOT_SUPPORTED), entryOf(RANGE)], specification: SPECIFIED },
+    cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true,
+    // Most compiles have room for all their cases in one workbook; in some it would run too long, and in the others no two fit into one.
+    ...(room === 'none' ? {} : { whole: (returns: string[]) => ({ workbooks: [{ returns, seconds: room === 'no time' ? 9000 : null }], apart: {} }) }), pack: () => `x@${version}`, quoted: { author: AUTHOR, root: ROOT, entries: [entryOf(NOT_SUPPORTED), entryOf(RANGE)], specification: SPECIFIED },
     // From the fifth writer of a case on every plan holds, so that each compile comes to its end.
     verdict: (_run, autoid, plan, merge) => { const k = caseOf(autoid), writer = writerOf(plan); return writer < 5 && drawn('no conclusion', merge, k) < silentRuns ? 'none' : writer < 5 && drawn('fails', k, writer) < (every ? 1 : askedOf(k) ? 0.85 : fails) ? 'fail' : 'pass'; },
     refuse: (_n, { cases, stage, plans }) => {
@@ -153,10 +156,10 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     },
     // Now and then a writer says that it has written the plan, and the file is as it was.
     writes: (label, start) => !(start > 1 && start < 5 && drawn('left as it was', label, start) < leaves), writerResult: () => ({ outcome: 'written', reason: '' }),
-    attributor: ({ autoid }) => {
+    attributor: ({ autoid, prompt, run }) => {
       const k = caseOf(autoid), asked = askedOf(k), { statement, reference } = asked === 'a specification' ? { statement: SPECIFIED, reference: specificationOf(SPECIFIED) } : entryOf(asked === 'conflict' ? RANGE : NOT_SUPPORTED);
       user('analysis', often / 2);
-      return { judged: '合成', cause: '合成', remedy: '合成', ...(asked === 'refused' ? { evidence: REFUSED } : {}), attribution: asked ? causeOf(k) : 'producer_error', ...(asked ? { author_conflict: { author: AUTHOR, manual: statement, reference } } : {}) };
+      return { judged: '合成', cause: '合成', remedy: '合成', ...(asked === 'refused' ? { evidence: REFUSED } : {}), attribution: asked ? causeOf(k) : / stood in one workbook in this run/.test(prompt) && drawn('passes', k, run) < 0.4 ? 'transient' : 'producer_error', ...(asked ? { author_conflict: { author: AUTHOR, manual: statement, reference } } : {}) };
     },
     gate: (tool, args) => {
       const done = (value: object) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
@@ -193,10 +196,16 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
 
   /** What a delivery holds of the cases, against what the state says of them. */
   async function delivered(): Promise<void> {
-    const words = w.delivered.at(-1)!.words, state = kept(), dispatches = flagOf(words, '--runs').split(',').flatMap((run) => { const jobs = parseRunJobs(JSON.parse(w.exported(`/run-export/${run}/jobs`)!), run); return neverReachedBed(run, jobs) ? [] : [settledDispatch(run, jobs)]; });
+    const words = w.delivered.at(-1)!.words, state = kept(), ran = flagOf(words, '--runs').split(',').flatMap((run) => { const jobs = parseRunJobs(JSON.parse(w.exported(`/run-export/${run}/jobs`)!), run); return neverReachedBed(run, jobs) ? [] : [settledDispatch(run, jobs)]; });
+    // What failed in a whole run that was given up is not held against the workbooks that had passed before it.
+    const dispatches = ran.filter((d) => !state.whole_aside?.includes(d.run)), whole = state.whole;
     const assembly = assemble(all.map((k) => autoidOf(Number(k))), dispatches, { combineDisjointPasses: dispatches.length > 1 }), accepted = assembly.cases.filter((one) => one.status === 'accepted').map((one) => one.autoid), others = assembly.cases.filter((one) => one.status !== 'accepted').map((one) => one.autoid);
     const made = await finalNotes({ state: 'pipeline.json', ...(words.includes('--returns') ? { returns: flagOf(words, '--returns') } : {}), add: others, drop: accepted }), parts = [...accepted, ...made.undelivered.map((row) => row.autoid)];
     if (parts.length !== n || new Set(parts).size !== n || assembly.totals.accepted !== accepted.length || assembly.totals.cases !== n) wrong.push(`launch ${launch} delivers ${accepted.length} cases and accounts for ${made.undelivered.length} others, of ${n}`);
+    const books = assembly.passRuns?.length ?? (assembly.pass ? 1 : 0);
+    if (whole?.n) met.add(whole.result === undefined ? 'all cases pass in one workbook' : 'the run of all cases is given up');
+    if (books > 1 && room !== 'none' && whole?.result === undefined) wrong.push(`launch ${launch} delivers ${books} workbooks that fit into one, and nothing says why`);
+    if (whole && whole.n > MAX_WHOLE_RUNS) wrong.push(`launch ${launch} delivers after ${whole.n} runs of all cases`);
     for (const c of state.cases!) {
       const ruling = made.rulings[c.autoid], ruled = c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect && lineFor(c.k);
       if (c.stage === 'ready' && state.volume?.result !== 'failed' && !accepted.includes(c.autoid)) wrong.push(`${c.k} is ready and not delivered`);
@@ -272,5 +281,5 @@ test('whatever the user writes in scope.md of the failure of a case, and wheneve
   }
   assert.deepEqual(wrong, []);
   // Of numbers that someone asks for nothing is asked but that nothing is wrong.
-  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a request', 'a writer has a plan that is silent', 'a case is out although the user has decided on it']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
+  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'all cases pass in one workbook', 'the run of all cases is given up', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a request', 'a writer has a plan that is silent', 'a case is out although the user has decided on it']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
 });
