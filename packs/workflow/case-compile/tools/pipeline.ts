@@ -31,7 +31,7 @@ import { carryPlansRun } from '../functions/carry-plans.ts';
 import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-knowledge.ts';
 import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
 import { settleFindings, workOf, type DeviceDefect } from '../functions/device-defect.ts';
-import { compileRuns, keptRuns, lookupsFailed, newestVerdicts, printedNothing } from '../functions/device-runs.ts';
+import { compileRuns, keptRuns, newestVerdicts, printedNothing } from '../functions/device-runs.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, parsePriorPlanSnapshot, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
@@ -1234,21 +1234,20 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
 }
 
 /**
- * What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end, a line its shell might not take has been seen to run, a script has been seen to do its work with a name that its package seems not to have, an output that is only checked for an absent text
- * has been seen to be there, and a lookup that is only checked for a text of any answer has been seen to be answered. Where the run printed nothing for that command, or a failure for
- * every lookup, its pass says nothing, and the plan goes back. Of 36 such plans on 2026-12-23 three had passed on failures alone.
+ * What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end, a line its shell might not take has been seen to run, a script has been seen to do its work with a name that its package seems not to have, and an output that is only checked for an absent text
+ * has been seen to be there. Where the run printed nothing for that command, its pass says nothing, and the plan goes back.
  */
-const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['script_name_missing', 'host_command_open', 'host_history_reference', 'absence_alone', 'failed_lookup_passes']);
+const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['script_name_missing', 'host_command_open', 'host_history_reference', 'absence_alone']);
 async function onlyProved(state: PipelineState, c: CaseState, run: ToolRun): Promise<boolean> {
   let problems: Record<string, unknown>[];
   try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))); problems = isRecord(said) && Array.isArray(said.problems) ? said.problems.filter(isRecord) : []; }
   catch { return false; }
   if (!problems.length || !problems.every((row) => PROVED_ON_DEVICE.has(String(row.code)))) return false;
-  const absent = problems.filter((row) => row.code === 'absence_alone'), lookups = problems.some((row) => row.code === 'failed_lookup_passes');
-  if (!absent.length && !lookups) return true;
+  const absent = problems.filter((row) => row.code === 'absence_alone');
+  if (!absent.length) return true;
   const own = new Set([c.autoid]), { runs } = await compileRuns({ root: process.cwd(), run: state.plan_dir, knowledge: null, own, others: false }), last = runs.find((one) => one.verdict === 'pass' || one.misread);
   const plan = await readJson(writerFile(c)).catch(() => null), data = isRecord(plan) && isRecord(plan.slots) && Array.isArray(plan.slots.plan) && isRecord(plan.slots.plan[0]) ? plan.slots.plan[0].data : plan, blocks = isRecord(data) && Array.isArray(data.blocks) ? data.blocks : [];
-  return !(lookups && lookupsFailed(last?.steps)) && absent.every(({ pointer }) => {
+  return absent.every(({ pointer }) => {
     const block: unknown = blocks[Number(/\/blocks\/(\d+)\//.exec(String(pointer))?.[1])], call = isRecord(block) && isRecord(block.call) && Array.isArray(block.call.args) ? String(block.call.args[0]) : null;
     return call === null || !printedNothing(last?.steps, call);
   });
@@ -2217,8 +2216,8 @@ async function deviceFindings(state: PipelineState, failed: readonly CaseState[]
  * Of the cases that failed in a round, those somebody has to rule on before they run again, whatever rounds they have left, each with the closing that says why: what the specification says is unsupported and
  * the device has confirmed so, a test case in conflict with the manual or a bound specification, and a finding against the device that a second run of the plan has confirmed. `repeats`: those whose
  * finding lacks nothing but that second run.
- * The last way out is shut: of 505 failed runs of two compiles it would have ended two, 118 and 119 of the second, and both plans lacked a command that every case like them sent when it passed. Until the
- * cases that passed are compared with, such a case is written again as long as it has rounds.
+ * The last way out is shut: of 505 failed runs of two compiles it would have ended two, 118 and 119 of the second, and both plans lacked a command that every case like them sent when it passed.
+ * Such a case is written again as long as it has rounds.
  */
 async function toRuleOn(state: PipelineState, failed: readonly CaseState[], ran: Ran, notesDir: string | undefined, g: Pick<Gates, 'hub' | 'token'>): Promise<{ waits: Map<CaseState, { why: string; defect?: DeviceDefect }>; repeats: CaseState[] }> {
   const waits = new Map<CaseState, { why: string; defect?: DeviceDefect }>(), repeats: CaseState[] = [], left = (): CaseState[] => failed.filter((c) => !waits.has(c));

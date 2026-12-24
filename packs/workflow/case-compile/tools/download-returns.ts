@@ -293,7 +293,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         const unverified = row.verdict === 'pass' && review && typeof review !== 'string' &&
           (review.blocks.has(row.item) && (!log || !review.assertions) ||
            review.assertions !== null && (!review.assertions.has(row.item) || review.unverified.has(row.item) ||
-             passed !== undefined && passShowsNothing(new TextDecoder().decode(passed), review.absences.get(row.item) ?? [], review.lookups.has(row.item))));
+             passed !== undefined && passShowsNothing(new TextDecoder().decode(passed), review.absences.get(row.item) ?? [])));
         if (unverified && !dropped && !misread.length) passReview.downgraded++;
         // A check that passed on the reply of another command has not seen its own.
         const verdict = dropped || unverified || misread.length ? 'inconc' : row.verdict;

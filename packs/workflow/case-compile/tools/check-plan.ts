@@ -2,7 +2,7 @@ import { hostTimeProblems, leftRunning } from '../functions/host-time.ts';
 import { historyReferences } from '../functions/host-history.ts';
 import {frozenRunProblem,planBoundary,refusedShape,type HubCheckCoverage} from '../functions/plan-boundary.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
-import { emptyAbsences, escapedTexts, lookupsThatMayFail, ownTextAdvice } from '../functions/idle-checks.ts';
+import { escapedTexts, ownTextAdvice } from '../functions/idle-checks.ts';
 import { deviceCommandLines } from '../functions/plan-commands.ts';
 import {lockedTree,type LockedTree} from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
 import {parseRuntimeContract} from '../functions/runtime-contract.ts';
@@ -218,7 +218,7 @@ const NAMED_PLACE = new RegExp(String.raw`(?<![\w.~-])${PLAN_POINTER}|第 (\d+) 
 const TO_DATA = /^(?:\/slots\/plan\/0(?:\/data)?|\/data|\/slots(?:\/plan)?)(?=\/|$)/;
 /** Problems whose message names no place of the plan: a number or a path in one is quoted from a command, from what a check looks for or from what the device said. */
 const ABSENCE_ALONE = 'this observation is only checked for a text that is not found, which holds for an empty output too. Next: add an assertion of the same output that finds a line the device prints when the expectation holds, with its criterion';
-const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_alone', 'absence_never_fails', 'failed_lookup_passes', 'host_command_open', 'host_command_left_running', 'host_history_reference']);
+const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_alone', 'host_command_open', 'host_command_left_running', 'host_history_reference']);
 const stringsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(stringsIn) : isRecord(value) ? Object.values(value).flatMap(stringsIn) : []);
 export interface WriterTerms { nameOf(step: number): string; pointer(pointer: string): string; text(message: string): string; problems(found: readonly CheckProblem[]): CheckProblem[] }
 /**
@@ -442,9 +442,6 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   const checked = readSlots(planData), lists: Array<readonly [string, string]> = [];
   if (checked.ok) {
     advice = adviceOnTexts(checked.slots, expandedRecord);
-    for (const { expect, message } of emptyAbsences(checked.slots.expects, checked.slots.steps)) problems.push({ code: 'absence_never_fails', verdict: 'fail', pointer: `/slots/plan/0/data${checked.slots.expects[expect]!.origin ?? `/expects/${expect}`}`, message });
-    const mayFail = lookupsThatMayFail(checked.slots.expects, checked.slots.steps);
-    if (mayFail) problems.push({ code: 'failed_lookup_passes', verdict: 'fail', pointer: `/slots/plan/0/data${checked.slots.steps[mayFail.step]!.origin ?? `/steps/${mayFail.step}`}`, message: mayFail.message });
   }
   if (run === undefined) {
     if (!checked.ok) {

@@ -1,13 +1,11 @@
 // What the devices printed in the runs of one compile, for the plan that is written next: the runs its case has passed, and the replies to its read-only commands in every run of
 // every case. A writer was given the last failed run of its own case alone. It guessed at the words of an output that another case had already shown, and at a plan that had passed.
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { policyOf, type BriefKnowledge } from './authoring-brief.ts';
+import { join } from 'node:path';
+import type { BriefKnowledge } from './authoring-brief.ts';
 import { HISTORY_DIRECTORY, HISTORY_FILE, parseDeviceHistory, type DeviceHistoryFile } from './device-history.ts';
 import { keptRuns, type CaseRun, type RunStep } from './device-runs.ts';
-import { kindCommandLines, kindCommands } from './kind-commands.ts';
 import { formsOf } from './sibling-reference.ts';
-import { isRecord } from './text.ts';
 
 const LINE_CHARS = 200, SENT_CHARS = 140, REPLY_CHARS = 600, COMMAND_CHARS = 1_800, READS_CHARS = 5_000, PASS_CHARS = 2_500, ALIKE = 2;
 const clip = (text: string, chars: number): string => { const line = text.split('\n', 1)[0]!.trim(); return line.length > chars ? `${line.slice(0, chars)}...` : line.length < text.trim().length ? `${line} ...` : line; };
@@ -136,15 +134,10 @@ export async function runsOfCase(params: { root: string; run: string; caseIds: R
   return { last: passed ? { section: passedRuns(runs, last.case, '## The last run: pass'), sent: last.sent ?? [] } : null, passes: passesAmong(runs, last.case, failed) };
 }
 
-/**
- * What the other runs say, for the task of the next writer of a case and of the analysis of its failure: the commands its kind passed with (kind-commands.ts), its own runs that passed, and the replies to its
- * reads. `run` is the directory of the plan run that task is of, `authored` what the author of the case wrote, and `code` as keptRuns has it.
- */
-export async function deviceSaid(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; authored?: readonly string[]; code?: string | null; passed?: false }): Promise<string[]> {
-  const { authored = [], passed = true, ...of } = params, runs = await keptRuns({ code: null, ...of }), own = runs.find((run) => params.caseIds.has(run.case))?.case;
-  if (own === undefined) return [];
-  const frozen: unknown = await readFile(join(resolve(params.root, params.run), 'run.json'), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null), policy = policyOf(isRecord(frozen) ? frozen.command_policy : undefined);
-  return [...(params.knowledge === null ? [] : kindCommandLines(kindCommands(runs, own, { authored, knowledge: params.knowledge, policy }))), ...(passed ? passedRuns(runs, own) : []), ...repliesToReads(runs, own)];
+/** Its own runs that passed and the replies to its reads, for the task of the next writer of a case and of the analysis of its failure. `run` is the directory of the plan run that task is of; `code` as keptRuns has it. */
+export async function deviceSaid(params: { root: string; run: string; caseIds: ReadonlySet<string>; knowledge: BriefKnowledge | null; code?: string | null; passed?: false }): Promise<string[]> {
+  const { passed = true, ...of } = params, runs = await keptRuns({ code: null, ...of }), own = runs.find((run) => params.caseIds.has(run.case))?.case;
+  return own === undefined ? [] : [...(passed ? passedRuns(runs, own) : []), ...repliesToReads(runs, own)];
 }
 
 /** What history/ holds, for a reader who finds the folder: writers copied from its logs, and nothing said what they were. */

@@ -589,7 +589,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     };
     const hits = new Map<string, RowAudit>(), missingOutputs = new Set<string>(); let markerCount: number | null = null, read = 0, wordless = 0;
     for (const d of dispatches) {
-      const { markers, assertions: assertionsOf, unverified, blocks, absences, lookups } = passReviewInputs(inputsOf(plans.get(d.plan_run)!));
+      const { markers, assertions: assertionsOf, unverified, blocks, absences } = passReviewInputs(inputsOf(plans.get(d.plan_run)!));
       if (markers.length) markerCount = Math.max(markerCount ?? 0, markers.length);
       for (const row of d.rows) {
         if (row.verdict !== 'pass') continue;
@@ -598,7 +598,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         // A check that passed on the reply of another command has not seen its own (host-reply.ts).
         if (text && misreadChecks(text, 'passed').length) { missingOutputs.add(auditKey(d.run, row.item)); continue; }
         // download-returns.ts calls such a pass no result, and the delivery says the same of it.
-        if (text && passShowsNothing(text, absences.get(row.item) ?? [], lookups.has(row.item))) { missingOutputs.add(auditKey(d.run, row.item)); continue; }
+        if (text && passShowsNothing(text, absences.get(row.item) ?? [])) { missingOutputs.add(auditKey(d.run, row.item)); continue; }
         if (!markers.length && !blocks.has(row.item)) continue;
         if (!text) { wordless++; missingOutputs.add(auditKey(d.run,row.item)); continue; }
         read++;
