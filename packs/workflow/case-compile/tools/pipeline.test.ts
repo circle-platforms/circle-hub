@@ -3574,7 +3574,7 @@ test('once the others have ended a case whose ruling is gone from scope.md is wr
     assert.match(noteOf(b), /has withdrawn that/);
     if (words) {
       assert.deepEqual([c.stage, c.excluded, c.gave_up, c.defect_ruled, c.device_rounds, c.told], ['writing', undefined, undefined, undefined, undefined, [words]]);
-      assert.match(noteOf(c), /^The user has decided on this case since it was left out/);
+      assert.match(noteOf(c), /^The user has decided on this case since it was last worked on/);
     } else assert.deepEqual([c.stage, c.excluded, c.gave_up, c.defect_ruled], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定：未通过）', c.excluded, undefined]);
     assert.deepEqual(cameOf(step), { what: 'taken_up', withdrawn: someOf(1), ...(words ? { decided: someOf(2) } : {}) });
   }
@@ -3602,7 +3602,7 @@ test('a case that is out for a conflict is written again once scope.md has a dec
   assert.deepEqual(cameOf(step), { what: 'taken_up', decided: someOf(1) });
   assert.deepEqual([b.stage, b.excluded, b.device_rounds, b.unwritten_rounds, b.told, a.stage, c.excluded], ['writing', undefined, undefined, undefined, ['用户决定：按用例原句测试。'], 'ready', c.excluded]);
   assert.deepEqual([flagOf(task, '--prior-returns'), flagOf(task, '--prior-notes'), b.prior!.map((one) => [one.returns, one.notes, one.attribution])], ['returns-1', join(round, 'notes'), [['returns-1', join(round, 'notes'), 'author_input']]]);
-  assert.match(flagOf(task, '--note')!, /^The user has decided on this case since it was left out, and it is worked on again with new rounds\. The decision is in the task file/);
+  assert.match(flagOf(task, '--note')!, /^The user has decided on this case since it was last worked on, and it begins its rounds anew\. The decision is in the task file/);
   // What everybody waits for is told case by case, where no case is left that does not wait.
   Object.assign(b, { stage: 'excluded', excluded: CLOSING.author_conflict }); for (const row of [a, c, d]) { row.stage = 'excluded'; row.excluded = CLOSING.author_conflict; }
   assert.deepEqual((await at()).undecided!.map(({ autoid, cause, decided }) => [autoid, cause, decided]), [[a.autoid, ATTRIBUTION_CAUSE.author_input, undefined], [b.autoid, '合成的原因。', true], [c.autoid, ATTRIBUTION_CAUSE.author_input, undefined], [d.autoid, ATTRIBUTION_CAUSE.author_input, undefined]]);
@@ -3630,8 +3630,8 @@ test('a ruling on a case that is out for another reason is taken in at the next 
 
 // On 2026-12-24 the history of such a case had its last run twice, once as the round of a plan that no device had run, and its writer was not told what the audit had found.
 test('a case that has ended without a run, or without a conclusion, since its last failure comes back with its history as it is: a decision of the user, or a renewal, does not give it that run a second time', async () => {
-  const FOUND = 'An independent audit sent the plan of this case back: change what it names and keep the rest.\n- synthetic finding';
-  const ended = async () => {
+  const FOUND = 'An independent audit sent the plan of this case back: change what it names and keep the rest.\n- synthetic finding', words = '\n\n用户决定：按用例原句测试。\n';
+  const ended = async (decidedBefore = false) => {
     const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'fail' }]), [a, b, c] = state.cases as [CaseState, CaseState, CaseState];
     await writeFile('open-compile.json', JSON.stringify(OPENED));
     await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
@@ -3640,16 +3640,17 @@ test('a case that has ended without a run, or without a conclusion, since its la
     Object.assign(b, { stage: 'excluded', excluded: STOPS.audit_refused, carry: FOUND, audit_rounds: 1 }); delete b.ready_sha256;
     for (let n = 1; n <= MAX_ROUNDS; n++) {
       const dir = join(dirname(state.plan_dir), 'returns-1');
+      if (decidedBefore && n === MAX_ROUNDS) await writeFile('scope.md', `# 使用者原话，由主会话记录\n\n## 用例 ${c.autoid}${words}`);
       await returned(dir, [{ item: c.autoid, verdict: 'none' }]); await rework(state, writtenOpen(state), dir, undefined, gates(t.run));
     }
-    assert.match(c.excluded!, /^同一份自动化用例 3 次测试执行都没有得出结论/);
+    if (!decidedBefore) assert.match(c.excluded!, /^同一份自动化用例 3 次测试执行都没有得出结论/);
     assert.deepEqual([b, c].map((row) => row.prior!.map((one) => one.returns)), [['returns-1'], ['returns-1']]);
-    if (state.volume) { const dir = join(dirname(state.plan_dir), 'returns-1'); await returned(dir, [{ item: a.autoid, verdict: 'pass' }]); await rework(state, writtenOpen(state), dir, undefined, gates(t.run)); }
+    if (state.volume && !decidedBefore) { const dir = join(dirname(state.plan_dir), 'returns-1'); await returned(dir, [{ item: a.autoid, verdict: 'pass' }]); await rework(state, writtenOpen(state), dir, undefined, gates(t.run)); }
     const task = (row: CaseState, name: string) => { const call = t.calls.findLast((one) => one.tool === 'case-compile/task-brief.ts' && one.args.includes('write') && one.args.includes(row.autoid)); return call && flagOf(call.args, name); };
     return { state, t, b, c, task };
   };
-  const decided = await ended(), DECIDED = 'The user has decided on this case since it was left out, and it is worked on again with new rounds. The decision is in the task file';
-  await writeFile('scope.md', `# 使用者原话，由主会话记录\n${[decided.b, decided.c].map((row) => `\n## 用例 ${row.autoid}\n\n用户决定：按用例原句测试。\n`).join('')}`);
+  const decided = await ended(), DECIDED = 'The user has decided on this case since it was last worked on, and it begins its rounds anew. The decision is in the task file';
+  await writeFile('scope.md', `# 使用者原话，由主会话记录\n${[decided.b, decided.c].map((row) => `\n## 用例 ${row.autoid}${words}`).join('')}`);
   const planOfCase = (row: CaseState) => readFileSync(join('cases', row.k, 'plan', `${row.k}.json`), 'utf8'), before = [decided.b, decided.c].map(planOfCase);
   await takeUp(decided.state, writtenOpen(decided.state), {}, gates(decided.t.run));
   assert.deepEqual([decided.b, decided.c].map(planOfCase), before, 'each writer goes on from the plan its case has');
@@ -3659,6 +3660,10 @@ test('a case that has ended without a run, or without a conclusion, since its la
   // What its writer leaves is another plan, which has not run.
   await writeFile(join('cases', '02', 'plan', '02.json'), '{"plan":"02 round 3"}'); await next(decided.state, '编写 02', gates(decided.t.run));
   assert.equal(decided.c.unsettled_rounds, undefined);
+
+  // Where the decision stands there when the third of these runs is back, the case is written again at once, from the same history.
+  const { c, task } = await ended(true);
+  assert.deepEqual([c.stage, c.excluded, c.prior!.map((one) => one.returns), task(c, '--prior-returns'), task(c, '--held'), task(c, '--note')], ['writing', undefined, ['returns-1'], 'returns-1', 'silent', DECIDED]);
 
   // Nobody has found anything against a plan that came to no conclusion: a newer version of the pack takes it along as it is.
   const renewed = await ended(), writers = renewed.t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes(renewed.c.autoid)).length;

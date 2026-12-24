@@ -2727,13 +2727,17 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   // Three plans of a case that the runner would not send, or three runs that read other commands, end its rework as three device rounds do.
   const spent = (rounds: number | undefined) => (rounds ?? 0) >= MAX_ROUNDS;
   // So does a third run of one plan without a conclusion (noConclusion).
-  const gaveUp = [...reworkable.filter((c) => spent(usedRounds(c)) || spent(c.unsent_rounds) || spent(c.misread_rounds)), ...reachedInPlay.filter((c) => !failed.includes(c) && spent(c.unsettled_rounds))];
+  const usedUp = [...reworkable.filter((c) => spent(usedRounds(c)) || spent(c.unsent_rounds) || spent(c.misread_rounds)), ...reachedInPlay.filter((c) => !failed.includes(c) && spent(c.unsettled_rounds))];
+  // None of them leaves whose subagents were not told what the user has decided on it: it is written again here, with new rounds. In a run of all cases that is asked below, and in the other delivery runs once they are over (takeUp).
+  const card = await scopeCard(), decided = state.volume ? [] : usedUp.filter((c) => decidedOn(c, undefined, card)), gaveUp = usedUp.filter((c) => !decided.includes(c));
+  for (const c of decided) newRounds(c);
   for (const c of gaveUp) c.gave_up = spent(usedRounds(c)) ? roundsUsedUp(c, verdictLabel(verdictOf(c))) : spent(c.unsent_rounds) ? `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备` : spent(c.misread_rounds) ? `测试执行 ${c.misread_rounds} 次，检查读到的是别的主机命令的输出，没有得到这条用例自己的结果` : noConclusion(c);
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   /** What a writer is told of the run its case comes back from: that it says nothing of the plan where that is so, `otherwise` how the plan did. */
   const said = async (c: CaseState, otherwise: string): Promise<string> => {
     const verdict = String(rows.get(c.autoid)!.verdict), unsent = neverSent(rows.get(c.autoid)!) ? await diagnosesOf(ran.get(c.autoid)!) : '', others = misread.get(c);
-    return others ? `${verdict === 'fail' ? 'Every check that failed' : 'A check that passed'} in the last run did not get the reply of its own host command (what it was given belongs to ${others.slice(0, 3).join('; ').slice(0, 300)}). That run is not counted as a device round` : unsent ? `The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${unsent}` : otherwise;
+    const why = others ? `${verdict === 'fail' ? 'Every check that failed' : 'A check that passed'} in the last run did not get the reply of its own host command (what it was given belongs to ${others.slice(0, 3).join('; ').slice(0, 300)}). That run is not counted as a device round` : unsent ? `The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${unsent}` : otherwise;
+    return decided.includes(c) ? `${why}. ${DECIDED_ON}` : why;
   };
   const together = wholeUnderWay(state);
   if (together) {
@@ -2751,7 +2755,10 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     const judged = failed.filter((c) => !ruledOff.has(c) && notes.get(c)?.attribution !== 'transient' && !misread.has(c) && !neverSent(rows.get(c.autoid)!));
     for (const [c, words] of ruledOff) c.defect_ruled = words;
     for (const c of judged) if (usedRounds(c) < MAX_ROUNDS) c.device_rounds = (c.device_rounds ?? 0) + 1;
-    const ruling = await notDecided(judged.length ? await inConflict(state, judged, ran, notesDir, g) : new Map()), again = judged.filter((c) => !ruling.has(c) && usedRounds(c) < MAX_ROUNDS), out = [...ruledOff.keys(), ...judged.filter((c) => !again.includes(c))];
+    const ruling = await notDecided(judged.length ? await inConflict(state, judged, ran, notesDir, g) : new Map());
+    decided.push(...judged.filter((c) => !ruling.has(c) && usedRounds(c) >= MAX_ROUNDS && decidedOn(c, undefined, card)));
+    for (const c of decided) newRounds(c);
+    const again = judged.filter((c) => !ruling.has(c) && usedRounds(c) < MAX_ROUNDS), out = [...ruledOff.keys(), ...judged.filter((c) => !again.includes(c))];
     if (lastWholeRun(together) || emptiesWhole(state, out)) {
       await leaveWhole(state, 'failed', undefined, ran);
       return asBatches(state, open, g, brought('whole_failed', { n: together.not_passed, failed: some(missed), not_reached: notPassed.length - missed.length, passed: together.passed }));
@@ -2790,7 +2797,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   await endRuled(state);
   const sentBack = state.cases.filter((c) => c.next_round);
   // A case that used its rounds leaves the rework alone: the rounds the others have left are theirs.
-  const rewrite = reworkable.filter((c) => !gaveUp.includes(c));
+  const rewrite = [...new Set([...reworkable, ...decided])].filter((c) => !gaveUp.includes(c)), judged = rewrite.filter((c) => failed.includes(c));
   let at = round;
   while (existsSync(join(workRoot(state), `rework-${at}`))) at++;
   const leaving = [...unsentOut, ...waits.keys(), ...gaveUp];
@@ -2815,11 +2822,13 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   let noticed: ReadonlyMap<CaseState, string[]> = new Map();
   const nextExcluded = [...state.cases.filter((c) => c.stage === 'excluded' && !c.next_round), ...leaving, ...waiting].map((c) => c.autoid);
   const carryArgs = [...(nextExcluded.length ? ['--exclude', nextExcluded.join(',')] : []), ...(rewrite.length ? ['--rework', rewrite.map((c) => c.autoid).join(',')] : [])];
-  const { opened, carriedBy } = await stageCarriedRun(state, open, base, nextExcluded, '新的脚本编写运行', remaining, carryArgs, g, async () => { noticed = await keepRan(state, rewrite, ran, priorPlans, g); }, undefined, elsewhere);
+  const { opened, carriedBy } = await stageCarriedRun(state, open, base, nextExcluded, '新的脚本编写运行', remaining, carryArgs, g, async () => { noticed = await keepRan(state, judged, ran, priorPlans, g); }, undefined, elsewhere);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const c of leaving) exclude(c, closedWhy(c));
   for (const c of passedNow) c.passed_in = ran.get(c.autoid)!.dir;
-  await backToWriters(state, rewrite, { ran, plans: priorPlans, notesDir, noticed, misread, said: (c) => said(c, `Its last run on the devices did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)})`) });
+  await backToWriters(state, judged, { ran, plans: priorPlans, notesDir, noticed, misread, said: (c) => said(c, `Its last run on the devices did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)})`) });
+  // The last run of these came to no conclusion: their history stands as it is.
+  for (const c of rewrite) if (!judged.includes(c)) { c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending; c.carry = DECIDED_ON; }
   const again = withoutRun(sentBack);
   for (const c of sentBack) beginNextRound(c);
   const actions: Action[] = [];
@@ -3056,8 +3065,8 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   return { ...summary(state, actions), ...brought('taken_up', { waited: some(waited), withdrawn: some(withdrawn), decided: some(decided) }) };
 }
 
-/** What the next subagent of a case is told that comes back because the user has decided on it. */
-const DECIDED_ON = 'The user has decided on this case since it was left out, and it is worked on again with new rounds. The decision is in the task file';
+/** What the next subagent of a case is told that goes on, or comes back, because the user has decided on it. */
+const DECIDED_ON = 'The user has decided on this case since it was last worked on, and it begins its rounds anew. The decision is in the task file';
 /** What the next writer of a case is told whose ruling is gone from scope.md. */
 const RULING_GONE = 'The user had ruled that the failure of this case is a defect of the device, and has withdrawn that. The case is written again: see the task file for its last plan, device returns and failure analysis';
 /**

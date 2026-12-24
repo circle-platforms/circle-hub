@@ -1015,7 +1015,7 @@ async function compile() {
   if (ctx.stop) return stopCompile()
   phase('创建运行')
   begin('正在检查工作目录里已有的进度')
-  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, goesOn: false, along: 0, changed: [], resumeJudge: [], waitingAsked: false, takenUp: false, unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 } }
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, goesOn: false, along: 0, changed: [], resumeJudge: [], waitingAsked: false, takenUp: new Set(), unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 } }
   /** The folder of the plans of a merge: the one it was begun with, or a new one with the plans that are ready now. `meanwhile`: others are still written. */
   async function plansFor(g, s, meanwhile = false) {
     const resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
@@ -1067,6 +1067,8 @@ async function compile() {
       if (h.dirty) g.dirty = true
     }
   }
+  /** The cases that are out and that the user has decided on since, or ruled a defect of the device. */
+  const decidedNow = (s) => [...(s.ruled_since ?? []), ...(s.waiting ?? []).filter((c) => c.decided).map((c) => c.k)]
   const nodes = {
     async load_position(g) {
       g.pos = await readPosition()
@@ -1169,9 +1171,9 @@ async function compile() {
       const out = !s.returns.done && (s.merge.run !== null || s.merge.started !== undefined)
       // What passed before a renewal does not run in this round. The run for delivery has it in its workbook, and verifies it there.
       if (!out && (s.stopped.length || s.counts.passed_already || s.counts.left_over)) return { event: 'reopen_stopped' }
-      // The others have ended: what waits for an answer or a judgement is taken up again first, and so is a ruling of the user on a case that is out for another reason, once in a launch.
-      // Where nobody answered, those that wait are left for the next launch, but not what the user has decided since the last one.
-      const decided = s.ruled_since?.length || s.waiting?.some((c) => c.decided), over = { event: !g.takenUp && (decided || s.waiting?.length && !g.waitingAsked) ? 'reopen_waiting' : s.whole?.due ? 'run_whole' : 'deliver' }, together = s.whole?.under_way === true
+      // The others have ended: what waits for an answer or a judgement is taken up again first, once in a launch, and not at all where nobody answered. A case that the user has decided on, or ruled on, is taken up whenever it is out, each once in
+      // a launch: until 3.43.2 one that left after the first of them had been taken up waited for the next launch.
+      const over = { event: decidedNow(s).some((k) => !g.takenUp.has(k)) || s.waiting?.length && !g.waitingAsked ? 'reopen_waiting' : s.whole?.due ? 'run_whole' : 'deliver' }, together = s.whole?.under_way === true
       // Nothing is left to deliver, or every case that is left has passed.
       if (s.counts.ready === 0 || s.counts.in_run === 0) return over
       if (s.unjudged) return { event: together ? 'run_whole' : 'take_apart' }
@@ -1213,7 +1215,8 @@ async function compile() {
     // A run that cannot be opened now (the booking is over, the Hub does not answer) holds back nothing: the others are delivered, and the next launch takes these up again.
     async reopen_waiting(g) {
       const s = g.pos.state, waiting = s.waiting ?? [], recorded = (g.pos.opened.record ?? {}).booking
-      g.waitingAsked = g.takenUp = true; g.rewriting = false; g.lastMark = ''
+      g.waitingAsked = true; for (const k of decidedNow(s)) g.takenUp.add(k)
+      g.rewriting = false; g.lastMark = ''
       // Those that brought no answer in this launch when they had been taken up already are for the next one.
       if (!s.ruled_since?.length && waiting.every((c) => g.unanswered[c.k] > 1)) return { event: 'next' }
       try { sayCame(await pipeline(['reopen --state ' + q(ctx.state), '--open ' + q(s.open), '--waiting yes', ...launchBooking(recorded)].join(' '), '正在为留下的用例新建运行', s.judge, opening)) }
@@ -1353,7 +1356,7 @@ async function compile() {
       }
       if (!ctx.part) return { terminal: said(result) }
       await pipeline('finish-scope --state ' + q(ctx.state) + ' --open ' + q(root.open) + (empty ? '' : ' --out ' + q(s.delivery.dir) + ' --result ' + q(result.receipt)), '正在登记这个编译范围的交付')
-      g.cpSynced = false; g.dirty = false; g.lastMark = ''; g.lastUnsent = null; g.waitingAsked = g.takenUp = false
+      g.cpSynced = false; g.dirty = false; g.lastMark = ''; g.lastUnsent = null; g.waitingAsked = false; g.takenUp = new Set()
       return { event: 'next' }
     },
   }

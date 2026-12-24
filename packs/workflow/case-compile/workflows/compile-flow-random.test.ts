@@ -116,7 +116,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
 
   // The runs of all cases in one workbook: in some compiles cases fail there that pass alone, with every plan of theirs or by chance, in some the executor ends such a run at its limit, and in some the Hub gives no judgement of a hand-in.
   const wholes = new Set<string>(), begun = new Map<string, { from: number; run: string }>(), casesOf = new Map<string, readonly string[]>(), plansOf = new Map<string, Record<string, string>>(), together = of([0, 0.15, 0.4, 0.8], 'fails together'), byChance = of([0, 0.1], 'by chance'), cutShort = of([0, 0, 0.25], 'cut short'), blind = of([0, 0, 0.08], 'blind');
-  let handed: Record<string, string> = {}, takenUp = 0;
+  let handed: Record<string, string> = {};
   const w = await makeWorld({
     cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true,
     // What a renewal took along goes on in several commands: a hand-in takes the time of one.
@@ -222,7 +222,6 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       look();
       const step = tool === 'pipeline.ts' ? words[0]! : tool;
       if (['download-returns.ts', 'assemble-delivery.ts', 'rework', 'reopen', 'renew'].includes(step)) user(step);
-      if (step === 'reopen' && words.includes('--waiting')) takenUp = launch;
       if (step === 'resume' && words.includes('--meanwhile')) met.add('what a renewal took along goes on beside the subagents');
       return step === 'inputs' ? { code: 0, output: JSON.stringify({ schema: 'compile-inputs@1', changed: readJson(join(kept().plan_dir ?? 'plan-run', 'run.json'))?.pack === `x@${version}` ? [] : [{ run: kept().plan_run, what: 'pack' }, ...(manuals(version) ? [{ run: kept().plan_run, what: 'knowledge' }] : [])], unknown: [] }) } : undefined;
     },
@@ -262,8 +261,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (tries !== undefined && tries !== '3' || c.excluded?.startsWith('测试执行第')) wrong.push(`${c.k} is out for “${c.excluded}”`);
       // A decision that stood when the launch began: a case it is on waits for no decision, and is not out without having been worked on with it, unless nothing can be opened for it any more.
       // Nor where the user has ruled its failure a defect of the device. A ruling taken back while a launch runs is out of force for the next one: the last step that reads scope.md may be behind it.
-      // A launch takes up once what was decided. Of a case that leaves in the run of all cases after that, the next launch does.
-      const ends = ruled || c.excluded === CLOSING.ruled_defect && tookBack.get(c.k) === launch || takenUp === launch && whole?.result === undefined && whole?.missed.includes(c.k) === true, decided = c.stage !== 'excluded' || ends || WAITS.has(c.stop_kind as StopKind) || state.volume?.result === 'failed' ? [] : decidedAtStart.get(c.k) ?? [];
+      const ends = ruled || c.excluded === CLOSING.ruled_defect && tookBack.get(c.k) === launch, decided = c.stage !== 'excluded' || ends || WAITS.has(c.stop_kind as StopKind) || state.volume?.result === 'failed' ? [] : decidedAtStart.get(c.k) ?? [];
       if (decided.length) met.add('a case is out although the user has decided on it');
       if (decided.length && (leftForConflict(c.excluded) || decided.some((words) => !c.told?.includes(words)))) wrong.push(`${c.k} is out for “${c.excluded}”, and nobody was sent for it with what the user had decided before the launch began: ${decided.join('; ')}`);
       // A line that stood when the launch began: only where a step that opens a run, or the end of the compile, came after it can it have been read. It is about no run that was set aside with a run of all cases.

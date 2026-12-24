@@ -1835,7 +1835,7 @@ test('a case with a decision of the user in scope.md does not leave for the conf
   // It fails once more with the decision known, and goes on with the rounds it has instead of leaving for the same conflict again.
   assert.deepEqual([done.status, workbooks(w).slice(3), caseOf(1).stage, caseOf(1).device_rounds], ['done', ['1', '1'], 'ready', 1], String(done.reason));
   assert.equal(inPipeline(w.commands.slice(mark), 'reopen').filter((command) => command.includes(' --waiting yes')).length, 1);
-  assert.match(writersOf(w, 1)[2]!, /--note The user has decided on this case since it was left out, and it is worked on again with new rounds\. The decision is in the task file/);
+  assert.match(writersOf(w, 1)[2]!, /--note The user has decided on this case since it was last worked on, and it begins its rounds anew\. The decision is in the task file/);
   assert.ok(w.logs.some((line) => line.includes('您写了决定的 1 条照决定重新编写（' + casesNamed(1) + '）')), w.logs.join('\n'));
   // A decision does not make its rounds endless.
   const used = await conflicting(t, [1], { cases: 2, verdict: (_run, autoid) => (autoid === autoidOf(1) ? 'fail' : 'pass'), assemble: () => assembled(2, 1) });
@@ -1846,6 +1846,25 @@ test('a case with a decision of the user in scope.md does not leave for the conf
   // Whoever reads the report sees why the case did not pass, and not which rule had left it out: another decision is taken up all the same.
   decide({ 1: DECISION + '\n用户决定：间隔改用 60。' });
   assert.deepEqual([(await used.run(startArgs())).status, writersOf(used, 1).length, caseOf(1).device_rounds, toldOf(1)], ['done', 2 * MAX_ROUNDS, MAX_ROUNDS, [DECISION, '用户决定：间隔改用 60。']]);
+});
+
+// Until 3.43.2 a launch took up what the user had decided once. What fell due after that waited for the next launch, and the compile was delivered without it.
+test('a decision is taken up where it falls due: by a case that uses up its rounds in the run of all cases, which goes on in that run, and by one that is out when another has been taken up in the launch already', async (t) => {
+  // The Hub gives no judgement of case 3 until it is taken up when the others have ended. Case 1 has one round left when all of them run together, and fails there once more; the user has decided on it since its last writer was sent.
+  let blind = 6;
+  const w = await makeWorld({ cases: 4, batchSize: 2, whole: (batches) => ({ workbooks: [{ batches, seconds: 1200 }], apart: {} }), unjudged: ({ cases }) => (cases.includes(autoidOf(3)) && blind-- > 0 ? [autoidOf(3)] : undefined),
+    verdict: (_run, autoid, plan, merge) => (autoid === autoidOf(1) && (/written(?: again 2)?"/.test(plan) || !w.merges.get(merge)!.cases.every((id) => id === autoid) && /written again 3"/.test(plan)) ? 'fail' : 'pass'), handedIn: (cases) => { if (cases.length === 4) decide({ 1: DECISION }); } });
+  const done = await w.run(startArgs());
+  assert.deepEqual([done.status, done.excluded, toldOf(1), workbooks(w).slice(-2)], ['done', [], [DECISION], ['0123', '0123']], JSON.stringify([done.reason, workbooks(w)]));
+  assert.equal(inPipeline(w.commands, 'reopen').filter((command) => command.includes(' --waiting yes')).length, 1, 'case 3 was taken up before, and case 1 did not leave the run: ' + workbooks(w).join());
+
+  // Cases 0 and 1 wait for the user. The next launch has a decision on the one, and gets that on the other while the first is at work.
+  let runs = 0;
+  const two = await conflicting(t, [0, 1], { cases: 3, verdict: (run, autoid) => { runs = run; return run < 5 && autoid !== autoidOf(2) ? 'fail' : 'pass'; }, handedIn: () => { if (stages()[1] === 'excluded' && stages()[0] === 'ready') decide({ 0: DECISION, 1: DECISION }); } });
+  assert.deepEqual([(await two.run(startArgs())).status, stages()], ['done', ['excluded', 'excluded', 'ready']]);
+  decide({ 0: DECISION }); assert.ok(runs < 5);
+  const both = await two.run(startArgs());
+  assert.deepEqual([both.status, both.excluded, toldOf(0), toldOf(1), stages()], ['done', [], [DECISION], [DECISION], ['ready', 'ready', 'ready']], String(both.reason ?? ''));
 });
 
 // Where nobody is answered the cases that wait are left for the next launch. What the user had decided meanwhile was left with them.
