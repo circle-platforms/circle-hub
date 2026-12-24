@@ -130,6 +130,21 @@ async function fieldLists(): Promise<Array<{ path: string; text: string }>> {
   ];
 }
 
+/**
+ * tables/needed-packs.json names the lowest version of another pack that this one works with, and opening a compile compares it with what the Hub has published (tools/open-compile.ts). It is raised by hand, in
+ * the change that takes something new of that pack. Made from the version beside this pack, a version that was raised and is not published yet would stop every launch. It is a table and not a field of the
+ * manifest, because a Hub refuses a manifest with a field it does not know. What is needed has to exist: this says where it does not.
+ */
+export async function neededProblems(directory = PACK_DIR): Promise<string[]> {
+  const versionIn = async (path: string): Promise<Record<string, string>> => JSON.parse(await readFile(join(directory, path), 'utf8')) as Record<string, string>;
+  const problems: string[] = [];
+  for (const [pack, needed] of Object.entries(await versionIn('tables/needed-packs.json'))) {
+    const { version } = await versionIn(`${pack}/pack.json`);
+    if (needed.localeCompare(version!, 'en', { numeric: true }) > 0) problems.push(`tables/needed-packs.json asks for ${pack} ${needed}, and the one beside this pack is ${version}`);
+  }
+  return problems;
+}
+
 /** The pack's own agent definitions and the writer prompt block embedded in the standalone extension. */
 async function agentFiles(): Promise<Array<{ path: string; text: string }>> {
   const {
@@ -159,6 +174,11 @@ async function agentFiles(): Promise<Array<{ path: string; text: string }>> {
 
 async function main(): Promise<void> {
   const arg = process.argv[2];
+  if (arg === '--write' || arg === '--check') {
+    const problems = await neededProblems();
+    for (const problem of problems) console.error(problem);
+    if (problems.length) process.exit(1);
+  }
   if (arg === '--write') {
     const { generateBlockSchema } = await import('./testing/gen-block-schema.ts');
     const { generateRecompose } = await import('./testing/gen-recompose.ts');

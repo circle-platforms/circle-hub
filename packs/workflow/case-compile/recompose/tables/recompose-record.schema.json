@@ -101,7 +101,7 @@
               ]
             }
           ],
-          "description": "Use the exact identity in the path. Use {from_plan:true} only if the source leaves the choice of identity to the script. Omit if uncertain."
+          "description": "The word for the identity as the quoted level of the path has it, or {from_plan:true} where no level names one."
         },
         "depth": {
           "type": "integer",
@@ -178,7 +178,7 @@
                 ]
               }
             ],
-            "description": "Use the exact identity in the path. Use {from_plan:true} only if the source leaves the choice of identity to the script. Omit if uncertain."
+            "description": "The word for the identity as the quoted level of the path has it, or {from_plan:true} where no level names one."
           },
           "depth": {
             "type": "integer",
@@ -435,6 +435,10 @@
             "type": "string",
             "minLength": 1
           },
+          "quote": {
+            "type": "string",
+            "minLength": 1
+          },
           "summary": {
             "type": "string"
           },
@@ -533,6 +537,10 @@
                   "minLength": 1
                 },
                 "atom_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "quote": {
                   "type": "string",
                   "minLength": 1
                 },
@@ -1210,6 +1218,10 @@
           "missing": {
             "type": "string"
           },
+          "conclusion": {
+            "type": "string",
+            "minLength": 1
+          },
           "next_action": {
             "type": "string"
           },
@@ -1221,6 +1233,23 @@
           },
           "specification_unsupported": {
             "const": true
+          },
+          "source_ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1
+          },
+          "contradicting_sentences": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 2,
+            "maxItems": 2
           }
         },
         "required": []

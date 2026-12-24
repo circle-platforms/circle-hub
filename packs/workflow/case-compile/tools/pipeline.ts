@@ -21,6 +21,7 @@ import { hostShellOf } from '../functions/profile.ts';
 import { readDevice } from './device-read.ts';
 import { buildFidelityBriefs } from '../functions/fidelity-brief.ts';
 import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
+import { planDataOf } from '../functions/subject.ts';
 import { ATTRIBUTION, isAttribution, isVerdict, labelOf as vocabLabel, type Attribution } from '../functions/generated/vocabulary.ts';
 import { runCmdVerifyPlumb } from '../functions/cmd-verify-plumb.ts';
 import { runFidelityPlumb } from '../functions/fidelity-plumb.ts';
@@ -36,7 +37,6 @@ import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, parsePriorPlanSnapshot, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { asWritten } from '../functions/last-round.ts';
-import { planDataOf } from '../functions/subject.ts';
 import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
 import { canonicalPath, commandPath, policyOf } from '../functions/authoring-brief.ts';
 import { readBriefCommands, readKnowledge } from './authoring-brief.ts';
@@ -756,7 +756,9 @@ const problemsOf = (run: ToolRun): Record<string, unknown>[] => {
 const PROBLEM_CHARS = 1_300;
 /** The same in words, each problem whole and as many as there is room for. Cut to the room of a task, the answer itself ended before them. */
 function problemsInWords(run: ToolRun): string | undefined {
-  const rows = problemsOf(run).map(({ pointer, file, message }) => [pointer ?? file, message].filter(Boolean).join(': ').replace(/[.\s]+$/, '')).map((row) => (row.length > PROBLEM_CHARS ? `${row.slice(0, PROBLEM_CHARS)}… [${row.length - PROBLEM_CHARS} more characters]` : row));
+  // The check of a record says in its message where the fault is in the file (at). A pointer into the record that the tool builds from the file is a place that the recomposer does not see.
+  const place = ({ at, pointer, file }: Record<string, unknown>): unknown => (at !== undefined || /^\/(?:slots\/)?record\b/.test(String(pointer ?? '')) ? '' : pointer ?? file);
+  const rows = problemsOf(run).map((row) => [place(row), row.message].filter(Boolean).join(': ').replace(/[.\s]+$/, '')).map((row) => (row.length > PROBLEM_CHARS ? `${row.slice(0, PROBLEM_CHARS)}… [${row.length - PROBLEM_CHARS} more characters]` : row));
   let room = PROBLEM_CHARS;
   const told = rows.filter((row, n) => (room -= row.length) >= 0 || n === 0);
   return rows.length ? [...told, ...(told.length < rows.length ? [`${rows.length - told.length} more, which the check names`] : [])].join('; ') : undefined;
@@ -1353,7 +1355,8 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   const declared = await readJson(plan).catch(() => null);
   if (isPlanIr(declared)) { await mkdir(dirname(draftFile(c)), { recursive: true }); await replaceFile(draftFile(c), await readFile(plan)); }
   if (isRecord(declared) && declared.handling === 'skipped') { stop(c, `编写模型声明跳过：${String(declared.reason ?? '')}`, 'writer_skipped'); return null; }
-  return checkJudgment(state, c, g, 'commands', digestOf(left.bytes), carried);
+  if (carried && await stillReleased(state, c, g)) return setReady(c);
+  return checkJudgment(state, c, g, 'commands', digestOf(carried ? await writerBytes(writerFile(c)) ?? left.bytes : left.bytes), carried);
 }
 
 async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from: JudgeStage, planSha: string, carried = false): Promise<Action | null> {
@@ -1521,6 +1524,31 @@ function auditFindings(applied: ToolRun, byAuditor: boolean, room = Infinity): s
   return rows.map((row) => `测试步骤 ${String(row.n)}${found[String(row.verdict)]}：${itsEnd(String(row.rationale ?? '没有写理由'), each)}`).join('；') || itsEnd(auditRefusal(applied), each);
 }
 
+/** The plan of the case is the one that goes to the devices. */
+async function setReady(c: CaseState): Promise<null> {
+  const name = `${c.plan.index}.json`, kept = join('cases', c.k, 'ready', name);
+  await mkdir(dirname(kept), { recursive: true });
+  await replaceFile(kept, await readFile(join('cases', c.k, 'plan', name)));
+  c.ready_sha256 = await sha256File(kept);
+  c.stage = 'ready'; delete c.pending; delete c.audit_before;
+  return null;
+}
+/**
+ * Whether the audit that released a plan taken along still holds: an auditor would be given the very brief that was judged. Without this a new recomposition pack, or manuals published again, had every plan
+ * audited once more whose question had not changed. A plan that was released under other words of the audit is audited anew. A judgment that does not hold is taken out of the plan.
+ */
+async function stillReleased(state: PipelineState, c: CaseState, g: Gates): Promise<boolean> {
+  const plans = join('cases', c.k, 'plan'), file = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit'), plan = await readJson(file).catch(() => null);
+  const data = isRecord(plan) ? planDataOf(plan) : undefined;
+  if (!isRecord(data) || data.fidelity === undefined) return false;
+  const briefed = await g.run('case-compile', 'fidelity-brief.ts', ['--run', state.plan_dir, '--plans', plans, '--out', audits]);
+  const said: unknown = briefed.code === 0 && briefed.stdout.includes('{') ? JSON.parse(briefed.stdout.slice(briefed.stdout.indexOf('{'))) : null, released = isRecord(said) && Array.isArray(said.briefs) && said.briefs.some((row) => isRecord(row) && row.released === true);
+  // The brief that nobody is asked about would be taken for one that waits for its auditor.
+  if (released) await rm(audits, { recursive: true, force: true });
+  else { delete data.fidelity; await replaceFile(file, JSON.stringify(plan, null, 2) + '\n'); }
+  return released;
+}
+
 async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'> & Partial<Gates>, afterAudit: boolean): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
   // The words of an audit go to the writer whole, whichever way the plan comes back to one.
@@ -1575,12 +1603,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     stop(c, `场景保真审计没有通过：${c.audit_refusal}`, 'audit_refused');
     return null;
   }
-  const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
-  await mkdir(join('cases', c.k, 'ready'), { recursive: true });
-  await replaceFile(kept, await readFile(plan));
-  c.ready_sha256 = await sha256File(kept);
-  c.stage = 'ready'; delete c.pending; delete c.audit_before;
-  return null;
+  return setReady(c);
 }
 
 async function finishWaiting(state: PipelineState, g: Gates, actions: Action[]): Promise<void> {
@@ -2882,17 +2905,17 @@ async function goOnFromRecord(state: PipelineState, g: Pick<Gates, 'run'> & Part
     const { plan, passed, carry } = c.after_record!;
     if (plan === 'ready') {
       const kept = await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`)), proof = overlayOf(late, c.plan.item)?.recomposition;
-      await replaceFile(writerFile(c), collapseJsonText(planText(ofRecord(withHostWidth(kept, isShell), proof))));
+      await replaceFile(writerFile(c), collapseJsonText(planText(ofRecord(withHostWidth(kept, isShell), proof, true))));
     }
     delete c.after_record;
     if (carry) c.carry = carry;
     if (plan !== undefined) await takeCarried(state, plan === 'ready' ? [c] : [], new Map(), g as Gates, actions, passed ? new Set([c]) : new Set(), plan === 'handed_in' ? [c] : []);
   }
 }
-/** A finished plan as one of the record the Hub has accepted now. Its audit was of the plan as the runs before read it. */
-function ofRecord(plan: unknown, proof: unknown): unknown {
+/** A finished plan as one of the record the Hub has accepted now. Its audit was of the plan as the runs before read it: `judged` keeps it, to be compared (stillReleased). */
+function ofRecord(plan: unknown, proof: unknown, judged = false): unknown {
   if (!isRecord(plan) || !isRecord(plan.slots) || !Array.isArray(plan.slots.plan) || !isRecord(plan.slots.plan[0]) || !isRecord(plan.slots.plan[0].data)) return plan;
-  const { fidelity: _judged, ...data } = plan.slots.plan[0].data;
+  const { fidelity, ...rest } = plan.slots.plan[0].data, data = judged && fidelity !== undefined ? { ...rest, fidelity } : rest;
   const recomposition = isRecord(data.recomposition) && isRecord(proof) ? { ...data.recomposition, receipt: proof.receipt, record_sha256: proof.record_sha256 } : data.recomposition;
   return { ...plan, slots: { ...plan.slots, plan: [{ ...plan.slots.plan[0], data: { ...data, ...(recomposition === undefined ? {} : { recomposition }) } }, ...plan.slots.plan.slice(1)] } };
 }
@@ -3143,7 +3166,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   if (!tree) await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions), at = (...stages: Stage[]): number => state.cases.filter((c) => stages.includes(c.stage) && !c.after_record?.plan).length, toWrite = at('queued', 'recomposing', 'accepted', 'writing'), toAudit = at('auditing');
   const what = opened.recompose
-    ? `手册、命令树或用例重组工作流有了新版本：新开用例重组运行 ${opened.recompose.run} 和脚本编写运行 ${opened.target}（${opened.openFile}），${taken.length} 条用例引用的手册原文没有变，用例重组记录沿用、由 Hub 重新受理，其中 ${plansTaken} 条的自动化用例也沿用、重新检查和审核${anew ? `；${anew} 条要重新做用例重组` : ''}`
+    ? `手册、命令树或用例重组工作流有了新版本：新开用例重组运行 ${opened.recompose.run} 和脚本编写运行 ${opened.target}（${opened.openFile}），${taken.length} 条用例引用的手册原文没有变，用例重组记录沿用、由 Hub 重新受理，其中 ${plansTaken} 条的自动化用例也沿用、重新检查，要审核的内容变了的重新审核${anew ? `；${anew} 条要重新做用例重组` : ''}`
     : `编译工作流有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的自动化用例原样沿用、由 Hub 重新检查${regated ? `，${regated} 条重新检查和审核` : ''}`;
   const resting = state.cases.filter((c) => c.passed_before !== undefined).length;
   const message = `${what}${toAudit ? `（${toAudit} 条在等审核）` : ''}${resting ? `；${resting} 条以前测试执行正确、自动化用例没有改，审核通过后这一轮不执行，交付时整份验证` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${corrected.length ? `，其中 ${corrected.map((c) => c.k).join('、')} 引用的手册原文已经改了，不再等决定` : ''}${withdrawn.size ? `，其中 ${[...withdrawn].map((c) => c.k).join('、')} 用户不再认定是设备的缺陷` : ''}${toAsk.length ? `；${toAsk.length} 条等作者或用户决定，不再编写（${toAsk.map((c) => c.k).join('、')}）` : ''}${refusedNow.length ? `；${refusedNow.length} 条设备不支持，手册或规格书也这样写明，不再编写（${refusedNow.map((c) => c.k).join('、')}）` : ''}${ruledOff.size ? `；${ruledOff.size} 条用户已认定是设备的缺陷，不再重新编写（${[...ruledOff.keys()].map((c) => c.k).join('、')}）` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的设备输出和分析重写` : ''}` : ''}。${step.message}`;

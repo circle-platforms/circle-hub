@@ -25,6 +25,7 @@ import {
 import { MAX_ROUNDS } from './delivery.ts';
 import { scriptGuideLines, type ScriptGuide } from './script-method.ts';
 import { isRecord, wrapProseLine, CallFailure } from './text.ts';
+import { openIssueLine } from './open-issues.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
 export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; under?: string; unsettled?: string; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
@@ -363,7 +364,7 @@ function preconditionOf(st: Record<string, unknown>, path?: string): BriefPrecon
   const state = typeof st.adjudication_state === 'string' ? st.adjudication_state : '';
   const prerequisites = textList(st.source_refs);
   if (path === undefined && state !== 'missing_prerequisite' && st.status !== 'missing' && prerequisites.length === 0) return null;
-  return { atom, reason, prerequisites, state, origin: RECOMPOSE_STATES_ORIGIN,
+  return { atom, reason, prerequisites, state, origin: RECOMPOSE_STATES_ORIGIN, ...(typeof st.quote === 'string' ? { quote: st.quote } : {}),
     ...(path === undefined ? {} : { part: { path,
       ...(typeof st.id === 'string' ? { id: st.id } : {}),
       ...(typeof st.status === 'string' ? { status: st.status } : {}),
@@ -801,28 +802,8 @@ export const PREREQ_STATES_UNREADABLE_REASON =
   'Cannot read record.preconditions (expected an array); this does not mean no prerequisites exist. Inspect the recomposition record shape before authoring.';
 export const RECOMPOSE_STATES_ORIGIN = 'record.preconditions' as const;
 
-export function formatRecomposeUnknown(u: unknown): string {
-  if (typeof u === 'string') return u;
-  if (!isRecord(u)) return '';
-  const atom = typeof u.atom === 'string' && u.atom ? u.atom : '';
-  const missing = typeof u.missing === 'string' && u.missing ? u.missing : '';
-  const reason = typeof u.reason === 'string' && u.reason ? u.reason : '';
-  const nextAction = typeof u.next_action === 'string' && u.next_action ? u.next_action : '';
-  const audience = typeof u.audience === 'string' && u.audience ? u.audience : '';
-  const due = typeof u.due === 'string' && u.due ? u.due : '';
-  const body = [missing, reason].filter(Boolean).join('; note: ');
-  if (atom || body || nextAction || audience || due) {
-    const prefix = atom ? `[atom ${atom}] ` : '';
-    const details: string[] = [];
-    if (nextAction) details.push(`next: ${nextAction}`);
-    if (audience) details.push(`owner: ${audience}`);
-    if (due) details.push(`due: ${due}`);
-    if (body && details.length > 0) return `${prefix}${body} (${details.join('; ')})`;
-    if (body) return `${prefix}${body}`;
-    return `${prefix}${details.join('; ')}`;
-  }
-  return JSON.stringify(u);
-}
+/** An open point of the recomposition for the writer: what nobody says and what the recomposer concludes stand apart (functions/open-issues.ts). */
+export const formatRecomposeUnknown = openIssueLine;
 
 export type CompileBriefMode = 'initial' | 'rework_gate' | 'rework_device' | 'fidelity_fix';
 
@@ -849,6 +830,8 @@ interface BriefAdaptationPart {
 }
 interface BriefPrecondition {
   atom: string; reason: string; prerequisites: string[]; state: string; origin: typeof RECOMPOSE_STATES_ORIGIN;
+  /** What one of the prerequisites says of it, word for word: the check of the record compared the two. reason is the recomposer's own. */
+  quote?: string;
   part?: { path: string; id?: string; status?: string; missing_fact?: string; next_action?: string; adjudicated_by?: string | null; conflicts?: string[]; conflict_field?: string; exit?: Record<string, string> | null };
 }
 
@@ -1476,6 +1459,7 @@ function renderPreconditionRows(rows: readonly BriefPrecondition[]): string[] {
   for (const pre of rows) {
     const part = pre.part, detail = part ? `, ${part.path}${part.id ? `, id ${part.id}` : ''}${part.status ? `, status ${part.status}` : ''}` : '';
     out.push(...wrapProseLine(`  · Source: recomposition record (${pre.origin ?? RECOMPOSE_STATES_ORIGIN})${pre.state ? `, state ${pre.state}` : ''}, atom ${pre.atom}${detail}: `, pre.reason || 'Declared prerequisite'));
+    if (pre.quote !== undefined) out.push(...wrapProseLine('    quote: ', pre.quote));
     for (const line of pre.prerequisites) out.push(...wrapProseLine('    - ', line));
     if (part) for (const [field, value] of Object.entries(part)) {
       if (field !== 'path' && field !== 'id' && field !== 'status') out.push(...wrapProseLine(`    ${field}: `, typeof value === 'string' ? value : JSON.stringify(value)));

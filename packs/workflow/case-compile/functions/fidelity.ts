@@ -93,6 +93,13 @@ export function placedAddresses(authored: readonly string[], planned: readonly s
 const authoredCommands = (record: unknown): string[] => (isRecord(record) && isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions.filter(isRecord) : []).flatMap((action) =>
   (isRecord(action.adaptation) && Array.isArray(action.adaptation.commands) ? action.adaptation.commands.filter((line): line is string => typeof line === 'string') : typeof action.text === 'string' ? [action.text] : []));
 
+/**
+ * Whether the judgment that a plan carries releases it today: it is of the very brief that an auditor would be given now, and it found no fault. One of a brief with other words, such as the question of an
+ * earlier release, has answered another question.
+ */
+export const auditHolds = (brief: FidelityBrief, fidelity: unknown): boolean =>
+  isRecord(fidelity) && fidelity.brief_sha256 === brief.brief_sha256 && fidelityProblems(brief, fidelity).problems.length === 0;
+
 /** The record and the scope of a case as the generic module takes them. Only the sessions selected by actual calls enter the audit. A claim in the recomposition is not an author's declaration. */
 function asked(original: unknown, plan: unknown, scope: FidelityScope): [unknown, AuditScope] {
   const data = isRecord(plan) ? plan : {};

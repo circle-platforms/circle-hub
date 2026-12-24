@@ -15,7 +15,7 @@ import { fidelityScope } from '../functions/fidelity.ts';
 import { branchNoteLines } from '../functions/branch-notes.ts';
 import { withScopeUserRulings } from '../functions/authoring-brief.ts';
 import { formatClientCallError } from '../functions/client-cli.ts';
-import { readSourceManifest } from '../functions/source-materials.ts';
+import { documentsOf } from '../functions/recompose-task.ts';
 import { CallFailure } from '../functions/text.ts';
 import { realpathSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
@@ -39,6 +39,7 @@ import {
   resolveSubagentRole,
   subagentTypeFor,
   type ResolvedRoleReference,
+  siblingSkillDir,
   sizeWords,
   type SubagentRoleSpec,
 } from '../functions/subagent-roles.ts';
@@ -523,7 +524,7 @@ async function resolveHostReadConfig(
 async function readVerifiedRoleReferences(packReal: string, role: SubagentRoleSpec): Promise<ResolvedRoleReference[]> {
   const resolved: ResolvedRoleReference[] = [];
   for (const ref of role.referenceFiles) {
-    const fullPath = join(packReal, ref.relPath), st = await lstat(fullPath).catch(() => null);
+    const fullPath = join(ref.skill === undefined ? packReal : siblingSkillDir(packReal, ref.skill), ref.relPath), st = await lstat(fullPath).catch(() => null);
     if (!st || !st.isFile() || st.isSymbolicLink()) throw new Error(`Missing skill reference file ${ref.relPath} (at ${fullPath}); reinstall or check the skill directory`);
     await readFile(fullPath, 'utf8');
     resolved.push({ label: ref.label, relPath: ref.relPath, fullPath, size: st.size });
@@ -726,7 +727,6 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const siblingFields = isRecord(siblingItem) && isRecord(siblingItem.fields) ? siblingItem.fields : {};
   const caseTitle = [compileBrief?.identity.title, siblingFields.title, isRecord(siblingItem) ? siblingItem.label : undefined].find((value): value is string => typeof value === 'string' && value.trim().length > 0);
   const scope = role.key === 'fidelity' ? undefined : fidelityScope(siblingFields);
-  const atoms = Array.isArray(siblingFields.source_atoms) ? siblingFields.source_atoms.filter(isRecord).filter((atom) => typeof atom.text === 'string' && atom.text.trim() !== '') : [];
   // What a case has shown the others is in their returns alone: 75 cases read the same dozen commands, and each writer guessed at their words from its own last run.
   const deviceWords = async (over: { passed?: false } = {}): Promise<string[]> => (runCtx ? deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge, code: codeDigest(new URL('../', import.meta.url)), ...over }) : []);
   const before = role.key === 'fidelity' ? [] : await beforeThisCompile(cwd.canonical);
@@ -786,22 +786,8 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       ...(compileBrief ? { compileBrief } : {}),
       ...(priorRounds && streak ? { priorRounds, streak } : {}),
       ...(unrecordedAttribution ? { unrecordedAttribution } : {}),
+      ...(role.key === 'recompose' && options.runDir !== undefined ? await documentsOf(resolveRunDirectory(options.runDir, cwd)) : {}),
     });
-    if (options.runDir !== undefined && role.key === 'recompose') {
-      const sourceDir = resolveRunDirectory(options.runDir, cwd);
-      const manifestStat = await lstat(join(sourceDir.canonical, 'sources.json')).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
-      if (manifestStat) {
-        const materials = await readSourceManifest(sourceDir.canonical);
-        const sized = async (path: string | null): Promise<{ bytes?: number }> => { if (path === null) return {}; const st = await lstat(join(cwd.canonical, path)).catch(() => null); return st?.isFile() ? { bytes: st.size } : {}; };
-        const rows: string[] = [];
-        for (const material of materials) {
-          const path = material.file === null ? null : join(sourceDir.relative, material.file);
-          rows.push(JSON.stringify({ slot: material.slot, reference: material.reference, path, ...(await sized(path)), ...(material.withheld ? { missing: material.withheld } : {}) }));
-        }
-        const record = await sized(join(sourceDir.relative, 'run.json'));
-        brief += '\n\n## Verified source files\nEach path is one file, some without an extension; read it with read_file.\n' + rows.join('\n') + (record.bytes === undefined ? '' : `\nRun record ${join(sourceDir.relative, 'run.json')} is ${sizeWords(record.bytes)} (full Hub frozen snapshot for programmatic checks); everything needed for this case is in the listed input files and lookup tool output.`);
-      } else brief += '\n\n## Missing source manifest\nsources.json is missing; don\'t guess local filenames from slot names. The coordinator needs to supply this run\'s source manifest.';
-    }
     add(before);
   }
   return {

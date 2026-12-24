@@ -15,6 +15,11 @@ import { deviceQuoteMatches, quotesSpecification, syntaxRejections, type AuthorC
 import { isRecord } from './text.ts';
 
 export const SPECIFICATION_UNSUPPORTED = 'specification_unsupported';
+/**
+ * The mark counts with the place that it cites, source_ref and quote: the check of the record compares them with the specification (recompose-check.ts). Records made before recompose 1.5.12 have the mark alone.
+ * Nothing had compared it, and of the seven in one compile three were wrong.
+ */
+const cites = (row: Record<string, unknown>): boolean => [row.source_ref, row.quote].every((words) => typeof words === 'string' && words.trim() !== '');
 
 /** The open_issues rows of a recomposition record, compact or full: they are the same rows. */
 const rowsOf = (record: unknown): Record<string, unknown>[] =>
@@ -37,7 +42,7 @@ export const shownUnsupported = (note: CaseNote | undefined): note is CaseNote &
   saysUnsupported(note.author_conflict.manual) && saysUnsupported(note.evidence);
 
 /** The rows of the record that carry the registered mark. */
-export const unsupportedRows = (record: unknown): Record<string, unknown>[] => rowsOf(record).filter((row) => row[SPECIFICATION_UNSUPPORTED] === true);
+export const unsupportedRows = (record: unknown): Record<string, unknown>[] => rowsOf(record).filter((row) => row[SPECIFICATION_UNSUPPORTED] === true && cites(row));
 
 /** Whether the recomposition record says that the specification states the function of the case unsupported. */
 export const markedUnsupported = (record: unknown): boolean => unsupportedRows(record).length > 0;

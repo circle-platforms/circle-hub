@@ -68,7 +68,7 @@ test('a step of a plan can quote what is written for the branch as its ground, w
   assert.deepEqual([verdictOf('再新建一个加密的服务'), verdictOf('再新建一个服务')], [['pass'], ['fail']]);
 });
 
-test('the tasks of a recomposer, a writer and an analyst give it below the path of the case, each note once, and a writer the reference as a locator may cite it', async () => {
+test('the tasks of a writer and an analyst give it below the path of the case, each note once, and a writer the reference as a locator may cite it', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'cc-branch-notes-'));
   try {
     for (const dir of ['run/items', 'run/briefs', 'returns']) await mkdir(join(cwd, dir), { recursive: true });
@@ -78,7 +78,7 @@ test('the tasks of a recomposer, a writer and an analyst give it below the path 
       await writeFile(join(cwd, 'run/items/0.json'), JSON.stringify({ id: 'doc:one', fields: { autoid: AUTOID, case_id: AUTOID, path: ['合成文档', '模块', '合成用例 one'], ...fields } }));
       return buildTaskBrief({ role, caseRef: AUTOID, briefPath: role === 'attribution' ? 'returns' : role === 'write' ? 'run/briefs/0.md' : 'run/items/0.json', itemPath: 'run/items/0.json', outPath: 'out/0.json', cwd });
     };
-    for (const [role, path, reference] of [['recompose', '- Mind-map path', NOTE.reference], ['write', 'Path: ', shortReference(NOTE.reference)], ['attribution', 'Path: ', shortReference(NOTE.reference)]] as const) {
+    for (const [role, path, reference] of [['write', 'Path: ', shortReference(NOTE.reference)], ['attribution', 'Path: ', shortReference(NOTE.reference)]] as const) {
       const text = await task(role, { branch_notes: [NOTE] }), lines = text.split('\n'), at = lines.findIndex((one) => one.startsWith(path));
       assert.equal(lines[at + 1], `- Written by the author for every case below "模块": ${JSON.stringify(WORDS)} (${reference})`, role);
       assert.equal(text.split(JSON.stringify(WORDS)).length, 2, role);

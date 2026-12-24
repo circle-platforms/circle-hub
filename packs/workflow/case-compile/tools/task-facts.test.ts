@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -23,6 +23,8 @@ const put = async (file: string, value: unknown): Promise<void> => { await mkdir
 before(async () => {
   root = realpathSync(await mkdtemp(join(tmpdir(), 'cc-task-facts-')));
   packRoot = realpathSync(await stage(join(root, 'case-compile'))); work = join(root, 'work');
+  // The page on the record comes with the recompose skill, which lies beside this one.
+  await cp(new URL('../recompose/tools/record-file.md', import.meta.url), join(root, 'recompose/tools/record-file.md'));
   const spec = `src:${sha(SPEC)}`, node = (path: string, children: string[], statement?: string) => JSON.stringify({ path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries: statement ? [{ statement, reference: `tree:${ROOT}${path}@${'b'.repeat(64)}` }] : [] });
   const item = { id: ITEM, fields: { autoid: CASE, title: '合成用例', recomposition: { record: { schema: 'recompose-record@2', test_case_identifier: { id: ITEM, node: 'c-1' }, traceability: { source_atoms: [] }, test_inputs: { actions: [{ atom_id: 'a1', adaptation: { action: 'structural_completion', adapted_text: '开启后查看统计。', commands: ['show widget stats'], equivalence_reason: '', equivalence_refs: [], load_bearing: false, conditions: ['部件上有流量'] } }] }, preconditions: [], open_issues: [] } } } };
   // The specification is bound to the recomposition run; the plan run has the reference of that run alone.

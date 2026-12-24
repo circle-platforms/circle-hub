@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fidelityBrief, fidelityProblems, fidelityState } from './fidelity.ts';
+import { earlierBriefDigest, fidelityBrief, fidelityProblems, fidelityState } from './fidelity.ts';
 import { goodData } from './test-support.ts';
 import { englishCallError, formatCallError } from './text.ts';
 import { applyFidelityBriefs } from './fidelity-apply.ts';
@@ -64,6 +64,21 @@ test('--run is the run directory like task-brief.ts: the run.json file is refuse
   assert.equal(empty.code, 1);
   assert.match(empty.stderr, /^不存在：找不到 --run 目录里的 run\.json 文件 /);
   assert.equal((await w.runBrief()).code, 0);
+});
+
+test('a brief says of a plan that carries its judgment whether that one releases it today: not where the plan is another one now, not where the auditor had found it wanting, and not where an earlier release had asked him otherwise', async () => {
+  const w = await workspace(), released = async (): Promise<unknown> => (await buildFidelityBriefs({ run: w.dir, plans: w.plans, out: join(w.dir, 'again') })).briefs.find((row) => row.file === '00.json')?.released;
+  assert.equal((await w.runBrief()).code, 0);
+  assert.equal(await released(), undefined, 'nobody has judged it');
+  await writeFile(await w.verdictPath(), JSON.stringify(VERDICT)); assert.equal((await w.runApply()).code, 0);
+  assert.equal(await released(), true);
+  const judged = await w.planOf(), changed = structuredClone(judged), refused = structuredClone(judged);
+  changed.slots.plan[0].data.steps[0].args = ['widget name another']; refused.slots.plan[0].data.fidelity.steps[0].verdict = 'changed';
+  // 62 plans of one compile were released under the question of 1.5.0, some of them with checks that read what the device itself had printed: today's question has no answer from that audit.
+  const earlier = structuredClone(judged), { fidelity, ...data } = earlier.slots.plan[0].data, digest = earlierBriefDigest('1.5.0', 'doc-1:c-1', RECORD, data);
+  assert.ok(typeof digest === 'string' && digest !== fidelity.brief_sha256);
+  fidelity.brief_sha256 = digest;
+  for (const plan of [changed, refused, earlier]) { await writeFile(join(w.plans, '00.json'), JSON.stringify(plan)); assert.equal(await released(), undefined); }
 });
 
 test('the brief is computed from the expanded plan the Hub will receive, with the literal measured, one file per case with authored actions', async () => {

@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -39,6 +39,14 @@ const shellQuote = (value: string) => {
   return process.platform === 'win32' ? `"${portable}"` : `'${portable}'`;
 };
 
+/** Skills lie beside each other on a machine, and the page on the record comes with the check of the record. */
+async function withRecordPage(root: string): Promise<string> {
+  const page = join(root, 'recompose', 'tools', 'record-file.md');
+  await mkdir(dirname(page), { recursive: true });
+  await copyFile(new URL('../recompose/tools/record-file.md', import.meta.url), page);
+  return realpathSync(page);
+}
+
 test('single-source roles drive both bundled agents/*.md and rendered task briefs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'cc-task-brief-roles-'));
   try {
@@ -55,10 +63,15 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
     const path = ['原始文档', '上级范围', '同名标题'];
     await mkdir(join(workDir, 'items'));
     await writeFile(join(workDir, 'items', '01.json'), JSON.stringify({ id: 'n/0/1', fields: { case_id: 'case-101', path } }));
-    const recomposeBrief = await buildTaskBrief({
+    const recomposition = () => buildTaskBrief({
       role: 'recompose', caseRef: 'case-101', briefPath: 'items/01.json', outPath: 'records/01.json', cwd: workDir, packRoot: packDir,
     });
-    assert.ok(recomposeBrief.includes(JSON.stringify(path)));
+    // The page is the one of the installed recompose skill, whose check judges the record: a copy in this pack was read beside a newer check.
+    await assert.rejects(recomposition(), /Missing skill reference file tools\/record-file\.md/);
+    const page = await withRecordPage(root), recomposeBrief = await recomposition();
+    assert.ok(recomposeBrief.includes(`- Page on the record: ${page}\n`), recomposeBrief);
+    assert.ok(recomposeBrief.includes('- Item file: items/01.json') && recomposeBrief.includes('- Record to write: records/01.json'), recomposeBrief);
+    assert.ok(!recomposeBrief.includes(JSON.stringify(path)), 'the path stands in the item file, which the recomposer reads');
     const runDir = 'compile-scopes/2/recompose-run';
     const itemFile = join(runDir, 'items/0.json');
     const original = { id: 'n/0/1', fields: { case_id: 'case-101', path, execution_context: { segment: 'area-a', identity: 'reader-a' } } };
@@ -400,6 +413,7 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
   const root = await mkdtemp(join(tmpdir(), 'cc-task-dryrun-'));
   try {
     const packDir = realpathSync(await stage(join(root, 'skill')));
+    await withRecordPage(root);
     const workDir = join(root, 'work');
     const CASE_A = '990000000000000401';
     const CASE_B = '990000000000000402';
@@ -1018,8 +1032,8 @@ test('authoring, recomposition and attribution rules allow sourced preconditions
   assert.ok(skill.length <= 9630, `SKILL.md length ${skill.length} exceeds 9630`);
   assert.ok(writer.includes('What the steps need and the author does not say is set up before them') && writer.includes('precondition_locator'));
   assert.ok(writer.includes('Where the case is about something that is missing, it stays missing'));
-  assert.ok(recomposer.includes("don't invent unsourced test objectives") && recomposer.includes('configuration examples'));
-  assert.ok(recomposeSkill.includes('preconditions` (`status="missing"') && recomposeSkill.includes('configuration examples'));
+  const recordPage = await readFile(new URL('../recompose/tools/record-file.md', import.meta.url), 'utf8');
+  assert.ok(recordPage.includes('adds no aim of its own') && recordPage.includes('no row where the case tests that it is absent'));
 
   for (const [label, text] of [['compile-writer', writer], ['SKILL.md', skill]] as const) {
     assert.equal(text.includes(['作者没写的对象或动作','不自己加'].join('')), false, `${label} still has unqualified blocker`);
@@ -1042,7 +1056,11 @@ test('authoring, recomposition and attribution rules allow sourced preconditions
   assert.ok(deliveryDoc.includes('keep fixing and re-testing even on the last remaining round'));
   assert.ok(!/4th round|all 3 rounds/.test(deliveryDoc), 'the limit stands in the task file');
   assert.ok(!writer.includes('130 条') && !recomposeSkill.includes('130 条'));
-  assert.ok(recomposeSkill.includes('tail save commands declared by `contract.cleanup`'));
+  // What a record holds stands on one page. The role and the skill send there, and neither says it again.
+  for (const text of [recomposer, recomposeSkill]) for (const field of ['adapted', 'parameter_bindings', 'missing_prerequisite', 'execution_context']) assert.ok(!text.includes('`' + field), field);
+  assert.ok(recomposer.includes('the page on the record') && recomposeSkill.includes('`tools/record-file.md` of this skill'));
+  // 3.39.0 gave a recomposer 24,000 characters before its first step, and 29 % of its thinking went into rules that contradicted each other.
+  assert.ok(recomposer.length + recordPage.length <= 8600, String(recomposer.length + recordPage.length));
 });
 
 
@@ -1102,15 +1120,11 @@ test('the writer is taught the command lookup: its task file prints the command 
     }
     const recomposer = SUBAGENT_ROLES.find((role) => role.key === 'recompose')!;
     const recomposerRole = renderAgentDefinition(recomposer);
-    assert.ok(recomposerRole.includes('`check-record.ts --file` for self-check, and `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, `--text`, `--node`, or `--check`) for command syntax, passages of the manual and verification'));
-    // The role forbade double quotes, which a name in a command needs; the look-up refuses only the form with "=".
-    assert.ok(recomposerRole.includes("(each argument in single quotes, `--flag 'value'` and not `--flag=value`; double quotes inside an argument are passed on)"));
-    assert.ok(recomposerRole.includes("run `cmd-lookup.ts --param '<command words>'` from your task file"));
     const recomposerTask = renderTaskBrief({ role: recomposer, caseRef: 'case-101', briefPath: 'recompose-run/items/01.json', outPath: 'records/01.json', skillDir: packDir, scopeText: '范围', frozenRunDir: join(workDir, 'recompose-run') });
     assert.ok(recomposerTask.includes(`\`node ${shellQuote(join(commandToolsDir, 'tools', 'cmd-lookup.ts'))} --run ${shellQuote(join(workDir, 'recompose-run'))} --param '<command words, optional args>'\``), recomposerTask);
-    assert.ok(recomposerTask.includes("Swap `--param '<command words, optional args>'` for `--heads '<prefix>'` to list command heads under a prefix, `--text '<words>'` to find passages of the manual by their words, or `--check"));
+    for (const form of ["`--heads '<first words>'`", "`--text '<words>'`", "`--node '<path or reference>'`", "`--check '<whole line>'`"]) assert.ok(recomposerTask.includes(form), form);
     for (const word of ['--method', '--block', 'contract.json', 'contract-lookup']) assert.ok(!recomposerTask.includes(word) && !recomposerRole.includes(word), `the recomposer is told nothing of ${word}`);
-    assert.ok(recomposerTask.indexOf('cmd-lookup.ts') < recomposerTask.indexOf('Run offline self-check after writing'), 'the lookup is told before the check');
+    assert.ok(recomposerTask.includes(`\`node ${shellQuote(join(realpathSync(root), 'recompose', 'tools', 'check-record.ts'))} --file ${shellQuote('records/01.json')} --run ${shellQuote(join(workDir, 'recompose-run'))}\``), recomposerTask);
     for (const role of SUBAGENT_ROLES.filter((candidate) => candidate.key !== 'plan' && candidate.key !== 'recompose')) {
       assert.ok(!renderAgentDefinition(role).includes('cmd-lookup'), `${role.agentName} role text`);
       if (role.key === 'fidelity') assert.ok(!renderTaskBrief({ role, caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'out.json', skillDir: packDir, scopeText: '范围' }).includes('cmd-lookup'), `${role.agentName} task file`);
@@ -1185,6 +1199,7 @@ test('task-brief emits host-read.ts sh block for compile-writer when open-compil
   const root = await mkdtemp(join(tmpdir(), 'cc-host-read-brief-'));
   try {
     const packDir = realpathSync(await stage(join(root, 'case-compile')));
+    await withRecordPage(root);
     const workDir = join(root, 'work');
     await mkdir(join(workDir, 'plan-run', 'briefs'), { recursive: true });
     await mkdir(join(workDir, 'plan-run', 'sources'), { recursive: true });

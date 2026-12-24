@@ -5,16 +5,20 @@ import { authorityOf, reviewedAtom, acceptedPair, object } from './recompose-evi
 import { compileGrammar, commandIdentity, commandTokens, parseCommandState, type CommandDefinition, type CommandGrammar, type CommandGrammarOptions, type CommandLexer } from './generated/skills/command-tools/command-check/grammar.ts';
 import type { AuthorAtom } from './generated/skills/mindmap-format/case-structure/index.ts';
 import SHAPE from '../tables/recompose-record.schema.json' with { type: 'json' };
-import { branchNotesOf } from './branch-notes.ts';
+import { authorTexts, branchNotesOf } from './branch-notes.ts';
 import { citesContext, claimFault, unnamedSegment, validContext, validParts } from './execution-context.ts';
 import { readCommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { schema } from './schema.ts';
+import { quotedIn } from './specification-quote.ts';
 import type { BothTexts } from './text.ts';
 import CODES from '../tables/recompose-codes.json' with { type: 'json' };
 const text = (v: any) => typeof v === 'string' && v.length > 0;
 const exitOk = (v: any) => object(v) && ['action', 'object', 'owner', 'due'].every(k => text(v[k]));
 const issueOk = (v: any) => object(v) && ['missing', 'next_action', 'audience', 'due'].every(k => text(v[k]));
 const isRfc3849 = (v: unknown): boolean => typeof v === 'string' && /(?:^|[\s"'\[])2001:0{0,3}db8(?::|\/|\]|\s|$)/i.test(v.trim());
+/** A documentation address that stands in none of the texts of the author: one of his own stays in his command as he wrote it. */
+const placeholderAddress = (line: string, written: readonly string[]): boolean => isRfc3849(line) &&
+    (line.match(/2001:0{0,3}db8[0-9a-f:]*/gi) ?? []).some(address => !written.some(text => text.toLowerCase().includes(address.toLowerCase())));
 type CommandToken = { value: string; quoted: boolean; raw: string };
 type AdaptedCommandDiagnosis =
     | { kind: 'ok' }
@@ -305,13 +309,13 @@ function readScopedCommand(grammar: CommandGrammar, line: string, lexer: Command
 /** What to do about each code, for the recomposer; people read it in tables/recompose-codes.json. */
 const FIX_IN_ENGLISH: Readonly<Record<string, string>> = {
     quote_not_verbatim: 'Quote the original as it stands, with its reference; the text of the author is not changed',
-    missing_without_exit: 'Write which fact is missing, who supplies it and when',
+    missing_without_exit: 'Say in a row of open_issues which fact is missing',
     candidate_signed: 'Name a normative source that the product pack declares, or record the point as underdetermined',
     prerequisite_as_conflict: 'Record it as missing_prerequisite; the writer of the plan supplies it',
     unmarked_load_bearing: 'Mark it as load_bearing and give the condition under which it is equivalent; an adaptation that is not marked has no effect',
-    bound_to_bed: 'Leave it to the writing of the plan: a seat_address binding names the seat',
-    atom_dropped: 'Put back what is missing, or cite where the author agreed to leave it out',
-    command_syntax: 'Write a complete command of the locked command tree, or a {{slot:...}} placeholder',
+    bound_to_bed: 'What belongs to a test environment comes in when the plan is written',
+    atom_dropped: 'Put back what is missing',
+    command_syntax: 'Write a complete command of the locked command tree',
 };
 /** A value of the record, and a list of names, as a refusal shows them. */
 const shown = (value: unknown): string => JSON.stringify(value) ?? 'missing';
@@ -330,13 +334,14 @@ function matchesPrerequisite(row: any): boolean {
     return canonicalJson(header) === canonicalJson(strongest);
 }
 
+/** The kinds of an adaptation, the one that changes the least of what the author wrote first. The adaptation of a step has the greatest of its parts, which keep their own. */
+const ACTION_WEIGHT = ['equivalent_form', 'structural_completion', 'parameter_change'];
+export const heaviestAction = (parts: readonly { action?: unknown }[]): unknown => parts.map(part => part.action).reduce((most, one) => ACTION_WEIGHT.indexOf(String(one)) > ACTION_WEIGHT.indexOf(String(most)) ? one : most);
 // Compare each projection with the actual part boundaries, including repeats.
 // A command validated in another part cannot replace an earlier command.
 function matchesAdaptation(ad: any): boolean {
     const { parts } = ad;
-    for (const part of parts) {
-        if (part.action !== ad.action || part.source_of_value !== ad.source_of_value || part.authority !== ad.authority) return false;
-    }
+    if (ad.action !== heaviestAction(parts) || parts.some((part: any) => part.source_of_value !== ad.source_of_value || part.authority !== ad.authority)) return false;
     if (ad.load_bearing !== parts.some((p: any) => p.load_bearing)) return false;
     for (const key of ['commands', 'command_refs', 'equivalence_refs', 'changes', 'conditions']) {
         if (parts.some((p: any) => key in p) !== (key in ad)) return false;
@@ -354,14 +359,20 @@ function matchesAdaptation(ad: any): boolean {
     return true;
 }
 
+/** Whether words stand in a text, by the rule that every quote of a source goes by in this pack: how a line is broken and the marks of the markup are left out. */
+const standsIn = (whole: string, words: string): boolean => quotedIn(whole, words) !== null;
+/** The specifications of a run are the documents bound to its slot evidence. A mind map is the text of the author wherever it is bound. */
+const specificationsOf = (ctx: any): string[] => (Array.isArray(ctx.groups) ? ctx.groups : []).flatMap((group: any) => group?.kind === 'recompose-scope@1' && Array.isArray(group.inputs) ? group.inputs : [])
+    .filter((bound: any) => bound?.slot === 'evidence' && bound.parser !== 'kityminder@1' && typeof bound.sha256 === 'string').map((bound: any) => 'src:' + bound.sha256);
+
 export function checkRecomposition(input: any): any[] {
     const s = input.subject ?? {}, fields = s.fields ?? {}, record = s.data, ctx = s.context ?? {}, atoms: AuthorAtom[] = fields.atoms ?? [], out: any[] = [];
     // Each statement has two readers: the Hub shows the Chinese one to people, and data.english says the same to the recomposer, whose self-check runs this too.
     const inconc = (missing: string, english: string, owner = '重组模型与产品包作者', at = '/record', next?: BothTexts) => { const full = missing + '；等待' + owner + '在重新提交之前补事实并重产' + (next ? '。下一步' + next.message : ''); out.push(recomposeOut('inconc', full, { reason: 'missing_input', missing: full, pointer: at, data: { missing_fact: missing, next_action: next?.message ?? '补事实并重产', owner, due: '重新提交之前', english: english + (next ? '. ' + next.english : '') } })); };
-    const bad = (key: string, why: string, english: string, at: any = '/record', data: any = {}) => { if (typeof at !== 'string') {
+    const bad = (key: string, why: string, english: string, at: any = '/record', data: any = {}, next: string = FIX_IN_ENGLISH[key] ?? 'Correct the record to the shape its schema declares') => { if (typeof at !== 'string') {
         data = { ...at, ...data };
         at = '/record';
-    } const row = CODES.violations.find(r => r.code === 'recompose.' + key); out.push(recomposeOut('fail', why + '；' + (row?.fix ?? '重组者按声明形状修正后重新提交'), { ...(row ? { code: row.code } : {}), pointer: at, ...(data.conditional_on_judgment ? { judgment_sources: ['/record/0'] } : {}), data: { ...data, missing_fact: why, next_action: row?.fix ?? '重组者修正后重新提交', owner: data.owner ?? '重组者/产品包作者', due: '重新提交之前', english: english + '. ' + (FIX_IN_ENGLISH[key] ?? 'Correct the record to the shape its schema declares') } })); };
+    } const row = CODES.violations.find(r => r.code === 'recompose.' + key); out.push(recomposeOut('fail', why + '；' + (row?.fix ?? '重组者按声明形状修正后重新提交'), { ...(row ? { code: row.code } : {}), pointer: at, ...(data.conditional_on_judgment ? { judgment_sources: ['/record/0'] } : {}), data: { ...data, missing_fact: why, next_action: row?.fix ?? '重组者修正后重新提交', owner: data.owner ?? '重组者/产品包作者', due: '重新提交之前', english: next ? english + '. ' + next : english } })); };
     if (!object(record)) {
         inconc('缺独立 recompose-record@2 产物', 'there is no recompose-record@2 of this case', '重组模型');
         return out;
@@ -381,9 +392,27 @@ export function checkRecomposition(input: any): any[] {
         bad('', '重组产物不符合声明的完整形状', 'the record does not have the shape of recompose-record@2');
         return out;
     }
-    for (const u of record.open_issues ?? [])
-        if (!issueOk(u))
-            bad('missing_without_exit', '未决项缺 missing/next_action/audience/due', 'an entry of open_issues lacks missing, next_action, audience or due');
+    const specifications = specificationsOf(ctx), written = authorTexts(fields);
+    for (const [i, u] of (record.open_issues ?? []).entries()) {
+        const row = `未决项第 ${i + 1} 行`, at = (key: string) => `/record/open_issues/${i}/${key}`, is = (key: string, value: unknown = u[key]) => `open_issues[${i}].${key} is ${JSON.stringify(value) ?? 'absent'}`;
+        for (const key of ['missing', 'next_action', 'audience', 'due'])
+            if (!text(u[key])) bad('missing_without_exit', `${row}没有写 ${key}`, `${is(key)}; it takes a text`, at(key), {}, '');
+        if (u.source_ref !== undefined || u.quote !== undefined) {
+            const source = (s.evidence ?? []).find((e: any) => e.reference === u.source_ref && e.resolved === true && e.role === 'expected' && typeof e.text === 'string');
+            const absent = ['source_ref', 'quote'].find(key => !text(u[key]));
+            if (absent)
+                bad('quote_not_verbatim', `${row}引用规格书时缺 ${absent}`, `${is(absent)}; source_ref and quote stand together: the reference of a specification and a sentence of it`, at(absent));
+            else if (!specifications.includes(u.source_ref))
+                bad('quote_not_verbatim', `${row}的 source_ref 不是绑定到本次运行的规格书`, `${is('source_ref')}; allowed: ${specifications.length ? specifications.join(', ') : 'a specification that is bound to this run, and it has none: leave out source_ref, quote and specification_unsupported'}. The mind map, its title included, is the text of the author and no specification`, at('source_ref'));
+            else if (!source)
+                inconc(`没有读到${row}引用的规格书`, `the text of ${u.source_ref} could not be read, so open_issues[${i}].quote is not compared with it`, '来源维护者', at('source_ref'));
+            else if (!standsIn(source.text, u.quote))
+                bad('quote_not_verbatim', `${row}的 quote 不在它引用的规格书里`, `${is('quote')}, and these words do not stand in ${u.source_ref}`, at('quote'));
+        }
+        for (const [k, words] of (u.contradicting_sentences ?? []).entries())
+            if (!written.some(sentence => standsIn(sentence, words)) || u.contradicting_sentences.indexOf(words) !== k)
+                bad('quote_not_verbatim', `${row}的 contradicting_sentences 要写作者的两句原话`, `${is(`contradicting_sentences[${k}]`, words)}; allowed: two different sentences of the author, each word for word as fields.atoms[].text, fields.branch_notes[].text or a level of fields.path has it`, at(`contradicting_sentences/${k}`));
+    }
     const caseId = record.test_case_identifier;
     if (record.schema !== T.record || caseId?.source_ref !== fields.source_ref || caseId?.node !== fields.node || caseId?.id !== fields.case_id)
         bad('quote_not_verbatim', '产物没有绑定实际作者用例身份', 'test_case_identifier is not the identity of this case (source_ref, node, id)');
@@ -395,7 +424,7 @@ export function checkRecomposition(input: any): any[] {
         : `stands beside ${fields.execution_context === null ? 'declarations of the test case that conflict or cannot be read' : `the declaration of the test case, ${shown(fields.execution_context)}`}, and cannot replace what the author declared`;
     if (record.execution_context !== undefined) {
         const claim = record.execution_context;
-        if (claim.identity === undefined) inconc('执行范围有原句，没有执行身份', 'execution_context has a quote and no identity');
+        if (claim.identity === undefined) inconc('执行范围有原句，没有执行身份', 'execution_context.identity is absent; allowed: the word for the identity as a level of the path has it, or {"from_plan":true} where no level names one', undefined, '/record/execution_context/identity');
         const claimed = claimFault(fields.path, claim);
         const fault = declaredScope !== null ? `execution_context ${declaredScope}`
             : record.execution_parts !== undefined ? 'execution_context and execution_parts are both given; a record has at most one of them'
@@ -438,10 +467,10 @@ export function checkRecomposition(input: any): any[] {
     const method = record.expected_results?.method;
     if (method.kind === 'missing') {
         if (!record.open_issues?.some(issueOk))
-            bad('missing_without_exit', '方法真实欠缺而没有具名出口', 'method.kind is "missing", and open_issues has no complete entry about it');
+            bad('missing_without_exit', '方法真实欠缺而没有具名出口', 'method.kind is "missing", and open_issues has no row that says what is missing', '/record/expected_results/method/kind', {}, '');
     }
-    else if (!text(method.text) || !Array.isArray(method.sources) || !method.sources.length || !text(method.basis))
-        inconc('缺方法来源和具名声明位置', 'method lacks text, sources or basis', '重组模型');
+    else for (const [field, given, takes, name] of [['text', text(method.text), 'a text', '怎么看预期结果'], ['sources', Array.isArray(method.sources) && method.sources.length > 0, 'at least one reference', '依据的引用'], ['basis', text(method.basis), 'a text', '为什么这样看']] as const)
+        if (!given) inconc(`验证方法没有写${name}（${field}）`, `method.${field} is ${shown(method[field])}; it takes ${takes}`, '重组模型', `/record/expected_results/method/${field}`);
     const actions: any[] = Array.isArray(record.test_inputs?.actions) ? record.test_inputs.actions : [];
     const actionAtoms = atoms.filter(a => a.kind === 'action');
     const actionByAtom = new Map(actions.map(a => [a.atom_id, a]));
@@ -534,6 +563,16 @@ export function checkRecomposition(input: any): any[] {
         if (row.parts && !matchesPrerequisite(row))
             bad('atom_dropped', '预置条件的原句编号或汇总状态与明细不一致', `the row of preconditions for the atom ${row.atom_id} does not agree with its parts`);
     }
+    // A row keeps the words of a source (quote) apart from the recomposer's own (summary): the quote stands in one of the texts that the row cites.
+    const textsOf = (ref: string): string[] => [...(s.evidence ?? []).filter((e: any) => e.reference === ref && e.resolved === true), ...atoms.filter(a => a.reference === ref), ...notes.filter(n => n.reference === ref)].flatMap((one: any) => typeof one.text === 'string' ? [one.text] : []);
+    for (const [i, whole] of preconditions.entries()) for (const [k, row] of (whole.parts ?? [whole]).entries()) {
+        if (row.quote === undefined) continue;
+        const at = `/record/preconditions/${i}${whole.parts ? `/parts/${k}` : ''}`, refs: string[] = row.source_refs, texts = refs.map(textsOf), unread = texts.findIndex(found => !found.length);
+        if (texts.flat().some(text => standsIn(text, row.quote))) continue;
+        if (!refs.length) bad('quote_not_verbatim', `预置条件 ${row.id} 的引文没有写出处`, 'source_refs is []; a quote stands beside the reference of the text that it is from', `${at}/source_refs`, {}, '');
+        else if (unread >= 0) inconc(`没有读到预置条件 ${row.id} 引用的原文`, `source_refs[${unread}] is ${shown(refs[unread])}, whose text could not be read, so the quote of the row is not compared with it. Allowed: the reference of a sentence of the author, of an entry of the manual or the command tree as its line \`· Ref\` has it, or of a specification that is bound to this run`, '重组模型', `${at}/source_refs/${unread}`);
+        else bad('quote_not_verbatim', `预置条件 ${row.id} 的引文不在它引用的原文里`, `quote is ${shown(row.quote)}, and these words stand in none of the source_refs of the row`, `${at}/quote`, {}, 'Quote the source as it stands there; your own words go into summary');
+    }
     const reviews: any[] = [], sourceRun = ctx.predecessor ?? ctx.run ?? null;
     for (const atom of atoms) {
         const rows = atomRows.filter((v: any) => v.atom_id === atom.id);
@@ -541,17 +580,18 @@ export function checkRecomposition(input: any): any[] {
             bad('atom_dropped', '每条用例原句必须有唯一预置条件/来源状态', `the atom ${atom.id} has ${rows.length} rows in preconditions, and needs one`);
             continue;
         }
-        for (const row of rows[0].parts ?? rows) {
+        for (const [k, row] of (rows[0].parts ?? rows).entries()) {
+            const at = `/record/preconditions/${preconditions.indexOf(rows[0])}${rows[0].parts ? `/parts/${k}` : ''}`;
             const adjState: string = row.adjudication_state ?? (row.status === 'declared' ? 'settled' : row.status === 'missing' ? 'missing_prerequisite' : 'conflict');
             const review = reviewedAtom(record, atom.id, s.review_run, s.review_result, sourceRun, ctx);
             if (adjState === 'conflict' && (row.source_refs?.length || review?.state === 'missing_prerequisite'))
-                bad('prerequisite_as_conflict', '缺预置条件不能记成冲突', `the atom ${atom.id} is recorded as a conflict, and what it has is a missing prerequisite`);
+                bad('prerequisite_as_conflict', '缺预置条件不能记成冲突', `the atom ${atom.id} is recorded as a conflict, and what it has is a missing prerequisite`, `${at}/adjudication_state`);
             if (!exitOk(row.exit))
-                bad('missing_without_exit', '预置条件/来源状态缺完整 action/object/owner/due 出口', `the row of preconditions for the atom ${atom.id} has no complete exit (action, object, owner, due)`);
+                bad('missing_without_exit', '预置条件/来源状态缺完整 action/object/owner/due 出口', `the row of preconditions for the atom ${atom.id} has no complete exit (action, object, owner, due)`, `${at}/exit`);
             if (adjState === 'settled') {
                 if (row.adjudicated_by !== undefined && row.adjudicated_by !== null) {
                     if (!review || review.state !== 'settled' || row.adjudicated_by !== review.reference)
-                        inconc('用例原句 ' + atom.id + ' 引用的独立裁定不适用于本提案', `the independent adjudication that the atom ${atom.id} cites is not about this record`, '独立裁定模型');
+                        inconc('用例原句 ' + atom.id + ' 引用的独立裁定不适用于本提案', `the independent adjudication that the atom ${atom.id} cites is not about this record`, '独立裁定模型', `${at}/adjudicated_by`);
                     else if (!reviews.some(r => r.atom === review.atom && r.reference === review.reference))
                         reviews.push(review);
                 }
@@ -560,18 +600,18 @@ export function checkRecomposition(input: any): any[] {
                 const refs: string[] = row.conflicts ?? [], sides = new Set(refs), unsigned = [...sides].filter(ref => !govRefs.includes(ref));
                 if (sides.size < 2 || unsigned.length)
                     bad('candidate_signed', '冲突双方必须都有本版本签发权，不能用候选制造冲突', unsigned.length ? `a side of the conflict of the atom ${atom.id} is no governing source of this version: ${listed(unsigned.map(shown))}; a candidate makes no conflict`
-                        : `the conflict of the atom ${atom.id} names ${sides.size ? `one source, ${shown(refs[0])}` : 'no source'}, and a conflict has two sides`);
+                        : `the conflict of the atom ${atom.id} names ${sides.size ? `one source, ${shown(refs[0])}` : 'no source'}, and a conflict has two sides`, `${at}/conflicts`);
                 else if (authority) {
                     const declarations = refs.map((ref: string) => authority.governing.find((g: any) => g.ref === ref)?.constraints?.find((d: any) => d.field === row.conflict_field));
                     if (!review || review.state !== 'conflict' || declarations.some((d: any) => !d))
-                        inconc('缺冲突适用性独立裁定或具名闭集声明', `the conflict of the atom ${atom.id} has no independent adjudication, or a source does not declare the field in question`, '独立裁定模型与产品包作者');
+                        inconc('缺冲突适用性独立裁定或具名闭集声明', `the conflict of the atom ${atom.id} has no independent adjudication, or a source does not declare the field in question`, '独立裁定模型与产品包作者', at);
                     else if (canonicalJson(declarations[0]) === canonicalJson(declarations[1]))
-                        bad('', '声称冲突的两个闭集声明完全相等，不能制造冲突', `the two declarations that the atom ${atom.id} calls a conflict are equal`);
+                        bad('', '声称冲突的两个闭集声明完全相等，不能制造冲突', `the two declarations that the atom ${atom.id} calls a conflict are equal`, at);
                     else
-                        bad('', '两份规范来源的适用性冲突，不能由本模型择一', `two normative sources of the atom ${atom.id} are in conflict, and it is not for the recomposer to choose one`, '/record', { status: 'fail', exit: row.exit, conditional_on_judgment: true, adjudication: review.reference, reviewer: review.reviewer, model: review.model });
+                        bad('', '两份规范来源的适用性冲突，不能由本模型择一', `two normative sources of the atom ${atom.id} are in conflict, and it is not for the recomposer to choose one`, at, { status: 'fail', exit: row.exit, conditional_on_judgment: true, adjudication: review.reference, reviewer: review.reviewer, model: review.model });
                 }
                 else
-                    inconc('冲突来源的实际签发权尚未检查', `the signing authority of the sources in the conflict of the atom ${atom.id} is not checked`, '产品包作者');
+                    inconc('冲突来源的实际签发权尚未检查', `the signing authority of the sources in the conflict of the atom ${atom.id} is not checked`, '产品包作者', at);
             }
         }
     }
@@ -622,21 +662,21 @@ export function checkRecomposition(input: any): any[] {
     const catalogComplete = raw.complete !== false;
     for (let actionIdx = 0; actionIdx < actions.length; actionIdx++) {
         const action = actions[actionIdx];
-        const ad = action.adaptation;
+        const ad = action.adaptation, adAt = `/record/test_inputs/actions/${actionIdx}/adaptation`;
+        const noConditions = (at: string) => bad('unmarked_load_bearing', '承载语义的改写缺等价条件', 'load_bearing is true and conditions is empty; it takes a text for each condition under which the change is equivalent', `${at}/conditions`, {}, '');
         if (ad) {
             if (ad.parts) {
                 if (!matchesAdaptation(ad)) bad('atom_dropped', '改写命令、顺序或依据与逐项改写记录不一致', `the adaptation of ${action.atom_id} does not agree with its parts in its commands, their order or their grounds`);
-                for (const part of ad.parts) {
+                for (const [k, part] of ad.parts.entries()) {
                     if (authority && !part.equivalence_refs.length)
-                        inconc('改写 ' + action.atom_id + ' 缺产品声明位置的等价依据', `a part of the adaptation of ${action.atom_id} has no equivalence_refs to a declaration of the product`, '产品包作者');
+                        inconc('改写 ' + action.atom_id + ' 缺产品声明位置的等价依据', `a part of the adaptation of ${action.atom_id} has no equivalence_refs to a declaration of the product`, '产品包作者', `${adAt}/parts/${k}/equivalence_refs`);
                     if (part.changes?.some((c: any) => T.critical_roles.includes(c.role)) && !part.load_bearing)
-                        bad('unmarked_load_bearing', '产品声明或独立裁定认定承载语义，但改写未标注', `a part of the adaptation of ${action.atom_id} changes something that carries meaning, and load_bearing is not true`);
-                    if (part.load_bearing && !part.conditions.length)
-                        bad('unmarked_load_bearing', '承载语义的改写缺等价条件', `a part of the adaptation of ${action.atom_id} is load_bearing and has no conditions`);
+                        bad('unmarked_load_bearing', '产品声明或独立裁定认定承载语义，但改写未标注', `a part of the adaptation of ${action.atom_id} changes something that carries meaning, and load_bearing is not true`, `${adAt}/parts/${k}/load_bearing`);
+                    if (part.load_bearing && !part.conditions.length) noConditions(`${adAt}/parts/${k}`);
                 }
             }
             if (!text(ad.source_of_value))
-                inconc('改写 ' + action.atom_id + ' 缺 source_of_value', `the adaptation of ${action.atom_id} has no source_of_value`, '重组模型');
+                inconc('改写 ' + action.atom_id + ' 缺 source_of_value', `the adaptation of ${action.atom_id} has no source_of_value`, '重组模型', `${adAt}/source_of_value`);
             else if (authority) {
                 if (!govRefs.includes(ad.authority) && !authority.declarations.some((d: any) => d.ref === ad.authority))
                     inconc('改写 ' + action.atom_id + ' 缺产品授予的 authority', `the authority of the adaptation of ${action.atom_id} is not a source that the product grants`, '产品包作者');
@@ -657,7 +697,7 @@ export function checkRecomposition(input: any): any[] {
                     bad('command_syntax', `改写 ${action.atom_id} 的第 ${cmdIdx + 1} 条命令项不是字符串`, `the command ${cmdIdx + 1} of the adaptation of ${action.atom_id} is no string`, cmdPointer, { owner: '重组模型', determination: 'error', atom: action.atom_id, adapted_index: actionIdx, command_index: cmdIdx, command: line, reason_kind: 'lexical_error', matched_path: null });
                     continue;
                 }
-                if (isRfc3849(line)) {
+                if (placeholderAddress(line, written)) {
                     bad('bound_to_bed', `改写 ${action.atom_id} 的第 ${cmdIdx + 1} 条命令禁止填写 RFC 3849 占位地址 ${line}`, `the command ${cmdIdx + 1} of the adaptation of ${action.atom_id} has a documentation address (RFC 3849): ${JSON.stringify(line)}`, cmdPointer);
                     continue;
                 }
@@ -712,9 +752,8 @@ export function checkRecomposition(input: any): any[] {
             if (review?.load_bearing === true)
                 critical = true;
             if (critical && ad.load_bearing !== true)
-                bad('unmarked_load_bearing', '产品声明或独立裁定认定承载语义，但改写未标注', `the adaptation of ${action.atom_id} changes something that carries meaning, and load_bearing is not true`);
-            if (ad.load_bearing === true && (!Array.isArray(ad.conditions) || !ad.conditions.length || ad.conditions.some((v: any) => !text(v))))
-                bad('unmarked_load_bearing', '承载语义的改写缺等价条件', `the adaptation of ${action.atom_id} is load_bearing and has no conditions`);
+                bad('unmarked_load_bearing', '产品声明或独立裁定认定承载语义，但改写未标注', `the adaptation of ${action.atom_id} changes something that carries meaning, and load_bearing is not true`, `${adAt}/load_bearing`);
+            if (!ad.parts && ad.load_bearing === true && (!Array.isArray(ad.conditions) || !ad.conditions.length || ad.conditions.some((v: any) => !text(v)))) noConditions(adAt);
             if (review?.bed_independent === false)
                 bad('bound_to_bed', '独立裁定认定本改写依赖具体床', `the independent adjudication finds that the adaptation of ${action.atom_id} depends on one test bed`, '/record', { conditional_on_judgment: true, adjudication: review.reference, reviewer: review.reviewer, model: review.model });
         }
@@ -768,8 +807,12 @@ export function checkRecomposition(input: any): any[] {
         if (row) row.planned++;
     }
     for (const [id, row] of counts)
-        if (row.planned < row.count)
-            bad('atom_dropped', '可以改参数，不可以删命令', `a command of the author is left out: ${JSON.parse(id)[1]} stands ${row.count} time(s) in the test case and ${row.planned} time(s) in the record. Its arguments may be adapted, the command stays`, {}, { identity: id, required_count: row.count, planned_count: row.planned, missing_count: row.count - row.planned });
+        if (row.planned < row.count) {
+            // The step whose rows have the command no more: another step of the author can have the same one and keep it.
+            const [, path] = JSON.parse(id), has = (among: typeof sourceCommands, atom: string) => among.some(c => c.atom === atom && canonicalJson([c.identity.tree_root, c.identity.path, c.identity.signature]) === id);
+            const at = actions.findIndex(a => a.adaptation && has(sourceCommands, a.atom_id) && !has(actualCommands, a.atom_id)), step = actions[at]?.atom_id;
+            bad('atom_dropped', '可以改参数，不可以删命令', `the command ${path} of the author${step === undefined ? '' : ` in ${step}`} is left out: it stands ${row.count} time(s) in the test case and ${row.planned} time(s) in the record. Its arguments may be adapted, the command stays`, at < 0 ? '/record' : `/record/test_inputs/actions/${at}/adaptation`, { identity: id, required_count: row.count, planned_count: row.planned, missing_count: row.count - row.planned }, '');
+        }
     if (out.length) {
         const status = out.some(o => o.verdict === 'fail') ? 'fail' : 'inconc';
         for (const o of out) o.data = { ...o.data, status };

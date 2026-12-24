@@ -15,6 +15,7 @@ import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
 import { deliveryEvidence, lastExecuted, type ExecutedWorkbook, leftAsUnsupported, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, CAUSE_BY_MODEL, caseRecord, causeLists, unnumberedLine, neverSent, toReview, neverReachedBed, parseSuccessors, unsentOf, type Unsent, type DefectRuling, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type DeliveryGround, type Dispatch, type Ended, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { authorQuestions, contradictionsOf, type AuthorContradiction } from '../functions/open-issues.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, rulingGone, sentWorkbooks, type CaseView, type StateView } from '../functions/round-position.ts';
 import { asTheyRan, composedFiles, passVolumeOf, putTogether, putTogetherLine } from '../functions/put-together.ts';
 import { COMPILE_FAULTS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
@@ -863,6 +864,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         }
       }
     }
+    /** By case, what only the author can settle. The reply asks him, and no file of the delivery has it. */
+    const contradictions: Record<string, AuthorContradiction[]> = {};
     const checkpoints: Record<string, ModelCheckpoint[]> = {};
     const rewrites: Record<string, AuthorRewrite[]> = {};
     const fidelityJudges: FidelityJudges = {};
@@ -887,6 +890,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         const record = recompositionRecordOf(item, lateOf.get(planRun)), changed = authorRewritesOf(record), accounts = plan && typeof item.id === 'string' ? loginsOfEnvironment(record, plan.submission, item.id) : [];
         if (changed.length) rewrites[outcome.autoid] = changed;
         if (accounts.length) logins[outcome.autoid] = accounts;
+        const excluding = contradictionsOf(record);
+        if (excluding.length) contradictions[outcome.autoid] = excluding;
       }
     }
     const hints = closingHints(assembly.cases, notes, unsent);
@@ -965,7 +970,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
       hints,
       ...(bookingOutcomes.length ? { booking: bookingJson(bookingOutcomes.at(-1)!.settled), bookings: bookingOutcomes.map(({ role, settled }) => ({ role, ...bookingJson(settled) })) } : {}),
-      reply: [replyText(out, Object.keys(files), assembly.cases, input), ...bookingLines(bookingOutcomes)].join('\n'),
+      reply: [replyText(out, Object.keys(files), assembly.cases, input), ...authorQuestions(contradictions), ...bookingLines(bookingOutcomes)].join('\n'),
       message: [hints.length ? `交付目录还缺 ${hints.length} 项（见 hints）` : '交付目录已组好', ...bookingOutcomes.flatMap(({ settled }) => bookingNext(settled))].join('。'),
     }, 'delivery') + '\n');
     return hints.length ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;

@@ -292,6 +292,10 @@ function installedVersion(skillsRoot: string, pack: string): string | null {
   const file = join(skillsRoot, pack, 'pack.json');
   try { const value = JSON.parse(readFileSync(file, 'utf8')); return isRecord(value) && typeof value.version === 'string' ? value.version : null; } catch { return null; }
 }
+/** The lowest version of another pack that the installed case-compile works with (tables/needed-packs.json, raised by hand: pack-files.ts); null when it names none. */
+function neededVersion(skillsRoot: string, pack: string): string | null {
+  try { const value = JSON.parse(readFileSync(join(skillsRoot, 'case-compile', 'tables', 'needed-packs.json'), 'utf8')); return isRecord(value) && typeof value[pack] === 'string' ? value[pack] : null; } catch { return null; }
+}
 const subjectInput = (subject: string) => (subject.startsWith('src:') ? { reference: subject } : { external: subject });
 const runOf = (answer: ToolAnswer) => (isRecord(answer.envelope?.run) && typeof answer.envelope.run.run === 'string' ? (answer.envelope.run as Record<string, unknown>) : null);
 const parseBedDevice = (key: string) => { const p = key.split('/'); return p.length === 3 && p[0] === 'bed' && p[1] && p[2] ? { bed: p[1], device: p[2], label: `${p[1]}/${p[2]}` } : null; };
@@ -315,6 +319,8 @@ async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot:
   for (const pack of ['recompose', 'case-compile']) {
     const pub = packs.find((row) => row.id === pack);
     if (!pub) { workflow.push(`当前账户没有分配 ${pack} 工作流；下一步：请管理员为该账户或所在团队分配 ${pack}（Hub 上还没有发布时先发布）`); continue; }
+    const needed = neededVersion(skillsRoot, pack);
+    if (needed !== null && String(pub.version).localeCompare(needed, 'en', { numeric: true }) < 0) { workflow.push(`Hub 发布的 ${pack} 是 ${String(pub.version)}，本机 case-compile ${installedVersion(skillsRoot, 'case-compile')} 至少需要 ${pack} ${needed}；下一步：请管理员在 Hub 上发布 ${pack} ${needed} 或更新的版本，重装 ${pack} skill 后再开编译`); continue; }
     const local = installedVersion(skillsRoot, pack);
     if (local === null) workflow.push(`本机没有装 ${pack} skill（${join(skillsRoot, pack)}）；下一步：用户用客户端的 skill 安装从 Hub 装上 ${pack} skill ${String(pub.version)}（Hub 发布的版本），再开编译`);
     else if (local !== pub.version) workflow.push(`本机 ${pack} skill 是 ${local}，Hub 发布的是 ${String(pub.version)}；下一步：重装 ${String(pub.version)} 再开编译`);

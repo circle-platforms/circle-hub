@@ -3153,10 +3153,10 @@ test('what a check of a plan or of a record found goes to the model in words: ea
     assert.match(said!, words);
   }
   await world(1);
-  const t = tools((tool) => (tool === 'check-record.ts' ? answer([{ file: '00.json', pointer: '/preconditions/0', message: 'a fault of the record.' }, { file: '00.json', message: 'another' }]) : undefined)), state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  const t = tools((tool) => (tool === 'check-record.ts' ? answer([{ file: '00.json', pointer: '/preconditions/0', message: 'a fault of the record.' }, { file: '00.json', message: 'another' }, { file: '00.json', at: 'adapted[0].commands[1]', pointer: '/record/test_inputs/actions/2/adaptation/commands/1', message: 'adapted[0].commands[1]: a third' }, { file: '00.json', pointer: '/record/traceability/coverage', message: 'a fourth, whose place the recomposer does not see' }]) : undefined)), state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   Object.assign(state.cases[0]!, { stage: 'recomposing', attempts: { recompose: 1, write: 0 } }); await writeFile(join('records', '00.json'), '{}');
   await next(state, '重组 00', gates(t.run));
-  assert.equal(state.cases[0]!.carry, 'Local recomposition check failed: /preconditions/0: a fault of the record; 00.json: another');
+  assert.equal(state.cases[0]!.carry, 'Local recomposition check failed: /preconditions/0: a fault of the record; 00.json: another; adapted[0].commands[1]: a third; a fourth, whose place the recomposer does not see');
 });
 
 test('a compile that goes on under a new pack sends no plan to the device that is known to fail there, whichever way the case had ended, and keeps the one that was never judged', async () => {
@@ -3793,7 +3793,7 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.deepEqual(state.cases.map((row) => [row.stage, row.after_record?.plan]), [['accepted', 'ready'], ['queued', 'ready'], ['accepted', undefined], ['recomposing', 'ready'], ['accepted', undefined]]);
   assert.match(b.carry!, /It is in place as it was: .*\. The manual text behind these references is not the same any more: manual\/limits$/);
   assert.deepEqual([step.actions, step.running, step.queued, step.all_done], [[], [], 5, false]);
-  assert.match(step.message, /4 条用例引用的手册原文没有变，用例重组记录沿用、由 Hub 重新受理，其中 2 条的自动化用例也沿用、重新检查和审核；1 条要重新做用例重组/);
+  assert.match(step.message, /4 条用例引用的手册原文没有变，用例重组记录沿用、由 Hub 重新受理，其中 2 条的自动化用例也沿用、重新检查，要审核的内容变了的重新审核；1 条要重新做用例重组/);
 
   clock.now = 400;
   const went = await resume(state, g);
@@ -3813,6 +3813,31 @@ test('manuals published again: a record whose texts stand is handed in again wit
   await writeFile('pipeline.json', JSON.stringify(state));
   const aside = await setAside({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' });
   assert.deepEqual(['records', 'records-accepted', 'renew-1', 'recompose-run'].map((name) => aside.moved.includes(name)), [true, true, true, true]);
+});
+
+test('a plan that went along with its record keeps the audit that released it where an auditor would be given the same brief, one whose brief is another is audited again, and one that a check sends back goes to its writer without it', async () => {
+  const { state, cases: [a, b], open, calls, g } = await republished();
+  const briefed = (args: string[]): string => flagOf(args, '--plans')!, own = (c: CaseState): string => join('cases', c.k, 'plan');
+  const run: RunTool = async (skill, tool, args, stdin) => {
+    if (tool !== 'fidelity-brief.ts') return g.run(skill, tool, args, stdin);
+    calls.push({ tool: `${skill}/${tool}`, args });
+    // The tool leaves the brief behind, and says of the first plan alone that its own judgment holds.
+    mkdirSync(flagOf(args, '--out')!, { recursive: true }); writeFileSync(join(flagOf(args, '--out')!, 'x.brief.json'), '{}');
+    if (briefed(args) !== own(a)) writeFileSync(join(flagOf(args, '--out')!, 'x.verdict.json'), '{}');
+    return ok(JSON.stringify({ briefs: [{ file: 'x.json', ...(briefed(args) === own(a) ? { released: true } : {}) }] }));
+  };
+  const audits = (c: CaseState): string[] => calls.filter((call) => call.tool.endsWith('/fidelity-apply.ts') && briefed(call.args) === own(c)).map(() => c.k);
+  await renew(state, open, { recompose: true }, { ...g, run }); await resume(state, { ...g, run });
+  assert.deepEqual([a.stage, a.device_passed, planOf(a).fidelity, planOf(a).recomposition.record_sha256, audits(a), existsSync(join('cases', a.k, 'audit'))], ['ready', true, { steps: [] }, 'new', [], false]);
+  assert.equal(readFileSync(join('cases', a.k, 'ready', `${a.plan.index}.json`), 'utf8'), readFileSync(join(own(a), `${a.plan.index}.json`), 'utf8'));
+  // The record of the second is another one now. Its plan is judged by the checks and an audit, and what was said of it before is not in it.
+  await next(state, '重组 01', { ...g, run });
+  assert.deepEqual([b.stage, planOf(b).fidelity, audits(b)], ['ready', undefined, [b.k]]);
+
+  const refused = await republished(), [c] = refused.cases, sendsBack: RunTool = async (skill, tool, args, stdin) => (tool === 'check-plan.ts' ? { code: 65, stdout: JSON.stringify({ problems: [{ pointer: '/steps/0', message: 'a fault of the plan' }] }), stderr: '' } : refused.g.run(skill, tool, args, stdin));
+  await renew(refused.state, refused.open, { recompose: true }, { ...refused.g, run: sendsBack }); await resume(refused.state, { ...refused.g, run: sendsBack });
+  assert.match(refused.note('write', c), /Your plan was ready, and the checks as they are now send it back: .*a fault of the plan/);
+  assert.deepEqual([c.stage, planOf(c).recomposition.record_sha256, planOf(c).fidelity], ['writing', 'new', undefined]);
 });
 
 test('manuals published again while the note of an audit waits for a writer: it gets there whole, with what the new manuals changed', async () => {

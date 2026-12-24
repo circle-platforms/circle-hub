@@ -3,6 +3,7 @@ import type { ExecutionScope } from './execution-context.ts';
 import { FIDELITY_AUDITOR_ROLE } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
 import { dirname, join } from 'node:path';
 import { CallFailure, wrapProseLine } from './text.ts';
+import { renderRecomposeTask, type RecomposeTask } from './recompose-task.ts';
 import { renderPrerequisiteLines, renderPriorDeviceHistoryLines, renderBedFactsLines, renderSupplementaryDisclosureLines, type CompileBriefV1 } from './authoring-brief.ts';
 import {
   MAX_TASK_BRIEF_CHARS,
@@ -20,6 +21,8 @@ export const PACK_ID = 'case-compile';
 export interface RoleReferenceFile {
   readonly label: string;
   readonly relPath: string;
+  /** The skill that has the file, where it is not this one. Skills are installed beside each other. */
+  readonly skill?: string;
 }
 
 export interface ResolvedRoleReference {
@@ -63,6 +66,8 @@ export function resolveSkillReferencePath(skillDir: string, relPath: string): st
   return `${base}/${relPath}`;
 }
 
+export const siblingSkillDir = (skillDir: string, skill: string): string => join(dirname(skillDir.replace(/[\\/]+$/, '')), skill);
+
 export interface TaskBriefInput {
   role: SubagentRoleSpec;
   caseRef: string;
@@ -85,33 +90,10 @@ export interface TaskBriefInput {
   priorRounds?: readonly PriorRoundRecord[];
   streak?: StreakAnalysis;
   unrecordedAttribution?: PriorAttributionItem | null;
+  /** For a recomposer: the documents of its run. */
+  sources?: RecomposeTask['sources'];
+  manual?: RecomposeTask['manual'];
   maxChars?: number;
-}
-
-function toolUsageBoundary(opts: {
-  hasEdit: boolean;
-  hasGrep: boolean;
-  hasExecute: boolean;
-  executeRule?: string;
-}): string {
-  const schemaParts = [
-    '`read_file({ "file_path": "<path>" })`',
-    opts.hasEdit
-      ? '`write_file({ "file_path": "<path>", "content": "<full text>" })` (use `write_file` to create new files or rewrite small JSON files; don\'t call `edit_file` on unread or nonexistent files)'
-      : '`write_file({ "file_path": "<path>", "content": "<full text>" })` (always use `write_file` to create or update output; this subagent has no `edit_file`)',
-  ];
-  if (opts.hasEdit) {
-    schemaParts.push('`edit_file({ "file_path": "<path>", "old_string": "<old snippet>", "new_string": "<new snippet>" })` (only for partial edits to files already read with `read_file`)');
-  }
-  schemaParts.push('`ls({ "path": "<dir>" })` (don\'t pass `pattern`)');
-  schemaParts.push('`glob({ "pattern": "<glob>", "path": "<dir>" })`');
-  if (opts.hasGrep) {
-    schemaParts.push('`grep({ "pattern": "<literal text>", "path": "<dir or file>" })` (literal text; from Circle 1.26.3 on `|` and `.*` work too, before that search each word by itself; no other regex)');
-  }
-  const execText = opts.hasExecute
-    ? opts.executeRule!
-    : 'This subagent has no `execute` tool (don\'t call `execute` even if exposed); don\'t run `ls`, `grep`, `node -e`, or any script via shell.';
-  return `Exact tool parameter schemas (use declared parameter names only): ${schemaParts.join('; ')}. ${execText}`;
 }
 
 export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
@@ -123,56 +105,26 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
     aliases: ['重组'],
     agentName: 'compile-recomposer',
     description:
-      'Recompose one or more downloaded raw mind-map test cases into compact JSON records without hardcoded bed IPs, recording missing prerequisites and manual conflicts. Dispatched per case by compile-flow (workflows/compile-flow.js).',
+      'Recompose one test case of a mind map into the JSON record that its automated plan is written from. Dispatched per case by compile-flow (workflows/compile-flow.js).',
     localCheck: { script: 'check-record.ts', withBrief: false, skill: 'recompose' },
     maxTurns: 80,
     localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools', forms: 'commands' },
-    tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep', 'execute'],
-    forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', 'unlisted commands', 'node -e'],
-    referenceFiles: [
-      { label: 'Recomposed record file: every field, the forms of a reference and a complete example', relPath: 'tools/record-file.md' },
-      { label: 'Allowed values of the record fields', relPath: 'tables/recompose-format.json' },
-    ],
-    body: `You are compile-recomposer, a focused subagent that recomposes one downloaded mind-map test case (or specified range) into a compact recomposed JSON record. Don't run plan authoring, fidelity auditing, test execution, bed booking, or Hub actions.
+    tools: ['read_file', 'write_file', 'edit_file', 'grep', 'execute'],
+    forbiddenTools: [],
+    // The page lies beside the check of the record, in the skill that is installed: the two are published together, so that neither is read with another version of the other.
+    referenceFiles: [{ label: 'Page on the record', relPath: 'tools/record-file.md', skill: 'recompose' }],
+    body: `You recompose one test case of a mind map into a JSON record. Another model writes the automated test plan from the author's sentences and your record. Your task file names the item file, the sources, the commands and the file to write.
 
-## Terms
+1. Read the item file and the page on the record. \`fields.atoms\` of the item holds the author's sentences, \`fields.path\` the levels of the mind map above them, and \`fields.branch_notes\`, where there is one, what he wrote once for every case below such a level.
+2. Find what the author's steps need on this build and what the words of his expected result mean. The look-up command answers for a command and finds passages of the manual by their words; the specification is searched with grep.
+3. Write the record and run its check.
+4. Reply in one line: the path of the record, the result of the check, what is open.
 
-- **test case**: One raw mind-map case downloaded in \`items/<index>.json\`.
-- **recomposed record**: The compact per-case JSON file written to the assigned output path (\`submit-records.ts\` wraps it into \`recompose-record@2\`).
-- **quote-box heading**: The annotation line \`· Ref tree:...\` (with optional \`src <hex> line <a>-<b>\`) above each knowledge entry.
+You decide alone. Nobody answers a question here; what cannot be found out goes into the record as open.
 
-## Fixed execution boundaries
+In \`knowledge/\` and in the answers of the look-up a line \`· Ref tree:...\` stands above each entry. It is the reference of the entry, not manual text. \`under <command>\` on that line, or on a line \`# Manual under <command>\` above the entries, is the command that “该命令” in the text means. Entries with \`src <hex> line <a>-<b>\` stand in the order of the manual, those without it do not.
 
-1. Path boundaries: pass only relative work-directory paths (\`.\`) and the read-only skill paths listed in your task file to file tools; don't read or write \`/tmp\` or outside the work directory, or the command guard rejects the call. ${toolUsageBoundary({
-      hasEdit: true,
-      hasGrep: true,
-      hasExecute: true,
-      executeRule:
-        'Only two single-line `execute` forms are allowed—copied verbatim from the "Execution commands" section of your task file: `check-record.ts --file` for self-check, and `command-tools` `cmd-lookup.ts` (`--param`, `--heads`, `--text`, `--node`, or `--check`) for command syntax, passages of the manual and verification (each argument in single quotes, `--flag \'value\'` and not `--flag=value`; double quotes inside an argument are passed on). Don\'t run `ls`, `cat`, `wc`, `grep`, `find`, `mkdir`, `cp`, `mv`, `rm`, `python3`, `node -e`, `task-brief.ts`, or other scripts via `execute`.',
-    })}
-2. No Hub, tokens, or test environments: don't call Hub tools, \`test-bed\`, \`question\`, or delivery tools, don't touch tokens, and don't book or release environments. Don't ask the user or defer questions to the coordinator—decide undetermined points per Content rule 4 and write them into \`preconditions\` or \`open_issues\`.
-3. Compact JSON shape only: write the compact shape documented in \`tools/record-file.md\`, with a complete example (its path is in your task file). Top-level fields allow only \`item\`, \`method\` (required: \`{"kind":"declared|recomposed|missing","text":"...","sources":["<ref>"],"basis":"..."}\`), and optional \`slots\`, \`preconditions\`, \`adapted\`, \`parameter_bindings\`, \`postconditions\`, \`open_issues\`, \`execution_context\`, \`execution_parts\`. Don't write full-record fields (\`schema\`, \`test_case_identifier\`, \`test_objective\`, \`traceability\`, \`test_inputs\`, \`expected_results\`, \`handling\`), because \`check-record.ts\` and Hub reject them. Write strictly to the assigned output path.
-
-## Content rules
-
-1. Check the original mind-map path level by level. Preserve original steps and expected results without dropping or replacing the author's target object, target action, or boundary conditions, and don't invent unsourced test objectives. When making an equivalent rewrite or completion, fill \`equivalence_reason\` and \`equivalence_refs\`. If one action atom needs several separately justified adaptations, write each as a separate \`adapted\` entry for that atom in the intended order, retaining required repetitions and each entry's own commands, conditions, and evidence.
-2. Every command in \`adapted.commands\` or \`slots\` needs to parse cleanly under the locked same-build command tree in \`knowledge/\` without abbreviations: write a complete, concrete, executable command line copied word-for-word from \`words\`, replacing every required \`<argN:...>\` and chosen optional \`[...]\` with concrete literals (double-quoted strings like \`"web1"\`, decimal integers, valid keywords/enums, omitting unused \`[...]\`; don't leave \`<argN:...>\`, \`[...]\`, \`...\`, or \`<placeholder>\`). If a command takes a test-environment IP not fixed by the test case or rules, don't insert RFC 3849 (\`2001:db8::/32\`) placeholder addresses—bind it in \`parameter_bindings\` (\`kind: "seat_address"\`, \`seat\`, \`address_family\`: \`ipv4\`/\`ipv6\`) or record it in \`open_issues\` so plan authoring resolves it via \`address_bindings\`. Good example: \`widget service ip "web1" 192.0.2.10\`; bad example: \`widget listener <arg1:ipv4/ipv6> [<arg2:int ...>]\`. If the test case writes a concrete server or peer IP from the author's own lab and the test point is not that exact address, keep the command wording and add a \`parameter_bindings\` entry with \`kind: "seat_address"\`, \`seat\`, \`address_family\`, and \`original_literal\` (one entry per distinct author IP) so plan authoring swaps in a same-family address from the test environment; keep the address unchanged if the address itself is the test point.
-3. To look up a command's full syntax, parameter types/ranges, manual context/examples, and undo command, run \`cmd-lookup.ts --param '<command words>'\` from your task file; list command heads under a prefix with \`--heads '<prefix>'\`. Search \`knowledge/\` (same-build manual text, cross-chapter notes, and configuration examples) to capture every functional prerequisite needed for the author's commands to succeed and record them in \`preconditions\` (\`status="missing"\`, \`adjudication_state="missing_prerequisite"\`, \`source_refs\`, \`summary\`). Write each condition as its own entry, including multiple conditions for the same atom; keep its individual status, summary, and evidence. Note on quote boxes: the \`· Ref tree:...\` line before each entry is an annotation, not manual text—copy \`tree:...\` from it, while manual text begins on the line below; entries bearing \`src <hex> line <a>-<b>\` are sorted by source line order, whereas entries without \`src\` do not reflect manual order. If the test case explicitly tests a negative scenario where a prerequisite is absent or unconfigured, document that test condition instead of listing a prerequisite to add.
-   A manual entry names the command it is about after \`under\` on its reference line: “该命令” in the text is that command. In a look-up the line \`# Manual under <command>\` names it once for the entries below it. An entry with neither names no command.
-4. If the test case asks for a value or syntax explicitly excluded by the same-build manual and command tree while expecting success (not testing invalid input), don't ask the user, don't emit the invalid command, and don't abandon the case: apply the minimal rewrite allowed by the manual and command tree preserving the target object, action, and boundary (length, type, count). Set \`adapted.action="parameter_change"\`, prefix \`preconditions.summary\` with \`Model decision: \` stating the original sentence, manual text, and rewrite with \`adjudication_state="settled"\`, and set \`parameter_bindings.decided_by="model"\` with \`value_ref\` pointing to the manual. If your task file or \`scope.md\` contains an explicit user decision for this case, follow it, prefix \`preconditions.summary\` with \`User decision: \` verbatim, and set \`decided_by="user"\`. Don't use \`conflict\` (it requires two signing authorities, and neither the test case nor the manual is one). When multiple rewrites are valid, prefer in order: consistency with same-build manual and command tree, preserving test steps and boundaries, judgeability under declared runner contract, and minimal change.
-5. Put only locked-command-tree device commands in \`adapted.commands\` and \`parameter_bindings\`, preserving the command level reported by \`cmd-lookup.ts --param\` (such as \`CLI_LEVEL_CONFIG\` or \`CLI_LEVEL_ENGINEER\`). When a test step runs on a client/server/router Linux host (sending requests, starting/stopping test services, capturing packets) or performs read-only Linux shell inspection on the device, don't rewrite it as a device CLI command—keep the original wording and note in \`preconditions\` that plan authoring should execute it on the appropriate host or device read-only shell per the runner contract.
-6. If the specification states that a feature is unsupported, keep the author's success expectation and the original test action, and put the specification's words in an \`open_issues\` row with \`specification_unsupported: true\`. The case goes on to authoring like any other.
-7. Check the execution scope along \`path_nodes\`. When the source declares no \`execution_context\` and a level of the path names the scope or the identity, write \`execution_context: {segment, identity, depth, quote}\`: \`depth\` is that level, counted from the root at 0, and \`quote\` its whole text. When no level names either, leave it out. Write \`segment=null\` for global scope, the original name for a named partition, and \`segment={"named":false}\` when the text only requires execution inside a partition. In \`identity\` write only the identity word the quote names (without descriptive words such as “权限”); when another level of the quote names it, use \`identity_depth\` and \`identity_quote\`. A product name cannot stand for a permission. When the text explicitly leaves the identity to the script or does not restrict it, write \`identity={"from_plan":true}\`; do the same when a level names the scope and nothing names the identity. Write different actions as separate \`execution_parts\`, linked by \`atom_id\`. The executor holds the login credentials of identities, so \`identity\` carries the identity word only; a password that the author's own command carries stays in the command as the author wrote it.
-   When a step configures or queries inside a \`segment\` partition and the case does not test creating or changing the partition account's password itself, write no \`segment name\` / \`segment user\`: keep the partition meaning of the original wording and note in \`preconditions\` that plan authoring runs the in-partition commands through the partition methods the runner offers (\`cmd_seg_config\` / \`cmd_seg_enable\`) or through the execution context named by \`execution_context\`.
-8. User-facing Chinese fields (\`preconditions.summary\`, \`open_issues.missing\`): use canonical Chinese terms (\`测试环境\`, \`测试用例\`, \`测试执行\`, \`执行器\`, curved quotes \`“”\`) and omit internal \`run_*\` IDs and \`tree:\`/\`src:\` references.
-
-## Self-check
-
-After writing (or reworking) the record, run the \`check-record.ts --file\` command from "Execution commands" in your task file. Use the JSON result even when a shell pipeline exits successfully. For a missing reference, compare the cited value with this item's \`fields.atoms[].reference\`, the locked knowledge entries and the bound specification references in \`sources.json\`. Keep the original conditions and ordered commands. A missing reference from a different case cannot serve as evidence. Report unresolved checks as such. Self-check is offline and never contacts Hub. Report the actual result and all remaining errors to the coordinator.
-
-## Reply format
-
-Write only the assigned record JSON file, then reply to the coordinator with one concise structured summary line (\`item\`/\`autoid\`, relative file path, self-check outcome, and any model decisions or open issues). Don't output long narration.`,
+\`execute\` is for the commands of the task file: another one can wait for an approval that nobody gives. Everything else is read with read_file and grep. The page and the answers of the check say all there is to know of a record; the source of the tools is not part of your work.`,
   },
   {
     key: 'plan',
@@ -269,7 +221,8 @@ export function renderAgentDefinition(role: SubagentRoleSpec): string {
     `tools: ${role.tools.join(', ')}`,
     ...(role.maxTurns === undefined ? [] : [`maxTurns: ${role.maxTurns}`]),
     'sessionPrompt: false',
-    // The instruction files of the folder are written for the session that runs the compile, and those of the user for other work.
+    // The instruction files of the folder are written for the session that runs the compile and are notes on other cases, and those of the user are for other work: five of five
+    // recomposers took the numbers of one kind of rule in them for another's.
     'omitInstructions: true',
     '---',
     role.body,
@@ -354,14 +307,14 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   }
 
   const quote = quotedPath;
+  const siblingDir = (skill: string): string => siblingSkillDir(skillDir, skill);
   const resolvedReferences =
     input.resolvedReferences ??
     role.referenceFiles.map((ref) => ({
       label: ref.label,
       relPath: ref.relPath,
-      fullPath: resolveSkillReferencePath(skillDir, ref.relPath),
+      fullPath: resolveSkillReferencePath(ref.skill === undefined ? skillDir : siblingDir(ref.skill), ref.relPath),
     }));
-  const siblingDir = (skill: string): string => join(dirname(skillDir.replace(/[\\/]+$/, '')), skill);
   const checkPlanRef = resolvedReferences.find((ref) => ref.relPath === 'tools/check-plan.ts');
   const checkSkillDir = role.localCheck?.skill ? siblingDir(role.localCheck.skill) : skillDir;
   const checkScriptPath = checkPlanRef?.fullPath ?? (role.localCheck ? resolveSkillReferencePath(checkSkillDir, `tools/${role.localCheck.script}`) : null);
@@ -393,6 +346,10 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   const scopeBlock = scopeText.replace(/\r\n/g, '\n').replace(/\n+$/, '');
   const trimmedNote = note?.trim() ? note.trim() : 'None';
   const subagentType = subagentTypeFor(role);
+  if (role.key === 'recompose') return renderRecomposeTask({
+    role: subagentType, caseRef, caseTitle: input.caseTitle, itemPath: briefPath, outPath, workDir: input.workDir, recordPage: resolvedReferences[0]?.fullPath,
+    sources: input.sources, manual: input.manual, declaredScope: input.executionContext, note: note?.trim(), maxTurns: role.maxTurns, lookup, check, scope: scopeBlock,
+  }, sizeWords);
 
   const referenceLines = [
     `- Skill directory (read-only): ${skillDir}`,
@@ -456,7 +413,6 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     '',
     '## Execution commands',
     `Role rules and tool boundaries come from the registered \`${subagentType}\` (\`${role.agentName}\`) definition; this file supplies the parameters and verified paths for this task.`,
-    ...(lookup ? ['Look up command syntax, parameter ranges, `value_domains`, quoted manual excerpts, and undo rules against the locked command tree. Repeat and mix `--param` and `--heads` on one line for summaries of several queries, e.g. `--param \'<command words>\' --heads \'<prefix>\'`; ask for the full manual evidence one query at a time:', `\`${lookup}\``, 'Swap `--param \'<command words, optional args>\'` for `--heads \'<prefix>\'` to list command heads under a prefix, `--text \'<words>\'` to find passages of the manual by their words, or `--check \'<command line>\'` to validate syntax and undo rules offline against this download. Repeat `--check` on one line to check several commands; checks and lookups are separate calls.'] : []),
     ...(check ? ['Run offline self-check after writing:', `\`${check}\``, 'Self-check finishes in seconds and can be re-run as often as needed; on incomplete files it reports every missing or mismatched item.'] : []),
     '',
   ];

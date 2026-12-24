@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.5.11",
+  "version": "1.5.12",
   "kind": "workflow",
   "title": "用例重组",
   "description": "把测试脑图里的测试用例按锁定命令目录与手册整理为与测试环境解耦的重组记录，检查结构、逐字引文、命令语法与整批封批完整性",
@@ -30,8 +30,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "12284284ec7a2ee43378362f73549a346f909ec4b45b6ca795cdb9056fc90fd6",
-      "size": 17016
+      "sha256": "7dc5787f4e78250a0deac42f5116ee4f4fb9882908b6cedb0091065533687c9a",
+      "size": 4454
     },
     {
       "path": "checks.json",
@@ -40,8 +40,8 @@
     },
     {
       "path": "functions/branch-notes.ts",
-      "sha256": "8ac7e952828a55e5c047084026f8cfca48756227b41503ed8c9be05047f37bb9",
-      "size": 1456
+      "sha256": "d63166d4446bcf1e7c1e82cfbaeb8d5fe19a19eb9db7d6e25ec3e56e094eb064",
+      "size": 2037
     },
     {
       "path": "functions/canonical-json.ts",
@@ -125,8 +125,8 @@
     },
     {
       "path": "functions/local-checks.ts",
-      "sha256": "1ec4c754a4a475ea17372ff1263bb64087e7ae9a6efe0ebedf86e9aed70b0946",
-      "size": 20535
+      "sha256": "28a0ece1354fe9190c4921e59b84a0dea7cceb36cfcc08a7cd00bd548d6b3ee2",
+      "size": 21570
     },
     {
       "path": "functions/project.ts",
@@ -135,13 +135,23 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "312968f3a34c7b4117fc3a610ce642a0d580cbb55320aa553dbbb032e1ea7cd8",
-      "size": 66251
+      "sha256": "597b5e295c6aec7d9ca1355a13d7e34fa96345e1eb31f0c289c97cdaea5ab67c",
+      "size": 73653
     },
     {
       "path": "functions/recompose-evidence.ts",
       "sha256": "c8f6b16dca97ff0ec0cd34ab992dd3f7daf7f5f9980924e133dee127852c716a",
       "size": 5738
+    },
+    {
+      "path": "functions/record-notes.ts",
+      "sha256": "e8ff7c08b36672d26c02402f7674f7264b983af67fa959fa21ff0690088967fe",
+      "size": 2678
+    },
+    {
+      "path": "functions/record-place.ts",
+      "sha256": "947fb801b270f0f5f6ab3760878c1d02eed259c6b9eec9585c8a95aa489ff837",
+      "size": 3108
     },
     {
       "path": "functions/record-shape.ts",
@@ -167,6 +177,11 @@
       "path": "functions/source-materials.ts",
       "sha256": "6f2b5f63e66228242931ff59221ff820175f6bf947ea380602a61db8270459f4",
       "size": 10648
+    },
+    {
+      "path": "functions/specification-quote.ts",
+      "sha256": "ff58fe4208bbdd0b5ca9dee1cd979906644990826587cf318a91b5e1b55066de",
+      "size": 1837
     },
     {
       "path": "functions/subject.ts",
@@ -215,8 +230,8 @@
     },
     {
       "path": "slots.schema.json",
-      "sha256": "3001e694172e829d1ecad1e0095859dd6ce57ea6d89b044663173b8da2b847ba",
-      "size": 42141
+      "sha256": "a286002c3f43cf51380f33b5ce9e36987731e86870bcfe4dbb24baf7feda5de2",
+      "size": 42981
     },
     {
       "path": "tables/codes.json",
@@ -230,18 +245,18 @@
     },
     {
       "path": "tables/recompose-codes.json",
-      "sha256": "18fe245db527ba1679ad55262b5cb4e1190f154251309621c9d7126ef99e5de7",
-      "size": 1778
+      "sha256": "c3e49e0867ddad5fe44feed15873fde52c80436496251fbfb8702c40c3e90c56",
+      "size": 1749
     },
     {
       "path": "tables/recompose-format.json",
-      "sha256": "49e57345b9711231af8596da024c3ce22af33af4965e1b6742d6e7a95c9f7511",
-      "size": 1730
+      "sha256": "befbfbfa46cb8457d8cfa0c0132bf443373b9d643c4fcd8b8baaf9581c0bb5db",
+      "size": 2017
     },
     {
       "path": "tables/recompose-record.schema.json",
-      "sha256": "79fa1ec1146b656bd60b3799ed68ec0662e7689345d9acd2cb0b85beff711994",
-      "size": 34511
+      "sha256": "3bbf493eff2df629142836c3f4bb0d0c3d54c0b945d6c4accb50642b137dbb5f",
+      "size": 35177
     },
     {
       "path": "tools/check-record.cli.json",
@@ -250,8 +265,8 @@
     },
     {
       "path": "tools/check-record.ts",
-      "sha256": "16f4ed5e83a3441ad5e34788f881905c08e045af8724a04996fa9a63335aedef",
-      "size": 12900
+      "sha256": "2c923cf6a257b0691dbc394dc78b06e31e591181afa8cb1d5e50b90f86690b1a",
+      "size": 14957
     },
     {
       "path": "tools/download-run.cli.json",
@@ -264,14 +279,19 @@
       "size": 3403
     },
     {
+      "path": "tools/record-file.md",
+      "sha256": "653a439f20b7de740fb03bde75007c18f3f88d9bbb9ed748cb0860cea0115bdc",
+      "size": 6660
+    },
+    {
       "path": "tools/submit-records.cli.json",
       "sha256": "39d3bd508ff337179503baec97f2c87478ed5019a022d0bec3b71ad3483e0436",
       "size": 2193
     },
     {
       "path": "tools/submit-records.ts",
-      "sha256": "f337c1ccffafe6f2c63bba2e4c77d2441894db6c7614841e96e142a7cdd0b847",
-      "size": 26613
+      "sha256": "77e6ae2a05026028332532739b23d521ba7060f65fd9cc7c24aa2e421b2f6958",
+      "size": 28516
     },
     {
       "path": "workflow.json",
