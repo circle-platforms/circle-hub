@@ -42,7 +42,7 @@ import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { SCOPES } from '../functions/compile-schedule.ts';
 import { canonicalPath, commandPath, policyOf, type BriefKnowledge, type BriefNode } from '../functions/authoring-brief.ts';
 import { returnsDigest } from '../functions/device-runs.ts';
-import { askedOf, outputTrial, pastRunsIn } from '../functions/output-trial.ts';
+import { absencesSeen, askedOf, outputTrial, pastRunsIn } from '../functions/output-trial.ts';
 import { missingNames, missingText, PYTHON_TREE, type ReadScript } from '../functions/script-names.ts';
 import { pythonHosts, type PythonHosts } from './host-packages.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
@@ -106,10 +106,12 @@ export interface PlanCheckResult {
   advice?: string[];
   /** What the devices printed in the earlier runs of the compile where this plan looks for something else (functions/output-trial.ts). */
   past_outputs?: string[];
+  /** Where a text that the plan expects to be absent has stood in the answers other cases got: for the auditor of the plan, who reads it in the task. A writer is not given it (main). */
+  absent_seen?: string[];
   problems: CheckProblem[];
 }
-/** The accepted plans as they are sent, each with what says a place of it in the terms of its file. */
-const accepted = new WeakMap<PlanCheckResult, { slots: PlanSlots; named(pointer: string): string }>();
+/** The plans as they are sent, each with what says a place of it in the terms of its file. */
+const plansRead = new WeakMap<PlanCheckResult, { slots: PlanSlots; named(pointer: string): string }>();
 
 function parseOptions(argv: string[]): { file: string; brief?: string;run?:string } {
   const values = parseCliOptions(argv, OPTIONS, USAGE);
@@ -518,22 +520,23 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       ...(advice.length > 0 ? { advice } : {}),
       problems,
     };
-    if (made.ok && slots !== null) accepted.set(made, { slots, named: (pointer) => terms?.pointer(pointer) ?? pointer });
+    if (slots !== null) plansRead.set(made, { slots, named: (pointer) => terms?.pointer(pointer) ?? pointer });
     return made;
   }
 }
 /**
- * What an accepted plan looks for in the output of a read-only device command, tried on what the devices printed for that command in the earlier runs of the compile. The runs are
+ * What a plan looks for in the output of a read-only device command, or expects to be absent from it, tried on what the devices printed for that command in the earlier runs of the compile. The runs are
  * read only for a plan that has such an assertion or cell.
  */
-async function triedOnPast(res: PlanCheckResult, key: string, root: string, directory: string, run: unknown, catalog: LockedTree, objects?: Readonly<Record<string, unknown>>): Promise<string[]> {
-  const plan = accepted.get(res), cfg = plan && frozenConfig(run, objects), policy = policyOf(isRecord(run) ? run.command_policy : undefined);
-  if (!plan || !cfg?.valid || !policy || !isRecord(run)) return [];
+async function triedOnPast(res: PlanCheckResult, key: string, root: string, directory: string, run: unknown, catalog: LockedTree, objects?: Readonly<Record<string, unknown>>): Promise<Pick<PlanCheckResult, 'past_outputs' | 'absent_seen'>> {
+  const plan = plansRead.get(res), cfg = plan && frozenConfig(run, objects), policy = policyOf(isRecord(run) ? run.command_policy : undefined);
+  if (!plan || !cfg?.valid || !policy || !isRecord(run)) return {};
   const knowledge: BriefKnowledge = { root: catalog.root, nodes: new Map([...catalog.nodes.values()].map((node) => [canonicalPath(node.path), node as BriefNode])), lines: new Map() };
   const places = { of: (command: string) => commandPath(knowledge, command), reads: (place: string) => policy.read_only.some((prefix) => place === prefix || place.startsWith(`${prefix}/`)) };
   const asked = askedOf(plan.slots, cfg.contract, cfg.profile, places), item = (Array.isArray(run.items) ? run.items : []).find((row) => isRecord(row) && row.id === res.item);
-  if (!asked.texts.length && !asked.cells.length) return [];
-  return outputTrial(asked, await pastRunsIn({ root, run: directory, key, knowledge, places }), isRecord(item) && isRecord(item.fields) ? String(item.fields.autoid) : undefined, plan.named);
+  if (!(res.ok && (asked.texts.length || asked.cells.length)) && !asked.absent.length) return {};
+  const runs = await pastRunsIn({ root, run: directory, key, knowledge, places }), own = isRecord(item) && isRecord(item.fields) ? String(item.fields.autoid) : undefined, facts = res.ok ? outputTrial(asked, runs, own, plan.named) : [], seen = absencesSeen(asked, runs, own);
+  return { ...(facts.length ? { past_outputs: facts } : {}), ...(seen.length ? { absent_seen: seen } : {}) };
 }
 
 export async function downloadedTree(runDirectory:string,run:unknown):Promise<LockedTree|undefined>{
@@ -859,9 +862,10 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     }
     const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects, priorRejections, whole.problems, pythons);
     let compared = true;
-    if (res.ok && past !== null && CODE_DIGEST !== null) {
-      // Facts for the writer, no part of the check: where they cannot be had, the plan is accepted all the same, and the next check asks for them again.
-      try { const facts = await triedOnPast(res, sha256(JSON.stringify([CODE_DIGEST, past])), root, frozen!.directory.canonical, run, catalog!, objects); if (facts.length) res.past_outputs = facts; }
+    if (past !== null && CODE_DIGEST !== null) {
+      // Facts for the writer and for the auditor, no part of the check: where they cannot be had, the plan is accepted all the same, and the next check asks for them again. The auditor's are looked up for a refused
+      // plan too: one that has passed goes to its auditor although a check that came later refuses it.
+      try { Object.assign(res, await triedOnPast(res, sha256(JSON.stringify([CODE_DIGEST, past])), root, frozen!.directory.canonical, run, catalog!, objects)); }
       catch (error) { compared = false; res.disclosure = `${res.disclosure ?? ''} The earlier device outputs were not compared: ${englishFact(error)}.`.trim(); }
     }
     stdout = JSON.stringify({ mode: 'plan', ...res }) + '\n';
@@ -875,9 +879,16 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
   }
 }
 
+/** The answer as a writer reads it, without what is for the auditor. */
+function forWriter(stdout: string): string {
+  if (!stdout.includes('"absent_seen"')) return stdout;
+  const { absent_seen: _forTheAuditor, ...rest } = JSON.parse(stdout) as PlanCheckResult;
+  return JSON.stringify(rest) + '\n';
+}
+
 export async function main(argv: string[]): Promise<number> {
   const res = await runCheckPlan(argv);
-  if (res.stdout) process.stdout.write(res.stdout);
+  if (res.stdout) process.stdout.write(forWriter(res.stdout));
   if (res.stderr) process.stderr.write(res.stderr);
   return res.code;
 }

@@ -9,9 +9,11 @@
 // the plan sends gets its entry (24 at most there, 15,000 characters together): an analysis that was given part of a file read the rest anyway.
 // Three things are not printed as they stand in the files. The plan that ran brings its scripts, up to 30,000 characters each, and says what it had no room
 // for; the packed text of a file that a plan sends is left out, for nobody can read it; and a passage that stands above already is named by its lines.
+import { foundIn, foundSaid, printedUnder, type Found, type LooksFor } from './found-count.ts';
 import { misreadChecks } from './host-reply.ts';
 import { LEADING_PROMPT, type LongName } from './generated/skills/failure-attribution/attribution/core.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
+import type { NumberCheck } from './number-check.ts';
 import { decodeHorizontalScrollRedraw } from './terminal-line.ts';
 import { dividedReplies, scriptLines, type DeviceCall, type DividedReplies, type HostProgram, type LookedFor, type ScriptLines } from './packet-facts.ts';
 import { createHash } from 'node:crypto';
@@ -24,8 +26,9 @@ export interface PacketExcerpt { id: string; kind: 'verbatim'; source: PacketSou
 /**
  * text: what the check looks for, as the plan has it. late: the command whose reply the check was given instead of its own, where the readings of a host run one command behind. step is the place of the check in the runner log; command is the
  * call of the plan whose output the check reads, or null where that is not established, and call its number there. An executor_check is none of the plan: the executor records a failure of its own as a check that failed.
+ * found: for a check that counts or wants a number, what that output has of it.
  */
-export interface PacketFailedCheck { id: string; lines: number[]; step: number | null; check: LoggedCheck['check'] | 'expected_count_differs' | 'executor_check'; text: string; command: string | null; call?: string; marker: string; excerpt: string; late?: string }
+export interface PacketFailedCheck { id: string; lines: number[]; step: number | null; check: LoggedCheck['check'] | 'expected_count_differs' | 'executor_check'; text: string; command: string | null; call?: string; marker: string; excerpt: string; late?: string; found?: Found }
 /** names: the names of 64 characters and more in it, with their measured length. */
 export interface PacketRejection { kind: 'verdict'; source: 'syntax_rejected' | 'execution_refused'; session?: string; command: string; reply?: string[]; names?: LongName[] }
 export interface PacketCommand { id: string; kind: 'reference'; command: string; path: string; text: string }
@@ -72,6 +75,8 @@ export interface FailurePacketInput {
   plan: { file: string; text: string; summary: string; calls?: string[]; timed?: string; expects?: string[]; left_out?: string[] } | null;
   /** The steps and the checks of the plan that ran, as they were sent. */
   sent?: PlanSent | null;
+  /** What the sessions have of what the checks of the plan count, or of the numbers they want, by the call that each reads. */
+  counted?: ReadonlyArray<{ number: string; check: LooksFor; found: Found }>;
   /** The texts that plan brought to the test hosts, and its calls to the devices with their replies. */
   programs?: readonly HostProgram[];
   device_calls?: readonly DeviceCall[];
@@ -202,9 +207,9 @@ export function failedChecksOfLog(logText: string): { checks: LoggedCheck[]; dec
 
 /**
  * steps[].number: the number of the call in the plan as it is shown. line: the call as its host or device reads it. count: the check asks for the text exactly so many times. expects[].number: it
- * asks for a number beside the text, in words, with the pattern that the log prints. saved: a check asks for a text that the plan saved as it ran, and does not hold.
+ * asks for a number beside the text, in words, with the pattern that the log prints and what the plan has. saved: a check asks for a text that the plan saved as it ran, and does not hold.
  */
-export interface PlanSent { steps: Array<{ number?: string; description?: string; command: string; line?: string }>; expects: Array<{ text: string; after: number; count?: number; number?: { says: string; pattern: string } }>; saved?: true }
+export interface PlanSent { steps: Array<{ number?: string; description?: string; command: string; line?: string }>; expects: Array<{ text: string; after: number; count?: number; number?: { says: string; pattern: string } & Partial<NumberCheck> }>; saved?: true }
 /** The runner writes a run of blanks in an expected text as the pattern it searches for, and escapes the signs of a pattern. */
 export const searched = (text: string): string => text.replaceAll('[ \\t]+', ' ').replace(/\\([^\w\s])/g, '$1').replace(/\s+/g, ' ').trim();
 /** What the log says a check of the plan did not find: the text, and behind it the count where the check asks for one ("fail to find <pattern> <n> times in:"). */
@@ -222,6 +227,14 @@ export function checkedStep(check: Pick<LoggedCheck, 'described' | 'expected'>, 
   const at = check.described === null ? [] : sent.steps.flatMap((step, i) => (step.description?.replace(/\s+/g, ' ').trim() === check.described!.replace(/\s+/g, ' ') ? [i + 1] : []));
   const both = at.filter((n) => read.includes(n)), found = [...new Set(both.length ? both : at.length === 1 ? at : read)];
   return found.length === 1 ? sent.steps[found[0]! - 1] ?? null : null;
+}
+
+/** What the output of a check that counts, or that wants a number, has of it: in the text that the log prints under the check, else in the answer to its call in the session. */
+function foundFor(check: LoggedCheck, read: PlanSent['steps'][number] | null, input: FailurePacketInput): Found | null {
+  const want = input.sent?.expects.find((e) => asked(e) === searched(check.expected));
+  if (!want || check.late !== undefined || want.count === undefined && !want.number) return null;
+  const looks: LooksFor = { text: want.text, count: want.count, ...want.number }, printed = printedUnder(input.log!.text, check.lines[0]!, read?.command.slice(read.command.indexOf(': ') + 2)), key = ({ text, op, count, min, max }: LooksFor): string => JSON.stringify([text, count ?? [op, min, max]]);
+  return printed ? foundIn(printed, looks) : input.counted?.find((one) => one.number === read?.number && key(one.check) === key(looks))?.found ?? null;
 }
 
 /** The first command that the plan sends into the session of this file. The session of a test host bears its name, and any other is one of a device. */
@@ -283,8 +296,8 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
     declared = found.declared;
     excerpts.push(whole('E1', input.log, beginningMissing(input.log.text)));
     for (const c of found.checks) {
-      const read = checkedStep(c, input.sent);
-      failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: kindOf(c, input.sent), text: lookedFor(c, input.sent), command: input.sent ? read?.command ?? null : c.command && c.on ? c.on + ': ' + c.command : c.command, ...(read?.number === undefined ? {} : { call: read.number }), marker: c.marker, excerpt: 'E1', ...(c.late === undefined ? {} : { late: c.late }) });
+      const read = checkedStep(c, input.sent), stood = foundFor(c, read, input);
+      failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: kindOf(c, input.sent), text: lookedFor(c, input.sent), command: input.sent ? read?.command ?? null : c.command && c.on ? c.on + ': ' + c.command : c.command, ...(read?.number === undefined ? {} : { call: read.number }), marker: c.marker, excerpt: 'E1', ...(c.late === undefined ? {} : { late: c.late }), ...(stood ? { found: stood } : {}) });
     }
     looks = lookedForIn(failed_checks, found.checks, input.sent, linesOf(input.log.text));
     if (declared !== null && declared !== found.checks.length) unknown.push('the log declares ' + declared + ' failed check points and ' + found.checks.length + ' are marked in it');
@@ -371,7 +384,7 @@ export const HOW_A_ROUND_RUNS: readonly string[] = [
 /** A failed check: what it looked for as the plan has it, for the log prints the pattern the runner made of it, and what it read. */
 function failedCheck(f: PacketFailedCheck, before?: PacketFailedCheck): string[] {
   const [first] = f.lines, own = f.check === 'executor_check', same = f.call !== undefined && before?.call === f.call && before.command === f.command;
-  return [`${f.id}  ${f.check}: ${f.text}  (line${f.lines.length > 1 ? 's' : ''} ${f.lines.join(', ')} of ${f.excerpt})`,
+  return [`${f.id}  ${f.check}: ${f.text}${f.found ? `; ${foundSaid(f.found)}` : ''}  (line${f.lines.length > 1 ? 's' : ''} ${f.lines.join(', ')} of ${f.excerpt})`,
     ...(own ? [`    no expectation of the plan: the executor records a failure of its own as a check that failed. ${f.step === null ? 'The part of the log that gives its reason was not returned.' : `Its reason stands under line ${first}.`}`] : []),
     ...(f.command ? [same ? '    reads the same output' : `    reads the output of${f.call === undefined ? '' : ` ${f.call}`}: ${f.command.replaceAll('\n', '\n      ')}`] : own ? [] : ['    which command it reads is not established']),
     ...(f.late === undefined ? [] : [`    the text it was given is the reply to an earlier command of this host: ${f.late.slice(0, 160)}`, '    The readings of the host run one command behind (an earlier command did not end within its read limit). This check says nothing of the device or of the plan it checks.'])];

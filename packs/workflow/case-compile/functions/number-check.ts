@@ -44,14 +44,16 @@ function wholeNumbers(min: number, max: number): string[] {
 /** A number from min to max as it is printed, zeros in front and decimals included: 45.5 lies from 45 to 60, and 60.5 does not. */
 const inRange = ({ min, max }: Pick<NumberCheck, 'min' | 'max'>): string => `0*${either([...(min < max ? [`${either(wholeNumbers(min, max - 1))}(?:\\.[0-9]+)?`] : []), `${max}(?:\\.0+)?`])}`;
 /** Any number, taken out of the line by the pattern. */
-export const ANY_NUMBER = '([0-9]+(?:\\.[0-9]+)?)';
+const ANY_NUMBER = '([0-9]+(?:\\.[0-9]+)?)';
 /**
  * A number directly before or after a text, both given as patterns, with blanks between them or none. It is one that stands alone: 158, x58, -58, 5.58 and 12:58 do not end in the number 58, and
  * 58:30, 58-60, 58ab1 and 0x58 do not begin with one. A unit may follow it at once.
  */
-export const beside = (op: NumberOp, text: string, number: string): string => (op === 'number_before'
+const beside = (op: NumberOp, text: string, number: string): string => (op === 'number_before'
   ? `(?<![0-9A-Za-z_.+-])(?<![0-9]:)${number}(?![0-9])[ \\t]*${text}`
   : `${text}[ \\t]*(?<![0-9A-Za-z_])${number}(?![0-9A-Za-z_.:+-]*[0-9]|[xX][A-Fa-f])`);
+/** The numbers that stand so beside a text in an output, as they are printed: those that a check compares with its range. */
+export const numbersBeside = (op: NumberOp, text: string, output: string): string[] => [...output.matchAll(new RegExp(beside(op, text, ANY_NUMBER), 'g'))].map((hit) => hit[1]!);
 /** The pattern of a check, made from the one of its text. */
 export const numberPattern = (check: NumberCheck, text: string): string => beside(check.op, text, inRange(check));
 

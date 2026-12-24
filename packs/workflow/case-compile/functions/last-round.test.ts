@@ -57,6 +57,31 @@ test('a check of the number beside a text that failed is said so at its step and
   }
 });
 
+test('a check that counts is told with the number it asked for and the one that stood in the output: by what the log prints under it, or where the log lacks that by the answer in the session', () => {
+  const rows = (count: number): string[] => Array.from({ length: count }, (_, n) => `198.51.100.${n} 80(w1)`), counts = (count: number, more: Rows = {}): Rows => ({ index: 1, text: '(w1)', op: 'found_times', count, after: 1, summary: '', ...more });
+  const list = step(1, 'SEAT_0', 'cmd_enable', 'show widget'), under = (lines: string[], count: number): string => [at(1, 2), ...[`#### Fail Num 1: fail to find \\(w1\\) ${count} times in: `, ...lines].map((line) => `2026-01-02 10:00:01 ${line}`), '################# The failed check point num:   1   ####', `#### Fail Num 1: fail to find \\(w1\\) ${count} times`].join('\n');
+  const says = (log: string, checks: Rows[], device: Rows = {}): string[] => lastRoundLines({ log, record: record({ steps: [list], expects: checks }, device) }).filter((line) => /^- |^    check /.test(line));
+  assert.deepEqual(says(under(['show widget', ...rows(99), 'demo#'], 100), [counts(100)]), ['- step 1, "(w1)" 100 times: the output has it 99 times', '    check "(w1)" 100 times: FAILED']);
+  // The log came back without the step: the session has the answer, and what is counted there is in the evidence.
+  const closing = under([], 100).split('\n').slice(2).join('\n'), known = { counted: [{ expect: 1, times: 98 }] };
+  assert.deepEqual(says(closing, [counts(100)], known)[0], '- step 1, "(w1)" 100 times: the output has it 98 times');
+  assert.deepEqual(says(under(['show widget', ...rows(99), 'demo#'], 100), [counts(100)], known)[0], '- step 1, "(w1)" 100 times: the output has it 99 times', 'the log has what the check was given');
+  assert.deepEqual(says(closing, [counts(100)]), ['- step 1, "(w1)" 100 times', '    check "(w1)" 100 times: FAILED'], 'nothing where nothing is known');
+  // A check that finds the same text at the same step is another one.
+  assert.deepEqual(says(under(['show widget', ...rows(3), 'demo#'], 1), [{ ...counts(0), op: 'found', count: undefined }, counts(1, { index: 2 })]), ['- step 1, "(w1)" 1 time: the output has it 3 times', '    check "(w1)": not known', '    check "(w1)" 1 time: FAILED']);
+  const run = record({ steps: [list], expects: [counts(100)] }, {});
+  assert.match(earlierRoundLines([run], [under(['show widget', ...rows(99), 'demo#'], 100)])[1]!, /^- Round 2: fail; not found after `show widget`: "\(w1\)" 100 times \(the output has it 99 times\) \[/);
+  assert.match(earlierRoundLines([{ ...run, errorSignatures: ['runner_fail:<ts> #### Fail Num <n>: fail to find \\(w1\\) 100 times in:'] }])[1]!, /^- Round 2: fail; not found: "\(w1\)" 100 times \[/);
+});
+
+test('a check of a number is told with the numbers that stood beside the text, and one that was given the reply to another command with none', () => {
+  const age = { op: 'number_before', min: 45, max: 60, text: '(s)', after: 1, index: 1, summary: '' }, pattern = searchPattern({ text: '(s)', operator: age.op, min: 45, max: 60 });
+  const says = (command: string, lines: string[], check: Rows = age, words = pattern): string => lastRoundLines({ log: [at(1, 2), ...['host1 executes command: cat /tmp/first.log', at(1, 3), `host1 executes command: ${command}`, `#### Fail Num 1: fail to find ${words} in: `, ...lines]].join('\n'), record: record({ steps: [step(1, 'host1', 'cmd', command)], expects: [check] }, {}) }).find((line) => line.startsWith('- step'))!;
+  assert.equal(says('show widget', ['show widget', 'w1  up  61(s)', 'w2  up  9(s)', 'demo#']), '- step 1, a number from 45 to 60 directly before "(s)": the output has 9 and 61 there');
+  assert.equal(says('show widget', ['show widget', 'none', 'demo#']), '- step 1, a number from 45 to 60 directly before "(s)": the output does not have that text');
+  assert.match(says('cat /tmp/second.log', ['cat /tmp/first.log', 'w1 w1', 'host1# '], { index: 1, text: 'w1', op: 'found_times', count: 5, after: 1, summary: '' }, 'w1 5 times'), /^- step 1, "w1" 5 times\. The text it was given is the reply to an earlier command/);
+});
+
 test('a check of an absence that found the text is said to have failed, and so is what the device did not take, with the prompt it stood at', () => {
   const log = '2026-01-02 10:00:01 #### Fail Num 1: successed to find gone in: ';
   const lines = lastRoundLines({ log, record: record({ steps: steps.slice(3, 4), expects: [{ index: 1, text: 'gone', op: 'not_found', after: 1, summary: '' }] }, { syntaxRejected: [{ command: 'show wdget', token: 'wdget', prompt: 'DEMO#' }, { command: 'terminal length 0', runner_own: true }], executionRefused: [{ command: 'widget on w9', prompt: 'DEMO(config)#', reply: ['no such widget'] }], anomalyLines: ['syntax_rejected[DEMO#]: show wdget', '2026-01-02 #### Fail Num 1: successed to find gone in:', 'log.txt: BROKEN PIPE of the runner'] }) });
