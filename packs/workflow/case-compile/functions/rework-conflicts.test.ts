@@ -32,6 +32,10 @@ test('only a claim recorded for this failure and this round can leave rework for
   assert.equal(attributed('target_side'), null);
   for (const open of ['unattributed', undefined]) assert.equal(attributed(open), null, 'an analysis that has not settled the cause, or names none, leaves the case its rounds');
   assert.equal(attributed('producer_error'), null);
+  // Where the manual and the device both say that it is not supported, the failure may be laid on the device as well.
+  const unsupported = (attribution: string, said = 'Intervals over 60 are not supported.') => conflictClaim(planRun, failure, { ...raw, cases: { [autoid]: { ...note, attribution, evidence: said, author_conflict: { author, manual: '该命令不支持大于 60 的间隔', reference } } } });
+  assert.ok(unsupported('target_side'));
+  assert.deepEqual([unsupported('target_side', 'Interval out of range.'), unsupported('producer_error')], [null, null]);
   assert.equal(conflictClaim(planRun, failure, { ...raw, cases: { [autoid]: { ...note, attribution: 'author_input', author_conflict: undefined } } }), null);
   const without = conflictClaim(planRun, failure, { ...raw, cases: { [autoid]: { ...note, evidence: undefined } } });
   assert.equal(without && conflictForReview(without, plan, statements, [evidence]), true, 'the claim rests on its two quotes, not on a passage of the device output');

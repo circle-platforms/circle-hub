@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ATTRIBUTION } from './generated/vocabulary.ts';
 import type { CaseNote } from './generated/skills/failure-attribution/attribution/index.ts';
 import { hostDevices, sessionSyntaxRejected } from './session-rejections.ts';
-import { confirmedUnsupported, markedUnsupported, saysUnsupported, statedUnsupported, unsupportedRows, type UnsupportedCase } from './unsupported.ts';
+import { confirmedUnsupported, markedUnsupported, saysUnsupported, shownUnsupported, statedUnsupported, unsupportedRows, type UnsupportedCase } from './unsupported.ts';
 
 // A case the specification says is unsupported (the owner's answer of 2026-12-20, item 8). The mark is a field of the recomposition record,
 // the confirmation is made of the row's verdict, the registered cause of the failure analysis and its evidence: nothing here reads the
@@ -84,7 +84,18 @@ test('what the analysis and the device say in words decides nothing beyond the e
   }
 });
 
-test('a line that says something is not supported is told by its words, for the check that keeps a case running', () => {
+test('an analysis shows a case unsupported by a line of the manual and one of the device that both say so, where it does not lay the failure on the plan', () => {
+  const author_conflict = { author: '配置合成间隔 61', manual: '目前，该命令不支持大于 60 的间隔。', reference: 'tree:x' }, evidence = 'Intervals over 60 are not supported.', shown = (over: Partial<CaseNote>) => shownUnsupported(note({ author_conflict, evidence, ...over }));
+  for (const attribution of ATTRIBUTION) assert.equal(shown({ attribution }), attribution === 'author_input' || attribution === 'target_side', attribution);
+  assert.equal(shown({ attribution: undefined }), false);
+  for (const [why, over] of [
+    ['the manual gives a range', { author_conflict: { ...author_conflict, manual: '间隔只可取 1 到 60' } }], ['the device says something else', { evidence: 'Interval out of range.' }],
+    ['no line of the manual', { author_conflict: undefined }], ['no output of the device', { evidence: undefined }], ['a defect of the device is proposed', { defect_candidate: { repro: 'r', expected: 'e', actual: 'a' } }],
+  ] as Array<[string, Partial<CaseNote>]>) assert.equal(shown({ attribution: 'target_side', ...over }), false, why);
+  assert.equal(shownUnsupported(undefined), false);
+});
+
+test('a line that says something is not supported is told by its words', () => {
   assert.deepEqual(['当前行为不支持自定义间隔', '不 支持分区，但可以查看', 'Intervals are not supported', 'The widget doesn’t support intervals', 'unsupported in this release'].map(saysUnsupported), [true, true, true, true, true]);
   assert.deepEqual(['支持自定义间隔', '超过上限后，不报错', 'supports intervals from 1 to 60'].map(saysUnsupported), [false, false, false]);
 });

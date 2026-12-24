@@ -339,8 +339,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "b15f48f49c0a8b87e5ee9af767178462ea66ef198a685adea80ab09d003c0f96",
-      "size": 108980
+      "sha256": "09dd383a1ba31493b8c235034ff77d3bdbab01dfa9dbe4680dccf82d09f0a44b",
+      "size": 110590
     },
     {
       "path": "functions/device-defect.ts",
@@ -709,8 +709,8 @@
     },
     {
       "path": "functions/note-parts.ts",
-      "sha256": "60b45174cb08c3bee232a19766653cb9e1cbd5085df264946eec059fccea70cf",
-      "size": 9126
+      "sha256": "02e9b0129a98998ace33ff739b56da88d4411af2f323119264c2b1b68e91b344",
+      "size": 9200
     },
     {
       "path": "functions/number-check.ts",
@@ -864,8 +864,8 @@
     },
     {
       "path": "functions/rework-conflicts.ts",
-      "sha256": "1a2455b175086fbceae8df2e50610e083eea956ae3ed242a95ae85f8ba265930",
-      "size": 13211
+      "sha256": "42ad4f521455efbdfc3bd1fd0695b051f68c4727b4bc42b9a39107c80aacc46a",
+      "size": 13334
     },
     {
       "path": "functions/rework-history.ts",
@@ -1004,8 +1004,8 @@
     },
     {
       "path": "functions/unsupported.ts",
-      "sha256": "7060638cc8b1f1d8d265d92284527af0ef81a5ae42158fa91dcbee6c3d45eed3",
-      "size": 4818
+      "sha256": "6acebb566ae2031900629f465bcdc96565eb54c7f7c31d7cf9441bb401c4afbb",
+      "size": 6165
     },
     {
       "path": "functions/whole-file.ts",
@@ -1414,8 +1414,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "668ba4458a5e35b78cad5109eaa830cd2b883112545168c3ef5a2534945cf7e5",
-      "size": 90492
+      "sha256": "e181630f018b48bac714ebbf087ce09735fa3d7e2d2a7c43cc4c39c2d32f820d",
+      "size": 90923
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1464,8 +1464,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "9d9f200de7d0a052d1e8c583af236469ad792fa8f767798b09338c2b2a4b2e6d",
-      "size": 17200
+      "sha256": "37c8674a14ce7ed1c646e0c167981cf36eb2b30429e77244f87a13a4e2f587b4",
+      "size": 17588
     },
     {
       "path": "tools/device-read.cli.json",
@@ -1579,8 +1579,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "1e7d16c682ba9b126a80d69ed43625e083749f1a364c879722231c298e2abaaa",
-      "size": 340126
+      "sha256": "199b11804c91712bae30d919d7ea8927911e0b7d8e7c06e6cad62270e198df1c",
+      "size": 340835
     },
     {
       "path": "tools/plan-fields.md",

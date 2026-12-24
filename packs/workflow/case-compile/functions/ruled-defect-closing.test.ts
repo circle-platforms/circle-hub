@@ -30,9 +30,9 @@ test('the report has the cause, the output of the device and the words of the us
 });
 
 test('a case whose runs were all before the compile went on under a newer pack has what the device said then', () => {
-  const without = notes({ evidence: undefined }), [closed] = closeUnrun([outcome({ status: 'unrun', history: [], ran_before: 3 })], {}, without, undefined, new Set(['c1']), {}, { c1: { ...RULING, output: SAID } }).cases, input = reportOf(closed!, without);
+  const without = notes({ evidence: undefined }), [closed] = closeUnrun([outcome({ status: 'unrun', history: [], ran_before: 3, said_before: SAID })], {}, without, undefined, new Set(['c1']), {}, { c1: RULING }).cases, input = reportOf(closed!, without);
   assert.deepEqual([closed!.closing, closed!.unwritten, caseDisposition(closed!)], ['ruled_defect', undefined, 'quarantined']);
   assert.equal(caseConclusion(input, closed!), `测试用例 c1 合成标题：没有通过。原因：设备回的是 61，不是写进去的 60。设备输出“${SAID}”。没有再重新编写，是照您说的：“${WORDS}”。`);
   const report = unsuccessfulReport(input);
-  assert.ok(report.includes('**证据，设备输出**，取自换编译包以前最后一次测试执行的记录。') && report.includes(SAID) && report.includes(WORDS), report);
+  assert.ok(report.includes('**证据，设备输出**，取自工作流更新以前最后一次测试执行的记录。') && report.includes(SAID) && report.includes(WORDS), report);
 });
