@@ -62,6 +62,7 @@ import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported, shownUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { deviceDefectRulings } from '../functions/scope.ts';
+import { promptAlone } from '../functions/terminal-line.ts';
 import { ownWordsIn, plainForm } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, CONFLICT_CLOSINGS_BEFORE, culprits, deviceOutputs, failed as failedRow, leftAsUnsupported, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
@@ -639,7 +640,8 @@ async function sentRead(reads: { asked: Record<string, number>; tries?: Record<s
 /** Three reads have had their time and not one has come: nothing new is asked. One sent while a batch was out says nothing of the environment. */
 const noneCome = (reads: { asked: Record<string, number>; tries?: Record<string, number> }, files: Record<string, string>, now: number): boolean =>
   Object.entries(reads.asked).filter(([name, at]) => now - at > READ_WAIT_MS && reads.tries?.[name] !== 0).length >= READ_MISSES_END && !Object.values(files).some((kept) => existsSync(kept));
-const linesOf = (text: string): number => Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2);
+/** The lines of a kept read behind its header. A prompt with nothing behind it is none: an output that was only that was listed as one line. */
+const linesOf = (text: string): number => text.replace(/\r?\n$/, '').split(/\r?\n/).slice(2).filter((line) => !promptAlone(line)).length;
 async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'> & Partial<Gates>, own?: string): Promise<string | undefined> {
   const reads = state.host_reads, hostReads = join(workRoot(state), HOST_READS_DIRECTORY);
   const now = Date.now();

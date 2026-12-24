@@ -75,6 +75,8 @@ export function readFileName(line: string): string {
 /** Where a read that brought no output leaves the reason, in the words of the Hub: they are for the people who run the bed. A writer that reads a host itself is told it in English (device-read.ts), and the note of the reads made for all writers names the lines alone. */
 export const whyFile = (file: string): string => `${file}.why`;
 const notRead = (missed: readonly string[]): string => [...new Set(missed)].join(', ');
+/** How much a read brought, so that one that printed nothing is seen without opening its file. */
+const sizeWords = (lines: number | undefined): string => (lines === undefined ? '' : lines === 0 ? ' (nothing was printed)' : ` (${lines} ${lines === 1 ? 'line' : 'lines'})`);
 /** Said of what is not here while a batch of the compile is out (`held`): the Hub refuses every read of the test environment then, and the pipeline asks again when the batch is back. */
 const OUT = 'while a batch of this compile is out for its test execution';
 
@@ -87,7 +89,7 @@ function placeOf(files: readonly string[]): { directory: string; name: (file: st
 export function deviceReadNote(device: string, reads: ReadonlyArray<{ line: string; file: string; lines?: number }>, coming: ReadonlyArray<{ line: string; file: string }> = [], missed: readonly string[] = [], held: readonly string[] = []): string | undefined {
   if (!reads.length && !coming.length) return [...(missed.length ? [`Not read on the device ${device}: ${notRead(missed)}`] : []), ...(held.length ? [`Not read yet on the device ${device}, ${OUT}: ${notRead(held)}`] : [])].join('. ') || undefined;
   const place = placeOf([...reads, ...coming].map((row) => row.file));
-  const read = reads.map((row) => `"${row.line}" is in ${place.name(row.file)}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`);
+  const read = reads.map((row) => `"${row.line}" is in ${place.name(row.file)}${sizeWords(row.lines)}`);
   const asked = coming.map((row) => `"${row.line}" will be in ${place.name(row.file)} after the read`);
   return `What the device ${device} printed without the configuration of any case is in ${place.directory}: ${[...read, ...asked].join(', ')}${asked.length ? '; a read just sent has no file yet when it did not succeed' : ''}${missed.length ? `. Not read: ${notRead(missed)}` : ''}${held.length ? `. Not read yet, ${OUT}: ${notRead(held)}` : ''}`;
 }
@@ -110,7 +112,7 @@ export function hostReadNote(
   const shown = reads.filter((row) => mine(row.file)), others = reads.filter((row) => !shown.includes(row) && !/^(?:env|host|python|names)-/.test(nameOf(row.file))).length;
   const place = placeOf([...reads, ...coming].map((row) => row.file));
   const parts = [
-    ...(shown.length ? [`writers of this case read ${shown.map((row) => `${place.name(row.file)}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`).join(', ')}`] : []),
+    ...(shown.length ? [`writers of this case read ${shown.map((row) => `${place.name(row.file)}${sizeWords(row.lines)}`).join(', ')}`] : []),
     ...(others ? [`${others} more stand there, named by host and by the number of the case they were made for`] : []),
     ...(coming.length ? [`${coming.map((row) => place.name(row.file)).join(', ')} ${coming.length === 1 ? 'is' : 'are'} being read and may not be there yet`] : []),
     ...(missed.length ? [`not read: ${notRead(missed)}`] : []),
