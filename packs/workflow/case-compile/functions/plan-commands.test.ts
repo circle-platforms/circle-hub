@@ -67,7 +67,7 @@ test('each command that a plan cannot send is refused in the words of both reade
  const untyped=structuredClone(COMMAND_CATALOG);delete untyped.entries[0].signatures[0].params[0].native_type;
  saidToBoth(problemsOf(line,untyped),['完整签名缺类型、原始声明或唯一身份；下一步由目录生产器补结构声明后重核']);
  for(const [command_identities,chinese] of [['x','模型提交的可选命令身份声明不是列表'],[[{}],'模型提交的命令身份结构或类型化值不一致'],[[],'模型提交的命令身份不等于锁定目录对计划命令的完整解析']] as const)saidToBoth(problemsOf(line,COMMAND_CATALOG,{command_identities}),[chinese]);
- const lost=problemsOf(line,{...COMMAND_CATALOG,missing:'目录读取失败'});assert.deepEqual([lost[0]!.message,'english' in lost[0]!],['目录读取失败',false],'the reason why the catalog is missing is passed on in the words it came in');
+ const lost=problemsOf(line,{...COMMAND_CATALOG,missing:'目录读取失败'});assert.deepEqual([lost[0]!.message,lost[0]!.english],['目录读取失败','目录读取失败'],'the reason why the catalog is missing is passed on in the words it came in');
 });
 
 test('a command that its method, its session or the manual does not allow is refused in the words of both readers',()=>{

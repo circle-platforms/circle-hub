@@ -230,7 +230,8 @@ test('invalid JSON is located by filename, line and column, and nothing is sent'
   await stub.close();
   assert.equal(result.code, 65);
   assert.equal(stub.seen.length, 0);
-  assert.match(result.err, /02\.json 不是合法的 JSON：Expected .*, line 1, column \d+: .*<-- here -->.*JSON 结构.*位置：02\.json.*合法写法/);
+  assert.match(result.err, /02\.json 不是合法的 JSON：Expected .*, line 1, column \d+: .*<-- here -->.*JSON 结构.*位置：02\.json/);
+  assert.doesNotMatch(result.err, /合法写法/, 'where the text of a file is broken nothing is said of its format: an auditor\'s file and a draft have another');
   const bytes = await plans({ '01.json': Buffer.from([0x7b, 0xff, 0x7d]).toString('latin1') });
   await writeFile(join(bytes, '01.json'), Buffer.from([0x7b, 0xff, 0x7d]));
   const stub2 = await hub(said('受理'));

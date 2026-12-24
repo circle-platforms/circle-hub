@@ -114,7 +114,8 @@ export function legacyGlobalGaps(contract: RuntimeContract | undefined, profile:
   const device = contract && selectedGlobalDevice(contract, profile, steps, actions);
   if (!contract || device === undefined) return [{
     document: 'profile', pointer: '/execution_contexts', verdict: 'inconc',
-    message: 'An unnamed global actor requires a registered legacy global call bound to an author action, with no managed-session authorization or certification.',
+    message: '测试用例没有写明用哪个身份操作全局配置，要有一个登记过的全局调用对应作者的动作，而且不能走受管会话；自动化用例里没有这样的调用',
+    english: 'An unnamed global actor requires a registered legacy global call bound to an author action, with no managed-session authorization or certification.',
   }];
   const allowed = profile.allowed.flatMap(call => {
     const declared = declaredRoute(contract, profile, call.object, call.method);
@@ -128,11 +129,12 @@ export function legacyGlobalGaps(contract: RuntimeContract | undefined, profile:
     const engineeringRead = engineeringReads.has(index) && step.method === 'cmd_eng' && !step.cleanup && (step.author_step_refs ?? []).every(id => actions.has(id));
     const route = legacyCall(contract, profile, step, engineeringRead);
     if (route?.device === device && !route.partition) continue;
-    const names = allowed.map(call => `${call.object}.${call.method}`), said = (methods: string): string => `Received ${step.object}.${step.method}. The registered global methods on selected device ${device} are ${methods}.`;
+    const names = allowed.map(call => `${call.object}.${call.method}`), received = `${step.object}.${step.method}`;
     gaps.push({
       document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail',
       requested: { object: step.object, method: step.method }, allowed_calls: allowed, allowed_seats: [device],
-      message: said(listed(names)), english: said(listedEnglish(names)),
+      message: `收到 ${received}；选定的设备 ${device} 上登记过的全局方法是 ${listed(names)}`,
+      english: `Received ${received}. The registered global methods on selected device ${device} are ${listedEnglish(names)}.`,
     });
   }
   return gaps;
@@ -149,7 +151,8 @@ export function legacyPartitionGaps(contract: RuntimeContract | undefined, profi
   const device = contract && selectedDevice(contract, profile, steps);
   if (!contract || device === undefined) return [{
     document: 'profile', pointer: '/execution_contexts', verdict: 'inconc',
-    message: 'An unnamed partition requires a registered legacy partition call, with no managed-session authorization or certification.',
+    message: '测试用例没有写明是哪个分区，要有一个登记过的分区调用，而且不能走受管会话；自动化用例里没有这样的调用',
+    english: 'An unnamed partition requires a registered legacy partition call, with no managed-session authorization or certification.',
   }];
   const gaps: AuthorityGap[] = [], inPartition = (step: PlanStep): boolean => { const route = legacyCall(contract, profile, step); return route?.device === device && route.partition; };
   const first = steps.findIndex(inPartition), keeps = keepsGlobalSession(contract);
@@ -160,11 +163,12 @@ export function legacyPartitionGaps(contract: RuntimeContract | undefined, profi
     if (route?.device === device && route.partition) continue;
     if (route?.device === device && readException) {
       if (keeps || index < first) continue;
-      const said = (place: string): string => `${step.object}.${step.method} reads in the global session after the first command of the partition (${place}). This executor loses the global session when it switches the partition on, logs in again and records the case as failed. Put this read in front of ${place}, or make it in the partition.`;
+      const call = `${step.object}.${step.method}`, place = steps[first]!.origin ?? '/steps/' + first;
       gaps.push({
         document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail', requested: { object: step.object, method: step.method },
         // The writer of a plan does not count the steps the program put in, so it is given the pointer of that command.
-        message: said(`step ${first + 1}`), english: said(steps[first]!.origin ?? '/steps/' + first),
+        message: `${call} 排在分区的第一条命令（第 ${first + 1} 步）后面，在全局会话里读取。这个执行器切换到分区时会断开全局会话，再登录一次，并把用例记成失败。把这次读取放到第 ${first + 1} 步前面，或者在分区里读`,
+        english: `${call} reads in the global session after the first command of the partition (${place}). This executor loses the global session when it switches the partition on, logs in again and records the case as failed. Put this read in front of ${place}, or make it in the partition.`,
       });
       continue;
     }
@@ -172,11 +176,12 @@ export function legacyPartitionGaps(contract: RuntimeContract | undefined, profi
       const declared = declaredRoute(contract, profile, call.object, call.method);
       return declared?.device === device && (readException ? !declared.partition : declared.partition) ? [{object: call.object, method: call.method}] : [];
     });
-    const names = allowed.map(call => `${call.object}.${call.method}`), said = (methods: string): string => `Received ${step.object}.${step.method}. The registered methods for ${readException ? 'this read in the global session' : 'the unnamed partition'} on selected device ${device} are ${methods}.`;
+    const names = allowed.map(call => `${call.object}.${call.method}`), received = `${step.object}.${step.method}`;
     gaps.push({
       document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail',
       requested: { object: step.object, method: step.method }, allowed_calls: allowed, allowed_seats: [device],
-      message: said(listed(names)), english: said(listedEnglish(names)),
+      message: `收到 ${received}；选定的设备 ${device} 上，${readException ? '在全局会话里做这次读取' : '在这个分区里操作'}，登记过的方法是 ${listed(names)}`,
+      english: `Received ${received}. The registered methods for ${readException ? 'this read in the global session' : 'the unnamed partition'} on selected device ${device} are ${listedEnglish(names)}.`,
     });
   }
   return gaps;

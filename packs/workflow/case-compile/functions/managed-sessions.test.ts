@@ -1095,7 +1095,7 @@ test('execution_parts responder global part + DUT segment part allows read-only 
   );
 
   // Piggybacking a DUT global step onto responder part a2 MUST be refused in either step order.
-  const withoutMessage = (gaps: Array<{ message?: string }>) => gaps.map(({ message: _message, ...rest }) => rest);
+  const withoutMessage = (gaps: Array<{ message?: string; english?: string }>) => gaps.map(({ message: _message, english: _english, ...rest }) => rest);
   assert.deepEqual(
     withoutMessage(executionContextGaps(parsed.profile, [piggybackMutatingStep, responderPartStep, dutSegStep, hostProbe], scope, {
       bedServices: MANIFEST_DOC.beds[0].services,
@@ -1220,7 +1220,7 @@ test('pure responder seat covers segment-labeled responder setup execution_parts
   const splitGaps = executionContextGaps(withMaterial, [dutWrongCfg, responderMat, dutSegReq], splitScope, opts);
   assert.ok(splitGaps.some(g => g.verdict === 'fail' && g.pointer === '/steps/1'), JSON.stringify(splitGaps));
   const split = 'received the responder-seat call widget-peer.importKey(tls_h1), but the matching configuration step is not on the same responder seat dut1; allowed on that seat: ', onSeat = [`${peerObj}.${session.method} context=peer-global`, `${peerObj}.${session.method} context=peer-seg-b`];
-  saidToBoth(splitGaps, [`Position /steps/1: ${split}${onSeat.join('、')}`]);
+  saidToBoth(splitGaps, [`第 2 步 widget-peer.importKey（tls_h1） 在应答一侧的设备 dut1 上执行，和它配套的配置步骤不在这台设备上；这台设备上可以用：${onSeat.join('、')}`]);
   assert.equal(splitGaps[0]!.english, split + onSeat.join(', '));
 
   // 3. Downgrading the DUT segment action (a3) to DUT global MUST still fail (scope null).
@@ -1233,9 +1233,10 @@ test('a call under another execution context is said to both readers, with the c
   const { recipe } = fixture();
   const step = (keywords: Record<string, string>) => ({ object: session.object, method: session.method, args: ['widget health interval 60'], keywords });
   const head = `the execution context does not match: received ${session.object}.${session.method}`, allowed = `${session.object}.${session.method} context=${session.id}`;
-  saidToBoth(executionContextGaps(recipe.profile, [step({ context: other.id })], required), [`${head} context="${other.id}", allowed ${allowed}`]);
+  const received = `执行身份不一致：收到 ${session.object}.${session.method}`;
+  saidToBoth(executionContextGaps(recipe.profile, [step({ context: other.id })], required), [`${received} context="${other.id}"；可以用：${allowed}`]);
   const missing = executionContextGaps(recipe.profile, [step({})], required);
-  saidToBoth(missing, [`${head} context=没有, allowed ${allowed}`]);
+  saidToBoth(missing, [`${received}，没有写 context；可以用：${allowed}`]);
   assert.equal(missing[0]!.english, `${head} without context, allowed ${allowed}`);
   const text = formatUnmatchedClaim({ pointer: '/execution_context', segment: undefined, identity: 'x', allowed: [{ segment: null, identity: 'a' }, { segment: 'b', identity: 'c' }] });
   assert.ok(text.includes('received segment=nothing, identity="x"') && text.includes('(segment=null, identity="a", segment="b", identity="c")'), text);

@@ -41,9 +41,10 @@ function rebound(licensed:string|null,caseText=`发起请求 http://${AUTHOR}/a.
  return checkAddresses(value).filter(row=>row.code==='case-compile.replacement_invalid').map(row=>row.pointer);
 }
 
-test('an author address licensed by the recomposition may be replaced; unlicensed, or not in the author text, it is refused',()=>{
+test('an address of the author may be replaced, named by the recomposition or not; one that is not in the author text is refused',()=>{
  assert.deepEqual(rebound(AUTHOR),[]);
- assert.deepEqual(rebound(null),['/data/replacements/0']);
+ assert.deepEqual(rebound(null),[]);
+ assert.deepEqual(rebound(null,'发起请求 http://198.51.100.61/a.txt'),['/data/replacements/0']);
  assert.deepEqual(rebound(AUTHOR,'发起请求 http://198.51.100.61/a.txt'),['/data/replacements/0']);
  assert.deepEqual(rebound(AUTHOR,`发起请求 http://${AUTHOR}0/a.txt`),['/data/replacements/0'],'a longer address that starts with the literal does not license it');
  for(const text of [`服务器IP:${AUTHOR}`,`curl http://${AUTHOR}:8080/a.txt`,`从 ${AUTHOR}.`])assert.deepEqual(rebound(AUTHOR,text),[],text);

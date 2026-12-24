@@ -75,10 +75,10 @@ export function authoredAddressTexts(raw:unknown,sourceTexts:readonly string[]):
  * characters. A full stop or a single colon at either end belongs to the sentence: the end of the sentence after it, a label and its colon
  * before it. A run that a word goes on from, or that a word leads into without a colon between (a dotted name, a longer token), is no
  * candidate. A run that is no address is read once more without a label before its colon and a port after it (`name:192.0.2.10:53`). An
- * address inside a longer one is not a candidate: the run is read whole.
+ * address inside a longer one is not a candidate: the run is read whole. Each is given with the text it is first written in.
  */
-export function writtenAddresses(sourceTexts:readonly string[]):Set<string>{
- const out=new Set<string>(),word=/[0-9A-Za-z_]/;
+export function writtenAddresses(sourceTexts:readonly string[]):Map<string,string>{
+ const out=new Map<string,string>(),word=/[0-9A-Za-z_]/;
  for(const text of sourceTexts)for(const match of text.matchAll(/[0-9A-Fa-f:.]+/g)){
   const start=match.index,end=start+match[0].length;
   if(word.test(text[end]??''))continue;
@@ -87,8 +87,8 @@ export function writtenAddresses(sourceTexts:readonly string[]):Set<string>{
   while(from<to&&(text[from]==='.'||(text[from]===':'&&text[from+1]!==':'))){label=text[from]===':';from++;}
   if(from>=to||(word.test(text[start-1]??'')&&!label))continue;
   const run=text.slice(from,to),labelled=/^[0-9A-Fa-f]*:((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?::[0-9]{1,5})?$/.exec(run);
-  const key=addressKey(run)??addressKey(/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$/.test(run)?run.slice(0,run.lastIndexOf(':')):labelled?labelled[1]:'');
-  if(key)out.add(key);
+  const alone=addressKey(run)!==null?run:/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$/.test(run)?run.slice(0,run.lastIndexOf(':')):labelled?labelled[1]:'',key=addressKey(alone);
+  if(key&&!out.has(key))out.set(key,alone);
  }
  return out;
 }
@@ -117,9 +117,9 @@ function inspect(operations:readonly Operation[],slots:Pick<PlanSlots,'steps'>,r
  if(!operations.length&&!sourceTexts.length&&!slots.steps.some(step=>step.restore_for!==undefined))return [];
  const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
  const gaps:AuthorityGap[]=[];
- const note=(pointer:string,message:string,english:string|undefined,verdict:Extract<Verdict,'inconc'|'fail'>='fail',obligation?:Record<string,unknown>)=>gaps.push({document:'catalog',pointer,message,...(english===undefined?{}:{english}),verdict,...(obligation?{obligation}:{})});
- // This reason is passed on as it came: the Hub's selection gives it in Chinese, the local one in English.
- if(isRecord(raw)&&typeof raw.missing==='string'){note('/command_catalog',raw.missing,undefined,'inconc');return gaps;}
+ const note=(pointer:string,message:string,english:string,verdict:Extract<Verdict,'inconc'|'fail'>='fail',obligation?:Record<string,unknown>)=>gaps.push({document:'catalog',pointer,message,english,verdict,...(obligation?{obligation}:{})});
+ // One text for both readers, as in planCommands: the Hub gives this reason in Chinese to people, the check beside the plan in English to its writer.
+ if(isRecord(raw)&&typeof raw.missing==='string'){note('/command_catalog',raw.missing,raw.missing,'inconc');return gaps;}
  if(!isRecord(raw)||typeof raw.root!=='string'){note('/command_catalog','缺锁定目录，无法检查作者命令义务','the locked command tree is missing, so it cannot be checked whether the plan keeps the commands of the author','inconc');return gaps;}
  const native=definitions(raw),grammar=compileGrammar(native),lexer=policy?.lexer,grammarOptions=lexer?{lexer}:undefined;
  // The inverses of a command are read again with every command it is compared with: a line is read once.
@@ -348,7 +348,11 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
     proposed.set(operation.pointer,candidate&&modifies(candidate)?candidate:{no_undo:inverseProblem(operation,undefined)?.english??'no undo command is known for it',forms});
     continue;
    }
-   const problem=inverseProblem(operation,rest[next]);if(problem)note(problem.pointer,problem.message,problem.english,problem.verdict,problem.obligation);next++;
+   const problem=inverseProblem(operation,rest[next]),undo=problem&&rest.find(step=>inverseProblem(operation,step)===null);
+   // All the undo commands can be there and only their order be wrong: told that three commands had no cleanup, a writer read the source of this check to find out what it lacked.
+   if(undo)note(operation.pointer,`配置命令“${operation.line}”的撤销命令“${undo.line}”写了，但不在逆序的位置：同一台设备上，后执行的配置先撤销`,`the undo "${undo.line}" of "${operation.line}" is written, but not at its place: on one device, what was configured later is undone first`,'fail',problem.obligation);
+   else if(problem)note(problem.pointer,problem.message,problem.english,problem.verdict,problem.obligation);
+   next++;
   }
   // A left-over step that is the declared inverse of a live configuration of the same device stands out of reverse order; only
   // one that undoes nothing still live there is without an executed command.

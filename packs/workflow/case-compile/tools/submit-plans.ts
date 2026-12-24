@@ -42,8 +42,8 @@ export function parsedPlanFile(name: string, bytes: Uint8Array, kind: 'plan' | '
   try { return JSON.parse(text); }
   catch {
     const fault = jsonSyntaxFact(text, kind === 'plan');
-    throw new CallFailure('invalid_parameters', `${name} 不是合法的 JSON：${fault}`, '请修复此处的 JSON 结构后重试；引号内的双引号和反斜杠要转义' + (kind === 'plan' ? '，长脚本改用 file 字段' : ''), { path: name, legal_form: '{"item":"<编号>","handling":"handled","slots":{"plan":[]}}',
-      ...inEnglish(`${name} is not valid JSON: ${fault}`, 'Correct the JSON there. A double quote or a backslash inside a string is escaped' + (kind === 'plan' ? '; a program stands as it is in a file beside the plan' : ''), '{"item":"<id>","handling":"handled","slots":{"plan":[]}}') });
+    throw new CallFailure('invalid_parameters', `${name} 不是合法的 JSON：${fault}`, '请修复此处的 JSON 结构后重试；引号内的双引号和反斜杠要转义' + (kind === 'plan' ? '，长脚本改用 file 字段' : ''), { path: name,
+      ...inEnglish(`${name} is not valid JSON: ${fault}`, 'Correct the JSON there. A double quote or a backslash inside a string is escaped' + (kind === 'plan' ? '; a program stands as it is in a file beside the plan' : '')) });
   }
 }
 

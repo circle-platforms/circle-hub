@@ -7,6 +7,7 @@ import { shownEnglish } from './refusal-form.ts';
 export type NumberOp = 'number_before' | 'number_after';
 export const isNumberOp = (op: unknown): op is NumberOp => op === 'number_before' || op === 'number_after';
 export interface NumberCheck { op: NumberOp; min: number; max: number }
+type RangeField = Exclude<keyof NumberCheck, 'op'>;
 /** The number that a check of a plan asks for beside its text, or null where it asks for something else. The reader of a plan has refused a number op without its range. */
 export function numberCheck(expect: { op?: string; operator?: string; min?: number; max?: number }): NumberCheck | null {
   const op = expect.operator ?? expect.op;
@@ -14,8 +15,8 @@ export function numberCheck(expect: { op?: string; operator?: string; min?: numb
 }
 
 /** What is wrong with min and max of a check, each at its field: message for the people who read the check on the Hub, english for the model that writes the plan. */
-export function rangeProblems(raw: Record<string, unknown>): Array<{ field: 'min' | 'max'; message: string; english: string }> {
-  const { op, min, max } = raw, fields = ['min', 'max'] as const, given = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+export function rangeProblems(raw: Record<string, unknown>): Array<{ field: RangeField; message: string; english: string }> {
+  const { op, min, max } = raw, fields = Object.keys({ min, max }) as RangeField[], given = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
   if (!isNumberOp(op)) return fields.filter((field) => raw[field] !== undefined).map((field) => ({ field, message: `只有 number_before 和 number_after 可以写 ${field}`, english: `${field} received ${shownEnglish(raw[field])}; it goes with op number_before and number_after only, and op received ${shownEnglish(op)}` }));
   if (given(min) && given(max)) return min <= max ? [] : [{ field: 'max', message: `max 是 ${max}，小于 min 的 ${min}`, english: `max received ${max}, which is less than min, ${min}` }];
   return fields.filter((field) => !given(raw[field])).map((field) => ({ field, message: `${op} 要写 min 和 max，都是从 0 起的整数`, english: `${field} received ${shownEnglish(raw[field])}; op ${op} takes min and max, whole numbers from 0` }));

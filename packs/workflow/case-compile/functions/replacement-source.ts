@@ -98,15 +98,14 @@ export function recordPlaces(record: unknown, catalog: unknown, source: string, 
 }
 
 interface ReplacementInput { replacement: { case: string; bed: string }; index: number; allowed: readonly string[]; record: unknown; catalog: unknown; place?: string }
-export const replacementSourceText = (input: ReplacementInput): string => replacementSourceRefusal(input).message;
 /** message is for the people who read the Hub, english for the model that writes the plan. */
 export function replacementSourceRefusal(input: ReplacementInput): Refusal {
   const { replacement, index, allowed } = input, source = replacement.case, bed = replacement.bed;
   const places = recordPlaces(input.record, input.catalog, source, bed);
   const commands = places.filter((place) => place.how === 'command'), sentences = places.filter((place) => place.how === 'sentence');
   const documentation = isDocumentationAddress(source);
-  const also = [`替换表由程序按地址绑定的 author_case_literal 写，只收锁定命令树从作者原文命令里解析出的地址参数（这里解析出 ${allowed.length} 个），不按外形从散文里找地址`];
-  const more = [`The program writes the replacements from author_case_literal of the address bindings, and takes only the address parameters that the locked command tree reads in the author's own commands (${allowed.length} here); it looks for no address in prose by its form`];
+  const also = ['替换表由程序按地址绑定的 author_case_literal 写，只收作者在步骤和预期里写过的地址'];
+  const more = ['The program writes the replacements from author_case_literal of the address bindings, and takes only an address that the author wrote in the steps or the expected results of the case'];
   if (commands.length) {
     const shown = commands.slice(0, 2).map((place) => `作者动作 ${place.atom ?? '（记录没标）'} 的改写命令“${place.text}”（${place.at}）`);
     also.push(`${source} 出自重组记录：${shown.join('；')}${commands.length > 2 ? `；另有 ${commands.length - 2} 处` : ''}${documentation ? '；重组按规则在命令语法必填 IP 而原句没定值时写文档保留地址占位，待脚本编写按测试环境替换' : ''}`);
@@ -119,15 +118,15 @@ export function replacementSourceRefusal(input: ReplacementInput): Refusal {
   }
   // The way out of a draft: the address itself never goes into a command there, that is refused (forbidden_bed_literal).
   const shown = commands[0]?.fixed;
-  const next = `从写着 ${source} 的那条地址绑定里去掉 author_case_literal；命令照旧写 \${addr:<key>}，程序把它换成 ${addressKey(bed) === null ? '测试环境的地址' : bed}${shown === undefined ? '' : `（该改写命令在计划里就是“${shown}”）`}；author_case_literal 只写作者原文命令里的地址（上面“允许”里的），没有就不写`;
+  const next = `从写着 ${source} 的那条地址绑定里去掉 author_case_literal（发送格式的自动化用例里，是 replacements 里的那一行）；命令照旧写 \${addr:<key>}，程序把它换成 ${addressKey(bed) === null ? '测试环境的地址' : bed}${shown === undefined ? '' : `（该改写命令在计划里就是“${shown}”）`}；author_case_literal 只写作者写过的地址，没有就不写`;
   const same = { place: input.place ?? `${PLAN_DATA}/replacements/${index}`, seen: shownValue({ case: source, bed }), allowed };
   return {
     message: refusalText({ ...same, also, next,
-      what: `替换的来源 ${source} 不是作者命令里的地址${places.length ? `，是重组记录里${documentation ? '暂用的文档保留地址' : '写到的地址'}` : ''}`,
+      what: `替换的来源 ${source} 不是作者写过的地址${places.length ? `，是重组记录里${documentation ? '暂用的文档保留地址' : '写到的地址'}` : ''}`,
     }),
     english: refusalEnglish({ ...same, also: more,
-      what: `the source ${source} of a replacement is not an address in a command of the author${places.length ? `; it is an address ${documentation ? 'reserved for documentation that the recomposition record uses for the time being' : 'that the recomposition record writes'}` : ''}`,
-      next: `take author_case_literal out of the address binding that has ${source}; the command keeps \${addr:<key>}, and the program puts ${addressKey(bed) === null ? 'an address of the test environment' : bed} there${shown === undefined ? '' : ` (in the plan this rewritten command is then "${shown}")`}; author_case_literal holds only an address of the author's own commands (one of the allowed above) and is left out where there is none`,
+      what: `the source ${source} of a replacement is not an address that the author wrote${places.length ? `; it is an address ${documentation ? 'reserved for documentation that the recomposition record uses for the time being' : 'that the recomposition record writes'}` : ''}`,
+      next: `take author_case_literal out of the address binding that has ${source} (in a plan in the sent form: take its row out of replacements); the command keeps \${addr:<key>}, and the program puts ${addressKey(bed) === null ? 'an address of the test environment' : bed} there${shown === undefined ? '' : ` (in the plan this rewritten command is then "${shown}")`}; author_case_literal holds only an address that the author wrote, and is left out where there is none`,
     }),
   };
 }

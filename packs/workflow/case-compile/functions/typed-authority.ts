@@ -23,7 +23,7 @@ import {addressKey,addressValue} from './manifest.ts';
 import {readonlyLinuxRefusal} from './readonly-linux.ts';
 import {scriptGaps} from './script-method.ts';
 /** message: what the Hub keeps and shows, in Chinese. english: the same for the model that writes the plan. */
-export interface AuthorityGap { document: string; pointer: string; message: string; english?: string; verdict?:Verdict;obligation?:Record<string,unknown>;requested?:CallBoundaryGap['requested'];allowed_calls?:CallBoundaryGap['allowed_calls'];allowed_seats?:string[];step_pointer?:string;requested_output?:string;allowed_output_ids?:string[];expected_output?:string }
+export interface AuthorityGap { document: string; pointer: string; message: string; english: string; verdict?:Verdict;obligation?:Record<string,unknown>;requested?:CallBoundaryGap['requested'];allowed_calls?:CallBoundaryGap['allowed_calls'];allowed_seats?:string[];step_pointer?:string;requested_output?:string;allowed_output_ids?:string[];expected_output?:string }
 export function replacedIdentity(identity:CommandIdentity,slots:PlanSlots):CommandIdentity {
  const out=structuredClone(identity);for(const p of out.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const original=p.parsed.value.value;const replacement=slots.replacements.find(r=>addressKey(r.case)===addressKey(original));if(replacement){p.parsed.value.value=replacement.bed;p.raw=replacement.bed;}}return out;
 }
@@ -37,7 +37,7 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  const globalWithEngineering=isLegacyGlobalRoute(executionContext)&&slots.steps.some(step=>step.method==='cmd_eng');
  const callGaps=callBoundaryGaps(contract,profile,slots);
  const contextGaps=globalWithEngineering?[]:executionContextGaps(profile,slots.steps,executionContext,contextOptions);
- const gaps:AuthorityGap[]=[...blockGaps,...callGaps,...contextGaps,...captureLifecycleGaps(contract,profile,slots),...scriptGaps(contract,profile,slots)];const note=(pointer:string,message:string,english:string|undefined,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,...(english===undefined?{}:{english}),verdict});
+ const gaps:AuthorityGap[]=[...blockGaps,...callGaps,...contextGaps,...captureLifecycleGaps(contract,profile,slots),...scriptGaps(contract,profile,slots)];const note=(pointer:string,message:string,english:string,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,english,verdict});
  gaps.push(...resolution.problems);gaps.push(...prepareRestores(contract,profile,slots,catalog,resolution.byPointer,manifestSha));gaps.push(...blockGraphGaps(contract,profile,slots,catalog,resolution.byPointer,services));const knownIds=Array.isArray(known)?known.map(item=>identityOf(item,lexer)):known===undefined?[]:null;
  const keys=new Set((knownIds??[]).filter((i):i is CommandIdentity=>i!==null).map(i=>definitionKey(replacedIdentity(i,slots))));
  for(const [index,step]of slots.steps.entries()){

@@ -115,6 +115,17 @@ test('where a text stands in the plan and another one in its file, the self-chec
   assert.deepEqual(await check(), alone, 'the hint is not kept with the answer');
 }));
 
+// The program adds steps to the plan it sends, and the auditor reads that one. The file of the writer has the draft, which was read as no plan at all: no compile ever had this line.
+test('what an audit sends back names the steps by the numbers they have in the file of the writer', () => inWork(async ({ put }) => {
+  const run: RunTool = async (_skill, tool, args) => tool === 'check-plan.ts' ? runCheckPlan(args) : tool === 'cmd-verify-plumb.ts' ? runCmdVerifyPlumb(args, { stdinText: '' })
+    : { code: 0, stderr: '', stdout: JSON.stringify(tool === 'fidelity-apply.ts' ? { ready: false, attention: [{ file: '00.json', state: '未确认', message: '合成：退回', english: 'step 6 passes on any answer, and step 1 shows nothing' }], rows: [] } : {}) };
+  await put(BESIDE, FILES);
+  const state: PipelineState = { schema: 'compile-pipeline@1', width: 1, model: 'synthetic-model', recompose_run: 'run_r', plan_run: 'run_synthetic', recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', judge: 'model',
+    cases: [{ k: '00', autoid: 'SYN-BLOCK-1', title: '合成', recompose: { index: '00', item: 'n/r00' }, plan: { index: '00', item: 'synthetic-case' }, stage: 'writing', attempts: { recompose: 1, write: 1 }, record_accepted: true }] };
+  await next(state, '编写 00', { run, hub: '', plumb: '', token: '', plumbKey: '', jevKey: '' } satisfies Gates);
+  assert.match(state.cases[0]!.carry!, /step 6 passes on any answer, and step 1 shows nothing\nIts numbers are those of the plan as it was sent: 6 is step 4 of your file\.$/);
+}));
+
 test('the workbook of a plan that was written with files is that of the same plan written inside, through the checks of the pipeline', () => inWork(async ({ f, put, check }) => {
   const run: RunTool = async (_skill, tool, args) => {
     const of = (name: string) => args[args.indexOf(name) + 1]!, ok = (value: unknown) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });

@@ -247,3 +247,9 @@ test('the calls that a device ran and printed nothing for are named with the dev
   assert.ok(!rendered({ printed_nothing: [] }).includes(said));
   assert.deepEqual(packetProblems(buildFailurePacket({ ...input(), printed_nothing: ['[1]'] }), read), []);
 });
+
+test('the file of one step has nothing missing before it, and one as long as such a file gets is the beginning of a longer output', () => {
+  const file = (text: string) => ({ file: 'returns-1/job/cases/900001/cli-33.txt', text }), said = (text: string): string => renderFailurePacket(buildFailurePacket({ ...input(), sessions: [file(text)] }));
+  assert.match(said('DEMO# show widget pool p1\nup\n'), /\nS1 \(\S+cli-33\.txt, 3 lines\):\n/);
+  assert.match(said(`DEMO# show widget pool p1\n${'row 1\n'.repeat(1400)}`.slice(0, 8192) + '\n'), /S1 \(\S+cli-33\.txt, \d+ lines, the beginning of a longer output: the executor keeps 8192 characters of a step, and what came after was not returned\):/);
+});

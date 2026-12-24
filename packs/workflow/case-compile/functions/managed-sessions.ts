@@ -314,12 +314,12 @@ function responderMaterialSplitGaps(
         .filter(s => seatDeviceOf(s.object) === stepDevice)
         .map(s => `${s.object}.${s.method} context=${s.id}`);
       const onSeat = allowedResponder.length ? allowedResponder : [step.object];
-      const said = (calls: string): string => `received the responder-seat call ${step.object}.${step.method}${hostArg ? `(${hostArg})` : ''}, but the matching configuration step is not on the same responder seat ${stepDevice}; allowed on that seat: ${calls}`;
       gaps.push({
         document: 'profile',
         pointer: `/steps/${index}`,
         verdict: 'fail',
-        message: `Position /steps/${index}: ${said(listed(onSeat))}`, english: said(listedEnglish(onSeat)),
+        message: `第 ${index + 1} 步 ${step.object}.${step.method}${hostArg ? `（${hostArg}）` : ''} 在应答一侧的设备 ${stepDevice} 上执行，和它配套的配置步骤不在这台设备上；这台设备上可以用：${listed(onSeat)}`,
+        english: `received the responder-seat call ${step.object}.${step.method}${hostArg ? `(${hostArg})` : ''}, but the matching configuration step is not on the same responder seat ${stepDevice}; allowed on that seat: ${listedEnglish(onSeat)}`,
       });
     }
   }
@@ -329,10 +329,11 @@ function responderMaterialSplitGaps(
 export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: VerifiedScope | null | undefined, options?: ExecutionContextGapOptions): AuthorityGap[] {
   if (isPartitionRoute(required)) return legacyPartitionGaps(options?.contract, profile, steps, options?.globalOnlyStepIndexes);
   if (isLegacyGlobalRoute(required)) return legacyGlobalGaps(options?.contract, profile, steps, options?.sourceAtoms, options?.engineeringReadStepIndexes);
-  const missing = (message: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, verdict: 'inconc' }];
+  const missing = (message: string, english: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, english, verdict: 'inconc' }];
+  const unbound = (index: number): AuthorityGap[] => [{ document: 'profile', pointer: '/steps/' + index, message: '这一步设备调用没有对应到作者原动作的执行身份', english: 'the device call is not bound to the execution identity of the original action', verdict: 'fail' }];
   const seatDeviceOf = (object: string): string | undefined => profile.seats.find(seat => seat.object === object)?.device;
   if (Array.isArray(required)) {
-    if (!validParts(required)) return missing('the identity or the action reference of an execution part is incomplete');
+    if (!validParts(required)) return missing('有一处执行身份不完整：缺身份，或者没有写明是作者的哪个动作', 'the identity or the action reference of an execution part is incomplete');
     const dutParts = required.some(part => part.segment !== null)
       ? required.filter(part => part.segment !== null)
       : required;
@@ -366,7 +367,7 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
               const hasPureResponder = [...seen].some(d => responderHostDevices.has(d) && !dutDevices.has(d));
               const hasDut = [...seen].some(d => dutDevices.has(d));
               if (hasPureResponder && hasDut) {
-                return [{ document: 'profile', pointer: '/steps/' + index, message: 'the device call is not bound to the execution identity of the original action', verdict: 'fail' }];
+                return unbound(index);
               }
             }
           }
@@ -392,19 +393,19 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
             seen.add(stepDevice);
             const hasDut = [...seen].some(d => dutDevices.has(d));
             if (hasDut) {
-              return [{ document: 'profile', pointer: '/steps/' + index, message: 'the device call is not bound to the execution identity of the original action', verdict: 'fail' }];
+              return unbound(index);
             }
           }
         }
         continue;
       }
-      return [{ document: 'profile', pointer: '/steps/' + index, message: 'the device call is not bound to the execution identity of the original action', verdict: 'fail' }];
+      return unbound(index);
     }
-    return covered.size === required.length && (!dutDevices.size || dutCovered) ? [] : missing('the execution parts of the original action are not each bound to a device call');
+    return covered.size === required.length && (!dutDevices.size || dutCovered) ? [] : missing('作者的动作分在几个执行身份下，有的身份没有对应的设备调用', 'the execution parts of the original action are not each bound to a device call');
   }
-  if (required !== undefined && !validContext(required)) return missing('the execution context of the test case is incomplete or in conflict');
+  if (required !== undefined && !validContext(required)) return missing('测试用例的执行身份不完整，或者互相冲突', 'the execution context of the test case is incomplete or in conflict');
   const choices = required && profile.execution_contexts?.filter(row => sameContext(row, required));
-  if (required && !choices?.length) return missing('the test environment configuration declares no managed session whose segment and identity match the test case');
+  if (required && !choices?.length) return missing('测试环境配置里没有分区和身份都与测试用例一致的受管会话', 'the test environment configuration declares no managed session whose segment and identity match the test case');
   const dutDevices = new Set((choices ?? []).map(c => seatDeviceOf(c.object)).filter((d): d is string => Boolean(d)));
   const responderHostDevices = required ? activeResponderHostDevices(profile, steps, options) : new Set<string>();
   const gaps: AuthorityGap[] = responderMaterialSplitGaps(profile, steps, responderHostDevices, dutDevices, seatDeviceOf);
@@ -414,14 +415,15 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
     if (!call || !Object.values(call.parameters).includes('device_cli')) continue;
     const managed = call.parameters.context === 'execution_context';
     if (!required && !managed && !profile.execution_contexts?.length) continue;
-    if (!required) return missing('a managed session is used, but the test case has no execution-context declaration and no checked recomposition basis for one');
+    if (!required) return missing('自动化用例用了受管会话，测试用例没有写明执行身份，用例重组记录里也没有检查过的依据', 'a managed session is used, but the test case has no execution-context declaration and no checked recomposition basis for one');
     const context = managed ? step.keywords.context : undefined;
     const session = managed && managedSession(profile, step.object, step.method, context);
     const stepDevice = seatDeviceOf(step.object);
     const refuse = (allowed: readonly string[]): void => {
-      const said = (given: string, calls: string): string => `the execution context does not match: received ${step.object}.${step.method}${managed ? given : ''}, allowed ${calls}`;
+      const call = `${step.object}.${step.method}`;
       gaps.push({ document: 'profile', pointer: `/steps/${i}/${managed ? 'keywords/context' : 'method'}`, verdict: 'fail',
-        message: said(' context=' + shownValue(context), listed(allowed)), english: said(context === undefined ? ' without context' : ' context=' + shownValue(context), listedEnglish(allowed)) });
+        message: `执行身份不一致：收到 ${call}${!managed ? '' : context === undefined ? '，没有写 context' : ' context=' + shownValue(context)}；可以用：${listed(allowed)}`,
+        english: `the execution context does not match: received ${call}${!managed ? '' : context === undefined ? ' without context' : ' context=' + shownValue(context)}, allowed ${listedEnglish(allowed)}` });
     };
     if (session && sameContext(session, required)) {
       if (!step.cleanup && (!stepDevice || dutDevices.has(stepDevice))) dutExecution = true;
@@ -450,7 +452,7 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
     }
     refuse((choices ?? []).map(s => `${s.object}.${s.method} context=${s.id}`));
   }
-  if (required && !dutExecution) return gaps.length ? gaps : missing('the plan has no device command that runs under that execution context');
+  if (required && !dutExecution) return gaps.length ? gaps : missing('自动化用例里没有一条设备命令在这个执行身份下执行', 'the plan has no device command that runs under that execution context');
   return gaps;
 }
 

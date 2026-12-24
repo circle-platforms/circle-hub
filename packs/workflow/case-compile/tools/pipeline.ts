@@ -1489,12 +1489,19 @@ function auditForWriter(applied: ToolRun): { findings: string; advice: string[] 
     advice: [...new Set(rows.flatMap((row) => (Array.isArray(row.advice) ? row.advice.map(String) : [])))],
   };
 }
-/** Which steps of its draft the writer finds under the numbers of an audit, which read the plan in the form it is sent in. */
-async function numbersIn(sent: string, findings: readonly string[]): Promise<string | null> {
-  try { return asWritten(parsePriorPlanSnapshot(await readJson(sent), new Set()), findings); } catch { return null; }
+/** Which steps of its draft the writer finds under the numbers of an audit, which reads the plan in the form it is sent in. A plan that is sent back stands in its file as the draft it was. */
+async function numbersIn(state: PipelineState, plan: string, findings: readonly string[]): Promise<string | null> {
+  try {
+    const left = await readJson(plan), sent = isPlanIr(left) ? await resolvePlanWithRunDir(left, state.plan_dir) : null;
+    return sent?.ok === false ? null : asWritten(parsePriorPlanSnapshot(sent === null ? left : sent.value, new Set()), findings);
+  } catch { return null; }
 }
-/** The words of an auditor for a note among others: too long, they keep their end, because an auditor says first what holds, and what does not at the end. */
-const itsEnd = (said: string, room: number): string => (said.length > room ? `…${said.slice(said.length - room)}` : said);
+/** The words of an auditor for a note among others: too long, they keep their end from the beginning of a sentence on, because an auditor says first what holds, and what does not at the end. For people. */
+function itsEnd(said: string, room: number): string {
+  if (said.length <= room) return said;
+  const cut = said.length - room, next = said.slice(cut).search(/(?<=[。；！？]|[.;!?]\s)/), from = next > 0 && next < room / 2 ? cut + next : cut;
+  return `前面 ${from} 字略去。${said.slice(from)}`;
+}
 /**
  * What it found, for people: each test step with the reason in the auditor's own words, and without what the writer is told to do about it. byAuditor: a judgment service is
  * asked whether the plan keeps each step, and gives no counterexample.
@@ -1547,7 +1554,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     const round = c.prior?.length ?? 0;
     c.audit_refusal = auditFindings(applied, afterAudit);
     // The findings come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
-    const numbers = existsSync(draftFile(c)) ? await numbersIn(plan, [findings, first ?? '']) : null;
+    const numbers = existsSync(draftFile(c)) ? await numbersIn(state, plan, [findings, first ?? '']) : null;
     delete c.audit_before;
     c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest.', ...advice, `- ${findings}`, ...(first === undefined || first === findings ? [] : [`- Another auditor, who judged the same plan apart: ${first}`]), ...(numbers ? [numbers] : [])].join('\n');
     if (c.audit_rewrite !== round) {
@@ -2479,7 +2486,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const c of leaving) exclude(c, closedWhy(c));
   for (const c of passedNow) c.passed_in = ran.get(c.autoid)!.dir;
-  await backToWriters(state, rewrite, { ran, plans: priorPlans, notesDir, noticed, misread, said: (c) => said(c, `Device test execution round ${c.device_rounds} did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)})`) });
+  await backToWriters(state, rewrite, { ran, plans: priorPlans, notesDir, noticed, misread, said: (c) => said(c, `Its last run on the devices did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)})`) });
   for (const c of repeats) { await intoHistory(c, { ran, plans: priorPlans, notesDir }); c.repeated = true; }
   const again = withoutRun(sentBack);
   for (const c of sentBack) beginNextRound(c);
@@ -2920,9 +2927,16 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     else if (!(await conflictSettled(c, last.notes))) unsettled.add(c);
   }
   const staysOut = new Set(waiting.filter((c) => !ruled.has(c) && !unsettled.has(c)));
+  // An earlier pack used up the rounds of a case whose last run shows what its manual says too: the device does not do this. New rounds would only show it again.
+  const shownBefore: CaseState[] = [];
+  for (const c of state.cases) if (c.stage === 'excluded' && c.gave_up !== undefined && !leftBefore.has(c) && !hasRuling(c)) {
+    const last = await lastFailedRun(state, c);
+    if (last?.notes === undefined || !shownUnsupported(await noteIn(c, last.notes))) continue;
+    delete c.gave_up; c.excluded = CLOSING.unsupported; shownBefore.push(c); leftBefore.add(c); staysOut.add(c);
+  }
   // What failed in the round that is back and someone has to rule on waits for that from here on, as a rework would have left it.
   const failedNow = said === null ? [] : state.cases.filter((c) => { const row = c.stage === 'ready' && (inRun(c) || c.failed_in !== undefined) && !hasRuling(c) && !ruledOff.has(c) ? said.get(c.autoid)?.row : undefined; return row !== undefined && failedRow(row, blamed); });
-  const { waits: waitsNow } = await toRuleOn(state, failedNow, said ?? new Map(), join(roundDirectory(state.plan_dir), NOTES_DIRECTORY), g), toRule = [...waitsNow.keys()], refusedNow = toRule.filter((c) => waitsNow.get(c)!.why === CLOSING.unsupported);
+  const { waits: waitsNow } = await toRuleOn(state, failedNow, said ?? new Map(), join(roundDirectory(state.plan_dir), NOTES_DIRECTORY), g), toRule = [...waitsNow.keys()], refusedNow = [...toRule.filter((c) => waitsNow.get(c)!.why === CLOSING.unsupported), ...shownBefore], toAsk = toRule.filter((c) => !refusedNow.includes(c));
   for (const c of [...toRule, ...ruledOff.keys()]) staysOut.add(c);
   // Left out by whoever launched the compile, not by the flow: the cases the open record leaves out that the pipeline never had.
   const had = new Set(state.cases.map((c) => c.autoid)), leftOut = recordedExclude(open).filter((autoid) => !had.has(autoid));
@@ -3098,6 +3112,11 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   state.renewed = state.plan_history!.length;
   // the lines read from the devices for the writers are read under the booking the compile is on now
   for (const reads of [state.device_reads, state.host_reads]) if (opened.booking !== undefined && reads) reads.booking = opened.booking;
+  // A state of a pack that read no hosts has nothing to read them with. Its writers were told nothing of the hosts, and nobody looked before a batch for what an earlier case had left running there.
+  if (!state.device_reads || !state.host_reads) {
+    const now = await readJson(opened.openFile).catch(() => null);
+    if (isRecord(now)) { state.device_reads ??= await deviceReadsOf(opened.planDir, now); state.host_reads ??= await hostReadsOf(opened.planDir, now); }
+  }
   const actions: Action[] = [];
   const { carried, regated } = tree ? { carried: [], regated: 0 } : await takeCarried(state, members, carriedBy, g, actions, passed, handedIn);
   if (tree && records) await takeRecordsAlong(state, records, new Map([...members.map((c) => [c, 'ready'] as const), ...handedIn.map((c) => [c, 'handed_in'] as const)]), stale, passed, trees, tree, g, actions);
@@ -3109,7 +3128,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     ? `手册、命令树或用例重组工作流有了新版本：新开用例重组运行 ${opened.recompose.run} 和脚本编写运行 ${opened.target}（${opened.openFile}），${taken.length} 条用例引用的手册原文没有变，用例重组记录沿用、由 Hub 重新受理，其中 ${plansTaken} 条的自动化用例也沿用、重新检查和审核${anew ? `；${anew} 条要重新做用例重组` : ''}`
     : `编译工作流有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的自动化用例原样沿用、由 Hub 重新检查${regated ? `，${regated} 条重新检查和审核` : ''}`;
   const resting = state.cases.filter((c) => c.passed_before !== undefined).length;
-  const message = `${what}${toAudit ? `（${toAudit} 条在等审核）` : ''}${resting ? `；${resting} 条以前测试执行正确、自动化用例没有改，审核通过后这一轮不执行，交付时整份验证` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${corrected.length ? `，其中 ${corrected.map((c) => c.k).join('、')} 引用的手册原文已经改了，不再等决定` : ''}${withdrawn.size ? `，其中 ${[...withdrawn].map((c) => c.k).join('、')} 用户不再认定是设备的缺陷` : ''}${toRule.length > refusedNow.length ? `；${toRule.length - refusedNow.length} 条等作者或用户决定，不再编写（${toRule.filter((c) => !refusedNow.includes(c)).map((c) => c.k).join('、')}）` : ''}${refusedNow.length ? `；${refusedNow.length} 条设备不支持，手册或规格书也这样写明，不再编写（${refusedNow.map((c) => c.k).join('、')}）` : ''}${ruledOff.size ? `；${ruledOff.size} 条用户已认定是设备的缺陷，不再重新编写（${[...ruledOff.keys()].map((c) => c.k).join('、')}）` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的设备输出和分析重写` : ''}` : ''}。${step.message}`;
+  const message = `${what}${toAudit ? `（${toAudit} 条在等审核）` : ''}${resting ? `；${resting} 条以前测试执行正确、自动化用例没有改，审核通过后这一轮不执行，交付时整份验证` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${corrected.length ? `，其中 ${corrected.map((c) => c.k).join('、')} 引用的手册原文已经改了，不再等决定` : ''}${withdrawn.size ? `，其中 ${[...withdrawn].map((c) => c.k).join('、')} 用户不再认定是设备的缺陷` : ''}${toAsk.length ? `；${toAsk.length} 条等作者或用户决定，不再编写（${toAsk.map((c) => c.k).join('、')}）` : ''}${refusedNow.length ? `；${refusedNow.length} 条设备不支持，手册或规格书也这样写明，不再编写（${refusedNow.map((c) => c.k).join('、')}）` : ''}${ruledOff.size ? `；${ruledOff.size} 条用户已认定是设备的缺陷，不再重新编写（${[...ruledOff.keys()].map((c) => c.k).join('、')}）` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的设备输出和分析重写` : ''}` : ''}。${step.message}`;
   return { ...step, message };
 }
 

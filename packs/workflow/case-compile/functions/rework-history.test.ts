@@ -1070,7 +1070,16 @@ test('what the runner measured for a criterion is told with its facts, and not o
   const record = JSON.stringify({ item: 'x', judged: false, method: 'exec', object: 'dut0', observations: [{ complete: true, facts: { exit_code: 7, request_complete: false }, id: 'small@1', resource: 'small' }], row: 31 });
   const md = historyOf([ranRound(1, { steps: [call('dut0', 'exec', ['fetch a'])] }, { 'cli-31.txt': 'dut0# fetch a\nREFUSED\n', '31.txt': record })]);
   assert.match(md, /· small@1 on dut0\.exec: exit_code=7, request_complete=false\n/);
-  assert.match(md, /REFUSED\n\.\.\. \(the stored text ends here; no prompt follows in it\)/);
+  // The file of one step ends with the reply, unless the reply is longer than such a file gets.
+  assert.match(md, /REFUSED\n```/);
+  const long = historyOf([ranRound(1, { steps: [call('dut0', 'exec', ['fetch a'])] }, { 'cli-31.txt': `dut0# fetch a\n${'row\n'.repeat(2048)}`.slice(0, 8192) + '\n' })]);
+  assert.match(long, /\.\.\. \(the output went on: the executor keeps 8192 characters of a step\)/);
+});
+
+test('a command with a login that came back masked is the one of its step, and one that is sent twice is found for each step in the file of its row', () => {
+  const steps = ['fetch "scp://u:pw@192.0.2.9:22/a.tgz -v"', 'fetch "http://192.0.2.9/b"', 'show widget', 'fetch "http://192.0.2.9/b"'].map((line) => call('dut0', 'exec', [line]));
+  const md = historyOf([ranRound(1, { steps }, { 'cli-34.txt': 'dut0# fetch "http://192.0.2.9/b"\nSECOND\n', 'cli-31.txt': 'dut0# fetch "scp://<redacted>@192.0.2.9:22/a.tgz -v"\nREFUSED\n', 'cli-32.txt': 'dut0# fetch "http://192.0.2.9/b"\nFIRST\n', 'cli-33.txt': 'dut0# show widget\nup\n' })]);
+  for (const [n, reply] of ['REFUSED', 'FIRST', 'up', 'SECOND'].entries()) assert.ok(md.includes(`· Step ${n + 1} dut0.exec `) && md.slice(md.indexOf(`· Step ${n + 1} dut0.exec `)).split('```')[1]!.includes(reply), `${n + 1}\n${md}`);
 });
 
 // An executor with a file for each step writes none for a command that printed nothing. Its writers and analysts read "not found" as lost output, and read the same empty table once more in the next round.

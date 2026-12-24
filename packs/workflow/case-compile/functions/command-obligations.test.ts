@@ -24,7 +24,7 @@ test('a command of the author that the plan leaves out is said to both readers',
  saidToBoth(gapsOf([],null,{texts:[POOL]}),['缺锁定目录，无法检查作者命令义务']);
  saidToBoth(gapsOf([],catalog,{texts:[POOL]}),['可以改参数，不可以删命令：/commands/demo/pool/add 作者 1 次、计划 0 次，尚缺 1 次']);
  saidToBoth(gapsOf([],catalog,{texts:['demo pool add 一个池']}),['可以改参数，不可以删命令：作者写了命令 demo pool add（没有写出参数）1 次，计划里这条命令 0 次，尚缺 1 次；换成别的命令不算']);
- const passed=gapsOf([POOL],{...catalog,missing:'目录读取失败'});assert.deepEqual([passed[0]!.message,'english' in passed[0]!],['目录读取失败',false],'the reason why the catalog is missing is passed on in the words it came in');
+ const passed=gapsOf([POOL],{...catalog,missing:'目录读取失败'});assert.deepEqual([passed[0]!.message,passed[0]!.english],['目录读取失败','目录读取失败'],'the reason why the catalog is missing is passed on in the words it came in');
 });
 
 test('a cleanup that is missing, wrong or cannot be written is said to both readers',()=>{
@@ -37,6 +37,9 @@ test('a cleanup that is missing, wrong or cannot be written is said to both read
  saidToBoth(gapsOf(['demo lamp dim']),['配置命令 /commands/demo/lamp/dim 缺唯一的产品撤销命令规则；下一步由产品包作者补声明后重检']);
  saidToBoth(gapsOf(['demo lamp dim'],catalogWith({},{inverse_rules:[{source_prefix:'/commands/demo/lamp',inverse_prefix:'/commands/no/demo/lamp'}]})),['配置命令 /commands/demo/lamp/dim 按产品规则的撤销命令 /commands/no/demo/lamp/dim 不在锁定树里，计划写不出这条清理。不猜撤销命令，也不改用范围更大的清除；先换一种在锁定树里有逐对象撤销命令的等价写法，没有这样的写法才照实报告这个缺口；下一步由产品包作者声明这条命令的真实撤销命令，并由管理员重新生成该构建的手册和命令树后重检']);
  saidToBoth(gapsOf([POOL]),['配置命令 /commands/demo/pool/add 缺同设备、逆序的清理操作 /commands/no/demo/pool/add（清理命令必须由锁定树完整解析）']);
+ // Both undo commands are there, one before the other: only their order is wrong.
+ const swapped=gapsOf([POOL,'demo feature on',cleanup('no demo pool add a'),cleanup('demo feature off')]);
+ assert.deepEqual(swapped.map(gap=>gap.english),['the undo "demo feature off" of "demo feature on" is written, but not at its place: on one device, what was configured later is undone first',`the undo "no demo pool add a" of "${POOL}" is written, but not at its place: on one device, what was configured later is undone first`]);
  saidToBoth(gapsOf([POOL,cleanup('no demo pool add b')]),['配置命令 /commands/demo/pool/add 在逆序位置的清理参数不等于声明的前导身份参数：no demo pool add a']);
  const open={inverse_rules:[{source_prefix:'/commands/demo/pool',inverse_prefix:'/commands/no/demo/pool'}]};
  const several=gapsOf([POOL,cleanup('no demo pool add b')],catalogWith({'no demo pool add':[[native('string')],[native('string'),native('int')]]},open));

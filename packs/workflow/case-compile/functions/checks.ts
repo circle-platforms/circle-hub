@@ -8,7 +8,7 @@ import {commandEchoIsolated,timesInCommand} from './block-runtime.ts';
 import { numberCheck, numberSaid, numberSaidEnglish, rangeStandsIn } from './number-check.ts';
 import BLOCK_TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {configuredExpectedSources} from './flat-expected.ts';
-import {blockMeta,blockPointer,englishOf,withoutModelIdentities} from './blocks.ts';
+import {blockMeta,blockPointer,withoutModelIdentities} from './blocks.ts';
 import {runtimeBlocks} from './block-runtime.ts';
 import {readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {cellInput} from './cell-selection.ts';
@@ -16,7 +16,7 @@ import {labelOf} from './generated/vocabulary.ts';
 import {planCommands} from './plan-commands.ts';
 import { typedAuthorityGaps, authorityRecovery, typedAddressUses } from './typed-authority.ts';
 import { authoredAddressTexts, writtenAddresses, type RunnerCovered } from './command-obligations.ts';
-import { licensedAddressTexts, replacementSourceText } from './replacement-source.ts';
+import { licensedAddressTexts, replacementSourceRefusal } from './replacement-source.ts';
 import { parameterConfirms, positionalSlot } from './address-position.ts';
 // Verify authored plans against original runner identities, runtime profile, manifest, and frozen lineage addresses.
 import { quoteMatches } from './quote.ts';
@@ -60,8 +60,6 @@ const TIER = 'blocking' as const;
 function support(s: CheckSubject, statement: string, data?: Record<string, unknown>): Outcome { return { verdict: 'pass', statement: statement + markers(s.profile?.synthetic === true, s.contract ?? undefined), grounds: s.location ? [s.location] : [], tier: TIER, item: s.item, ...(data ? { data } : {}) }; }
 /** statement is for the people who read the check on the Hub, english for the model that writes the plan: null where every gap in data.problems has its own, and in a check that the self-check of the writer does not run. */
 function refute(s: CheckSubject, code: string, statement: string, english: string | null, pointer: string, data?:Record<string,unknown>): Outcome { const all = english === null ? data : { ...data, english }; return { verdict: 'fail', code: `case-compile.${code}`, statement: statement + markers(s.profile?.synthetic === true, s.contract ?? undefined), grounds: s.location ? [s.location] : [], tier: TIER, item: s.item, pointer, ...(all?{data:all}: {}) }; }
-/** What another module has against a value: a text for people alone, or one for each reader. */
-const toldOf = (problem: string | { message: string; english?: string }): Told => typeof problem === 'string' ? { message: problem, english: problem } : { message: problem.message, english: englishOf(problem) };
 function prerequisites(s: CheckSubject): Outcome[] | null {
   if (s.problems.some(problem=>problem.capacityExceeded))return s.problems.filter(problem=>problem.capacityExceeded).map(problem=>refute(s,'bed_unknown',problem.message,problem.english,'/profile'+problem.pointer));
   if (s.contract && s.profile) return null;
@@ -72,7 +70,7 @@ function prerequisites(s: CheckSubject): Outcome[] | null {
 // The English of a slot problem is whole in itself: the model that writes a plan is told not to read slots.schema.json, where the Chinese text sends its readers.
 function slotsOf(s: CheckSubject): { slots: PlanSlots; errors: null } | { slots: null; errors: Outcome[] } {
   const read = readSlots(s.data);
-  return read.ok ? { slots: read.slots, errors: null } : { slots: null, errors: read.problems.map((v) => refute(s, v.pointer.includes('/quote') ? 'expect_without_source' : 'slots_invalid', `槽位 ${v.pointer}：${v.message}；${v.fix??'按 slots.schema.json 的形状修正'}`, englishOf(v), `/data${v.pointer}`)) };
+  return read.ok ? { slots: read.slots, errors: null } : { slots: null, errors: read.problems.map((v) => refute(s, v.pointer.includes('/quote') ? 'expect_without_source' : 'slots_invalid', `槽位 ${v.pointer}：${v.message}；${v.fix??'按 slots.schema.json 的形状修正'}`, v.english, `/data${v.pointer}`)) };
 }
 function awaitingRecomposition(s: CheckSubject): Outcome | null {
   if (s.recomposition) return null;
@@ -113,9 +111,9 @@ function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerC
   const gaps0:Told[]=[...(s.projection_unknowns??[]).map(unread=>({message:unread,english:`the projection of the original left this undecided: "${unread}"`})),
     ...(s.recomposition_requested&&!s.recomposition?[s.recomposition_problem?{message:`重组记录不可受理：${s.recomposition_problem}；改正绑定后新建计划运行`,english:`the recomposition record cannot be taken: "${s.recomposition_problem}"; correct the binding, then start a new plan run`}
       :{message:'缺可受理的重组记录：绑定的重组运行与结果没有通过检查；recomposition_run 绑重组运行记录，recomposition_result 绑重组运行号，新建计划运行',english:'there is no recomposition record to take: the bound recomposition run and its result did not pass the check; bind the record of the recomposition run to recomposition_run and its run number to recomposition_result, then start a new plan run'}]:[]),
-    ...recomposition.filter(i=>i.verdict==='inconc').map(i=>({message:i.message,english:englishOf(i)}))];
+    ...recomposition.filter(i=>i.verdict==='inconc').map(i=>({message:i.message,english:i.english}))];
   const invalidRecomposition=recomposition.filter(i=>i.verdict==='fail');
-  if(invalidRecomposition.length)return [refute(s,'slots_invalid',invalidRecomposition.map(i=>i.message).join('；'),invalidRecomposition.map(englishOf).join('; '),'/data/recomposition')];
+  if(invalidRecomposition.length)return [refute(s,'slots_invalid',invalidRecomposition.map(i=>i.message).join('；'),invalidRecomposition.map(i=>i.english).join('; '),'/data/recomposition')];
   const waiting=gaps0.map(i=>i.message).join('；');
   if(gaps0.length)return [{verdict:'inconc',reason:'missing_input',missing:waiting,statement:waiting,grounds:[],tier:'blocking',item:s.item,data:{english:gaps0.map(i=>i.english).join('; ')}}];
   // Model identity proposals belong to commands_known, not shared contract prerequisites.
@@ -177,7 +175,7 @@ function contractShape(s: CheckSubject): Outcome[] {
     const allowed=allowedCall(s.profile!,step.object,step.method);if(!allowed){out.push(refute(s,'method_not_allowed','该启用组合当前未开；换用配置已开放的组合。扩展角色须由集成者另写一页、重新发布后新建运行',`${step.object}.${step.method} is enabled, but not open now: use a combination that the profile opens. For more roles an integrator writes another page and publishes it, and then a new run is started`,at,{unassigned_parameters:method.parameters.map(p=>p.name)}));continue;}
     if (Object.values(allowed.parameters).some((role) => role === 'literal_assertion')) { out.push(refute(s, 'assertion_in_steps', '断言写入 expects，带引文和 after', 'an assertion is written into expects, with its quote and `after`', at)); continue; }
     const bound = bindArguments(method, step, at);
-    for (const v of bound.problems) out.push(refute(s, v.code, `第 ${i + 1} 步：${v.message}`, englishOf(v), v.pointer));
+    for (const v of bound.problems) out.push(refute(s, v.code, `第 ${i + 1} 步：${v.message}`, v.english, v.pointer));
     for (const v of bound.values) {
       if (method.parameters.some((param) => param.name === v.name && param.redacted)) continue;
       const role = allowed.parameters[v.name];
@@ -191,7 +189,7 @@ function contractShape(s: CheckSubject): Outcome[] {
       if ((role === 'device_cli' || role === 'host_shell' || role === 'device_readonly_shell') && !hasBalancedCommandText(String(v.value), role === 'device_cli' ? catalogLexer : undefined) && !bound.problems.some((problem) => problem.code === 'param_value' && problem.pointer === v.pointer)) out.push(refute(s, 'param_value', '声明为命令的值须符合原文 POSIX 子集：引号成对且不能以反斜杠结尾；不正规化字形', 'a value that is declared as a command has to follow the POSIX subset as it is written: every quote is closed, and it does not end with a backslash. No character is replaced by a similar one', v.pointer));
       if (role === 'device_readonly_shell') {
         const roProblem = readonlyLinuxRefusal(String(v.value));
-        if (roProblem) { const told = toldOf(roProblem); out.push(refute(s, 'param_value', told.message, told.english, v.pointer)); }
+        if (roProblem) out.push(refute(s, 'param_value', roProblem.message, roProblem.english, v.pointer));
       }
     }
     if(out.length===beforeStep)try { encodeG(step,gOptions(step.object,step.method,s.contract!,s.profile!)); } catch(error) { if(error instanceof GSyntaxError)out.push(refute(s,'param_value',`G 写法 ${error.rule}：${error.message}；修正该步骤后自动重核`,`column G cannot take this call (${error.rule}): ${error.english}; the step is checked again when it is corrected`,at+'/G')); else throw error; }
@@ -223,14 +221,15 @@ function plannedAddresses(s: CheckSubject): Outcome[] {
   // carries inside a string parameter, or the author's sentence names, is not among the tree's address parameters: the text is read for it.
   const written=writtenAddresses(Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
   const authorWrote=(value:string):boolean=>{const key=addressKey(value);return key!==null&&(authored.has(key)||written.has(key));};
-  // Decision 228: an author's address the recomposition licensed for rebinding may be replaced too, wherever the command carries it.
+  // Any address the author wrote may be replaced, and the plan says so. Where only those of the author's commands and those the recomposition named (decision 228) were taken, a writer that named
+  // the address of a sentence was refused, took the name out, and the exchange was made without a word.
   const licensedTexts=licensedAddressTexts(isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition,Array.isArray(s.case_texts)?s.case_texts as string[]:[]);
-  const sourceValues=new Set([...sourceIdentities.flatMap(raw=>{const i=identityOf(raw,catalogLexer);return i?i.parameters.flatMap(p=>p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')?[addressKey(p.parsed.value.value)]:[]):[];}),...authored,...licensedTexts.keys()]);
+  const sourceValues=new Set([...sourceIdentities.flatMap(raw=>{const i=identityOf(raw,catalogLexer);return i?i.parameters.flatMap(p=>p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')?[addressKey(p.parsed.value.value)]:[]):[];}),...authored,...written.keys(),...licensedTexts.keys()]);
   const allowedSources=():string[]=>{
     const texts=new Map<string,string>();
     for(const raw of sourceIdentities){const i=identityOf(raw,catalogLexer);if(i)for(const p of i.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const written=String(p.parsed.value.value),key=addressKey(written);if(key&&!texts.has(key))texts.set(key,written);}}
     for(const [key,written] of authoredTexts)if(!texts.has(key))texts.set(key,written);
-    for(const [key,written] of licensedTexts)if(!texts.has(key))texts.set(key,written);
+    for(const [key,text] of [...written,...licensedTexts])if(!texts.has(key))texts.set(key,text);
     return [...texts.values()];
   };
   const kept:string[]=[];
@@ -239,7 +238,7 @@ function plannedAddresses(s: CheckSubject): Outcome[] {
   const refuseUse=(fromText:string,toText:string,at:string,place:string)=>{
     const source=addressKey(fromText),target=addressKey(toText);
     if(!source||!target||source.split(':')[0]!==target.split(':')[0]){out.push(refute(s,'replacement_invalid','替换必须是同一声明地址族的一一对应数值映射',ONE_TO_ONE,at));return;}
-    if(!sourceValues.has(source)){const told=toldOf(replacementSourceText({replacement:{case:fromText,bed:toText},index:0,allowed:allowedSources(),record,catalog:s.command_catalog,place}));out.push(refute(s,'replacement_invalid',told.message,told.english,at));}
+    if(!sourceValues.has(source)){const told=replacementSourceRefusal({replacement:{case:fromText,bed:toText},index:0,allowed:allowedSources(),record,catalog:s.command_catalog,place});out.push(refute(s,'replacement_invalid',told.message,told.english,at));}
     if(readAddress(bed,s.leases,s.now,toText).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会执行测试。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',`${UNREACHABLE} ${OFF_BED}. Next: use an interface address on a segment that has a trigger device, or take a lease in this lineage first and compile then`,at));
     else if(inBlindSegment(bed,toText,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段。下一步：把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',`${UNREACHABLE} ${BLIND}. Next: move the address of the plan to a segment that has a trigger device, or add a trigger device to this segment, freeze the inventory again and compile then`,at));
   };
@@ -439,7 +438,7 @@ function expectedSources(s: CheckSubject): Outcome[] {
        }
        if(declared&&!quoteMatches(replacedQuote(expect.quote.text,slots.replacements),expect.text)){
         configurationSources??=configuredExpectedSources(s.contract!,s.profile!,slots,s.command_catalog,requiredFor(s,slots));
-        if(configurationSources.problems.length)for(const problem of configurationSources.problems)out.push(problem.verdict==='inconc'?missing(problem.message,englishOf(problem)):refute(s,'expect_not_in_quote',problem.message,englishOf(problem),`${pointer}/text`));
+        if(configurationSources.problems.length)for(const problem of configurationSources.problems)out.push(problem.verdict==='inconc'?missing(problem.message,problem.english):refute(s,'expect_not_in_quote',problem.message,problem.english,`${pointer}/text`));
         else {
           const sources=configurationSources.sources.filter(source=>source.literals.includes(expect.text)&&source.inverse<expect.after-1&&(source.until===undefined||expect.after-1<source.until));
           const source=sources.find(source=>source.direction_known)??sources[0];
@@ -494,7 +493,7 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
  const context = requiredFor(s,read.slots);
  const resolved=planCommands(s.contract!,s.profile!,read.slots,s.command_catalog,context);
  const declarations=resolved.problems.filter(problem=>problem.pointer==='/command_identities');
- if(declarations.length)return declarations.map(problem=>refute(s,'slots_invalid',problem.message+'；删除可选 command_identities，由 Hub 从 steps 解析；或按 Hub 回执修正声明',`${englishOf(problem)}; remove the optional command_identities and let the Hub parse the commands of steps, or correct the declaration by the receipt of the Hub`,'/data/command_identities'));
+ if(declarations.length)return declarations.map(problem=>refute(s,'slots_invalid',problem.message+'；删除可选 command_identities，由 Hub 从 steps 解析；或按 Hub 回执修正声明',`${problem.english}; remove the optional command_identities and let the Hub parse the commands of steps, or correct the declaration by the receipt of the Hub`,'/data/command_identities'));
  return [support(s,resolved.templates.length?'设备命令的静态部分与单格回填位置已按锁定目录检查；单格实际值在测试执行时取得':'所有设备命令均由锁定目录完整解析，已核用例声明（如有）、类型与效果授权',{command_identities:resolved.identities,...(resolved.templates.length?{command_templates:resolved.templates}:{}),command_catalog:resolved.catalog,...(context ? {execution_context: context} : {})})];
 }
 /** The item, the author's case, the plan without its audit and the scope, as the brief and the state are made of them. */

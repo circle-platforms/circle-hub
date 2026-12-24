@@ -16,8 +16,11 @@ export interface PlanStep { description?:string;id?:string;origin?:string;block_
 export interface PlanExpect {id?:string;origin?:string;op?:StepOp;operator?:string;output?:string;register?:string;actual_register?:string;comparison?:string;count?:number;min?:number;max?:number;expectation?:string;criterion?:string;basis?:ExpectationBasis;rationale?:string; text: string; quote: { reference: string; text: string }; after: number }
 export interface Replacement { case: string; bed: string }
 export interface PlanSlots { scripts?: PlanScript[]; execution_requirements?: import('./runner-version.ts').Requirement[]; recomposition?:{receipt:string;record_sha256?:string;case_id:string;slots:Array<{slot:string;assertions:string[]}>;rebindings:Array<{slot:string;from:string;to:string;authority?:string;source_of_value?:string}>}; command_identities?:unknown; bucket: string; blocks: Array<Record<string,any>>;block_context?:Record<string,any>;criteria?:Array<Record<string,any>>;obligations?:Array<Record<string,any>>; steps: PlanStep[]; expects: PlanExpect[]; replacements: Replacement[] }
-/** english: the same for the model that writes the plan, with the next step where fix or the message has one. */
-export interface SlotProblem { pointer: string; message: string; english?: string; fix?: string }
+/**
+ * message is for the people who read the Hub, english the same for the model that writes the plan, with the next step where fix or the message has one. Neither may be left out: as long as
+ * english could be, the Chinese text stood in for it, and the writer of a plan got that.
+ */
+export interface SlotProblem { pointer: string; message: string; english: string; fix?: string }
 export function readSlots(value: unknown): { ok: true; slots: PlanSlots } | { ok: false; problems: SlotProblem[] } {
   if(isNormalized(value))return {ok:true,slots:value};
   if(isRecord(value)&&Array.isArray(value.blocks)&&value.blocks.length)return readBlockSlots(value);
@@ -70,7 +73,7 @@ export function readSlots(value: unknown): { ok: true; slots: PlanSlots } | { ok
   for (const [i, raw] of (Array.isArray(value.expects) ? value.expects : []).entries()) {
     const at = `/expects/${i}`;
     if (!isRecord(raw)) { issue(at, '预期结果不是对象', 'an entry of expects must be an object'); continue; }
-    keys(raw, ['text', 'quote', 'after','op','count','min','max','basis','rationale'], at);
+    keys(raw, 'text quote after op count min max basis rationale'.split(' '), at);
     if(raw.op!==undefined&&!isStepOp(raw.op))issue(at+'/op',`op 仅接受 ${STEP_OPS.join('、')}；子串查找检查省略此字段`,`op must be one of ${STEP_OPS.join(', ')}; leave it out for a check that the text is found`);
     if(raw.op==='found_times'&&!(Number.isSafeInteger(raw.count)&&(raw.count as number)>=1))issue(at+'/count','次数断言必须有正整数 count',`count received ${shownEnglish(raw.count)}; op found_times takes a whole number from 1`);
     if(raw.op!=='found_times'&&raw.count!==undefined)issue(at+'/count','只有次数断言可以写 count',`count received ${JSON.stringify(raw.count)}; it goes with op found_times only, and op received ${shownEnglish(raw.op)}`);

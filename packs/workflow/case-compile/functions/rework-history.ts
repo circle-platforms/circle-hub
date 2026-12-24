@@ -1,8 +1,8 @@
-import { beginningMissing, HIDDEN_PATH, lineSaid, scriptLogins, sessionCut, stepSeconds, withoutPacked } from './failure-packet.ts';
+import { beginningMissing, HIDDEN_PATH, lineSaid, ofOneStep, scriptLogins, sessionCut, STEP_FILE_CHARS, stepFileFull, stepSeconds, withoutPacked } from './failure-packet.ts';
 import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
 import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
-import { isAcceptance, type Acceptance } from './generated/vocabulary.ts';
+import { isAcceptance, isAttribution, type Acceptance, type Attribution } from './generated/vocabulary.ts';
 import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { foundIn, leavesOpen, stepAnswer, type Found, type StepAnswer } from './found-count.ts';
@@ -69,7 +69,7 @@ export interface PriorDeviceRejection {
 export interface RepeatedDeviceRejection extends PriorDeviceRejection { via?: CallTarget }
 export interface GateRefusalItem { round: number; source: 'hub_gate' | 'local_check'; code: string; path: string; message: string; fix: string }
 export interface PriorAttributionItem {
-  round: number | null; roundRecorded?: boolean; sourceFile: string; confidence: 'hypothesis'; judged: string; remedy: string; cause?: string; label?: string;
+  round: number | null; roundRecorded?: boolean; sourceFile: string; confidence: 'hypothesis'; judged: string; remedy: string; cause?: string; label?: Attribution;
   layer?: string; disposition?: string; fixDirection?: string; evidenceQuotes: string[];
   defectCandidate?: { repro: string; expected: string; actual: string }; authorConflict?: { author: string; manual: string; reference: string };
 }
@@ -611,10 +611,14 @@ function longestCommonPrefix(strings: readonly string[]): string {
 /** The gateway writes a path of a test host as this word in the sessions and the log it returns; the plan has the path itself. An "&" does not end a path for it: all 3,492 such commands of one compile read so. */
 const HOST_PATH = /\/(?:tmp|var|home|root|opt|etc|usr)\/[^\s'";|<>()]*/g;
 const hidePaths = (text: string): string => normWs(text.replace(HOST_PATH, HIDDEN_PATH));
-/** What a command has to look like for a line the gateway returned to be it: the gateway writes a path of a test host as a word of its own, and asterisks over other text it keeps back. Null for a line without either. */
+/**
+ * What a command has to look like for a line that came back to be it. A path of a test host stands there as a word of its own, and so does a login in an address; asterisks stand over other text that is kept back.
+ * Null for a line with none of these.
+ */
+const KEPT_BACK = /(<internal-path>|<user-home>|<redacted>|\*{4,})/;
 function hiddenForm(shown: string): RegExp | null {
-  if (!/<internal-path>|\*{4}/.test(shown)) return null;
-  return new RegExp(`^${shown.split(/(<internal-path>|\*{4,})/).map((part) => (part === HIDDEN_PATH ? String.raw`\/[^\s'";|<>()]*` : /^\*{4,}$/.test(part) ? String.raw`[^\s"']*` : escapeRegExp(part))).join('')}$`);
+  const parts = shown.split(KEPT_BACK);
+  return parts.length === 1 ? null : new RegExp(`^${parts.map((part, at) => (at % 2 === 0 ? escapeRegExp(part) : part === HIDDEN_PATH ? String.raw`\/[^\s'";|<>()]*` : String.raw`[^\s"']*`)).join('')}$`);
 }
 /** Whether the shell shows its prompt on a line, whatever it wrote over it after. */
 const showsPrompt = (rawLine: string): boolean => LEADING_PROMPT.test(rawLine.replace(ANSI_ESCAPE, '').split('\r').find(Boolean) ?? '');
@@ -684,14 +688,17 @@ function findCommandCandidatesInSession(rawLines: readonly string[], command: st
   return candidates;
 }
 
-/** What a command was answered: its echo and the lines up to the next prompt, which is drawn over where the next command scrolled sideways. Where no prompt is shown from the command on, nothing says where its reply ends, and eighteen lines are taken. */
-function extractExcerptAt(rawLines: readonly string[], matchIndex: number, withEcho = true): { excerpt: string; silent: boolean; rows: [number, number] } {
+/**
+ * What a command was answered: its echo and the lines up to the next prompt, which is drawn over where the next command scrolled sideways. Where no prompt is shown from the command on, nothing says where its reply
+ * ends, and eighteen lines are taken. ended: what is said of the end of a file that holds this step alone, behind which no prompt stands.
+ */
+function extractExcerptAt(rawLines: readonly string[], matchIndex: number, withEcho = true, ended?: { note: string }): { excerpt: string; silent: boolean; rows: [number, number] } {
   const isPrompt = (at: number): boolean => LEADING_PROMPT.test(cleanLineForMatch(rawLines[at]!)) || scrolledTail(rawLines[at]!) !== null;
   let next = matchIndex + 1;
   while (next < rawLines.length && !isPrompt(next)) next++;
   const prompts = next < rawLines.length || isPrompt(matchIndex), end = prompts ? next : Math.min(rawLines.length, matchIndex + 18);
   const reply = rawLines.slice(matchIndex + 1, end).map(sanitizeTerminalExcerptLine).join('\n').trimEnd().replace(/^\n+/, ''), open = prompts && end === rawLines.length;
-  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open ? '... (the stored text ends here; no prompt follows in it)' : ''].filter(Boolean).join('\n'), silent: prompts && !open && !reply.trim(), rows: [matchIndex + 1, end] };
+  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), ended ? ended.note : open ? '... (the stored text ends here; no prompt follows in it)' : ''].filter(Boolean).join('\n'), silent: prompts && (!open || ended !== undefined) && !reply.trim(), rows: [matchIndex + 1, end] };
 }
 
 export function findCommandInSession(sessionText: string, command: string, options?: { occurrence?: number; minLine?: number; competingCommands?: readonly string[] }): { found: boolean; ambiguous?: boolean; lineIndex?: number; excerpt?: string } {
@@ -979,7 +986,7 @@ export function extractCaseDeviceEvidence(params: {
     for (const lc of extractExecutedLogCommands(logText)) if (!commandMatchesPlanSet(lc, planCmdsNorm, planCmdsUnq, false)) {
       throw new CallFailure("invalid_parameters", `Prior plan (--prior-plans) and device returns (--prior-returns) are from different runs (log.txt command "${lc}" not in plan steps)`, "Pair --prior-plans and --prior-returns from the same run");
     }
-    if (planCmdsNorm.length > 0 && hasSavedSessions && ![...params.sessionTexts.values()].some((e) => sessionCut(e.text))) {
+    if (planCmdsNorm.length > 0 && hasSavedSessions && ![...params.sessionTexts].some(([name, { text }]) => sessionCut(text, undefined, name))) {
       const matchedAny = planCmdsNorm.some((cmd) => [...sessionRawLines.values()].some((raw) => findCommandCandidatesInSession(raw, cmd, planCmdsNorm).length > 0));
       if (!matchedAny) {
         const otherPromptedCmds: string[] = [];
@@ -1068,6 +1075,8 @@ export function extractCaseDeviceEvidence(params: {
     resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), ...(t.label ? { label: t.label } : {}), ...(t.began === undefined ? {} : { began: t.began }), ...(call ? { call } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, ...result };
   };
 
+  // The row of the workbook that a file is named after, where the executor returns each step in files of its own.
+  const rowOf = (name: string | undefined): number | undefined => { const hit = /^(?:(?:cli|diag)-)?(\d+)\.txt$/.exec(name ?? ''); return hit ? Number(hit[1]) : undefined; }, planned = locateTargets.filter((t) => t.label);
   if (!hasSavedSessions) {
     for (const t of locateTargets) if (!t.file && (t.source !== 'plan_step' || t.important)) settle(t, { found: false, missingNotice: 'No device session text was saved in this returns directory; terminal output for this step cannot be inspected line-by-line.' });
   } else {
@@ -1096,11 +1105,23 @@ export function extractCaseDeviceEvidence(params: {
       if (ranked.length === 1 || (ranked.length > 1 && ranked[0][1] > ranked[1][1])) learnedObjectSession.set(objKey, ranked[0][0]);
     }
 
+    // A command that is sent more than once stands in as many of these files, and its steps take them in the order of the rows.
+    const alike = new Map<string, LocateTarget[]>(), dealt = new Map<number, string>();
+    for (const t of planned) {
+      const hits = sessionsFor[t.slotIdx]!.filter((name) => candidatesPerTargetSession[t.slotIdx]!.get(name)?.length), key = JSON.stringify(hits);
+      if (hits.length > 1 && hits.every((name) => rowOf(name) !== undefined)) alike.set(key, [...(alike.get(key) ?? []), t]);
+    }
+    for (const [key, steps] of alike) {
+      const hits = (JSON.parse(key) as string[]).sort((a, b) => rowOf(a)! - rowOf(b)!);
+      if (hits.length === steps.length) for (const [at, t] of steps.entries()) dealt.set(t.slotIdx, hits[at]!);
+    }
+
     const targetsBySession = new Map<string, LocateTarget[]>();
     for (const t of locateTargets) {
       const cMap = candidatesPerTargetSession[t.slotIdx], names = sessionsFor[t.slotIdx]!;
       let chosenSession: string | undefined, ambiguous = false;
       if (t.preferredSession && sessionNames.includes(t.preferredSession)) chosenSession = t.preferredSession;
+      else if (dealt.has(t.slotIdx)) chosenSession = dealt.get(t.slotIdx);
       else {
         const learned = learnedObjectSession.get(callName({ object: t.objectName, method: t.methodName, host: t.host }));
         const sessionsWithHits = names.filter((s) => (cMap.get(s)?.length ?? 0) > 0), affinity = inferSessionCandidates(t.objectName, t.methodName, undefined, names);
@@ -1119,8 +1140,8 @@ export function extractCaseDeviceEvidence(params: {
     }
 
     for (const [sName, sTargets] of targetsBySession.entries()) {
-      const rawLines = sessionRawLines.get(sName)!, session = params.sessionTexts.get(sName)!, isTruncatedLen = sessionCut(session.text), place = { sessionName: sName, sessionChars: session.text.length };
-      const found = (t: LocateTarget, lineIndex: number): void => { const { excerpt, silent, rows } = extractExcerptAt(rawLines, lineIndex, !t.file); settle(t, { found: true, ...place, excerpt, ...(silent ? { silent } : {}), rows }); };
+      const rawLines = sessionRawLines.get(sName)!, session = params.sessionTexts.get(sName)!, isTruncatedLen = sessionCut(session.text, undefined, sName), place = { sessionName: sName, sessionChars: session.text.length };
+      const found = (t: LocateTarget, lineIndex: number): void => { const { excerpt, silent, rows } = extractExcerptAt(rawLines, lineIndex, !t.file, ofOneStep(sName) ? { note: stepFileFull(sName, session.text) ? `... (the output went on: the executor keeps ${STEP_FILE_CHARS} characters of a step)` : '' } : undefined); settle(t, { found: true, ...place, excerpt, ...(silent ? { silent } : {}), rows }); };
       // Where the gateway hides paths, the commands that differ in one only read alike: they are told apart by their order, as the repeats of one command are.
       const hides = session.text.includes(HIDDEN_PATH), form = (t: LocateTarget): string => (hides ? hidePaths(normWs(t.commandText)) : normWs(t.commandText));
       const cmdPlanCounts = new Map<string, number>();
@@ -1157,8 +1178,7 @@ export function extractCaseDeviceEvidence(params: {
   // An executor that returns each step in a file of its own (cli-<row>.txt) writes none for a device command that printed nothing. What went wrong with a step, or kept it from being sent, it writes into
   // diag-<row>.txt, and what it measured of a step into <row>.txt: such a step can be without its output although it printed some. So a device command ran and printed nothing where a later step of the plan has
   // its file, and no file at all, kept or not, belongs between the steps around it.
-  const rowOf = (name: string | undefined): number | undefined => { const hit = /^(?:(?:cli|diag)-)?(\d+)\.txt$/.exec(name ?? ''); return hit ? Number(hit[1]) : undefined; };
-  const planned = locateTargets.filter((t) => t.label), rows = planned.map((t) => (resolvedExcerpts[t.slotIdx]?.found ? rowOf(resolvedExcerpts[t.slotIdx]!.sessionName) : undefined)), files = Object.keys(sessionFiles).flatMap((name) => rowOf(name) ?? []);
+  const rows = planned.map((t) => (resolvedExcerpts[t.slotIdx]?.found ? rowOf(resolvedExcerpts[t.slotIdx]!.sessionName) : undefined)), files = Object.keys(sessionFiles).flatMap((name) => rowOf(name) ?? []);
   for (const [at, t] of planned.entries()) {
     const step = resolvedExcerpts[t.slotIdx], before = rows.slice(0, at).findLast((row) => row !== undefined) ?? 0, after = rows.slice(at + 1).find((row) => row !== undefined);
     if (step?.missingNotice !== MISSING_STEP_NOT_FOUND_MSG || !params.deviceLine?.(t.objectName, t.methodName) || after === undefined || after <= before + 1 || files.some((row) => row > before && row < after)) continue;
@@ -1594,7 +1614,7 @@ export function parsePriorAttribution(
         judged: typeof entry.judged === 'string' ? entry.judged.trim() : '',
         remedy: typeof entry.remedy === 'string' ? entry.remedy.trim() : '',
         ...(typeof entry.cause === 'string' && entry.cause.trim() ? { cause: entry.cause.trim() } : {}),
-        ...(typeof entry.attribution === 'string' && entry.attribution.trim() ? { label: entry.attribution.trim() } : {}),
+        ...(isAttribution(entry.attribution) ? { label: entry.attribution } : {}),
         evidenceQuotes,
         ...(isRecord(entry.defect_candidate)
           ? {

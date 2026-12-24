@@ -163,6 +163,7 @@ test('the numbers an audit gives to steps of the sent plan are told by the numbe
   const flat = plan({ steps });
   // The sent plan begins with the width of the terminal and the first part of a file: its step 6 is the fourth of the file.
   assert.equal(asWritten(flat, ['块 6 的断言照样成立', 'block 4 and 6 still pass']), 'Its numbers are those of the plan as it was sent: 4 is step 2 of your file, 6 is step 4 of your file.');
+  assert.equal(asWritten(flat, ['块 4–6 的回答照样成立']), 'Its numbers are those of the plan as it was sent: 4 is step 2 of your file, 6 is step 4 of your file.', 'both ends of a range');
   assert.equal(asWritten(flat, ['计划没有把 60K 带出，65535 是另一个值']), null, 'a value is no step');
   assert.equal(asWritten(plan({ steps: steps.slice(3) }), ['块 2 照样通过']), null, 'where nothing was added the numbers are the same');
   const block = (id: string, commandText: string) => ({ id, kind: 'STEP', object: 'host1', method: 'cmd', commandText, summary: '' });

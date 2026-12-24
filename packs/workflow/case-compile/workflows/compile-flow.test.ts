@@ -632,7 +632,7 @@ test('an analysis that got no answer is not recorded as made: a round in which n
   const alone = await makeWorld({ cases: 1, verdict: (r) => (r < 2 ? 'fail' : 'pass'), refuses: (agentType) => (agentType === 'failure-attribution:failure-attributor' ? '合成：没有回答' : undefined) });
   assert.equal((await alone.run(startArgs())).status, 'done');
   const told = alone.pipelineCalls.findLast((call) => call.includes('task-brief.ts') && call.includes('--role write'))!;
-  assert.match(told, /--round 2 .*Device test execution round 1 did not pass/); assert.doesNotMatch(told, /--prior-notes|analysis/);
+  assert.match(told, /--round 2 .*Its last run on the devices did not pass/); assert.doesNotMatch(told, /--prior-notes|analysis/);
 });
 
 const analysisAsks = (labels: readonly string[]): string[] => labels.filter((label) => label.startsWith('失败分析 ')).map((label) => label.split(' ')[1]!);
@@ -1596,14 +1596,14 @@ test('a case for which no writer of a round leaves anything new does not run in 
   assert.deepEqual([stage, stopped, excluded, device_rounds, unwritten_rounds, audit_rounds, review.at(-1)], ['ready', undefined, undefined, 1, 1, undefined, '编写：上一轮没有写出新的自动化用例，这一轮重新编写']);
   const last = writersOf(w, 1)[3]!;
   assert.match(last, /The writer before you handed back that it was blocked/);
-  assert.match(last, / --round 2 --round-limit 2 .*Device test execution round 1 did not pass .*may be handed in as it is/);
+  assert.match(last, / --round 2 --round-limit 2 .*Its last run on the devices did not pass .*may be handed in as it is/);
   assert.equal(last.split('The writer before you').length, 2, 'it is told how the last one ended, not how each of them did');
   // A writer whose call brings no answer uses none of the rounds: the next one has the round as it was, with its history and its limit. The case that failed beside it does not wait for it.
   const cut = await world({ ends: (label, start) => !(of1(label) && start === 2) });
   assert.equal((await cut.run(startArgs())).status, 'done');
   const again = writersOf(cut, 1);
   assert.deepEqual([again.length, caseOf(1).stage, caseOf(1).device_rounds, caseOf(1).unwritten_rounds, workbooks(cut).slice(0, 2), workbooks(cut).slice(2).join(' ').includes('1')], [3, 'ready', 1, undefined, ['012', '2'], true]);
-  assert.match(again[2]!, / --round 2 (?!--round-limit).*Device test execution round 1 did not pass .*may be handed in as it is/); assert.doesNotMatch(again[2]!, /before you/);
+  assert.match(again[2]!, / --round 2 (?!--round-limit).*Its last run on the devices did not pass .*may be handed in as it is/); assert.doesNotMatch(again[2]!, /before you/);
   const never = await world({ writes: (label, start) => !(of1(label) && start > 1), assemble: () => assembled(3, 2) }), done = await never.run(startArgs());
   assert.deepEqual([done.status, workbooks(never), writersOf(never, 1).length], ['done', ['012', '2', '02'], 1 + 2 * (MAX_ROUNDS - 1)]);
   assert.deepEqual([caseOf(1).device_rounds, caseOf(1).unwritten_rounds], [1, MAX_ROUNDS - 1], 'the round that no other follows counts too');
@@ -1977,7 +1977,7 @@ test('a recomposer, a writer, an auditor and an analyst whose call brings no ans
     for (const n of [1, 2, 3]) { const { device_rounds, audit_rounds, unwritten_rounds, stop_kind } = caseOf(n); assert.deepEqual([device_rounds, audit_rounds, unwritten_rounds, stop_kind], [undefined, undefined, undefined, undefined], said); }
     // The writer of the case without an analysis is given the run it failed in, and is told of no analysis.
     const rework = writersOf(w, 4)[1]!;
-    assert.match(rework, /--round 2 .*Device test execution round 1 did not pass/, said); assert.equal(/--prior-notes/.test(rework), !names.includes('失败分析 04'), said); assert.doesNotMatch(rework, /analysis/, said);
+    assert.match(rework, /--round 2 .*Its last run on the devices did not pass/, said); assert.equal(/--prior-notes/.test(rework), !names.includes('失败分析 04'), said); assert.doesNotMatch(rework, /analysis/, said);
     const roles = names.map((name) => `${name.split(' ')[0]!.replace('审计', '审核')} 1 个`).join('、');
     assert.ok(String(done.reply).endsWith(`\n这次启动里没有交回结果的子代理：${roles}。它们处理的测试用例：${names.map((name) => autoidOf(Number(name.slice(-1)))).join('、')}。`), String(done.reply));
     for (const name of names) assert.ok(w.logs.includes(name + ' 的子代理没有交回结果'), w.logs.join('\n'));

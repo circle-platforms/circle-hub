@@ -9,9 +9,7 @@ import type {PlanSlots,PlanStep,PlanExpect,SlotProblem} from './slots.ts';
 export interface RegisterDefinition {name:string;block:string;step:number;object:string;cell?:boolean}
 export interface BlockMeta {raw:Record<string,unknown>;registers:Map<string,RegisterDefinition>;steps:Map<string,number>;deferred:Array<{pointer:string;missing:string;next_action:string;english:string}>}
 /** What is wrong with a block plan: message for the people who read the check on the Hub, english for the model that writes the plan. */
-export interface BlockProblem extends SlotProblem {english:string}
-/** The English text of a refusal that another function made; its Chinese one where that function has no other. */
-export const englishOf=(refusal:{message:string;english?:string}):string=>refusal.english??refusal.message;
+export type BlockProblem = SlotProblem;
 const normalized=new WeakMap<object,BlockMeta>();
 export const blockMeta=(slots:PlanSlots)=>normalized.get(slots);
 export function withoutModelIdentities(slots:PlanSlots):PlanSlots{const {command_identities:_ignored,...copy}=slots;const meta=normalized.get(slots);if(meta)normalized.set(copy,meta);return copy;}
@@ -81,7 +79,7 @@ export function readBlockSlots(value:Record<string,unknown>):{ok:true;slots:Plan
    const captured=meta.registers.get(block.from);
    if(!captured||captured.cell)issue(at+'/from','取一格必须引用本条前面保存的完整设备输出','SELECT_CELL has to read from the whole device output that an earlier block of this plan saved');
    if(block.call.args.length||Object.keys(block.call.keywords).length)issue(at+'/call','取一格的参数由已声明的表格和选择条件生成，call只写对象和方法','the arguments of SELECT_CELL are made from the declared `table` and the conditions in `select`: `call` has the object and the method only');
-   for(const problem of cellSelectionShapeProblems({table:block.table,column:block.column,select:block.select}))issue(at+problem.path,problem.message,englishOf(problem),problem.fix);
+   for(const problem of cellSelectionShapeProblems({table:block.table,column:block.column,select:block.select}))issue(at+problem.path,problem.message,problem.english,problem.fix);
    const step:PlanStep={...block.call,...cellArguments({table:block.table,column:block.column,select:block.select}),id,origin:at+'/call',block_kind:block.kind,description:typeof block.description==='string'?block.description:'按声明的行列结构取一格',input_register:block.from,cell_input:true,save_as:block.register,...(Array.isArray(block.author_step_refs)?{author_step_refs:block.author_step_refs}:{})};
    steps.push(step);meta.steps.set(id,steps.length);capture(block.register,id,steps.length,at+'/register',step.object,true);continue;
   }

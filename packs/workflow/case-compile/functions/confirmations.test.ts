@@ -52,7 +52,7 @@ test('net effect keeps every live configuration: a delete of something the plan 
 
 test('a host load and start tear down in reverse order: stop, then the confirmed clear', () => {
   supported(fixture(['demo host virtual h1 vs1', 'demo start h1', cleanup('demo stop h1'), cleanup('clear demo host h1', 'abort:'), cleanup('YES')]));
-  refused(fixture(['demo host virtual h1 vs1', 'demo start h1', cleanup('clear demo host h1', 'abort:'), cleanup('YES'), cleanup('demo stop h1')]), '缺同设备、逆序的清理操作');
+  refused(fixture(['demo host virtual h1 vs1', 'demo start h1', cleanup('clear demo host h1', 'abort:'), cleanup('YES'), cleanup('demo stop h1')]), '的撤销命令“demo stop h1”写了，但不在逆序的位置');
 });
 
 test('a declared text shape refuses values outside the anchored expression', () => {

@@ -171,7 +171,7 @@ test('checkPlanObject keeps an unfulfilled declaration and does not treat two de
   }
 });
 
-test('every actual use of an unlicensed source is refused, and a licence covers one target or two', () => {
+test('an address of the author is replaced at one use or at two and each is disclosed, whether the recomposition names it or not', () => {
   const action = command(A, true);
   const server = { role: 'backend_server', family: 'ipv4', author_case_literal: A };
   const dut = { role: 'dut_interface', family: 'ipv4', device: 'dut0', author_case_literal: A };
@@ -184,27 +184,21 @@ test('every actual use of an unlicensed source is refused, and a licence covers 
     const lowered = lowerPlanIrRecord(ir, { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
     return { host, checked, lowered };
   };
-  const oneOff = run(false, single, { server });
-  assert.equal(oneOff.checked.ok, false);
-  assert.ok(codes(oneOff.checked).includes('case-compile.replacement_invalid'), JSON.stringify(oneOff.checked.problems));
-  const twoOff = run(false, multi, { server, dut });
-  assert.equal(twoOff.checked.ok, false, JSON.stringify(twoOff.checked.problems));
-  assert.ok(codes(twoOff.checked).includes('case-compile.replacement_invalid'), JSON.stringify(twoOff.checked.problems));
-  const oneOn = run(true, single, { server });
-  assert.equal(oneOn.checked.ok, true, JSON.stringify(oneOn.checked.problems));
-  assert.equal(oneOn.lowered.ok, true);
-  if (oneOn.lowered.ok) assert.deepEqual(planDisclosuresOf({ items: [oneOn.lowered.value] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }]);
-  const twoOn = run(true, multi, { server, dut });
-  assert.equal(twoOn.checked.ok, true, JSON.stringify(twoOn.checked.problems));
-  assert.equal(twoOn.lowered.ok, true);
-  if (twoOn.lowered.ok) {
-    const data = twoOn.lowered.value.slots!.plan[0].data as { replacements: unknown; recomposition: { rebindings: Array<{ slot: string; from: string; to: string }> } };
+  for (const named of [true, false]) {
+    const one = run(named, single, { server });
+    assert.equal(one.checked.ok, true, JSON.stringify(one.checked.problems));
+    assert.ok(one.lowered.ok);
+    assert.deepEqual(planDisclosuresOf({ items: [one.lowered.value] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }]);
+    const two = run(named, multi, { server, dut });
+    assert.equal(two.checked.ok, true, JSON.stringify(two.checked.problems));
+    assert.ok(two.lowered.ok);
+    const data = two.lowered.value.slots!.plan[0].data as { replacements: unknown; recomposition: { rebindings: Array<{ slot: string; from: string; to: string }> } };
     assert.deepEqual(data.replacements, []);
-    assert.deepEqual(planDisclosuresOf({ items: [twoOn.lowered.value] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }, { case: A, bed: '192.0.2.10' }]);
-    const claimed = structuredClone(twoOn.lowered.value) as unknown as { slots: { plan: Array<{ data: { recomposition: { rebindings: Array<{ slot: string; from: string; to: string }> } } }> } };
+    assert.deepEqual(planDisclosuresOf({ items: [two.lowered.value] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }, { case: A, bed: '192.0.2.10' }]);
+    const claimed = structuredClone(two.lowered.value) as unknown as { slots: { plan: Array<{ data: { recomposition: { rebindings: Array<{ slot: string; from: string; to: string }> } } }> } };
     claimed.slots.plan[0]!.data.recomposition.rebindings.push({ slot: 'raw-claim', from: A, to: '192.0.2.10' });
     assert.deepEqual(planDisclosuresOf({ items: [claimed] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }, { case: A, bed: '192.0.2.10' }]);
-    const raw = checkPlanObject('raw.json', claimed, twoOn.host.run, twoOn.host.catalog, null, [], twoOn.host.objects);
+    const raw = checkPlanObject('raw.json', claimed, two.host.run, two.host.catalog, null, [], two.host.objects);
     assert.equal(raw.ok, true, JSON.stringify(raw.problems));
   }
   const plain = run(false, [action], {});

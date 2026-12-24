@@ -49,21 +49,22 @@ test('an address the author wrote in a string parameter or in a sentence is the 
     assert.ok(said(OFF, text).some((row) => row.code === 'case-compile.address_off_bed'), text);
   }
   // By value, never by spelling; an address is read whole.
-  const key = (text: string) => [...writtenAddresses([text])];
+  const key = (text: string) => [...writtenAddresses([text]).keys()];
   assert.deepEqual(key('"2001:DB8:1::116/128" 6'), key('2001:db8:1:0::116'));
   assert.equal(key('2001:db8::192.0.2.4').length, 1);
   assert.notDeepEqual(key('2001:db8::192.0.2.4'), key('2001:db8::1'));
   assert.deepEqual([key('a2001:db8:1::116x'), key('不是地址'), key('版本 1.2.3'), key('deed face')], [[], [], [], []]);
-  // What a replacement may replace is unchanged: an address the author only names in a sentence is not a source.
-  const replaced = said(ON, `应答里带 ${OFF}`, [{ case: OFF, bed: ON }]);
-  assert.ok(replaced.some((row) => row.code === 'case-compile.replacement_invalid'), JSON.stringify(replaced));
+  // The task of the writer asks for the name of every address of the author that one of the environment takes the place of, in a command or in a sentence, for the audit reads an exchange without a word as a changed
+  // value. Four plans of one compile were refused for having done so with the address of a client that only a sentence names.
+  const replaced = said(ON, `客户端使用${OFF}请求`, [{ case: OFF, bed: ON }]);
+  assert.ok(!replaced.some((row) => row.code === 'case-compile.replacement_invalid'), JSON.stringify(replaced));
 });
 
 test('a replacement may replace an address of the author’s commands, and is refused, not left unknown, for any other source', () => {
   const ok = checkAddresses(peer(ON, OFF, [{ case: OFF, bed: ON }]));
   assert.ok(!ok.some((row) => row.code === 'case-compile.replacement_invalid' || row.verdict === 'inconc'), JSON.stringify(ok));
   const rows = checkAddresses(peer(ON, OFF, [{ case: '203.0.113.9', bed: ON }]));
-  assert.ok(rows.some((row) => row.verdict === 'fail' && row.code === 'case-compile.replacement_invalid' && /替换的来源 203\.0\.113\.9 不是作者命令里的地址/.test(row.statement)), JSON.stringify(rows));
+  assert.ok(rows.some((row) => row.verdict === 'fail' && row.code === 'case-compile.replacement_invalid' && /替换的来源 203\.0\.113\.9 不是作者写过的地址/.test(row.statement)), JSON.stringify(rows));
   assert.ok(!rows.some((row) => row.verdict === 'inconc'), 'a plan error, not a missing maintainer fact');
 });
 

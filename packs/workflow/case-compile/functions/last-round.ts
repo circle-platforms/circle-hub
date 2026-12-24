@@ -37,7 +37,7 @@ export function stepsOf(plan: PriorPlanSnapshot): RunStep[] {
   });
 }
 
-const COUNTED = /(?:块|步骤|\bblocks?|\bsteps?|\bind(?:ex(?:es)?|ices))\s*#?(\d{1,4}(?:\s*(?:[、,，/]|和|与|及|and)\s*\d{1,4})*)/gi;
+const COUNTED = /(?:块|步骤|\bblocks?|\bsteps?|\bind(?:ex(?:es)?|ices))\s*#?(\d{1,4}(?:\s*(?:[、,，/~–—-]|和|与|及|至|到|and|to)\s*\d{1,4})*)/gi;
 /**
  * The steps that an audit names by their number in the plan as it was sent, by the names they have in the writer's file, and nothing where the two are the same. An audit reads the sent plan, which holds
  * what the program added: told of "block 38", the writer of a file with 23 steps took it for a step of another plan.
