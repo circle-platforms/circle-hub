@@ -12,7 +12,7 @@ import { basename, dirname, join } from 'node:path';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { COMMAND_CATALOG, QUOTE } from '../functions/test-support.ts';
 import { caseGroup, frozenRun, writeDownload } from './frozen-run.ts';
-import { assertStepName, stageOf, taskOf } from './step-names.ts';
+import { assertStepName, commandOf, stageOf, taskOf } from './step-names.ts';
 import { parseRunJobs } from '../functions/delivery.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
@@ -46,7 +46,7 @@ const batchPlanRunOf = (n: number, width = 2): string => 'run_01batchplanbatchpl
  * What a command of the flow writes: 'state' the state of the compile, 'alone' the state with the run or the round it points at, a tool by its name its own files, and 'reads' nothing that another command writes.
  */
 function kindOf(command: string): string {
-  const [, tool, sub] = /\/tools\/([a-z-]+\.ts)["']?(?: ([a-z-]+))?/.exec(command) ?? [];
+  const [tool, sub] = commandOf(command).split(' ');
   if (tool !== 'pipeline.ts') return tool === 'download-returns.ts' || tool === 'open-merge.ts' ? tool : 'reads';
   return ['resume', 'next', 'stop-case'].includes(sub!) ? 'state' : ['init', 'resume-judge', 'rework', 'apart', 'reopen', 'renew', 'set-aside', 'finish-scope'].includes(sub!) ? 'alone' : sub === 'checkpoint' ? sub : 'reads';
 }

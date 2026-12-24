@@ -16,7 +16,7 @@ test('S12 整条流程：二十多条用例被编写模型声明跳过、理由�
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动做完：' + JSON.stringify([ran.result.reason ?? ran.result.totals, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, { cases: 26, accepted: 2, failed: 0, unsettled: 0, unrun: 24 });
-  assert.ok(ran.commands.some((one) => /回答第 \d+\/\d+ 段/.test(one.label)), '有回答长过客户端交回的长度，分段读了回来');
+  assert.ok(ran.commands.some((one) => one.ran === 'pipeline.ts answer'), '有回答长过客户端交回的长度，分段读了回来');
   assert.deepEqual(ran.submissions, [2], '写出来的两条上了机');
   for (const id of skipped) assert.equal(ran.agents.filter(label => label.startsWith('编写 ') && label.endsWith(id)).length, 1, '主动跳过后没有重复派发');
 });

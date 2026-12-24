@@ -23,16 +23,16 @@ test('S12 whole flow: the commands of the product change while a batch is on the
   await bed.newerKnowledge();
 
   // The device comes to its end while the second launch waits for it. The case at the second place fails there and passes from then on.
-  const labels: string[] = [], [passed, failed] = ids as [string, string, string];
+  const commands: string[] = [], [passed, failed] = ids as [string, string, string];
   const fail = new Map<string, 'good' | 'bad'>([[failed, 'bad']]);
-  const second = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking, onCommand: (label) => {
-    if (labels.length === 0) { bed.gateway.behaviour.verdict = fail; bed.gateway.behaviour.log.set(failed, 'synthetic interval was not applied on pool-a ' + failed); }
-    if (label.startsWith('等测试执行结果') && !labels.some((one) => one.startsWith('等测试执行结果'))) setTimeout(() => { bed.gateway.behaviour.working = false; }, 3_000);
-    if (label.startsWith('合并')) fail.clear();
-    labels.push(label);
+  const second = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking, onCommand: (command) => {
+    if (commands.length === 0) { bed.gateway.behaviour.verdict = fail; bed.gateway.behaviour.log.set(failed, 'synthetic interval was not applied on pool-a ' + failed); }
+    if (command === 'download-returns.ts' && !commands.includes(command)) setTimeout(() => { bed.gateway.behaviour.working = false; }, 3_000);
+    if (command === 'open-merge.ts') fail.clear();
+    commands.push(command);
   } });
   assert.deepEqual([second.result.status, second.result.totals], ['done', all(3)], JSON.stringify(second.result).slice(0, 1500));
-  assert.deepEqual(labels.slice(0, 7), ['读状态', '检查资料有没有更新', '等测试执行结果（第 1 段）', '读状态', '准备失败分析 01', '记下失败分析 01', '手册或用例重组工作流有了新版本，带着没受影响的接着做']);
+  assert.deepEqual(commands.slice(0, 7), ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts renew']);
   const agents = second.agents.map((label) => label.split(' ').slice(0, 2).join(' '));
   assert.deepEqual([agents[0], agents.filter((label) => label.startsWith('编写 ')), agents.filter((label) => label.startsWith('重组 '))], ['失败分析 01', ['编写 01'], []], 'the two that passed keep their plans: ' + agents.join(', '));
   const state = json(join(first.folder, 'pipeline.json')) as { renewed: number; cases: Array<{ autoid: string; k: string; prior?: Array<{ returns: string; notes?: string }> }> };

@@ -17,6 +17,13 @@ export function taskOf(name: string): string {
   throw new Error('no stage has a subagent of this name: ' + name);
 }
 
+/** What a command of the flow runs: a tool, with its subcommand where it has one, as in `pipeline.ts note`. */
+export function commandOf(command: string): string {
+  const [, tool, subcommand] = /\/tools\/([a-z-]+\.ts)["']?(?: ([a-z][a-z-]*))?/.exec(command) ?? [];
+  assert.ok(tool, 'no tool of the flow: ' + command);
+  return subcommand === undefined ? tool : tool + ' ' + subcommand;
+}
+
 /** What nobody but the authors of the flow understands, and the words that the glossary has replaced: 份 is said of a workbook, 审核 of an audit. */
 const INNER = /批|计划|返工|审计|流水线|检查点|状态|\brun_|\b(?:resume|next)\b/;
 /** Every step that people see says what is being done. Circle takes 正在 off a step that is over: what is left has to be a name too. */

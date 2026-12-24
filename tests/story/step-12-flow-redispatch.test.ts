@@ -105,7 +105,7 @@ test('S12 the failure analyses of two batches: an analyst that brings no answer 
   assertLastIsDelivered(run);
   const asked = run.agents.filter(shown => shown.startsWith('失败分析 ')).map(label);
   assert.deepEqual(asked.toSorted(), ['失败分析 03', '失败分析 05', '失败分析 ' + size]);
-  assert.equal(run.commands.filter(one => one.label.startsWith('记下失败分析 ') && one.code === 0).length, 1);
+  assert.equal(run.commands.filter(one => one.ran === 'pipeline.ts note' && one.code === 0).length, 1);
   const rows = state(run).cases, row = (at: number) => rows.find((one: { autoid: string }) => one.autoid === cases[at]!.autoid);
   assert.ok(existsSync(join(run.folder, row(size).prior[0].notes, row(size).plan.index + '.json')));
   // A call that brought no answer says nothing of the case, so it is not recorded as an analysis that could not be had.
@@ -126,7 +126,7 @@ test('S12 失败分析交回了不能通过检查的结论，不再询问相同�
   noPackRestart(run);
   assert.deepEqual([run.result.totals, run.submissions], [all(4), [4, 3, 4]]);
   assert.deepEqual(run.agents.filter(shown => shown.startsWith('失败分析 ')).map(label).sort(), ['失败分析 00', '失败分析 01', '失败分析 02']);
-  const noted = run.commands.filter(one => one.label.startsWith('记下失败分析 '));
+  const noted = run.commands.filter(one => one.ran === 'pipeline.ts note');
   assert.equal(noted.length, 3);
   assert.equal(noted.filter(one => one.code !== 0).length, 1);
   const casesAfter = state(run).cases;
