@@ -84,9 +84,10 @@ const shown = (label, autoid) => { const [stage, k] = label.split(' '); return n
 const shownEnd = (label) => { const [stage, k] = label.split(' '); return SHOWN[stage].ended(k) }
 // The pipeline's name of a task as people say it, in the log and in the reason of a stop.
 const taskName = (label) => label.replace(/^审计/, '审核')
-// The workbook that the round is at: by its number where the round has several, else by what is in it.
-const bookOf = (s) => (s.merge.batch !== undefined ? '第 ' + s.merge.batch + ' 份' : s.whole?.under_way ? '全部用例' : '自动化用例')
-const excelOf = (s) => bookOf(s) + (s.merge.batch === undefined && s.whole?.under_way ? '的' : '') + ' Excel'
+// The workbook that the round is at: the one of all cases, its number where the compile has several, or the only one.
+const ofAll = (s) => s.whole?.under_way === true && s.whole.books === 1
+const bookOf = (s) => (ofAll(s) ? '全部用例' : s.merge.batch !== undefined ? '第 ' + s.merge.batch + ' 份' : '自动化用例')
+const excelOf = (s) => bookOf(s) + (ofAll(s) ? '的' : '') + ' Excel'
 // The steps of the merge tool (tools/open-merge.ts), by what each does.
 const MERGE_STEP = { start_plan_run: '创建这一份的脚本编写运行', submit_plan: '把自动化用例交给 Hub 检查', build_and_upload_workbook: '生成 Excel', start_merge_run: '创建脚本合并运行', submit_merge: '把 Excel 交给 Hub 检查' }
 // What is done under new versions of the workflows or the manuals with what the compile has.
