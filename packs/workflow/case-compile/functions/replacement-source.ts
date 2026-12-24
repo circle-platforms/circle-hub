@@ -109,7 +109,7 @@ export function replacementSourceRefusal(input: ReplacementInput): Refusal {
   const more = [`The program writes the replacements from author_case_literal of the address bindings, and takes only the address parameters that the locked command tree reads in the author's own commands (${allowed.length} here); it looks for no address in prose by its form`];
   if (commands.length) {
     const shown = commands.slice(0, 2).map((place) => `作者动作 ${place.atom ?? '（记录没标）'} 的改写命令“${place.text}”（${place.at}）`);
-    also.push(`${source} 出自重组记录：${shown.join('；')}${commands.length > 2 ? `；另有 ${commands.length - 2} 处` : ''}${documentation ? '；这是重组模型填的文档保留地址，作者没有写过' : ''}`);
+    also.push(`${source} 出自重组记录：${shown.join('；')}${commands.length > 2 ? `；另有 ${commands.length - 2} 处` : ''}${documentation ? '；这是用例重组子代理填的文档保留地址，作者没有写过' : ''}`);
     more.push(`${source} comes from the recomposition record: ${commands.slice(0, 2).map((place) => `the rewritten command "${place.text}" (${place.at}) of ${place.atom ? `the author's action ${place.atom}` : 'an action that the record does not name'}`).join('; ')}${commands.length > 2 ? `; and ${commands.length - 2} more` : ''}${documentation ? '. The recomposer filled in this address, which is reserved for documentation; the author wrote none' : ''}`);
   }
   if (sentences.length) {

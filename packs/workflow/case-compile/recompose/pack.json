@@ -40,8 +40,8 @@
     },
     {
       "path": "functions/branch-notes.ts",
-      "sha256": "8ac7e952828a55e5c047084026f8cfca48756227b41503ed8c9be05047f37bb9",
-      "size": 1456
+      "sha256": "d63166d4446bcf1e7c1e82cfbaeb8d5fe19a19eb9db7d6e25ec3e56e094eb064",
+      "size": 2037
     },
     {
       "path": "functions/canonical-json.ts",
@@ -125,8 +125,8 @@
     },
     {
       "path": "functions/local-checks.ts",
-      "sha256": "03d3bd41832fd99e6b13098488a86136636bfc5adc6a8ba9c92c616e12a2f9d8",
-      "size": 20597
+      "sha256": "28a0ece1354fe9190c4921e59b84a0dea7cceb36cfcc08a7cd00bd548d6b3ee2",
+      "size": 21570
     },
     {
       "path": "functions/project.ts",
@@ -135,8 +135,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "79cd0c8a36a0af25d58b1106cc816935b76357bd6d9f2fbb15ef3beffd7f609c",
-      "size": 70135
+      "sha256": "597b5e295c6aec7d9ca1355a13d7e34fa96345e1eb31f0c289c97cdaea5ab67c",
+      "size": 73653
     },
     {
       "path": "functions/recompose-evidence.ts",
@@ -145,8 +145,8 @@
     },
     {
       "path": "functions/record-notes.ts",
-      "sha256": "ef4d2561b4f478bd40ba9f7cf80b784d52926611bc4ba623b8945a66a8c11a23",
-      "size": 2279
+      "sha256": "e8ff7c08b36672d26c02402f7674f7264b983af67fa959fa21ff0690088967fe",
+      "size": 2678
     },
     {
       "path": "functions/record-place.ts",
@@ -177,6 +177,11 @@
       "path": "functions/source-materials.ts",
       "sha256": "6f2b5f63e66228242931ff59221ff820175f6bf947ea380602a61db8270459f4",
       "size": 10648
+    },
+    {
+      "path": "functions/specification-quote.ts",
+      "sha256": "ff58fe4208bbdd0b5ca9dee1cd979906644990826587cf318a91b5e1b55066de",
+      "size": 1837
     },
     {
       "path": "functions/subject.ts",
@@ -225,8 +230,8 @@
     },
     {
       "path": "slots.schema.json",
-      "sha256": "5d2e8ce4726feb3601c0965ff35a1fa5c6a8043820e68bac3840840f1aca040e",
-      "size": 42727
+      "sha256": "a286002c3f43cf51380f33b5ce9e36987731e86870bcfe4dbb24baf7feda5de2",
+      "size": 42981
     },
     {
       "path": "tables/codes.json",
@@ -240,8 +245,8 @@
     },
     {
       "path": "tables/recompose-codes.json",
-      "sha256": "18fe245db527ba1679ad55262b5cb4e1190f154251309621c9d7126ef99e5de7",
-      "size": 1778
+      "sha256": "c3e49e0867ddad5fe44feed15873fde52c80436496251fbfb8702c40c3e90c56",
+      "size": 1749
     },
     {
       "path": "tables/recompose-format.json",
@@ -250,8 +255,8 @@
     },
     {
       "path": "tables/recompose-record.schema.json",
-      "sha256": "3a2935f5b241c6635765ecf1de10c51128a755a12a5d41a6919c787eeeb5e4c1",
-      "size": 34971
+      "sha256": "3bbf493eff2df629142836c3f4bb0d0c3d54c0b945d6c4accb50642b137dbb5f",
+      "size": 35177
     },
     {
       "path": "tools/check-record.cli.json",
@@ -260,8 +265,8 @@
     },
     {
       "path": "tools/check-record.ts",
-      "sha256": "18db65cba75bee355eeb1f7c45775448ae90b71bff8235f65172aa2a914851be",
-      "size": 14782
+      "sha256": "2c923cf6a257b0691dbc394dc78b06e31e591181afa8cb1d5e50b90f86690b1a",
+      "size": 14957
     },
     {
       "path": "tools/download-run.cli.json",
@@ -275,8 +280,8 @@
     },
     {
       "path": "tools/record-file.md",
-      "sha256": "9b0a2aca66637f8b2c596b369c62dcc01dc628a771f9827020f453edf7306244",
-      "size": 6509
+      "sha256": "653a439f20b7de740fb03bde75007c18f3f88d9bbb9ed748cb0860cea0115bdc",
+      "size": 6660
     },
     {
       "path": "tools/submit-records.cli.json",
@@ -285,8 +290,8 @@
     },
     {
       "path": "tools/submit-records.ts",
-      "sha256": "454020c2e08e4f27bca5497903dde1ed03a41b64c49181bb39b356c568e68875",
-      "size": 28500
+      "sha256": "77e6ae2a05026028332532739b23d521ba7060f65fd9cc7c24aa2e421b2f6958",
+      "size": 28516
     },
     {
       "path": "workflow.json",
