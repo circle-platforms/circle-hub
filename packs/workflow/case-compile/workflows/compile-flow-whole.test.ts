@@ -35,7 +35,7 @@ test('when every case has passed, all cases run in one workbook on the records o
   assert.equal(calls(w, 'submit-records.ts').filter((call) => call.includes(WHOLE_RECOMPOSE_RUN)).length, 1);
   assert.deepEqual(calls(w, 'open-compile.ts').map((call) => [call.includes('--recompose-run ' + WHOLE_RECOMPOSE_RUN), call.includes('--whole ')]), [[true, true]]);
   assert.deepEqual([w.delivered.length, cases.map((c) => c.stage)], [1, ['ready', 'ready', 'ready', 'ready']]);
-  assert.ok(w.logs.some((line) => line.startsWith('第 1 次整份执行：4 条用例合成 1 份自动化用例 Excel')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.startsWith('第 1 次把全部用例合在一起执行：4 条用例合成 1 份 Excel。')), w.logs.join('\n'));
   assert.deepEqual(waitedFor(w), ['第 1 份', '第 2 份', '全部用例']);
 });
 
@@ -110,7 +110,7 @@ test('when none of three whole runs passes, the workbooks are delivered as they 
   assert.deepEqual(cases.map((c) => [c.stage, c.passed_in, c.part]), [['ready', 'returns-1', undefined], ['ready', 'returns-1', undefined], ['ready', 'returns-1-b2', undefined], ['ready', 'returns-1-b2', undefined]]);
   assert.equal(plan('02'), passed);
   assert.deepEqual(state().whole_aside, [...w.merges.keys()].slice(2));
-  assert.ok(w.logs.some((line) => line.startsWith('第 3 次整份执行没有全部通过（没有通过：02），不再整份执行，各批分别整份执行后交付。')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.includes('第 3 次把全部用例合在一起执行，1 条没有通过（用例 ' + autoidOf(2) + ' 合成用例 02）；不再合在一起执行，用各份分开执行时通过的 Excel 交付')), w.logs.join('\n'));
 });
 
 test('a case that the user ruled a defect of the device for its failure in a whole run is delivered as it had passed when the whole is given up, and the ruling stays with that run', async () => {
@@ -135,7 +135,7 @@ test('where one workbook of all cases would take longer than a job may, there is
   assert.equal((await w.run(startArgs())).status, 'done');
   const { whole, plan_history } = state();
   assert.deepEqual([workbooks(w), whole!.result, whole!.why, plan_history ?? []], [['01', '23'], 'none', { kind: 'time', seconds: 4914, limit: 2400 }, []]);
-  assert.ok(w.logs.some((line) => line.startsWith('全部用例合成一份要执行约 82 分钟，超过这套测试环境一次执行的时限 40 分钟，所以没有整份执行。')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.startsWith('全部用例合在一起要执行约 82 分钟，超过这套测试环境一次执行的时限 40 分钟，所以没有这样执行。')), w.logs.join('\n'));
   assert.deepEqual([calls(w, 'open-batch.ts').some((call) => call.includes('--whole')), calls(w, 'open-compile.ts')], [false, []]);
 });
 
@@ -145,7 +145,7 @@ test('a whole run goes ahead where it is not known how long its workbooks took, 
   const { whole, cases } = state();
   assert.deepEqual([workbooks(w), whole!.n, whole!.not_passed, whole!.result, whole!.why, whole!.missed], [['01', '23', '0123'], 1, 1, 'failed', { kind: 'cut', limit: 2400 }, ['01']]);
   assert.deepEqual([cases.map((c) => c.passed_in), startsOf(w, '失败分析')], [['returns-1', 'returns-1', 'returns-1-b2', 'returns-1-b2'], []]);
-  assert.ok(w.logs.some((line) => line.startsWith('全部用例合成一份执行，到了这套测试环境一次执行的时限 40 分钟还没有执行完')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.includes('全部用例合在一起执行时，到了这套测试环境一次执行的时限 40 分钟还没有执行完')), w.logs.join('\n'));
 });
 
 test('what one workbook cannot hold runs in as few as can, each as a whole, and one of them that has passed does not run again', async () => {
@@ -159,7 +159,7 @@ test('of two whole workbooks the one that passed stays, and the cases of the one
   assert.equal((await w.run(startArgs())).status, 'done');
   const { whole, cases } = state();
   assert.deepEqual([workbooks(w), whole!.result, whole!.passed, whole!.missed], [['01', '23', '45', '67', '0123', '4567', '4567', '4567'], 'failed', 1, ['05']]);
-  assert.ok(w.logs.some((line) => line.startsWith('第 3 次整份执行没有全部通过（没有通过：05），不再整份执行，各批分别整份执行后交付，整份通过的 1 份照这样交付。')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.includes('第 3 次把全部用例合在一起执行，1 条没有通过（用例 ' + autoidOf(5) + ' 合成用例 05）；不再合在一起执行，已经全部通过的 1 份照这样交付，其余用例用各份分开执行时通过的 Excel 交付')), w.logs.join('\n'));
   assert.deepEqual(cases.map((c) => c.part), [5, 5, 5, 5, undefined, undefined, undefined, undefined]);
   // The run of the first of them holds, and the three of the other are set aside.
   assert.deepEqual(state().whole_aside, [...w.merges.keys()].slice(5));
@@ -182,7 +182,7 @@ test('where the Hub does not take the workbook of all cases, the compile deliver
     const { whole, cases } = state(), why = whole!.why as { kind: string; said: string };
     assert.deepEqual([w.deviceRuns.n, whole!.n, whole!.result, why.kind, cases.map((c) => c.stage), cases.map((c) => c.part)], [2, opened, 'none', 'refused', ['ready', 'ready', 'ready', 'ready'], [undefined, undefined, undefined, undefined]]);
     assert.ok(why.said.length > 0 && (options.unjudged === undefined || why.said.includes(UNJUDGED)), why.said);
-    assert.ok(w.logs.some((line) => line.startsWith('全部用例合成一份以后没有通过检查，所以没有整份执行。')), w.logs.join('\n'));
+    assert.ok(w.logs.some((line) => line.includes('全部用例合在一起的 Excel 没有通过检查，所以没有合在一起执行。')), w.logs.join('\n'));
   }
 });
 
@@ -190,7 +190,7 @@ test('a hand-in that the Hub is still judging when one command has waited its ti
   let asked = 0;
   const w = await world({ intercept: (tool, words) => (tool === 'open-merge.ts' && words.includes('3') && ++asked === 2 ? { code: 0, output: JSON.stringify({ name: 'operations/merge/x', done: false, metadata: { schema: 'open-merge-operation@1', step: 'submit_plan', next_step: 'submit_plan', still_judging: true, poll_interval_seconds: 0 } }) } : undefined) });
   assert.equal((await w.run(startArgs())).status, 'done');
-  assert.deepEqual([workbooks(w), w.logs.filter((line) => line === 'Hub 还没有检查完这一份的自动化用例，接着等').length], [['01', '23', '0123'], 1]);
+  assert.deepEqual([workbooks(w), w.logs.filter((line) => line === '正在等 Hub 检查完全部用例').length], [['01', '23', '0123'], 1]);
 });
 
 test('a plan written for the whole run that the Hub judges wrong goes back to a writer, as at any merge', async () => {
@@ -254,7 +254,7 @@ test('a workbook of all cases that the devices never get ends the last step at t
   assert.equal((await w.run(startArgs())).status, 'done');
   const { whole, cases } = state();
   assert.deepEqual([w.deviceRuns.n, whole!.result, whole!.why, whole!.missed, cases.map((c) => c.stage)], [2, 'none', { kind: 'unsent', said: '合成：没有登记基线' }, [], ['ready', 'ready', 'ready', 'ready']]);
-  assert.ok(w.logs.some((line) => line.startsWith('全部用例合成一份以后没有发到设备，所以没有整份执行。原因：合成：没有登记基线')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.includes('全部用例合在一起的 Excel 没有发到设备，所以没有合在一起执行。原因：合成：没有登记基线')), w.logs.join('\n'));
 });
 
 test('a case that the user brings back after the whole run passes by itself first, and then all cases run in one workbook again, also where that had been given up', async () => {

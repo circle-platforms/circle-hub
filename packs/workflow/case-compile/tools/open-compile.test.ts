@@ -155,7 +155,7 @@ test('a rework plan run reuses the accepted recompose run, and scope/exclude/aut
   const written = await read('open-compile.json');
   assert.deepEqual([written.scope, written.exclude], [scope, ['990000000000000009', '990000000000000008']]);
   assert.deepEqual(JSON.parse(given.out.trimEnd().split('\n')[1]!), written);
-  assert.deepEqual(JSON.parse(given.out.trimEnd().split('\n').at(-1)!), { schema: 'open-compile-ready@1', recompose_run: RECOMPOSE, plan_run: PLAN });
+  assert.deepEqual(JSON.parse(given.out.trimEnd().split('\n').at(-1)!), { schema: 'open-compile-ready@1', recompose_run: RECOMPOSE, plan_run: PLAN, cases: 2, batches: 1 });
   assert.deepEqual(scopedHub.calls.filter((c) => c.name === 'start_run').map((c) => c.args.parameters), [{ scope }, { scope, exclude: ['990000000000000009', '990000000000000008'] }]);
 
   for (const [name, flags, count] of [['scope-only', ['--scope', at('scope.json')], 4], ['exclude-only', ['--exclude', scope.cases[0]!], 3]] as const) {

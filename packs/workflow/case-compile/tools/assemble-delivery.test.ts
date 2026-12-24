@@ -1848,7 +1848,7 @@ test('where no run of all cases in one workbook passed, the workbooks that had p
   assert.deepEqual(totals, { cases: 3, accepted: 3, failed: 0, unsettled: 0, unrun: 0 });
   assert.deepEqual(summary.pass_volume.workbooks.map((one: { file: string; run: string; sha256: string }) => [one.file, one.run, one.sha256]), [['case.xlsx', FINAL, sha256(plan2.workbook)], ['case-1.xlsx', OTHER_VER, sha256(other.workbook)]]);
   assert.deepEqual(summary.whole_run, { runs: 3, result: 'failed', missed: [CASES[1]], set_aside: [WHOLE] });
-  assert.match(report, new RegExp('执行了 3 次，没有一次全部通过，所以交付的是分别执行通过的文件。整份执行时没有通过的用例：' + CASES[1]));
+  assert.match(report, new RegExp('把全部用例合在一起执行了 3 次，没有一次全部通过。交付的是分开执行时通过的 Excel。合在一起执行时没有通过的用例：' + CASES[1]));
   // As long as the whole is not given up, what failed in it takes the case, and the workbook it had passed in, from the delivery.
   assert.deepEqual((await deliver('under-way', { [CASES[1]]: NOTES[CASES[1]] })).totals, { cases: 3, accepted: 2, failed: 1, unsettled: 0, unrun: 0 });
 });

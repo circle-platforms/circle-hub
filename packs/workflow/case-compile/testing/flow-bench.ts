@@ -13,6 +13,7 @@ import { SYSEXITS } from '../functions/sysexits.ts';
 import { COMMAND_CATALOG, QUOTE } from '../functions/test-support.ts';
 import { caseGroup, frozenRun, writeDownload } from './frozen-run.ts';
 import { assertStepName, commandOf, stageOf, taskOf } from './step-names.ts';
+import { assertScreen } from './screen-lines.ts';
 import { parseRunJobs } from '../functions/delivery.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
@@ -264,7 +265,7 @@ export async function makeWorld(options: Options = {}) {
         opens++;
         const judge = at(argv, '--judge'), booking = at(argv, '--booking') ?? BOOKING, product = at(argv, '--product') ?? 'widget', build = at(argv, '--build') ?? 'Fixture_Build_A';
         await writeJson(out, record({ product, build, booking, plan_run: planRunOf(opens, digits), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(judge ? { judge } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
-        const readySignal = JSON.stringify({ schema: 'open-compile-ready@1', recompose_run: RECOMPOSE_RUN, plan_run: planRunOf(opens, digits) });
+        const readySignal = JSON.stringify({ schema: 'open-compile-ready@1', recompose_run: RECOMPOSE_RUN, plan_run: planRunOf(opens, digits), cases: count, batches: totalBatches });
         return { code: 0, output: [...(options.openNotes?.() ?? []), '就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRunOf(opens, digits) + '，共 ' + count + ' 条用例。\n' + readFileSync(out, 'utf8') + '\n' + readySignal].join('\n') };
       }
       if (tool === 'download-run.ts') { await downloadRun(at(argv, '--out')!, at(argv, '--run')!, words[1]!.includes('/recompose/') ? 'recompose' : 'plan'); return { code: 0, output: JSON.stringify({ run: at(argv, '--run'), written: 3 }) }; }
@@ -453,7 +454,11 @@ export async function makeWorld(options: Options = {}) {
   if (options.card !== false) await writeFile('scope.md', '# 使用者原话，由主会话记录\n\n整份脑图。\n');
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
   const source = readFileSync(FLOW, 'utf8'), titles = new Set([...source.slice(0, source.indexOf('\n}\n')).matchAll(/\{ title: '([^']+)' \}/g)].map((m) => m[1]!)), body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', source.replace(/^export const meta = /, 'const meta = '));
-  return { dir, run: async (args: Record<string, unknown>) => (await body(agent, execute, args, (line: string) => logs.push(line), (title: string, said?: { total?: number }) => { assert.ok(titles.has(title), title); const stage = stageOf(title); phases.push(stage); if (said?.total !== undefined) totals[stage] = said.total; })) as Record<string, unknown>, commands, labels, logs, phases, totals, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, exported, most: () => most, source };
+  return { dir, run: async (args: Record<string, unknown>) => {
+    const before = logs.length, result = (await body(agent, execute, args, (line: string) => logs.push(line), (title: string, said?: { total?: number }) => { assert.ok(titles.has(title), title); const stage = stageOf(title); phases.push(stage); if (said?.total !== undefined) totals[stage] = said.total; })) as Record<string, unknown>;
+    assertScreen(logs.slice(before));
+    return result;
+  }, commands, labels, logs, phases, totals, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, exported, most: () => most, source };
 }
 
 /** Two commands can run side by side in the one process of a test, and each has an output of its own. */

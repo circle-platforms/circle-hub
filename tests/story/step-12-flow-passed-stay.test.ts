@@ -37,6 +37,6 @@ test('S12 whole flow: one case of each batch fails in round one and only those t
   const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
   const summary = json(join(delivery, 'delivery.json'));
   assert.deepEqual([summary.whole_run.runs, summary.whole_run.result, summary.whole_run.missed], [3, 'failed', [together]]);
-  assert.match(readFileSync(join(delivery, 'delivery_report.md'), 'utf8'), new RegExp('全部用例合成一份执行了 3 次，没有一次全部通过，所以交付的是分别执行通过的文件。整份执行时没有通过的用例：' + together));
+  assert.match(readFileSync(join(delivery, 'delivery_report.md'), 'utf8'), new RegExp('把全部用例合在一起执行了 3 次，没有一次全部通过。交付的是分开执行时通过的 Excel。合在一起执行时没有通过的用例：' + together));
   assert.deepEqual(await bed.held(), [], 'the test bed is released');
 });
