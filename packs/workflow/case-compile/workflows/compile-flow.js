@@ -919,8 +919,8 @@ async function compile() {
       g.waitingAsked = true; g.lastMark = ''
       // Those that brought no answer in this launch when they had been taken up already are for the next one.
       if (s.waiting.every((c) => g.unanswered[c.k] > 1)) return { event: 'next' }
-      try { log((await pipeline(['reopen --state ' + q(ctx.state), '--open ' + q(s.open), '--waiting yes', ...launchBooking(recorded)].join(' '), '接着做没有得到回答或判断的用例', s.judge, opening)).message) }
-      catch (error) { if (!(error instanceof Stop)) throw error; log('没有得到回答或判断的 ' + s.waiting.length + ' 条这次没有接着做：' + clip(error.message.split('。')[0], 300)) }
+      try { log((await pipeline(['reopen --state ' + q(ctx.state), '--open ' + q(s.open), '--waiting yes', ...launchBooking(recorded)].join(' '), '接着做先前留下的用例', s.judge, opening)).message) }
+      catch (error) { if (!(error instanceof Stop)) throw error; log('先前留下的 ' + s.waiting.length + ' 条这次没有接着做：' + clip(error.message.split('。')[0], 300)) }
       return { event: 'next' }
     },
     async merge_step(g) {

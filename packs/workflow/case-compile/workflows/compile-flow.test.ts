@@ -1946,7 +1946,7 @@ test('a compile of which the Hub judges nothing stops with what the Hub said and
 test('a run for the cases that wait which cannot be opened holds nothing back: the others are delivered, and the log says why', async () => {
   const w = await makeWorld({ cases: 2, ...delivers, unjudged: ({ cases, stage }) => (stage === 'merge' && cases.includes(autoidOf(1)) ? cases : undefined), gate: (tool) => (tool === 'open-compile.ts' ? { code: SYSEXITS.EX_DATAERR, stdout: '', stderr: '参数无效：合成：预订已经释放。换一个预订后重试。\n' } : undefined) }), done = await w.run(startArgs());
   assert.deepEqual([done.status, stages(), (done.excluded as unknown[]).length], ['done', ['ready', 'excluded'], 1], String(done.reason ?? ''));
-  assert.ok(w.logs.some((line) => line.startsWith('没有得到回答或判断的 1 条这次没有接着做：') && line.includes('合成：预订已经释放')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.startsWith('先前留下的 1 条这次没有接着做：') && line.includes('合成：预订已经释放')), w.logs.join('\n'));
 });
 
 const nameOf = (label: string): string => label.split(' ').slice(0, 2).join(' ');
