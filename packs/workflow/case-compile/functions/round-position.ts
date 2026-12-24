@@ -137,8 +137,14 @@ const handInCut = (c: { stage: string; after_record?: { taken?: true }; hand_in?
  */
 export interface SettledBatch { batch: number; without: string[]; unwritten: string[] }
 const unfinished = (c: CaseView): boolean => RUNNING.has(c.stage) || handInCut(c);
-/** Whether a case runs in this round: its plan is ready, and it has neither passed nor failed before. */
-const runsNow = (c: CaseView): boolean => c.stage === 'ready' && c.passed_in === undefined && c.passed_before === undefined && c.failed_in === undefined;
+/**
+ * Whether a case in play belongs to the run the compile is at. Any other has passed in an earlier run with the plan it has, or failed in this round before the rest of it was opened anew. What is left of a
+ * round is asked with this rule alone, here and in tools/pipeline.ts (rework, reopen): where no case in play is in the run, the round is over, whatever became of the merge of its last cases. Three steps that
+ * asked it each in its own way did not agree on a round whose cases had all gone to the devices while others were written, and every launch stopped at the same place (2026-12-24).
+ */
+export const inRun = (c: Pick<CaseView, 'passed_in' | 'failed_in'>): boolean => c.passed_in === undefined && c.failed_in === undefined;
+/** Whether a case runs in this round: its plan is ready, it is in the run, and it has not passed before a renewal. */
+const runsNow = (c: CaseView): boolean => c.stage === 'ready' && inRun(c) && c.passed_before === undefined;
 const casesOfRow = (rows: ReadonlyArray<Record<string, unknown>>, batch: number): string[] => rows.flatMap((row) => (Number(row.batch) === batch && Array.isArray(row.cases) ? row.cases.map(String) : []));
 /** The batches of a round (its open record) that are settled while others are not. None where the compile is one batch, and none where a judge refused the call for a case: the next launch asks it again. */
 export function settledBatches(cases: readonly CaseView[], open: unknown): SettledBatch[] {
@@ -201,10 +207,25 @@ async function mergesOf(round: string, planRun: string): Promise<BatchMerge[]> {
 
 /** Whether the workbook of a batch may be on the devices: its merge run is open. */
 const wentOut = (merges: readonly BatchMerge[], batch: number): boolean => merges.some((merge) => merge.batch === batch && (merge.run !== null || merge.started !== undefined));
-/** The batches of the round that have gone out and are not back. While one of them runs, the Hub refuses every read of the test environment. */
-export async function batchesOut(state: Pick<StateView, 'plan_dir' | 'plan_run'>): Promise<number[]> {
+/** The batches of the round whose merge run is open and that are not back. */
+async function batchesSent(state: Pick<StateView, 'plan_dir' | 'plan_run'>): Promise<number[]> {
   const round = roundDirectory(state.plan_dir), back = new Set((await roundReturns(round)).map((one) => one.batch)), merges = await mergesOf(round, state.plan_run);
   return merges.map((one) => one.batch).filter((batch) => wentOut(merges, batch) && !back.has(batch));
+}
+/**
+ * Those of them that are out for their test execution, as far as the files say: while one is, the Hub refuses every read of the test environment. One that the Hub did not send is not out until its plans
+ * go in once more, and the checkpoint names the directory for the returns of that hand-in before it is made.
+ */
+export async function batchesOut(state: Pick<StateView, 'plan_dir' | 'plan_run' | 'plan_history'>): Promise<number[]> {
+  const sent = await batchesSent(state), round = roundDirectory(state.plan_dir), unsent = sent.length ? await roundUnsentBatches(round) : null;
+  if (!unsent?.size) return sent;
+  const attempts = await batchDirs(round, RETURNS_PREFIX), checkpoint = await readJson(join(roundDirectories(state)[0]!, CHECKPOINT_FILE));
+  const { unsent_tries: tries, relaunch_resubmits: resubmits } = isRecord(checkpoint) ? checkpoint : {};
+  const again = [...Object.values(isRecord(tries) ? tries : {}).map((one) => (isRecord(one) ? one.dir : undefined)), ...Object.values(isRecord(resubmits) ? resubmits : {})];
+  return sent.filter((batch) => {
+    const last = attempts.filter((one) => one.batch === batch).at(-1);
+    return last === undefined || unsent.get(batch)?.dir !== last.dir || again.includes(dirOfBatch(round, RETURNS_PREFIX, last.n + 1, batch));
+  });
 }
 /**
  * The batches that can go to the devices while cases of the round are still written, the one that is there already first: those whose cases are all done, and those of which the last cases are still written
@@ -213,7 +234,7 @@ export async function batchesOut(state: Pick<StateView, 'plan_dir' | 'plan_run'>
 export async function batchesToSend(state: StateView): Promise<{ settled: number[]; partly: number[] }> {
   const open = state.volume || !state.cases.some(unfinished) || !state.open ? null : await readJson(state.open), can = settledBatches(state.cases, open);
   if (!isRecord(open) || !inBatches(open)) return { settled: [], partly: [] };
-  const round = roundDirectory(state.plan_dir), back = new Set((await roundReturns(round)).map((one) => one.batch)), merges = await mergesOf(round, state.plan_run), out = await batchesOut(state);
+  const round = roundDirectory(state.plan_dir), back = new Set((await roundReturns(round)).map((one) => one.batch)), merges = await mergesOf(round, state.plan_run), out = await batchesSent(state);
   const left = can.filter((one) => !back.has(one.batch) && !out.includes(one.batch)), size = (batch: number): number => casesOfRow(open.batches as Record<string, unknown>[], batch).length - left.find((one) => one.batch === batch)!.without.length;
   return { settled: [...out, ...left.filter((one) => !one.unwritten.length).map((one) => one.batch)], partly: left.filter((one) => one.unwritten.length > 0 && !merges.some((merge) => merge.batch === one.batch)).map((one) => one.batch).sort((a, b) => size(b) - size(a) || a - b) };
 }
@@ -442,7 +463,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const roundRecord = typeof state.open === 'string' && state.open !== '' ? await readJson(state.open) : null;
   const listed = isRecord(roundRecord) && Array.isArray(roundRecord.batches) ? roundRecord.batches.filter(isRecord) : [];
   const failedBefore = state.cases.filter((c) => c.stage === 'ready' && c.failed_in !== undefined);
-  const left = new Set(state.cases.filter((c) => c.stage === 'excluded' || c.passed_in !== undefined || c.failed_in !== undefined).map((c) => c.autoid));
+  const left = new Set(state.cases.filter((c) => c.stage === 'excluded' || !inRun(c)).map((c) => c.autoid)), nothingLeft = !inPlay.some(inRun);
   const batched = isRecord(roundRecord) && inBatches(roundRecord);
   const batchNumbers = batched ? listed.filter((b) => Number.isInteger(b.batch) && Array.isArray(b.cases) && b.cases.some((id) => !left.has(String(id)))).map((b) => Number(b.batch)) : [1];
 
@@ -464,7 +485,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const relaunchResubmits = isRecord(checkpoint) && isRecord(checkpoint.relaunch_resubmits) ? checkpoint.relaunch_resubmits : {};
   const settledUnsent = new Map<number, { batch: number; dir: string; index: Record<string, unknown> }>();
   // So is one that is alone in its round while cases that passed in earlier rounds wait for the delivery.
-  const waiting = inPlay.some((c) => c.passed_in !== undefined || c.failed_in !== undefined);
+  const waiting = inPlay.some((c) => !inRun(c));
   if (batched && (batchNumbers.length > 1 || waiting)) {
     for (const batch of batchNumbers) {
       if (returned.some((r) => r.batch === batch)) continue;
@@ -495,7 +516,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const leftOver = busy ? 0 : state.cases.filter((c) => runsNow(c) && merges.some((merge) => merge.run !== null && merge.without?.includes(c.autoid))).length;
   const complete = (returned.length > 0 || waiting && settledUnsent.size > 0) && batchNumbers.every(isBack);
   // Where nothing is left to run and some had failed before the rest was opened anew, the round is over with their returns.
-  const over = failedBefore.length > 0 && inPlay.every((c) => left.has(c.autoid)) ? { batch: at, dir: failedBefore[0]!.failed_in!, index: await readIndex(failedBefore[0]!.failed_in!) as Record<string, unknown> } : null;
+  const over = failedBefore.length > 0 && nothingLeft ? { batch: at, dir: failedBefore[0]!.failed_in!, index: await readIndex(failedBefore[0]!.failed_in!) as Record<string, unknown> } : null;
   const done = complete ? (returned.find((r) => r.batch === batchNumbers[0]) ?? returned[0] ?? settledUnsent.get(batchNumbers[0]!)!) : over;
   const ownAttempts = attempts.filter((a) => a.batch === at);
   let unsent = false;
@@ -566,7 +587,8 @@ export async function position(input: { state: string; open: string; recomposeDi
   const residueChecks = await deterministicResidueChecks({ round, planDir: state.plan_dir, openRecord: isRecord(record) ? record : null, done: done ? { dir: done.dir, index: { ...done.index, jobs: everyJob } } : null, unsent, unsentFacts, allPassed: ranPassed });
   const notesDir = join(round, NOTES_DIRECTORY);
   const have = (await readdir(notesDir).catch(() => [] as string[])).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort();
-  const unjudgedFile = run === null && latest !== undefined ? join(latest.dir, UNJUDGED_FILE) : undefined, waits = state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind));
+  // A batch of which no case is left in the run is not taken apart.
+  const unjudgedFile = run === null && latest !== undefined && !nothingLeft ? join(latest.dir, UNJUDGED_FILE) : undefined, waits = state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind));
   const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length;
   const already = state.cases.filter((c) => c.stage === 'ready' && c.passed_in === undefined && c.passed_before !== undefined).length;
   return {
