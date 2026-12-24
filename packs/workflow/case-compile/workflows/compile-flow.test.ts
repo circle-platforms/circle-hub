@@ -430,15 +430,17 @@ test('a run whose outcome the Hub does not know stops each launch with the job, 
   assert.deepEqual([done.status, workbooks(w), w.deviceRuns.n, [0, 1].map((n) => [writersOf(w, n).length, caseOf(n).device_rounds])], ['done', ['01', '01'], 1, [[1, undefined], [1, undefined]]], String(done.reason));
 });
 
-test('a launch under a newer pack that meets a run whose outcome the Hub does not know stops for it once and says the same, and the next one goes on without that run', async () => {
-  let changed: string[] = [];
-  const w = await makeWorld({ cases: 2, lost: (run) => (run === MERGE_RUN ? 'unknown' : undefined), inputs: () => ({ changed }) }), stopped = await w.run(startArgs());
-  changed = ['pack'];
-  const again = await w.run(startArgs());
-  assert.deepEqual([stopped.status, again.status, again.reason, inPipeline(w.commands, 'renew').length], ['stopped', 'stopped', stopped.reason, 0]);
-  const done = await w.run(startArgs());
-  assert.deepEqual([done.status, inPipeline(w.commands, 'renew').length, w.deviceRuns.n, w.resubmits.length], ['done', 1, 1, 0], String(done.reason));
-  assert.ok(w.logs.some((line) => line.startsWith('这一批没有结果可取，不再等，接着做：测试执行的结果未知，Hub 没有查清它在设备上做到了哪一步；请管理员在 Hub 上处置这次测试执行，处置以前这套测试环境不能再执行测试')), w.logs.join('\n'));
+test('a launch under a newer pack that meets a run whose outcome the Hub does not know stops for it once and says the same, and the next one goes on without that run, also where each launch sees it at work first', async () => {
+  for (const slices of [0, 1]) {
+    let changed: string[] = [];
+    const w = await makeWorld({ cases: 2, slices, lost: (run) => (run === MERGE_RUN ? 'unknown' : undefined), inputs: () => ({ changed }) }), stopped = await w.run(startArgs());
+    changed = ['pack'];
+    const again = await w.run(startArgs());
+    assert.deepEqual([stopped.status, again.status, again.reason, inPipeline(w.commands, 'renew').length], ['stopped', 'stopped', stopped.reason, 0]);
+    const done = await w.run(startArgs());
+    assert.deepEqual([done.status, inPipeline(w.commands, 'renew').length, w.deviceRuns.n, w.resubmits.length], ['done', 1, 1, 0], String(done.reason));
+    assert.ok(w.logs.some((line) => line.startsWith('这一批没有结果可取，不再等，接着做：测试执行的结果未知，Hub 没有查清它在设备上做到了哪一步；请管理员在 Hub 上处置这次测试执行，处置以前这套测试环境不能再执行测试')), w.logs.join('\n'));
+  }
 });
 
 test('of a batch whose outcome the Hub does not know a launch that ends while others are written says so too, and waits for it no longer', async () => {

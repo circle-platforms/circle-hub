@@ -467,8 +467,9 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted 
       stop.lost = lost.length > 0
       stop.noJob = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.ended) && metadata.ended.length === 0
       // What the tool said where no job is known to be at work: it came to nothing, never was, or cannot be read. A command the client did not run says nothing of it, and neither does one read
-      // that failed after this launch has seen the job at work: the next launch asks again.
-      if (!ran.rejected && !seen && !(Array.isArray(metadata?.ended) && metadata.ended.includes('running'))) stop.over = lost.length ? UNKNOWN_OUTCOME + '；' + SETTLE + '，' + HELD : String(op?.error?.message || firstLine(ran.output) || '退出码 ' + ran.code)
+      // that failed after this launch has seen the job at work: the next launch asks again. That its outcome is not known says the Hub itself, also of a job this launch has seen at work.
+      if (lost.length) stop.over = UNKNOWN_OUTCOME + '；' + SETTLE + '，' + HELD
+      else if (!ran.rejected && !seen && !(Array.isArray(metadata?.ended) && metadata.ended.includes('running'))) stop.over = String(op?.error?.message || firstLine(ran.output) || '退出码 ' + ran.code)
       throw stop
     }
     if (halted()) return null
