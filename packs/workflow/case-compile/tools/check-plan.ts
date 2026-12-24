@@ -829,9 +829,9 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
     parsed = whole.plan;
     // Not kept with the answer, whose key does not say what lies beside the plan.
     const told = (reply: CachedCheckReply): CachedCheckReply => {
-      if (!whole.advice.length) return reply;
+      if (!whole.advice.length && !unnamed.length) return reply;
       const payload = JSON.parse(reply.stdout) as Record<string, unknown>;
-      return { ...reply, stdout: JSON.stringify({ ...payload, advice: [...whole.advice, ...(Array.isArray(payload.advice) ? payload.advice : [])] }) + '\n' };
+      return { ...reply, stdout: JSON.stringify({ ...payload, advice: [...whole.advice, ...(Array.isArray(payload.advice) ? payload.advice : []), ...unnamed] }) + '\n' };
     };
     const ready = readyPlansBeside(args.file);
     const parsedItem = isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null;
@@ -890,12 +890,16 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
   }
 }
 
-/** The answer as a writer reads it: what is wrong stands first. What is for the auditor is left out, and so is the list of the checks, whose names and results disclosure has too: it was half of an answer without a problem. */
-function forWriter(stdout: string): string {
+/**
+ * The answer as a writer reads it: what is wrong stands first. What is for the auditor is left out, and so is the list of the checks, whose names and results disclosure has too: it was half of an answer without a problem.
+ * The counts of a draft are those of the plan as it is sent, with the steps that the program adds, and are left out too. A pointer has /steps/15 where `after` has 16, which is said where an answer names a step so: the two
+ * cost eight writers and analysts of 3.42.1 21,500 characters of thinking.
+ */
+export function forWriter(stdout: string): string {
   const said = JSON.parse(stdout) as PlanCheckResult & { mode?: string };
   if (said.mode !== 'plan') return stdout;
-  const { mode, ok, problems, absent_seen: _forTheAuditor, turned_networks: _inAdvice, hub_checks: _inDisclosure, ...rest } = said;
-  return JSON.stringify({ mode, ok, problems, ...rest }) + '\n';
+  const { mode, ok, problems, counts, absent_seen: _forTheAuditor, turned_networks: _inAdvice, hub_checks: _inDisclosure, ...rest } = said, at = /\/steps\/(\d+)/.exec(JSON.stringify([problems, rest]))?.[1];
+  return JSON.stringify({ mode, ok, problems, ...(at === undefined ? {} : { places: `A pointer counts from 0 and \`after\` from 1: /steps/${at} is step ${Number(at) + 1}.` }), ...rest, ...(said.ir_lowered ? {} : { counts }) }) + '\n';
 }
 
 export async function main(argv: string[]): Promise<number> {

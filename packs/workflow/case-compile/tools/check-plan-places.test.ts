@@ -3,7 +3,7 @@ import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {checkPlanObject,runCheckPlan,writerTerms} from './check-plan.ts';
+import {checkPlanObject,forWriter,runCheckPlan,writerTerms} from './check-plan.ts';
 import {listedEnglish,listed} from '../functions/refusal-form.ts';
 import {lowerPlanIrRecord} from '../functions/plan-ir.ts';
 import {readSlots} from '../functions/slots.ts';
@@ -48,6 +48,15 @@ test('a refusal names the step as the file has it: its position, the positions a
  assert.deepEqual(w.check(blocks([FILE,device('demo set 5'),device()])).hub_checks!.flatMap(row=>row.unread??[]).map(row=>row.pointer),['frozen item /fields/expected_nodes/0'],'a place outside the plan is told as it is');
  const echo=[FILE,device('demo set 5'),host('echo step 3 done'),device()],judged={after:3,text:'step 3 done',locator:LOCATOR,basis:'model_judgment',rationale:'x'};
  assert.deepEqual(said(w.check(flat(echo,{expects:[judged]}))),[['/expects/0/text','the text "step 3 done" stands in the command at /steps/2, whose output this assertion reads']],'what the text quotes from the plan is left as it is');
+});
+
+// `after` counts from 1 and a pointer from 0, and the counts had the steps the program adds: 21,500 characters of thinking of eight writers and analysts of 3.42.1.
+test('the answer a writer reads says how a pointer counts where it names a step by one, and gives no count of the plan as it is sent',()=>{
+ const w=world(),told=(plan:unknown)=>JSON.parse(forWriter(JSON.stringify({mode:'plan',...w.check(plan)}))) as Record<string,unknown>,wrong=[FILE,{...device(),method:'none'},device()];
+ const refused=told(flat(wrong));
+ assert.deepEqual([Object.keys(refused).slice(0,4),refused.places,'counts' in refused],[['mode','ok','problems','places'],'A pointer counts from 0 and `after` from 1: /steps/1 is step 2.',false]);
+ assert.deepEqual([told(blocks(wrong)).places,told(flat([device()])).places],[undefined,undefined],'a block has its id, and an answer that names no step needs no word on it');
+ assert.deepEqual(Object.keys(told(structuredClone(w.lower(flat(wrong))))).includes('counts'),true,'a plan in the form it is sent in has the steps that are counted');
 });
 
 test('a check of a step without output is told which step it names and what that step is',()=>{
