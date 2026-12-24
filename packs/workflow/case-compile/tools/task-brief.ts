@@ -1,9 +1,15 @@
 import { beforeThisCompile, deviceSaid, runsOfCase } from '../functions/device-said.ts';
 import { HOST_READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HOSTS_LEFT_FILE, keptLeft, leftForModels } from '../functions/host-left.ts';
-import { codeDigest } from './check-plan.ts';
+import { codeDigest, frozenConfig, loadRunObjects } from './check-plan.ts';
+import { keptRuns } from '../functions/device-runs.ts';
+import { stepsOf } from '../functions/last-round.ts';
+import { askedOf, outputTrial, pastRunsOf } from '../functions/output-trial.ts';
+import { readSlots } from '../functions/slots.ts';
+import { planDataOf } from '../functions/subject.ts';
 import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
-import { HOW_A_ROUND_RUNS, WHAT_STAYS_ON_A_HOST } from '../functions/failure-packet.ts';
+import { renderAnalystTask, type TextFile } from '../functions/analyst-task.ts';
+import { WHAT_STAYS_ON_A_HOST } from '../functions/failure-packet.ts';
 import { specificationSection, specificationsOf } from '../functions/specification.ts';
 import { fidelityScope } from '../functions/fidelity.ts';
 import { branchNoteLines } from '../functions/branch-notes.ts';
@@ -20,7 +26,9 @@ import {
   validateCompileBrief,
   carriedOver,
   commandPath,
+  policyOf,
   extractOriginalAtoms,
+  type BriefKnowledge,
   type CompileBriefV1,
 } from '../functions/authoring-brief.ts';
 import { buildCaseIdSet, type PriorAttributionItem } from '../functions/rework-history.ts';
@@ -523,6 +531,40 @@ async function readVerifiedRoleReferences(packReal: string, role: SubagentRoleSp
   return resolved;
 }
 
+/**
+ * What the plan that ran asks of a device output, tried on the outputs of the compile, in the words of the self-check of a plan. The writer may have been told it and kept his text, and an analyst was not told
+ * it. An analysis goes out without it where it cannot be computed.
+ */
+async function triedOnOutputs(cwd: ResolvedCwd, context: RunStructuredContext, run: FailurePacketBuilt['run'], own: string): Promise<string[]> {
+  const { knowledge, directory } = context, plan = run.record.plan;
+  try {
+    const frozen: unknown = JSON.parse(await readFile(join(directory, 'run.json'), 'utf8')), config = frozenConfig(frozen, await loadRunObjects(directory, frozen)), policy = policyOf(isRecord(frozen) ? frozen.command_policy : undefined), read = readSlots(planDataOf(JSON.parse(await readFile(join(cwd.canonical, run.record.planSource!), 'utf8'))));
+    if (!config?.valid || !policy || !knowledge || !plan || !read.ok) return [];
+    const places = { of: (command: string) => commandPath(knowledge, command), reads: (place: string) => policy.read_only.some((prefix) => place === prefix || place.startsWith(`${prefix}/`)) }, steps = stepsOf(plan);
+    const named = (pointer: string): string => { const [, kind, n] = /^\/(blocks|steps|expects)\/(\d+)/.exec(pointer) ?? [], step = kind === 'expects' ? steps.find((one) => one.at === read.slots.expects[Number(n)]?.after) : steps[Number(n)]; return step ? `Step ${step.own ?? step.name}` : 'A step'; };
+    const runs = await keptRuns({ root: cwd.canonical, run: directory, knowledge, code: codeDigest(new URL('../', import.meta.url)) });
+    return outputTrial(askedOf(read.slots, config.contract, config.profile, places), pastRunsOf(runs, places).map((one, n) => ({ ...one, returns: runs[n]!.returns })), own, named);
+  } catch { return []; }
+}
+
+const SECTIONS = 2;
+/** For each command the lines at which the look-up files have it: in the command tree, and in sections of the manual, those that describe it before those that name it. An analyst has grep alone, and searched ten times for what one look-up of a writer prints. */
+function commandPlaces(knowledge: BriefKnowledge, commands: readonly string[]): string[] {
+  const words = (path: string): string => decodeURIComponent(path.split('/').slice(2).join(' ')), manual = [...knowledge.nodes].filter(([path]) => !path.startsWith('/commands')).map(([path, node]) => ({ path, about: new Set(node.entries.flatMap((entry) => [entry.under, ...(entry.parameter?.commands ?? [])])), text: node.entries.map((entry) => entry.statement.replace(/[*\\]/g, '')).join('\n') }));
+  const at = (path: string): string[] => { const place = knowledge.lines.get(path); return place ? [`${place.file === 'commands.txt' ? 'tree' : 'manual'} ${place.line}-${place.line + place.count - 1}`] : []; };
+  return [...new Set(commands)].flatMap((path) => { const found = [...at(path), ...[...manual.filter((section) => section.about.has(words(path))), ...manual.filter((section) => !section.about.has(words(path)) && section.text.includes(words(path)))].slice(0, SECTIONS).flatMap((section) => at(section.path))]; return found.length ? [`\`${words(path)}\` ${found.join(', ')}`] : []; });
+}
+/** The files an analyst searches: it has grep and no look-up tool. 13 of 41 analysts looked for the manual, and four never found it. */
+async function lookUpFiles(cwd: ResolvedCwd, run: RunStructuredContext | null, commands: readonly string[]): Promise<string[]> {
+  if (!run) return [];
+  const sized = async (path: string): Promise<string | null> => { const st = await lstat(path).catch(() => null); return st?.isFile() ? `${relative(cwd.canonical, path)} (${sizeWords(st.size)})` : null; };
+  const manual = await sized(join(run.directory, 'knowledge', 'manual.txt')), tree = await sized(join(run.directory, 'knowledge', 'commands.txt')), hosts = (await readdir(join(cwd.canonical, HOST_READS_DIRECTORY)).catch(() => [] as string[])).filter((name) => /^(?:python|env)-/.test(name));
+  const product = [run.runMeta.product, run.runMeta.version].filter(Boolean).join(' ');
+  return [...(run.runMeta.build ? [`The locked build is ${run.runMeta.build}${product ? ` (${product})` : ''}.`] : []), ...(manual ? [`Its manual, with examples: ${manual}. The line above a passage has its reference, tree:...`] : []), ...(tree ? [`Its command tree, with the parameters and the level of each command: ${tree}.`] : []),
+    ...((places) => (places.length ? [`The commands of this plan, by the lines of the command tree and of the manual that have them: ${places.join('; ')}.`] : []))(run.knowledge ? commandPlaces(run.knowledge, commands) : []),
+    ...(hosts.length ? [`What is installed on the test hosts: ${HOST_READS_DIRECTORY}/python-<host>.txt and ${HOST_READS_DIRECTORY}/env-<host>.txt.`] : [])];
+}
+
 async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   brief: string;
   cwd: ResolvedCwd;
@@ -534,6 +576,8 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   scopeRelative: string;
   skillDir: string;
   packet: FailurePacketBuilt | null;
+  /** Texts the task names by a file of their own. */
+  texts: TextFile[];
 }> {
   const role = resolveSubagentRole(options.role);
   if (!role) {
@@ -682,13 +726,18 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const siblingFields = isRecord(siblingItem) && isRecord(siblingItem.fields) ? siblingItem.fields : {};
   const caseTitle = [compileBrief?.identity.title, siblingFields.title, isRecord(siblingItem) ? siblingItem.label : undefined].find((value): value is string => typeof value === 'string' && value.trim().length > 0);
   const scope = role.key === 'fidelity' ? undefined : fidelityScope(siblingFields);
-  let brief: string, passedLast = false;
+  const atoms = Array.isArray(siblingFields.source_atoms) ? siblingFields.source_atoms.filter(isRecord).filter((atom) => typeof atom.text === 'string' && atom.text.trim() !== '') : [];
+  // What a case has shown the others is in their returns alone: 75 cases read the same dozen commands, and each writer guessed at their words from its own last run.
+  const deviceWords = async (over: { passed?: false } = {}): Promise<string[]> => (runCtx ? deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge, code: codeDigest(new URL('../', import.meta.url)), ...over }) : []);
+  const before = role.key === 'fidelity' ? [] : await beforeThisCompile(cwd.canonical);
+  let brief = '', packet: FailurePacketBuilt | null = null, texts: TextFile[] = [];
+  const add = (lines: readonly string[]): void => { if (lines.length) brief += '\n\n' + lines.join('\n'); };
   if (role.key === 'plan') {
     const itemId = compileBrief?.identity.item_id ?? (isRecord(siblingItem) && typeof siblingItem.id === 'string' ? siblingItem.id : caseRef), latest = priorRounds?.at(-1);
     const runArg = options.runDir === undefined ? runCtx?.directory : resolveRunDirectory(options.runDir, cwd).relative;
     const hostRead = await resolveHostReadConfig(cwd, options, options.runDir === undefined ? runCtx?.directory : resolveRunDirectory(options.runDir, cwd).canonical, compileBrief), calls = runCtx?.allowedCalls ?? [], knowledge = runCtx?.knowledge ?? null;
     // A case whose plan passed after the last round of its history has no failure to mend.
-    const { last: passed, passes } = runCtx ? await runsOfCase({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge, code: codeDigest(new URL('../', import.meta.url)), failed: (priorRounds ?? []).map((one) => one.deviceEvidence?.logFile ?? null) }) : { last: null, passes: [] }; passedLast = passed !== null;
+    const { last: passed, passes } = runCtx ? await runsOfCase({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge, code: codeDigest(new URL('../', import.meta.url)), failed: (priorRounds ?? []).map((one) => one.deviceEvidence?.logFile ?? null) }) : { last: null, passes: [] };
     const sent = passed ? passed.sent : latest?.plan ? [...latest.plan.steps, ...latest.plan.blocks].filter((step) => Object.values(calls.find((call) => call.object === step.object && call.method === step.method)?.parameters ?? {}).includes('device_cli')).map((step) => step.commandText ?? '') : [];
     brief = renderWriterTask({
       autoid: compileBrief?.identity.autoid || caseRef, item: itemId, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem), round, out: outPath,
@@ -698,6 +747,25 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       tools: writerTools({ skillDir: packReal, run: runArg ?? '<run dir>', out: outPath, host: hostRead }),
       workDir: cwd.canonical, scope: scopeText, lines: [...sent, ...await askedCommands(cwd.canonical, options.priorNotes, outPath)],
     }, (line) => (knowledge === null || line.trim() === '' ? null : commandPath(knowledge, line)));
+    const said = await deviceWords(passed === null ? {} : { passed: false });
+    if (said.length) add(['## How a test execution runs', ...WHAT_STAYS_ON_A_HOST]);
+    add(said);
+    add(before);
+  } else if (role.key === 'attribute') {
+    // Decision 263. The analysis is handed its run: what the program can establish from the device returns of this round, checked against the files.
+    const packName = 'case-compile@' + String(JSON.parse(await readFile(join(packReal, 'pack.json'), 'utf8').catch(() => '{}')).version ?? '');
+    const made = await makeFailurePacket({ cwd: cwd.canonical, returnsHint: briefPath, outPath, caseIds, round, pack: packName, knowledge: runCtx?.knowledge ?? null, priorRounds: priorRounds ?? [], ...(runCtx ? { markers: runCtx.failureMarkers } : {}) });
+    if (!('skipped' in made)) packet = made;
+    const commands = [...(compileBrief?.materials.commands_and_manual.named_commands ?? []), ...(packet?.packet.commands ?? [])].map((command) => command.path);
+    const told = renderAnalystTask({
+      autoid: compileBrief?.identity.autoid || caseRef, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem),
+      rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling), round, limit: compileBrief?.identity.attempt_limit ?? streak?.attemptLimit ?? 0, brief: compileBrief ?? null, run: packet?.run ?? null, ...('skipped' in made ? { skipped: `${made.skipped}. The task was asked for ${briefPath}. In the index.json of device returns the row of a case names its \`log\` and its \`sessions\`, and has what the device did not take in \`syntax_rejected\` and \`execution_refused\`, with the measured length of a long name in \`names[].chars\`` } : {}), ...(options.note?.trim() ? { note: options.note.trim() } : {}),
+      rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), texts: join(dirname(outPath), `${basename(outPath, '.json')}.texts`), said: await deviceWords(), tried: runCtx && packet ? await triedOnOutputs(cwd, runCtx, packet.run, packet.packet.case.autoid) : [], workDir: cwd.canonical, scope: scopeText,
+      specifications: runCtx ? await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, asked: (packet?.run.asked ?? []).map((one) => one.path), knowledge: runCtx.knowledge }) : [], before,
+      left: runCtx ? leftForModels(keptLeft(await readFile(join(cwd.canonical, HOST_READS_DIRECTORY, HOSTS_LEFT_FILE), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null), runCtx.runMeta.run)) : [],
+      files: await lookUpFiles(cwd, runCtx, (packet?.packet.commands ?? []).map((command) => command.path)),
+    });
+    brief = told.text; texts = told.files;
   } else {
     const resolvedReferences = await readVerifiedRoleReferences(packReal, role);
     const frozenRunDir = options.runDir !== undefined && role.key === 'recompose' ? resolveRunDirectory(options.runDir, cwd).canonical : undefined;
@@ -719,54 +787,23 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       ...(priorRounds && streak ? { priorRounds, streak } : {}),
       ...(unrecordedAttribution ? { unrecordedAttribution } : {}),
     });
+    if (options.runDir !== undefined && role.key === 'recompose') {
+      const sourceDir = resolveRunDirectory(options.runDir, cwd);
+      const manifestStat = await lstat(join(sourceDir.canonical, 'sources.json')).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
+      if (manifestStat) {
+        const materials = await readSourceManifest(sourceDir.canonical);
+        const sized = async (path: string | null): Promise<{ bytes?: number }> => { if (path === null) return {}; const st = await lstat(join(cwd.canonical, path)).catch(() => null); return st?.isFile() ? { bytes: st.size } : {}; };
+        const rows: string[] = [];
+        for (const material of materials) {
+          const path = material.file === null ? null : join(sourceDir.relative, material.file);
+          rows.push(JSON.stringify({ slot: material.slot, reference: material.reference, path, ...(await sized(path)), ...(material.withheld ? { missing: material.withheld } : {}) }));
+        }
+        const record = await sized(join(sourceDir.relative, 'run.json'));
+        brief += '\n\n## Verified source files\nEach path is one file, some without an extension; read it with read_file.\n' + rows.join('\n') + (record.bytes === undefined ? '' : `\nRun record ${join(sourceDir.relative, 'run.json')} is ${sizeWords(record.bytes)} (full Hub frozen snapshot for programmatic checks); everything needed for this case is in the listed input files and lookup tool output.`);
+      } else brief += '\n\n## Missing source manifest\nsources.json is missing; don\'t guess local filenames from slot names. The coordinator needs to supply this run\'s source manifest.';
+    }
+    add(before);
   }
-  if (role.key === 'attribute') {
-    // The analyst judges a plan against what the author asked for; without the words it took a demand of the author for an addition of the writer.
-    const atoms = Array.isArray(siblingFields.source_atoms) ? siblingFields.source_atoms.filter(isRecord).filter((atom) => typeof atom.text === 'string' && atom.text.trim() !== '') : [];
-    if (atoms.length) brief += '\n\n## What the author wrote (verbatim; a demand below is the author\'s, not an addition of the plan)\n' + atoms.map((atom) => `- ${atom.kind === 'expectation' ? 'expected' : 'action'} ${String(atom.id ?? '')}: ${JSON.stringify(atom.text)}`).join('\n');
-  }
-  if (role.key === 'attribute' && runCtx?.runMeta.build) {
-    const product = [runCtx.runMeta.product, runCtx.runMeta.version].filter(Boolean).join(' '), texts: string[] = [];
-    // The role sends the analyst to the manual, and it has grep and no look-up tool: 13 of 41 analysts looked for the file, and four never found it.
-    for (const [what, name] of [['manual', 'manual.txt'], ['command tree', 'commands.txt']] as const) { const file = join(runCtx.directory, 'knowledge', name), st = await lstat(file).catch(() => null); if (st?.isFile()) texts.push(`${what} ${relative(cwd.canonical, file)} (${sizeWords(st.size)})`); }
-    brief += `\n\n## Locked build for this run\n\`${runCtx.runMeta.build}\`${product ? ` (${product})` : ''}: this is the \`build\` recorded in run.json—compare device-reported versions against it.${texts.length ? `\nIts ${texts.join(' and its ')}: search them with grep.` : ''}`;
-  }
-  if (options.runDir !== undefined && role.key !== 'plan') {
-    const sourceDir = resolveRunDirectory(options.runDir, cwd);
-    const manifestStat = await lstat(join(sourceDir.canonical, 'sources.json')).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
-    if (manifestStat) {
-      const materials = await readSourceManifest(sourceDir.canonical);
-      const sized = async (path: string | null): Promise<{ bytes?: number }> => { if (path === null) return {}; const st = await lstat(join(cwd.canonical, path)).catch(() => null); return st?.isFile() ? { bytes: st.size } : {}; };
-      const rows: string[] = [];
-      for (const material of materials) {
-        const path = material.file === null ? null : join(sourceDir.relative, material.file);
-        rows.push(JSON.stringify({ slot: material.slot, reference: material.reference, path, ...(await sized(path)), ...(material.withheld ? { missing: material.withheld } : {}) }));
-      }
-      const record = await sized(join(sourceDir.relative, 'run.json'));
-      brief += '\n\n## Verified source files\nEach path is one file, some without an extension; read it with read_file.\n' + rows.join('\n') + (record.bytes === undefined ? '' : `\nRun record ${join(sourceDir.relative, 'run.json')} is ${sizeWords(record.bytes)} (full Hub frozen snapshot for programmatic checks); everything needed for this case is in the listed input files and lookup tool output.`);
-    } else brief += '\n\n## Missing source manifest\nsources.json is missing; don\'t guess local filenames from slot names. The coordinator needs to supply this run\'s source manifest.';
-  }
-  // Decision 263. The failure analysis is handed its material: what the program can establish from the device returns of this round is in the
-  // task file, checked against the files.
-  let packet: FailurePacketBuilt | null = null;
-  const packName = 'case-compile@' + String(JSON.parse(await readFile(join(packReal, 'pack.json'), 'utf8').catch(() => '{}')).version ?? '');
-  if (role.key === 'attribute') {
-    const made = await makeFailurePacket({ cwd: cwd.canonical, returnsHint: briefPath, outPath, caseIds, round, pack: packName, knowledge: runCtx?.knowledge ?? null, priorRounds: priorRounds ?? [] });
-    if ('skipped' in made) brief += '\n\n## Material of this failure\nNot attached: ' + made.skipped + '. In the index.json of device returns the row of a case names its `log` and its `sessions`, and has what the device did not take in `syntax_rejected` and `execution_refused`, with the measured length of a long name in `names[].chars`.';
-    else { packet = made; brief += '\n\n' + made.rendered; }
-  }
-  const add = (lines: readonly string[]): void => { if (lines.length) brief += '\n\n' + lines.join('\n'); };
-  // What a case has shown the others is in their returns alone: 75 cases read the same dozen commands, and each writer guessed at their words from its own last run.
-  if (runCtx) {
-    const commands = [...(compileBrief?.materials.commands_and_manual.named_commands ?? []), ...(packet?.packet.commands ?? [])].map((command) => command.path);
-    // The task of a writer has them in their place, with the words themselves.
-    if (role.key !== 'plan') add(await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, knowledge: runCtx.knowledge }));
-    const said = await deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge, code: codeDigest(new URL('../', import.meta.url)), ...(passedLast ? { passed: false as const } : {}) });
-    if (said.length && packet === null) add(['## How a test execution runs', ...(role.key === 'plan' ? WHAT_STAYS_ON_A_HOST : HOW_A_ROUND_RUNS)]);
-    add(said);
-  }
-  if (role.key === 'attribute' && runCtx) add(leftForModels(keptLeft(await readFile(join(cwd.canonical, HOST_READS_DIRECTORY, HOSTS_LEFT_FILE), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null), runCtx.runMeta.run)));
-  if (role.key !== 'fidelity') add(await beforeThisCompile(cwd.canonical));
   return {
     brief,
     cwd,
@@ -778,6 +815,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     scopeRelative: scopeResolved.relative,
     skillDir: packReal,
     packet,
+    texts,
   };
 }
 
@@ -888,7 +926,7 @@ export function renderTaskDispatchPrompt(params: {
 async function stageTaskBrief(options: WriteTaskBriefOptions): Promise<{
   canonical: string;
   bytes: Buffer;
-  packet: { canonical: string; bytes: Buffer } | null;
+  beside: Array<{ canonical: string; bytes: Buffer }>;
   result: WriteTaskBriefResult;
 }> {
   const meta = await buildTaskBriefWithMeta(options);
@@ -917,7 +955,7 @@ async function stageTaskBrief(options: WriteTaskBriefOptions): Promise<{
   return {
     canonical: taskResolved.canonical,
     bytes,
-    packet: meta.packet === null ? null : { canonical: join(meta.cwd.canonical, meta.packet.file), bytes: Buffer.from(JSON.stringify(meta.packet.packet, null, 1) + '\n', 'utf8') },
+    beside: [...(meta.packet === null ? [] : [{ path: meta.packet.file, text: JSON.stringify(meta.packet.packet, null, 1) + '\n' }]), ...meta.texts].map(({ path, text }) => ({ canonical: join(meta.cwd.canonical, path), bytes: Buffer.from(text, 'utf8') })),
     result: {
       taskFile: taskResolved.relative,
       lineCount: formatted.lineCount,
@@ -933,7 +971,7 @@ export async function writeTaskBrief(options: WriteTaskBriefOptions): Promise<Wr
   const staged = await stageTaskBrief(options);
   await mkdir(dirname(staged.canonical), { recursive: true });
   await writeFile(staged.canonical, staged.bytes);
-  if (staged.packet) { await mkdir(dirname(staged.packet.canonical), { recursive: true }); await writeFile(staged.packet.canonical, staged.packet.bytes); }
+  for (const { canonical, bytes } of staged.beside) { await mkdir(dirname(canonical), { recursive: true }); await writeFile(canonical, bytes); }
   return staged.result;
 }
 

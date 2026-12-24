@@ -4,11 +4,12 @@
 import { readFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { buildFailurePacket, checkedCall, checkedStep, failedChecksOfLog, packetProblems, renderFailurePacket, stepSeconds, type FailurePacket, type FailurePacketInput, type PacketFile, type PacketSameCommand, type PlanSent, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
+import { buildFailurePacket, checkedCall, checkedStep, failedChecksOfLog, packetProblems, type FailurePacket, type FailurePacketInput, type PacketFile, type PacketSameCommand, type PlanSent, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
+import type { AnalysedRun, AskedCommand } from '../functions/analyst-task.ts';
 import { commandPath, nodeBlock, policyOf, type BriefKnowledge } from '../functions/authoring-brief.ts';
 import { readPlaces } from '../functions/device-runs.ts';
 import type { DeviceCall } from '../functions/packet-facts.ts';
-import { BEGAN, callName, descriptionsOf, extractCaseDeviceEvidence, parsePriorPlanSnapshot, planShown, scriptHost, textsGiven, type DeviceReturnEvidence, type PlanShown, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
+import { callName, extractCaseDeviceEvidence, parsePriorPlanSnapshot, scriptHost, type DeviceReturnEvidence, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
 import { hostShellOf } from '../functions/profile.ts';
 import { searchPattern } from '../functions/block-runtime.ts';
@@ -18,7 +19,8 @@ import { planDataOf } from '../functions/subject.ts';
 import { hostFileTexts } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
 import { scriptCall } from '../functions/generated/skills/command-tools/plan-lowering/host-script.ts';
 
-export interface FailurePacketBuilt { packet: FailurePacket; rendered: string; file: string }
+/** run: the same run as its analysis is told of it. */
+export interface FailurePacketBuilt { packet: FailurePacket; run: AnalysedRun; file: string }
 /** Whether a call goes to the shell of a test host. */
 type OnHost = (object: string, method: string) => boolean;
 /** The steps a plan sent and what it expected of them, each step with the host a script runs on; a file it put on a host reads as its first line. The line is that of a device command: a host has a ping and a curl of its own. */
@@ -47,28 +49,12 @@ function deviceCalls(plan: PriorPlanSnapshot, evidence: DeviceReturnEvidence, on
 /** The kind of call a check reads: its method, and its command up to the first value in it. */
 const callKind = (call: string): string => { const line = call.indexOf(': ') + 2; return call.slice(0, line) + call.slice(line).replace(/["'].*|\d.*/s, '').trim(); };
 
-/** Room for a program of the longest kind a runner takes and the calls beside it. */
-const PLAN_CHARS = 40_000;
-/** The plan that ran, as the analyst is given it. The history before it in the same task may have given a text already. Where there is no room for all, the texts give way first, then the ends of long commands. */
-function planPart(snapshot: PriorPlanSnapshot, given: ReadonlyMap<string, string>, began: ReadonlyMap<number, number>): { calls: string[]; expects: string[]; left_out: string[] } {
-  const size = (lines: readonly string[]): number => lines.reduce((sum, line) => sum + line.length + 3, 0), fits = (one: PlanShown): boolean => size(one.calls) + size(one.expects) <= PLAN_CHARS;
-  let shown = planShown(snapshot, undefined, given, began);
-  for (const chars of [16_000, 8_000, 4_000, 1_600, 600, 0]) if (!fits(shown)) shown = planShown(snapshot, chars, given, began);
-  if (fits(shown)) return { calls: shown.calls, expects: shown.expects, left_out: shown.leftOut };
-  const left_out = [...shown.leftOut], cut = (lines: string[], room: number, what: string): string[] => {
-    const short = lines.map((line) => (line.length <= 300 ? line : `${line.slice(0, 300)} ... (${line.length - 300} characters left out)`));
-    let count = 0;
-    for (let left = room; count < short.length && short[count]!.length + 3 <= left; count++) left -= short[count]!.length + 3;
-    if (count < lines.length) left_out.push(`${what}: the last ${lines.length - count} of ${lines.length} lines`);
-    return short.slice(0, count);
-  };
-  const expects = cut(shown.expects, PLAN_CHARS / 4, 'expectations');
-  return { calls: cut(shown.calls, PLAN_CHARS - size(expects), 'calls'), expects, left_out };
-}
-
+/** So many commands in question are given with their entries, and an entry of the command tree names the level of its command. */
+const ASKED = 4, TREE_ENTRY = /CLI_LEVEL_/;
+const inManual = (knowledge: BriefKnowledge, words: string): boolean => [...knowledge.nodes.values()].some((node) => node.entries.some((entry) => !TREE_ENTRY.test(entry.statement) && entry.statement.includes(words)));
 export const packetFileOf = (outPath: string): string => join(dirname(outPath), basename(outPath, '.json') + '.packet.json');
 
-export async function makeFailurePacket(params: { cwd: string; returnsHint: string; outPath: string; caseIds: ReadonlySet<string>; round: number; pack: string; knowledge: BriefKnowledge | null; priorRounds?: readonly PriorRoundRecord[]; extraCommands?: readonly string[] }): Promise<FailurePacketBuilt | { skipped: string }> {
+export async function makeFailurePacket(params: { cwd: string; returnsHint: string; outPath: string; caseIds: ReadonlySet<string>; round: number; pack: string; knowledge: BriefKnowledge | null; priorRounds?: readonly PriorRoundRecord[]; markers?: readonly string[] }): Promise<FailurePacketBuilt | { skipped: string }> {
   const root = resolve(params.cwd), inside = (path: string): string | null => { const at = resolve(root, path); return at === root || at.startsWith(root + sep) ? at : null; };
   const text = async (path: string): Promise<string | null> => { const at = inside(path); return at === null ? null : readFile(at, 'utf8').catch(() => null); };
   // The returns of the round: the folder that holds index.json, at or above what the task names.
@@ -96,22 +82,21 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
     if (body === null) continue;
     try {
       snapshot = parsePriorPlanSnapshot(JSON.parse(body), params.caseIds, 'the plan that ran');
-      const began = stepSeconds(log?.text ?? '', descriptionsOf(snapshot));
-      plan = { file, text: body, summary: snapshot.text, ...planPart(snapshot, textsGiven(params.priorRounds ?? []), began), ...(began.size ? { timed: BEGAN } : {}) };
+      plan = { file, text: body, summary: snapshot.text };
       break;
     } catch { }
   }
   const profile = await text(join(dirname(returns), 'plan-run', 'sources', 'profile.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null), allowed = isRecord(profile) && Array.isArray(profile.allowed) ? profile.allowed.filter(isRecord) : [], onHost: OnHost = hostShellOf({ allowed: allowed as never });
   const idle: OnHost = (object, method) => { const roles = Object.values(allowed.find((one) => one.object === object && one.method === method)?.parameters ?? {}).map(String); return roles.length > 0 && roles.every((role) => role === 'wait' || role.startsWith('cell_')); };
   const sent = plan ? planSent(plan.text, onHost) : null, record = await text(join(dirname(returns), 'plan-run', 'run.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null);
-  let device_calls: DeviceCall[] = [], counted: NonNullable<FailurePacketInput['counted']> = [];
-  if (snapshot && sessionTexts.size) try {
-    const evidence = extractCaseDeviceEvidence({ round: params.round, returnsIndex: index, caseIds: new Set([String(row.item)]), sessionTexts, logText: log?.text ?? null, priorPlan: { ...snapshot, planRun: typeof job.plan_run === 'string' ? job.plan_run : '' } });
-    counted = evidence?.counted?.map(({ expect, ...found }) => {
+  let device_calls: DeviceCall[] = [], evidence: DeviceReturnEvidence | null = null, counted: NonNullable<FailurePacketInput['counted']> = [];
+  try {
+    evidence = extractCaseDeviceEvidence({ round: params.round, returnsIndex: index, caseIds: new Set([String(row.item)]), sessionTexts, logText: log?.text ?? null, logPath: log?.file ?? null, ...(params.markers ? { markers: params.markers } : {}), priorPlan: snapshot && { ...snapshot, planRun: typeof job.plan_run === 'string' ? job.plan_run : '' } });
+    if (snapshot && sessionTexts.size) counted = evidence?.counted?.map(({ expect, ...found }) => {
       const { text, quoteText = '', op, count, min, max, after, output } = snapshot!.expects[expect - 1]!;
       return { number: after === undefined ? `[block ${snapshot!.blocks.findIndex((block) => block.id === output) + 1}]` : `[${after}]`, check: { text: text || quoteText, op, count, min, max }, found };
     }) ?? [];
-    if (evidence) device_calls = deviceCalls(snapshot, evidence, onHost, idle, readPlaces(params.knowledge, policyOf(isRecord(record) ? record.command_policy : undefined)));
+    if (evidence && snapshot && sessionTexts.size) device_calls = deviceCalls(snapshot, evidence, onHost, idle, readPlaces(params.knowledge, policyOf(isRecord(record) ? record.command_policy : undefined)));
   } catch { /* The sessions are not those of this plan. */ }
   // The cases of this round whose failed check looks for the same text in the output of the same kind of command.
   const symptom = (checks: ReturnType<typeof failedChecksOfLog>['checks'], of: PlanSent | null): Set<string> => new Set(checks.flatMap((c) => { const call = checkedCall(c, of); return call ? [JSON.stringify([c.expected, callKind(call)])] : []; }));
@@ -163,7 +148,7 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   ];
   // Commands: what the device rejected first, then what the plan sends, each once by its place in the locked tree.
   const commands: Array<{ command: string; path: string | null; text: string }> = [], seen = new Set<string>();
-  const wanted = [...rejected.map((r) => ({ command: r.command, must: true })), ...(params.extraCommands ?? []).map((command) => ({ command, must: true })), ...[...(snapshot?.blocks ?? []), ...(snapshot?.steps ?? [])].filter((sent) => !onHost(String(sent.object), String(sent.method))).map((sent) => ({ command: sent.commandText ?? '', must: false }))];
+  const wanted = [...rejected.map((r) => ({ command: r.command, must: true })), ...[...(snapshot?.blocks ?? []), ...(snapshot?.steps ?? [])].filter((sent) => !onHost(String(sent.object), String(sent.method))).map((sent) => ({ command: sent.commandText ?? '', must: false }))];
   for (const want of wanted) {
     if (!want.command.trim() || params.knowledge === null) continue;
     const path = commandPath(params.knowledge, want.command), node = path === null ? undefined : params.knowledge.nodes.get(path);
@@ -180,5 +165,8 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   });
   const problems = packetProblems(packet, (file) => { const at = inside(file); if (at === null) return null; try { return readFileSync(at, 'utf8'); } catch { return null; } });
   if (problems.length) return { skipped: problems.join('; ') };
-  return { packet, rendered: renderFailurePacket(packet), file: relative(root, resolve(root, packetFileOf(params.outPath))) };
+  const told: PriorRoundRecord = { round: params.round, ...(plan ? { planSource: plan.file } : {}), plan: snapshot, deviceEvidence: evidence, gateRefusals: [], errorSignatures: evidence?.errorSignatures ?? [] };
+  const knowledge = params.knowledge, places = knowledge === null ? [] : [...new Set([...rejected.flatMap((one) => commandPath(knowledge, one.command) ?? []), ...read.keys()])].slice(0, ASKED);
+  const asked = places.flatMap((path): AskedCommand[] => { const node = knowledge!.nodes.get(path), at = knowledge!.lines.get(path); return node ? [{ path, entries: node.entries.map((entry) => `· Ref ${entry.reference}\n${entry.statement}`), manual: inManual(knowledge!, decodeURIComponent(path.split('/').slice(2).join(' '))), ...(at ? { at: `${relative(root, join(dirname(returns), 'plan-run', 'knowledge', at.file))} line ${at.line}` } : {}) }] : []; });
+  return { packet, run: { packet, record: told, log: log?.text ?? null, sessions: Object.fromEntries(sessionTexts), asked }, file: relative(root, resolve(root, packetFileOf(params.outPath))) };
 }

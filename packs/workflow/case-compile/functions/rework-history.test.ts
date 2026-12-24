@@ -1022,6 +1022,12 @@ test('a host step is found by its prompt line, with the paths the gateway hides 
   assert.equal(at('pkill -f c1.py').found, false);
 });
 
+test('a packet that a step prints as text is no prompt and does not end the reply; a prompt is one whatever its mode', () => {
+  const session = ['host1# tcpdump -r /tmp/a.pcap -nn -A', '08:00:01 IP 192.0.2.1.80 > 192.0.2.9.4000: length 60', 'E...j.........#F..#....Pu"', 'GET / HTTP/1.1', 'E..<v.@.>rest', 'last line', 'host1# echo done', 'done', 'host1# '].join('\n');
+  assert.match(findCommandInSession(session, 'tcpdump -r /tmp/a.pcap -nn -A').excerpt!, /GET \/ HTTP\/1\.1\nE\.\.<v\.@\.>rest\nlast line$/);
+  for (const prompt of ['DUT#', 'DUT(config)#', '[DUT:Standalone Mode](config)#', 'dut-1.example#', 'root@host1:/tmp#']) assert.doesNotMatch(findCommandInSession(`${prompt}show widget\nw1 up\n${prompt}show other\nother`, 'show widget').excerpt!, /other/, prompt);
+});
+
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', PY = 'python3 <internal-path>', PACKED = /[A-Za-z0-9+/=]{300}/;
 const call = (object: string, method: string, args: string[], keywords: Record<string, unknown> = {}, description = '合成步骤') => ({ object, method, args, keywords, description });
 const asBlocks = (steps: Array<ReturnType<typeof call>>) => ({ blocks: steps.map(({ description, ...rest }, at) => ({ id: `b${at + 1}`, kind: 'STEP', description, call: rest })) });

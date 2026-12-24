@@ -3,10 +3,10 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { makeFailurePacket } from './failure-packet-inputs.ts';
+import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
+import { renderAnalystTask, type TextFile } from '../functions/analyst-task.ts';
 import type { BriefKnowledge, BriefNode } from '../functions/authoring-brief.ts';
 import { searchPattern } from '../functions/block-runtime.ts';
-import { analyzeRoundHistory, parsePriorPlanSnapshot, renderPriorRoundsMarkdown, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { hostFileLines } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
 
 const ITEM = 'doc-1:c-1', QUOTE = { reference: `src:${'1'.repeat(64)}/kityminder@1/n/e1`, text: '合成期望' }, PY = 'python3 <internal-path>';
@@ -18,8 +18,10 @@ const STEPS = [call('dut0', 'exec', ['widget on "w1"'], {}, '开启'), call('ben
 const EXPECTS = [{ text: 'STATUS 200', after: 2, quote: QUOTE }];
 const LOG = ['####### step2: 开启', '192.0.2.1 - sends command in config: widget on "w1"', '####### step3: 请求一次', `host1 executes command: ${PY} run 1-9c12ab34 20 client.py 192.0.2.1 80`, '#### Fail Num 1: fail to find STATUS 200 in : ', 'STATUS 500'].map((line) => `2026-12-23 12:00:00 ${line}`).join('\n');
 
+/** What the analysis of a run is told of it. */
+const toldOf = ({ run }: FailurePacketBuilt): { text: string; files: TextFile[] } => renderAnalystTask({ autoid: '990000000000000001', path: ['合成'], atoms: [{ atom_id: 'a2', kind: 'expectation', text: '合成期望' }], rulings: [], round: 1, limit: 3, brief: null, run, rounds: [], logs: [], texts: 'round/analysis/00.texts', tried: [], said: [], specifications: [], left: [], before: [], files: [], workDir: '/work', scope: '' });
 /** A work folder with the plan that ran and the returns of its round, and beside it the plans of other cases of the round. `row` is what the returns say of the case besides its log. */
-async function packetOf(plan: unknown, options: { others?: Record<string, { plan: unknown; log: string }>; priorRounds?: PriorRoundRecord[]; log?: string; session?: string; row?: Record<string, unknown> } = {}): Promise<{ rendered: string; plan: string; sameCheck: string[] }> {
+async function packetOf(plan: unknown, options: { others?: Record<string, { plan: unknown; log: string }>; log?: string; session?: string; row?: Record<string, unknown> } = {}): Promise<{ text: string; files: TextFile[]; sameCheck: string[] }> {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'cc-packet-')));
   const put = async (file: string, text: string) => { await mkdir(dirname(join(cwd, file)), { recursive: true }); await writeFile(join(cwd, file), text); };
   try {
@@ -27,28 +29,27 @@ async function packetOf(plan: unknown, options: { others?: Record<string, { plan
     for (const one of cases) { await put(`cases/${one.k}/ready/${one.k}.json`, JSON.stringify(one.plan, null, 1)); await put(`round/returns-1/j/${one.k}/log.txt`, one.log); }
     if (options.session !== undefined) await put('round/returns-1/j/00/dut0.txt', options.session);
     await put('round/returns-1/index.json', JSON.stringify({ schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: null, rows: cases.map((one) => ({ item: one.item, verdict: 'fail', log: `j/${one.k}/log.txt`, sessions: options.session !== undefined && one.item === ITEM ? { 'dut0.txt': 'j/00/dut0.txt' } : {}, syntax_rejected: [], execution_refused: [], ...(one.item === ITEM ? options.row : {}) })) }] }));
-    const made = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set([ITEM]), round: 1, pack: 'case-compile@test', knowledge: null, ...(options.priorRounds ? { priorRounds: options.priorRounds } : {}) });
+    const made = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set([ITEM]), round: 1, pack: 'case-compile@test', knowledge: null });
     assert.ok(!('skipped' in made), JSON.stringify(made).slice(0, 400));
-    const at = made.rendered.indexOf('### The plan that ran'), end = made.rendered.indexOf('\n### ', at + 1);
-    return { rendered: made.rendered, plan: made.rendered.slice(at, end < 0 ? undefined : end), sameCheck: made.packet.same_batch?.same_check ?? [] };
+    return { ...toldOf(made), sameCheck: made.packet.same_batch?.same_check ?? [] };
   } finally { await rm(cwd, { recursive: true, force: true }); }
 }
 const times = (text: string, part: string): number => text.split(part).length - 1;
 
-test('the plan that ran is given with its calls, the text of what its scripts do, what it expects and the words of its writer', async () => {
+test('the run is told by the steps of its plan, with the text of the scripts behind a failed check once, and without the prose of the writer', async () => {
   const blocks = STEPS.map(({ description, ...rest }, at) => ({ id: `b${at + 1}`, kind: at ? 'OBSERVE_ASSERT' : 'CONFIG', description, call: rest, author_step_refs: ['a1'], ...(at ? { assertions: [{ id: 'a_status', output: 'b2', op: 'found', literal: 'STATUS 200', expectation: QUOTE.reference, criterion: 'c1', quote: QUOTE }] } : {}) }));
   for (const data of [{ steps: STEPS, expects: EXPECTS, scripts: SCRIPTS }, { blocks, scripts: SCRIPTS }]) {
-    const { plan, rendered } = await packetOf(planOf(data));
-    for (const words of ['一句话概括这份计划', 'widget on', 'bench.launch', 'host1', '192.0.2.1 80', '请求端：发一次请求', 'print("client line 19")', 'return "wire line"', 'STATUS 200']) assert.ok(plan.includes(words), `${words}\n${plan}`);
-    assert.deepEqual([times(plan, 'print("client line 7")'), times(plan, 'return "wire line"')], [1, 1]);
-    if (!('blocks' in data)) assert.match(rendered, /reads the output of \[2\]: bench\.launch on host1: client\.py 192\.0\.2\.1 80/);
+    const { text } = await packetOf(planOf(data));
+    for (const words of ['dut0.exec: widget on "w1"', 'bench.launch on host1: client.py 192.0.2.1 80', '    The text of client.py:\n       1  import sys, wire\n', 'print("client line 19")', 'return "wire line"', 'STATUS 200": FAILED']) assert.ok(text.includes(words), `${words}\n${text}`);
+    assert.deepEqual([times(text, 'print("client line 7")'), times(text, 'return "wire line"')], [1, 1]);
+    assert.doesNotMatch(text, /一句话概括这份计划|请求端：发一次请求|请求一次/, 'what the writer says of a step is its opinion of the step, not what ran');
   }
 });
 
 test('a failed check of the number beside a text is told in words, for the log prints the pattern of it', async () => {
   const check = { op: 'number_before' as const, text: '(s)', min: 45, max: 60 }, pattern = searchPattern(check);
-  const { rendered } = await packetOf(planOf({ steps: STEPS, scripts: SCRIPTS, expects: [{ ...check, after: 2, quote: QUOTE }] }), { log: LOG.replace('STATUS 200', pattern).replace('STATUS 500', 'age 62(s)') });
-  assert.match(rendered, /^F1 .*expected_text_missing: a number from 45 to 60 directly before "\(s\)"; the output has 62 there .*\n.*reads the output of.*bench\.launch on host1/m);
+  const { text } = await packetOf(planOf({ steps: STEPS, scripts: SCRIPTS, expects: [{ ...check, after: 2, quote: QUOTE }] }), { log: LOG.replace('STATUS 200', pattern).replace('STATUS 500', 'age 62(s)') });
+  assert.match(text, /^- step 2, a number from 45 to 60 directly before "\(s\)": the output has 62 there \(log line 5\)$/m);
 });
 
 test('of a check that counts the material says how often the text stood in the output, also where only the session of the device has the whole of it', async () => {
@@ -58,56 +59,44 @@ test('of a check that counts the material says how often the text stood in the o
   const log = ['(90000 characters before this line are left out)', '', '2026-12-23 12:00:09 ################# The failed check point num:   1   ####', '2026-12-23 12:00:09 #### Fail Num 1: fail to find \\(w1\\) 100 times'].join('\n');
   const session = ['', 'dut0# widget on "w1"', `dut0# ${show}`, 'Client  Widget', ...rows(99, 'w1'), ...rows(1, 'w2'), 'dut0# exit', 'dut0# '].join('\r\n');
   for (const data of [{ steps, expects: [{ ...check, text: named, after: 2, quote: QUOTE }] }, { blocks }]) {
-    const { rendered } = await packetOf(planOf(data), { log, session });
-    assert.match(rendered, /^F1 {2}expected_count_differs: \(w1\) 100 times; the output has it 99 times {2}\(line 4 of E1\)\n {4}reads the output of \[(?:block )?2\]: dut0\.exec: show widget links$/m);
-    assert.match((await packetOf(planOf(data), { log })).rendered, /^F1 {2}expected_count_differs: \(w1\) 100 times {2}\(line 4 of E1\)$/m);
+    const { text } = await packetOf(planOf(data), { log, session });
+    assert.match(text, /^- step (?:b2|2), "\(w1\)" 100 times: the output has it 99 times \(log line 4\)$/m);
+    assert.match(text, /^ {4}check "\(w1\)" 100 times: FAILED$/m);
+    assert.match((await packetOf(planOf(data), { log })).text, /^- step (?:b2|2), "\(w1\)" 100 times \(log line 4\)$/m);
   }
 });
 
 test('every call of the plan that ran has the second at which it began by the log, in a plan of steps and in one of blocks', async () => {
   const log = LOG.replace('12:00:00 ####### step3', '12:00:07 ####### step3'), blocks = STEPS.map(({ description, ...rest }, at) => ({ id: `b${at + 1}`, kind: 'STEP', description, call: rest }));
   for (const data of [{ steps: STEPS, expects: EXPECTS, scripts: SCRIPTS }, { blocks, scripts: SCRIPTS }]) {
-    const { plan } = await packetOf(planOf(data), { log }), calls = plan.split('\n').filter((line) => / at \d+ s /.test(line));
-    assert.equal(calls.length, 2, plan);
-    assert.ok(/ at 0 s .*widget on/.test(calls[0]!) && / at 7 s .*bench\.launch/.test(calls[1]!), plan);
-    assert.match(plan, /"at N s" is when a call began by the log, counted from the first call that is in it/);
-    assert.doesNotMatch((await packetOf(planOf(data))).plan, /at \d+ s |at N s/, 'a log whose steps all have one second gives no time');
+    const { text } = await packetOf(planOf(data), { log });
+    assert.match(text, /^\S+ {2}0 s {2}dut0\.exec: widget on "w1"$[\s\S]*^\S+ {2}7 s {2}bench\.launch on host1: client\.py/m);
+    assert.match(text, /The seconds count from the first step that has one\./);
   }
 });
 
 test('a verdict without a failed check says what it rests on, and the commands the device did not take are told with whether anybody looked for them', async () => {
   const quiet = '2026-12-23 12:00:00 ####### step2: 开启\n2026-12-23 12:00:00 ################# The failed check point num:   0   ####', plan = planOf({ steps: STEPS, scripts: SCRIPTS });
-  const said = async (row: Record<string, unknown>) => { const { rendered } = await packetOf(plan, { log: quiet, row }); return { basis: /What the returns say of this verdict: (.*)\./.exec(rendered)?.[1], taken: /### Commands the device rejected or refused\n([\s\S]*?)\n\n### /.exec(rendered)![1] }; };
+  const said = async (row: Record<string, unknown>) => { const { text } = await packetOf(plan, { log: quiet, row }), run = text.slice(text.indexOf('## The run:'), text.indexOf('\n\n', text.indexOf('## The run:'))).split('\n').slice(1); return { basis: /^What the returns say of this verdict: (.*)\.$/.exec(run[0] ?? '')?.[1], taken: run.filter((line) => line.startsWith('- ')) }; };
   const refusal = { command: 'widget on "w1"', reply: ['no room'], session: 'dut0.txt', names: [{ chars: 71, in: 'command', head: 'wwww', tail: 'xxxx' }] };
-  assert.deepEqual(await said({}), { basis: undefined, taken: 'None.' });
-  assert.deepEqual(await said({ execution_refused: [refusal] }), { basis: 'the device rejected or refused 1 command(s), listed below', taken: '- execution_refused on dut0.txt: widget on "w1"\n    reply: no room\n    a name of 71 characters in the command: wwww...xxxx' });
+  assert.deepEqual(await said({}), { basis: undefined, taken: [] });
+  assert.deepEqual(await said({ execution_refused: [refusal] }), { basis: 'the device rejected or refused 1 command(s), listed below', taken: ['- The device refused: widget on "w1" (it said no room)', '- In the command of widget on "w1" a name has 71 characters: wwww...xxxx'] });
   assert.equal((await said({ execution_contexts: { checked: true, observed: 'fail' } })).basis, 'the criteria the plan binds do not hold as the executor measured them, by its records in the sessions below; the partition and the identity of every managed step were proved');
   assert.equal((await said({ verdict: 'inconc', pass_review: { where: 'log.txt', line: 'Traceback' }, misread: ['STATUS 200'] })).basis, 'the executor reported pass, and its log has a marker of a failure: Traceback; the executor reported pass, and a check that passed was given the reply to another command: STATUS 200');
-  assert.match((await said({ syntax_rejected: undefined, execution_refused: undefined })).taken!, /^Not known: no device session of this case was returned/);
-  assert.match((await said({ execution_refused: undefined })).taken!, /^No rejected line\. Whether a command was refused is not known/);
+  assert.match((await said({ syntax_rejected: undefined, execution_refused: undefined })).taken.join('\n'), /Rejected and refused commands: Not known: no device session of this case was returned/);
+  assert.match((await said({ execution_refused: undefined })).taken.join('\n'), /No rejected line\. Whether a command was refused is not known/);
 });
 
-test('a plan that is too long for the packet keeps every call and says what of its texts is left out; a file sent in parts is one call', async () => {
-  const sent = hostFileLines('/tmp/peer.py', program('peer', 3000)), steps = [...sent.map((line) => call('host1', 'shell', [line])), ...STEPS];
-  const { plan } = await packetOf(planOf({ steps, expects: [{ ...EXPECTS[0]!, after: steps.length }], scripts: [{ ...SCRIPTS[0]!, program: program('client', 900) }, SCRIPTS[1]!] }));
-  assert.ok(sent.length > 20 && plan.length < 45_000, `${sent.length} parts, ${plan.length} characters`);
-  assert.ok(!/[A-Za-z0-9+/=]{300}/.test(plan));
-  for (const words of ['/tmp/peer.py', 'print("peer line 0")', 'print("client line 0")', 'print("client line 899")', 'widget on', 'bench.launch', 'STATUS 200', 'left out']) assert.ok(plan.includes(words), words);
-  assert.equal(plan.split('\n').filter((line) => line.includes('/tmp/peer.py') && line.includes('host1.shell')).length, 1);
-});
-
-test('a text the history of the same task gives in full is named in the packet and not given again', async () => {
-  const data = { steps: STEPS, expects: EXPECTS, scripts: SCRIPTS }, changed = { ...data, scripts: [SCRIPTS[0]!, { ...SCRIPTS[1]!, program: 'def ask(a):\n    return "another line"\n' }] };
-  const prior = (plan: unknown): PriorRoundRecord => ({ round: 1, planSource: 'rework-2/prior-plans/00.json', plan: parsePriorPlanSnapshot(plan, new Set([ITEM])), deviceEvidence: null, gateRefusals: [], errorSignatures: [], attribution: null });
-  const task = async (maxChars: number) => {
-    const rounds = [prior(planOf(data))], history = renderPriorRoundsMarkdown({ caseRef: ITEM, currentRound: 2, rounds, streak: analyzeRoundHistory({ currentRound: 2, rounds }), maxChars });
-    return { history, packet: (await packetOf(planOf(changed), { priorRounds: rounds })).plan };
-  };
-  const long = await task(0), text = long.history + long.packet;
-  assert.deepEqual([times(text, 'print("client line 7")'), times(text, 'return "wire line"'), times(text, 'return "another line"')], [1, 1, 1], text);
-  assert.ok(long.packet.includes('client.py') && long.packet.includes('round 1'), long.packet);
-  const short = await task(900);
-  assert.deepEqual([times(short.history, 'print("client line 7")'), times(short.packet, 'print("client line 7")')], [0, 1], 'what the history had no room for is in the packet');
+test('a script that is too long for the task, or that no failed check read, is named by the file the program writes it to; a file sent in parts is one step', async () => {
+  const sent = hostFileLines('/tmp/peer.py', program('peer', 3000)), steps = [...sent.map((line) => call('host1', 'shell', [line])), ...STEPS], long = program('client', 900);
+  const { text, files } = await packetOf(planOf({ steps, expects: [{ ...EXPECTS[0]!, after: steps.length }], scripts: [{ ...SCRIPTS[0]!, program: long }, SCRIPTS[1]!] }));
+  assert.ok(sent.length > 20 && text.length < 6_000, `${sent.length} parts, ${text.length} characters`);
+  assert.ok(!/[A-Za-z0-9+/=]{300}/.test(text));
+  assert.deepEqual(files.map((one) => one.path), ['round/analysis/00.texts/peer.py', 'round/analysis/00.texts/client.py']);
+  assert.deepEqual(files.map((one) => one.text.trimEnd()), [program('peer', 3000).trimEnd(), long.trimEnd()]);
+  for (const { path } of files) assert.equal(times(text, path), 1, path);
+  assert.ok(text.includes('return "wire line"') && !text.includes('print("client line 0")'));
+  assert.equal(text.split('\n').filter((line) => line.includes('/tmp/peer.py') && line.includes('host1.shell')).length, 1);
 });
 
 /** A command tree of two commands, as a run locks it. */
@@ -128,7 +117,7 @@ test('the cases of all batches of the round whose checks read the same device co
     const made = await make();
     assert.ok(!('skipped' in made), JSON.stringify(made).slice(0, 400));
     assert.deepEqual(made.packet.same_command, [{ kind: 'computed', command: 'show widget', failed: [{ case: '900001', log: 'round/returns-1-b2/j/01/log.txt' }], passed: [{ case: '900003', log: 'round/returns-1/j/03/log.txt' }, { case: '900002', log: 'round/returns-1-b2/j/02/log.txt' }] }]);
-    assert.match(made.rendered, /- show widget\n {4}a failed check reads it in 1: 900001 \(round\/returns-1-b2\/j\/01\/log\.txt\)\n {4}checked by 2 that passed: 900003/);
+    assert.match(toldOf(made).text, /- Over the batches of this round that are back, a failed check reads `show widget` in 1 other case\(s\), 900001 \(round\/returns-1-b2\/j\/01\/log\.txt\); a check that held reads it in 2 that passed, 900003/);
     assert.deepEqual(made.packet.commands.map((one) => one.path), ['/commands/widget/on', '/commands/show/widget'], 'a plan of steps gets the entries of its commands as a plan of blocks does');
     // A test host has commands of the same names, which are none of the device.
     await put('round/plan-run/sources/profile.json', { allowed: [{ object: 'dut0', method: 'exec', parameters: { line: 'host_shell' } }] });
@@ -155,9 +144,9 @@ test('the replies to a command that only reads are taken from the session of the
     const made = async (text: string) => { await put('round/returns-1/j/00/dut0.txt', text); const one = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set([ITEM]), round: 1, pack: 'case-compile@test', knowledge: KNOWLEDGE }); assert.ok(!('skipped' in one), JSON.stringify(one).slice(0, 300)); return one; };
     const whole = await made(session());
     assert.deepEqual(whole.packet.divided_replies, [{ kind: 'computed', call: 'dut0.exec', command: 'show widget', calls: [{ number: '[2]', at: 0, command: 'show widget' }, { number: '[3]', command: 'show widget 100' }, { number: '[5]', at: 4, command: 'show widget "w1"' }], checks: [{ ids: ['F1'], in: ['[3]'] }] }]);
-    assert.match(whole.rendered, /- F1: replies to dut0\.exec\n {5}0 s  \[2\]  has it not  show widget\n {10}\[3\]  has it      show widget 100\n {5}4 s  \[5\]  has it not  show widget "w1"\n/);
+    assert.match(toldOf(whole).text, /- "w1 {2}up": replies to dut0\.exec\n {5}0 s  step 2  has it not  show widget\n {10}step 3  has it      show widget 100\n {5}4 s  step 5  has it not  show widget "w1"\n/);
     // The plan run of a compile before the policy, and a session that came back without its beginning.
-    assert.match((await made(session(2))).rendered, /\[2\]  not known   show widget\n {10}\[3\]  has it      show widget 100\n/);
+    assert.match(toldOf(await made(session(2))).text, /step 2  not known   show widget\n {10}step 3  has it      show widget 100\n/);
     await put('round/plan-run/run.json', { items: [] });
     assert.equal((await made(session())).packet.divided_replies, undefined, 'what only reads is not known');
     // What may stand between two reads of one state: a wait, a shell command of a host, the choice of a cell. A call that brings a file to the device has no command to be read.

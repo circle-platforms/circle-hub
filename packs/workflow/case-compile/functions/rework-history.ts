@@ -72,7 +72,10 @@ export interface PriorAttributionItem {
   layer?: string; disposition?: string; fixDirection?: string; evidenceQuotes: string[];
   defectCandidate?: { repro: string; expected: string; actual: string }; authorConflict?: { author: string; manual: string; reference: string };
 }
-/** label and call name the step to a reader: its place in the plan, and the method it goes through with the host of a script. began: its second in the log. silent: nothing stands between the command and the next prompt. */
+/**
+ * label and call name the step to a reader: its place in the plan, and the method it goes through with the host of a script. began: its second in the log. silent: nothing stands between the command
+ * and the next prompt. rows: where the reply stands in sessionRows of its session, from the first row to the one behind the last.
+ */
 export interface StepDeviceExcerpt {
   // rows, of a step that is found: the lines of its reply among those of the session, from the first to the one behind the last.
   stepIndex?: number; label?: string; began?: number; call?: string; stepSummary: string; commandText: string; source: 'syntax_rejected' | 'execution_refused' | 'pass_review' | 'log_step' | 'plan_step';
@@ -102,7 +105,7 @@ export interface StreakAnalysis {
 const WAIT_ONLY_METHOD = /^(?:sleep|wait|pause|delay)$/i;
 const CTRL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
-function sanitizeTerminalExcerptLine(rawLine: string): string {
+export function sanitizeTerminalExcerptLine(rawLine: string): string {
   const decoded = decodeHorizontalScrollRedraw(rawLine);
   if (decoded !== null) return withoutPacked(decoded.replace(CTRL_CHARS, ''));
   const lastCr = collapseAnsiCrLine(rawLine);
@@ -291,8 +294,8 @@ function clipLines(text: string, maxChars: number): { head: string[]; tail: stri
 /** The same as one text, the gap named between the two. */
 const clipText = (text: string, maxChars: number): string => { const clipped = clipLines(text, maxChars); return clipped === null ? text : [...clipped.head, ...(clipped.left ? [`... (${clipped.left}) ...`] : []), ...clipped.tail].join('\n'); };
 
-/** A plan as its reader is given it. whole: the texts that are there from their first line to the last; leftOut: what is not there of the others. */
-export interface PlanShown { calls: string[]; expects: string[]; whole: string[]; leftOut: string[] }
+/** A plan as its reader is given it. leftOut: what is not there of its texts. */
+interface PlanShown { calls: string[]; expects: string[]; leftOut: string[] }
 /** The calls of a plan in their order, each with its number. A file that is sent in parts is one call, under the numbers of all of them. `sent` is the call without the name its block has. */
 function planCalls(plan: PriorPlanSnapshot): Array<{ at: number; number: string; call: string; sent: string; description: string }> {
   const rows: ReadonlyArray<PlanStepSummary | PlanBlockSummary> = plan.isBlocks ? plan.blocks : plan.steps, word = plan.isBlocks ? 'block ' : '', out: ReturnType<typeof planCalls> = [];
@@ -308,23 +311,21 @@ function planCalls(plan: PriorPlanSnapshot): Array<{ at: number; number: string;
   }
   return out;
 }
-/** What "at N s" says before a call. */
-export const BEGAN = '"at N s" is when a call began by the log, counted from the first call that is in it';
 /** The descriptions of the calls of a plan in their order, by which the runner's log names their steps. */
 export const descriptionsOf = (plan: PriorPlanSnapshot): Array<string | undefined> => (plan.isBlocks ? plan.blocks.map((block) => block.logged) : plan.steps.map((step) => step.description));
-/** textChars: how much of each text is given. given: texts the reader has, with the words for where. began: the second at which a call began, by its place in the plan. */
-export function planShown(plan: PriorPlanSnapshot, textChars = Number.POSITIVE_INFINITY, given: ReadonlyMap<string, string> = new Map(), began: ReadonlyMap<number, number> = new Map()): PlanShown {
-  const seen = new Map(given), whole: string[] = [], leftOut: string[] = [];
+/** textChars: how much of each text is given. */
+function planShown(plan: PriorPlanSnapshot, textChars: number): PlanShown {
+  const seen = new Map<string, string>(), leftOut: string[] = [];
   const under = (at: number | null): string[] => (plan.texts ?? []).filter((text) => text.at === at).flatMap((text) => {
     const label = text.purpose === undefined ? [] : [`${UNDER}${text.name}, ${text.purpose}. Its text:`], elsewhere = seen.get(text.text), clipped = clipLines(text.text, textChars), bar = (line: string): string => TEXT_LINE + line;
     if (elsewhere !== undefined) return [...label, `${UNDER}(the same text as ${elsewhere})`];
     seen.set(text.text, `${text.name} above`);
-    if (clipped === null) { whole.push(text.text); return [...label, ...text.text.split('\n').map(bar)]; }
+    if (clipped === null) return [...label, ...text.text.split('\n').map(bar)];
     leftOut.push(`${text.name}: ${clipped.left || 'the middle of its long lines left out'}`);
     return [...label, ...clipped.head.map(bar), ...(clipped.left ? [`${UNDER}... (${clipped.left}) ...`] : []), ...clipped.tail.map(bar)];
   });
-  const calls = planCalls(plan).flatMap(({ at, number, call, description }) => [`${number}${began.has(at) ? ` at ${began.get(at)} s` : ''} ${call}${description}`, ...under(at)]), unnamed = under(null);
-  return { calls: [...calls, ...(unnamed.length ? ['Scripts that no call names:', ...unnamed] : [])], expects: plan.expects.map((expect) => expect.summary), whole, leftOut };
+  const calls = planCalls(plan).flatMap(({ at, number, call, description }) => [`${number} ${call}${description}`, ...under(at)]), unnamed = under(null);
+  return { calls: [...calls, ...(unnamed.length ? ['Scripts that no call names:', ...unnamed] : [])], expects: plan.expects.map((expect) => expect.summary), leftOut };
 }
 
 export function parsePriorPlanSnapshot(
@@ -624,6 +625,20 @@ function sessionLines(text: string): string[] {
   const prompt = [...shown].sort((a, b) => b[1] - a[1])[0]?.[0];
   return prompt === undefined ? lines : lines.flatMap((line) => { const at = line.indexOf(prompt); return at > 0 && line.slice(0, at).trim() ? [line.slice(0, at), line.slice(at)] : [line]; });
 }
+/**
+ * The rows of a session as StepDeviceExcerpt.rows counts them, each as a terminal shows it and with the number the client's file reader gives that line. A lone carriage return ends one there, also where
+ * a program ends its line with one before the terminal adds its own: the text then stands in the line before.
+ */
+export function sessionRows(text: string): Array<{ line: number; text: string }> {
+  let line = 1, open = '';
+  const source = text.replace(/\r\n/g, '\n').split('\n');
+  return sessionLines(text).map((row) => {
+    if (open === '') open = source.shift() ?? '';
+    const pieces = row.split('\r'), said = pieces.findLastIndex((piece) => piece.replace(ANSI_ESCAPE, '').replace(CTRL_CHARS, '').trim() !== ''), at = line, last = at + pieces.length - 1;
+    open = open.slice(row.length); line = open === '' ? last + 1 : last;
+    return { line: said < 0 ? last : at + said, text: sanitizeTerminalExcerptLine(row) };
+  });
+}
 /** A line longer than the terminal scrolls sideways: the shell writes its prompt again, a carriage return, "<" and the end of the command. opens: the line opens the session, whose first prompt was read at the login. */
 const scrolledTail = (rawLine: string, opens = false): string | null => {
   const plain = rawLine.replace(ANSI_ESCAPE, ''), parts = plain.split('\r').filter(Boolean), last = parts.at(-1) ?? '';
@@ -683,14 +698,18 @@ function findCommandCandidatesInSession(rawLines: readonly string[], command: st
   return candidates;
 }
 
+/** Said behind an output that ends with the stored text: the command may not have ended. */
+export const OPEN_END = '... (the stored text ends here; no prompt follows in it)';
+/** A packet that a step prints as text can begin like a prompt ("E...j.........#"), and the 160 lines behind it were lost to whoever read the reply. No host has a name with two dots in a row or one at its end. */
+const NO_HOST = /^[\w.-]*(?:\.\.|\.[#>])/;
 /** What a command was answered: its echo and the lines up to the next prompt, which is drawn over where the next command scrolled sideways. Where no prompt is shown from the command on, nothing says where its reply ends, and eighteen lines are taken. */
 function extractExcerptAt(rawLines: readonly string[], matchIndex: number, withEcho = true): { excerpt: string; silent: boolean; rows: [number, number] } {
-  const isPrompt = (at: number): boolean => LEADING_PROMPT.test(cleanLineForMatch(rawLines[at]!)) || scrolledTail(rawLines[at]!) !== null;
+  const isPrompt = (at: number): boolean => { const line = cleanLineForMatch(rawLines[at]!); return LEADING_PROMPT.test(line) && !NO_HOST.test(line) || scrolledTail(rawLines[at]!) !== null; };
   let next = matchIndex + 1;
   while (next < rawLines.length && !isPrompt(next)) next++;
   const prompts = next < rawLines.length || isPrompt(matchIndex), end = prompts ? next : Math.min(rawLines.length, matchIndex + 18);
   const reply = rawLines.slice(matchIndex + 1, end).map(sanitizeTerminalExcerptLine).join('\n').trimEnd().replace(/^\n+/, ''), open = prompts && end === rawLines.length;
-  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open ? '... (the stored text ends here; no prompt follows in it)' : ''].filter(Boolean).join('\n'), silent: prompts && !open && !reply.trim(), rows: [matchIndex + 1, end] };
+  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open ? OPEN_END : ''].filter(Boolean).join('\n'), silent: prompts && !open && !reply.trim(), rows: [matchIndex + 1, end] };
 }
 
 export function findCommandInSession(sessionText: string, command: string, options?: { occurrence?: number; minLine?: number; competingCommands?: readonly string[] }): { found: boolean; ambiguous?: boolean; lineIndex?: number; excerpt?: string } {
@@ -1725,13 +1744,6 @@ function renderAttributionLines(attr: PriorAttributionItem, heading: string, abo
   return lines;
 }
 
-/**
- * The texts the history of a task gives whole, by the last round it tells of. The failure packet stands after the history in the same task and is made from
- * the same rounds: it names such a text and does not give it again. Where no history was made, or it had no room for the text, nothing is held here.
- */
-const TEXTS_GIVEN = new WeakMap<PriorRoundRecord, ReadonlyMap<string, string>>();
-export const textsGiven = (rounds: readonly PriorRoundRecord[]): ReadonlyMap<string, string> => new Map(rounds.flatMap((round) => [...(TEXTS_GIVEN.get(round) ?? [])]));
-
 export function renderPriorRoundsMarkdown(params: {
   caseRef: string; currentRound: number; rounds: readonly PriorRoundRecord[]; streak: StreakAnalysis; unrecordedAttribution?: PriorAttributionItem | null; maxChars?: number;
 }): string {
@@ -1746,7 +1758,7 @@ export function renderPriorRoundsMarkdown(params: {
     const calls = planCalls(r.plan), entries = calls.slice(0, 12).map(({ number, call }) => `  · initial step ${number} ${clipMiddle(call, ENTRY_CHARS)}`);
     return [...entries, ...(calls.length > 12 ? [`  · ... (${calls.length} steps total, first 12 shown)`] : []), ...r.plan.expects.slice(0, 8).map((exp) => `  · initial expect ${exp.summary}`)];
   });
-  const assemble = (state: RenderState): { text: string; whole: string[] } => {
+  const assemble = (state: RenderState): string => {
     const omissions: string[] = [], headerLines: string[] = [
       '## Prior rounds and recurring error history (this test case only, generated)',
       `- Current round: ${params.currentRound}. ${params.streak.finalAttempt ? 'It is the last one' : `Up to ${params.streak.remainingAttempts} more can follow it`} (test-execution round limit ${params.streak.attemptLimit}).`,
@@ -1785,7 +1797,6 @@ export function renderPriorRoundsMarkdown(params: {
     }
 
     const planLines: string[] = [];
-    let whole: string[] = [];
     if (latest?.plan) {
       const plan = latest.plan, given = planShown(plan, state.textChars), calls = planCalls(plan), expects = plan.expects.map((e) => e.summary), indent = (line: string): string => `  ${line}`;
       const fullPlanLines = [
@@ -1804,7 +1815,6 @@ export function renderPriorRoundsMarkdown(params: {
         if (origChars > keptChars) omissions.push(`previous round steps/expects (${origChars} -> ${keptChars} chars, omitted ${origChars - keptChars})`);
       } else {
         planLines.push(...fullPlanLines);
-        whole = given.whole;
         if (given.leftOut.length > 0) omissions.push(`texts of the previous round's plan (${given.leftOut.join('; ')})`);
       }
     }
@@ -1834,7 +1844,7 @@ export function renderPriorRoundsMarkdown(params: {
             stepLines.push(`${named} (from ${step.sessionName}):`, '```text', shown, '```');
           } else stepLines.push(`${named}: ${step.missingNotice ?? MISSING_STEP_NOT_FOUND_MSG}`);
         }
-        if (stepLines.length > 0) deviceLines.push(`- Session excerpts per step, each from its command to the next prompt${dev.stepExcerpts.some((step) => step.began !== undefined) ? `; ${BEGAN}` : ''}; a step whose output was not returned, not found or not told from another says so:`, ...stepLines);
+        if (stepLines.length > 0) deviceLines.push(`- Session excerpts per step, each from its command to the next prompt${dev.stepExcerpts.some((step) => step.began !== undefined) ? '; "at N s" is when a call began by the log, counted from the first call that is in it' : ''}; a step whose output was not returned, not found or not told from another says so:`, ...stepLines);
         if (excerptTrimmedCount > 0) omissions.push(`key step verbatim excerpts (${excerptTrimmedCount} step(s), omitted ${excerptOmittedChars} chars)`);
       }
       const pushClipped = (label: string, text: string, mode: 'full' | 'trim' | 'omit', limit: number, headingLine: string) => {
@@ -1873,13 +1883,12 @@ export function renderPriorRoundsMarkdown(params: {
     }
     const allLines = [...headerLines, ...historyLines, ...planLines, ...deviceLines, ...gateLines, ...attrLines];
     if (omissions.length > 0) allLines.push('', `### History context budget and omissions disclosure (cap ${budget} chars)`, '- Budget reached; trimmed in a fixed order, the plan changes of older rounds first and the outputs of the last round last (key errors, mechanical gate refusals, and unconfirmed attribution preserved):', ...omissions.map((o) => `- Omitted/trimmed: ${o}`));
-    return { text: allLines.join('\n'), whole };
+    return allLines.join('\n');
   };
 
   const state: RenderState = { changesFrom: 0, roundsFrom: 0, inlineTailMode: 'full', logMode: 'full', textChars: Number.POSITIVE_INFINITY, planMode: 'full', excerptMaxChars: Number.POSITIVE_INFINITY, gateLimit: Number.POSITIVE_INFINITY };
   let rendered = assemble(state);
-  const done = (text: string): string => { if (latest?.plan) TEXTS_GIVEN.set(latest, new Map(rendered.whole.map((one) => [one, `the one round ${latest.round} ran, given above with its plan`]))); return text; };
-  if (budget <= 0 || rendered.text.length <= budget) return done(rendered.text);
+  if (budget <= 0 || rendered.length <= budget) return rendered;
   // What older rounds changed goes first, then the tail and the log, which mostly repeat the outputs, then the last plan, its texts before its calls. The
   // outputs go last: 22 of 29 rework tasks of one compile held not one of them, for older plans and the packed text of files had taken the room.
   const older = ordered.slice(0, -1).map((_, idx) => idx + 1), steps: Array<() => void> = [
@@ -1894,20 +1903,20 @@ export function renderPriorRoundsMarkdown(params: {
   ];
   for (const applyStep of steps) {
     applyStep(); rendered = assemble(state);
-    if (rendered.text.length > budget) continue;
+    if (rendered.length > budget) continue;
     // What went before something longer comes back where there is room for it after all: the log first.
     for (const part of ['logMode', 'inlineTailMode'] as const) for (const mode of ['full', 'trim'] as const) {
       const kept = state[part];
       if (kept === 'full' || kept === mode) break;
       state[part] = mode;
       const again = assemble(state);
-      if (again.text.length <= budget) { rendered = again; break; }
+      if (again.length <= budget) { rendered = again; break; }
       state[part] = kept;
     }
-    return done(rendered.text);
+    return rendered;
   }
-  const marker = `\n... (reached ${budget}-char budget; truncated ${Math.max(0, rendered.text.length - budget + 48)} chars)`;
-  return done(`${rendered.text.slice(0, Math.max(0, budget - marker.length))}${marker}`);
+  const marker = `\n... (reached ${budget}-char budget; truncated ${Math.max(0, rendered.length - budget + 48)} chars)`;
+  return `${rendered.slice(0, Math.max(0, budget - marker.length))}${marker}`;
 }
 
 const isNonSetupLine = (method: string, expandedLine: string): boolean =>

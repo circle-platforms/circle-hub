@@ -241,9 +241,7 @@ Write only the assigned record JSON file, then reply to the coordinator with one
     stageLabel: '失败分析',
     stageName: 'failure attribution',
     aliases: ['分析'],
-    referenceFiles: [
-      { label: 'Rework and failure-reporting guide', relPath: 'tools/delivery.md' },
-    ],
+    referenceFiles: [],
   },
 ];
 
