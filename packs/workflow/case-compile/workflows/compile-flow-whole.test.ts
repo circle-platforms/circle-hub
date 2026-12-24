@@ -31,6 +31,8 @@ test('when every batch has passed, all cases run in one workbook on the records 
   // One recomposition run has the records of both batches, and one plan run was opened on it, which the Hub is asked to put into one batch.
   assert.equal(calls(w, 'submit-records.ts').filter((call) => call.includes(WHOLE_RECOMPOSE_RUN)).length, 1);
   assert.deepEqual(calls(w, 'open-compile.ts').map((call) => [call.includes('--recompose-run ' + WHOLE_RECOMPOSE_RUN), call.includes('--whole ')]), [[true, true]]);
+  // Which workbooks go into one is worked out once for the two steps.
+  assert.equal(calls(w, 'whole-workbooks.ts').length, 1);
   assert.deepEqual([w.delivered.length, cases.map((c) => c.stage)], [1, ['ready', 'ready', 'ready', 'ready']]);
   assert.ok(w.logs.some((line) => line.startsWith('第 1 次整份执行：4 条用例合成 1 份自动化用例 Excel')), w.logs.join('\n'));
 });
