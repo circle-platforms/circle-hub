@@ -25,7 +25,7 @@ import { fetchRunInputs, getRunExport, type RunInputs } from '../functions/fetch
 import { fetchLate } from '../functions/refresh-late.ts';
 import { recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { readBatchRuns } from '../functions/batch-runs.ts';
-import { passShowsNothing } from '../functions/device-runs.ts';
+import { keptBooks, passShowsNothing } from '../functions/device-runs.ts';
 import { misreadChecks } from '../functions/host-reply.ts';
 import { GENERATOR_MISMATCH, passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { parsedPlanFile } from './submit-plans.ts';
@@ -733,6 +733,14 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         outputs.push({ name: 'unsuccessful_cases.xlsx', bytes }); unsuccessfulFile = { sha256: sha256(bytes) };
       }
     }
+    // Every case that ran has its workbook here. One that has not run since the compile went on under a newer pack ended in one of the pack before, which is delivered as it ran.
+    const before = made && isRecord(pipelineState) ? await keptBooks(roundDirectories(pipelineState as unknown as StateView).reverse(), assembly.cases.filter((c) => c.status === 'unrun' && made.ran_before[c.autoid]).map((c) => c.autoid)) : [];
+    for (const { autoid, bytes, ...book } of before) {
+      const held = executed.find((one) => one.sha256 === book.sha256);
+      if (held) { held.items.push(autoid); continue; }
+      const name = `unsuccessful-${executed.length + 1}.xlsx`;
+      executed.push({ file: name, ...book, items: [autoid] }); outputs.push({ name, bytes });
+    }
 
     const logs: ReportInput['logs'] = {};
     for (const outcome of assembly.cases.filter((c) => c.status !== 'accepted')) {
@@ -910,7 +918,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       unsent_runs: unsent,
       pass_audit: { markers: markerCount, read, downgraded: [...hits.entries()].map(([key, hit]) => { const [run, item] = key.split('\u0000'); return { run, item, where: hit.where, line: hit.line }; }), wordless },
       pass_volume: volumes.length > 1 ? { workbooks: verifiedWorkbooks, runs: volumes.map(d => d.run), items: acceptedItems } : assembly.pass ? { file: 'case.xlsx', sha256: passFile!.sha256, run: assembly.pass.run, job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: acceptedItems, ...(passLast.length ? { moved_tail: passLast } : {}) } : null,
-      unsuccessful_volume: assembly.unsuccessful ? { ...(unsuccessfulFile ? {file:'unsuccessful_cases.xlsx',sha256:unsuccessfulFile.sha256} : executed.length ? { workbooks: executed } : {}), items: assembly.unsuccessful.items.map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: executed.length > 0, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
+      unsuccessful_volume: assembly.unsuccessful || executed.length ? { ...(unsuccessfulFile ? {file:'unsuccessful_cases.xlsx',sha256:unsuccessfulFile.sha256} : {}), ...(executed.length ? { workbooks: executed } : {}), items: (assembly.unsuccessful?.items ?? []).map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: unsuccessfulFile === null, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
       ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
       ...(keptInput === null ? {} : { input: { file: REPORT_FILES.input, sha256: sha256(keptInput) } }),
       hints,

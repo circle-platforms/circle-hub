@@ -14,6 +14,7 @@ import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index
 import { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from '../functions/test-support.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { planRunFixture } from '../testing/plan-run.ts';
+import { keptBooks } from '../functions/device-runs.ts';
 import { satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { lineageKeyOf, main, planDigest, finalNotes, replyText } from './assemble-delivery.ts';
 import { CLOSING, assemble, assemblyVerdictSummary, caseAnomalyClassification, junitXmlReport, readNotes, repeatsLine } from '../functions/delivery.ts';
@@ -2145,6 +2146,20 @@ test('the reply says of a case.xlsx that is put together from several that it ha
   const lines = replyText('/out', ['case.xlsx', 'delivery_report.md'], cases, input).split('\n');
   assert.equal(lines[lines.indexOf('自动化用例 Excel：/out/case.xlsx') + 1], '这份 Excel 由几份分别执行通过的 Excel 合成，合成后没有再执行。');
   assert.ok(!replyText('/out', ['case.xlsx', 'delivery_report.md'], cases, { ...input, composedHead: undefined }).includes('没有再执行'));
+});
+
+test('of a case the workbook it ran in last is the one beside its round that the job names, also from before a renewal, and none where that file is not there', async () => {
+  const cwd = process.cwd();
+  process.chdir(await mkdtemp(join(tmpdir(), 'cc-kept-books-')));
+  try {
+    const back = async (dir: string, run: string, book: string, rows: Array<[item: number, verdict: string]>) => { await mkdir(dir, { recursive: true }); await writeFile(join(dir, 'index.json'), JSON.stringify({ schema: 'device-returns@1', run, jobs: [{ outcome: 'effective', job: 'job-' + run, plan_run: 'plan-' + run, workbook_sha256: sha256(Buffer.from(book)), rows: rows.map(([n, verdict]) => ({ item: CASES[n], verdict, ...(verdict === 'none' ? { not_executed: { reason: '合成' } } : {}) })) }] })); };
+    const merged = async (dir: string, book: string) => { await mkdir(dir, { recursive: true }); await writeFile(join(dir, 'case.xlsx'), book); };
+    await back(join('older', 'returns-1'), 'r1', 'one', [[0, 'fail'], [1, 'fail'], [2, 'pass']]); await merged(join('older', 'merge-1'), 'one');
+    await back(join('newer', 'returns-1'), 'r2', 'two', [[0, 'fail'], [1, 'none']]); await merged(join('newer', 'merge-1'), 'refused'); await merged(join('newer', 'merge-2'), 'two');
+    await back(join('newer', 'returns-1-b2'), 'r3', 'three', [[3, 'fail']]); await merged(join('newer', 'merge-1-b2'), 'another');
+    const books = await keptBooks(['newer', 'older'], CASES);
+    assert.deepEqual(books.map(({ autoid, run, job, plan_run, bytes }) => [CASES.indexOf(autoid), run, job, plan_run, Buffer.from(bytes).toString()]), [[0, 'r2', 'job-r2', 'plan-r2', 'two'], [1, 'r1', 'job-r1', 'plan-r1', 'one'], [2, 'r1', 'job-r1', 'plan-r1', 'one']]);
+  } finally { process.chdir(cwd); }
 });
 
 test('finalNotes tells of the runs before a renewal for a case that has not run since: how often it ran and its last analysis, without the round and the quote of output the delivery does not hold', async () => {

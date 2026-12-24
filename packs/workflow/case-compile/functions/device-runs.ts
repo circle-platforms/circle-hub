@@ -9,7 +9,7 @@ import { misreadChecks, replyOwner } from './host-reply.ts';
 import { deviceLineOf, hostShellOf } from './profile.ts';
 import { extractCaseDeviceEvidence, parsePriorPlanSnapshot } from './rework-history.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
-import { asItEnded, PLANS_PREFIX, RETURNS_PREFIX, roundDirectories, roundReturns } from './round-position.ts';
+import { asItEnded, MERGE_PREFIX, PLANS_PREFIX, RETURNS_PREFIX, roundDirectories, roundReturns, roundRows } from './round-position.ts';
 import { readSlots } from './slots.ts';
 import { readOwnedRegularFile, writeOwnedRegularFile } from './source-cache.ts';
 import { planDataOf } from './subject.ts';
@@ -148,6 +148,30 @@ export async function newestVerdicts(root: string, rounds: readonly string[], ru
       const log = row.verdict === 'pass' && typeof row.log === 'string' ? await readFile(join(batch.dir, row.log), 'utf8').catch(() => '') : '';
       out.set(String(row.item), { verdict: misreadChecks(log, 'passed').length ? 'inconc' : String(row.verdict ?? ''), returns: relative(root, batch.dir) });
     }
+  }
+  return out;
+}
+
+/** A workbook that a case ran in: the file the compile kept beside the round, by the digest that the job of the run names. */
+export interface KeptBook { autoid: string; sha256: string; run: string; job: string; plan_run: string; bytes: Uint8Array }
+/**
+ * The workbook each of these cases ran in last, in rounds that are given newest first. A delivery makes the workbooks of its own runs again from their plans, which holds only under the version of the pack they ran
+ * under. A case that has not run since the compile went on under a newer one ended in a file of the version before, and that file still stands beside its round. Without it, or where it is another than the job names,
+ * the case has none.
+ */
+export async function keptBooks(rounds: readonly string[], autoids: readonly string[]): Promise<KeptBook[]> {
+  const out: KeptBook[] = [];
+  for (const autoid of autoids) for (const round of rounds) {
+    const ran = roundRows(await roundReturns(round).catch(() => [])).get(autoid);
+    if (ran === undefined || ran.row.not_executed !== undefined) continue;
+    const job = (Array.isArray(ran.index.jobs) ? ran.index.jobs : []).filter(isRecord).findLast((one) => Array.isArray(one.rows) && one.rows.some((row) => isRecord(row) && row.item === autoid));
+    if (typeof job?.workbook_sha256 === 'string') for (const name of (await names(round)).filter((one) => one.startsWith(MERGE_PREFIX))) {
+      const bytes = await readFile(join(round, name, 'case.xlsx')).catch(() => null);
+      if (bytes === null || sha256(bytes) !== job.workbook_sha256) continue;
+      out.push({ autoid, sha256: job.workbook_sha256, run: String(ran.index.run ?? ''), job: String(job.job ?? ''), plan_run: String(job.plan_run ?? ''), bytes });
+      break;
+    }
+    break;
   }
   return out;
 }

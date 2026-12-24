@@ -560,7 +560,7 @@ export interface ReportInput {
   fidelityJudges?: FidelityJudges;
   assembly: Assembly; notes: Notes; originals: Record<string, Original>; excluded: string[];
   artifacts?: string[];
-  /** executed: in place of one workbook of all cases that did not pass, those they were executed in last. A managed workbook is never put together from parts. */
+  /** executed: workbooks in which cases that did not pass were executed last: those of managed cases, for a managed workbook is never put together from parts, and those of cases that have not run since the pack changed. */
   files: { pass: { sha256: string } | null; unsuccessful: { sha256: string } | null; executed?: ExecutedWorkbook[] };
   logs: Record<string, { reference: string; job: string; text: string | null; withheld?: string }>;
   passAudit?: { markers: number | null; read: number; downgraded: number; wordless: number };
@@ -666,11 +666,11 @@ function trustLines(input: ReportInput): string[] {
 function fileLines(input: ReportInput): string[] {
   const names = input.artifacts ?? [...(input.files.pass ? ['case.xlsx'] : []), ...(input.files.unsuccessful ? ['unsuccessful_cases.xlsx'] : []), ...WRITTEN_REPORT_FILES];
   const passed = names.filter((name) => /^case(?:-[0-9]+)?\.xlsx$/.test(name)), executed = names.filter((name) => /^unsuccessful-[0-9]+\.xlsx$/.test(name));
-  const held = input.assembly.unsuccessful?.items.length ?? 0, left = unpassed(input).length - held;
+  const put = names.includes('unsuccessful_cases.xlsx') ? input.assembly.unsuccessful?.items ?? [] : [], ran = new Set((input.files.executed ?? []).flatMap((book) => book.items)), out = unpassed(input).filter(({ autoid }) => !put.includes(autoid) && !ran.has(autoid)).length, left = out > 0 ? `另外 ${out} 条没有放进 Excel。` : '';
   return [
     ...(passed.length ? input.composedHead ?? [`- ${passed.join('、')}：通过的 ${input.assembly.totals?.accepted ?? 0} 条用例${passed.length > 1 ? `分在这 ${passed.length} 份里` : ''}，就是执行通过的文件。`] : []),
-    ...(executed.length ? [`- ${executed.join('、')}：没有通过的用例最后一次执行用的文件。`] : []),
-    ...(names.includes('unsuccessful_cases.xlsx') ? [`- unsuccessful_cases.xlsx：没有通过的 ${held} 条用例。${left > 0 ? `另外 ${left} 条没有放进 Excel。` : ''}`] : []),
+    ...(names.includes('unsuccessful_cases.xlsx') ? [`- unsuccessful_cases.xlsx：没有通过的 ${put.length} 条用例。${left}`] : []),
+    ...(executed.length ? [`- ${executed.join('、')}：没有通过的用例最后一次执行用的文件。${put.length ? '' : left}`] : []),
     `- ${REPORT_FILES.summary}、${REPORT_FILES.junit}：给程序读的结果和证据。`,
   ];
 }

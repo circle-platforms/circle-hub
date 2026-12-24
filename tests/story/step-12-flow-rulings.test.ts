@@ -65,13 +65,15 @@ test('S12 a case whose failure the user has ruled a defect of the device is not 
   assert.deepEqual([caseIn(first).excluded, caseIn(first).device_rounds, told(first).closing, told(first).ruling], [CLOSING.ruled_defect, 1, 'ruled_defect', { words: [words] }]);
   reported(first, told(first).model_claims);
 
-  // The only run of the case is no run of the deliveries that follow. They have what the device said in it all the same.
+  // The only run of the case is no run of the deliveries that follow. They have what the device said in it all the same, and the workbook as it ran.
+  const ran = readFileSync(join(folder, 'merge-1', 'case.xlsx'));
   for (const newer of [() => bed.newerPack(), () => bed.newerKnowledge()]) {
     await newer();
     const next = await runCompileFlow(bed, { cases, folder });
     assert.deepEqual([next.result.status, accepted(next), given(next)], ['done', 2, []], JSON.stringify(next.result));
     assert.deepEqual([caseIn(next).excluded, caseIn(next).record_accepted, told(next).closing, told(next).ruling.words], [CLOSING.ruled_defect, true, 'ruled_defect', [words]]);
     reported(next, told(next).said_before);
+    assert.ok(readFileSync(join(delivery(next), 'unsuccessful-1.xlsx')).equals(ran));
   }
 
   // Nothing else has changed since: the case alone is taken up again, with its record, its last plan, the returns and the analysis.
