@@ -145,6 +145,30 @@
       "type": "path"
     },
     {
+      "name": "batch",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<batch number>",
+      "type": "int"
+    },
+    {
+      "name": "after-sec",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<seconds>",
+      "type": "int"
+    },
+    {
+      "name": "meanwhile",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "note",
       "required": false,
       "kind": "string",

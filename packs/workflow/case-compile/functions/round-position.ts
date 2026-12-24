@@ -58,6 +58,8 @@ export interface CaseView {
   /** Rounds that ended for the case without a run: the audit had sent its plan back twice, or no writer had left a new one that the checks take. `next_round`: this one did, and the next one has the case written again. */
   audit_rounds?: number; unwritten_rounds?: number; next_round?: true;
   after_record?: { taken?: true }; hand_in?: unknown;
+  /** It waits for a place: its audit has not been handed to anybody, or its record goes to the Hub with those of others. */
+  audit_waits?: boolean; deferred_record?: unknown;
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
   /** The program sent the plan of the last run once more, to confirm a finding against the device. `defect`: what the two runs have established. */
   repeated?: true; defect?: DeviceDefect;
@@ -95,7 +97,7 @@ export interface Position {
     /** How many subagents the pipeline has at work at a time (its recomposers, writers and auditors); the workflow has no more failure analyses at work than that. */
     width: number;
     volume: { n: number; result?: 'passed' | 'failed' } | null;
-    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back or no writer left one that the checks take: the next round has them written again. */ next_round?: number; unfinished: number };
+    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back or no writer left one that the checks take: the next round has them written again. */ next_round?: number; unfinished: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number };
     device_rounds: number;
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
@@ -107,7 +109,7 @@ export interface Position {
     /** Where the plans are collected to next: a collection never goes into a directory that holds one. */
     plans: { dir: string; latest?: string };
     /** The merge of the batch the round is at. `batch` is its number when the compile has more than one: the merge tool is given it. */
-    merge: { dir: string; run: string | null; refused: string | null; in_progress?: boolean; /** The merge run of a merge that is under way: the Hub may have sent its workbook to the devices. */ started?: string; batch?: number; /** While this batch is on the devices: the next one of the round, whose merge has not begun. */ ahead?: { dir: string; batch: number } };
+    merge: { dir: string; run: string | null; refused: string | null; in_progress?: boolean; /** The merge run of a merge that is under way: the Hub may have sent its workbook to the devices. */ started?: string; batch?: number; /** Its cases that do not run with it, where it goes to the devices while others are still written. */ without?: string[]; /** Those of them that are still written. */ unwritten?: string[]; /** While others are still written: the batch that was asked about can go to the devices as it is now. */ can_go?: true; /** While this batch is on the devices: the next one of the round, whose merge has not begun. */ ahead?: { dir: string; batch: number; without?: string[] } };
     /** The merge run of every round that has one, oldest first. */
     merge_runs: string[];
     /** What the Hub said of the merge of the batch the round is at, where it gave no judgement of it: the batch is to be taken apart (tools/pipeline.ts apart). */
@@ -119,7 +121,7 @@ export interface Position {
      * The device returns of the batch the round is at: where they go next, and what was not sent. `done` is set once every batch of the round has come
      * back, to the directory of its first batch; the rows are then those of all the batches. `batches` counts them when the compile has more than one.
      */
-    returns: { dir: string; done: string | null; /** What did not pass in the batches that are back, while others of the round are not. */ so_far?: ReturnRow[]; batches?: { all: number; back: number }; unsent?: boolean; /** The directory of the last attempt, where its jobs did not reach a device. */ last?: string; unsent_facts?: Array<{ fact: string; next_action: string }>; /** The job of the last submission that was not sent: what an administrator looks its state up by. */ unsent_job?: string; passed: number; all_passed: boolean; rows: ReturnRow[] };
+    returns: { dir: string; done: string | null; /** The batch that was asked about (`batch` of the input) is back. */ back?: true; /** What did not pass in the batches that are back, while others of the round are not. */ so_far?: ReturnRow[]; batches?: { all: number; back: number }; unsent?: boolean; /** The directory of the last attempt, where its jobs did not reach a device. */ last?: string; unsent_facts?: Array<{ fact: string; next_action: string }>; /** The job of the last submission that was not sent: what an administrator looks its state up by. */ unsent_job?: string; passed: number; all_passed: boolean; rows: ReturnRow[] };
     residue_checks?: { booking: string; inventory: string; bed?: string; checks: ResidueCheck[] };
     notes: { dir: string; have: string[] };
   };
@@ -128,6 +130,28 @@ export interface Position {
 const RUNNING = new Set(['queued', 'recomposing', 'accepted', 'writing', 'auditing']);
 /** A record taken along to a new recomposition run whose hand-in was cut off. The case stands as stopped until its answer is known, and is not at its end: the pipeline hands the record in again. */
 const handInCut = (c: { stage: string; after_record?: { taken?: true }; hand_in?: unknown }): boolean => c.stage === 'stopped' && c.after_record?.taken === true && c.hand_in !== undefined;
+
+/**
+ * A batch that can go to the devices while cases of the round are still written. `without`: those of its cases that do not run with it. `unwritten`: those of them that are still written. A batch goes without
+ * these only where the devices would stand idle: the last writers of a round, 3 cases of 75, one in each of three batches, held 71 finished ones back for over an hour (2026-12-24).
+ */
+export interface SettledBatch { batch: number; without: string[]; unwritten: string[] }
+const unfinished = (c: CaseView): boolean => RUNNING.has(c.stage) || handInCut(c);
+/** Whether a case runs in this round: its plan is ready, and it has neither passed nor failed before. */
+const runsNow = (c: CaseView): boolean => c.stage === 'ready' && c.passed_in === undefined && c.passed_before === undefined && c.failed_in === undefined;
+const casesOfRow = (rows: ReadonlyArray<Record<string, unknown>>, batch: number): string[] => rows.flatMap((row) => (Number(row.batch) === batch && Array.isArray(row.cases) ? row.cases.map(String) : []));
+/** The batches of a round (its open record) that are settled while others are not. None where the compile is one batch, and none where a judge refused the call for a case: the next launch asks it again. */
+export function settledBatches(cases: readonly CaseView[], open: unknown): SettledBatch[] {
+  const listed = isRecord(open) && inBatches(open) && Array.isArray(open.batches) ? open.batches.filter(isRecord) : [];
+  if (!listed.length || !cases.some(unfinished)) return [];
+  const byId = new Map(cases.map((c) => [c.autoid, c]));
+  // As long as a case waits for its turn the others of its batch may as well. A case that is left out runs later in a run of its own, so of three that are to run two at least have to be ready.
+  const last = !cases.some((c) => c.stage === 'queued' || c.stage === 'accepted' || c.stage === 'auditing' && c.audit_waits || c.stage === 'recomposing' && c.deferred_record !== undefined);
+  return listed.flatMap((row) => {
+    const ids = Array.isArray(row.cases) ? row.cases.map(String) : [], here = ids.flatMap((id) => byId.get(id) ?? []), run = new Set(here.filter(runsNow).map((c) => c.autoid)), late = here.filter(unfinished);
+    return !run.size || late.length > 0 && (!last || run.size < 2 * late.length) || here.some((c) => c.stage === 'stopped' && judgeRefusedStop(c)) ? [] : [{ batch: Number(row.batch), without: ids.filter((id) => !run.has(id)), unwritten: late.map((c) => c.k) }];
+  });
+}
 
 async function readJson(path: string): Promise<unknown> {
   try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; }
@@ -150,14 +174,15 @@ async function batchDirs(round: string, prefix: string): Promise<Array<{ n: numb
 }
 const dirOfBatch = (round: string, prefix: string, n: number, batch: number): string => join(round, `${prefix}${n}${batch === 1 ? '' : `-b${batch}`}`);
 
-interface BatchMerge { batch: number; run: string | null; latest: { n: number; dir: string } | undefined; refused: string | null; inProgress: boolean; started?: string }
+/** `without`: the cases of the batch that the merge that went out was made without (open-merge.ts --without). */
+interface BatchMerge { batch: number; run: string | null; latest: { n: number; dir: string } | undefined; refused: string | null; inProgress: boolean; started?: string; without?: string[] }
 /** What a round directory kept of the merges for a plan run, batch by batch: the merge run of the latest attempt that has one, a refusal that came after it, and an unfinished checkpoint. */
 async function mergesOf(round: string, planRun: string): Promise<BatchMerge[]> {
   const out = new Map<number, BatchMerge>();
   for (const attempt of await batchDirs(round, MERGE_PREFIX)) {
     const kept = out.get(attempt.batch) ?? { batch: attempt.batch, run: null, latest: undefined, refused: null, inProgress: false };
     const made = await readJson(join(attempt.dir, 'open-merge.json'));
-    if (isRecord(made) && made.schema === 'open-merge@1' && made.plan_run === planRun && typeof made.merge_run === 'string') { kept.run = made.merge_run; kept.refused = null; }
+    if (isRecord(made) && made.schema === 'open-merge@1' && made.plan_run === planRun && typeof made.merge_run === 'string') { kept.run = made.merge_run; kept.refused = null; if (Array.isArray(made.without)) kept.without = made.without.map(String); }
     else if (existsSync(join(attempt.dir, 'refused.json'))) kept.refused = join(attempt.dir, 'refused.json');
     kept.latest = { n: attempt.n, dir: attempt.dir };
     out.set(attempt.batch, kept);
@@ -172,6 +197,20 @@ async function mergesOf(round: string, planRun: string): Promise<BatchMerge[]> {
     if (kept.inProgress && isRecord(state) && typeof state.merge_run === 'string') kept.started = state.merge_run;
   }
   return [...out.values()].sort((a, b) => a.batch - b.batch);
+}
+
+/** Whether the workbook of a batch may be on the devices: its merge run is open. */
+const wentOut = (merges: readonly BatchMerge[], batch: number): boolean => merges.some((merge) => merge.batch === batch && (merge.run !== null || merge.started !== undefined));
+/**
+ * The batches that can go to the devices while cases of the round are still written, the one that is there already first: those whose cases are all done, and those of which the last cases are still written
+ * (`partly`), the one with the most to run first.
+ */
+export async function batchesToSend(state: StateView): Promise<{ settled: number[]; partly: number[] }> {
+  const open = state.volume || !state.cases.some(unfinished) || !state.open ? null : await readJson(state.open), can = settledBatches(state.cases, open);
+  if (!isRecord(open) || !inBatches(open)) return { settled: [], partly: [] };
+  const round = roundDirectory(state.plan_dir), back = new Set((await roundReturns(round)).map((one) => one.batch)), merges = await mergesOf(round, state.plan_run), out = merges.map((one) => one.batch).filter((batch) => wentOut(merges, batch) && !back.has(batch));
+  const left = can.filter((one) => !back.has(one.batch) && !out.includes(one.batch)), size = (batch: number): number => casesOfRow(open.batches as Record<string, unknown>[], batch).length - left.find((one) => one.batch === batch)!.without.length;
+  return { settled: [...out, ...left.filter((one) => !one.unwritten.length).map((one) => one.batch)], partly: left.filter((one) => one.unwritten.length > 0 && !merges.some((merge) => merge.batch === one.batch)).map((one) => one.batch).sort((a, b) => size(b) - size(a) || a - b) };
 }
 
 /** The batches of a round, by number, whose merge the Hub has judged correct. */
@@ -367,8 +406,9 @@ export function namedCases(named: { autoid?: unknown; scope?: unknown; exclude?:
  * `cases`: the cases of such a compile, all scopes together; of any other compile they stand in the batches of its record.
  * `dir`: the folder of the scope the paths belong to, relative to the work folder ('' for the work folder itself, the folder of scope 1): the next delivery
  * is numbered among the deliveries of that folder.
+ * `batch`: the batch that is asked about, where the round is at several: one goes to the devices while others are written.
  */
-export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string; asks?: { scope?: string; autoid?: string; exclude?: string }; asked?: string; cases?: readonly string[]; dir?: string }): Promise<Position> {
+export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string; batch?: number; asks?: { scope?: string; autoid?: string; exclude?: string }; asked?: string; cases?: readonly string[]; dir?: string }): Promise<Position> {
   const record = await readJson(input.open);
   // A scope file that the open tool would not take tells nothing, and what cannot be told is not taken for changed (decision 232).
   const scope = input.asks?.scope === undefined ? undefined : await readJson(input.asks.scope);
@@ -435,11 +475,19 @@ export async function position(input: { state: string; open: string; recomposeDi
     }
   }
   const isBack = (batch: number) => returned.some((r) => r.batch === batch) || settledUnsent.has(batch);
-  // The batch the round is at: the first one whose device returns are not here yet, or the last one when every batch has come back.
-  const at = batchNumbers.find((batch) => !isBack(batch)) ?? batchNumbers.at(-1)!;
+  // The batch the round is at: one whose workbook has gone out comes first, for a batch goes before those ahead of it where these are still written; then the first one whose device returns are not here yet, or
+  // the last one when every batch has come back.
+  const at = input.batch ?? batchNumbers.find((batch) => !isBack(batch) && wentOut(merges, batch)) ?? batchNumbers.find((batch) => !isBack(batch)) ?? batchNumbers.at(-1)!;
   const merge = merges.find((m) => m.batch === at) ?? { batch: at, run: null, latest: undefined, refused: null, inProgress: false };
   const { run, latest, refused, inProgress, started } = merge;
-  const ahead = run !== null && !isBack(at) ? batchNumbers.find((batch) => batch !== at && !isBack(batch) && !merges.some((one) => one.batch === batch)) : undefined;
+  const planDirs = await numbered(round, PLANS_PREFIX), latestPlanDir = planDirs.at(-1)?.dir, busy = state.cases.some(unfinished), settled = state.volume ? [] : settledBatches(state.cases, roundRecord), without = (batch: number | undefined) => settled.find((one) => one.batch === batch)?.without, unwritten = (batch: number): string[] => settled.find((one) => one.batch === batch)?.unwritten ?? [];
+  // The next batch is made ready from the plans that were collected last. A batch that went to the devices while others were written was collected without theirs. Where a case has stopped or passed before, the
+  // rest of the round is opened anew when the writing is over, and a batch made ready then would be left.
+  const collected = (batch: number): boolean => { const run = state.cases.filter((c) => runsNow(c) && casesOfRow(listed, batch).includes(c.autoid)); return latestPlanDir !== undefined && run.length > 0 && run.every((c) => existsSync(join(latestPlanDir, `${c.plan.index}.json`))); };
+  const anew = state.cases.some((c) => c.stage === 'stopped' || c.stage === 'ready' && c.passed_in === undefined && c.passed_before !== undefined);
+  const ahead = run !== null && !isBack(at) ? batchNumbers.find((batch) => batch !== at && !isBack(batch) && !merges.some((one) => one.batch === batch) && collected(batch) && (busy ? without(batch) !== undefined && !unwritten(batch).length : !anew)) : undefined;
+  // One that was stopped when its batch went out and has been taken up again since: the batch is back without it.
+  const leftOver = busy ? 0 : state.cases.filter((c) => runsNow(c) && merges.some((merge) => merge.run !== null && merge.without?.includes(c.autoid))).length;
   const complete = (returned.length > 0 || waiting && settledUnsent.size > 0) && batchNumbers.every(isBack);
   // Where nothing is left to run and some had failed before the rest was opened anew, the round is over with their returns.
   const over = failedBefore.length > 0 && inPlay.every((c) => left.has(c.autoid)) ? { batch: at, dir: failedBefore[0]!.failed_in!, index: await readIndex(failedBefore[0]!.failed_in!) as Record<string, unknown> } : null;
@@ -516,8 +564,6 @@ export async function position(input: { state: string; open: string; recomposeDi
   const unjudgedFile = run === null && latest !== undefined ? join(latest.dir, UNJUDGED_FILE) : undefined, waits = state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind));
   const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length;
   const already = state.cases.filter((c) => c.stage === 'ready' && c.passed_in === undefined && c.passed_before !== undefined).length;
-  const planDirs = await numbered(round, PLANS_PREFIX);
-  const latestPlanDir = planDirs.at(-1)?.dir;
   return {
     ...base,
     state: {
@@ -526,18 +572,18 @@ export async function position(input: { state: string; open: string; recomposeDi
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
       width: typeof state.width === 'number' && state.width >= 1 ? Math.floor(state.width) : 1,
       volume: state.volume ? { ...state.volume } : null,
-      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter((c) => RUNNING.has(c.stage) || handInCut(c)).length },
+      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(leftOver ? { left_over: leftOver } : {}) },
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),
       excluded: state.cases.filter((c) => c.stage === 'excluded' && !c.next_round).map(leftOut),
       reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
-      merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}), ...(ahead !== undefined && latestPlanDir !== undefined ? { ahead: { dir: dirOfBatch(round, MERGE_PREFIX, 1, ahead), batch: ahead } } : {}) },
+      merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}), ...(busy && input.batch !== undefined && without(at) !== undefined ? { can_go: true as const } : {}), ...(without(at)?.length ? { without: without(at)!, ...(unwritten(at).length ? { unwritten: unwritten(at) } : {}) } : {}), ...(ahead !== undefined && latestPlanDir !== undefined ? { ahead: { dir: dirOfBatch(round, MERGE_PREFIX, 1, ahead), batch: ahead, ...(without(ahead)?.length ? { without: without(ahead)! } : {}) } } : {}) },
       merge_runs: everyRun,
       ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: c.excluded ?? '' })) } : {}),
       delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },
-      returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(soFar.length ? { so_far: soFar } : {}), ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), ...(unsentJob === undefined ? {} : { unsent_job: unsentJob }), passed, ...(before.length ? { passed_before: before.length } : {}), all_passed: allPassed, rows },
+      returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(input.batch !== undefined && isBack(input.batch) ? { back: true as const } : {}), ...(soFar.length ? { so_far: soFar } : {}), ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), ...(unsentJob === undefined ? {} : { unsent_job: unsentJob }), passed, ...(before.length ? { passed_before: before.length } : {}), all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),
       notes: { dir: notesDir, have },
     },

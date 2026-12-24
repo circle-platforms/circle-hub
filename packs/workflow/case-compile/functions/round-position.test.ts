@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -7,7 +7,7 @@ import { MAX_ROUNDS, MAX_VOLUMES } from './delivery.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { main } from '../tools/pipeline.ts';
 import { capturing } from '../testing/flow-bench.ts';
-import { deliveredRoundDirectories, judgedPlanRun, latestReturns, namedCases, position, roundDirectories, roundDirectory } from './round-position.ts';
+import { batchesToSend, deliveredRoundDirectories, judgedPlanRun, latestReturns, namedCases, position, roundDirectories, roundDirectory, settledBatches } from './round-position.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', NEXT = 'run_01planplanplanplanplan01', MERGE = 'run_01mergemergemergemerge01';
 const autoid = (n: number) => '99000000000000' + String(1000 + n);
@@ -111,8 +111,15 @@ test('a compile of several batches is at the first batch that has not come back 
   merged('merge-1', MERGE);
   assert.deepEqual(await at(), [{ dir: 'merge-2', run: MERGE, refused: null, batch: 1 }, { dir: 'returns-1', done: null, batches: { all: 2, back: 0 } }, [MERGE]]);
   // While the first is on the devices the second can be made ready, with the plans that were collected for the round. Once that has begun, or the first is back, there is nothing to make ready.
-  mkdirSync('plans-1');
+  mkdirSync('plans-1'); writeFileSync(join('plans-1', '00.json'), '{}');
+  assert.deepEqual((await at())[0], { dir: 'merge-2', run: MERGE, refused: null, batch: 1 }, 'its plan is not among them: the first batch went while it was written');
+  writeFileSync(join('plans-1', '02.json'), '{}');
   assert.deepEqual((await at())[0], { dir: 'merge-2', run: MERGE, refused: null, batch: 1, ahead: { dir: 'merge-1-b2', batch: 2 } });
+  // Nor where it has nothing to run now: its case has stopped, and the rest of the round is opened anew.
+  const whole_ = readFileSync('pipeline.json', 'utf8');
+  writeFileSync('pipeline.json', JSON.stringify({ ...JSON.parse(whole_), cases: [c(0), c(1), c(2, { stage: 'stopped', stopped: '合成' })] }));
+  assert.deepEqual((await at())[0], { dir: 'merge-2', run: MERGE, refused: null, batch: 1 });
+  writeFileSync('pipeline.json', whole_);
   mkdirSync('merge-1-b2');
   assert.deepEqual((await at())[0], { dir: 'merge-2', run: MERGE, refused: null, batch: 1 });
   rmSync('merge-1-b2', { recursive: true });
@@ -136,6 +143,33 @@ test('a compile of several batches is at the first batch that has not come back 
   writeFileSync(join('merge-2-b2', 'merge-state.json'), JSON.stringify({ schema: 'open-merge-state@1', plan_run: PLAN, batch: 2, batch_plan_run: NEXT, step: 'build_and_upload_workbook', plan_submitted: true }));
   assert.deepEqual((await ask()).state!.merge, { dir: 'merge-2-b2', run: NEXT, refused: null, in_progress: true, batch: 2 });
   assert.deepEqual(whole.returns.rows.map((row) => [row.autoid, row.verdict, row.returns, row.log]), [[autoid(1), 'fail', 'returns-1', 'j/cases/b/log.txt']], 'a row names the directory of the batch it ran in');
+});
+
+test('a batch can go to the devices while others are written: one whose cases are done, or, where no case waits for its turn, one of which only the last are written', async () => {
+  const open = { recompose_run: 'run_01recomposerecompose00', plan_run: PLAN, batches: [{ batch: 1, cases: [0, 1, 2].map(autoid) }, { batch: 2, cases: [3, 4, 5].map(autoid) }, { batch: 3, cases: [autoid(6)] }] };
+  const cases = (extra: Record<number, Record<string, unknown>>) => Array.from({ length: 7 }, (_, n) => c(n, extra[n])), writing = { stage: 'writing' };
+  const can = (extra: Record<number, Record<string, unknown>>) => settledBatches(cases(extra), open).map((one) => [one.batch, one.without, one.unwritten]);
+  assert.deepEqual(can({}), [], 'nothing is written any more, and the round goes on as ever');
+  assert.deepEqual(can({ 4: { stage: 'stopped', stopped: '合成' }, 5: { passed_before: 'returns-0' }, 6: writing }), [[1, [], []], [2, [autoid(4), autoid(5)], []]], 'a case that stopped and one that passed before do not run with their batch');
+  assert.deepEqual(can({ 2: writing, 6: writing }), [[1, [autoid(2)], ['02']], [2, [], []]]);
+  assert.deepEqual([can({ 1: writing, 2: writing, 6: writing }), can({ 2: writing, 6: { stage: 'queued' } }), can({ 2: { stage: 'auditing', audit_waits: true }, 6: writing })].map((rows) => rows.map(([batch]) => batch)), [[2], [2], [2]], 'one case of three is not most of them, and as long as a case waits for its turn the others may');
+  assert.deepEqual(can({ 4: { stage: 'stopped', stopped: '合成', stop_kind: 'judge_refused' }, 6: writing }).map(([batch]) => batch), [1], 'a case that the next launch asks a judge about again');
+  assert.deepEqual(settledBatches(cases({ 6: writing }), { ...open, batches: [{ batch: 1, total: 1, cases: Array.from({ length: 7 }, (_, n) => autoid(n)) }] }), [], 'a compile of one batch');
+
+  const merged = (directory: string, run: string, extra: Record<string, unknown> = {}) => { mkdirSync(directory); writeFileSync(join(directory, 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN, merge_run: run, workbook: 'src:x', xlsx: 'x', items: 1, ...extra })); };
+  const send = () => batchesToSend(JSON.parse(readFileSync('pipeline.json', 'utf8'))), of = async (batch: number) => (await position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run', batch })).state!;
+  world({ cases: cases({ 2: writing, 6: writing }) }, open);
+  assert.deepEqual(await send(), { settled: [2], partly: [1] });
+  assert.deepEqual([(await of(2)).merge, (await of(1)).merge, (await of(3)).merge], [{ dir: 'merge-1-b2', run: null, refused: null, batch: 2, can_go: true }, { dir: 'merge-1', run: null, refused: null, batch: 1, can_go: true, without: [autoid(2)], unwritten: ['02'] }, { dir: 'merge-1-b3', run: null, refused: null, batch: 3 }]);
+  merged('merge-1-b2', NEXT);
+  assert.deepEqual([await send(), (await ask()).state!.merge.batch], [{ settled: [2], partly: [1] }, 2], 'the batch on the devices is the one the round is at, also for a launch that finds the first one still written');
+  returns('returns-1-b2', [3, 4, 5].map((n) => ({ item: autoid(n), verdict: 'pass' })));
+  assert.deepEqual([await send(), (await of(2)).returns.back, (await ask()).state!.merge.batch], [{ settled: [], partly: [1] }, true, 1]);
+  // The first batch went without a case that has been written since. It runs in a run opened for it, and is no case that failed.
+  merged('merge-1', MERGE, { without: [autoid(2)] }); returns('returns-1', [0, 1].map((n) => ({ item: autoid(n), verdict: 'pass' })));
+  assert.equal((await ask()).state!.counts.left_over, undefined, 'as long as others are written');
+  writeFileSync('pipeline.json', JSON.stringify({ ...JSON.parse(readFileSync('pipeline.json', 'utf8')), cases: cases({ 6: { stage: 'stopped', stopped: '合成' } }) }));
+  assert.deepEqual([await send(), (await ask()).state!.counts.left_over], [{ settled: [], partly: [] }, 1]);
 });
 
 test('the returns of a batch are its newest attempt that reached a device: an older attempt below it, one of an earlier version of the pack included, is not read', async () => {
