@@ -3433,6 +3433,9 @@ test('a ruling that was written while the case was written again takes effect at
   ruledOn(b, d);
   const step = await resume(state, gates(t.run));
   assert.deepEqual([[b.stage, b.stop_kind], [c.stage], [d.stage, d.excluded]], [['stopped', 'defect_ruled'], ['writing'], ['ready', undefined]]);
+  // Its writer brought no answer, and is put aside after the ruling was read.
+  stopCase(state, '01', '编写 01 的子代理没有交回结果');
+  assert.deepEqual([b.stage, b.stop_kind, b.stopped], ['stopped', 'defect_ruled', CLOSING.ruled_defect]);
   assert.deepEqual(step.actions.map((action) => action.label), ['编写 02']);
   await writeFile(join('cases', '02', 'plan', '02.json'), '{"plan":"02 round 2"}'); await next(state, '编写 02', gates(t.run));
   const opened = await reopen(state, writtenOpen(state), undefined, gates(t.run));

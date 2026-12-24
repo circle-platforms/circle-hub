@@ -1771,6 +1771,8 @@ async function resumeSavedJudge(state: PipelineState, c: CaseState, g: Gates): P
 
 export function stopCase(state: PipelineState, which: string, reason: string): Step {
   const key = which.trim(), c = state.cases.find(row => row.k === key || row.autoid === key || row.plan.item === key);
+  // A ruling of the user that was read since its subagent was sent has stopped the case already (endRuled): that the call brought no answer changes nothing.
+  if (c?.stage === 'stopped' && c.stop_kind === 'defect_ruled') return summary(state, []);
   const running = c && RUNNING.includes(c.stage) && !c.pending && !c.deferred_record && !auditWaits(c) &&
     c.action?.label === labelOf(c) && c.action.subagent_type === (c.stage === 'recomposing' ? RECOMPOSER : c.stage === 'writing' ? WRITER : AUDITOR);
   if (!c || (c.stage !== 'ready' && !running)) throw new CallFailure('invalid_parameters', `--case 收到 ${which}，${c ? '当前状态 ' + c.stage : '不是本次编译的条目'}`, '只允许实际已派出子代理或合并被拒的就绪条目编号');
