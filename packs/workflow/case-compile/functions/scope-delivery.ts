@@ -342,7 +342,6 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   suspected: (c) => unionPer(c.inputs, (input) => input.suspected),
   replacements: (c) => unionPer(c.inputs, (input) => input.replacements),
   claims: (c) => unionPer(c.inputs, (input) => input.claims),
-  logins: (c) => unionPer(c.inputs, (input) => input.logins),
   unmet: (c) => unionPer(c.inputs, (input) => input.unmet),
   clarificationBatch: (c) => {
     const place = new Map(c.args.selection.cases.map((id, at) => [id, at] as const));

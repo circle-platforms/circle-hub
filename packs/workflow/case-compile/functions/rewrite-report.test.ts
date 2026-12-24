@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { authorRewritesOf, deliveryReport, loginsOfEnvironment, rewriteCounts, unsuccessfulReport, type CaseOutcome, type ReportInput } from './delivery.ts';
+import { authorRewritesOf, deliveryReport, rewriteCounts, unsuccessfulReport, type CaseOutcome, type ReportInput } from './delivery.ts';
 import { replyText } from '../tools/assemble-delivery.ts';
 
 // A recomposition record in the shape the Hub binds to a plan run (recompose-record@2), with synthetic words: a step completed with its
@@ -50,16 +50,4 @@ test('a case that failed on the devices lists its rewritten steps in both report
   const shared = input({ assembly: { cases: [failed], totals: { cases: 1 }, pass: null, unsuccessful: { items: ['a'], sources: { a: { plan_run: 'run_' + 'a'.repeat(26), run: 'first' } } } } as never, notes: { cases: { a: { judged: '合成说明', remedy: '合成下一步' } } }, files: { pass: null, unsuccessful: { sha256: 'b'.repeat(64) } }, rewrites });
   for (const text of [deliveryReport(shared), unsuccessfulReport(shared)]) for (const fact of [ORIGINAL, REWRITTEN, REASON, '另一句合成原句', '合成理由']) assert.ok(text.includes(fact), fact + '\n' + text);
   assert.deepEqual(rewriteCounts(shared), { cases: 1, steps: 2 });
-});
-
-test('a password of the author that a plan leaves to the executor is told in the report by its account, as an address that was replaced is; the password itself is not', () => {
-  // The two forms of 2026-12-24: written with the password of the author the service answered 530, and without it the executor logged in.
-  const said = { test_inputs: { actions: [{ atom_id: 'a1', text: '执行fetch "ftps://amy:sesame@192.0.2.8/b.txt -kv"' }, { atom_id: 'a2', text: '执行fetch "http://192.0.2.8/b.txt"' }] } };
-  const plan = (command: string) => ({ items: [{ item: 'doc:1', slots: { plan: [{ data: { steps: [{ object: 'dut0', method: 'exec', args: [command], keywords: {} }] } }] } }] });
-  const logins = (command: string): string[] => loginsOfEnvironment(said, plan(command), 'doc:1');
-  assert.deepEqual([logins('fetch "ftps://amy@198.51.100.7:990/b.txt -kv"'), logins('fetch "ftps://198.51.100.7:990/b.txt -kv"')], [['amy'], ['amy']]);
-  assert.deepEqual([logins('fetch "ftps://amy:sesame@198.51.100.7:990/b.txt -kv"'), logins('show widget'), loginsOfEnvironment(undefined, plan('x'), 'doc:1')], [[], [], []], 'the password is in the command, or the command is not in the plan');
-  const report = deliveryReport(input({ logins: { a: ['amy'] } }));
-  assert.ok(report.includes('作者写的账号 amy 的口令没有写入自动化用例') && !report.includes('sesame'), report);
-  assert.deepEqual(rewriteCounts(input({ logins: { a: ['amy'] } })), { cases: 1, steps: 1 });
 });
