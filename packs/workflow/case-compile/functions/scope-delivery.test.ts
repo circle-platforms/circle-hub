@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AUTOIDS, recipe } from '../testing/channels.ts';
 import { volumeOrder } from './channels.ts';
-import { deliveryReport, junitXmlReport, keptInputBytes, unsuccessfulReport, type CaseOutcome, type Dispatch, type ReportInput, type Status } from './delivery.ts';
+import { deliveryReport, junitXmlReport, keptInputBytes, rootCause, unsuccessfulReport, type CaseOutcome, type Dispatch, type ReportInput, type Status } from './delivery.ts';
 import { GenerationError, generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import {
@@ -12,7 +12,8 @@ import {
   type ScopeRef, type VerifiedPart,
 } from './scope-delivery.ts';
 import { initialSchedule, recordDelivery } from './compile-schedule.ts';
-import { STOPS } from './stop-words.ts';
+import { leftOut, STOPS, type StopKind } from './stop-words.ts';
+import { stopCause } from './root-cause.ts';
 import { CallFailure } from './text.ts';
 
 const [A, B, C, D, E] = AUTOIDS;
@@ -167,7 +168,6 @@ function scopeInput(number: number, cases: CaseOutcome[], pass: Dispatch | null,
     claims: { [cases[0].autoid]: [{ case: 'claimed', bed: 'claimed' }] },
     logins: { [cases[0].autoid]: ['合成账号'] },
     unmet: { [cases[0].autoid]: ['precondition'] },
-    unnumbered: 2,
     clarificationBatch: lost.length ? { schema: 'clarification-batch@1', count: lost.length, questions: lost.map((c) => ({ autoid: c.autoid, title: titles[c.autoid], plan_run: RUN(20 + number), requirement: 'q', missing: 'm' })) } : undefined,
     ...over,
   };
@@ -252,7 +252,6 @@ test('what the scopes say per case is joined, what is counted is added, and what
   assert.deepEqual(merged.placedLast, { pass: [{ autoid: A, channels: [] }], unsuccessful: [{ autoid: D, channels: [] }] }, 'the workbooks as they were executed keep the cases they placed last; the unsuccessful volume is the final step\'s own');
   assert.deepEqual([merged.name, merged.generatedAt, merged.build, merged.judge, merged.files, merged.artifacts], [args.name, args.generatedAt, args.build, args.judge, args.files, args.artifacts]);
   assert.equal(merged.whole, args.whole);
-  assert.equal(merged.unnumbered, 2, 'every scope is opened on the same mind map');
   assert.equal(merged.repeats, undefined, 'the final delivery repeats no earlier delivery of a directory');
 });
 
@@ -325,6 +324,14 @@ test('a case of a scope without a delivery keeps in delivery.json what the one w
   assert.deepEqual([one, two].map((made) => made!.model_claims.remedy.includes('delivery.json')), [true, false]);
   assert.deepEqual([one, two].map((made) => made!.claims_by_program), Array(2).fill(['judged', 'cause', 'root_cause', 'remedy']));
   assert.equal((one as { root_cause?: string }).root_cause, '测试环境没有这条用例需要的分区或账号。');
+});
+
+test('of a scope without a delivery too the report marks as a model\'s the causes that a model judged', () => {
+  const stops: Array<[string, StopKind, string]> = [[A, 'no_session', 'no managed session for segment-b'], [B, 'audit_refused', '合成：审核的原话'], [C, 'writer_skipped', '测试环境里没有第二台设备'], [D, 'hub_unjudged', '合成：Hub 的答复']];
+  const excluded = stops.map(([autoid, stop_kind, stopped]) => leftOut({ autoid, excluded: STOPS[stop_kind], stopped, stop_kind }));
+  const input = mergeReportInputs({ name: 'delivery-final', generatedAt: '', build: 'b', selection: { words: 'w', cases: [A, B, C, D] }, scopes: [{ scope: 1, cases: [A, B, C, D], reasons: excluded.map(({ reason }) => reason), excluded }], parts: [], files: { pass: null, unsuccessful: null }, placed: { unsuccessful: [] } });
+  assert.deepEqual(input.assembly.cases.map((outcome) => rootCause(input, outcome)), stops.map(([, kind, said], n) => ({ sentence: stopCause(kind, said), by: n === 1 || n === 2 ? 'model' : 'program', ...(n === 3 ? { compile_fault: true } : {}) })));
+  assert.deepEqual(input.assembly.cases.map((outcome) => outcome.claims_by_program!.includes('root_cause')), [true, false, false, true], 'and the program does not claim it');
 });
 
 test('the note of a case that was never written carries the reason the pipeline recorded, without a record number', () => {

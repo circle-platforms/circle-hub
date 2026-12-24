@@ -76,7 +76,7 @@ test('S12 a refused record, a skipped plan and a plan the audit refuses in every
   assert.ok(existsSync(join(deliveryOf(run), 'case.xlsx')));
 });
 
-test('S12 自检后 Hub 发现计划引文不实：其余的先执行，这一条带着 Hub 的原话重写一次，最后整份交付', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
+test('S12 自检后 Hub 发现计划引文不实：其余的先执行，这一条带着检查查出的内容重写一次，最后整份交付', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
   const [bad, good] = autoids(2) as [string, string];
   const run = await runCompileFlow(bed, {
     cases: standardCases([bad, good]),
@@ -94,7 +94,8 @@ test('S12 自检后 Hub 发现计划引文不实：其余的先执行，这一�
   assert.ok(run.mergeRefusals[0]!.every(row => row.words.trim()));
   assert.deepEqual([again.stage, again.unwritten_rounds, again.device_rounds], ['ready', 1, undefined]);
   const tasks = join(run.folder, 'tasks', 'write'), told = readdirSync(tasks).filter(name => name.startsWith(again.k + '-')).map(name => readFileSync(join(tasks, name), 'utf8'));
-  assert.deepEqual([told.length, told.filter(text => text.includes('At the merge the Hub judged the plan wrong, in these words: ')).length], [2, 1], 'the second writer is told what the Hub said');
+  assert.deepEqual([told.length, told.filter(text => /At the merge the Hub judged the plan wrong: plan: QUOTE_MISMATCH at \/items\/\d+\/slots\/plan\/0\/quotes\/\d+\/text/.test(text)).length], [2, 1], 'the second writer is told which check refused the plan, and where');
+  assert.ok(run.mergeRefusals[0]!.every(row => told.every(text => !text.includes(row.words))), 'the words of the Hub are for people');
   const plan = json(join(run.folder, 'cases', again.k, 'plan', again.plan.index + '.json'));
   assert.ok(!JSON.stringify(plan).includes('合成引文不在来源中'));
 });

@@ -98,7 +98,7 @@ test('a check that was given the reply to an earlier command says so in place of
   const steps: Step[] = [{ call: 'host1.shell', line: 'dig @192.0.2.1 one.example', reply: dig('one.example'), at: 2, checks: [{ text: '192.0.2.9' }] }, late], run = ran(steps, { sessions: ({ 'host1.txt': text = '', ...rest }) => ({ ...rest, 'dut0.txt': 'DUT#', 'host1.txt': text.split('\r\n').slice(-1).join('') }) }), { text } = told(run);
   assert.match(text, /^1 .*one\.example\n {4}In log:\n {4}\d+ \| dig @192\.0\.2\.1 one\.example\n {4}\d+ \| ; <<>> DiG 9 <<>> @192\.0\.2\.1 one\.example$/m);
   assert.match(text, /^2 .*two\.example\n {4}The check was given the reply to an earlier command of this host, dig @192\.0\.2\.1 one\.example \(log lines \d+-\d+\)\.$/m);
-  assert.match(text, /^ {2}It was given the reply to an earlier command of this host \(.*\): the readings of the host run one command behind\. It says nothing of the device or of what the plan expects\.$/m);
+  assert.match(text, /^ {2}It was given the reply to an earlier command of this host \(.*\): the readings of the host run one command behind\.$/m);
 });
 
 const READ_LOG = (line: string, reply: string[], at: number): Step => ({ call: 'host1.shell', line, reply, at });
@@ -117,11 +117,10 @@ test('steps whose replies cannot be told apart have what their session holds bet
   assert.equal(text.split('| long 1').length, 2);
 });
 
-test('an output that fills the file its executor writes of a step is said to go on, and that file to be without its end', () => {
+// No contract says how much of an output its executor keeps in the file of a step: what one of them does was told as true of every executor.
+test('the file that an executor writes of one step is not called cut, and nothing is said of its end', () => {
   const reply = Array.from({ length: 900 }, (_, n) => `row ${n} of it`), long = (chars: number): string => told(ran([{ call: 'dut0.enable', line: 'show long', reply, at: 3, checks: [] }], { sessions: ({ 'dut0.txt': text = '' }) => ({ 'cli-33.txt': text.slice(0, chars) }) })).text;
-  assert.match(long(8_192), /^ {4}\.\.\. \(the output went on: the executor keeps 8192 characters of a step\)$/m);
-  assert.match(long(8_192), /cli-33\.txt \(\d+ lines, without its end\)/);
-  assert.doesNotMatch(long(400), /the output went on|the stored text ends here|without its end/);
+  for (const text of [long(400), long(8_192)]) { assert.match(text, /cli-33\.txt \(\d+ lines\)/); assert.doesNotMatch(text, /the stored text ends here/); }
 });
 
 test('what the executor wrote into a session, an output that no prompt closes and a file sent compressed are said', () => {

@@ -83,9 +83,11 @@ export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTr
   return (entries, cleared = false) => {
     const unresolved = () => new Map(entries.map(e => [e.ptr, null]));
     if (!policy || !catalog) return unresolved();
-    const lines = [...new Set(entries.map(e => e.line))];
-    const selected = selectedCatalog(catalog, { base: '/commands', lines: [...lines, ...inverseLines(policy, lines)] });
-    if (!('entries' in selected)) return unresolved();
+    // Each command is looked up by itself, with its undo command. When one selection had to do for all of them, the largest of 387 real plans took 103 of its 128 lines, and a right plan above them was refused as if none of
+    // its commands had an undo command.
+    const read = [...new Set(entries.map(e => e.line))].map(line => selectedCatalog(catalog, { base: '/commands', lines: [line, ...inverseLines(policy, [line])] }));
+    if (!read.every(one => 'entries' in one)) return unresolved();
+    const found = new Map(read.flatMap(one => one.entries).map(entry => [entry.words.join(' '), entry]));
     const groups = new Map<string, Operation[]>();
     for (const e of entries) {
       const key = JSON.stringify([e.object, e.session?.segment, e.session?.identity]);
@@ -93,7 +95,7 @@ export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTr
       groups.get(key)!.push({ object: e.object, line: e.line, input_register: e.input_register, pointer: e.ptr, cleanup: false });
     }
     const proposed = new Map<string, ResolvedCommand | null | UnreadLine | NoUndo>();
-    const raw = { ...selected, root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
+    const raw = { entries: [...found.values()], root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
     for (const ops of groups.values()) {
       for (const [ptr, inverse] of proposedInverses(ops, raw, cleared ? undefined : contract.cleanup, contract.cellOutputType)) proposed.set(ptr, inverse);
     }

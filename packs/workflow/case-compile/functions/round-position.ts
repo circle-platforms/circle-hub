@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { CLOSING, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftForConflict, ranJob, reachedNoDevice, unjudged } from './delivery.ts';
+import { CLOSING, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsUnsupported, leftForConflict, ranJob, reachedNoDevice, readNotes, rootCause, unjudged, type Notes } from './delivery.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { leftOut, WAITS, type LeftOut, type StopKind } from './stop-words.ts';
 import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, readableSentence } from './root-cause.ts';
@@ -89,7 +89,6 @@ export interface ReturnRow {
   prior: Array<{ plans: string; returns: string; notes?: string }>;
   /** Of the run of all cases in one workbook: how many ran in it, and how many stood in the workbook in which this plan passed before, unless it was written since. */ whole?: { cases: number; before?: number };
   /** Of a failed run without an analysis (tools/pipeline.ts, forAnalysts): the log of the case in another run of the compile, in which the same plan passed. */ passed_log?: string;
-  /** Of the same: those of the words that a sentence for people does not have (functions/own-words.ts) that the author of the case uses. */ own_words?: string[];
 }
 export interface ResidueCheck { device: string; line: string; out: string }
 export interface Position {
@@ -111,7 +110,7 @@ export interface Position {
      * The run of all cases in one workbook (functions/whole-run.ts). `due`: there are several workbooks to deliver and it has not begun; `gathered`: one recomposition run has the records of all cases for it. `under_way`: it has begun and has no
      * result; where every case passes it is over. `cut`: the executor ended the run that is back at its time limit.
      */
-    whole: { n: number; of: number; result?: 'failed' | 'none'; due?: true; gathered?: true; under_way?: true; cut?: true } | null;
+    whole: { n: number; of: number; result?: 'failed' | 'none'; due?: true; gathered?: true; under_way?: true; cut?: true; /** The items of the cases that were written again since the first of these runs. */ written?: string[] } | null;
     /** How long one job may run on the executor, in seconds. */
     job_seconds: number;
     counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back, no writer left one that the checks take, or a call brought no answer: the next round has them again. */ next_round?: number; unfinished: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number };
@@ -119,8 +118,6 @@ export interface Position {
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
     attribution_codes: Array<{ code: string; label: string }>;
-    /** The form of the one sentence of an analysis that people read, where a failed run has no analysis yet. */
-    plain_form?: Array<{ word: string; pattern: string; description: string }>;
     /** The cases that are out of the compile, with the reason each was left out. */
     excluded: LeftOut[];
     /** The review notes of the cases still in play (collect puts them in the final report). */
@@ -202,6 +199,21 @@ async function conflictOf(state: StateView, c: CaseView): Promise<string> {
     if (isRecord(note) && isRecord(note.author_conflict)) return readableSentence(typeof note.root_cause === 'string' ? note.root_cause : undefined) ?? CLOSED_CAUSE[quotesSpecification(String(note.author_conflict.reference)) ? 'conflict_specification' : 'conflict_manual'];
   }
   return ATTRIBUTION_CAUSE.author_input;
+}
+/** A case that is out of a compile that delivers nothing. Where no stop ended it, its cause is the sentence that a delivery would give (rootCause of delivery.ts), from its newest analysis or its closing. */
+async function outWithCause(state: StateView, c: CaseView): Promise<LeftOut> {
+  if (c.stopped !== undefined) return leftOut(c);
+  if (leftForConflict(c.excluded)) return { ...leftOut(c), cause: await conflictOf(state, c), judged: true };
+  let notes: Notes = { cases: {} };
+  for (const round of roundDirectories(state).reverse()) {
+    const kept = await readJson(join(round, NOTES_DIRECTORY, `${c.plan.index}.json`)), note = isRecord(kept) && isRecord(kept.cases) ? kept.cases[c.autoid] : undefined;
+    if (!isRecord(note)) continue;
+    try { notes = readNotes({ cases: { [c.autoid]: note } }, [c.autoid]); } catch { /* A note that a delivery cannot read says nothing in a reply either. */ }
+    break;
+  }
+  const closing = leftAsUnsupported(c.excluded) ? 'unsupported' as const : c.excluded === CLOSING.ruled_defect ? 'ruled_defect' as const : undefined;
+  const { sentence, by } = rootCause({ notes }, { autoid: c.autoid, status: 'unrun', history: [], ...(closing ? { closing } : {}) });
+  return { ...leftOut(c), cause: sentence, ...(by === 'model' ? { judged: true as const } : {}) };
 }
 /** Whether a case runs in this round: its plan is ready, it is in the run, and it has not passed before a renewal. */
 const runsNow = (c: CaseView): boolean => c.stage === 'ready' && inRun(c) && c.passed_before === undefined;
@@ -673,7 +685,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const unjudgedFile = run === null && latest !== undefined && !nothingLeft ? join(latest.dir, UNJUDGED_FILE) : undefined;
   const card = await readFile('scope.md', 'utf8').catch(() => ''), gone = state.cases.filter((c) => rulingGone(c, card)), decided = state.cases.filter((c) => decidedSince(c, card)), since = await ruledSince(state, card), waits = [...state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind)), ...gone, ...decided];
   const undecided = state.cases.length > 0 && state.cases.every((c) => c.stage === 'excluded' && leftForConflict(c.excluded)) ? await Promise.all(state.cases.map(async (c) => ({ autoid: c.autoid, title: c.title, cause: await conflictOf(state, c), ...(decided.includes(c) ? { decided: true as const } : {}) }))) : undefined;
-  const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length;
+  const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length, out = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round);
   const already = state.cases.filter((c) => c.stage === 'ready' && c.passed_in === undefined && c.passed_before !== undefined).length;
   return {
     ...base,
@@ -683,13 +695,14 @@ export async function position(input: { state: string; open: string; recomposeDi
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
       width: typeof state.width === 'number' && state.width >= 1 ? Math.floor(state.width) : 1,
       volume: state.volume ? { ...state.volume } : null,
-      whole: state.whole ? { n: state.whole.n, of: MAX_WHOLE_RUNS, ...(state.whole.result ? { result: state.whole.result } : {}), ...(underWay ? { under_way: true as const } : {}), ...(cut ? { cut: true as const } : {}) } : books.size > 1 ? { n: 0, of: MAX_WHOLE_RUNS, due: true, ...(state.recomposed_together === undefined ? {} : { gathered: true as const }) } : null,
+      whole: state.whole ? { n: state.whole.n, of: MAX_WHOLE_RUNS, ...(state.whole.result ? { result: state.whole.result } : {}), ...(underWay ? { under_way: true as const, written: state.cases.filter((c) => underWay.written.includes(c.k)).map((c) => c.plan.item) } : {}), ...(cut ? { cut: true as const } : {}) } : books.size > 1 ? { n: 0, of: MAX_WHOLE_RUNS, due: true, ...(state.recomposed_together === undefined ? {} : { gathered: true as const }) } : null,
       job_seconds: limit,
       counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(leftOver ? { left_over: leftOver } : {}) },
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),
-      excluded: state.cases.filter((c) => c.stage === 'excluded' && !c.next_round).map(leftOut),
+      // Where nothing can be delivered, no report says why a case is out.
+      excluded: count('ready') || everyRun.length ? out.map(leftOut) : await Promise.all(out.map((c) => outWithCause(state, c))),
       reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}), ...(busy && input.batch !== undefined && without(at) !== undefined ? { can_go: true as const } : {}), ...(without(at)?.length ? { without: without(at)!, ...(unwritten(at).length ? { unwritten: unwritten(at) } : {}) } : {}), ...(ahead !== undefined && latestPlanDir !== undefined ? { ahead: { dir: dirOfBatch(round, MERGE_PREFIX, 1, ahead), batch: ahead, ...(without(ahead)?.length ? { without: without(ahead)! } : {}) } } : {}) },

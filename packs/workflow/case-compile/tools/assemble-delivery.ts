@@ -10,16 +10,15 @@ import { answerLine } from '../functions/answer.ts';
 import { authoredWords, citedSpecifications, citedStatements, planOriginal, SPECIFICATION_UNREAD } from '../functions/rework-conflicts.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { isManaged } from '../functions/scope-delivery.ts';
-import { unnumberedIn } from '../functions/compile-scopes.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { deliveryEvidence, lastExecuted, passedTogether, type ExecutedWorkbook, leftAsUnsupported, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, CAUSE_BY_MODEL, caseRecord, causeLists, unnumberedLine, neverSent, toReview, neverReachedBed, parseSuccessors, unsentOf, type Unsent, type DefectRuling, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type DeliveryGround, type Dispatch, type Ended, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
-import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, rulingGone, wholeMerges, type CaseView, type StateView } from '../functions/round-position.ts';
+import { deliveryEvidence, lastExecuted, passedTogether, type ExecutedWorkbook, leftAsUnsupported, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, CAUSE_BY_MODEL, caseRecord, causeLists, neverSent, toReview, neverReachedBed, parseSuccessors, unsentOf, type Unsent, type DefectRuling, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type DeliveryGround, type Dispatch, type Ended, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, rulingGone, sentWorkbooks, wholeMerges, type CaseView, type StateView } from '../functions/round-position.ts';
 import { asTheyRan, passVolumeOf } from '../functions/put-together.ts';
 import { whyDelivered } from '../functions/whole-run.ts';
 import { COMPILE_FAULTS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
-import { readableSentence, RECORDED_CAUSE, stopCause } from '../functions/root-cause.ts';
+import { RECORDED_CAUSE, stopCause, stopJudged } from '../functions/root-cause.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { deviceQuoteMatches, quotesSpecification } from '../functions/generated/skills/failure-attribution/attribution/index.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -80,13 +79,14 @@ const lastOwnLine = (texts: readonly string[]): string | undefined => {
 const stopReason = (c: CaseView): string => clipText(plainWords(c.excluded !== undefined && c.excluded !== c.stopped ? c.excluded : stopWords(c.stop_kind, c.stopped)), REASON_CHARS);
 /** A note whose cause is what ended the case (Ended of delivery.ts), or that of an analysis, which has no `ended`. */
 interface NotedEnd { note: CaseNote; ended?: Ended }
-/** What stopped a case, as the cause of its note. That a plan does not test what its author asked for is the judgement of a model, and so is why a writer left a case out, or which check an expected result needs. */
+/** What stopped a case, as the cause of its note. */
 function endOf(c: CaseView): { root_cause: string; ended: Ended } {
   // Nothing stopped a case that is left out without the words of a stop before it ran: its workbook was written and did not get to the device.
   if (c.excluded !== undefined && c.stopped === undefined) return { root_cause: RECORDED_CAUSE.no_environment, ended: { by: 'program' } };
-  const root_cause = stopCause(c.stop_kind, c.stopped), judged = c.stop_kind === 'audit_refused' || c.stop_kind === 'check_lacking' || (c.stop_kind === 'writer_skipped' && root_cause === readableSentence(c.stopped));
-  return { root_cause, ended: { by: judged ? 'model' : 'program', ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}) } };
+  return { root_cause: stopCause(c.stop_kind, c.stopped), ended: { by: stopJudged(c.stop_kind, c.stopped) ? 'model' : 'program', ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}) } };
 }
+/** How a case that is out is compiled after all: a decision under its heading brings it back (decidedSince), as long as the compile has delivery runs. */
+const AGAIN = '还需要它时，请在 scope.md 里写下您的决定，再启动一次编译。', ALONE = '还需要它时，请换一个工作目录单独编译这一条。';
 /** A case without device output: `sent` is how many of its runs a round's returns list, whatever the runner did with them. `over`: the compile has used up its delivery runs, and no launch takes a case up again. */
 function noOutputNote(c: CaseView, sent: number, over: boolean): NotedEnd {
   const reason = stopReason(c);
@@ -97,17 +97,17 @@ function noOutputNote(c: CaseView, sent: number, over: boolean): NotedEnd {
     remedy: '由测试环境管理员检查执行器为什么没有交回设备输出，处理后重新测试执行这一条。',
   } };
   const { root_cause, ended } = endOf(c);
-  if (WAITS.has(c.stop_kind)) return { ended, note: {
+  if (WAITS.has(c.stop_kind) || c.stop_kind === 'workbook_refused') return { ended, note: {
     judged: `没有得出结论：${reason}。没有测试执行。`,
     cause: `没有测试执行：${reason}`,
     root_cause,
-    remedy: over ? '这次编译的交付用测试执行次数已经用完，再启动也不会接着做这一条。还需要它时，请换一个工作目录单独编译这一条。' : '做完的内容都留着：原因消除后，在同一个工作目录里再启动一次编译，这一条从停下的地方接着做。',
+    remedy: c.stop_kind === 'workbook_refused' ? '自动化用例写好了，问题在编译工作流：编译工作流更新以后，在同一个工作目录里再启动一次编译，这一条接着做。' : over ? `这次编译的交付用测试执行次数已经用完，再启动也不会接着做这一条。${ALONE}` : '做完的内容都留着：原因消除后，在同一个工作目录里再启动一次编译，这一条从停下的地方接着做。',
   } };
   return { ended, note: {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${reason}`,
     cause: `没有写成，没有测试执行：${reason}`,
     root_cause,
-    remedy: c.stop_kind === 'check_lacking' ? '执行器有了这项检查以后再编译这一条。' : `由用户决定：重新编译这一条，或这次不再编译它。${c.stopped === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
+    remedy: c.stop_kind === 'check_lacking' ? '执行器有了这项检查以后再编译这一条。' : `${over ? ALONE : AGAIN}${c.stopped === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
   } };
 }
 /**
@@ -119,13 +119,13 @@ function causeAtEnd(c: CaseView, last: CaseNote | null): { root_cause?: string; 
   return root_cause !== undefined ? { root_cause } : c.stopped !== undefined ? endOf(c) : {};
 }
 /** A case that has not run since the compile went on under a newer pack: its runs before that, and what the last analysis of them said. */
-function ranBeforeNote(c: CaseView, ran: number, last: CaseNote | null): NotedEnd {
+function ranBeforeNote(c: CaseView, ran: number, last: CaseNote | null, over: boolean): NotedEnd {
   const reason = stopReason(c), { ended, ...cause } = causeAtEnd(c, last);
   return { ...(ended ? { ended } : {}), note: {
     judged: clipText(`没有得出结论：这条测试用例在升级编译工作流以前测试执行过 ${ran} 次，升级以后没有再测试执行。停下的原因（取自编译流水线的记录）：${reason}${last ? `。当时模型的失败分析：${last.judged}` : ''}`, NOTE_CHARS),
     cause: `升级编译工作流以后没有再测试执行：${reason}`,
     ...cause,
-    remedy: last?.remedy ?? '由用户决定：处理停下的原因后重新编译这一条，或这次不再编译它。',
+    remedy: last?.remedy ?? (over ? ALONE : AGAIN),
     ...(last?.attribution ? { attribution: last.attribution } : {}),
   } };
 }
@@ -216,7 +216,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     if (earlierRuns && halted === null) {
       // The quote and the number of its round belong to output this delivery does not hold.
       const { evidence: _quote, round: _round, ...kept } = note ?? { judged: '', remedy: '' };
-      candidates.push({ autoid, source: note ? 'analysis' : 'pipeline', analysis: note, ...(note && (leftForConflict(c!.excluded) || leftAsUnsupported(c!.excluded) || c!.excluded === CLOSING.ruled_defect) ? { note: kept } : ranBeforeNote(c!, earlierRuns, note)) });
+      candidates.push({ autoid, source: note ? 'analysis' : 'pipeline', analysis: note, ...(note && (leftForConflict(c!.excluded) || leftAsUnsupported(c!.excluded) || c!.excluded === CLOSING.ruled_defect) ? { note: kept } : ranBeforeNote(c!, earlierRuns, note, state.volume?.result === 'failed')) });
       continue;
     }
     if (note) {
@@ -310,7 +310,7 @@ export function replyText(out: string, files: string[], cases: CaseOutcome[], in
   const at = (name: string): string => join(out, name), passed = files.filter((name) => /^case(?:-[0-9]+)?\.xlsx$/.test(name));
   const review = toReview(input).all.length;
   return [
-    resultLine(input), ...unnumberedLine(input),
+    resultLine(input),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     ...(passed.length ? passed.map((name) => `自动化用例 Excel：${at(name)}`) : ['没有用例通过，所以没有自动化用例 Excel。']),
     ...(passed.length ? [`${passedTogether(input.assembly.totals.accepted, passed.length)}。${input.whole ?? ''}`] : []),
@@ -608,11 +608,20 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ? { words: activeScope.words, cases: activeScope.cases, outOfScope: outOfScopeCases, totalCases: population.length }
       : undefined;
 
+    // Nothing is left to compile, and no run was opened under the version of the pack that is installed now (renew of pipeline.ts): the runs are those another version checked, whose workbooks this generator does not write.
+    // What did not pass there is delivered as it ran, from the work folder and by its digest. A pass is read against its plan again, which only that version can do.
+    const lockedPack = ({ result }: RunInputs): unknown => { const locks = isRecord(result.result) ? result.result.locks : result.locks; return isRecord(locks) ? locks.pack : undefined; };
+    const asItRan = new Map<string, Uint8Array>();
+    if (isRecord(pipelineState) && dispatches.length && !unsent.length && dispatches.every((d) => lockedPack(plans.get(d.plan_run)!) !== GENERATOR && d.rows.every((row) => row.verdict !== 'pass'))) {
+      const sentAs = await sentWorkbooks(pipelineState as unknown as StateView), kept = await Promise.all(dispatches.map(async (d) => [d, await readFile(sentAs.get(d.run) ?? '').catch(() => null)] as const));
+      if (kept.every(([d, bytes]) => bytes !== null && sha256(bytes) === d.sha256)) for (const [d, bytes] of kept) asItRan.set(d.run, bytes!);
+    }
     const inputsOf = (plan: RunInputs) => ({ run: plan.run, result: plan.result, submission: plan.submission, contract: plan.originals.contract, profile: plan.originals.profile, inventory: plan.originals.inventory });
     const recipesOf = (plan: RunInputs) => satisfiedRecipes(inputsOf(plan));
     const workbookBindings = new Map<string, { sha256: string; autoids: string[] }>();
     for (const dispatch of [...dispatches, ...unsent]) {
       let binding = workbookBindings.get(dispatch.plan_run);
+      if (!binding && asItRan.has(dispatch.run)) workbookBindings.set(dispatch.plan_run, binding = { sha256: dispatch.sha256, autoids: [...dispatch.items].sort() });
       if (!binding) {
         const recipes = recipesOf(plans.get(dispatch.plan_run)!);
         binding = { sha256: sha256(generateWorkbookSet(recipes)), autoids: recipes.map(recipe => String(recipe.fields.autoid)).sort() };
@@ -630,6 +639,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     };
     const hits = new Map<string, RowAudit>(), missingOutputs = new Set<string>(); let markerCount: number | null = null, read = 0, wordless = 0;
     for (const d of dispatches) {
+      if (asItRan.has(d.run)) continue;
       const { markers, assertions: assertionsOf, unverified, blocks, absences } = passReviewInputs(inputsOf(plans.get(d.plan_run)!));
       if (markers.length) markerCount = Math.max(markerCount ?? 0, markers.length);
       for (const row of d.rows) {
@@ -724,7 +734,10 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     for (const { file, bytes, moved } of delivered) { outputs.push({ name: file, bytes }); passLast.push(...moved); }
     if (delivered.length) passFile = { sha256: delivered[0]!.dispatch.sha256 };
     const progress = deliveryEvidence(assembly, [...workbookBindings.values()].flatMap(binding => binding.autoids), volumes);
-    if (assembly.unsuccessful) {
+    if (assembly.unsuccessful && asItRan.size) {
+      executed = lastExecuted(assembly.unsuccessful.items, dispatches);
+      for (const book of executed) outputs.push({ name: book.file, bytes: asItRan.get(book.run)! });
+    } else if (assembly.unsuccessful) {
       const { items, sources } = assembly.unsuccessful;
       const recipes = new Map<string, ReturnType<typeof recipesOf>>();
       const selected = items.map((autoid) => {
@@ -851,8 +864,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       return problems.length && note?.evidence !== undefined ? { ...outcome, evidence_unverified: true as const } : outcome;
     });
     const lastPlan = plans.get((assembly.pass ?? dispatches.at(-1) ?? unsent.at(-1)!).plan_run)!.run;
-    // A compile of one case by its number was not asked for the others.
-    const { parameters: asked, groups } = primaryMeta.run, unnumbered = isRecord(asked) && asked.autoid !== undefined ? 0 : unnumberedIn((Array.isArray(groups) ? groups : []).find((group) => isRecord(group) && group.kind === 'case-compile')?.projection_report);
     const userRulings:NonNullable<ReportInput['userRulings']>={};
     if(assembly.cases.some(outcome=>outcome.closing==='author_conflict')){
       const card=await readFile(resolve('scope.md')).catch((error:NodeJS.ErrnoException)=>{if(error.code==='ENOENT')return null;throw error;});
@@ -907,7 +918,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ? { schema: 'clarification-batch@1', count: clarificationQuestions.length, questions: clarificationQuestions }
       : undefined;
     const repeats = await repeatedDelivery(args.out, dispatches, started);
-    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(whole === undefined ? {} : { whole }), ...(unnumbered ? { unnumbered } : {}) };
+    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(whole === undefined ? {} : { whole }) };
     // delivery-input.json is the report input as it is now, with the artifacts it will be listed with: a final step over several scopes reads it back (assemble-scopes.ts).
     input.artifacts = [...outputs.map(output => output.name), ...WRITTEN_REPORT_FILES, ...(args['keep-input'] === undefined ? [] : [REPORT_FILES.input])];
     const keptInput = args['keep-input'] === undefined ? null : keptInputBytes(input);

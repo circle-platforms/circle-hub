@@ -3,6 +3,7 @@
 //
 // It comes from the one who knows the cause: the program, which has a fixed sentence for each thing it records itself, or the failure analysis, which hands one in (root_cause).
 import type { StopKind } from './stop-words.ts';
+import { ownWordsIn } from './own-words.ts';
 import type { Attribution } from './generated/vocabulary.ts';
 
 const UNFIT = '没有写出能通过检查的自动化用例。', UNWRITTEN = '没有写出自动化用例。', UNAUDITED = '自动化用例的审核没有做完。', DIFFERS = '设备的表现和预期不一致。';
@@ -33,6 +34,7 @@ const STOP_CAUSE = {
   recompose_unanswered: '用例重组没有做完。', record_task_not_made: '用例重组的任务没有生成。', record_unanswered: '重组后的用例提交以后，没有收到答复。', record_unjudged: '重组后的用例没有检查完。', record_unverified: '重组后的用例和提交的原稿对不上。',
   task_not_made: '脚本编写的任务没有生成。', write_unanswered: '脚本编写没有做完。', judge_refused: '判断服务没有给出结论，自动化用例没有检查完。', audit_unanswered: UNAUDITED, audit_unfinished: UNAUDITED, hub_unjudged: '自动化用例没有检查完。',
   record_missing: '用例重组没有写出结果。', record_refused: '重组后的用例没有通过检查。', plan_missing: UNWRITTEN, writer_skipped: UNWRITTEN, plan_refused: UNFIT, command_repeated: UNFIT, hub_refused: UNFIT, audit_refused: '自动化用例没有测到作者要测的内容。',
+  workbook_refused: '合并出的自动化用例 Excel 没有通过检查。',
   no_session: '测试环境没有这条用例需要的分区或账号。',
   defect_ruled: DIFFERS,
   check_lacking: '执行器还没有这条用例需要的检查。',
@@ -66,7 +68,11 @@ export function readableSentence(text: string | undefined): string | undefined {
   const said = flat.slice(0, end).replace(/[\s.；，;,]+$/u, '');
   return said === '' || said.length > READABLE ? undefined : `${said}。`;
 }
+/** The same of a text that nobody has held to the words of its readers, such as the cause of an analysis without the sentence or the reason of a writer: none where it has a word of the compile's own workings (own-words.ts). */
+export const plainSentence = (text: string | undefined): string | undefined => { const sentence = readableSentence(text); return sentence === undefined || ownWordsIn([sentence]).length ? undefined : sentence; };
 /** Why a case stopped before it ran. A state written before the kinds were recorded has none. `said`: a writer that leaves a case out knows why, and says it for people; of a check that the executor lacks it is the sentence below. */
-export const stopCause = (kind: StopKind | undefined, said?: string): string => (kind === undefined ? '这条用例的检查没有做完。' : (kind === 'writer_skipped' || kind === 'check_lacking' ? readableSentence(said) : undefined) ?? STOP_CAUSE[kind]);
+export const stopCause = (kind: StopKind | undefined, said?: string): string => (kind === undefined ? '这条用例的检查没有做完。' : (kind === 'writer_skipped' ? plainSentence(said) : kind === 'check_lacking' ? readableSentence(said) : undefined) ?? STOP_CAUSE[kind]);
+/** Whether that sentence is a model's: that a plan does not test what its author asked for, which check an expected result needs, and why a writer left a case out. */
+export const stopJudged = (kind: StopKind | undefined, said?: string): boolean => kind === 'audit_refused' || kind === 'check_lacking' || kind === 'writer_skipped' && plainSentence(said) !== undefined;
 /** The sentence for people of a case that waits for this kind of check (LACKING_CHECK). */
 export const lackingCause = (check: string | undefined): string => LACKING_CHECK[check ?? ''] ?? STOP_CAUSE.check_lacking;

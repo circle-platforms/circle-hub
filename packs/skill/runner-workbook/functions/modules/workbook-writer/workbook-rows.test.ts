@@ -15,7 +15,7 @@ test('workbook-rows assembles deterministic A-I rows and validates XML cell esca
     ['', '', 2, '', 'seat0', 'assert', 'ok'],
   ]);
   assert.deepEqual(closingRow(['', '', '0', 'end']), ['', '', 0, 'end']);
-  assert.equal(describedRun('gen@1.0', 'run_1', 'B1'), 'Author         : gen@1.0\n计划运行 run_1；构建 B1');
+  assert.equal(describedRun('gen@1.0', 'run_1', 'B1'), 'Author         : gen@1.0\n脚本编写运行 run_1；构建 B1');
   assert.equal(escapeWorkbookCell('a&b', '/A1', 100), 'a&amp;b');
   assert.throws(() => escapeWorkbookCell('_x0041_', '/A1', 100), (e: unknown) => e instanceof WorkbookCellError && e.rule === 'xstring_escape');
   assert.throws(() => escapeWorkbookCell('=CMD()', '/A1', 100), WorkbookCellError);

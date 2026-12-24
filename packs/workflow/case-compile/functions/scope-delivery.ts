@@ -27,7 +27,7 @@ import {
 import { GENERATOR, generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import type { LeftOut } from './stop-words.ts';
-import { stopCause } from './root-cause.ts';
+import { stopCause, stopJudged } from './root-cause.ts';
 import { failCall, isRecord } from './text.ts';
 
 /** The workbook names the delivery of a scope holds: case.xlsx, and where there are several case-1.xlsx and so on beside it (put-together.ts names them). */
@@ -256,7 +256,7 @@ export function unwrittenNote(reason: string, stop?: LeftOut): CaseNote {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${said}`,
     cause: `没有写成，没有测试执行：${said}`,
     root_cause: stop?.cause ?? stopCause(stop?.kind, stop?.said),
-    remedy: `由用户决定：重新编译这一条，或这次不再编译它。${stop?.said === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
+    remedy: `还需要它时，请换一个工作目录单独编译这一条。${stop?.said === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
   };
 }
 function unionPer<T>(inputs: readonly ReportInput[], pick: (input: ReportInput) => Record<string, T> | undefined): Record<string, T> | undefined {
@@ -316,8 +316,6 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   // A delivery that repeats the device result of an earlier delivery of its own directory says so in its own report. The final delivery is no device run and has no such earlier delivery.
   repeats: () => undefined,
   whole: (c) => c.args.whole,
-  // Every scope is opened on the same mind map and counts these in the whole of it.
-  unnumbered: (c) => c.inputs.reduce<number | undefined>((most, { unnumbered = 0 }) => Math.max(most ?? 0, unnumbered) || undefined, undefined),
 };
 /** The fields of the report input, as the rules decide them. */
 export const MERGED_FIELDS = Object.keys(RULES) as Field[];
@@ -344,8 +342,8 @@ export function mergeReportInputs(args: MergeArguments): ReportInput {
   for (const entry of args.scopes) {
     if (!isDelivered(entry)) {
       for (const [at, autoid] of entry.cases.entries()) {
-        const stop = entry.excluded?.find((row) => row.autoid === autoid), note = unwrittenNote(entry.reasons[at] ?? '', stop);
-        place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true, claims_by_program: programTexts(note), ended: { by: 'program', ...(stop?.compile_fault ? { compile_fault: true as const } : {}) } });
+        const stop = entry.excluded?.find((row) => row.autoid === autoid), note = unwrittenNote(entry.reasons[at] ?? '', stop), judged = stopJudged(stop?.kind, stop?.said);
+        place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true, claims_by_program: programTexts(note).filter((text) => text !== 'root_cause' || !judged), ended: { by: judged ? 'model' : 'program', ...(stop?.compile_fault ? { compile_fault: true as const } : {}) } });
         notes[autoid] = note;
         excluded.add(autoid);
       }

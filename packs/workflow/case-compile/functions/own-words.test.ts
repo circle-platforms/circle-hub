@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ownWordsIn, plainForm } from './own-words.ts';
+import { ownWordsIn, ownWordsOf } from './own-words.ts';
 
-test('a sentence with a word of the compile in it goes back with that word, and a word in another sense is no such word', () => {
+test('a word of the compile is found in a sentence, and a word in another sense is no such word', () => {
   // Each of these is of the form of a sentence that a real model handed in.
   const refused: Array<[string, string]> = [
     ['上一轮的配置没有清掉。', '本轮'], ['第3轮的取值写死了。', '本轮'], ['三轮沿用同一份配置。', '本轮'], ['每轮都没有收到应答。', '本轮'], ['经过 3 轮，仍然没有应答。', '本轮'],
@@ -14,8 +14,8 @@ test('a sentence with a word of the compile in it goes back with that word, and 
     assert.deepEqual(ownWordsIn([sentence]), [], sentence);
 });
 
-test('the form refuses what the words find, and says of each what is not wanted', () => {
-  const taken = (sentence: string) => plainForm().filter(({ pattern }) => !new RegExp(pattern, 'u').test(sentence)).map(({ word }) => word);
-  assert.deepEqual([taken('设备不支持合成协议。'), taken('第 2 轮\n的断言没有通过')], [[], ['本轮', '断言']]);
-  for (const { word, description } of plainForm()) assert.ok(description.startsWith('no ') && description.includes(word), description);
+test('the words of a sentence are named as they stand in it, each once, but for those that the author of the case uses', () => {
+  assert.deepEqual(ownWordsOf('第 2 轮\n的断言没有通过，合成用例的方案读的是 check.py，断言也读它。', []), ['第 2 轮', '断言', '方案', 'check.py']);
+  assert.deepEqual(ownWordsOf('脚本没有执行，本轮也没有。', ['执行合成脚本']), ['本轮']);
+  assert.deepEqual(ownWordsOf('设备不支持合成协议。', []), []);
 });

@@ -1,4 +1,4 @@
-import { beginningMissing, HIDDEN_PATH, lineSaid, ofOneStep, scriptLogins, sessionCut, STEP_FILE_CHARS, stepFileFull, stepSeconds, withoutPacked } from './failure-packet.ts';
+import { beginningMissing, HIDDEN_PATH, lineSaid, ofOneStep, scriptLogins, sessionCut, stepSeconds, withoutPacked } from './failure-packet.ts';
 import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
 import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
@@ -705,21 +705,19 @@ function findCommandCandidatesInSession(rawLines: readonly string[], command: st
 
 /** Said behind an output that ends with the stored text: the command may not have ended. */
 export const OPEN_END = '... (the stored text ends here; no prompt follows in it)';
-/** Said behind the output of a step that fills the file its executor writes of a step. */
-export const STEP_FILE_END = `... (the output went on: the executor keeps ${STEP_FILE_CHARS} characters of a step)`;
 /** A packet that a step prints as text can begin like a prompt ("E...j.........#"), and the 160 lines behind it were lost to whoever read the reply. No host has a name with two dots in a row or one at its end. */
 const NO_HOST = /^[\w.-]*(?:\.\.|\.[#>])/;
 /**
  * What a command was answered: its echo and the lines up to the next prompt, which is drawn over where the next command scrolled sideways. Where no prompt is shown from the command on, nothing says where its reply
- * ends, and eighteen lines are taken. ended: what is said of the end of a file that holds this step alone, behind which no prompt stands.
+ * ends, and eighteen lines are taken. alone: the file holds this step alone, and no prompt stands behind it.
  */
-function extractExcerptAt(rawLines: readonly string[], matchIndex: number, withEcho = true, ended?: { note: string }): { excerpt: string; silent: boolean; rows: [number, number] } {
+function extractExcerptAt(rawLines: readonly string[], matchIndex: number, withEcho = true, alone = false): { excerpt: string; silent: boolean; rows: [number, number] } {
   const isPrompt = (at: number): boolean => { const line = cleanLineForMatch(rawLines[at]!); return LEADING_PROMPT.test(line) && !NO_HOST.test(line) || scrolledTail(rawLines[at]!) !== null; };
   let next = matchIndex + 1;
   while (next < rawLines.length && !isPrompt(next)) next++;
   const prompts = next < rawLines.length || isPrompt(matchIndex), end = prompts ? next : Math.min(rawLines.length, matchIndex + 18);
   const reply = rawLines.slice(matchIndex + 1, end).map(sanitizeTerminalExcerptLine).join('\n').trimEnd().replace(/^\n+/, ''), open = prompts && end === rawLines.length;
-  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), ended ? ended.note : open ? OPEN_END : ''].filter(Boolean).join('\n'), silent: prompts && (!open || ended !== undefined) && !reply.trim(), rows: [matchIndex + 1, end] };
+  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open && !alone ? OPEN_END : ''].filter(Boolean).join('\n'), silent: prompts && (!open || alone) && !reply.trim(), rows: [matchIndex + 1, end] };
 }
 
 export function findCommandInSession(sessionText: string, command: string, options?: { occurrence?: number; minLine?: number; competingCommands?: readonly string[] }): { found: boolean; ambiguous?: boolean; lineIndex?: number; excerpt?: string } {
@@ -1162,7 +1160,7 @@ export function extractCaseDeviceEvidence(params: {
 
     for (const [sName, sTargets] of targetsBySession.entries()) {
       const rawLines = sessionRawLines.get(sName)!, session = params.sessionTexts.get(sName)!, isTruncatedLen = sessionCut(session.text, undefined, sName), place = { sessionName: sName, sessionChars: session.text.length };
-      const found = (t: LocateTarget, lineIndex: number): void => { const { excerpt, silent, rows } = extractExcerptAt(rawLines, lineIndex, !t.file, ofOneStep(sName) ? { note: stepFileFull(sName, session.text) ? STEP_FILE_END : '' } : undefined); settle(t, { found: true, ...place, excerpt, ...(silent ? { silent } : {}), rows }); };
+      const found = (t: LocateTarget, lineIndex: number): void => { const { excerpt, silent, rows } = extractExcerptAt(rawLines, lineIndex, !t.file, ofOneStep(sName)); settle(t, { found: true, ...place, excerpt, ...(silent ? { silent } : {}), rows }); };
       // Where the gateway hides paths, the commands that differ in one only read alike: they are told apart by their order, as the repeats of one command are.
       const hides = session.text.includes(HIDDEN_PATH), form = (t: LocateTarget): string => (hides ? hidePaths(normWs(t.commandText)) : normWs(t.commandText));
       const cmdPlanCounts = new Map<string, number>();

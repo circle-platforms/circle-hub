@@ -98,7 +98,7 @@ export const TASK_OPTIONS: Record<string, boolean> = {
   'refused-pass': false,
 };
 const USAGE =
-  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] [--given '<lines of reference>'] [--held <passed|ran|new>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
+  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] [--given '<lines of reference>'] [--held <passed|ran|silent|new>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
 const DEFAULT_SCOPE = 'scope.md';
 const MAX_SCOPE_BYTES = 16_384;
 export const VERBATIM_LINE_DISCLOSURE_THRESHOLD = 1_800;
@@ -128,7 +128,7 @@ export interface BuildTaskBriefOptions {
   bed?: string;
   /** What else the writer of a plan can read, a line each: plans that passed, reads of the device. */
   given?: string;
-  /** What became of the plan in the output file (HeldPlan.was): passed, ran or new. */
+  /** What became of the plan in the output file (HeldPlan.was): passed, ran, silent or new. */
   held?: string;
   /** Why a plan that had passed came back to a writer (RefusedPass), as JSON. */
   refusedPass?: string;

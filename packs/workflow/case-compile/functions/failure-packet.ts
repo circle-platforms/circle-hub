@@ -18,7 +18,7 @@ export const FAILURE_PACKET_SCHEMA = 'failure-packet@1';
 
 export interface PacketSource { file: string; sha256: string; lines: number }
 /** cut: the file came back without its beginning. */
-export interface PacketExcerpt { id: string; kind: 'verbatim'; source: PacketSource; from_line: number; to_line: number; text: string; cut?: true; cut_end?: true }
+export interface PacketExcerpt { id: string; kind: 'verbatim'; source: PacketSource; from_line: number; to_line: number; text: string; cut?: true }
 /**
  * text: what the check looks for, as the plan has it. late: the command whose reply the check was given instead of its own, where the readings of a host run one command behind. step is the place of the check in the runner log; command is the
  * call of the plan whose output the check reads, or null where that is not established, and call its number there. An executor_check is none of the plan: the executor records a failure of its own as a check that failed.
@@ -98,7 +98,7 @@ const ENDING = /\.(?:txt|log)$/i, nameIn = (file: string): string => file.split(
  * one name are told apart by their paths. Under numbers of their own (E1, S2) they came back in the sentences for the report and for the next writer, who know none, in 6 of 37 conclusions of a trial.
  */
 export const outputNames = (files: readonly string[]): string[] => files.map((file) => (files.filter((other) => nameIn(other) === nameIn(file)).length === 1 ? nameIn(file) : file));
-const whole = (id: string, file: PacketFile, cut: boolean, cut_end = false): PacketExcerpt => ({ id, kind: 'verbatim', source: { file: file.file, sha256: sha256Text(file.text), lines: linesOf(file.text).length }, from_line: 1, to_line: linesOf(file.text).length, text: file.text, ...(cut ? { cut: true } : {}), ...(cut_end ? { cut_end: true } : {}) });
+const whole = (id: string, file: PacketFile, cut: boolean): PacketExcerpt => ({ id, kind: 'verbatim', source: { file: file.file, sha256: sha256Text(file.text), lines: linesOf(file.text).length }, from_line: 1, to_line: linesOf(file.text).length, text: file.text, ...(cut ? { cut: true } : {}) });
 
 /**
  * Whether a file came back without its beginning. The executor component says so in the first line. The gateway alone does not: its log then
@@ -128,13 +128,10 @@ export const sessionCut = (text: string, first?: string, file = ''): boolean => 
 
 /**
  * The file an executor writes of one step, where it returns each step in files of its own that are named after the row of the workbook. It begins with the command, so nothing is missing before it, and no prompt
- * stands behind it. Of a long output it holds the first 8,192 characters, a few less where a path or a login in them was replaced.
+ * stands behind it. How much of a long output an executor keeps in such a file is not in its rules, so nothing is said of that.
  */
 const STEP_FILE = /(?:^|\/)cli-\d+\.txt$/;
-export const STEP_FILE_CHARS = 8_192;
 export const ofOneStep = (file: string): boolean => STEP_FILE.test(file);
-/** Whether such a file is without the end of its output. */
-export const stepFileFull = (file: string, text: string): boolean => ofOneStep(file) && text.length >= STEP_FILE_CHARS - 200;
 
 /** What the gateway puts in the place of a path in what it returns. */
 export const HIDDEN_PATH = '<internal-path>';
@@ -315,7 +312,7 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
     looks = lookedForIn(failed_checks, found.checks, input.sent, linesOf(input.log.text));
     if (declared !== null && declared !== found.checks.length) unknown.push('the log declares ' + declared + ' failed check points and ' + found.checks.length + ' are marked in it');
   } else unknown.push('no runner log was returned for this case');
-  input.sessions.forEach((s, n) => excerpts.push(whole(sessionNames[n]!, s, sessionCut(s.text, firstSentTo(s.file, input.sent), s.file), stepFileFull(s.file, s.text))));
+  input.sessions.forEach((s, n) => excerpts.push(whole(sessionNames[n]!, s, sessionCut(s.text, firstSentTo(s.file, input.sent), s.file))));
   // The material goes out without these two where they cannot be computed: an analysis does not wait for them.
   const computed = <T>(facts: () => T[]): T[] => { try { return facts(); } catch { return []; } };
   const script_lines = computed(() => scriptLines(looks, input.sent?.steps.map((step) => step.command) ?? [], input.programs ?? []));
@@ -363,7 +360,7 @@ const peers = (rows: readonly PacketPeer[]): string => rows.slice(0, PEERS).map(
  * and one took a row of it for a defect of the device: it came from the host of that case, whose own output did not name its port. No output says for certain whose a request is, so what can stand in it is said.
  */
 export const HOW_A_ROUND_RUNS: readonly string[] = [
-  '- The cases run one after another on the same devices and test hosts. What a shell command put into the background on a host goes on after its case until it ends or is stopped, and its connections and requests can stand in the outputs of later cases. The source port tells them from those of the case itself; the source address does not where both come from the same host.',
+  '- The cases run one after another on the same devices and test hosts. What a shell command put into the background on a host goes on after its case until it ends or is stopped, and its connections and requests can stand in the outputs of later cases.',
   '- A check reads the whole answer of its step, also a part that was not returned.'];
 /**
  * What the writer of a plan needs of that. The connections of other cases are for one who explains an output: told of them, three writers of one compile built counts, ports and filters against rows that

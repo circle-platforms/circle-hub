@@ -472,8 +472,9 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted 
       stop.lost = lost.length > 0
       stop.noJob = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.ended) && metadata.ended.length === 0
       // What the tool said where no job is known to be at work: it came to nothing, never was, or cannot be read. A command the client did not run says nothing of it, and neither does one read
-      // that failed after this launch has seen the job at work: the next launch asks again.
-      if (!ran.rejected && !seen && !(Array.isArray(metadata?.ended) && metadata.ended.includes('running'))) stop.over = lost.length ? UNKNOWN_OUTCOME + '；' + SETTLE + '，' + HELD : String(op?.error?.message || firstLine(ran.output) || '退出码 ' + ran.code)
+      // that failed after this launch has seen the job at work: the next launch asks again. That its outcome is not known says the Hub itself, also of a job this launch has seen at work.
+      if (lost.length) stop.over = UNKNOWN_OUTCOME + '；' + SETTLE + '，' + HELD
+      else if (!ran.rejected && !seen && !(Array.isArray(metadata?.ended) && metadata.ended.includes('running'))) stop.over = String(op?.error?.message || firstLine(ran.output) || '退出码 ' + ran.code)
       throw stop
     }
     if (halted()) return null
@@ -498,7 +499,7 @@ const ANALYSIS = {
   properties: {
     judged: { type: 'string', description: 'What the device run came to and why, in one or two sentences. The verdict is that of the run, also where its cause is not settled.' },
     cause: { type: 'string', description: 'How the device answered and where that differs from the expectation.' },
-    root_cause: { type: 'string', maxLength: 80, description: 'The root cause, for the user: one short Chinese sentence, of about 30 characters, that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there, never 方案 or 计划.' },
+    root_cause: { type: 'string', maxLength: 80, description: 'The root cause, for the user: one short Chinese sentence, of about 30 characters, that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there.' },
     remedy: { type: 'string', description: 'The change of the plan that a ground supports and no round has tried, as exactly as a writer needs it. Where the next plan cannot test it, and after the last round, how the user can test it.' },
     evidence: { type: 'object', additionalProperties: false, description: 'The output that your conclusion rests on, named and not copied: one file of this run, with the first and the last line by their numbers in that file. The task file has them before the |; the numbers that read_file puts before its lines are others. The program takes whole lines from the first one on, up to 4,000 characters.', properties: { excerpt: { type: 'string', description: 'The name that the task file gives to the file, such as log.' }, file: { type: 'string', description: 'Instead of excerpt: the path of that file.' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] },
     commands_to_check: { type: 'array', items: { type: 'string' }, description: 'Optional. Commands the next writing round should have the manual entry of, each as it is typed, without its values.' },
@@ -510,14 +511,14 @@ const ANALYSIS = {
   required: ['judged', 'cause', 'root_cause', 'remedy', 'evidence', 'attribution'],
 }
 // The codes come from the position (pipeline.ts reads them from the generated vocabulary): the hand-back takes one of them and nothing else, so
-// a cause written in other words is refused where the model writes it and not after the analysis is done. So is a sentence for people with a word of the compile's own workings: the position has the list
-// (functions/own-words.ts), one part of the form for each word, so that the refusal names the word that is there. A word that the author of the case uses himself is not among them.
-const analysisSchema = (s, r) => {
-  const codes = s.attribution_codes, parts = (s.plain_form ?? []).filter(({ word }) => !(r.own_words ?? []).includes(word)).map(({ pattern, description }) => ({ pattern, description }))
-  return { ...ANALYSIS, properties: { ...ANALYSIS.properties,
-    ...(parts.length ? { root_cause: { ...ANALYSIS.properties.root_cause, allOf: parts } } : {}),
-    ...(Array.isArray(codes) && codes.length ? { attribution: { ...ANALYSIS.properties.attribution, enum: codes.map((c) => c.code) } } : {}) } }
-}
+// a cause written in other words is refused where the model writes it and not after the analysis is done.
+const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
+  ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { ...ANALYSIS.properties.attribution, enum: codes.map((c) => c.code) } } }
+  : ANALYSIS)
+// The sentence for people can have a word of the compile's own workings, which the tool that takes a conclusion names (functions/own-words.ts). The sentence then goes back once, with that word and the conclusion it is
+// of, and nothing else. What comes back is taken as it is; where nothing does, the first sentence stays.
+const SENTENCE = { type: 'object', additionalProperties: false, properties: { root_cause: ANALYSIS.properties.root_cause }, required: ['root_cause'] }
+const sentBack = (r, { judged, cause, root_cause, remedy, attribution }, words) => 'The conclusion on the failed run of test case ' + r.autoid + ' that was handed in:\n' + JSON.stringify({ judged, cause, root_cause, remedy, attribution }, null, 1) + '\n\nIts root_cause has ' + words.join(', ') + '. Hand back root_cause without ' + (words.length > 1 ? 'these words' : 'this word') + '; the rest of the conclusion is kept.'
 // What people call the parts of a conclusion that a check can leave out. The tool names the part in front of each reason.
 const PARTS = { cause: '原因', root_cause: '根本原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', author_conflict: '测试用例与手册或规格书的冲突' }
 const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
@@ -559,7 +560,9 @@ async function analyze(g, s, rows, meanwhile = false) {
     const before = r.whole?.before, passed = r.whole !== undefined
       ? r.whole.cases + ' cases of this compile stood in one workbook in this run.' + (before ? ' The same plan passed before in a workbook of ' + before + (before === 1 ? ' case' : ' cases') + (r.passed_log === undefined ? '' : '. The log of that run: ' + r.passed_log) + '.' : '') + '\n\n'
       : r.passed_log === undefined ? '' : 'The same plan passed in another run of this compile. The log of that run: ' + r.passed_log + '\n\n'
-    const result = await invokeAgent(prompt + '\n\n' + passed + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s, r) })
+    const result = await invokeAgent(prompt + '\n\n' + passed + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) })
+    const note = (answer) => sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+    let words
     noting = noting.then(async () => {
       let refusal, said
       const answer = result.value
@@ -567,16 +570,24 @@ async function analyze(g, s, rows, meanwhile = false) {
       if (answer === null || answer === undefined) { const fact = missingResult(label, r.autoid, result.refused); unanswered.set(ofRun(r), fact); log(fact); return }
       if (typeof answer !== 'object') refusal = label + ' 没有交回结构化结论'
       else {
-        const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+        const ran = await note(answer)
         if (ran.code === EX.OK) {
           kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true
-          const left = lastJson(ran.output)?.left_out
+          const told = lastJson(ran.output), left = told?.left_out
+          words = told?.own_words
           if (Array.isArray(left) && left.length) log(label + ' 的结论已收下，其中' + partsLeftOut(left) + '没有通过检查，已去掉，原因记在 ' + within(s.round_dir, 'analysis/' + r.index + '.hints.json'))
         }
         else { refusal = label + ' 的结论未收下'; said = firstLine(ran.output) || '退出码 ' + ran.code }
       }
       if (refusal !== undefined) await rememberUnavailable(r, refusal, said)
     })
+    await noting
+    if (!Array.isArray(words)) return
+    log(label + ' 的根本原因里有“' + words.join('”、“') + '”，看报告的人不知道是什么，请失败分析子代理把这一句改写一次')
+    phase('失败分析', { total: SENT.失败分析 += 1 })
+    const again = await invokeAgent(sentBack(r, result.value, words) + '\n\n' + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: SENTENCE }), sentence = again.value?.root_cause
+    if (typeof sentence !== 'string') { log(label + ' 的这一句没有改写，保留原来的'); return }
+    noting = noting.then(() => note({ ...result.value, root_cause: sentence }))
     await noting
   }
   SENT.失败分析 += tasks.length
@@ -687,27 +698,29 @@ async function stopCompile() {
 // Nothing was delivered and the compile is over: its bookings are settled as a delivery settles them, and the reply says what became of each. There is no delivery.json then:
 // what the tool, the Hub or the model said of a case that stopped is in `excluded` alone.
 async function nothingDelivered(pos) {
-  // A case that a fault of the compile itself kept from a result is told apart from the others, as in a delivery (causeLists of functions/delivery.ts).
+  // A case that a fault of the compile itself kept from a result is told apart from the others, as in a delivery (causeLists of functions/delivery.ts). No workbook has gone
+  // out since the compile was opened or last went on under a newer pack: a delivery calls such cases not executed.
   const s = pos.state, n = s.excluded.length, faults = s.excluded.filter((r) => r.compile_fault), own = s.excluded.filter((r) => !r.compile_fault)
-  const list = (name, rows) => (rows.length ? ['', name + ' ' + rows.length + ' 条：', ...rows.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + (r.cause ?? r.reason))] : [])
+  const list = (name, rows) => (rows.length ? ['', name + ' ' + rows.length + ' 条：', ...rows.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + r.cause), ...(rows.some((r) => r.judged) ? ['', '这些原因没有经过人工确认。'] : [])] : [])
   const closed = await settleBookings('nothing_delivered')
   return {
-    status: 'done', delivery: null, reply: ['测试脑图共 ' + n + ' 条测试用例：通过 0 条，没有通过 ' + own.length + ' 条' + (faults.length ? '，因为编译工具的问题没有做完 ' + faults.length + ' 条' : '') + '。', '没有用例通过，所以没有自动化用例 Excel。',
-      ...list('没有通过的', own), ...list('编译工具的问题', faults), ...(closed.lines.length ? ['', ...closed.lines] : [])].join('\n'),
+    status: 'done', delivery: null, reply: ['这次编译了 ' + n + ' 条测试用例：通过 0 条' + (own.length ? '，没有执行 ' + own.length + ' 条' : '') + (faults.length ? '，因为编译工作流的问题没有做完 ' + faults.length + ' 条' : '') + '。', '没有用例通过，所以没有自动化用例 Excel。',
+      ...list('没有执行的', own), ...list('编译工作流的问题', faults), ...(closed.lines.length ? ['', ...closed.lines] : [])].join('\n'),
     totals: { cases: n, accepted: 0, failed: 0, unsettled: 0, unrun: n }, files: [], judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
     ...(closed.booking ? { booking: closed.booking, bookings: closed.bookings } : {}),
   }
 }
 
-// Every case of the compile is out until the user decides on it. The compile is not over, and no delivery says why each did not pass: the stop does, and where the workflow reads a decision.
-const DECIDED_NEXT = '再启动 compile-flow（参数不变），它照您的决定重新编写', DECISIONS_ASKED = 20
-function askForDecisions(all) {
-  const cases = all.filter((c) => !c.decided), lines = cases.slice(0, DECISIONS_ASKED).map((c) => '- ' + c.autoid + ' ' + c.title + '：' + c.cause)
-  if (!cases.length) return new Stop({ status: 'stopped', reason: sentence('没有别的用例可以接着编译，' + all.length + ' 条测试用例的决定您都写好了') + sentence(DECIDED_NEXT) })
-  return new Stop({ status: 'stopped', reason: [
-    '没有别的用例可以接着编译，' + cases.length + ' 条测试用例都要您决定：', ...lines, ...(cases.length > lines.length ? ['另有 ' + (cases.length - lines.length) + ' 条。'] : []), '这些原因没有经过人工确认。',
-    '请在工作目录的 scope.md 里给每条用例单独写一节：标题写“## 用例 ' + cases[0].autoid + '”，编号换成那条用例的；下面另起一行，写“用户决定：”和您的决定。写好后' + DECIDED_NEXT + '。测试环境的预订还留着，不再编译时请要求释放。',
-  ].join('\n') })
+// Every case of the compile is out until the user decides on it. The delivery says why each did not pass, and its reply where the workflow reads a decision, in which two forms, and what becomes of the case by each.
+function withRequest(result, all) {
+  const cases = all.filter((c) => !c.decided), released = ['released', 'released_before'].includes(result.booking?.state)
+  if (!cases.length) return result
+  return { ...result, reply: [result.reply, '',
+    '没有别的用例可以接着编译，' + cases.length + ' 条测试用例都要您决定。请在工作目录的 scope.md 里给每条用例单独写一节：标题写“## 用例 ' + cases[0].autoid + '”，编号换成那条用例的；下面另起一行，写其中一种：',
+    '- “用户决定：”加上您的决定。这条用例照您的决定重新编写，再做测试执行。',
+    '- “用户决定（设备缺陷）：”加上您的说明。这条用例没有通过算作设备的缺陷，不再重新编写。',
+    released ? '写好后先重新预订测试环境，再启动一次编译。' : '写好后再启动一次编译。',
+  ].join('\n') }
 }
 
 const pendingResidueChecks = (g, s) => (s.residue_checks?.checks ?? []).filter((c) => !g.cp.idempotency[idemKey(s.merge.run ?? s.plan_run, 'residue_check', c.device + ':' + c.line)])
@@ -974,20 +987,21 @@ async function compile() {
         const refusedFile = (await readPosition()).state.merge.refused
         if (refusedFile) return { event: 'next' }
         for (const item of new Set(refused.cases.map((r) => String(r.item)))) {
-          const words = refused.cases.filter((r) => String(r.item) === item).map((r) => r.words).join('；')
-          await pipeline('stop-case --state ' + q(ctx.state) + ' --case ' + q(item) + ' --reason ' + q(safe(words)), '记录脚本合并拒绝 ' + item)
+          const rows = refused.cases.filter((r) => String(r.item) === item), english = rows.map((r) => r.english).filter(Boolean).join('; ')
+          await pipeline('stop-case --state ' + q(ctx.state) + ' --case ' + q(item) + ' --reason ' + q(safe(rows.map((r) => r.words).join('；'))) + (english ? ' --english ' + base64(english) : ''), '记录脚本合并拒绝 ' + item)
         }
         return { event: 'next' }
       }
       // A compile of more cases than one batch holds is merged and verified a batch at a time: the position names the batch the round is at, and the
       // merge tool opens that batch's own plan run and merge run. The next batch is made ready meanwhile (mergeAhead) and handed in when the device returns of this one are here.
       // The batches have passed: where the Hub does not take the workbook of all cases, that ends the whole run and not the compile. A refusal that is kept in a file is met again at the next step (run_whole).
-      const notTaken = async (said, items = []) => { await endWhole(s, ' --said ' + q(safe(said, 600)) + (items.length ? ' --cases ' + q(items.join(',')) : '')); return { event: 'next' } }
+      const notTaken = async (said) => { await endWhole(s, ' --said ' + q(safe(said, 600))); return { event: 'next' } }
       let refused
       try { refused = await mergeSegmented(g, s, plansDir, s.merge.dir, s.merge.batch) }
       catch (error) { if (!s.whole?.under_way || error?.turnedDown === undefined) throw error; return notTaken(error.turnedDown) }
       if (refused === null || refused.unjudged) return { event: 'next' }
-      if (s.whole?.under_way) return (await readPosition()).state.merge.refused ? { event: 'next' } : notTaken(refused.line, [...new Set(refused.cases.map((r) => String(r.item)))])
+      // Only a plan that was written since the first whole run can be at fault itself: every other one has been judged and has passed.
+      if (s.whole?.under_way && !refused.cases.every((r) => s.whole.written?.includes(String(r.item)))) return (await readPosition()).state.merge.refused ? { event: 'next' } : notTaken(refused.line)
       return handleRefused(refused)
     },
     async wait_returns(g) {
@@ -1079,16 +1093,16 @@ async function compile() {
       const empty = s.counts.ready === 0 && s.merge_runs.length === 0
       // Nothing can be delivered. What the user has decided on has been taken up before this step, unless no run could be opened for it: then the user is told why.
       if ((empty || s.undecided) && !ctx.part && g.notTakenUp && s.waiting?.some((c) => c.decided)) throw g.notTakenUp
-      if (s.undecided && !ctx.part) throw askForDecisions(s.undecided)
+      const said = (result) => (s.undecided && !ctx.part ? withRequest(result, s.undecided) : result)
       // Nothing can be delivered, and some cases wait for a judgement: the compile is not over, and it keeps its booking for the launch that takes them up. A scope gives way to the next one.
       const refusedCall = (s.waiting ?? []).map((c) => g.refusedCalls[c.k]).find(Boolean)
       if (empty && s.waiting?.length && !ctx.part) throw failure(WORD.unavailable, '没有可以交付的用例，其中 ' + s.waiting.length + ' 条还没有得到回答或判断（' + clip(s.waiting[0].reason, 400) + (refusedCall ? '；' + clip(refusedCall, 300) : '') + '）', '原因消除后' + again)
-      if (empty && !ctx.part) return { terminal: await nothingDelivered(g.pos) }
+      if (empty && !ctx.part) return { terminal: said(await nothingDelivered(g.pos)) }
       const result = empty ? null : await deliver(g.pos)
       if (result) {
         g.cp.idempotency[idemKey('compile', 'deliver', s.delivery.dir)] = 'done'; g.cp.node = 'deliver'; g.dirty = false; await saveCheckpoint(g.cp)
       }
-      if (!ctx.part) return { terminal: result }
+      if (!ctx.part) return { terminal: said(result) }
       await pipeline('finish-scope --state ' + q(ctx.state) + ' --open ' + q(root.open) + (empty ? '' : ' --out ' + q(s.delivery.dir) + ' --result ' + q(result.receipt)), '登记编译范围的交付')
       g.cpSynced = false; g.dirty = false; g.lastMark = ''; g.lastUnsent = null; g.waitingAsked = g.takenUp = false
       return { event: 'next' }

@@ -222,14 +222,6 @@
       "type": "text"
     },
     {
-      "name": "cases",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "<item,...>",
-      "type": "text"
-    },
-    {
       "name": "waiting",
       "required": false,
       "kind": "string",
@@ -379,6 +371,14 @@
       "kind": "string",
       "multiple": false,
       "placeholder": "<observed reason>",
+      "type": "text"
+    },
+    {
+      "name": "english",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<base64>",
       "type": "text"
     },
     {

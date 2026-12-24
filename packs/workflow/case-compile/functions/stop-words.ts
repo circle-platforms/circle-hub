@@ -1,4 +1,4 @@
-import { stopCause } from './root-cause.ts';
+import { stopCause, stopJudged } from './root-cause.ts';
 
 /**
  * Why a case stopped before it ran, as the people who read a delivery are told it. What a tool, the Hub or a model said itself stands beside it, in the state, in the
@@ -22,6 +22,7 @@ export const STOPS = {
   audit_refused: '独立审核没有放行写好的自动化用例',
   audit_unfinished: '独立审核没有给出结论',
   hub_refused: 'Hub 没有收下写好的自动化用例',
+  workbook_refused: '合并出的自动化用例 Excel 没有通过 Hub 检查',
   recompose_unanswered: '用例重组没有得到模型的回答',
   record_unjudged: '重组后的用例交给 Hub 检查，没有得到结论',
   write_unanswered: '编写没有交回结果，也没有留下新的自动化用例',
@@ -43,7 +44,7 @@ export const WAITS: ReadonlySet<StopKind | undefined> = new Set<StopKind>(['reco
  * Stops that are a fault of the compile itself: a step of it was not done or came to no end, whoever was to do it, and that says nothing of the case or of the device. The report has them in a class of their own.
  * Of the 25 cases that a delivery of 2026-12-24 listed as not passed 24 were of this kind: the check of the Hub had run over its limit.
  */
-export const COMPILE_FAULTS: ReadonlySet<StopKind | undefined> = new Set<StopKind | undefined>([...WAITS, 'judge_refused', 'record_task_not_made', 'task_not_made', 'record_unverified']);
+export const COMPILE_FAULTS: ReadonlySet<StopKind | undefined> = new Set<StopKind | undefined>([...WAITS, 'judge_refused', 'record_task_not_made', 'task_not_made', 'record_unverified', 'workbook_refused']);
 /** Of the stops that wait, the ones whose plan is finished and has had no audit to its end. */
 export const auditOpen = (kind: StopKind | undefined): boolean => kind === 'audit_unanswered' || kind === 'audit_unfinished';
 /**
@@ -55,8 +56,8 @@ export const stopWords = (kind: StopKind | undefined, said?: string): string =>
 
 /**
  * A case that is left out, as a position, the result of a launch and the index of the scopes hold it: the reason people are told, and what the tool, the Hub or the model said where one stopped the case.
- * `cause`: the sentence a last reply gives for it where nothing is delivered. `compile_fault`: what stopped it is a fault of the compile itself.
+ * `cause`: the sentence a last reply gives for it where nothing is delivered. `judged`: that sentence is a model's. `compile_fault`: what stopped it is a fault of the compile itself.
  */
-export interface LeftOut { autoid: string; title: string; reason: string; cause?: string; compile_fault?: true; kind?: StopKind; said?: string }
+export interface LeftOut { autoid: string; title: string; reason: string; cause?: string; judged?: true; compile_fault?: true; kind?: StopKind; said?: string }
 export const leftOut = (c: { autoid: string; title?: string; excluded?: string; stopped?: string; stop_kind?: StopKind }): LeftOut =>
-  ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '', ...(c.stopped === undefined ? {} : { cause: stopCause(c.stop_kind, c.stopped), ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}), ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped }) });
+  ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '', ...(c.stopped === undefined ? {} : { cause: stopCause(c.stop_kind, c.stopped), ...(stopJudged(c.stop_kind, c.stopped) ? { judged: true as const } : {}), ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}), ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped }) });

@@ -113,18 +113,15 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
     forbiddenTools: [],
     // The page lies beside the check of the record, in the skill that is installed: the two are published together, so that neither is read with another version of the other.
     referenceFiles: [{ label: 'Page on the record', relPath: 'tools/record-file.md', skill: 'recompose' }],
-    body: `You recompose one test case of a mind map into a JSON record. Another model writes the automated test plan from the author's sentences and your record. Your task file names the item file, the sources, the commands and the file to write.
+    body: `You recompose one test case of a mind map into a JSON record: what the author's steps need on this build, and what the words of his expected result mean. Another model writes the automated test plan from the author's sentences and your record. Your task file names the item file, the page on the record, the sources, the commands and the file to write.
 
-1. Read the item file and the page on the record. \`fields.atoms\` of the item holds the author's sentences, \`fields.path\` the levels of the mind map above them, and \`fields.branch_notes\`, where there is one, what he wrote once for every case below such a level.
-2. Find what the author's steps need on this build and what the words of his expected result mean. The look-up command answers for a command and finds passages of the manual by their words; the specification is searched with grep.
-3. Write the record and run its check.
-4. Reply in one line: the path of the record, the result of the check, what is open.
+\`fields.atoms\` of the item holds the author's sentences, \`fields.path\` the levels of the mind map above them, and \`fields.branch_notes\`, where there is one, what he wrote once for every case below such a level. The look-up command answers for a command and finds passages of the manual by their words, but none of the specification.
 
-You decide alone. Nobody answers a question here; what cannot be found out goes into the record as open.
+You decide alone. Nobody answers a question here; what cannot be found out goes into the record as open. Your reply is one line: the path of the record, the result of its check, what is open.
 
 In \`knowledge/\` and in the answers of the look-up a line \`· Ref tree:...\` stands above each entry. It is the reference of the entry, not manual text. \`under <command>\` on that line, or on a line \`# Manual under <command>\` above the entries, is the command that “该命令” in the text means. Entries with \`src <hex> line <a>-<b>\` stand in the order of the manual, those without it do not.
 
-\`execute\` is for the commands of the task file: another one can wait for an approval that nobody gives. Everything else is read with read_file and grep. The page and the answers of the check say all there is to know of a record; the source of the tools is not part of your work.`,
+\`execute\` is for the commands of the task file: another one can wait for an approval that nobody gives.`,
   },
   {
     key: 'plan',
@@ -145,7 +142,7 @@ In \`knowledge/\` and in the answers of the look-up a line \`· Ref tree:...\` s
 
 ## How a plan runs
 
-- The executor sends the steps in their order and looks for the text of each check in the whole output of its step, the echo of the command included. A text that is not found fails the case, even when everything the author expects was seen, so each check beyond the expected results is one more way for a right device to fail. What a step without a check printed comes back only when the case fails. That is enough for a step that prepares something or shows its state.
+- The executor sends the steps in their order and looks for the text of each check in the whole output of its step, the echo of the command included. A text that is not found fails the case, even when everything the author expects was seen. What a step without a check printed comes back only when the case fails.
 - In a check every sign stands for itself, and a run of blanks matches any run of blanks in one line, so one text can run over several columns of a row.
 - The configuration of the devices is cleared before each case. Names, numbers and keys that a device made in an earlier run do not come back, and a counter of the whole device goes on. What else the executor clears after a case goes by the commands of that case, so a log can hold lines of earlier cases or be empty. The executor and the test hosts reach a device at its addresses: a plan that takes one of them away loses the device.
 - A device command answers within about a second; time passes in wait steps. An answer is read until the prompt is back or the \`timeout\` of the step is over (10 s when none is given); one that comes later is taken for the answer to the next command.

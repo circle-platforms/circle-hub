@@ -11,7 +11,7 @@ import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-
 import { replyOwner } from './host-reply.ts';
 import { collapseText } from './length-literals.ts';
 import { programsOf } from './packet-facts.ts';
-import { diffPlanSnapshots, MISSING_STEP_TRUNCATION_MSG, OPEN_END, sanitizeTerminalExcerptLine, sessionRows, STEP_FILE_END, type PlanText, type PriorRoundRecord } from './rework-history.ts';
+import { diffPlanSnapshots, MISSING_STEP_TRUNCATION_MSG, OPEN_END, sanitizeTerminalExcerptLine, sessionRows, type PlanText, type PriorRoundRecord } from './rework-history.ts';
 import { promptAlone } from './terminal-line.ts';
 import { wrapProseLine } from './text.ts';
 
@@ -79,7 +79,7 @@ function failedLine(failure: Failure, cells: readonly RunStep[], packet: Failure
   const what = check ? `step ${step!.own ?? step!.name}, ${saysOf(check)}` : cells.length ? `step ${step?.name ?? cells.map((one) => one.name).join(' or ')}: the executor did not get exactly one cell` : `${JSON.stringify(text)}${command ? `, after ${clipMiddle(command, 120)}` : ''}`;
   return [`- ${what}${had && `: ${had}`} (${logged?.excerpt ?? 'log'} line${lines.length > 1 ? 's' : ''} ${lines.join(', ')})`,
     ...(logged?.check === 'executor_check' && !cells.length ? [`  It is no check of the plan: the executor records a failure of its own as a check that failed. ${logged.step === null ? 'The part of the log that gives its reason was not returned.' : 'Its reason stands under that line.'}`] : []),
-    ...(late === undefined ? [] : [`  It was given the reply to an earlier command of this host (${clip(oneLine(late), 140)}): the readings of the host run one command behind. It says nothing of the device or of what the plan expects.`])];
+    ...(late === undefined ? [] : [`  It was given the reply to an earlier command of this host (${clip(oneLine(late), 140)}): the readings of the host run one command behind.`])];
 }
 
 /** The texts of the plan by the call that needs them first, each whole or by its file. Those whose output a failed check read come first, for the fault of a script stands in its text. */
@@ -189,8 +189,7 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
         const short = had && reply.length > 0 && fresh.length <= reply.length / 2 && had.reply.filter((text) => !said.includes(text)).length <= fresh.length;
         if (short) out.push(`    as at step ${had.step.own}${fresh.length ? ', but for' : ''} (${session.id} ${linesSaid(reply)})`); else if (reply.length) out.push(`    In ${session.id}:`);
         put(session.id, short ? fresh : reply, fails(step) || excerpt.source !== 'plan_step');
-        const behind = [OPEN_END, STEP_FILE_END].find((note) => excerpt.excerpt?.endsWith(note));
-        if (behind) out.push(`    ${behind}`);
+        if (excerpt.excerpt?.endsWith(OPEN_END)) out.push(`    ${OPEN_END}`);
         if (reply.length && !same) before.push({ step, key, reply: said });
       } else if (logged.get(step)?.of !== undefined) {
         const { rows, of } = logged.get(step)!;
@@ -216,7 +215,7 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
   else out.push('The plan of this run cannot be read here, so its steps are not told.');
   if (log && !failures.length && !evidence?.stepExcerpts.some((one) => one.found)) { const last = logRows.map((text, n) => ({ line: n + 1, text: sanitizeTerminalExcerptLine(text) })).filter((row) => row.text.trim() !== '').slice(-30); out.push(`No step can be told apart in the log. Its end, in ${logName}:`, ...shownRows(last, 3_000)); }
   out.push(...(under.get(null)?.length ? ['Texts of the plan that no step names:', ...under.get(null)!] : []), HOW_A_ROUND_RUNS[0]!, ...betweenCases(input), ...HOW_A_ROUND_RUNS.slice(1),
-    `The whole output of the run: ${packet.excerpts.map((one) => `${one.id} ${one.source.file} (${one.source.lines} lines${one.cut ? ', without its beginning' : one.cut_end ? ', without its end' : ''})`).join('; ')}. \`evidence\` names lines of these files.${packet.plan ? ` The plan as it was sent: ${packet.plan.source.file}.` : ''}`);
+    `The whole output of the run: ${packet.excerpts.map((one) => `${one.id} ${one.source.file} (${one.source.lines} lines${one.cut ? ', without its beginning' : ''})`).join('; ')}. \`evidence\` names lines of these files.${packet.plan ? ` The plan as it was sent: ${packet.plan.source.file}.` : ''}`);
   if (packet.unknown.length) out.push(...packet.unknown.map((line) => `Not established: ${line}`));
   const nameOf: StepName = (number) => { const step = steps.find((one) => String(one.at) === /(\d+)\]$/.exec(number)?.[1]); return step ? { name: `step ${step.own ?? step.name}`, at: times.get(step.at) } : { name: number }; };
   const checkOf: CheckName = (id) => { const one = failures.find(({ n }) => `F${n}` === id); return one?.check ? looksFor(one.check) : JSON.stringify(one?.text); };

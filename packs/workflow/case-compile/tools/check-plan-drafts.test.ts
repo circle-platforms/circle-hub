@@ -11,6 +11,7 @@ import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { templateDocument } from '../testing/template.ts';
 import { coreModel } from '../testing/workbook-model.ts';
 import { fidelityBrief } from '../functions/fidelity.ts';
+import { SELECTION_LIMIT } from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
 import { generateWorkbook, type GenerationInput } from '../functions/generate.ts';
 import { checksOfRun, lowerPlanIrRecord } from '../functions/plan-ir.ts';
 import { parseManifest } from '../functions/manifest.ts';
@@ -260,10 +261,10 @@ test('an answer that ends early names the parts of the check that have not run, 
 });
 
 /** demo link has a declared pair, and what demo lamp sets the executor clears by itself. */
-const undoWorld = () => {
+const undoWorld = (more: string[][] = []) => {
   const f = fixture(), tree = f.catalog as Record<string, any>;
   tree.policy.inverse_alternatives = [['on', 'off']];
-  for (const words of [['demo', 'link', 'on'], ['demo', 'link', 'off'], ['demo', 'lamp'], ['no', 'demo', 'lamp']]) tree.entries.push({ words, reference: `tree:${tree.root}/commands/${words.join('/')}`, signatures: [{ id: '1', reference: `src:${tree.root}/xml@1/x/commands/${words.join('/')}/arguments`, params: [] }] });
+  for (const words of [['demo', 'link', 'on'], ['demo', 'link', 'off'], ['demo', 'lamp'], ['no', 'demo', 'lamp'], ...more]) tree.entries.push({ words, reference: `tree:${tree.root}/commands/${words.join('/')}`, signatures: [{ id: '1', reference: `src:${tree.root}/xml@1/x/commands/${words.join('/')}/arguments`, params: [] }] });
   return world((contract) => { contract.cleanup = { source: 'fixture/clear', sha256: 'a'.repeat(64), objects: ['ORBIT_0'], rules: [{ prefixes: ['demo lamp'], clears: ['clear demo lamp'] }] }; }, undefined, undefined, f);
 };
 const byHand = (...undos: Array<[string, string]>) => ({ cleanup_mode: 'manual', manual_cleanup_blocks: undos.map(([step_or_block_id, undo]) => ({ step_or_block_id, call: { ...device, args: [undo] } })) });
@@ -298,4 +299,17 @@ test('a device command in an observation counts for the undo as the check of the
   assert.deepEqual(undos(plan([see('on', 'demo link on')])), ['demo link off'], 'the check asked for this undo, and the program did not write it');
   assert.deepEqual(undos(plan([config('on', 'demo link on'), see('off', 'demo link off')])), [], 'the program wrote an undo that the check refused, and its writer could not take it out');
   assert.deepEqual(undos(plan([config('set', 'demo set 5'), see('on', 'demo link on')], byHand(['on', 'demo link off']))), ['demo link off', 'no demo set'], 'an undo by hand stood at the wrong place');
+});
+
+// The lowering asked the tree for the commands of a plan and the undo command of each in one selection. The reads took two of its lines each, and a right plan was refused long before it had as many commands as the check takes.
+test('a plan may have as many different device commands as the check of the sent plan takes, and the check names its bound for one more', () => {
+  const words = Array.from({ length: 43 }, (_, n) => `k${n}`), w = undoWorld(words.flatMap((word) => [['demo', word], ['no', 'demo', word], ['demo', 'show', word]]));
+  const { criteria: _criteria, obligations: _obligations, ...bare } = blocks();
+  const plan = (reads: number) => ({ ...bare,
+    blocks: [...words.map((word) => ({ id: word, kind: 'CONFIG', call: { ...device, args: [`demo ${word}`] } })), ...words.slice(0, reads).map((word) => ({ id: `see_${word}`, kind: 'OBSERVE_ASSERT', call: { ...device, args: [`demo show ${word}`] }, description: '合成观察', assertions: [{ op: 'abs_found', literal: 'SYN-1' }] }))],
+    block_context: { preconditions: [], causal_links: words.map((from) => ({ from, to: 'see_k0', locator: LOCATOR })), responders: [] } });
+  // 43 settings, 43 undo commands, 40 reads and the two lines of the test case: the 128 that the check takes.
+  assert.deepEqual(refusals(w.check(plan(40))), []);
+  assert.deepEqual(w.lower(plan(40)).steps.filter((step) => step.cleanup).map((step) => step.args[0]), words.map((word) => `no demo ${word}`).reverse());
+  assert.deepEqual(w.check(plan(41)).problems.map((row) => row.message), [SELECTION_LIMIT]);
 });

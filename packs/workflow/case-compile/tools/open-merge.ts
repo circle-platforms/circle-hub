@@ -6,12 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { DEFAULT_TIMING, getRetrying, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
-import { fetchRunToDir } from '../functions/fetch-run.ts';
+import { fetchRunToDir, getRunExport } from '../functions/fetch-run.ts';
 import { generateWorkbookFile } from '../functions/generate-workbook.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { isRecord, parseCliOptions } from '../functions/text.ts';
 import { answerLine } from '../functions/answer.ts';
-import { answerStatuses, uncheckedWhole } from '../functions/answer-statuses.ts';
+import { answerStatuses, uncheckedWhole, WORKBOOK_CHECK as WORKBOOK } from '../functions/answer-statuses.ts';
 import { readLateFile } from '../functions/late.ts';
 import { UNJUDGED_FILE } from '../functions/round-position.ts';
 import { cutAs, inBatches, readBatchRuns } from '../functions/batch-runs.ts';
@@ -24,15 +24,17 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 export const SUBMIT_SECONDS = 480;
 /** What a client gives one command, less what the tool needs beside the hand-in: a pause before the hand-in takes its time from it. */
 const COMMAND_SECONDS = 570;
-const WORKBOOK = 'workbook_verified';
 export const MERGE_STATE_SCHEMA = 'open-merge-state@1';
 
+/** `words`: what the Hub said, for people. */
 interface Said { item: string; requirement: string; words: string }
+/** `english`: the check and what it found, for the writer of the plan. */
+interface Refused extends Said { english: string }
 export class MergeRefused extends ExitFailure {
-  readonly cases: Said[];
+  readonly cases: Refused[];
   readonly refusedPath?: string;
   readonly hubErrors?: unknown[];
-  constructor(fact: string, nextAction = '按返回信息修正后重新合并', cases: Said[] = [], exitCode: SysExitCode = SYSEXITS.EX_DATAERR, refusedPath?: string, hubErrors?: unknown[]) {
+  constructor(fact: string, nextAction = '按返回信息修正后重新合并', cases: Refused[] = [], exitCode: SysExitCode = SYSEXITS.EX_DATAERR, refusedPath?: string, hubErrors?: unknown[]) {
     super(exitCode === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', fact, nextAction, { exitCode });
     this.cases = cases;
     this.refusedPath = refusedPath;
@@ -53,7 +55,7 @@ export interface Merged { planRun: string; mergeRun: string; workbook: string; x
 export type MergeStep = 'start_plan_run' | 'submit_plan' | 'build_and_upload_workbook' | 'start_merge_run' | 'submit_merge' | 'done';
 export interface OpenMergeState { schema: typeof MERGE_STATE_SCHEMA; plan_run: string; recompose_run: string; product: string; build: string; batch?: number; /** The cases of the batch that do not run with it. */ without?: readonly string[]; /** The plan run of this batch alone: the plans of the batch are judged there, and the merge run follows it. */ batch_plan_run?: string; step: MergeStep; /** The plans of this step went to the Hub once already and it gave no judgement of them. */ asked?: true; plan_submitted?: boolean; client_key?: string; xlsx?: string; workbook?: string; merge_run?: string; items?: number; refused?: string }
 export interface OpenMergeOperation { name: string; done: boolean; metadata: Record<string, unknown>; response?: Record<string, unknown>; error?: Record<string, unknown> }
-export interface OpenMergeDeps { submitPlans?: typeof submitPlansDir; fetchRun?: typeof fetchRunToDir; generateWorkbook?: typeof generateWorkbookFile; retry?: RetryControl }
+export interface OpenMergeDeps { submitPlans?: typeof submitPlansDir; fetchRun?: typeof fetchRunToDir; readRun?: typeof getRunExport; generateWorkbook?: typeof generateWorkbookFile; retry?: RetryControl }
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const writeJson = (path: string, value: unknown) => replaceFile(path, JSON.stringify(value, null, 2) + '\n');
@@ -63,15 +65,28 @@ const runOf = (answer: ToolAnswer) => isRecord(answer.envelope?.run) && typeof a
  * What of an answer is not satisfied. `refused`: the Hub ran a check of the case and the check failed. `unjudged`: the cases none of whose checks failed and some of whose checks came to no verdict; of them
  * nothing is known. On 2026-12-23 a check that broke for every case of a batch was taken for a refusal of all 24, and they left the compile with their finished plans.
  */
-export function unsatisfied(envelope: Record<string, unknown>, except: string[] = []): { items: string[]; refused: Said[]; unjudged: Said[] } {
-  const statuses = answerStatuses(envelope), refused: Said[] = [], unjudged: Said[] = [];
+export function unsatisfied(envelope: Record<string, unknown>, except: string[] = []): { items: string[]; refused: Refused[]; unjudged: Said[] } {
+  const statuses = answerStatuses(envelope), refused: Refused[] = [], unjudged: Said[] = [];
   for (const row of statuses) {
     const open = row.requirements.filter((req) => req.status !== 'satisfied' && !except.includes(req.requirement)), failed = open.filter((req) => req.failed);
-    for (const req of failed.length ? failed : open) (req.failed ? refused : unjudged).push({ item: row.item, requirement: req.requirement, words: [...new Set(req.statements)].slice(0, 3).join('；').slice(0, 900) || `状态 ${req.status ?? '没有得出结论'}` });
+    for (const req of failed.length ? failed : open) {
+      const said: Said = { item: row.item, requirement: req.requirement, words: [...new Set(req.statements)].slice(0, 3).join('；').slice(0, 900) || `状态 ${req.status ?? '没有得出结论'}` };
+      if (req.failed) refused.push({ ...said, english: [req.requirement, [...new Set(req.english)].slice(0, 3).join('; ').slice(0, 900)].filter(Boolean).join(': ') }); else unjudged.push(said);
+    }
   }
   return { items: statuses.map((row) => row.item), refused, unjudged };
 }
 const casesIn = (rows: readonly Said[]): number => new Set(rows.map((row) => row.item)).size;
+/**
+ * The refusals of a hand-in with the English of their checks. The answer has their codes alone (Prefer: return=minimal); what a check says to a model, and the place, stand in the result that the Hub keeps. Until 2026-12-24
+ * the writer of a refused plan was told of it in Chinese. Where that result cannot be read the codes are told.
+ */
+async function inEnglish(refused: readonly Refused[], options: { origin: string; token: string }, run: string, deps: OpenMergeDeps): Promise<Refused[]> {
+  let kept: unknown = null;
+  try { kept = JSON.parse(new TextDecoder('utf-8').decode(await (deps.readRun ?? getRunExport)(options.origin, options.token, run, deps.retry))); } catch { return [...refused]; }
+  const whole = isRecord(kept) && isRecord(kept.result) && kept.result.run === run ? unsatisfied({ result: kept.result }).refused : [];
+  return refused.map((row) => ({ ...row, english: whole.find((one) => one.item === row.item && one.requirement === row.requirement)?.english ?? row.english }));
+}
 
 const errorWords = (error: Record<string, unknown>): string => `${String(error.message ?? error.code)}${error.path ? `（位置 ${String(error.path)}）` : ''}${error.fix ? `；下一步：${String(error.fix)}` : ''}`;
 
@@ -92,7 +107,7 @@ function namedPlanQuoteRefusals(errors: readonly unknown[]): MergeRefused['cases
     if (error.code === 'missing_input' && error.requirement === WORKBOOK && /^\/items\/\d+$/.test(error.path)) continue;
     if (error.code !== 'QUOTE_MISMATCH' || error.requirement !== 'plan' ||
         !/^\/items\/\d+\/slots\/plan\/\d+\/quotes\/\d+\/text$/.test(error.path)) return [];
-    cases.push({ item: error.item, requirement: error.requirement, words: errorWords(error) });
+    cases.push({ item: error.item, requirement: error.requirement, words: errorWords(error), english: `${error.requirement}: ${error.code} at ${error.path}` });
   }
   return cases;
 }
@@ -116,7 +131,7 @@ export function envelopeRefusal(text: string, what: string, planStage = false): 
 }
 
 /** `said`: the Hub took the hand-in for one it could not check at all, in these words. None of its cases was judged, and the answer names none. */
-interface Judged { items: string[]; refused: Said[]; unjudged: Said[]; said?: string }
+interface Judged { items: string[]; refused: Refused[]; unjudged: Said[]; said?: string }
 function judgedOf(text: string, what: string, planStage: boolean): Judged {
   const envelope = envelopeOf(text);
   if (uncheckedWhole(envelope)) return { items: [], refused: [], unjudged: [], said: [...new Set((envelope!.errors as unknown[]).filter(isRecord).map(errorWords))].slice(0, 3).join('；').slice(0, 900) };
@@ -223,7 +238,7 @@ export async function openMergeStep(
   if (existsSync(refusedPath) && state?.refused) {
     let refusedDoc: unknown = null;
     try { refusedDoc = JSON.parse(await readFile(refusedPath, 'utf8')); } catch { refusedDoc = null; }
-    const cases = isRecord(refusedDoc) && Array.isArray(refusedDoc.cases) ? refusedDoc.cases as Array<{ item: string; requirement: string; words: string }> : [];
+    const cases = isRecord(refusedDoc) && Array.isArray(refusedDoc.cases) ? refusedDoc.cases as Refused[] : [];
     throw new MergeRefused(`脚本合并运行 ${state.merge_run ?? ''} 之前已被 Hub 拒绝，记录在 ${refusedPath}`, `用 ${refusedPath} 重开编写（reopen）后再试`, cases, SYSEXITS.EX_DATAERR, refusedPath);
   }
 
@@ -289,7 +304,7 @@ export async function openMergeStep(
     const at: OpenMergeState = state ?? { ...started, step: 'submit_plan' };
     const sent = await submitPlans({ hub: options.hub, bearer: options.token, run: judged, model: options.model, plans: options.plans, timeoutSec }, deps.retry);
     const planned = judgedOf(sent.text, '自动化用例', true);
-    if (planned.refused.length) throw new MergeRefused(`Hub 没有判正确的自动化用例有 ${casesIn(planned.refused)} 条，不能合并`, '按返回的 cases 修正自动化用例并重新收拢后重试', planned.refused);
+    if (planned.refused.length) throw new MergeRefused(`Hub 没有判正确的自动化用例有 ${casesIn(planned.refused)} 条，不能合并`, '按返回的 cases 修正自动化用例并重新收拢后重试', await inEnglish(planned.refused, options, judged, deps));
     if (planned.unjudged.length || planned.said !== undefined) return notJudged(at, judged, sent.itemsCount, planned);
     await mkdir(options.out, { recursive: true, mode: 0o700 });
     return saveOp({ ...settledStep(at), step: 'build_and_upload_workbook', plan_submitted: true }, 'submit_plan', 'build_and_upload_workbook');
@@ -338,9 +353,10 @@ export async function openMergeStep(
   const sent = await submitPlans({ hub: options.hub, bearer: options.token, run: mergeRun, model: options.model, plans: options.plans, timeoutSec }, deps.retry);
   const merged = judgedOf(sent.text, `脚本合并运行 ${mergeRun} 的自动化用例`, false);
   if (merged.refused.length) {
-    await writeJson(refusedPath, { schema: 'merge-refused@1', plan_run: planRun, merge_run: mergeRun, cases: merged.refused });
+    const refused = await inEnglish(merged.refused, options, mergeRun, deps);
+    await writeJson(refusedPath, { schema: 'merge-refused@1', plan_run: planRun, merge_run: mergeRun, cases: refused });
     await writeJson(statePath, { ...state, refused: refusedPath });
-    throw new MergeRefused(`脚本合并运行 ${mergeRun} 里 Hub 没有判正确的有 ${casesIn(merged.refused)} 条；脚本编写运行 ${judged} 已被这次脚本合并运行取代，不能再交`, `按 ${refusedPath} 的拒收明细重开编写（reopen）后再试`, merged.refused, SYSEXITS.EX_DATAERR, refusedPath);
+    throw new MergeRefused(`脚本合并运行 ${mergeRun} 里 Hub 没有判正确的有 ${casesIn(merged.refused)} 条；脚本编写运行 ${judged} 已被这次脚本合并运行取代，不能再交`, `按 ${refusedPath} 的拒收明细重开编写（reopen）后再试`, refused, SYSEXITS.EX_DATAERR, refusedPath);
   }
   if (merged.unjudged.length || merged.said !== undefined) return notJudged(state, mergeRun, sent.itemsCount, merged);
   const items = merged.items.length;

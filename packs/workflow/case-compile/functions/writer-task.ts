@@ -24,10 +24,10 @@ const quoted = (text: string): string => JSON.stringify(text);
 const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 /**
- * What the output file holds when the writer starts. `was`: what became of that plan, where it is known: it `passed` in the last run of the case, it `ran` there and did not pass, or it is `new` and no
- * device has run it.
+ * What the output file holds when the writer starts. `was`: what became of that plan, where it is known: it `passed` in the last run of the case, it `ran` there and did not pass, it ran and that came to
+ * no conclusion (`silent`), or it is `new` and no device has run it.
  */
-export interface HeldPlan { form: 'draft' | 'sent'; beside: string[]; was?: 'passed' | 'ran' | 'new' }
+export interface HeldPlan { form: 'draft' | 'sent'; beside: string[]; was?: 'passed' | 'ran' | 'silent' | 'new' }
 /** The command of a tool, ready to be run. */
 export interface ToolLines { check: string; command: string; contract: string; host?: string }
 
@@ -76,7 +76,7 @@ function heldWords(input: WriterTaskInput): string {
   const { held, rounds } = input;
   if (held === null) return '';
   const beside = held.beside.length ? ` The file${held.beside.length > 1 ? 's' : ''} it names, ${list(held.beside)}, stand${held.beside.length > 1 ? '' : 's'} beside it.` : '';
-  const plan = held.was === 'passed' ? 'the plan that passed in the last run' : held.was === 'new' ? 'a plan that no device has run yet' : rounds.length && !passedLast(input) ? `the plan of round ${rounds.at(-1)!.round}` : 'the plan';
+  const plan = held.was === 'passed' ? 'the plan that passed in the last run' : held.was === 'new' ? 'a plan that no device has run yet' : held.was === 'silent' ? 'a plan whose last run came to no conclusion' : rounds.length && !passedLast(input) ? `the plan of round ${rounds.at(-1)!.round}` : 'the plan';
   return held.form === 'draft' ? ` It holds ${plan}, as its writer left it, for you to change.${beside}`
     : ` It holds ${plan}, in the form it was sent in (slots.plan), because its draft was not kept. check-plan.ts takes this form too; its fields are in tools/plan-fields.md of the skill, and \`unsettled\` stands at its top, beside item.`;
 }
@@ -89,10 +89,10 @@ function lastRun(input: WriterTaskInput): string[] {
     const [heading, ...rows] = input.passed ?? [], runs = (input.passes ?? []).filter((one) => one.after >= input.rounds.length), audit = refusedWords(input.held?.was === 'passed' ? runs.slice(0, -1) : runs, input.refusedPass);
     return heading === undefined ? [] : [heading, ...(audit === null ? [] : [audit]), ...rows];
   }
-  const last = input.rounds.at(-1), loose = input.unrecorded, label = last?.attribution?.label, another = input.held?.was === 'new';
+  const last = input.rounds.at(-1), loose = input.unrecorded, label = last?.attribution?.label, silent = input.held?.was === 'silent', another = silent || input.held?.was === 'new';
   const other = loose === null || last?.attribution?.sourceFile === loose.sourceFile ? [] : [`An analysis that names no round says, unconfirmed as well: ${[loose.judged, loose.cause, loose.remedy].filter((text) => text).map((text) => oneLine(text!)).join(' / ')}`];
   if (!last) return other.length ? ['## An analysis of an earlier run', ...other] : [];
-  return [...lastRoundLines({ record: last, log: input.logs[input.rounds.length - 1] ?? null, sessions: input.sessions, another, asSent: input.held?.form === 'sent' }), ...other,
+  return [...lastRoundLines({ record: last, log: input.logs[input.rounds.length - 1] ?? null, sessions: input.sessions, another, silent, asSent: input.held?.form === 'sent' }), ...other,
     // Both sentences are about the plan that ran.
     ...(another ? [] : label === 'target_side' || label === 'transient' ? [`It puts the cause ${label === 'transient' ? 'on something that passes' : 'on the device'}: the plan is run again as it is when you leave it unchanged.`] : last.attribution ? ['A plan that is left unchanged is not run again.'] : [])];
 }
@@ -255,10 +255,10 @@ export function exampleDraft(input: Pick<WriterTaskInput, 'item' | 'calls'> & { 
   const segment = input.segments?.find((one) => one.members.some(tested) && one.members.some(shell)), near = segment?.members.find(shell), host = near ? shell(near) : shells[0], family = segment?.family ?? 'ipv4';
   const bindings = segment ? { device: { role: 'dut_interface', family, device: segment.members.find(tested)!.device, subnet: segment.subnet }, host: { role: 'client_host', family, device: near!.device, same_subnet_as: 'device' } } : { device: { role: 'custom', family, literal: '<address>' } };
   const actions = input.atoms.filter((atom) => atom.kind !== 'expectation'), results = input.atoms.filter((atom) => atom.kind === 'expectation');
-  const step = (call: AllowedCall | undefined, line: string, more: Record<string, unknown>): Record<string, unknown> => ({ object: call?.object ?? '<object>', method: call?.method ?? '<method>', args: [line], keywords: {}, description: '<一句中文>', ...more });
-  return planText({ schema: 'plan-ir@1', item: input.item, handling: 'handled', text: '<一句中文>', address_bindings: bindings,
+  const step = (call: AllowedCall | undefined, line: string, more: Record<string, unknown>): Record<string, unknown> => ({ object: call?.object ?? '<object>', method: call?.method ?? '<method>', args: [line], keywords: {}, description: '<one Chinese sentence>', ...more });
+  return planText({ schema: 'plan-ir@1', item: input.item, handling: 'handled', text: '<one Chinese sentence>', address_bindings: bindings,
     steps: [step(device, '<command with ${addr:device}>', { precondition_locator: { reference: '<tree: reference of the manual>' } }), step(device, '<command>', { author_step_refs: [actions[0]?.atom_id ?? 'a1'] }), step(host, '<command>', { keywords: { timeout: 20 } })],
-    expects: [{ after: 3, text: '<words of that output>', rationale: '<一句中文>', ...(results.length > 1 ? { locator: { atom_id: results[0]!.atom_id } } : {}) }] }).trimEnd();
+    expects: [{ after: 3, text: '<words of that output>', rationale: '<one Chinese sentence>', ...(results.length > 1 ? { locator: { atom_id: results[0]!.atom_id } } : {}) }] }).trimEnd();
 }
 function example(input: WriterTaskInput): string[] {
   if (input.held !== null || !input.brief) return [];
