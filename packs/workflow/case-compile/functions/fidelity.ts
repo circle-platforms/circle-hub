@@ -8,7 +8,7 @@ import { PLAN_DATA } from './refusal-form.ts';
 import type { ExecutionCriterion } from './runner-version.ts';
 import {
   earlierBriefDigest as genericEarlierBriefDigest, fidelityBrief as genericFidelityBrief, fidelityProblems as genericFidelityProblems, fidelityState as genericFidelityState,
-  uncoveredAuthorStep as genericUncoveredAuthorStep,
+  staysReleased, uncoveredAuthorStep as genericUncoveredAuthorStep,
   type AuditScope, type AuthorStep, type AuthorStepCoverage, type EarlierBrief, type FidelityBrief, type FidelityState,
 } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
 
@@ -92,6 +92,13 @@ export function placedAddresses(authored: readonly string[], planned: readonly s
 /** The commands that the recomposition reads in the steps of the author. */
 const authoredCommands = (record: unknown): string[] => (isRecord(record) && isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions.filter(isRecord) : []).flatMap((action) =>
   (isRecord(action.adaptation) && Array.isArray(action.adaptation.commands) ? action.adaptation.commands.filter((line): line is string => typeof line === 'string') : typeof action.text === 'string' ? [action.text] : []));
+
+/**
+ * Whether the judgment that a plan carries releases it today: it is of the brief that an auditor would be given now, or of the one that the release before this one asked (staysReleased),
+ * so that the question has its answer.
+ */
+export const auditHolds = (brief: FidelityBrief, fidelity: unknown): boolean =>
+  isRecord(fidelity) && (fidelity.brief_sha256 === brief.brief_sha256 || staysReleased(brief, fidelity)) && fidelityProblems(brief, fidelity).problems.length === 0;
 
 /** The record and the scope of a case as the generic module takes them. Only the sessions selected by actual calls enter the audit. A claim in the recomposition is not an author's declaration. */
 function asked(original: unknown, plan: unknown, scope: FidelityScope): [unknown, AuditScope] {

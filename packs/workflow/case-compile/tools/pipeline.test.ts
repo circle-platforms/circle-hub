@@ -3627,6 +3627,26 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.deepEqual(['records', 'records-accepted', 'renew-1', 'recompose-run'].map((name) => aside.moved.includes(name)), [true, true, true, true]);
 });
 
+test('a plan that went along with its record keeps the audit that released it where an auditor would be given the same brief, and one whose brief is another is audited again', async () => {
+  const { state, cases: [a, b], open, calls, g } = await republished();
+  const briefed = (args: string[]): string => flagOf(args, '--plans')!, own = (c: CaseState): string => join('cases', c.k, 'plan');
+  const run: RunTool = async (skill, tool, args, stdin) => {
+    if (tool !== 'fidelity-brief.ts') return g.run(skill, tool, args, stdin);
+    calls.push({ tool: `${skill}/${tool}`, args });
+    // The tool leaves the brief behind, and says of the first plan alone that its own judgment holds.
+    mkdirSync(flagOf(args, '--out')!, { recursive: true }); writeFileSync(join(flagOf(args, '--out')!, 'x.brief.json'), '{}');
+    if (briefed(args) !== own(a)) writeFileSync(join(flagOf(args, '--out')!, 'x.verdict.json'), '{}');
+    return ok(JSON.stringify({ briefs: [{ file: 'x.json', ...(briefed(args) === own(a) ? { released: true } : {}) }] }));
+  };
+  const audits = (c: CaseState): string[] => calls.filter((call) => call.tool.endsWith('/fidelity-apply.ts') && briefed(call.args) === own(c)).map(() => c.k);
+  await renew(state, open, { recompose: true }, { ...g, run }); await resume(state, { ...g, run });
+  assert.deepEqual([a.stage, a.device_passed, planOf(a).fidelity, planOf(a).recomposition.record_sha256, audits(a), existsSync(join('cases', a.k, 'audit'))], ['ready', true, { steps: [] }, 'new', [], false]);
+  assert.equal(readFileSync(join('cases', a.k, 'ready', `${a.plan.index}.json`), 'utf8'), readFileSync(join(own(a), `${a.plan.index}.json`), 'utf8'));
+  // The record of the second is another one now. Its plan is judged by the checks and an audit, and what was said of it before is not in it.
+  await next(state, '重组 01', { ...g, run });
+  assert.deepEqual([b.stage, planOf(b).fidelity, audits(b)], ['ready', undefined, [b.k]]);
+});
+
 test('manuals published again while the note of an audit waits for a writer: it gets there whole, with what the new manuals changed', async () => {
   const { state, cases: [, , , , e], open, g, note } = await republished();
   const waiting = `The findings of the audit: "${'合成：前面的部分都成立。'.repeat(300)}不成立的在最后"`;

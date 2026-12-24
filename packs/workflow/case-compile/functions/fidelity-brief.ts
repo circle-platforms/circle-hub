@@ -2,7 +2,7 @@ import { CallFailure, inEnglish, isRecord, type BothTexts } from './text.ts';
 import { planStateOf } from './plan-state.ts';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { briefText, fidelityScope, fidelityBrief, fidelityState, unknownAuthorStepRefs, type FidelityBrief, type FidelityState } from './fidelity.ts';
+import { auditHolds, briefText, fidelityScope, fidelityBrief, fidelityState, unknownAuthorStepRefs, type FidelityBrief, type FidelityState } from './fidelity.ts';
 import { expandValue } from './length-literals.ts';
 import { isPlanIr, placeholderRefused, PlanNotLowered, resolvePlanWithRunDir } from './plan-ir.ts';
 import { planDataOf } from './subject.ts';
@@ -57,20 +57,21 @@ export async function planCases(runDirectory: string, plans: string): Promise<{ 
 }
 const readText = async (path: string): Promise<string | null> => { try { return await readFile(path, 'utf8'); } catch { return null; } };
 
+/** released: the plan carries the judgment that released it, and that one holds for this brief. It is the plan's own word, so only a plan that the program itself has kept is taken at it (pipeline.ts). */
 export interface FidelityBriefsResult { briefs: Array<Record<string, unknown>>; to_audit: string[]; skipped: Array<{ file: string; reason: string }> }
 
 export async function buildFidelityBriefs(input: { run: string; plans: string; out: string }): Promise<FidelityBriefsResult> {
   const { cases, skipped } = await planCases(input.run, input.plans);
   await mkdir(input.out, { recursive: true, mode: 0o700 });
   const briefs: Array<Record<string, unknown>> = [], to_audit: string[] = [];
-  for (const { file, base, item, brief } of cases) {
-    const at = briefFile(input.out, base, brief.brief_sha256), verdict = verdictFile(input.out, base, brief.brief_sha256);
+  for (const { file, base, item, value, brief } of cases) {
+    const at = briefFile(input.out, base, brief.brief_sha256), verdict = verdictFile(input.out, base, brief.brief_sha256), data = planDataOf(value);
     // A call that was stopped while it wrote may have left half a brief under this name.
     const text = briefText(brief);
     if ((await readText(at)) !== text) await replaceFile(at, text);
     const audited = (await readText(verdict)) !== null;
     if (!audited) to_audit.push(resolve(at));
-    briefs.push({ file, item, brief: resolve(at), verdict: resolve(verdict), brief_sha256: brief.brief_sha256, author_steps: brief.author_steps.length, state: audited ? 'unconfirmed' : 'unknown' });
+    briefs.push({ file, item, brief: resolve(at), verdict: resolve(verdict), brief_sha256: brief.brief_sha256, author_steps: brief.author_steps.length, state: audited ? 'unconfirmed' : 'unknown', ...(auditHolds(brief, isRecord(data) ? data.fidelity : undefined) ? { released: true } : {}) });
   }
   return { briefs, to_audit, skipped };
 }

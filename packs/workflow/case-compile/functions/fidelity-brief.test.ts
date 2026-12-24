@@ -66,6 +66,17 @@ test('--run is the run directory like task-brief.ts: the run.json file is refuse
   assert.equal((await w.runBrief()).code, 0);
 });
 
+test('a brief says of a plan that carries its judgment whether that one releases it today: not where the plan is another one now, and not where the auditor had found it wanting', async () => {
+  const w = await workspace(), released = async (): Promise<unknown> => (await buildFidelityBriefs({ run: w.dir, plans: w.plans, out: join(w.dir, 'again') })).briefs.find((row) => row.file === '00.json')?.released;
+  assert.equal((await w.runBrief()).code, 0);
+  assert.equal(await released(), undefined, 'nobody has judged it');
+  await writeFile(await w.verdictPath(), JSON.stringify(VERDICT)); assert.equal((await w.runApply()).code, 0);
+  assert.equal(await released(), true);
+  const judged = await w.planOf(), changed = structuredClone(judged), refused = structuredClone(judged);
+  changed.slots.plan[0].data.steps[0].args = ['widget name another']; refused.slots.plan[0].data.fidelity.steps[0].verdict = 'changed';
+  for (const plan of [changed, refused]) { await writeFile(join(w.plans, '00.json'), JSON.stringify(plan)); assert.equal(await released(), undefined); }
+});
+
 test('the brief is computed from the expanded plan the Hub will receive, with the literal measured, one file per case with authored actions', async () => {
   const w = await workspace();
   const { code, stdout, stderr } = await w.runBrief();

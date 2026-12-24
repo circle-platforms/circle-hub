@@ -249,8 +249,8 @@
     },
     {
       "path": "functions/carry-plans.ts",
-      "sha256": "f661480b9d5491197278d3d04804799c1a86626968f8ffb96eb4c3602de3575e",
-      "size": 23747
+      "sha256": "2f2c5b56cf959662ef85b7561a509e697f02f8e0baac26ac0fedef84306b2c3d",
+      "size": 23544
     },
     {
       "path": "functions/cell-commands.ts",
@@ -414,8 +414,8 @@
     },
     {
       "path": "functions/fidelity-brief.ts",
-      "sha256": "cc1318c9d56e305ba3f845024bb11fa0e8a2834a9ba414b2f7b32eb9847f023f",
-      "size": 6566
+      "sha256": "d96827a5eccd600cb23acfbd3d571407a0ec7e9df66f4992485c83d133793667",
+      "size": 6910
     },
     {
       "path": "functions/fidelity-plumb.ts",
@@ -424,8 +424,8 @@
     },
     {
       "path": "functions/fidelity.ts",
-      "sha256": "fe998b489e1c5476cac21a63d9e944717ba4dc4c13ceee1083aea2fead28b592",
-      "size": 12038
+      "sha256": "281aadee1046c9cb83e50b5a495f1db2b52d30e43192981d64fb7408bbf58a8b",
+      "size": 12535
     },
     {
       "path": "functions/field-homes.ts",
@@ -1594,8 +1594,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "dc8eae2766f3f67f2656333db42c188f2b9f8ddd52aa73d575aa8a9325095a8c",
-      "size": 331617
+      "sha256": "8dd25b6bd8bde93ff0116d2fe2afaa844a95069ac6367b22020fb39b676c5c7c",
+      "size": 333580
     },
     {
       "path": "tools/plan-fields.md",
