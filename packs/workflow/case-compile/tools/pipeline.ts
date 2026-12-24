@@ -52,7 +52,7 @@ import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
 import { createFile, replaceFile } from '../functions/whole-file.ts';
-import { hasOutput, MAX_WHOLE_RUNS, planWhole, whyNotWhole, type NotWhole, type WholePlan, type WholeRun } from '../functions/whole-run.ts';
+import { hasOutput, MAX_WHOLE_RUNS, planWhole, wholeBooks, whyNotWhole, type NotWhole, type WholePlan, type WholeRun } from '../functions/whole-run.ts';
 import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
 import { authorWords, chooseSiblings, neededShapes, ownCommands, planCheckedLines, planCommandLines, provedPlan, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
@@ -2428,6 +2428,7 @@ async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['re
   for (const c of went) {
     const was = run.apart[c.k]!;
     if (passed.has(was.part)) continue;
+    if (c.defect_ruled?.length) (run.ruled ??= {})[c.k] = c.defect_ruled;
     const plan = await readFile(was.plan);
     for (const file of [readyFile(c), writerFile(c)]) { await mkdir(dirname(file), { recursive: true }); await replaceFile(file, plan); }
     for (const key of ['excluded', 'stopped', 'stop_kind', 'gave_up', 'defect_ruled', 'lacks', 'next_round', 'waits_to_end', 'failed_in', 'passed_before', 'volume_fails', 'carry', 'left_nothing', 'pending', 'audit_waits', 'audit_note', 'audit_refusal', 'audit_rewrite', 'first_findings', 'write_again', 'hub_refused', 'taken_up', 'part'] as const) delete c[key];
@@ -2440,8 +2441,11 @@ async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['re
   state.whole_aside = [...new Set([...(state.whole_aside ?? []), ...[...await wholeMerges(state)].filter((merge) => !stays.has(merge))])];
   run.result = result;
   if (why) run.why = why;
+  if (passed.size) run.passed = passed.size;
   state.volume = { n: state.volume?.n ?? 0, result: 'passed' };
 }
+/** What is delivered of a whole run that was given up, for people. */
+const deliveredThen = (state: PipelineState): string => `不再整份执行：${state.whole?.passed ? `整份通过的 ${state.whole.passed} 份照这样交付，其余用例` : ''}交付此前分别执行通过的 Excel`;
 const listed = (cases: readonly CaseState[]): string => cases.map((c) => c.k).join('、');
 /** Whether a workbook of the whole run has no case left when these leave. Its cases had passed in workbooks of their own, and those are delivered then (leaveWhole). */
 function emptiesWhole(state: PipelineState, out: readonly CaseState[]): boolean {
@@ -2467,8 +2471,8 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   const made = await g.run('case-compile', 'whole-workbooks.ts', ['--returns', dirs.join(','), '--merges', merges.join(','), '--order', members.map((c) => c.autoid).join(',')]);
   if (made.code !== 0) throw stepFailure('算不出全部用例合成几份自动化用例 Excel', made);
   const { workbooks, apart, refused } = JSON.parse(made.stdout.trim().split(/\r?\n/).pop()!) as WholePlan, limit = jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null));
-  const joined = workbooks.filter((book) => book.returns.length > 1), late = joined.filter((book) => book.seconds !== null && book.seconds > limit), go = joined.filter((book) => !late.includes(book));
-  const why: NotWhole | undefined = late.length ? { kind: 'time', seconds: Math.max(...late.map((book) => book.seconds!)), limit, ...(workbooks.length > 1 ? { workbooks: workbooks.length } : {}) }
+  const joined = workbooks.filter((book) => book.returns.length > 1), late = joined.filter((book) => book.seconds !== null && book.seconds > limit).sort((a, b) => b.seconds! - a.seconds!), go = joined.filter((book) => !late.includes(book));
+  const why: NotWhole | undefined = late.length ? { kind: 'time', seconds: late[0]!.seconds!, limit, ...(late[0]!.more ? { more: true } : {}), ...(workbooks.length > 1 ? { workbooks: workbooks.length } : {}) }
     : joined.length ? undefined : apart.rows ? { kind: 'rows' } : { kind: 'refused', said: (refused ?? []).join('；') };
   if (!go.length) return none(why!);
   if (members.some((c) => handInBatch(state, c) > 1)) {
@@ -2499,7 +2503,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
     // The Hub has refused to put these cases into one run: that would be so at every launch, and the workbooks have passed. Any other failure (a booking that is over, a Hub that does not answer) stops the launch, and the next one asks again.
     if (!(error instanceof ExitFailure) || !('turned_down' in error)) throw error;
     await leaveWhole(state, 'none', { kind: 'refused', said: error.fact });
-    return done(`${whyNotWhole(state.whole!.why!)}各份 Excel 照执行通过的样子交付。Hub 的答复：${error.fact.slice(0, NOTE_CHARS)}`);
+    return done(`${whyNotWhole(state.whole!.why!, wholeBooks(state.whole!))}各份 Excel 照执行通过的样子交付。Hub 的答复：${error.fact.slice(0, NOTE_CHARS)}`);
   }
 }
 /**
@@ -2513,8 +2517,15 @@ export async function endWhole(state: PipelineState, open: Record<string, unknow
   if (refused && [...refused].every(([c, { workbook }]) => !workbook && run.written.includes(c.k))) return reopen(state, open, end.refused, g);
   const answer = end.unjudged === undefined ? undefined : await readJson(end.unjudged).catch(() => null), said = (end.said ?? (refused ? [...refused.values()][0]!.words : isRecord(answer) ? String(answer.said ?? '') : '')).slice(0, NOTE_CHARS);
   const back = await lastRun(state), why: NotWhole = end.cut ? { kind: 'cut', limit: jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null)) } : { kind: 'refused', said };
-  await leaveWhole(state, run.n > 1 || end.cut ? 'failed' : 'none', why, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map());
-  return { ...summary(state, []), message: `${whyNotWhole(why)}${said ? `Hub 的答复：${said}` : ''}` };
+  const ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map();
+  if (end.cut) {
+    run.ran = (run.ran ?? 0) + 1;
+    // What did not pass before the executor ended the run. The case that it was at has output too, and says nothing unless it had failed.
+    const reached = [...ran].filter(([, { row }]) => hasOutput(row)), at = reached.at(-1)?.[0], missed = new Set(reached.flatMap(([autoid, { row }]) => (row.verdict === 'fail' || row.verdict !== 'pass' && autoid !== at ? [autoid] : [])));
+    for (const c of state.cases) if (run.apart[c.k] !== undefined && missed.has(c.autoid) && !run.missed.includes(c.k)) run.missed.push(c.k);
+  }
+  await leaveWhole(state, run.n > 1 || end.cut ? 'failed' : 'none', why, ran);
+  return { ...summary(state, []), message: `${whyNotWhole(why, wholeBooks(run))}${said ? `Hub 的答复：${said}` : ''}` };
 }
 
 /** The note a folder keeps of the analysis of a case. */
@@ -2659,8 +2670,9 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     if (unsentOut.length) {
       const why: NotWhole = { kind: 'unsent', said: unsentByCase.get(unsentOut[0]!.autoid)!.slice(0, NOTE_CHARS) };
       await leaveWhole(state, together.n > 1 ? 'failed' : 'none', why, ran);
-      return done(`${whyNotWhole(why)}原因：${why.said}`);
+      return done(`${whyNotWhole(why, wholeBooks(together))}原因：${why.said}`);
     }
+    together.ran = (together.ran ?? 0) + 1;
     if (!notPassed.length) { state.volume!.result = 'passed'; return done(`${here.length} 条用例在同一次测试执行里全部通过`); }
     for (const c of missed) if (!together.missed.includes(c.k)) together.missed.push(c.k);
     const ruledOff = await ruledDefects(state, failed), notes = new Map(await Promise.all(failed.map(async (c) => [c, notesDir ? await noteOfRound(c, notesDir) : undefined] as const)));
@@ -2671,10 +2683,10 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     const ruling = await notDecided(judged.length ? await inConflict(state, judged, ran, notesDir, g) : new Map()), again = judged.filter((c) => !ruling.has(c) && usedRounds(c) < MAX_ROUNDS), out = [...ruledOff.keys(), ...judged.filter((c) => !again.includes(c))];
     if (together.n >= MAX_WHOLE_RUNS || emptiesWhole(state, out)) {
       await leaveWhole(state, 'failed', undefined, ran);
-      return done(`第 ${together.n} 次整份执行没有全部通过（${[...(missed.length ? [`没有通过：${listed(missed)}`] : []), ...(notPassed.length > missed.length ? [`${notPassed.length - missed.length} 条没有执行到`] : [])].join('；')}），不再整份执行：交付此前分别执行通过的 Excel`);
+      return done(`第 ${together.ran} 次整份执行没有全部通过（${[...(missed.length ? [`没有通过：${listed(missed)}`] : []), ...(notPassed.length > missed.length ? [`${notPassed.length - missed.length} 条没有执行到`] : [])].join('；')}），${deliveredThen(state)}`);
     }
     for (const c of again) if (!together.written.includes(c.k)) together.written.push(c.k);
-    const ranAs = together.n;
+    const ranAs = together.ran;
     return openVolume(state, open, inPlay, out, (c) => ruledOff.has(c) ? CLOSING.ruled_defect : ruling.get(c) ?? `第 ${ranAs} 次整份执行没有通过，轮次已经用完（判定：${verdictLabel(verdictOf(c))}）`, g, done, ran, [], undefined, { cases: again, notesDir, misread, said });
   }
   if (state.volume) {
@@ -2798,7 +2810,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   // Of the run of all cases, as after one that failed (rework): four cases of a joint workbook failed in it, no writer left a new plan for any, and the compile ended with nothing delivered of what had passed.
   if (emptiesWhole(state, out)) {
     await leaveWhole(state, 'failed', undefined, ran);
-    return { ...summary(state, []), message: `${halted.length ? `停下的 ${halted.length} 条（${list(halted)}）没有能执行的自动化用例，` : ''}不再整份执行：交付此前分别执行通过的 Excel` };
+    return { ...summary(state, []), message: `${halted.length ? `停下的 ${halted.length} 条（${list(halted)}）没有能执行的自动化用例，` : ''}${deliveredThen(state)}` };
   }
   // Nothing else is left to run in this round, and it ends with what is back. No run is opened, and what passed before a renewal is left out of the round all the same.
   if (!members.length && (failedNow.length || ready.some((c) => c.failed_in !== undefined))) {

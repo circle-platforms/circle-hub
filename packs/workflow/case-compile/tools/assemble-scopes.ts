@@ -1,6 +1,6 @@
 // The final step of a compile that was cut into scopes (编译范围): one delivery over the deliveries of all its scopes. Each scope was delivered by assemble-delivery.ts into a
 // delivery directory of its own, with its report input kept (--keep-input yes). This tool reads them, checks each executed workbook against the Hub's own record of its test
-// execution, and writes delivery-final: case.xlsx, unsuccessful_cases.xlsx and the report files, and no copy of any scope's file (the report says where each executed workbook
+// execution, and writes delivery-final: the executed workbooks, unsuccessful_cases.xlsx and the report files, and no copy of any other file of a scope (the report says where each executed workbook
 // stays). The decisions are in functions/scope-delivery.ts; this file reads and writes.
 //
 //   node tools/assemble-scopes.ts --hub <MCP address> --index compile-scopes/index.json --open open-compile.json --state pipeline.json --out delivery-final
@@ -8,8 +8,8 @@
 //
 // It runs in the work folder of the compile. It refuses until every scope has its delivery. Only the Hub is trusted: the digests of delivery.json and delivery-input.json are
 // checked against the index and against delivery.json, but what an executed workbook is, which cases it ran and that they passed is read from the Hub's job of that workbook.
-// case.xlsx is the one executed workbook byte for byte, or, for several, the merge of them: each regenerated from the Hub's plan run and compared with the digest of what ran,
-// then written as one workbook that is not executed as a whole (the report says so). What the generator or the Hub refuses is not caught.
+// Each executed workbook is written byte for byte, case.xlsx first and case-1.xlsx and so on where there are several (WORKBOOK_NAME): regenerated from the Hub's plan run and compared with
+// the digest of what ran. What the generator or the Hub refuses is not caught.
 //
 // The command ends at 600 seconds and the reads of a part are long, so what was read of each part is kept in compile-scopes/final-reads: a call that ended early goes on from there.
 // delivery-final is written under final-reads and renamed only after a recovery record has been saved, so a killed call can return the original files without overwriting them.
@@ -32,6 +32,7 @@ import { downloadRetryControl, getRetrying, readSubmittedFileBytes, readTokenFro
 import {
   finalSummary, mergeReportInputs, partProblems, passFiles, planUnsuccessfulVolume, readScopeInput, readScopeReceipt, refusePart,
   selectionWords, type DeliveredScope, type ScopeListing, type ScopeReceipt, type UnsuccessfulFile, type UnwrittenScope, type VerifiedPart,
+  WORKBOOK_NAME,
 } from '../functions/scope-delivery.ts';
 import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { failCall, isRecord, localMinute } from '../functions/text.ts';
@@ -97,7 +98,8 @@ interface PreparedDelivery {
   answer: Record<string, unknown> & { files: Record<string, string>; reply: string };
 }
 const PREPARED = 'output.json';
-const outputNames = new Set<string>(['case.xlsx', 'unsuccessful_cases.xlsx', ...WRITTEN_REPORT_FILES]);
+/** What stands in the final directory beside the executed workbooks (WORKBOOK_NAME). */
+const outputNames = new Set<string>(['unsuccessful_cases.xlsx', ...WRITTEN_REPORT_FILES]);
 
 function preparedDelivery(value: unknown): PreparedDelivery | null {
   if (!isRecord(value) || typeof value.index !== 'string' || typeof value.sha256 !== 'string' || !isRecord(value.answer) ||
@@ -109,7 +111,7 @@ function preparedDelivery(value: unknown): PreparedDelivery | null {
 async function confirmFiles(directory: string, summaryDigest: string, files: unknown): Promise<void> {
   if (!isRecord(files) || files[REPORT_FILES.summary] !== summaryDigest) failCall('invalid_parameters', `${directory} 的最终交付记录缺少文件摘要`, '检查编译记录', { path: directory });
   for (const [name, digest] of Object.entries(files)) {
-    if (!outputNames.has(name) || typeof digest !== 'string') failCall('invalid_parameters', `${directory} 的最终交付记录含无效的文件名或摘要`, '检查编译记录', { path: directory });
+    if (!(WORKBOOK_NAME.test(name) || outputNames.has(name)) || typeof digest !== 'string') failCall('invalid_parameters', `${directory} 的最终交付记录含无效的文件名或摘要`, '检查编译记录', { path: directory });
     const path = join(directory, name);
     const bytes = await readFile(path).catch(() => null);
     if (bytes === null || sha256(bytes) !== digest) failCall('invalid_parameters', `${path} 读不到，或与编译记录里登记的最终交付的摘要不同`, '把这份文件恢复成最终交付时的样子', { path });

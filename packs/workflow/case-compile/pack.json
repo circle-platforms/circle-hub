@@ -929,8 +929,8 @@
     },
     {
       "path": "functions/scope-delivery.ts",
-      "sha256": "f13f47b07989d55a4bb76b9ae6439a1f5a02d5dca254dd9e494b268571c40346",
-      "size": 42180
+      "sha256": "60b5aaf3226c97b04382b652daec66ced6c3e267828e1617c4a2145398859abc",
+      "size": 42187
     },
     {
       "path": "functions/scope.ts",
@@ -1049,8 +1049,8 @@
     },
     {
       "path": "functions/whole-run.ts",
-      "sha256": "72f103019ce7a8befc47291c901b1e8c8e5b38a063590b089bb9ed11eb5a4f89",
-      "size": 9356
+      "sha256": "983acd0d525dce6add2638537690bdadaa5464c11513ecbbf743c41ff0118739",
+      "size": 11443
     },
     {
       "path": "functions/whole-text.ts",
@@ -1459,8 +1459,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "fd4e4e4f7c53c294d2e5301c2a380184661c73af12156021c5b0b3ebd6937741",
-      "size": 97401
+      "sha256": "f104cc4a356f6562ad397a9325a693f54e4980950c11c6fc8f091103f225102d",
+      "size": 97408
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1469,8 +1469,8 @@
     },
     {
       "path": "tools/assemble-scopes.ts",
-      "sha256": "ba85f2d300990196babaab9a653aa8ee988c71ce2d90daad9a0eb1666609c004",
-      "size": 24571
+      "sha256": "6ac0c6a201afc94202f873795807664b48fffe3552be86a347fbd9f71110db67",
+      "size": 24670
     },
     {
       "path": "tools/authoring-brief.ts",
@@ -1529,8 +1529,8 @@
     },
     {
       "path": "tools/download-returns.ts",
-      "sha256": "33ed29b8c468477c11bbd664ffdf46d270509c9a2605fe60fcca9276b1179d36",
-      "size": 29908
+      "sha256": "206a16bce8e50b6cdbd13c39992d57dd486a5ff4e4b60f82a517327384c994e4",
+      "size": 31105
     },
     {
       "path": "tools/download-run.cli.json",
@@ -1624,8 +1624,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "56a12188188f4c639b24c3e7ae93e9c0a75e5594db4c18958df2e8c5ad6f578b",
-      "size": 382600
+      "sha256": "5c62721f9cd71f0a333b350d7bd9f9b79e40546aa7ae3705cae6eb090f2af786",
+      "size": 383716
     },
     {
       "path": "tools/plan-fields.md",
