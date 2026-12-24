@@ -2,7 +2,7 @@
 // that went back to a writer held up to 120,000 characters of such text, every program as one JSON string, one of 48,391 characters, often the same text twice.
 // Only a writer sees the files: gather makes of them the one plan that the checks, the audit and the later rounds read, and spread takes a plan apart for its next writer.
 import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, readdir } from 'node:fs/promises';
 import { basename, join, parse } from 'node:path';
 import { canonicalJson } from './canonical-json.ts';
 import { MAX_BYTES, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
@@ -101,6 +101,13 @@ export async function gather(written: unknown, folder: string): Promise<Gathered
     if (Buffer.isBuffer(beside) && !beside.equals(Buffer.from(text))) { over.push(name); advice.push(`${at}: ${field} stands in the plan, and ${join(folder, name)} holds another text. The one in the plan is taken`); }
   }
   return { plan: changed ? plan : written, files: [...files].map(String), problems, advice, over };
+}
+
+/** The files beside a draft that nothing in it names, such as the program of a step that is gone: they are not sent. */
+export async function unnamedBeside(written: unknown, folder: string): Promise<string[]> {
+  if (!isPlanIr(written)) return [];
+  const named = textsOf(written).flatMap(({ row, file }) => [file, typeof row.path === 'string' ? basename(row.path) : undefined]).filter((name): name is string => typeof name === 'string');
+  return (await readdir(folder).catch(() => [] as string[])).filter((name) => isPlain(name) && !isAmong(name, named)).sort();
 }
 
 /**

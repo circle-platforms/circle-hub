@@ -4265,7 +4265,8 @@ test('a read sent while a batch is out for its test execution is none of the thr
 
 test('a writer that is sent out while a batch is out is told that the lines of the device are not read yet, and the next one after it finds them asked for again', async () => {
   let held = true;
-  const w = await readWorld((_line, out) => { if (held) writeFileSync(`${out}.why`, '合成：这次没有读\n'); else writeFileSync(out, '# 合成\n# 合成\nwidget-a 1\n'); }), g = { ...gates(w.run), start: w.start }, lines = ['show widget name', 'show widget size'];
+  // Of the second line the device has nothing to show but its prompt, which was told as one line of output.
+  const w = await readWorld((line, out) => { if (held) writeFileSync(`${out}.why`, '合成：这次没有读\n'); else writeFileSync(out, `# 合成\n# 合成\n${line === 'show widget size' ? 'DUT#' : 'widget-a 1'}\n`); }), g = { ...gates(w.run), start: w.start }, lines = ['show widget name', 'show widget size'];
   for (const c of w.state.cases.slice(1)) Object.assign(c, { stage: 'excluded', excluded: '合成' });
   const asked = (): string[] => w.started.splice(0).map(({ args }) => args[args.indexOf('--line') + 1]!), again = async (): Promise<string | null> => { const c = w.state.cases[0]!; Object.assign(c, { stage: 'accepted' }); delete c.action; for (const line of Object.keys(w.state.device_reads!.asked)) w.state.device_reads!.asked[line]! -= 11 * 60_000; await resume(w.state, g); return w.noteOf(); };
   const notYet = 'Not read yet on the device dev0, while a batch of this compile is out for its test execution: show widget name, show widget size';
@@ -4276,7 +4277,7 @@ test('a writer that is sent out while a batch is out is told that the lines of t
   held = false; await outAndBack.back();
   await again();
   assert.deepEqual(asked(), lines);
-  assert.equal(await again(), 'What the device dev0 printed without the configuration of any case is in device-reads: "show widget name" is in show-widget-name.txt (1 line), "show widget size" is in show-widget-size.txt (1 line)');
+  assert.equal(await again(), 'What the device dev0 printed without the configuration of any case is in device-reads: "show widget name" is in show-widget-name.txt (1 line), "show widget size" is in show-widget-size.txt (nothing was printed)');
 });
 
 test('a read is held only while a batch is out: not beside one that the Hub did not send and that nobody hands in again, and not where it has brought nothing three times', async () => {

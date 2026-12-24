@@ -34,14 +34,14 @@ export function addressesOf(text: string): string[] {
 /** What a host calls itself: every address it has, and the loopback. */
 const OWN_HOST = /^(?:0\.0\.0\.0|127\.\d+\.\d+\.\d+|::1?|(?:0+:){7}0*[01])$/;
 
-/** The addresses host commands name that no device command of the plan holds, each once. */
+/** The addresses in host commands, files and scripts that no device command of the plan holds, each once. Whether the host goes to one is not known: it may stand in a file as data. */
 export function planAdvice(input: PlanAdviceInput): string[] {
   const advice: string[] = [], said = new Set<string>(), configured = new Set(input.device.flatMap(addressesOf));
   for (const entry of input.other) for (const address of addressesOf(typeof entry === 'string' ? entry : entry.text)) {
     if (OWN_HOST.test(address) || typeof entry !== 'string' && entry.own.includes(address) || configured.has(address) || said.has(address)) continue;
     said.add(address);
     const elsewhere = (input.siblings ?? []).filter((sibling) => sibling.device.some((line) => addressesOf(line).includes(address))).slice(0, 2);
-    advice.push(`Host command accesses ${address}, which does not appear in any device command of this plan; devices are reset before each case${elsewhere.length ? `. Ready plans in this compile containing ${address}: ${elsewhere.map((sibling) => sibling.path).join(', ')}` : ''}.`);
+    advice.push(`${address} stands in a host command, a file or a script of this plan and in none of its device commands; devices are reset before each case${elsewhere.length ? `. Ready plans in this compile containing ${address}: ${elsewhere.map((sibling) => sibling.path).join(', ')}` : ''}.`);
   }
   return advice;
 }

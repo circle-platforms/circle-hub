@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fixture } from '../testing/blocks.ts';
 import { CALLS, writerTask } from '../testing/writer-task.ts';
-import { buildCompileBrief, type BriefKnowledge, type CompileBriefV1 } from './authoring-brief.ts';
+import { buildCompileBrief, seenBy, type BriefKnowledge, type CompileBriefV1 } from './authoring-brief.ts';
 import { draftProblems } from './draft-shape.ts';
 import { withDefaults } from './plan-defaults.ts';
 import type { RunChecks } from './plan-ir.ts';
 import type { PriorRoundRecord } from './rework-history.ts';
-import { exampleDraft, statedSignature } from './writer-task.ts';
+import { exampleDraft, PLAN_FIELDS, statedSignature } from './writer-task.ts';
+import { lookupField } from './contract-lookup.ts';
 
 const ROOT = 'a'.repeat(64), hash = (sign: string): string => sign.repeat(64);
 const entry = (path: string, sign: string, statement: string, kind = 'definition') => ({ kind, statement, reference: `tree:${ROOT}${path}@${hash(sign)}` });
@@ -31,11 +32,27 @@ test('the task begins with the author\'s words and one sentence on what the plan
   const text = writerTask({ brief: briefOf(), knowledge, rulings: ['只看一个部件'], references: ['What the device dev0 printed is in device-reads: a.txt'] });
   assert.ok(text.startsWith(['# The plan of test case 990000000000000401', '', '## What this case has to show', 'Path: 文档 > 部件 > 查看状态', '- a1, step: 查看部件', '- a2, expected result: 状态为启用',
     'The plan does these steps on the test environment.', '- Decided by the user: 只看一个部件', '', 'Write the plan to cases/01/plan/01.json (item doc:01).'].join('\n')), text);
-  assert.deepEqual(sections(text), ['What this case has to show', 'What the recomposition of the case found', 'The test environment', 'The calls of a step (object: methods)', 'Commands', 'What a plan looks like', 'Look-ups and the check', 'What the user asked for, word for word']);
+  assert.deepEqual(sections(text), ['What this case has to show', 'Runs of this case before this compile', 'What the recomposition of the case found', 'The test environment', 'The calls of a step (object: methods)', 'Commands', 'What a plan looks like', 'Look-ups and the check', 'What the user asked for, word for word']);
   for (const once of ['先创建并启用部件', '部件创建后默认停用。', '部件的名称没有写', 'show widget w1', 'node check-plan.ts --file 01.json']) assert.equal(text.split(once).length, 2, once);
   // A locator takes a reference whose hashes are cut to twelve characters.
   assert.ok(text.includes(`- tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)}\n  部件创建后默认停用。`) && !/[0-9a-f]{64}/.test(text));
   assert.ok(text.includes('- 部件的名称没有写 | next: 取一个名称') && !text.includes('编写模型') && !text.includes('编写之前'), 'whose turn it is says nothing to the writer');
+});
+
+// The words of an output that no source has cost eight writers and analysts of 3.42.1 88,000 characters of thinking, and no task said that the replies of earlier runs were not fetched.
+test('where the replies of earlier runs could not be fetched the task says so, without the words of the Hub on it, and nothing where the Hub knows no such run', () => {
+  const told = (history: Partial<CompileBriefV1['prior_device_history']>): string => { const brief = structuredClone(briefOf()); brief.prior_device_history = { ...brief.prior_device_history, ...history }; return writerTask({ brief, knowledge }); };
+  const text = told({ status: 'unavailable_from_hub', unavailable_reason: '合成：Hub 没有答复' });
+  assert.ok(text.includes('## Runs of this case before this compile\nIt is not known whether there are any: no reply of a device to this case from before this compile is here.\n') && !text.includes('合成：Hub'), text);
+  assert.ok(!told({ status: 'none_found' }).includes('Runs of this case before this compile'));
+});
+
+test('how the recomposition says the expected result is seen stands with what it found, and nothing where it says nothing', () => {
+  const text = writerTask({ brief: briefOf(), knowledge, seen: '执行 show widget w1，看状态一栏' });
+  assert.ok(text.includes('nobody has confirmed them.\nHow the expected result is seen, by its reading: 执行 show widget w1，看状态一栏\nHow the words of the author are carried over:'), text);
+  assert.ok(!writerTask({ brief: briefOf(), knowledge }).includes('How the expected result is seen'));
+  const record = (method: unknown) => ({ expected_results: { method } });
+  assert.deepEqual([seenBy(record({ kind: 'declared', text: ' 看状态 ' })), seenBy(record({ kind: 'missing', text: null })), seenBy({}), seenBy(null)], ['看状态', null, null, null]);
 });
 
 test('a condition stands under what it is to the writer: to be set up, taken as settled, or not settled, whatever its status says beside', () => {
@@ -56,9 +73,10 @@ test('an open point that quotes a specification cites it by the cut reference, a
   assert.ok(text.includes(`“状态只有停用” (src:${'5'.repeat(12)})`) && !/[0-9a-f]{64}/.test(text), text);
 });
 
-test('an address of the author that the environment does not have is named, with the field that records what takes its place', () => {
+test('an address in the author\'s words that the environment does not have is named, with the field that records what takes its place, and one under test stays', () => {
   const task = (text: string): string => writerTask({ atoms: [{ atom_id: 'a1', kind: 'action', text }] });
-  assert.ok(task('向 203.0.113.7 和 2001:db8::7 发请求').includes('- 203.0.113.7 and 2001:db8::7 are addresses of the author, not of this environment. Where one of this environment takes its place, the binding of that one names it in author_case_literal.'));
+  assert.ok(task('向 203.0.113.7 和 2001:db8::7 发请求').includes('- 203.0.113.7 and 2001:db8::7 are not addresses of this environment. Where one of this environment takes the place of an address of the author, its binding names that one in author_case_literal. An address that is itself what the case tests stays as it is.'));
+  assert.ok(task('回答是 203.0.113.7').includes('- 203.0.113.7 is not an address of this environment. '), 'the program cannot tell a server of the author from a value under test');
   assert.ok(!task('版本 1.2.3，时间 10:20:30').includes('author_case_literal'));
 });
 
@@ -94,11 +112,25 @@ test('the calls of a step stand by what they send; those of a partition only for
 
 test('what a check can ask stands with the calls, and by itself what only blocks can', () => {
   const said = (checks: RunChecks): string => /^- a check, .*$/m.exec(writerTask({ brief: briefOf(), knowledge, checks }))![0];
-  assert.equal(said({ steps: ['not_found', 'found_times'], blocks: ['found', 'not_found', 'abs_found', 'found_times'], relations: [] }), '- a check, of the output of one step, and every one has to hold: that a text stands in it; with op not_found, that it does not; with op found_times, that it stands there exactly `count` times');
-  assert.equal(said({ steps: ['number_before', 'number_after'], blocks: ['found', 'number_before', 'number_after'], relations: [] }), '- a check, of the output of one step, and every one has to hold: that a text stands in it; with op number_before or number_after, that the number directly before or after it, read whole, lies from `min` to `max`');
-  assert.equal(said({ steps: ['not_found'], blocks: ['found', 'not_found', 'found_times'], relations: ['same', 'differs'] }), '- a check, of the output of one step, and every one has to hold: that a text stands in it; with op not_found, that it does not. In blocks also: with op found_times, that it stands there exactly `count` times; whether two kept outputs are the same or different');
+  const absent = 'with op not_found, that a piece of the expected result does not, or a parameter that the plan configured and removed before', any = 'with op not_found, that any text does not, beside a check that finds something in the same output for the same expected result';
+  assert.equal(said({ steps: ['not_found', 'found_times'], blocks: ['found', 'not_found', 'abs_found', 'found_times'], relations: [] }), `- a check, of the output of one step, and every one has to hold: that a text stands in it; ${absent}; with op found_times, that the text stands there exactly \`count\` times. In blocks also: ${any}`);
+  assert.equal(said({ steps: ['number_before', 'number_after'], blocks: ['found', 'number_before', 'number_after'], relations: [] }), '- a check, of the output of one step, and every one has to hold: that a text stands in it; with op number_before or number_after, that the number directly before or after the text, read whole, lies from `min` to `max`');
+  assert.equal(said({ steps: ['not_found'], blocks: ['found', 'not_found', 'found_times'], relations: ['same', 'differs'] }), `- a check, of the output of one step, and every one has to hold: that a text stands in it; ${absent}. In blocks also: ${any}; with op found_times, that the text stands there exactly \`count\` times; whether two kept outputs are the same or different`);
   const cell = (cells: boolean): boolean => writerTask({ brief: briefOf(), knowledge, checks: { steps: ['not_found'], blocks: ['found'], relations: [], cells } }).includes('\n- a value of an output, in blocks: CAPTURE keeps the output of a command, SELECT_CELL takes one cell without a blank in it out of that, and a later command can have it');
   assert.deepEqual([cell(true), cell(false)], [true, false]);
+});
+
+test('where the executor has no call for scripts the task says so, for the role and the list of fields speak of a step that runs one by its name', () => {
+  const line = '- a Python script: no call of this executor runs one by its name, so `scripts` has no use here. `file` on a step puts a program on a test host, and a line in its shell runs it';
+  assert.ok(writerTask({ brief: briefOf(), knowledge }).includes(`- a wait of so many seconds: time: sleep\n${line}\n`));
+  const scripts = writerTask({ brief: briefOf(), knowledge, calls: [...CALLS, { object: 'hosts', method: 'run_python', parameters: { host: 'script_host', script: 'script_name', args: 'script_argument' } }] });
+  assert.ok(scripts.includes('- a Python script on a test host: hosts: run_python') && !scripts.includes(line), scripts);
+});
+
+test('the look-ups are offered with what they give: the references of a locator, and the names of the fields, each of which a draft has', () => {
+  const text = writerTask({ brief: briefOf(), knowledge });
+  assert.ok(text.includes("gives its parameters, the manual's text with the references that a locator takes, and its undo") && text.includes('or `--field <name>`, such as steps, expects, blocks, block_context, scripts, address_bindings and cleanup_mode, or a field inside one of them.'), text);
+  for (const name of PLAN_FIELDS) assert.match(lookupField(name), new RegExp(`^# Field ${name} of a draft`), name);
 });
 
 test('a first plan is shown the form of a draft, which is one: the schema knows its fields and the program can fill in the rest', () => {

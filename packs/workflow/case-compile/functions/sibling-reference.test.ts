@@ -51,11 +51,11 @@ test('plans that passed on the device and share at least two command shapes are 
 test('of a plan that passed on the device its calls, its checks and its scripts are shown, and no sentence of its writer', () => {
   const said = '合成的一句话', packed = 'QUJD'.repeat(60), call = { object: 'dut0', method: 'cmd_config', args: ['alpha listen 192.0.2.70'], keywords: { timeout: 5 } };
   const draft = { schema: 'plan-ir@1', item: 'n/c1', handling: 'handled', text: said, address_bindings: { '192.0.2.70': 'bed-a' }, block_context: { preconditions: [{ state: said }] },
-    steps: [{ id: 's1', ...call, description: said, author_step_refs: ['a1'], precondition_locator: { reference: said } }, { object: 'host1', method: 'shell', args: [`printf %s ${packed} | base64 -d > /x`], cleanup: true, description: said }],
+    steps: [{ id: 's1', ...call, description: said, author_step_refs: ['a1'], precondition_locator: { reference: 'tree:synthetic' } }, { object: 'host1', method: 'shell', args: [`printf %s ${packed} | base64 -d > /x`], cleanup: true, description: said }],
     scripts: [{ name: 'peer.py', purpose: said, program: 'print(1)\n' }], expects: [{ text: 'up', after: 1, op: 'found', count: 2, min: 1, max: 9, basis: said, rationale: said, locator: { atom_id: said } }],
     blocks: [{ id: 'b1', kind: 'OBSERVE_ASSERT', description: said, call, assertions: [{ id: 'a1', output: 'b1', op: 'found', literal: 'up', expectation: said, criterion: said }] }] };
   const { text: shown, files } = provedPlan(draft);
-  assert.deepEqual(JSON.parse(shown), { address_bindings: draft.address_bindings, steps: [call, { object: 'host1', method: 'shell', args: ['printf %s ... (240 characters of a packed file) ... | base64 -d > /x'], cleanup: true }],
+  assert.deepEqual(JSON.parse(shown), { address_bindings: draft.address_bindings, steps: [{ ...call, precondition_locator: { reference: 'tree:synthetic' } }, { object: 'host1', method: 'shell', args: ['printf %s ... (240 characters of a packed file) ... | base64 -d > /x'], cleanup: true }],
     scripts: [{ name: 'peer.py' }], expects: [{ text: 'up', after: 1, op: 'found', count: 2, min: 1, max: 9 }], blocks: [{ id: 'b1', kind: 'OBSERVE_ASSERT', call, assertions: [{ id: 'a1', output: 'b1', op: 'found', literal: 'up' }] }] });
   assert.deepEqual(files, [{ name: 'peer.py', text: 'print(1)\n' }], 'a script is a file beside the plan, as in a draft');
   assert.equal(shown.split('\n').filter((line) => line.startsWith('  {')).length, 5, 'one line for each step, script, check and block');

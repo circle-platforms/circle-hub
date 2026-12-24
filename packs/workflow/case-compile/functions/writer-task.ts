@@ -38,6 +38,8 @@ export interface WriterTaskInput {
   branchNotes?: readonly string[];
   held: HeldPlan | null; note?: string; rulings: readonly string[];
   brief: CompileBriefV1 | null; knowledge: BriefKnowledge | null; carried: readonly CarriedOver[];
+  /** How the record of the recomposition says the expected result is seen (seenBy). */
+  seen?: string | null;
   /** The runs of the case, oldest first, the log of each, and the sessions of the last one as they were returned. */
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>; sessions: Readonly<Record<string, string>>; unrecorded: PriorAttributionItem | null;
   /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed; `refusedPass`: the one of them whose plan an audit sent back. */
@@ -68,7 +70,7 @@ function foreignAddresses(input: WriterTaskInput): string[] {
   const here = new Set((input.brief?.materials.bed_facts.segments ?? []).flatMap((segment) => segment.members.map((member) => addressKey(member.address))));
   const written = input.atoms.flatMap((atom) => (atom.text.match(/[0-9a-f:.]{3,}/gi) ?? []).map((run) => run.replace(/^\.+|[.]+$|(?<!:):$/g, '')));
   const foreign = [...new Set(written)].filter((run) => { const key = addressKey(run); return key !== null && !here.has(key); });
-  return foreign.length ? [`- ${list(foreign)} ${foreign.length > 1 ? 'are addresses' : 'is an address'} of the author, not of this environment. Where one of this environment takes its place, the binding of that one names it in author_case_literal.`] : [];
+  return foreign.length ? [`- ${list(foreign)} ${foreign.length > 1 ? 'are not addresses' : 'is not an address'} of this environment. Where one of this environment takes the place of an address of the author, its binding names that one in author_case_literal. An address that is itself what the case tests stays as it is.`] : [];
 }
 function heldWords(input: WriterTaskInput): string {
   const { held, rounds } = input;
@@ -110,6 +112,7 @@ function conditions(input: WriterTaskInput): string[] {
   };
   const row = (one: (typeof rows)[number]): string[] => [...words(one).map((line, n) => (n ? `  ${line}` : `- ${one.atom ? `[${one.atom}] ` : ''}${line}`)), ...one.prerequisites.filter((line) => !/^(?:tree|src|rec):/.test(line)).map((line) => `  ${oneLine(line)}`), ...(one.part?.missing_fact ? [`  Not known: ${oneLine(one.part.missing_fact)}${one.part.next_action ? `. Next: ${oneLine(one.part.next_action)}` : ''}`] : []), ...(one.part?.conflicts?.length ? [`  In conflict: ${one.part.conflicts.map(oneLine).join('; ')}`] : [])];
   const out = [
+    ...(input.seen ? [`How the expected result is seen, by its reading: ${oneLine(input.seen)}`] : []),
     ...(input.carried.length ? ['How the words of the author are carried over:', ...input.carried.map((part) => `- [${part.atom}] ${oneLine(part.adapted_text ?? part.action).replace(/[。.]$/, '')}${part.commands.length ? `. Commands: ${part.commands.map((line) => `\`${line}\``).join(', ')}` : ''}${part.conditions.length ? `. It holds where: ${part.conditions.map(oneLine).join('; ')}` : ''}`)] : []),
     ...CONDITIONS.flatMap(([kind, heading]) => { const own = rows.filter((one) => kindOf(one) === kind); return own.length ? [heading, ...own.flatMap(row)] : []; }),
     ...(original.recomposition.unresolved_unknowns.length ? ['Left open:', ...original.recomposition.unresolved_unknowns.map((text) => `- ${shortReference(oneLine(text))}`)] : []),
@@ -204,7 +207,9 @@ function environment(input: WriterTaskInput): string[] {
 }
 
 /** What each op asks. An executor that finds the number before a text finds the one after it too. */
-const ASKS: Readonly<Record<string, string>> = { not_found: 'not_found, that it does not', found_times: 'found_times, that it stands there exactly `count` times', number_before: 'number_before or number_after, that the number directly before or after it, read whole, lies from `min` to `max`', equals: 'equals, that it is the whole output' };
+const ASKS: Readonly<Record<string, string>> = { not_found: 'not_found, that a piece of the expected result does not, or a parameter that the plan configured and removed before', found_times: 'found_times, that the text stands there exactly `count` times', number_before: 'number_before or number_after, that the number directly before or after the text, read whole, lies from `min` to `max`', equals: 'equals, that the text is the whole output' };
+/** Which texts may be absent is another matter in blocks (block-expected.ts). Told as one rule, the narrower one, it cost eight writers and analysts of 3.42.1 51,000 characters of thinking. */
+const ABSENT_IN_BLOCKS = 'with op not_found, that any text does not, beside a check that finds something in the same output for the same expected result';
 /**
  * What a check can ask in this run, and what can be done with a value of an output. A writer that had to count 20,000 rows looked for a way to do it through 13 calls before it read that a check counts.
  * Said is what the functions are and take, the same for every case, and not what to do with them.
@@ -212,7 +217,7 @@ const ASKS: Readonly<Record<string, string>> = { not_found: 'not_found, that it 
 function checkLines(checks: RunChecks | null): string[] {
   if (!checks) return [];
   const asks = (ops: readonly string[]): string[] => ops.flatMap((op) => (ASKS[op] ? [`with op ${ASKS[op]}`] : []));
-  const more = [...asks(checks.blocks.filter((op) => !checks.steps.includes(op))), ...(checks.relations.length ? [`whether two kept outputs are ${checks.relations.map((relation) => (relation === 'same' ? 'the same' : 'different')).join(' or ')}`] : [])];
+  const more = [...(checks.blocks.includes('not_found') ? [ABSENT_IN_BLOCKS] : []), ...asks(checks.blocks.filter((op) => op !== 'not_found' && !checks.steps.includes(op))), ...(checks.relations.length ? [`whether two kept outputs are ${checks.relations.map((relation) => (relation === 'same' ? 'the same' : 'different')).join(' or ')}`] : [])];
   return [`- a check, of the output of one step, and every one has to hold: ${['that a text stands in it', ...asks(checks.steps)].join('; ')}${more.length ? `. In blocks also: ${more.join('; ')}` : ''}`,
     ...(checks.cells ? ['- a value of an output, in blocks: CAPTURE keeps the output of a command, SELECT_CELL takes one cell without a blank in it out of that, and a later command can have it'] : [])];
 }
@@ -236,7 +241,9 @@ function callLines(input: WriterTaskInput): string[] {
   const named = (rows: readonly AllowedCall[]): string => { const by = new Map<string, string[]>(); for (const call of rows) by.set(call.object, [...(by.get(call.object) ?? []), call.method]); const sets = new Map<string, string[]>(); for (const [object, methods] of by) sets.set(methods.join(', '), [...(sets.get(methods.join(', ')) ?? []), object]); return [...sets].map(([methods, objects]) => `${list(objects)}: ${methods}`).join('; '); };
   const lines = kinds.flatMap(([what, is]) => { const rows = calls.filter(is); return rows.length ? [`- ${what}: ${named(rows)}`] : []; });
   const facts = input.brief?.materials.bed_facts, managed = input.brief?.materials.original_case.execution?.calls ?? [];
-  return ['## The calls of a step (object: methods)', ...lines, ...(rest.length ? [`- others: ${named(rest)}`] : []), ...checkLines(input.checks), ...(managed.length ? ['Calls with an execution context that fit this case:', ...managedCallLines(managed)] : []), ...captureLines(facts?.capture_objects), ...scriptGuideLines(facts?.scripts)];
+  // The role and the list of fields speak of scripts that a step runs by name. That this executor has no call for that was said nowhere (16,700 characters of thinking of eight writers and analysts of 3.42.1).
+  const noScripts = calls.some(has('host_shell')) && !calls.some(has('script_name')) ? ['- a Python script: no call of this executor runs one by its name, so `scripts` has no use here. `file` on a step puts a program on a test host, and a line in its shell runs it'] : [];
+  return ['## The calls of a step (object: methods)', ...lines, ...noScripts, ...(rest.length ? [`- others: ${named(rest)}`] : []), ...checkLines(input.checks), ...(managed.length ? ['Calls with an execution context that fit this case:', ...managedCallLines(managed)] : []), ...captureLines(facts?.capture_objects), ...scriptGuideLines(facts?.scripts)];
 }
 
 type Segments = CompileBriefV1['materials']['bed_facts']['segments'];
@@ -268,10 +275,12 @@ export function writerTools({ skillDir, run, out, host }: { skillDir: string; ru
     ...(host ? { host: `${tool(skillDir, 'host-read.ts')} --hub %HUB_URL% --booking ${quotedPath(host.booking)} --inventory ${quotedPath(host.inventory)}${host.bed ? ` --bed ${quotedPath(host.bed)}` : ''} --host '<host>' --line '<line>' --out 'host-reads/<name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF` } : {}),
   };
 }
+/** The fields of a plan that a writer fills in and may look up. The look-up was offered without the names there are (17,700 characters of thinking of eight writers and analysts of 3.42.1). */
+export const PLAN_FIELDS = ['steps', 'expects', 'blocks', 'block_context', 'scripts', 'address_bindings', 'cleanup_mode'] as const;
 export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 'workDir'>): string[] {
   return ['## Look-ups and the check', `They run with execute, from ${workDir}, where every relative path of this file begins.`,
-    `- A command of the device: \`${tools.command} --param '<command words>'\` gives its parameters, the manual's text and its undo, \`--heads '<prefix>'\` lists commands, \`--check '<command line>'\` judges a line, \`--text '<words>'\` finds passages of the manual, and \`--node '<path or reference>'\` prints one of its sections.`,
-    `- A call, a block, with a whole draft that has it, or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`.`,
+    `- A command of the device: \`${tools.command} --param '<command words>'\` gives its parameters, the manual's text with the references that a locator takes, and its undo, \`--heads '<prefix>'\` lists commands, \`--check '<command line>'\` judges a line, \`--text '<words>'\` finds passages of the manual, and \`--node '<path or reference>'\` prints one of its sections.`,
+    `- A call, a block, with a whole draft that has it, or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`, such as ${list(PLAN_FIELDS)}, or a field inside one of them.`,
     ...(tools.host ? ['- A test host as it is now, with a line that only reads:', '```sh', tools.host, '```'] : []),
     `- The plan: \`${tools.check}\``,
     'These commands and the file tools are approved; another command may have to wait for the user.'];
@@ -280,7 +289,9 @@ export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 
 export function renderWriterTask(input: WriterTaskInput, commandOf: (line: string) => string | null): string {
   const authored = (input.brief?.materials.original_case.recomposition.adaptation_parts ?? []).flatMap((part) => part.commands).flatMap((line) => commandOf(line) ?? []), named = input.brief?.materials.commands_and_manual.named_commands.map((one) => one.path) ?? [], history = input.brief?.prior_device_history;
   const sections = [goal(input), lastRun(input), earlierRoundLines(passedLast(input) ? input.rounds : input.rounds.slice(0, -1), input.logs, (input.passes ?? []).filter((one) => one.after < input.rounds.length), input.refusedPass),
-    history?.status === 'available' ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)] : [],
+    history?.status === 'available' ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)]
+      // Words that no source has cost eight writers and analysts of 3.42.1 88,000 characters of thinking, and nothing said that these replies are not to be had. The reason is for the people who run the Hub, and in their language.
+      : history?.status === 'unavailable_from_hub' ? ['## Runs of this case before this compile', 'It is not known whether there are any: no reply of a device to this case from before this compile is here.'] : [],
     conditions(input), specificationPart(input, authored.length ? authored : named), environment(input), callLines(input), commandLines(input, commandOf), candidates(input), example(input), lookUpLines(input),
   ].map((lines) => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)));
   // The words of the user stand as they are, however long a line of them is.

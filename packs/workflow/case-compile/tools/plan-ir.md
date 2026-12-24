@@ -46,7 +46,7 @@ steps: array — The calls of the plan in their order. A plan has steps with exp
   keywords*: same as plan-ir.manual_cleanup_blocks[].call.keywords
   description: string (non-empty) — One short Chinese sentence for the people who read the workbook: what this step does
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty) — The author's actions that this step carries out, by their ids, such as ["a1"]. Each action is named by at least one step
-  precondition_locator: Quote locator (see section below) — Where the manual or the author asks for what this step sets up, for a step that the author does not name
+  precondition_locator: Quote locator (see section below) — For a step that neither the author nor the recomposition asks for: the place in the manual that does
   file: Host file (see section below) — Puts a text on a test host, with args []: only where the executor runs no scripts, or for a file that is no program
 execution_requirements: array (minItems 1) — Only where the task lists criteria that the executor measures on a managed call: {after: the number of the step, or of the block, which then has output; expectation: the reference of the expected result; criterion: its id}, one entry for every expected result. Such a plan has expects [] and no assertions, items:
   after*: integer (1..)
@@ -54,7 +54,7 @@ execution_requirements: array (minItems 1) — Only where the task lists criteri
   criterion*: string (non-empty)
 expects: array — The checks of a plan with steps. A check that finds nothing fails the case, and a step without a check decides nothing, items:
   id: string (non-empty)
-  op: "not_found" | "equals" | "found_times" | "number_before" | "number_after" — Left out: the text is found. not_found: the text is absent; it is then a piece of the expected result that the device prints, or a complete parameter that this plan configured and removed before the query. equals: the whole output is the text. found_times, or count alone: the text stands in the output exactly count times. number_before, number_after: a number from min to max stands directly before or after the text. A plan with blocks can also look for the absence of a text of its own
+  op: "not_found" | "equals" | "found_times" | "number_before" | "number_after" — Left out: the text is found. not_found: the text is absent; here it is a piece of the expected result, or a complete parameter that this plan configured and removed before the query, and in blocks it can be any text. equals: the whole output is the text. found_times, or count alone: the text stands in the output exactly count times. number_before, number_after: a number from min to max stands directly before or after the text
   count: integer (1..) — With found_times: how often the text stands in the whole output, as in blocks[].assertions[].count
   min: integer (0..) — With number_before or number_after, and max with it. Both belong to the range, and blanks may stand between the number and the text
   max: integer (0..)
@@ -92,7 +92,7 @@ blocks: array — The other form of a plan, for one that looks for the absence o
   assertions: array — The checks of the output of this block, items:
     id: string (non-empty) — Left out: made by the program
     output: string (non-empty) — Leave it out: this block
-    op: string (non-empty) — found (also when it is left out), not_found, abs_found, found_times, number_before, number_after or equals. contract-lookup.ts --block OBSERVE_ASSERT says which of them the executor of this run carries out. A not_found stands beside a check of the same output that finds something, or after the undo of what the plan configured
+    op: string (non-empty) — found (also when it is left out), not_found, abs_found, found_times, number_before, number_after or equals. contract-lookup.ts --block OBSERVE_ASSERT says which of them the executor of this run carries out. The text of a not_found can be any. It stands beside a check that finds something in the same output for the same expected result, or after the undo of what the plan configured
     literal: string (non-empty) — The text, as the output prints it. Every sign stands for itself and a run of blanks matches any run of blanks, so that one text can run over several columns of a row; for abs_found and equals blanks too are compared one by one. The log of a finished case shows the pattern made from it: state:[ \t]+up for the text state: up. Left out: the words of the expected result
     count: integer (1..) — With found_times: how often the text stands in the whole output, counted without overlap. The echo of a device or shell command at the beginning of the output counts too; what a script printed has no echo
     min: integer (0..) — With number_before or number_after, and max with it: a number from min to max, both included, stands directly before or after the literal somewhere in the output, with blanks between them or none
@@ -127,7 +127,7 @@ obligations: array — Leave it out: the program writes one entry for each expec
   expectation*: string (non-empty)
   status*: "asserted"
   assertions*: array (minItems 1) of string (non-empty)
-scripts: array (minItems 1, maxItems 16) — The Python programs of this case for test hosts, each a file beside the plan file. A step runs one by its name, items:
+scripts: array (minItems 1, maxItems 16) — The Python programs of this case for test hosts, each a file beside the plan file. A step runs one by its name, where the task has a call for that, items:
   name*: string (minLength 4) — File name: letters, digits, _ and -, ending in .py. Not the name of a module of Python itself, such as socket.py
   purpose*: string (non-empty, maxLength 200) — One Chinese sentence for the people who read the workbook: what this program does in this test
   program: string (non-empty) — Leave it out: the program is the file of that name beside the plan file. ${addr:<key>} works inside it. check-plan.ts compiles it

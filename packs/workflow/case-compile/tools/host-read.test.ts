@@ -179,6 +179,17 @@ test('host-read refuses mutating commands and workspace escapes locally before a
   assert.deepEqual(seen, []);
 });
 
+test('the refusal of a program names the list of the Python packages of the host where that was read, and is silent where the host could not be read', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'host-read-packages-'));
+  const refusal = async (host: string, line: string): Promise<string> => (await capture(() => main(['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--inventory', 'doc:doc:bed-topology', '--host', host, '--line', line, '--out', 'host-reads/a.txt'], async () => 'synthetic-token-1234', answering({ failed: false, text: '合成', envelope: observation('ok') }, []), dir))).errors;
+  await mkdir(join(dir, 'host-reads'), { recursive: true });
+  await writeFile(join(dir, 'host-reads', 'python-client0.txt'), 'x\n');
+  await writeFile(join(dir, 'host-reads', 'python-client1.txt.why'), 'x\n');
+  assert.match(await refusal('client0', 'pip list'), /pip is not on the read-only list[^\n]* host-reads\/python-client0\.txt lists the packages of python3 on this host\./);
+  assert.doesNotMatch(await refusal('client1', 'pip list'), /python-client1/);
+  assert.doesNotMatch(await refusal('client0', 'uname -sr > /tmp/x'), /python-client0/, 'only a program that is not on the list may have been run for that');
+});
+
 test('a writer whose read has no token is told so in English, and nothing is sent', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'host-read-token-')), seen: Array<{ name: string; args: Record<string, unknown> }> = [];
   for (const [token, says] of [['%HUB_TOKEN%', 'Permission denied: Circle holds no secret HUB_TOKEN'], ['', 'Invalid parameters: There is no token on standard input'], ['two words', 'Invalid parameters: There is no token on standard input']] as const) {
