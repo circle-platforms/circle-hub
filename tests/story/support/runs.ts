@@ -5,8 +5,8 @@
 // - A run of cases that have passed holds all that is left of their batch. A batch runs like that until it has passed as a whole once, and then no more.
 // - When every batch has, all cases run in one workbook until they have passed there once. That run is the last one, and its file is what is delivered (decision 403).
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
 import type { DeviceRun, FlowRun } from './flow.ts';
 
 export interface RunsOf {
@@ -21,6 +21,11 @@ export interface RunsOf {
 }
 /** The batches of a compile, as the Hub cut them when it was opened. */
 export const batchesOf = (folder: string): string[][] => (JSON.parse(readFileSync(join(folder, 'open-compile.json'), 'utf8')) as { batches: Array<{ cases: string[] }> }).batches.map((one) => one.cases);
+/** One workbook of a compile: the folder of its merge below the work folder, the plan run of its round, the run its plans were judged in, and its own. What is left of a round that has begun goes in a plan run of its own (reopen-<n>). */
+export interface MergeOf { dir: string; batch: number; plan_run: string; batch_plan_run: string; merge_run: string }
+/** The merges of the rounds of a compile, and of its delivery runs (deliver-<n>). */
+export const mergesOf = (folder: string): MergeOf[] => readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((path) => /^(?:(?:rework|reopen|renew|deliver)-\d+\/)?merge-[^/]+\/open-merge\.json$/.test(path) && existsSync(join(folder, path)))
+  .sort().map((path) => ({ ...JSON.parse(readFileSync(join(folder, path), 'utf8')) as Omit<MergeOf, 'dir'>, dir: dirname(path) }));
 const same = (one: readonly string[], other: readonly string[]): boolean => [...one].sort().join() === [...other].sort().join();
 
 export function assertRuns(runs: readonly DeviceRun[], { batches, delivered, together = 1, passed = [] }: RunsOf): void {

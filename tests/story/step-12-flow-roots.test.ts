@@ -9,7 +9,7 @@ import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' 
 import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
-import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts';
+import { assertLastIsDelivered, assertRuns, batchesOf, mergesOf } from './support/runs.ts';
 
 const skip = COMPILE_SKIP;
 
@@ -28,19 +28,19 @@ test('S12 整条流程：编到第二批时产品资料有了新修订、这个�
 
   const rootsOf = async (runs: string[]) => [...new Set(await Promise.all(runs.map(async (run) => (await bed.runRecord(run)).root as string)))];
   const opened = json(join(ran.folder, 'open-compile.json')), second = json(join(ran.folder, 'open-compile.batches.json')).batches['2'] as { recompose_run: string; late_run: string };
-  const mergesOf = (dir: string, named: RegExp) => readdirSync(join(ran.folder, dir)).filter((name) => named.test(name) && existsSync(join(ran.folder, dir, name, 'open-merge.json'))).map((name) => json(join(ran.folder, dir, name, 'open-merge.json')) as { batch_plan_run: string; merge_run: string });
-  const merged = ['.', 'rework-2'].map((dir) => [mergesOf(dir, /^merge-\d+$/), mergesOf(dir, /^merge-\d+-b2$/)] as const), first = merged.flatMap(([one]) => one), later = merged.flatMap(([, two]) => two);
-  // The first batch can go to the devices in two parts in the first round, the second one is too small for it.
-  assert.ok([1, 2].includes(merged[0]![0].length), String(merged[0]![0].length));
-  assert.deepEqual([merged[0]![1].length, merged[1]![0].length, merged[1]![1].length], [1, 1, 1], '每一批在第一轮和返工那一轮都合并过');
+  // In the first round the first batch can go to the devices in two parts, and what is left of the round goes under a plan run that is opened for it then. The second batch is too small for that.
+  const merges = mergesOf(ran.folder).filter(({ dir }) => !dir.startsWith('deliver-')), [first, later] = [1, 2].map((batch) => merges.filter((one) => one.batch === batch)) as [typeof merges, typeof merges];
+  const inRework = (all: typeof merges) => all.filter(({ dir }) => dir.startsWith('rework-2/')).length;
+  assert.ok([1, 2].includes(first.length - inRework(first)), JSON.stringify(merges));
+  assert.deepEqual([later.length - inRework(later), inRework(first), inRework(later)], [1, 1, 1], '每一批在第一轮和返工那一轮都合并过');
   // The first batch: the runs the compile was opened with, and every run opened for it after the revision (the plan run it is judged in and its merge run, in both rounds).
   // The plan run of the rework round was opened after the revision too, on the recomposition run of the compile, which it names.
   const reworked = json(join(ran.folder, 'rework-2', 'open-compile.json')) as { recompose_run: string; plan_run: string };
   assert.ok(reworked.recompose_run === opened.recompose_run && reworked.plan_run !== opened.plan_run, '返工那一轮开了新的脚本编写运行，沿用开编时的用例重组运行');
-  assert.deepEqual(await rootsOf([opened.recompose_run, opened.plan_run, reworked.plan_run, ...first.flatMap((one) => [one.batch_plan_run, one.merge_run])]), [roots.before], '第一批的每个运行和返工那一轮的脚本编写运行，锁定的都是开编时的知识根');
+  assert.deepEqual(await rootsOf([opened.recompose_run, opened.plan_run, reworked.plan_run, ...first.flatMap((one) => [one.plan_run, one.batch_plan_run, one.merge_run])]), [roots.before], '第一批的每个运行和返工那一轮的脚本编写运行，锁定的都是开编时的知识根');
   // The second batch was opened after the revision. Its runs name the plan run of the compile (knowledge_of) and locked the root that run
   // locked, in both rounds: one compile reads one tree, whatever revisions the version line gets while it is under way.
-  assert.deepEqual(await rootsOf([second.recompose_run, second.late_run, ...later.flatMap((one) => [one.batch_plan_run, one.merge_run])]), [roots.before], '第二批的每个运行锁定的也是开编时的知识根');
+  assert.deepEqual(await rootsOf([second.recompose_run, second.late_run, ...later.flatMap((one) => [one.plan_run, one.batch_plan_run, one.merge_run])]), [roots.before], '第二批的每个运行锁定的也是开编时的知识根');
   // The writers of both batches work in the plan run the compile was opened with: what they cite of the product's knowledge names the root that run locked.
   assert.deepEqual(ran.cited, [roots.before], '两批的计划引用的命令条目，都是在开编时的知识根下读到的');
 
