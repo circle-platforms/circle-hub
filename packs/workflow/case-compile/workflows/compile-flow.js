@@ -500,7 +500,8 @@ async function writeLoop(g, told) {
   const putAside = async (label) => { const { fact } = silent.get(label), k = label.split(' ')[1]; silent.delete(label); g.unanswered[k] = (g.unanswered[k] ?? 0) + 1; const step = await pipeline('stop-case ' + stateArg + ' --case ' + q(k) + ' --reason ' + q(safe(fact)), '正在记录 ' + k + ' 号没有做成，稍后再做'); told(step); tellProgress(step); return step }
   // The first command of a launch that finds the compile at this step takes up what the launch before left. Any other hands out what is to be done next.
   const HAND_OUT = '正在安排各条用例的下一步'
-  now('write', (g.goesOn ? '正在从上次停下的地方继续：' : '正在安排各条用例的下一步：') + '还有 ' + g.pos.state.counts.unfinished + ' 条用例没有写完')
+  const { unfinished, asked_again: asked } = g.pos.state.counts
+  now('write', (g.goesOn ? '正在从上次停下的地方继续：' : '正在安排各条用例的下一步：') + '还有 ' + unfinished + ' 条用例没有写完' + (g.goesOn && asked ? '，其中 ' + asked + ' 条的重组结果上次停下时还没有收到 Hub 的答复，正在重新确认' : ''))
   // What a renewal took along needs no subagent: the records go to the Hub and the plans through the checks, some in each command, beside the subagents. The name of a command says which case it begins with, of how
   // many (`along`, the most that this launch has seen left). After a command that brought nothing further (`tried`: what was left before it) there is another when a subagent has ended, or nobody is at work.
   const alongName = (left) => { g.along = Math.max(g.along, left); return ALONG + '（第 ' + (g.along - left + 1) + ' 条，共 ' + g.along + ' 条）' }

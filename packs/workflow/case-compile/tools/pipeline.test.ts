@@ -4826,6 +4826,32 @@ test('a record the Hub never answered for waits, and goes in again as it was onc
   assert.deepEqual(t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').map((call) => flagOf(call.args, '--role')), ['write']);
 });
 
+// Until 3.43.2 such a case went to a recomposer once more when the compile went on under another version of the pack, and its record was finished.
+test('a finished record that the Hub gave no answer for goes in again as it is where the compile goes on under another version of the pack, in each form that an earlier version left it in: nobody makes it again', async () => {
+  const record = '{"synthetic":"as its recomposer left it"}', stopped = 'Hub 尚未确认收到这一条的重组记录';
+  for (const left of [{ stage: 'stopped', stop_kind: 'record_unanswered', stopped }, { stage: 'excluded', stop_kind: 'record_unanswered', stopped, excluded: STOPS.record_unanswered }, { stage: 'recomposing' }] as const) {
+    await world(2);
+    const handed: string[] = [], t = tools((tool, args) => {
+      const out = flagOf(args, '--out');
+      if (tool === 'open-compile.ts') { mkdirSync(dirname(out!), { recursive: true }); writeFileSync(out!, JSON.stringify({ ...OPENED, plan_run: NEXT_PLAN })); }
+      if (tool === 'download-run.ts') { mkdirSync(join(out!, 'briefs'), { recursive: true }); writeFileSync(join(out!, 'briefs', '00.md'), '合成简报'); writeFileSync(join(out!, 'run.json'), JSON.stringify({ run: NEXT_PLAN, pack: 'case-compile@next' })); }
+      if (tool === 'carry-plans.ts') return ok(JSON.stringify({ schema: 'carry-plans@1', carried: [], needs_recheck: [], skipped: { rework: [] } }));
+      if (tool !== 'submit-records.ts') return undefined;
+      handed.push(readFileSync(join(flagOf(args, '--records')!, '00.json'), 'utf8'));
+      return recordAnswer([['n/r00', 'satisfied']]);
+    });
+    const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), [a, b] = state.cases as [CaseState, CaseState];
+    state.open = 'open-compile.json'; await writeFile('open-compile.json', JSON.stringify(OPENED));
+    await writeFile(join('records', '00.json'), record); await mkdir('records-submit'); await writeFile(join('records-submit', '00.json'), record);
+    Object.assign(a, left, { attempts: { recompose: 1, write: 0 }, record_accepted: false, hand_in: { run: state.recompose_run, directory: 'records-submit', sha256: createHash('sha256').update(record).digest('hex'), answers_before: [], later_hand_in: false } });
+    Object.assign(b, { stage: 'excluded', excluded: CLOSING.author_conflict });
+    const step = await renew(state, OPENED, {}, gates(t.run));
+    assert.deepEqual([a.stage, a.stopped, a.excluded, step.running, step.to_check], ['recomposing', undefined, undefined, [], 1], left.stage);
+    await resume(state, gates(t.run));
+    assert.deepEqual([handed, a.stage, t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').map((call) => flagOf(call.args, '--role'))], [[record], 'writing', ['write']], left.stage);
+  }
+});
+
 // Decision 388: until 3.42.0 the pack sent one more writer in the round, and a case whose second one brought no answer either had used the round.
 test('a case whose writer brought no answer keeps its rounds, its draft and what its writer was told: it goes to a writer with them once before the run for delivery, and again when the others have ended', async () => {
   const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), c = state.cases[1]!, fact = '编写 01 的子代理没有交回结果';

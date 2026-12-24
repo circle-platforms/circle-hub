@@ -120,7 +120,7 @@ export interface Position {
     whole: { n: number; of: number; result?: 'failed' | 'none'; due?: true; gathered?: true; under_way?: true; /** How many workbooks its cases are in. */ books?: number; cut?: true; /** The items of the cases that were written again since the first of these runs. */ written?: string[] } | null;
     /** How long one job may run on the executor, in seconds. */
     job_seconds: number;
-    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back, no writer left one that the checks take, or a call brought no answer: the next round has them again. */ next_round?: number; unfinished: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number };
+    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back, no writer left one that the checks take, or a call brought no answer: the next round has them again. */ next_round?: number; unfinished: number; /** Of the unfinished ones, those whose record was at the Hub when the last command ended (handInCut): the next one asks for its answer again. */ asked_again?: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number };
     device_rounds: number;
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; /** What the judge failed with (PlumbGateErrorCode of functions/plumb-cli.ts). */ code?: string; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
@@ -155,8 +155,11 @@ export interface Position {
 }
 
 const RUNNING = new Set(['queued', 'recomposing', 'accepted', 'writing', 'auditing']);
-/** A record taken along to a new recomposition run whose hand-in was cut off. The case stands as stopped until its answer is known, and is not at its end: the pipeline hands the record in again. */
-const handInCut = (c: { stage: string; after_record?: { taken?: true }; hand_in?: unknown }): boolean => c.stage === 'stopped' && c.after_record?.taken === true && c.hand_in !== undefined;
+/**
+ * The record of the case is at the Hub, or was there when the command ended that had handed it in: what the Hub said of it is not known, and the case is not at its end. The next command hands the record in again (tools/pipeline.ts, handInAgain).
+ * Until 3.43.2 such a case stood as stopped, and only one that a renewal had taken along was told from those that the Hub gives no answer for.
+ */
+export const handInCut = (c: { stage: string; after_record?: { taken?: true }; hand_in?: unknown }): boolean => c.hand_in !== undefined && (c.stage === 'recomposing' || c.stage === 'stopped' && c.after_record?.taken === true);
 
 /**
  * A batch that can go to the devices while cases of the round are still written. `without`: those of its cases that do not run with it. `unwritten`: those of them that are still written. A batch goes without
@@ -231,7 +234,7 @@ export function settledBatches(cases: readonly CaseView[], open: unknown): Settl
   if (!listed.length || !cases.some(unfinished)) return [];
   const byId = new Map(cases.map((c) => [c.autoid, c]));
   // As long as a case waits for its turn the others of its batch may as well. A case that is left out runs later in a run of its own, so of three that are to run two at least have to be ready.
-  const last = !cases.some((c) => c.stage === 'queued' || c.stage === 'accepted' || c.stage === 'auditing' && c.audit_waits || c.stage === 'recomposing' && c.deferred_record !== undefined);
+  const last = !cases.some((c) => c.stage === 'queued' || c.stage === 'accepted' || c.stage === 'auditing' && c.audit_waits || c.stage === 'recomposing' && (c.deferred_record !== undefined || c.hand_in !== undefined));
   return listed.flatMap((row) => {
     const ids = Array.isArray(row.cases) ? row.cases.map(String) : [], here = ids.flatMap((id) => byId.get(id) ?? []), run = new Set(here.filter(runsNow).map((c) => c.autoid)), late = here.filter(unfinished);
     return !run.size || late.length > 0 && (!last || run.size < 2 * late.length) || here.some((c) => c.stage === 'stopped' && judgeRefusedStop(c)) ? [] : [{ batch: Number(row.batch), without: ids.filter((id) => !run.has(id)), unwritten: late.map((c) => c.k) }];
@@ -732,7 +735,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       volume: state.volume ? { ...state.volume } : null,
       whole: state.whole ? { n: state.whole.n, of: MAX_WHOLE_RUNS, ...(state.whole.result ? { result: state.whole.result } : {}), ...(underWay ? { under_way: true as const, books: wholeBooks(underWay), written: state.cases.filter((c) => underWay.written.includes(c.k)).map((c) => c.plan.item) } : {}), ...(cut ? { cut: true as const } : {}) } : due ? { n: 0, of: MAX_WHOLE_RUNS, due: true, ...(state.recomposed_together === undefined ? {} : { gathered: true as const }) } : null,
       job_seconds: limit,
-      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(leftOver ? { left_over: leftOver } : {}) },
+      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(state.cases.some(handInCut) ? { asked_again: state.cases.filter(handInCut).length } : {}), ...(leftOver ? { left_over: leftOver } : {}) },
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, ...(c.judge_gate?.code === undefined ? {} : { code: c.judge_gate.code }), resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),

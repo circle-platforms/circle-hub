@@ -71,7 +71,7 @@ import { ownWordsOf } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, CONFLICT_CLOSINGS_BEFORE, culprits, deviceOutputs, failed as failedRow, leftAsUnsupported, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
-import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, BOOKING_PREFIX, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, howFar, inRun, judgedPlanRun, latestReturns, mergedBatches, mergesNotRun, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges, type HowFar } from '../functions/round-position.ts';
+import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, BOOKING_PREFIX, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, handInCut, howFar, inRun, judgedPlanRun, latestReturns, mergedBatches, mergesNotRun, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges, type HowFar } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
 import { getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
@@ -94,13 +94,13 @@ export interface CaseState {
   part?: number;
   record_accepted?: boolean;
   /** The checked bytes of a recomposer that has ended, kept until the records of its batch are handed in together (`next --defer yes`, then one `next` without it). */
-  deferred_record?: { sha256: string; local?: string };
+  deferred_record?: { sha256: string; local?: string; /** It was handed in before, and what the Hub said of it is not known. */ again?: true };
   /** The Hub has accepted the record of the case and was not to be reached when the brief of its writer was asked for: what the tool said. The case keeps its place, and the next command asks again. */
   hub_away?: string;
   /** The Hub took the record of the case and gave no judgement of it: the same record goes in once more. */
   record_asked?: true;
   /** The checked bytes and response files of the particular hand-in that may have reached the Hub. */
-  hand_in?: { run: string; directory: string; sha256: string; answers_before: string[]; later_hand_in?: boolean; late_checked?: boolean };
+  hand_in?: { run: string; directory: string; sha256: string; answers_before: string[]; later_hand_in?: boolean; late_checked?: boolean; again?: true };
   decision?: string;
   /** How often a text that the plan expects to be absent has stood in the answers other cases got (output-trial.ts): the auditor of the plan is told so beside its brief, whose digest does not know it. */
   absent_seen?: string[];
@@ -1034,7 +1034,7 @@ const deferredFile = (state: PipelineState, c: CaseState) => join(submitDir(stat
  * One hand-in of the checked records of one batch. As long as an earlier hand-in has no verified response, its
  * directory and the bytes submitted from it are kept apart from later hand-ins of independent cases.
  */
-async function submitCases(state: PipelineState, cases: ReadonlyMap<CaseState, Buffer>, g: Gates): Promise<ToolRun> {
+async function submitCases(state: PipelineState, cases: ReadonlyMap<CaseState, Buffer>, again: ReadonlySet<CaseState>, g: Gates): Promise<ToolRun> {
   const first = cases.keys().next().value!;
   const own = batchRunsOf(state, first);
   if (handInBatch(state, first) > 1 && own === null) throw new Error(`batch ${handInBatch(state, first)} has no runs of its own yet (open-batch.ts opens them before a case of the batch is handed in)`);
@@ -1061,7 +1061,7 @@ async function submitCases(state: PipelineState, cases: ReadonlyMap<CaseState, B
   }
   for (const [c, bytes] of cases) {
     await writeFile(join(dir, `${c.recompose.index}.json`), bytes, { flag: 'wx', mode: 0o600 });
-    c.hand_in = { run, directory: dir, sha256: digestOf(bytes), answers_before: answersBefore, later_hand_in: false };
+    c.hand_in = { run, directory: dir, sha256: digestOf(bytes), answers_before: answersBefore, later_hand_in: false, ...(again.has(c) ? { again: true as const } : {}) };
   }
   // Persist the hand-in only once its exact input bytes are stored and before the tool is called.
   await g.save?.();
@@ -1118,7 +1118,7 @@ async function verifyRecoveredBinding(state: PipelineState, c: CaseState, answer
 
 async function promoteAccepted(state: PipelineState, g: Gates, sending?: ReadonlyMap<CaseState, Buffer>): Promise<void> {
   for (const c of state.cases) {
-    if (sending?.has(c) || c.stage !== 'stopped' || recordAccepted(c) || !c.hand_in) continue;
+    if (sending?.has(c) || c.stage !== 'stopped' && !handInCut(c) || recordAccepted(c) || !c.hand_in) continue;
     const handIn = c.hand_in;
     if (handIn.late_checked || !(await submittedRecord(state, c))) continue;
     for (const name of (await answerNames(handIn.directory)).filter(name => !handIn.answers_before.includes(name)).reverse()) {
@@ -1166,6 +1166,8 @@ export function onlyMissingSession(result: ToolRun): boolean {
       p.document === 'profile' && p.pointer === '/execution_contexts' && p.verdict === 'inconc' && p.code === 'missing_input');
 }
 
+/** What people are told of a record that the Hub gave no answer for. */
+const NOT_CONFIRMED = 'Hub 尚未确认收到这一条的重组记录';
 /** What a recomposer is told where the Hub gave no answer for its record. */
 const UNANSWERED = 'The Hub has not confirmed that it received the record of this case, so the record is not judged';
 const NOT_AS_SENT = 'The Hub accepted a record of this case, and the file that was handed in can no longer be compared with it';
@@ -1190,12 +1192,12 @@ function stopRecomposition(c: CaseState, reason: string, forModel: string, kind:
 async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseState, Buffer>, g: Gates, actions: Action[], local?: string): Promise<CaseState[]> {
   // A record the compile had already, taken along to a new recomposition run, is handed in again where the Hub gave no answer: it is finished work, and the same bytes
   // are the same record. The case waits with it for the next command. A record made just now stops its case, as its receipt is not known.
-  const uncertainties = new Map(Array.from(cases.keys(), c => [c, c.deferred_record?.local ?? local] as const));
+  const uncertainties = new Map(Array.from(cases.keys(), c => [c, c.deferred_record?.local ?? local] as const)), before = new Set([...cases.keys()].filter((c) => c.deferred_record?.again));
   const noAnswer = (c: CaseState, reason: string): void => {
     if (!c.after_record?.taken) { stopRecomposition(c, reason, UNANSWERED, 'record_unanswered'); return; }
     const uncertain = uncertainties.get(c);
     c.stage = 'recomposing'; c.record_accepted = false; c.after_record.unanswered = reason.slice(0, NOTE_CHARS);
-    c.deferred_record = { sha256: digestOf(cases.get(c)!), ...(uncertain ? { local: uncertain } : {}) };
+    c.deferred_record = { sha256: digestOf(cases.get(c)!), ...(uncertain ? { local: uncertain } : {}), again: true };
     delete c.stopped; delete c.stop_kind; delete c.carry; delete c.hand_in;
   };
   // The Hub knows the record and came to no judgement of it. It goes in once more with the next hand-in, and after that its case waits with it.
@@ -1204,7 +1206,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
     delete c.hand_in; delete c.record_asked; delete c.after_record?.unanswered;
     if (asked) { stopRecomposition(c, (status.said || status.seen).slice(0, NOTE_CHARS), `The Hub gave no judgement of the record: ${status.english}`, 'record_unjudged'); return; }
     c.record_asked = true;
-    c.stage = 'recomposing'; c.deferred_record = { sha256: digestOf(cases.get(c)!), ...(uncertain ? { local: uncertain } : {}) };
+    c.stage = 'recomposing'; c.deferred_record = { sha256: digestOf(cases.get(c)!), ...(uncertain ? { local: uncertain } : {}), again: true };
     delete c.stopped; delete c.stop_kind; delete c.carry;
   };
   const unopened = await openBatchOf(state, cases.keys().next().value!, g);
@@ -1215,19 +1217,19 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
     }
     return [];
   }
-  // The persisted state of a hand-in with no reply records an unknown receipt. The saved bytes and answer files
-  // can establish a result, but a crash or service outage must not cause another hand-in of the same record.
+  // The state that is kept while the Hub has the records says that they are there. Where the command ends before the answer, that is all that is known, and the next launch asks again (handInAgain). Until 3.43.2 it said that these cases had
+  // stopped: on 2026-12-24 the 24 cases of a hand-in stood so at the start after a stop, and had not stopped.
   for (const c of cases.keys()) {
-    delete c.deferred_record;
-    stopRecomposition(c, 'Hub 尚未确认收到这一条的重组记录', UNANSWERED, 'record_unanswered');
+    delete c.deferred_record; delete c.stopped; delete c.stop_kind;
+    c.stage = 'recomposing'; c.record_accepted = false;
   }
   let sent: ToolRun;
-  try { sent = await submitCases(state, cases, g); } catch (error) {
+  try { sent = await submitCases(state, cases, before, g); } catch (error) {
     for (const c of cases.keys()) noAnswer(c, error instanceof Error ? error.message : String(error));
     return [];
   }
   if (unavailable(sent)) {
-    for (const c of cases.keys()) noAnswer(c, `Hub 尚未确认收到这一条的重组记录：${whyUnanswered(sent, null)}`);
+    for (const c of cases.keys()) noAnswer(c, `${NOT_CONFIRMED}：${whyUnanswered(sent, null)}`);
     return [];
   }
   const handIn = cases.keys().next().value!.hand_in!;
@@ -1247,7 +1249,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
       else if (bound) {
         delete c.hand_in; delete c.record_asked;
         stopRecomposition(c, `Hub 检查这一条没有通过：${status.seen}${uncertain ? '；本地检查另有读不到的引用' : ''}`, `Hub check failed: ${status.english}${uncertain ? `; local check also found unreadable refs: ${uncertain}` : ''}`);
-      } else noAnswer(c, `Hub 尚未确认收到这一条的重组记录：${whyUnanswered(sent, answer)}`);
+      } else noAnswer(c, `${NOT_CONFIRMED}：${whyUnanswered(sent, answer)}`);
       continue;
     }
     if (!(await acceptRecomposition(state, c))) stopRecomposition(c, 'Hub 已返回受理，但本次送交记录的原稿无法核实', NOT_AS_SENT, 'record_unverified');
@@ -1736,9 +1738,9 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
 
 /** A subagent is at work on the case, or its result is being judged. A record that is checked and waits for its hand-in, or a plan that waits for its audit, holds no place. */
 const handInWaits = (c: CaseState): boolean => c.stage === 'recomposing' && c.deferred_record !== undefined;
-const atWork = (c: CaseState): boolean => RUNNING.includes(c.stage) && !auditWaits(c) && !handInWaits(c);
-/** Its record waits for its hand-in, or it is accepted and what the case had before goes on from it (goOnFromRecord). */
-const toCheck = (c: CaseState): boolean => handInWaits(c) || (c.stage === 'accepted' && c.after_record !== undefined);
+const atWork = (c: CaseState): boolean => RUNNING.includes(c.stage) && !auditWaits(c) && !handInWaits(c) && !handInCut(c);
+/** Its record waits for its hand-in, or for the Hub to be asked for it again, or it is accepted and what the case had before goes on from it (goOnFromRecord). */
+const toCheck = (c: CaseState): boolean => handInWaits(c) || handInCut(c) || (c.stage === 'accepted' && c.after_record !== undefined);
 const taskNotMade = (c: CaseState, error: unknown): void => stop(c, `编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made');
 
 export function summary(state: PipelineState, actions: Action[]): Step {
@@ -3187,14 +3189,16 @@ function recomposeAgain(c: CaseState, why: string): void {
   c.carry = `The record of this case was accepted before the manuals or the recomposition pack were published again. It is in place as it was: change what is named and keep the rest. ${why}`.slice(0, NOTE_CHARS);
   c.after_record = { ...(plan ? { plan } : {}), ...(passed ? { passed } : {}), ...(carry ? { carry } : {}) };
 }
-/** Records taken along whose hand-in was under way when its command ended: with no answer to be found they are handed in again, like one the Hub gave no answer for. */
+/** Records whose hand-in was under way when its command ended. Where the answer is there it counts. Else the same record goes in again, and the Hub, which takes the hand-ins of a run one after the other, answers it as it did the first. */
 async function handInAgain(state: PipelineState, g: Gates): Promise<void> {
-  const left = () => state.cases.filter((c) => c.stage === 'stopped' && c.after_record?.taken && c.hand_in !== undefined);
+  const left = () => state.cases.filter(handInCut);
   if (left().length) await promoteAccepted(state, g);
   for (const c of left()) {
-    c.after_record!.unanswered = c.stopped ?? ''; c.stage = 'recomposing';
+    if (c.after_record?.taken) c.after_record.unanswered = c.stopped ?? NOT_CONFIRMED;
+    c.stage = 'recomposing';
     delete c.stopped; delete c.stop_kind; delete c.carry; delete c.hand_in;
     await recomposeEnded(state, c, g, true, true);
+    if (c.deferred_record) c.deferred_record.again = true;
   }
   recomposeRefused(state);
 }
@@ -3394,6 +3398,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     // The renewal before this one was not over for this case: what it took along, a record or a finished plan, still waits for its check. Under the same
     // recomposition it goes on from there. Under a new one what was taken along is taken along again; a plan whose record was to be made anew is not among it.
     const held = c.after_record;
+    // So does one whose record is finished and was handed in, of which the Hub gave no answer or none is known: no recomposer makes it again (handInAgain).
+    if (!launch.recompose && held === undefined && c.hand_in !== undefined && (c.stage === 'recomposing' || c.stop_kind === 'record_unanswered')) { c.stage = 'recomposing'; delete c.stopped; delete c.stop_kind; delete c.excluded; continue; }
     if (held?.taken && (c.stage === 'accepted' || c.stage === 'recomposing' || c.stage === 'stopped' && c.hand_in !== undefined)) {
       if (!launch.recompose) continue;
       delete c.after_record; delete c.stopped; delete c.stop_kind;
