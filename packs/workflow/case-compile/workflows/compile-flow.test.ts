@@ -1632,16 +1632,6 @@ test('a case whose round ends with a plan that the checks refuse is written agai
   assert.deepEqual((done.excluded as Array<{ kind?: string; reason: string }>).map((row) => [row.kind, row.reason]), [['plan_refused', '写好的自动化用例没有通过检查']]);
 });
 
-test('the analysis of a plan that the program has sent once more is told which round had it before', async () => {
-  const w = await makeWorld({ ...failFirstTwo, intercept: (tool) => {
-    if (tool === 'download-returns.ts' && existsSync('rework-2') && !existsSync('rework-3')) { const state = readJson('pipeline.json'); state.cases[0].repeated = true; writeFileSync('pipeline.json', JSON.stringify(state)); }
-    return undefined;
-  } });
-  assert.equal((await w.run(startArgs())).status, 'done');
-  assert.deepEqual(w.commands.filter((command) => toolOf(command) === 'task-brief.ts').map((command) => command.includes('The program ran the plan of round 1 once more as it was.')), [false, true]);
-  assertMatchesWorkflowCommands(w.commands);
-});
-
 // Matrix row 162: a compile that is renewed while the failures of its last round wait for their analysis would send its writers off without it, although their task names one.
 test('a pack published anew while a round is half back: what failed in the batch that is back is analysed before the compile goes on', async () => {
   let refusing = true;

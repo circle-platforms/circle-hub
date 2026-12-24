@@ -225,12 +225,6 @@ test('a reason is said to be a model\'s only where an analysis gave it; what the
     assert.ok(halted.reply.includes(`。原因（程序检查）：返工的自动化用例没有写成：${STOPS.plan_refused}。`), halted.reply);
     assert.match(halted.section(1), /\*\*怎么判断的\*\*（程序检查）：.*模型对上一轮测试执行的失败分析：合成分析：命令写错\n[\s\S]*\*\*模型建议的下一步\*\*：合成分析：改写命令/);
     assert.deepEqual(halted.rows[1].claims_by_program, ['judged', 'cause']);
-
-    // What two runs have established against the device stands in the state alone, and closes the case while its quotes hold.
-    const defect = { command: 'show widget', on: 'seat1', text: '命中 17000', expected: ['17000'], source: { from: 'author', words: '合成期望' }, answer: '第 3 步断言没有命中', log: 'j/log.txt', runs: 2, returns: ['returns-0', 'returns-1'] };
-    const established = await deliver('delivery-3', { excluded: CLOSING.device_defect, defect }), untrue = await deliver('delivery-4', { excluded: CLOSING.device_defect, defect: { ...defect, answer: '合成：另一次的回答' } });
-    assert.deepEqual([established.rows[1].closing, established.rows[1].defect, untrue.rows[1].closing], ['device_defect', defect, undefined]);
-    assert.match(established.section(1), /\*\*设备问题说明\*\*[\s\S]*预期的出处，测试用例：\n```\n合成期望\n```/);
   } finally { process.chdir(cwd); }
 });
 
@@ -1767,10 +1761,6 @@ test('finalNotes omits delivered volume cases, picks latest analysis, falls back
     const dropped = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1'), drop: [CASES[1], CASES[2], CASES[3]] });
     assert.deepEqual([dropped.notes.cases, dropped.undelivered], [{}, []]);
     await assert.rejects(finalNotes({ state: 'open-compile.json' }), /不是流水线的状态文件/);
-    // What two runs have established against the device goes with the notes, for the cases that wait for a ruling on it.
-    const kept = JSON.parse(await readFile('pipeline.json', 'utf8')), defect = { command: 'show widget', runs: 2 };
-    Object.assign(kept.cases[1], { excluded: CLOSING.device_defect, defect }); kept.cases[2].defect = defect; await writeFile('pipeline.json', JSON.stringify(kept));
-    assert.deepEqual((await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1') })).defects, { [CASES[1]!]: defect });
     const fine = readNotes(made.notes, made.undelivered.map((row) => row.autoid));
     assert.equal(Object.keys(fine.cases).length, 3);
   } finally { process.chdir(cwd); }

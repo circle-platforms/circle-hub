@@ -26,7 +26,7 @@ export interface TextFile { path: string; text: string }
 export interface AnalystTaskInput {
   autoid: string; path: readonly string[]; branchNotes?: readonly string[]; atoms: readonly Atom[]; rulings: readonly string[]; round: number; limit: number;
   brief: CompileBriefV1 | null; run: AnalysedRun | null;
-  /** Why there is no run to tell of, and what else is known of this one, such as that the program ran a plan once more. */
+  /** Why there is no run to tell of, and what whoever asks for the analysis says of this one. */
   skipped?: string; note?: string;
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>;
   /** The folder for the texts of the plan that are too long to stand here. */
@@ -219,13 +219,13 @@ export function changeLine(line: string, steps: readonly RunStep[]): string {
 }
 
 /** What the plan of this run changed against the one of the round before, and what the analysis of that round had proposed: a proposal that was carried out and brought the same answer is refuted. */
-function lastChange({ rounds, run, round, note }: AnalystTaskInput): string[] {
+function lastChange({ rounds, run, round }: AnalystTaskInput): string[] {
   const last = rounds.at(-1), plan = run?.record.plan;
   if (!last) return [];
   const remedy = last.attribution?.remedy ? [`The analysis of round ${last.round} proposed (a model's judgement that nobody has confirmed): ${clip(oneLine(last.attribution.remedy), REMEDY_CHARS)}`] : [];
   if (!last.plan || !plan) return remedy;
   const diff = diffPlanSnapshots(last.plan, plan, last.round, round);
-  if (diff.unchanged) return [...remedy, ...(note ? [] : [`The plan of this run is that of round ${last.round}, unchanged.`])];
+  if (diff.unchanged) return [...remedy, `The plan of this run is that of round ${last.round}, unchanged.`];
   const short = (line: string): string => line.split('  ==>  ').map((part) => clipMiddle(oneLine(part), CHANGE_CHARS)).join('  ==>  '), kept: string[] = [];
   // A check that moved to another step stands there as removed and as added: what the failed checks look for is told above.
   const steps = stepsOf(plan), lines = diff.lines.filter((line) => !/^\S+ \w+: \[expect /.test(line.trim())).map((line) => short(changeLine(line, steps)));
