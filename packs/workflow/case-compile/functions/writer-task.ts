@@ -55,7 +55,7 @@ function goal(input: WriterTaskInput): string[] {
     ...(input.path.length ? [`Path: ${input.path.join(' > ')}`] : []),
     ...(input.branchNotes ?? []),
     ...input.atoms.map((atom) => `- ${atom.atom_id}, ${says(atom)}: ${atom.text}`),
-    'The plan does these steps on the test environment, and each expected result has a check that would fail if the device did not do it.',
+    'The plan does these steps on the test environment.',
     ...input.rulings.map((ruling) => `- Decided by the user: ${oneLine(ruling)}`), ...(input.brief?.task.exclusions.length ? [`- Not part of this compile: ${input.brief.task.exclusions.join('; ')}`] : []),
     ...(isSegmentScoped(input.brief?.materials.original_case.execution) && input.calls.some((call) => call.method.startsWith('cmd_seg_'))
       ? ['- The author works inside a partition. The methods cmd_seg_config and cmd_seg_enable of one device send a line there: the executor makes the partition before the first of them and removes it at the end.'] : []),

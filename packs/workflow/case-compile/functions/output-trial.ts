@@ -407,10 +407,10 @@ function inShort(characters: string): string {
 /**
  * For the auditor of a plan: how often a text that the plan expects to be absent stood in the answers to the same command that other cases got, and the line it stood in most. Three of five auditors sent back a
  * plan that checks the absence of "record1", for a device might print a match without the name of its rule; every match in that compile had it. That a text stood in none of them is told as well, for such a check may
- * hold on any device. Where it is a name that no other case uses, that is told with it, for no answer of theirs could have it: a table that shows such names had those of the other cases in 263 of 474 answers.
- * `own` is the case of the plan: its runs are not told to an auditor. At most ALL_CHARS in all, the first of the plan first.
+ * hold on any device. Where it is a name that this plan gives to a device and no other case does, that is told with it: a table that shows such names had those of the other cases in 263 of 474 answers. Nothing is
+ * said of a name that stands on a test host alone, for what other cases have there is not looked at. `own` is the case of the plan: its runs are not told to an auditor.
  */
-export function absencesSeen({ absent, given, hosts }: Pick<Asked, 'absent' | 'given' | 'hosts'>, runs: readonly PastRun[], own: string | undefined): string[] {
+export function absencesSeen({ absent, given }: Pick<Asked, 'absent' | 'given'>, runs: readonly PastRun[], own: string | undefined): string[] {
   const others = runs.filter((run) => run.case !== own), valuesOf = (rows: readonly Given[]): string[] => [...new Set(rows.flatMap(([, values]) => values))], mine = valuesOf(given), theirs = valuesOf(others.flatMap((run) => run.given));
   const none = new Map<string, string[]>(), facts: Array<() => string> = [];
   for (const { place, text, escaped } of absent) {
@@ -418,7 +418,7 @@ export function absencesSeen({ absent, given, hosts }: Pick<Asked, 'absent' | 'g
     const holding = answers.filter(({ lines }) => lines.some((line) => stands.test(line))), cut = answers.some((answer) => answer.cut === true && !holding.includes(answer)), forms = new Map<string, { line: string; answers: number }>();
     if (!answers.length) continue;
     if (!holding.length) {
-      const isOther = (name: string): boolean => theirs.some((value) => value.includes(name)), whole = hosts.includes(text) || mine.some((value) => value.includes(text));
+      const isOther = (name: string): boolean => theirs.some((value) => value.includes(name)), whole = mine.includes(text);
       const parts = whole ? [] : mine.filter((value) => value.length > 2 && new RegExp(`(?<!\\w)${quoted(value)}(?!\\w)`).test(text) && !isOther(value)), alone = whole && !isOther(text), key = JSON.stringify([place, alone, parts]), same = none.get(key);
       if (same) { same.push(words); continue; }
       const texts = [words], other = (): string => (alone ? (texts.length > 1 ? 'them' : 'it') : parts.map((name) => JSON.stringify(short(name))).join(', '));
@@ -430,8 +430,7 @@ export function absencesSeen({ absent, given, hosts }: Pick<Asked, 'absent' | 'g
     const most = [...forms.values()].sort((a, b) => b.answers - a.answers)[0]!;
     facts.push(() => `${words} stands in ${cut ? 'at least ' : ''}${holding.length} of ${those}, most often in the line ${JSON.stringify(short(most.line))}.`);
   }
-  let room = ALL_CHARS;
-  return facts.map((say) => say()).filter((fact) => (room -= fact.length) >= 0);
+  return facts.map((say) => say());
 }
 
 /** Those facts as the note on the case has them. */

@@ -30,7 +30,7 @@ const sections = (text: string): string[] => [...text.matchAll(/^## (.*)$/gm)].m
 test('the task begins with the author\'s words and one sentence on what the plan is for, and gives each fact once', () => {
   const text = writerTask({ brief: briefOf(), knowledge, rulings: ['只看一个部件'], references: ['What the device dev0 printed is in device-reads: a.txt'] });
   assert.ok(text.startsWith(['# The plan of test case 990000000000000401', '', '## What this case has to show', 'Path: 文档 > 部件 > 查看状态', '- a1, step: 查看部件', '- a2, expected result: 状态为启用',
-    'The plan does these steps on the test environment, and each expected result has a check that would fail if the device did not do it.', '- Decided by the user: 只看一个部件', '', 'Write the plan to cases/01/plan/01.json (item doc:01).'].join('\n')), text);
+    'The plan does these steps on the test environment.', '- Decided by the user: 只看一个部件', '', 'Write the plan to cases/01/plan/01.json (item doc:01).'].join('\n')), text);
   assert.deepEqual(sections(text), ['What this case has to show', 'What the recomposition of the case found', 'The test environment', 'The calls of a step (object: methods)', 'Commands', 'What a plan looks like', 'Look-ups and the check', 'What the user asked for, word for word']);
   for (const once of ['先创建并启用部件', '部件创建后默认停用。', '部件的名称没有写', 'show widget w1', 'node check-plan.ts --file 01.json']) assert.equal(text.split(once).length, 2, once);
   // A locator takes a reference whose hashes are cut to twelve characters.

@@ -279,8 +279,11 @@ test('the briefs of 1.5.0 and 1.6.0 are recomputed, and what was recorded with t
   const scope = { path: ['a', 'b'], notes: [{ below: 'b', text: '合成说明' }], declared: { segment: null, identity: 'admin' }, sessions: new Map([[1, { segment: 's', identity: 'i' }]]) };
   const moved = { ...steps, recomposition: { rebindings: [{ slot: 's', from: '192.0.2.30', to: '192.0.2.99' }] } };
   const explained = { ...RECORD, preconditions: [reading('e1', '合成依据：UP 是接口的状态')] };
+  // What a later release tells of a record besides, such as two sentences of the author that exclude each other, is no part of these.
+  const excluding = { ...RECORD, open_issues: [{ audience: '用户', missing: '合成', next_action: '合成', due: '合成', atom: 'e1', contradicting_sentences: ['合成甲', '合成乙'] }] };
   // That of 1.5.0, that of 1.6.0, and that of 1.6.0 for a plan that goes to a service and has another address: what is said of services and of placed addresses was not said by 1.5.0.
   const made = [
+    [excluding, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8', '9c9fbf09623bf65272b51edb7cd9716f4935b4a796775d7c46078068aa4a13fc', 'afcdde58379674bd6998b4fbb43a00bb3987b9f5e79807ee726f5554e58a55b5'],
     [RECORD, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8', '9c9fbf09623bf65272b51edb7cd9716f4935b4a796775d7c46078068aa4a13fc', 'afcdde58379674bd6998b4fbb43a00bb3987b9f5e79807ee726f5554e58a55b5'],
     [explained, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8', '50ae5bfd46ec1fb71664a5204edfc65c29b3a9f30ec0714374be2a03882039da', 'f08e154563e7e9fa7581e0516e09ee7d8840deb760e09a555c497104695465fc'],
     [read, steps, {}, '43d8254b91e804a546ef817a49bdf9facbbdcf1f46eaa147d6b6baa75a4f1911', '950ccbd804999eff3f0a9f270000c992543153a9948527144669aad793a7ec71', '778159c8ff8b6e97fb463e28f56d91454b69eac109bbe2790d4627b946a7a027'],

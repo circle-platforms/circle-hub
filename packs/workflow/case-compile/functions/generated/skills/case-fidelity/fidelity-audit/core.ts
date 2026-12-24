@@ -673,8 +673,13 @@ function briefBodies(item: string, original: unknown, plan: unknown, scope: Audi
     author_steps, expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer: AUDIT_ANSWER,
     };
   };
-  const told = (asked: Asked) => bodyWith(asked, addressLines(state, words, scope.placed ?? []), scope.services ?? [], state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) })));
-  return { today: told(ASKED), asked: { '1.6.0': () => told(ASKED_160), '1.5.0': () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations) }, indices: new Set<unknown>(state.blocks.map((block) => block.index)) };
+  const addresses = addressLines(state, words, scope.placed ?? []), services = scope.services ?? [], expectations = state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) }));
+  return {
+    today: bodyWith(ASKED, addresses, services, expectations),
+    // As those releases wrote them: what an auditor is told from now on goes into today's brief alone, for the judgments that were recorded with these are found by their digests.
+    asked: { '1.6.0': () => bodyWith(ASKED_160, addresses, services, expectations), '1.5.0': () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations) },
+    indices: new Set<unknown>(state.blocks.map((block) => block.index)),
+  };
 }
 
 /** What an auditor reads: the author's case, the plan in one form, and the question. */
