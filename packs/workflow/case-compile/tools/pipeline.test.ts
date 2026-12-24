@@ -405,11 +405,14 @@ test('an unconfirmed hand-in is carried only with its receipt and the current la
     const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
     const c = state.cases[0]!, receipt = 'rec:' + 'a'.repeat(64), newer = 'rec:' + 'b'.repeat(64);
     const acceptedA = '供模型引用\n' + JSON.stringify({ ...JSON.parse(accepted('n/r00').stdout.split('供模型引用\n')[1]!), record: receipt });
+    // In the last of the three the Hub is not to be reached when the binding is read for the first time.
     let down = true, bindingReads = 0;
+    const unread = scenario === 'after unconfirmed later submission' ? 1 : 0;
     const t = tools((tool) => tool === 'submit-records.ts' ? (down || scenario === 'after unconfirmed later submission' ? bad('暂时不可用：Hub 暂时不可用（HTTP 503）。稍后重试同一请求。') : accepted('n/r01')) : undefined);
     const run: RunTool = async (skill, tool, args, stdin) => {
       if (tool !== 'refresh-late.ts' || args[args.indexOf('--index') + 1] !== '00' || !c.hand_in?.late_checked) return t.run(skill, tool, args, stdin);
       bindingReads++;
+      if (bindingReads <= unread) return { code: SYSEXITS.EX_UNAVAILABLE, stdout: '', stderr: '暂时不可用：合成：Hub 没有应答。稍后重试。' };
       const currentReceipt = scenario === 'after accepted later submission' ? newer : receipt;
       const record = { test_case_identifier: { id: c.autoid }, status: 'pass' };
       const proof = { receipt, run: c.hand_in.run, record, record_sha256: recordSha256(record), late: true };
@@ -483,8 +486,13 @@ test('an unconfirmed hand-in is carried only with its receipt and the current la
       assert.deepEqual(readdirSync(record), []);
       await rm(record, { recursive: true });
       await writeFile(record, '{"record":"stale"}');
+      if (unread) {
+        await resume(state, g);
+        assert.deepEqual([bindingReads, c.stage, c.stop_kind, c.hand_in!.late_checked], [1, 'stopped', 'record_unanswered', undefined], 'the case waits as it did');
+        assert.deepEqual([existsSync(join(state.plan_dir, 'briefs', '00.md')), existsSync(record)], [false, false], 'and no old brief stands in for the one that the Hub has not given');
+      }
       const back = await resume(state, g);
-      assert.equal(bindingReads, 1);
+      assert.equal(bindingReads, unread + 1);
       if (scenario === 'after accepted later submission') {
         assert.deepEqual(back.actions.map(a => a.label), ['编写 01']);
         assert.equal(c.stage, 'stopped');
@@ -498,7 +506,7 @@ test('an unconfirmed hand-in is carried only with its receipt and the current la
         assert.equal(readFileSync(join(state.plan_dir, 'briefs', '00.md'), 'utf8'), 'current brief');
       }
       await resume(state, g);
-      assert.equal(bindingReads, 1, 'no repeated late read after trying the binding once');
+      assert.equal(bindingReads, unread + 1, 'no repeated late read after trying the binding once');
     }
     assert.equal(c.attempts.recompose, 1);
     assert.equal(readFileSync(join('records', '00.json'), 'utf8'), '{"late":"changed"}');
@@ -2922,6 +2930,24 @@ test('the checkpoint the flow writes whole keeps the bookings a closing tool rec
   assert.deepEqual([read().node, read().released_bookings], ['wait_returns', [RELEASED]], 'the flow\'s own copy knows nothing of what was released; the file does');
   assert.equal(await write({ ...base, released_bookings: [LATER, 'not a booking', RELEASED, 7] }), 0);
   assert.deepEqual(read().released_bookings, [RELEASED, LATER], 'each once, the recorded first, and only what is a booking run');
+});
+
+// Matrix row 518: the first case whose brief the Hub did not give ended there as one of which no task could be made, and was out of the compile.
+test('a Hub that is not to be reached when the brief of a writer is due takes no case out: each keeps its place, the Hub is asked for one of them in a command, and the next command goes on', async () => {
+  await world(3);
+  let away = true;
+  const t = tools(() => undefined), asked = () => t.calls.filter((call) => call.tool === 'case-compile/refresh-late.ts').length;
+  const run: RunTool = (skill, tool, args, stdin) => { if (tool !== 'refresh-late.ts' || !away) return t.run(skill, tool, args, stdin); t.calls.push({ tool: `${skill}/${tool}`, args }); return Promise.resolve({ code: SYSEXITS.EX_UNAVAILABLE, stdout: '', stderr: '暂时不可用：合成：Hub 没有应答。稍后重试。' }); };
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  for (const c of state.cases) { c.stage = 'accepted'; c.record_accepted = true; }
+  await writeFile(join('plan-run', 'briefs', '02.md'), '合成简报');
+  const step = await resume(state, gates(run));
+  assert.deepEqual([step.actions.map((a) => a.label), step.stopped, step.queued, step.all_done, asked()], [['编写 02'], [], 2, false, 1], 'the case whose brief is there needs no Hub');
+  assert.deepEqual(step.unanswered, [{ label: '编写 00', reason: '暂时不可用：合成：Hub 没有应答。稍后重试。' }]);
+  assert.match(step.message, /1 条在等 Hub 恢复，还没有开始编写/);
+  away = false;
+  const back = await resume(state, gates(run));
+  assert.deepEqual([back.actions.map((a) => a.label).sort(), back.unanswered, state.cases.map((c) => c.stage)], [['编写 00', '编写 01', '编写 02'], undefined, Array(3).fill('writing')]);
 });
 
 test('toWriter passes --item and --index to refresh-late for on-demand single-case brief creation', async () => {

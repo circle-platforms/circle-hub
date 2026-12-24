@@ -225,6 +225,15 @@ test('the cause of a case comes from the one who knows it: the analysis of its l
     const halted = await deliver('delivery-2', halting);
     assert.deepEqual([halted.causes[0], halted.rows[1].claims_by_program], [['合成的命令在这个版本里没有。', 'model'], ['judged', 'cause']]);
     for (const [n, open] of [[5, {}], [6, { root_cause: '合成的猜测。', attribution: 'unattributed' }]] as const) { await analysis(open); assert.deepEqual((await deliver(`delivery-${n}`, halting)).causes, [[stopCause('plan_refused'), 'program'], NOT_WRITTEN]); }
+    // What came to no end for a reason of the compile itself is told as that, and an analysis that has settled the cause still comes before it.
+    const unjudged = { excluded: STOPS.hub_unjudged, stopped: '合成：检查超过了上限', stop_kind: 'hub_unjudged' }, faulty = await deliver('delivery-7', unjudged);
+    assert.deepEqual([faulty.causes[0], faulty.rows.map((row: { compile_fault?: true }) => row.compile_fault)], [[stopCause('hub_unjudged'), 'program'], [undefined, true, undefined, undefined]]);
+    assert.ok((await readFile(join('delivery-7', 'delivery_report.md'), 'utf8')).includes(`\n## 编译工具的问题\n\n| 编号 | 标题 | 原因 |\n| --- | --- | --- |\n| ${CASES[1]} |`));
+    assert.deepEqual((await deliver('delivery-8', { excluded: STOPS.audit_refused, stopped: '合成：审核的原话', stop_kind: 'audit_refused' })).causes[0], [stopCause('audit_refused'), 'model'], 'that a plan does not test what was asked for is the judgement of a model');
+    await analysis({ root_cause: '合成的命令在这个版本里没有。' });
+    const settled = await deliver('delivery-9', unjudged);
+    assert.deepEqual([settled.causes[0], settled.rows[1].compile_fault], [['合成的命令在这个版本里没有。', 'model'], undefined]);
+    await analysis({});
   } finally { process.chdir(cwd); }
 });
 
@@ -1808,14 +1817,16 @@ test('Batch 3 12-2 & 12-6: clarification declared_skip batching and mended suppl
   const suppJson = JSON.parse(suppRes.stdout);
   assert.deepEqual(suppJson.totals, { cases: 3, accepted: 3, failed: 0, unsettled: 0, unrun: 0 });
   const suppSummary = JSON.parse(await readFile(join(suppOut, 'delivery.json'), 'utf8'));
-  assert.deepEqual(suppSummary.pass_volume.runs, [FINAL, SUPP_VER]);
-  assert.deepEqual(suppSummary.pass_volume.items, CASES.slice(0, 3));
-  assert.equal(suppSummary.pass_volume.workbooks.length, 2);
-  for (const volume of suppSummary.pass_volume.workbooks) {
-    const bytes = await readFile(join(suppOut, volume.file));
-    assert.equal(sha256(bytes), volume.sha256);
-    assert.equal(volume.sha256, volume.run === FINAL ? sha256(plan2.workbook) : sha256(suppPlan.workbook));
-  }
+  // The two workbooks that passed apart are put together into one file, and the record names each of them with its test execution and the digest of the bytes that ran.
+  const { pass_volume: volume } = suppSummary, ranApart = [[FINAL, sha256(plan2.workbook)], [SUPP_VER, sha256(suppPlan.workbook)]];
+  assert.deepEqual([volume.file, volume.items, volume.executed_as_whole, volume.composed_of.map((one: { run: string; sha256: string }) => [one.run, one.sha256])], ['case.xlsx', CASES.slice(0, 3), false, ranApart]);
+  assert.equal(sha256(await readFile(join(suppOut, 'case.xlsx'))), volume.sha256);
+  assert.ok((await readFile(join(suppOut, 'delivery_report.md'), 'utf8')).includes('- case.xlsx：通过的 3 条用例，由 2 份分别执行通过的 Excel 合成，合成后没有再执行。\n'));
+  // One scope of several hands its workbooks on as they ran: the final step puts those of all scopes together.
+  const scopeOut = join(await mkdtemp(join(tmpdir(), 'cc-supp-')), 'out'), scopeRes = await run(hSupp, await notes({}), scopeOut, `${WHOLE},${FINAL},${SUPP_VER}`, undefined, ['--keep-input', 'yes']);
+  assert.equal(scopeRes.code, 0, scopeRes.stderr);
+  const apart = JSON.parse(await readFile(join(scopeOut, 'delivery.json'), 'utf8')).pass_volume.workbooks as Array<{ file: string; run: string; sha256: string }>;
+  assert.deepEqual([apart.map((one) => [one.run, one.sha256]), await Promise.all(apart.map(async (one) => sha256(await readFile(join(scopeOut, one.file)))))], [ranApart, ranApart.map(([, digest]) => digest)]);
   assert.equal(suppSummary.progress.compiled, 3);
   assert.equal(suppSummary.progress.delivered, 3);
 });
@@ -2130,12 +2141,35 @@ test('finalNotes quotes the output of the round that ran a case when the newest 
   }
 });
 
+test('finalNotes says what kept a case from a result where no analysis does: what the runner did not send or hand back is a fault of the compile, a workbook that did not get to the environment is none', async () => {
+  const cwd = process.cwd();
+  process.chdir(await mkdtemp(join(tmpdir(), 'cc-final-notes-ends-')));
+  try {
+    const c = (n: number, extra: Record<string, unknown> = {}) => ({ k: '0' + n, autoid: CASES[n]!, title: `合成用例 0${n}`, recompose: { index: '0' + n, item: 'n/r0' + n }, plan: { index: '0' + n, item: 'doc:0' + n }, stage: 'excluded', excluded: '合成：不放进编译', attempts: { recompose: 1, write: 1 }, ...extra });
+    const back = async (dir: string, rows: object[]) => { await mkdir(dir, { recursive: true }); await writeFile(join(dir, 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows }] })); };
+    const plan = async (dir: string, n: number, line: string) => { await mkdir(join(dir, 'plans-1'), { recursive: true }); await writeFile(join(dir, 'plans-1', `0${n}.json`), JSON.stringify({ item: 'doc:0' + n, slots: { plan: [{ data: { steps: [line] } }] } })); };
+    await writeFile('open-compile.json', JSON.stringify({}));
+    await writeFile('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: join('rework-1', 'plan-run'), open: 'open-compile.json', plan_history: [{ run: PLAN1, dir: 'plan-run' }], cases: [c(0), c(1), c(2), c(3)] }));
+    await writeFile('diag.txt', '合成：执行器的诊断');
+    await back('returns-1', [{ item: CASES[0]!, verdict: 'inconc' }, { item: CASES[1]!, verdict: 'inconc', sessions: { 'diag-2.txt': 'diag.txt' } }, { item: CASES[2]!, verdict: 'pass', log: 'log.txt' }]);
+    await writeFile(join('returns-1', 'diag.txt'), '合成：执行器的诊断'); await writeFile(join('returns-1', 'log.txt'), '合成输出');
+    await back(join('rework-1', 'returns-1'), [{ item: CASES[2]!, verdict: 'fail', log: 'log.txt' }]); await writeFile(join('rework-1', 'returns-1', 'log.txt'), '合成输出');
+    await plan('.', 2, 'x'); await plan('rework-1', 2, 'x');
+    const made = await finalNotes({ state: 'pipeline.json', returns: join('rework-1', 'returns-1') }), fault = { by: 'program', compile_fault: true };
+    assert.deepEqual(CASES.map((autoid) => [made.notes.cases[autoid!]!.root_cause, made.ended[autoid!]]), [['执行器没有交回设备输出。', fault], ['执行器没有把这条用例发到设备。', fault], [undefined, undefined], ['测试环境没有准备好，用例没有执行。', { by: 'program' }]]);
+    assert.deepEqual(made.passed_too, { [CASES[2]!]: { failed: join('rework-1', 'returns-1'), passed: 'returns-1', log: join('returns-1', 'log.txt') } }, 'the plan it failed with had passed in the round before');
+  } finally {
+    process.chdir(cwd);
+  }
+});
+
 test('the reply says of a case.xlsx that is put together from several that it has not run, and says nothing of one that ran as a whole', () => {
   const cases = [{ autoid: CASES[0], status: 'accepted' as const, history: [] }];
-  const input = { name: 'delivery-final', generatedAt: '2026-12-20 12:00', build: null, assembly: { cases, pass: null, unsuccessful: null, totals: { cases: 1, accepted: 1, failed: 0, unsettled: 0, unrun: 0 } }, notes: { cases: {} }, originals: {}, excluded: [], files: { pass: { sha256: 'a'.repeat(64) }, unsuccessful: null }, logs: {}, composedHead: ['- how case.xlsx was made'] };
+  const input = { name: 'delivery-final', generatedAt: '2026-12-20 12:00', build: null, assembly: { cases, pass: null, unsuccessful: null, totals: { cases: 1, accepted: 1, failed: 0, unsettled: 0, unrun: 0 } }, notes: { cases: {} }, originals: {}, excluded: [], files: { pass: { sha256: 'a'.repeat(64) }, unsuccessful: null }, logs: {}, composedHead: ['- how case.xlsx was made'], composed: ['case.xlsx'] };
   const lines = replyText('/out', ['case.xlsx', 'delivery_report.md'], cases, input).split('\n');
   assert.equal(lines[lines.indexOf('自动化用例 Excel：/out/case.xlsx') + 1], '这份 Excel 由几份分别执行通过的 Excel 合成，合成后没有再执行。');
-  assert.ok(!replyText('/out', ['case.xlsx', 'delivery_report.md'], cases, { ...input, composedHead: undefined }).includes('没有再执行'));
+  assert.ok(replyText('/out', ['case.xlsx', 'case-1.xlsx', 'delivery_report.md'], cases, input).includes('\ncase.xlsx 由几份分别执行通过的 Excel 合成，合成后没有再执行。\n'), 'one file of several is named');
+  assert.ok(!replyText('/out', ['case.xlsx', 'delivery_report.md'], cases, { ...input, composed: undefined }).includes('没有再执行'));
 });
 
 test('of a case the workbook it ran in last is the one beside its round that the job names, also from before a renewal, and none where that file is not there', async () => {

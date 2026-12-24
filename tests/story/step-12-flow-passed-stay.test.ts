@@ -7,6 +7,7 @@
 //
 // Run: TZ=UTC node --test tests/story/step-12-flow-passed-stay.test.ts
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
@@ -15,7 +16,7 @@ import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
 
-test('S12 whole flow: one case of each batch fails in round one and only those two run in round two; a case that had passed fails once by chance in the delivery run, only its workbook runs again, and every delivered workbook is the one that passed as a whole', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
+test('S12 whole flow: one case of each batch fails in round one and only those two run in round two; a case that had passed fails once by chance in the delivery run, only its workbook runs again, and the one file delivered is made of the workbooks that passed as a whole', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
   const size = DISPATCH.max_items, count = size + 2, ids = autoids(count);
   const ran = await runCompileFlow(bed, { cases: standardCases(ids), width: 12, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }, { batch: 1, at: 5, passes: 1, rounds: 1 }] });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
@@ -30,15 +31,16 @@ test('S12 whole flow: one case of each batch fails in round one and only those t
   const writers = ran.agents.filter((label) => label.startsWith('编写 '));
   assert.deepEqual([writers.length, writers.filter((label) => label.endsWith(byChance)).length], [count + 2, 1], 'its plan is not written again');
 
-  // Each delivered workbook is the one that passed as a whole, byte for byte: the first batch's third, the second batch's second.
+  // The delivered file is put together from the workbooks that passed as a whole: the first batch's third, the second batch's second. The record gives the digest of each and where it is kept.
   const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
-  const volumes = json(join(delivery, 'delivery.json')).pass_volume.workbooks as Array<{ file: string; items: string[] }>;
+  const volume = json(join(delivery, 'delivery.json')).pass_volume as { file: string; executed_as_whole: boolean; composed_of: Array<{ sha256: string; items: string[]; executed: string }> };
   const same = (one: string[], other: string[]) => JSON.stringify([...one].sort()) === JSON.stringify([...other].sort());
-  assert.equal(volumes.length, 2);
+  assert.deepEqual([volume.file, volume.executed_as_whole, volume.composed_of.length], ['case.xlsx', false, 2]);
   for (const [cases, at] of [[first, 6], [second, 5]] as const) {
-    const book = volumes.find((one) => same(one.items, cases));
-    assert.ok(book, 'the delivery holds a workbook of this batch: ' + JSON.stringify(volumes.map((one) => one.items.length)));
-    assert.deepEqual([same(ran.sent[at]!.ids, cases), readFileSync(join(delivery, book.file)).equals(Buffer.from(ran.sent[at]!.payload))], [true, true]);
+    const book = volume.composed_of.find((one) => same(one.items, cases));
+    assert.ok(book, 'the delivery names a workbook of this batch: ' + JSON.stringify(volume.composed_of.map((one) => one.items.length)));
+    const sent = Buffer.from(ran.sent[at]!.payload);
+    assert.deepEqual([same(ran.sent[at]!.ids, cases), createHash('sha256').update(sent).digest('hex'), readFileSync(join(ran.folder, book.executed)).equals(sent)], [true, book.sha256, true]);
   }
   assert.deepEqual(await bed.held(), [], 'the test bed is released');
 });

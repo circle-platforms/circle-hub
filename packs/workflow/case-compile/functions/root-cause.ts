@@ -5,7 +5,7 @@
 import type { StopKind } from './stop-words.ts';
 import type { Attribution } from './generated/vocabulary.ts';
 
-const UNFIT = '没有写出能通过检查的自动化用例。', UNWRITTEN = '没有写出自动化用例。', UNCHECKED = '这条用例的检查没有做完。', MODEL_SILENT = '模型服务没有给出答复。', DIFFERS = '设备的表现和预期不一致。';
+const UNFIT = '没有写出能通过检查的自动化用例。', UNWRITTEN = '没有写出自动化用例。', UNAUDITED = '自动化用例的审核没有做完。', DIFFERS = '设备的表现和预期不一致。';
 export const UNKNOWN_CAUSE = '原因还没有查明。';
 
 /** What the program knows of a case from its own records, whatever a model said of it. */
@@ -15,6 +15,8 @@ export const RECORDED_CAUSE = {
   no_environment: '测试环境没有准备好，用例没有执行。',
   turned_down: '执行器没有执行这份自动化用例 Excel。',
   cut_short: '前面的用例出错，执行器提前停止了。',
+  varies: '同一份自动化用例有时通过，有时不通过，原因还没有查明。',
+  not_sent: '执行器没有把这条用例发到设备。',
   no_output: '执行器没有交回设备输出。',
   part_output: '设备输出不完整，无法判断。',
   overlooked: '设备输出里有执行失败的提示，自动化用例没有检查到。',
@@ -23,11 +25,11 @@ export const RECORDED_CAUSE = {
   lacking: '缺少编写自动化用例所需的资料。',
 } as const;
 
+/** Where the compile itself is at fault (COMPILE_FAULTS of stop-words.ts), the sentence names the step that was not done. That a call brought no answer does not say why: the model service, or a subagent that used up its requests. */
 const STOP_CAUSE = {
-  judge_refused: UNCHECKED, record_unanswered: UNCHECKED, record_unjudged: UNCHECKED, audit_unfinished: UNCHECKED, hub_unjudged: UNCHECKED,
-  recompose_unanswered: MODEL_SILENT, write_unanswered: MODEL_SILENT, audit_unanswered: MODEL_SILENT,
-  record_missing: UNWRITTEN, task_not_made: UNWRITTEN, plan_missing: UNWRITTEN, writer_skipped: UNWRITTEN,
-  record_refused: '重组后的用例没有通过检查。', record_unverified: '保存下来的用例重组结果前后不一致，没有接着编写。', plan_refused: UNFIT, command_repeated: UNFIT, audit_refused: UNFIT, hub_refused: UNFIT,
+  recompose_unanswered: '用例重组没有做完。', record_task_not_made: '用例重组的任务没有生成。', record_unanswered: '重组后的用例提交以后，没有收到答复。', record_unjudged: '重组后的用例没有检查完。', record_unverified: '重组后的用例和提交的原稿对不上。',
+  task_not_made: '脚本编写的任务没有生成。', write_unanswered: '脚本编写没有做完。', judge_refused: '判断服务没有给出结论，自动化用例没有检查完。', audit_unanswered: UNAUDITED, audit_unfinished: UNAUDITED, hub_unjudged: '自动化用例没有检查完。',
+  record_missing: '用例重组没有写出结果。', record_refused: '重组后的用例没有通过检查。', plan_missing: UNWRITTEN, writer_skipped: UNWRITTEN, plan_refused: UNFIT, command_repeated: UNFIT, hub_refused: UNFIT, audit_refused: '自动化用例没有测到作者要测的内容。',
   no_session: '测试环境没有这条用例需要的分区或账号。',
   defect_ruled: DIFFERS,
 } as const satisfies Record<StopKind, string>;
@@ -61,4 +63,4 @@ export function readableSentence(text: string | undefined): string | undefined {
   return said === '' || said.length > READABLE ? undefined : `${said}。`;
 }
 /** Why a case stopped before it ran. A state written before the kinds were recorded has none. `said`: a writer that leaves a case out knows why, and says it for people. */
-export const stopCause = (kind: StopKind | undefined, said?: string): string => (kind === undefined ? UNCHECKED : (kind === 'writer_skipped' ? readableSentence(said) : undefined) ?? STOP_CAUSE[kind]);
+export const stopCause = (kind: StopKind | undefined, said?: string): string => (kind === undefined ? '这条用例的检查没有做完。' : (kind === 'writer_skipped' ? readableSentence(said) : undefined) ?? STOP_CAUSE[kind]);

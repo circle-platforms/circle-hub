@@ -108,7 +108,7 @@ const names = (path: string): Promise<string[]> => readdir(path).catch(() => [])
 const buildOf = async (round: string): Promise<unknown> => { const opened = await json(join(round, 'open-compile.json')); return isRecord(opened) ? opened.build : undefined; };
 
 /** The plan of an item that a round merged: the last collection of its plans that holds one. The file has the number of the item in that round. */
-async function planIn(round: string, item: string, index: string): Promise<{ file: string; plan: Record<string, unknown> } | null> {
+export async function planIn(round: string, item: string, index: string): Promise<{ file: string; plan: Record<string, unknown> } | null> {
   const number = (name: string) => Number(name.slice(PLANS_PREFIX.length));
   for (const dir of (await names(round)).filter((name) => name.startsWith(PLANS_PREFIX) && number(name) > 0).sort((a, b) => number(b) - number(a))) {
     for (const name of new Set([index + '.json', ...(await names(join(round, dir))).filter((one) => one.endsWith('.json'))])) {

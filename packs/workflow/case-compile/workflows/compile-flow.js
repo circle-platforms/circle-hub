@@ -498,10 +498,14 @@ const ANALYSIS = {
   required: ['judged', 'cause', 'root_cause', 'remedy', 'evidence', 'attribution'],
 }
 // The codes come from the position (pipeline.ts reads them from the generated vocabulary): the hand-back takes one of them and nothing else, so
-// a cause written in other words is refused where the model writes it and not after the analysis is done.
-const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
-  ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { ...ANALYSIS.properties.attribution, enum: codes.map((c) => c.code) } } }
-  : ANALYSIS)
+// a cause written in other words is refused where the model writes it and not after the analysis is done. So is a sentence for people with a word of the compile's own workings: the position has the list
+// (functions/own-words.ts), one part of the form for each word, so that the refusal names the word that is there. A word that the author of the case uses himself is not among them.
+const analysisSchema = (s, r) => {
+  const codes = s.attribution_codes, parts = (s.plain_form ?? []).filter(({ word }) => !(r.own_words ?? []).includes(word)).map(({ pattern, description }) => ({ pattern, description }))
+  return { ...ANALYSIS, properties: { ...ANALYSIS.properties,
+    ...(parts.length ? { root_cause: { ...ANALYSIS.properties.root_cause, allOf: parts } } : {}),
+    ...(Array.isArray(codes) && codes.length ? { attribution: { ...ANALYSIS.properties.attribution, enum: codes.map((c) => c.code) } } : {}) } }
+}
 // What people call the parts of a conclusion that a check can leave out. The tool names the part in front of each reason.
 const PARTS = { cause: '原因', root_cause: '根本原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', author_conflict: '测试用例与手册或规格书的冲突' }
 const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
@@ -540,7 +544,8 @@ async function analyze(g, s, rows, meanwhile = false) {
   let noting = Promise.resolve()
   const analyseOne = async ({ row: r, prompt }) => {
     const label = '失败分析 ' + r.k
-    const result = await invokeAgent(prompt + '\n\n' + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) })
+    const passed = r.passed_log === undefined ? '' : 'The same plan passed in another run of this compile. The log of that run: ' + r.passed_log + '\n\n'
+    const result = await invokeAgent(prompt + '\n\n' + passed + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s, r) })
     noting = noting.then(async () => {
       let refusal, said
       const answer = result.value
@@ -666,10 +671,13 @@ async function stopCompile() {
 // Nothing was delivered and the compile is over: its bookings are settled as a delivery settles them, and the reply says what became of each. There is no delivery.json then:
 // what the tool, the Hub or the model said of a case that stopped is in `excluded` alone.
 async function nothingDelivered(pos) {
-  const s = pos.state, n = s.excluded.length, lines = s.excluded.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + (r.cause ?? r.reason))
+  // A case that a fault of the compile itself kept from a result is told apart from the others, as in a delivery (causeLists of functions/delivery.ts).
+  const s = pos.state, n = s.excluded.length, faults = s.excluded.filter((r) => r.compile_fault), own = s.excluded.filter((r) => !r.compile_fault)
+  const list = (name, rows) => (rows.length ? ['', name + ' ' + rows.length + ' 条：', ...rows.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + (r.cause ?? r.reason))] : [])
   const closed = await settleBookings('nothing_delivered')
   return {
-    status: 'done', delivery: null, reply: ['测试脑图共 ' + n + ' 条测试用例：通过 0 条，没有通过 ' + n + ' 条。', '没有用例通过，所以没有自动化用例 Excel。', '', '没有通过的 ' + n + ' 条：', ...lines, ...(closed.lines.length ? ['', ...closed.lines] : [])].join('\n'),
+    status: 'done', delivery: null, reply: ['测试脑图共 ' + n + ' 条测试用例：通过 0 条，没有通过 ' + own.length + ' 条' + (faults.length ? '，因为编译工具的问题没有做完 ' + faults.length + ' 条' : '') + '。', '没有用例通过，所以没有自动化用例 Excel。',
+      ...list('没有通过的', own), ...list('编译工具的问题', faults), ...(closed.lines.length ? ['', ...closed.lines] : [])].join('\n'),
     totals: { cases: n, accepted: 0, failed: 0, unsettled: 0, unrun: n }, files: [], judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
     ...(closed.booking ? { booking: closed.booking, bookings: closed.bookings } : {}),
   }

@@ -11,7 +11,8 @@ export const STOPS = {
   record_refused: '重组后的用例没有通过检查',
   record_unanswered: 'Hub 没有确认收到重组后的用例',
   record_unverified: 'Hub 收下了重组后的用例，但和本机留的原稿对不上，没有接着编写',
-  task_not_made: '给子代理的任务没有生成',
+  record_task_not_made: '给用例重组子代理的任务没有生成',
+  task_not_made: '给编写子代理的任务没有生成',
   no_session: '测试用例要求的分区或身份，在这个测试环境里没有对应的会话',
   plan_missing: '编写没有交出新的自动化用例',
   plan_refused: '写好的自动化用例没有通过检查',
@@ -36,7 +37,12 @@ export type StopKind = keyof typeof STOPS;
  * finished of it stays as it is, none of its rounds is used, and it goes on from there once the others have ended and at every later launch (tools/pipeline.ts reopen --waiting).
  */
 export const WAITS: ReadonlySet<StopKind | undefined> = new Set<StopKind>(['recompose_unanswered', 'record_unanswered', 'record_unjudged', 'write_unanswered', 'audit_unanswered', 'audit_unfinished', 'hub_unjudged']);
-/** Of these, the ones whose plan is finished and has had no audit to its end. */
+/**
+ * Stops that are a fault of the compile itself: a step of it was not done or came to no end, whoever was to do it, and that says nothing of the case or of the device. The report has them in a class of their own.
+ * Of the 25 cases that a delivery of 2026-12-24 listed as not passed 24 were of this kind: the check of the Hub had run over its limit.
+ */
+export const COMPILE_FAULTS: ReadonlySet<StopKind | undefined> = new Set<StopKind | undefined>([...WAITS, 'judge_refused', 'record_task_not_made', 'task_not_made', 'record_unverified']);
+/** Of the stops that wait, the ones whose plan is finished and has had no audit to its end. */
 export const auditOpen = (kind: StopKind | undefined): boolean => kind === 'audit_unanswered' || kind === 'audit_unfinished';
 /**
  * `said`: the words of whoever stopped the case. The reason a writer gives for leaving a case out is written for people, so they read it, and so do the statements of the Hub, which are all that is
@@ -47,8 +53,8 @@ export const stopWords = (kind: StopKind | undefined, said?: string): string =>
 
 /**
  * A case that is left out, as a position, the result of a launch and the index of the scopes hold it: the reason people are told, and what the tool, the Hub or the model said where one stopped the case.
- * `cause`: the sentence a last reply gives for it where nothing is delivered.
+ * `cause`: the sentence a last reply gives for it where nothing is delivered. `compile_fault`: what stopped it is a fault of the compile itself.
  */
-export interface LeftOut { autoid: string; title: string; reason: string; cause?: string; kind?: StopKind; said?: string }
+export interface LeftOut { autoid: string; title: string; reason: string; cause?: string; compile_fault?: true; kind?: StopKind; said?: string }
 export const leftOut = (c: { autoid: string; title?: string; excluded?: string; stopped?: string; stop_kind?: StopKind }): LeftOut =>
-  ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '', ...(c.stopped === undefined ? {} : { cause: stopCause(c.stop_kind, c.stopped), ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped }) });
+  ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '', ...(c.stopped === undefined ? {} : { cause: stopCause(c.stop_kind, c.stopped), ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}), ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped }) });
