@@ -1,5 +1,6 @@
 import { hostTimeProblems, leftRunning } from '../functions/host-time.ts';
 import { historyReferences } from '../functions/host-history.ts';
+import { turnedNetworks } from '../functions/turned-networks.ts';
 import {frozenRunProblem,planBoundary,refusedShape,type HubCheckCoverage} from '../functions/plan-boundary.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
 import { escapedTexts, ownTextAdvice } from '../functions/idle-checks.ts';
@@ -110,6 +111,8 @@ export interface PlanCheckResult {
   past_outputs?: string[];
   /** Where a text that the plan expects to be absent has stood in the answers other cases got: for the auditor of the plan, who reads it in the task. A writer is not given it (main). */
   absent_seen?: string[];
+  /** Which addresses the plan puts on the other side of a network of the author (functions/turned-networks.ts): for the auditor as well. A writer reads it in advice. */
+  turned_networks?: string[];
   problems: CheckProblem[];
 }
 /** The plans as they are sent, each with what says a place of it in the terms of its file. */
@@ -397,6 +400,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   }
 
   const cfg = frozenConfig(run, objects);
+  let turned: string[] = [];
   let written: Record<string, unknown> | null = null, author: unknown = null;
   // A script that Python does not take, or a name that a package lacks, does not keep the rest of the plan from being checked. Its place is one of the file as the writer has it.
   let missing: CheckProblem[] = [];
@@ -482,8 +486,9 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     problems.push(...boundary.problems, ...boundary.absent_only.map((pointer) => ({ code: 'absence_alone', verdict: 'inconc' as const, pointer, message: ABSENCE_ALONE })));
     if (isRecord(frozenItem)) author = [frozenItem.fields, recompositionRecordOf(frozenItem, late ?? null)];
     if (isRecord(frozenItem) && isRecord(planData)) {
-      const { fidelity: _judged, ...authored } = planData;
-      const brief = fidelityState(item!, recompositionRecordOf(frozenItem, late ?? null), authored, fidelityScope(frozenItem.fields, run));
+      const { fidelity: _judged, ...authored } = planData, record = recompositionRecordOf(frozenItem, late ?? null);
+      const brief = fidelityState(item!, record, authored, fidelityScope(frozenItem.fields, run));
+      turned = turnedNetworks(record, authored);
       if (brief && written !== null) lists.push(...stepLists(brief, authored, written));
       if (brief) for (const ref of unknownAuthorStepRefs(brief, authored)) problems.push({ pointer: ref.pointer, message: `author_step_refs has "${ref.value}", but this case's author step ids are ${brief.author_steps.map((step) => step.n).join(', ')}; set it to the matching step id or omit author_step_refs if this step does not map to an author step` });
     }
@@ -493,7 +498,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     cleanupChecked = cfg.valid && cfg.contract!.cleanup !== undefined && catalog !== undefined && catalog.root === run.root && run.command_policy !== undefined && structureOk && authorityChecked;
     if (cfg.valid && checked.ok) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...advice];
   }
-  advice = [...adviceOnRepeats(expandedRecord, priorRejections), ...advice];
+  advice = [...turned, ...adviceOnRepeats(expandedRecord, priorRejections), ...advice];
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
 
   function result(slots: PlanSlots | null, state: { structureOk: boolean; authorityChecked: boolean; cleanupChecked: boolean; coverage: HubCheckCoverage[] | undefined }): PlanCheckResult {
@@ -525,6 +530,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
         : 'Structure checked only; frozen run authority not checked — pass --run <downloaded run dir> to run local Hub checks.',
       counts: slots === null ? null : { blocks: slots.blocks.length, steps: slots.steps.length, expects: slots.expects.length, cleanup_steps: cleanupSteps, replacements: slots.replacements.length },
       ...(advice.length > 0 ? { advice } : {}),
+      ...(turned.length > 0 ? { turned_networks: turned } : {}),
       problems,
     };
     if (slots !== null) plansRead.set(made, { slots, named: (pointer) => terms?.pointer(pointer) ?? pointer });
@@ -859,7 +865,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
             const slots = readSlots(planDataOf(rec));
             if (slots.ok) {
               const payload = JSON.parse(cached.stdout) as Record<string, unknown>;
-              const recomputed = [...adviceOnRepeats(rec, priorRejections), ...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...adviceOnTexts(slots.slots, rec)];
+              const recomputed = [...(Array.isArray(payload.turned_networks) ? payload.turned_networks.map(String) : []), ...adviceOnRepeats(rec, priorRejections), ...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...adviceOnTexts(slots.slots, rec)];
               if (recomputed.length > 0) payload.advice = recomputed; else delete payload.advice;
               return told({ code: cached.code, stdout: JSON.stringify(payload) + '\n', stderr: cached.stderr });
             }
@@ -890,7 +896,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
 function forWriter(stdout: string): string {
   const said = JSON.parse(stdout) as PlanCheckResult & { mode?: string };
   if (said.mode !== 'plan') return stdout;
-  const { mode, ok, problems, absent_seen: _forTheAuditor, hub_checks: _inDisclosure, ...rest } = said;
+  const { mode, ok, problems, absent_seen: _forTheAuditor, turned_networks: _inAdvice, hub_checks: _inDisclosure, ...rest } = said;
   return JSON.stringify({ mode, ok, problems, ...rest }) + '\n';
 }
 

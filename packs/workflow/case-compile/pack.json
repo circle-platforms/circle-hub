@@ -424,8 +424,8 @@
     },
     {
       "path": "functions/fidelity.ts",
-      "sha256": "fe998b489e1c5476cac21a63d9e944717ba4dc4c13ceee1083aea2fead28b592",
-      "size": 12038
+      "sha256": "b4c016e85d5c363dde3a0af92a786ff091574b2836291daaff30f162301b2319",
+      "size": 12045
     },
     {
       "path": "functions/field-homes.ts",
@@ -993,6 +993,11 @@
       "size": 17448
     },
     {
+      "path": "functions/turned-networks.ts",
+      "sha256": "9b15677b574455660c893062b73b2afbf4292f0a5e35082cb43f1538108f7a5d",
+      "size": 4870
+    },
+    {
       "path": "functions/typed-authority.ts",
       "sha256": "867c848198c595273d837a0de54e3b8d8826c933a89526f9581b9cb96aaa15cf",
       "size": 23625
@@ -1449,8 +1454,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "82b19af95356a0cd747a0543b7a2bca9734a0c167110a6ceb54b6e1ba6e185dd",
-      "size": 67358
+      "sha256": "2d22ed597c5c41eb796088f9977570836dbc2b663f9fd90896f2d2d74ea3a8e4",
+      "size": 67911
     },
     {
       "path": "tools/contract-lookup.cli.json",
@@ -1579,8 +1584,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "dc8eae2766f3f67f2656333db42c188f2b9f8ddd52aa73d575aa8a9325095a8c",
-      "size": 331617
+      "sha256": "729c6201ad1243962f33c7d3617b9bc5e136e14bcfa5772149de843c61b0e544",
+      "size": 331990
     },
     {
       "path": "tools/plan-fields.md",

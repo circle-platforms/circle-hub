@@ -91,6 +91,8 @@ export interface CaseState {
   decision?: string;
   /** Where a text that the plan expects to be absent has stood in the answers other cases got (output-trial.ts): the auditor of the plan is told so beside its brief, whose digest does not know it. */
   absent_seen?: string[];
+  /** Which addresses the plan puts on the other side of a network of the author, as its self-check says. The auditor of the plan reads it in its task. */
+  turned_networks?: string[];
   run_index?: string;
   /** What the next subagent of the case is told beside its task. What a recomposer is told stays until the Hub has its record, and what a writer is told until one has left something new: one that left nothing has made no use of it. */
   carry?: string;
@@ -1296,7 +1298,7 @@ function writeAgain(c: CaseState, forPeople: string, refused?: string): boolean 
 const sentBackBy = (refused: string): string => `The checks sent back the plan that is in the plan file: change what they name and keep the rest. ${refused}`.slice(0, NOTE_CHARS);
 
 /** What the self-check found in the outputs of earlier runs that speaks against a plan it takes. */
-function pastOutputs(run: ToolRun, field: 'past_outputs' | 'absent_seen' = 'past_outputs'): string[] {
+function pastOutputs(run: ToolRun, field: 'past_outputs' | 'absent_seen' | 'turned_networks' = 'past_outputs'): string[] {
   try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))), lines = isRecord(said) ? said[field] : undefined; return Array.isArray(lines) ? lines.filter((line): line is string => typeof line === 'string') : []; }
   catch { return []; }
 }
@@ -1330,6 +1332,8 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   // One that the program sends once more looks for such a text, and runs for that reason.
   const seen = pastOutputs(checked, 'absent_seen');
   if (seen.length) c.absent_seen = seen; else delete c.absent_seen;
+  const turned = pastOutputs(checked, 'turned_networks');
+  if (turned.length) c.turned_networks = turned; else delete c.turned_networks;
   const against = carried && !passed && !c.repeated ? pastOutputs(checked) : [];
   if (against.length) {
     noteOnce(c, `${planName(c)}是沿用的；自检在以前的设备输出里查到和它不一致的事实，先交给编写模型决定改不改（${against.join('；').slice(0, NOTE_CHARS)}）`);
@@ -1440,7 +1444,7 @@ async function dispatchAudit(c: CaseState, g: Pick<Gates, 'run'>): Promise<Actio
   const audits = join('cases', c.k, 'audit'), brief = (await pendingBriefs(audits))[0]!;
   const attempt = (c.audits ?? 0) + 1;
   const task = join('tasks', 'audit', `${c.k}-${c.attempts.write}-${attempt}.md`);
-  const note = [c.decision, ...(c.absent_seen?.length ? [`Of texts that the plan expects to be absent: ${c.absent_seen.join(' ')}`] : [])].filter(Boolean).join(' ');
+  const note = [c.decision, ...(c.absent_seen?.length ? [`Of texts that the plan expects to be absent: ${c.absent_seen.join(' ')}`] : []), ...(c.turned_networks ?? [])].filter(Boolean).join(' ');
   const made = await g.run('case-compile', 'task-brief.ts', ['--role', 'fidelity', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, ...(note ? ['--note', note] : [])]);
   if (made.code !== 0) throw new Error(`生成保真盲审任务失败（${c.autoid}）：${words(made)}`);
   c.stage = 'auditing'; c.audits = attempt; delete c.pending; delete c.audit_waits;

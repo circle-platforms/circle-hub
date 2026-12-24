@@ -15,10 +15,10 @@ import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
 // A plan-ir file is checked as the program sends it: a step that widens the terminal of a host, one step for each part of a file and the undo of each
 // configuring command stand between and behind the steps of its writer, who has only the file.
 const LOCATOR={reference:EXPECTED_REF},AUTHORED=['a1','a2'].map(id=>({id,kind:'action',text:`合成动作 ${id}`,quote_ref:`src:${'d'.repeat(64)}/kityminder@1/n/${id}`}));
-function world(over:{policy?:Record<string,unknown>;recomposed?:boolean}={}){
+function world(over:{policy?:Record<string,unknown>;recomposed?:boolean;title?:string}={}){
  const f=fixture(),cg=caseGroup({contract:f.contractDoc,profile:f.profileDoc,manifest:f.inventory},{leases:{now:'2026-10-23T02:00:00.000Z',entries:[]}}),policy={...f.catalog.policy,...over.policy};
  const record={schema:'recompose-record@2',test_case_identifier:{id:'SYN-BLOCK-1'},traceability:{source_atoms:[...AUTHORED,{id:'e',kind:'expectation',text:EXPECTED,quote_ref:EXPECTED_REF}]},test_inputs:{actions:[]},expected_results:{slots:[{slot_id:'e1',atom_id:'e'}]},preconditions:[],open_issues:[]};
- const item={id:'synthetic-case',label:'合成',location:EXPECTED_REF,fields:{...f.fields,...(over.recomposed?{recomposition:{receipt:`rec:${'9'.repeat(64)}`,record}}:{})}};
+ const item={id:'synthetic-case',label:'合成',location:EXPECTED_REF,fields:{...f.fields,...(over.title===undefined?{}:{title:over.title}),...(over.recomposed?{recomposition:{receipt:`rec:${'9'.repeat(64)}`,record}}:{})}};
  const run=frozenRun({groups:[cg.group],sources:cg.sources,items:[item],root:f.catalog.root,command_policy:policy}),catalog={...f.catalog,policy} as unknown as FlatCatalog;
  const lower=(plan:Record<string,unknown>)=>{const lowered=lowerPlanIrRecord(plan,{run,item,catalog:lockedTreeOf(catalog),objects:cg.objects});assert.ok(lowered.ok,JSON.stringify(lowered));return lowered.value;};
  return {run,catalog,objects:cg.objects,lower,check:(plan:unknown)=>checkPlanObject('plan.json',plan,run,lockedTreeOf(catalog),undefined,undefined,cg.objects)};
@@ -171,4 +171,13 @@ test('a plan that is not plan-ir keeps the positions of its own steps',()=>{
  const w=world(),ir=flat([FILE,{...device(),method:'none'},host('tail -f /tmp/x'),device()]);
  assert.deepEqual(w.check(structuredClone(w.lower(ir))).problems.map(row=>row.pointer),['/steps/5','/steps/4']);
  assert.deepEqual(w.check(ir).problems.map(row=>row.pointer),['/steps/2','/steps/1']);
+});
+
+test('an address of the author that the plan puts on the other side of a network of the author is told to the writer as advice, and refuses nothing',()=>{
+ const w=world({recomposed:true,title:'192.0.2.0/24 与 192.0.2.9'}),custom=(literal:string,author_case_literal:string)=>({role:'custom',family:'ipv4',literal,author_case_literal}),steps=[{...host('echo ${addr:net}/24 ${addr:one}'),author_step_refs:['a1']},{...device(),author_step_refs:['a2']}];
+ const answer=(one:string)=>w.check(flat(steps,{slot_bindings:[{slot:'e1',assertions:['1']}],address_bindings:{net:custom('198.51.100.0','192.0.2.0/24'),one:custom(one,'192.0.2.9')}}));
+ const turned=answer('203.0.113.5'),line="The plan has 198.51.100.0/24 in the place of the author's 192.0.2.0/24. The author's 192.0.2.9 lies inside 192.0.2.0/24, but 203.0.113.5, which stands in its place, lies outside 198.51.100.0/24.";
+ assert.deepEqual([turned.advice?.[0],turned.turned_networks,turned.addresses],[line,[line],{net:'198.51.100.0',one:'203.0.113.5'}]);
+ const kept=answer('198.51.100.5');assert.deepEqual([kept.turned_networks,JSON.stringify(kept.advice??[]).includes('in the place of')],[undefined,false]);
+ const places=(result:typeof turned)=>result.problems.map(({code,pointer})=>[code,pointer]);assert.deepEqual(places(turned),places(kept));
 });
