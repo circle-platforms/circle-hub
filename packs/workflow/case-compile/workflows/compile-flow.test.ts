@@ -1466,7 +1466,7 @@ test('a launch asks the Hub whether the inputs of the folder\'s compile are the 
   assert.equal(done.status, 'done');
   assert.deepEqual(shape(world.commands.slice(mark)).slice(0, 5), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts'], 'nothing of the old compile goes to the Hub again');
   assert.deepEqual([count(mark, 'pipeline.ts inputs'), count(mark, 'open-compile.ts')], [1, 1], 'asked once in a launch, and not about the compile the launch opened');
-  assert.ok(world.logs.includes('这个目录里上一次编译用的资料已经更新（规格书、工作流包）：它的文件已收进 previous-compile-1，这次从头重新编译'), world.logs.join('\n'));
+  assert.ok(world.logs.includes('这个目录里上一次编译用的资料已经更新（规格书、编译工作流）：它的文件已收进 previous-compile-1，这次从头重新编译'), world.logs.join('\n'));
   // The old compile is kept whole, including the checkpoint which identifies the unfinished work.
   for (const name of ['open-compile.json', 'pipeline.json', 'compile-checkpoint.json', join('plan-run', 'run.json'), join('recompose-run', 'run.json'), 'cases', 'records', 'plans-1']) assert.ok(existsSync(join('previous-compile-1', name)), name);
   assert.equal(readJson(join('previous-compile-1', 'open-compile.json')).plan_run, oldPlanRun);
@@ -2041,7 +2041,7 @@ test('a pack published anew while a batch is on the devices: its job is waited f
   assert.deepEqual([word(waited, '--run'), word(waited, '--out')], ['run_01mergemergemergemerge02', 'returns-1-b2']);
   assert.deepEqual(w.started.slice(begun).map((label) => label.split(' ').slice(0, 2).join(' ')), ['失败分析 01', '编写 01'], 'the two cases that did not fail go on with their plans');
   assert.match(writersBriefs(w.pipelineCalls.slice(briefs))[0]!, /--prior-returns returns-1-b2 --prior-notes notes/);
-  assert.ok(w.logs.includes('这份编译用的资料已经更新（工作流包）。有一批用例的测试执行结果还没有取回：先取回，再接着做'), w.logs.join('\n'));
+  assert.ok(w.logs.includes('这份编译用的资料已经更新（编译工作流）。有一批用例的测试执行结果还没有取回：先取回，再接着做'), w.logs.join('\n'));
 });
 
 test('what a launch with a newer pack finds of the batch that went to the devices: a job that ended meanwhile is collected, and one that gives nothing holds the renewal up for one command at most', async () => {

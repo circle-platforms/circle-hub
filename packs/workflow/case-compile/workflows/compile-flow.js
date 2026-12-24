@@ -757,7 +757,7 @@ const setAsideWords = () => 'set-aside --state ' + q(root.state) + ' --open ' + 
 // pack, the manuals or the command tree are other ones, the compile goes on and is judged again case by case (renew); where the mind map, the specification, the build or the scope is
 // another, it is set aside whole and this launch compiles from the start. What the Hub cannot tell now is not taken for changed: the compile goes on. The bed's documents are not
 // asked about: a compile keeps the revisions it was opened with.
-const INPUT_WORDS = { pack: '工作流包', knowledge: '手册和命令树', subject: '脑图', build: '构建', scope: '用例范围', devices: '设备上的构建', evidence: '规格书' }
+const INPUT_WORDS = { pack: '编译工作流', knowledge: '手册和命令树', subject: '脑图', build: '构建', scope: '用例范围', devices: '设备上的构建', evidence: '规格书' }
 // One build is written with dots or with underscores, in either case: the Hub takes them for the same name.
 const sameBuild = (a, b) => String(a).toLowerCase().replace(/_/g, '.') === String(b).toLowerCase().replace(/_/g, '.')
 const changedWords = (g) => [...new Set(g.changed.map((c) => inputWord(c.what)))].join('、')
@@ -899,7 +899,7 @@ async function compile() {
       // The failures of the round that is back, whole or in part, are analysed first, as a rework would have done: their writers are given what the analysis kept.
       const todo = [...s.returns.rows, ...(s.returns.so_far ?? [])].filter((r) => r.failed && r.output && !s.notes.have.includes(r.index))
       if (todo.length) await analyze(g, s, todo)
-      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), '--opened ' + q(ctx.open), ...(recompose ? ['--recompose yes'] : []), ...launchBooking(recorded)].join(' '), recompose ? '手册或用例重组包有了新版本，带着没受影响的接着做' : '工作流包有了新版本，带着已写好的接着做', s.judge, opening)
+      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), '--opened ' + q(ctx.open), ...(recompose ? ['--recompose yes'] : []), ...launchBooking(recorded)].join(' '), recompose ? '手册或用例重组工作流有了新版本，带着没受影响的接着做' : '编译工作流有了新版本，带着已写好的接着做', s.judge, opening)
       if (typeof renewed.message === 'string') log(renewed.message)
       if (renewed.kept) return { event: 'next' }
       g.cp = emptyCheckpoint()

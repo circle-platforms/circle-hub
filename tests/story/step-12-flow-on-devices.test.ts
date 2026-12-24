@@ -32,7 +32,7 @@ test('S12 whole flow: the commands of the product change while a batch is on the
     labels.push(label);
   } });
   assert.deepEqual([second.result.status, second.result.totals], ['done', all(3)], JSON.stringify(second.result).slice(0, 1500));
-  assert.deepEqual(labels.slice(0, 7), ['读状态', '检查资料有没有更新', '等测试执行结果（第 1 段）', '读状态', '准备失败分析 01', '记下失败分析 01', '手册或用例重组包有了新版本，带着没受影响的接着做']);
+  assert.deepEqual(labels.slice(0, 7), ['读状态', '检查资料有没有更新', '等测试执行结果（第 1 段）', '读状态', '准备失败分析 01', '记下失败分析 01', '手册或用例重组工作流有了新版本，带着没受影响的接着做']);
   const agents = second.agents.map((label) => label.split(' ').slice(0, 2).join(' '));
   assert.deepEqual([agents[0], agents.filter((label) => label.startsWith('编写 ')), agents.filter((label) => label.startsWith('重组 '))], ['失败分析 01', ['编写 01'], []], 'the two that passed keep their plans: ' + agents.join(', '));
   const state = json(join(first.folder, 'pipeline.json')) as { renewed: number; cases: Array<{ autoid: string; k: string; prior?: Array<{ returns: string; notes?: string }> }> };
