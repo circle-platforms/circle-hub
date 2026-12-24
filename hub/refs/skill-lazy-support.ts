@@ -196,9 +196,10 @@ export async function compareDocument(wire: ParsedDocument, eager: Eager, kind: 
       const units = eager as Eager & { [MIND_QUOTATION]: (options: { properties: boolean }) => unknown };
       assert.deepEqual((wire as ParsedDocument & QuotationSource)[QUOTATION_UNITS]({ properties }), units[MIND_QUOTATION]({ properties }));
     } else {
-      const expectedWorkbookUnits = eager.listSelectors('', { properties }).map(selector => {
+      // A cell without text holds no quotation, and the pack names none (since 1.0.28).
+      const expectedWorkbookUnits = eager.listSelectors('', { properties }).flatMap(selector => {
         const fragment = eager.locate(selector) as Fragment;
-        return { selector, text: fragment.text, byteRange: fragment.byteRange, parent: -1, start: -1, end: -1 };
+        return fragment.text === '' ? [] : [{ selector, text: fragment.text, byteRange: fragment.byteRange, parent: -1, start: -1, end: -1 }];
       });
       assert.deepEqual((wire as ParsedDocument & QuotationSource)[QUOTATION_UNITS]({ properties }), { stream: '', units: expectedWorkbookUnits });
     }
