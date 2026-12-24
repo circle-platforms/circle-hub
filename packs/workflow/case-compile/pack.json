@@ -1049,8 +1049,8 @@
     },
     {
       "path": "functions/whole-run.ts",
-      "sha256": "9877e40255b212b79b67de9e7cc16f245d3068cabc75665aeeec5dc8b88d0ffc",
-      "size": 15509
+      "sha256": "01da41be62da3bfd55b8c3e497347cf0c327fe9fafc7598adc61069ec22f3488",
+      "size": 15562
     },
     {
       "path": "functions/whole-text.ts",
@@ -1459,8 +1459,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "05ae9e43c1b0cdf7bd9f00aaa33ec3c3da8b62faddea8cc04ab8fea199bb91db",
-      "size": 97462
+      "sha256": "55653eb303c8d33026429a76073d1e6c43781faf6849248beb35dece6bc794b8",
+      "size": 97540
     },
     {
       "path": "tools/assemble-scopes.cli.json",

@@ -730,7 +730,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       return { dispatch, bytes, recipes };
     });
     const delivered = asTheyRan(passedWorkbooks), autoidOfCase = new Map((state?.cases ?? []).map((c) => [c.k, c.autoid] as const));
-    const whole = state?.whole === undefined ? undefined : whyDelivered(state.whole, delivered.length, (k) => { const autoid = autoidOfCase.get(k) ?? k; return `${autoid} ${originals[autoid]?.title || '标题未知'}`; });
+    const whole = state?.whole === undefined ? undefined : whyDelivered(state.whole, delivered.length, (k) => { const autoid = autoidOfCase.get(k) ?? k; return `${autoid} ${originals[autoid]?.title || '标题未知'}`; }, (k) => volumes.some(({ items }) => items.includes(autoidOfCase.get(k) ?? k)));
     for (const { file, bytes, moved } of delivered) { outputs.push({ name: file, bytes }); passLast.push(...moved); }
     if (delivered.length) passFile = { sha256: delivered[0]!.dispatch.sha256 };
     const progress = deliveryEvidence(assembly, [...workbookBindings.values()].flatMap(binding => binding.autoids), volumes);
