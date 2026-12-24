@@ -2005,7 +2005,7 @@ test('a model service that answers nobody stops the launch and takes no case out
   assert.deepEqual([stages(), inPipeline(w.commands, 'stop-case').length], [[...Array(6).fill('recomposing'), 'queued', 'queued'], 0]);
   // Two cases have not had their turn. The six bring no answer again and leave them their places, and with nothing to go on with it stops again. All eight wait, and none has left.
   const second = await w.run(startArgs());
-  assert.match(String(second.reason), /^暂时不可用：没有可以交付的用例，其中 8 条还没有得到回答或判断（用例重组没有得到模型的回答）。原因消除后再启动 compile-flow/);
+  assert.match(String(second.reason), /^暂时不可用：没有可以交付的用例，其中 8 条还没有得到回答或判断（用例重组没有得到模型的回答；重组 0\d 的子代理调用结束：合成：模型服务没有应答）。原因消除后再启动 compile-flow/);
   assert.deepEqual([stages(), w.logs.filter((line) => line.includes('的子代理调用结束')).length, inPipeline(w.commands, 'stop').length], [Array(8).fill('excluded'), 6 + 8, 0]);
   down = false;
   const done = await w.run(startArgs());

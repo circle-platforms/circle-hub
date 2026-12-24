@@ -316,6 +316,8 @@ async function writeLoop(g, told) {
       running.delete(action.label)
       const fact = byItself ? null : missingResult(action.label, action.autoid, refused)
       if (fact !== null) log(fact)
+      // What the client answered to a call it did not carry out. Where nothing can be delivered for want of these answers, the reason of the stop has it.
+      if (refused !== undefined) g.refusedCalls[action.label.split(' ')[1]] = fact
       if (action.subagent_type === 'case-compile:compile-writer') {
         // The file tells what the writer left: a plan it finished before its call ended is checked and audited like any other. A file as the writer found it can be the plan of the last
         // round handed in once more, or nothing at all, and only the writer says which. Its reason goes into no command and no log, for it can hold what the writer has read: Circle shows it with the subagent.
@@ -718,7 +720,7 @@ async function inputsNow() {
 async function compile() {
   if (ctx.stop) return stopCompile()
   phase('创建运行')
-  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [], resumeJudge: [], waitingAsked: false, unanswered: {}, analyses: { silent: new Map(), before: 0 } }
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [], resumeJudge: [], waitingAsked: false, unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 } }
   /** The folder of the plans of a merge: the one it was begun with, or a new one with the plans that are ready now. `meanwhile`: others are still written. */
   async function plansFor(g, s, meanwhile = false) {
     const resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
@@ -1020,7 +1022,8 @@ async function compile() {
       const s = g.pos.state
       const empty = s.counts.ready === 0 && s.merge_runs.length === 0
       // Nothing can be delivered, and some cases wait for a judgement: the compile is not over, and it keeps its booking for the launch that takes them up. A scope gives way to the next one.
-      if (empty && s.waiting?.length && !ctx.part) throw failure(WORD.unavailable, '没有可以交付的用例，其中 ' + s.waiting.length + ' 条还没有得到回答或判断（' + clip(s.waiting[0].reason, 400) + '）', '原因消除后' + again)
+      const refusedCall = (s.waiting ?? []).map((c) => g.refusedCalls[c.k]).find(Boolean)
+      if (empty && s.waiting?.length && !ctx.part) throw failure(WORD.unavailable, '没有可以交付的用例，其中 ' + s.waiting.length + ' 条还没有得到回答或判断（' + clip(s.waiting[0].reason, 400) + (refusedCall ? '；' + clip(refusedCall, 300) : '') + '）', '原因消除后' + again)
       if (empty && !ctx.part) return { terminal: await nothingDelivered(g.pos) }
       const result = empty ? null : await deliver(g.pos)
       if (result) {
