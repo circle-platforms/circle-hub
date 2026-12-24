@@ -465,9 +465,9 @@ export interface ContextProof extends ExecutionContext {
     header: boolean; key_value: boolean; row?: number; where?: {column: number; value: string}[] };
 }
 
-// Bind the decoded command bytes, never the G cell's quoting or a guessed expansion of a register.
-export function executionContextProof(profile: RuntimeProfile, contract: RuntimeContract, row: ReadExecution): ContextProof | null {
-  const session = managedSession(profile, row.object, row.method, row.keywords.context);
+// Bind the decoded command bytes, never the G cell's quoting or a guessed expansion of a register. sentBy: the method of the step, which a row that reads again sends its command through.
+export function executionContextProof(profile: RuntimeProfile, contract: RuntimeContract, row: ReadExecution, sentBy = row.method): ContextProof | null {
+  const session = managedSession(profile, row.object, sentBy, row.keywords.context);
   const entry = runtimeMethod(contract, row.object, row.method);
   if (!session || !entry?.authority) return null;
   const commands = bindArguments(entry, row, '').values.filter(v => entry.authority?.parameters[v.name]?.role === 'device_cli');

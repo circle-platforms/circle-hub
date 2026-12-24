@@ -1,6 +1,7 @@
 import { coversOriginals, executionSheet, expectationsOf, type UsedCall } from './runner-version.ts';
 import { REQUIREMENTS_ID, REQUIREMENTS_PART, SCRIPTS_ID, SCRIPTS_PART } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
 import { scriptMethods, scriptRows } from './script-method.ts';
+import { repeatCall, repeatedReads } from './repeat-read.ts';
 import { isLegacyGlobalRoute, isLegacyRoute } from './partition-route.ts';
 import { executionContextGaps, executionContextProof, requiredContext, type ContextProof } from './managed-sessions.ts';
 import { captureLifecycleGaps } from './block-checks.ts';
@@ -147,7 +148,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     if (cells[0] !== '' && !init) {registers = new Set(initRegisters);cellRegisters=new Set(initCells);}
     if (!cells.slice(4).some(Boolean)) continue;
     const at = `/sheets/0/rows/${number - 1}`; const [object, method, g, h, variable] = cells.slice(4); const block = !!blockMeta(planAt(number));
-    const entry = runtimeMethod(recipe.contract, object, method); const allowed = allowedCall(profile, object, method);
+    const entry = runtimeMethod(recipe.contract, object, method); const allowed = allowedCall(profile, object, method) ?? repeatCall(profile, object, method);
     const counts = Array.isArray(caps?.operators) && caps.operators.some((row: any) => row.op === 'found_times' && row.object === object && row.method === method);
     if (!object || !method || !entry || !allowed || !block&&(!g||h||variable&&!counts)) { issue('execution', at, 'E/F/G 必须是启用且角色配置完整的调用，H/I 必须为空'); continue; }
     const seat = profile.seats.find((v) => v.object === object); if (seat && seat.ordinal >= profile.device_count) issue('seat', at, '座位序号不小于预检设备数');
@@ -196,7 +197,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     for (const gap of captureLifecycleGaps(recipe.contract, profile, plan)) issue('execution', gap.pointer, gap.message);
     for (const gap of isLegacyRoute(recipe.fields.execution_context) ? resolved.problems : resolved.sessionTransitionProblems) issue('execution', gap.pointer, gap.message);
   }
-  const captured = new Map<string,ReadExecution>();
+  const captured = new Map<string,ReadExecution>(), again = repeatedReads(recipe.contract, profile, plan, recipe.fields.command_catalog, recipe.fields.execution_context, resolved);
   const prepared = k === 0 && preparation.length > 0;
   if (prepared) for (const [j, call] of preparation.entries()) {
     const actual = executionByRow.get(row); const cells = grid(row);
@@ -205,16 +206,17 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     row++;
   }
   for (const [i, step] of plan.steps.entries()) {
-    const actual = executionByRow.get(row); const cells = grid(row);
+    // What a step sends is held to the plan, also in a row that reads it again: that one is worked out here from the plan and the contract, not taken from the workbook.
+    const actual = executionByRow.get(row), made = again.get(i) ?? step; const cells = grid(row);
     if (certification && actual && (!plan.execution_requirements || coversOriginals(plan,profile,recipe.fields.expected_nodes,recipe.fields.bed_services))) {
       used.push({ ...actual, autoid: recipe.fields.autoid, cleanup: step.cleanup, save_as: actual.h, input_register: actual.i,
         expectations: expectationsOf(plan,i,profile,recipe.fields.expected_nodes) });
     }
-    if (!actual || actual.assertion || actual.object !== step.object || actual.method !== step.method || canonicalJson(actual.args) !== canonicalJson(step.args) || canonicalJson(actual.keywords) !== canonicalJson(step.keywords) || cells[2] !== String(statement++) || cells[1] !== (i === 0 && !prepared ? FORMAT.case_priority : '') || cells[3] !== [i === 0 ? pathCell(recipe.fields.path) : null, step.description].filter((value) => value !== null && value !== undefined).join('\n')||blockMeta(plan)&&(cells[7]!== (step.save_as??'')||cells[8]!== (step.input_register??''))) issue('step', `/sheets/0/rows/${row - 1}`, '执行行逐个回读后与槽位或原文字段不一致');
+    if (!actual || actual.assertion || actual.object !== made.object || actual.method !== made.method || canonicalJson(actual.args) !== canonicalJson(made.args) || canonicalJson(actual.keywords) !== canonicalJson(made.keywords) || cells[2] !== String(statement++) || cells[1] !== (i === 0 && !prepared ? FORMAT.case_priority : '') || cells[3] !== [i === 0 ? pathCell(recipe.fields.path) : null, made.description].filter((value) => value !== null && value !== undefined).join('\n')||blockMeta(plan)&&(cells[7]!== (step.save_as??'')||cells[8]!== (step.input_register??''))) issue('step', `/sheets/0/rows/${row - 1}`, '执行行逐个回读后与槽位或原文字段不一致');
     row++;
     const allowed = allowedCall(profile, step.object, step.method);
     if (allowed?.parameters.context === 'execution_context' && actual) {
-      const proof = executionContextProof(profile, recipe.contract, actual);
+      const proof = executionContextProof(profile, recipe.contract, actual, step.method);
       if (!proof) issue('execution', `/sheets/0/rows/${actual.row - 1}`, '受管会话行没有匹配的上下文或唯一设备命令');
       else {
         if (proof.input_register) {

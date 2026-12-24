@@ -339,8 +339,8 @@
     },
     {
       "path": "functions/contract-lookup.ts",
-      "sha256": "df4c677f1bc61369eb8fabae18e278411cec892ebc8fbc025573c995ab393f40",
-      "size": 57797
+      "sha256": "725a72ddd56df196daea4afbc6a6c27f26c7f66b3266b9f4d0cff91b0d3b2851",
+      "size": 58031
     },
     {
       "path": "functions/delivery.ts",
@@ -459,8 +459,8 @@
     },
     {
       "path": "functions/generate.ts",
-      "sha256": "c184c48a0b236f20ff2528f0341ef9a5e5b35faea45804c340c821be7ccecb48",
-      "size": 23152
+      "sha256": "3d6643b41a2919f18a379091a82b726cb2531e046e3460d95958738d636f593e",
+      "size": 23553
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/agent.ts",
@@ -709,8 +709,8 @@
     },
     {
       "path": "functions/managed-sessions.ts",
-      "sha256": "1e7cc0e53447974df62f06aa212a6ceb3d368006e019a511d63a51adb517e473",
-      "size": 33157
+      "sha256": "82389edc9870c289116ff218d6408631471375f6840aeb83dcf3a3bc5933feba",
+      "size": 33262
     },
     {
       "path": "functions/manifest.ts",
@@ -809,8 +809,8 @@
     },
     {
       "path": "functions/profile.ts",
-      "sha256": "e8e65df3b47f4fc1195239fcc7d05c3802762cd5650c9fdb92d0878e55ca0dae",
-      "size": 35975
+      "sha256": "8dfbca438d63df2ad9267df12a619f2e9da6e65b4681196954023fbaaae16163",
+      "size": 36545
     },
     {
       "path": "functions/project.ts",
@@ -881,6 +881,16 @@
       "path": "functions/refusal-form.ts",
       "sha256": "741ddaf518df2721dc5066a1dc3b86c48d6f72a8e7bbce41cf139949df44b397",
       "size": 1933
+    },
+    {
+      "path": "functions/repeat-method.ts",
+      "sha256": "7979d51ecb721095b67639be8081a277efb24ae05c69bf7815647a249ea05aa2",
+      "size": 4265
+    },
+    {
+      "path": "functions/repeat-read.ts",
+      "sha256": "c5cb6dd54b87e2b8c1b6a0be987309a74e766e1bc4aa41364e12db40d59d4ef2",
+      "size": 9347
     },
     {
       "path": "functions/replacement-source.ts",
@@ -1069,8 +1079,8 @@
     },
     {
       "path": "functions/workbook.ts",
-      "sha256": "8e25ba7608b027891e40d79d44eac26876ede9142fb832e6d1041d2eb4dd6ec2",
-      "size": 41412
+      "sha256": "5ae79b301eb03c2ad295936afaa15a1d20472a74466359f571dc7fc3b9abe177",
+      "size": 41854
     },
     {
       "path": "functions/writer-task.ts",

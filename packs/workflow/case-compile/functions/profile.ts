@@ -8,6 +8,7 @@ import { readAuthority } from './typed-contract.ts';
 import { addressKey, type ManifestBed } from './manifest.ts';
 import type { Refusal } from './generated/skills/command-tools/command-check/grammar.ts';
 import { readManagedSessions, type ManagedSession } from './managed-sessions.ts';
+import { isRepeatMethod } from './repeat-method.ts';
 import { readTemplate, TemplateError } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
 export interface AllowedCall { reviewed?:boolean; object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }
 export interface ResponderService { name: string; host: string; ip?: string; target_addresses?: string[]; temporary_tls_endpoint?: boolean }
@@ -27,6 +28,8 @@ export interface RuntimeProfile {
   seats: Array<{ object: string; device: string; ordinal: number }>;
   hosts: Array<{ object: string; method: string; device: string; ordinal?:number }>;
   allowed: AllowedCall[];
+  /** The calls that read a command again, where the profile opens them. They are none a plan can make, so they are not among `allowed`: the program writes them (repeat-read.ts). */
+  repeats?: AllowedCall[];
   execution_contexts?: ManagedSession[];
   responder_services?: ReadonlyArray<ResponderService>;
   denied?: { device: string[]; host: string[] };
@@ -304,5 +307,6 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
       }
     }
   }
-  return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(certified ? { certification: runtime.certification as Certification } : {}), ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, ...(value.job_seconds === undefined ? {} : { job_seconds: value.job_seconds as number }), runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed, ...(contexts.length ? { execution_contexts: contexts } : {}), ...(responderServices.length ? { responder_services: responderServices } : {}), ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
+  const repeats = allowed.filter((call) => isRepeatMethod(contract, call)), own = <T extends { object: string; method: string }>(rows: T[]): T[] => (repeats.length ? rows.filter((row) => !isRepeatMethod(contract, row)) : rows), sessions = own(contexts);
+  return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(certified ? { certification: runtime.certification as Certification } : {}), ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, ...(value.job_seconds === undefined ? {} : { job_seconds: value.job_seconds as number }), runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed: own(allowed), ...(repeats.length ? { repeats } : {}), ...(sessions.length ? { execution_contexts: sessions } : {}), ...(responderServices.length ? { responder_services: responderServices } : {}), ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
 }

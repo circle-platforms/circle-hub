@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './canonical-json.ts';
 import { CallFailure, isRecord } from './text.ts';
 import FORMAT from '../tables/workbook-format.json' with { type: 'json' };
-import { readSlots, type PlanSlots } from './slots.ts';
+import { readSlots, type PlanSlots, type PlanStep } from './slots.ts';
 import { allowedCall, type RuntimeProfile } from './profile.ts';
 import { runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
 import { bindArguments, hasSingleLineValue } from './binding.ts';
@@ -20,6 +20,7 @@ import { encodeG, type GOptions } from './generated/skills/runner-workbook/workb
 import { PATH_SEPARATOR, WorkbookCellError, describedRun as formatDescribedRun, pathCell, renderWorkbookXlsx, stepDescription, type WorkbookCaseRowsInput, type WorkbookStepRow } from './generated/skills/runner-workbook/workbook-writer/workbook-rows.ts';
 import { volumeOrder } from './channels.ts';
 import { scriptMethods, scriptRows } from './script-method.ts';
+import { repeatedReads } from './repeat-read.ts';
 export const GENERATOR = FORMAT.generator;
 export { PATH_SEPARATOR, pathCell, stepDescription };
 export const describedRun = (planRun: string, build: string): string => formatDescribedRun(GENERATOR, planRun, build);
@@ -129,7 +130,8 @@ export function generateWorkbookSet(given: GenerationInput[], options: { merged?
   if(profile.seats.some(seat=>!Number.isSafeInteger(seat.ordinal)||seat.ordinal<0||seat.ordinal>=profile.device_count))reject('/profile/seats','框架取不到那台设备，这份自动化用例 Excel 不会执行测试：对象序号超出冻结预检容量');
   const plans: PlanSlots[] = inputs.map((input, k) => { const read = readSlots(input.slots); if (!read.ok) reject(at(k, '/slots'), read.problems[0].pointer + ' ' + read.problems[0].message); return read.ok ? read.slots : input.slots; });
   const findings = options.findings ?? recipeFindings(), digest = findings.digest ??= recipeDigest(inputs.map((input, k) => caseRecipe(input, plans[k])));
-  const cases = inputs.map((input, k) => buildCaseInput(input, plans[k], (pointer) => at(k, pointer), findings));
+  const again = inputs.map(({ fields }, k) => repeatedReads(contract, profile, plans[k], fields.command_catalog, fields.execution_context));
+  const cases = inputs.map((input, k) => buildCaseInput(input, plans[k], (pointer) => at(k, pointer), findings, again[k]));
   const preparation = preparationRows(first, plans[0]);
   if (preparation.length && !profile.certification?.initialization_sha256) cases[0] = { ...cases[0], preparation: { statementStart: FORMAT.preparation_statement, steps: preparation } };
   const used: UsedCall[] = [];
@@ -139,7 +141,7 @@ export function generateWorkbookSet(given: GenerationInput[], options: { merged?
       const { autoid, expected_nodes } = inputs[k].fields;
       if (!k) for (const call of profile.preparation ?? []) used.push({ ...call, autoid, row: profile.certification.initialization_sha256 ? 0 : row++, initialization: true, expectations: [] });
       for (const [index, step] of plan.steps.entries()) {
-        used.push({ ...step, autoid, row: row++, expectations: expectationsOf(plan, index, profile, expected_nodes) });
+        used.push({ ...(again[k].get(index) ?? step), autoid, row: row++, expectations: expectationsOf(plan, index, profile, expected_nodes) });
         for (const check of cases[k].steps[index].assertions) used.push({
           object: check.object, method: check.method, args: [check.g], keywords: {}, autoid, row: row++,
           checkpoint: true, expectations: [], save_as: check.h, input_register: check.i,
@@ -184,7 +186,8 @@ function preparationRows(input: GenerationInput, slots: PlanSlots): WorkbookStep
     return { description: FORMAT.preparation_description, object: call.object, method: call.method, g, h: '', i: '', includeBlockCols, assertions: [] };
   });
 }
-function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: string) => string, findings: RecipeFindings): WorkbookCaseRowsInput {
+/** again: the steps whose command the executor reads again, each as its row calls it. */
+function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: string) => string, findings: RecipeFindings, again: ReadonlyMap<number, PlanStep>): WorkbookCaseRowsInput {
   const { fields, contract, profile } = input;
   const gaps = recipeGaps(input, slots, findings);
   if (gaps.length) reject(at('/contract'), authorityRecovery(gaps));
@@ -208,7 +211,8 @@ function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: 
     }
     const seat = profile.seats.find((v) => v.object === step.object);
     if (seat && seat.ordinal >= profile.device_count) reject(at(`/steps/${i}`), '座位序号超出预检设备数；派发前还须重核实际设备数');
-    let g: string; try { g = encodeG(step, gOptions(step.object, step.method, contract, profile)); } catch (e) { return reject(at(`/steps/${i}/G`), e instanceof Error ? e.message : 'G 无法往返'); }
+    const row = again.get(i) ?? step;
+    let g: string; try { g = encodeG(row, gOptions(row.object, row.method, contract, profile)); } catch (e) { return reject(at(`/steps/${i}/G`), e instanceof Error ? e.message : 'G 无法往返'); }
     const assertions = [];
     for (const [k, expect] of slots.expects.entries()) if (expect.after === i + 1) {
       const rawOutput = Array.isArray(runtimeBlocks(contract)?.output_methods) && runtimeBlocks(contract)!.output_methods.some((row: unknown) => isRecord(row) && row.object === step.object && row.method === step.method && row.output === 'raw_text');
@@ -222,7 +226,7 @@ function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: 
       // The count of a check stands in column I, also in a plan of steps, whose other rows end at G.
       assertions.push({ object: target!.call.object, method: target!.call.method, g: text, h: cells.h, i: cells.i, includeBlockCols: includeBlockCols || expect.count !== undefined });
     }
-    steps.push({ description: step.description, object: step.object, method: step.method, g, h: step.save_as ?? '', i: step.input_register ?? '', includeBlockCols, assertions });
+    steps.push({ description: row.description, object: row.object, method: row.method, g, h: step.save_as ?? '', i: step.input_register ?? '', includeBlockCols, assertions });
   }
   if (slots.expects.some((v) => v.after < 1 || v.after > slots.steps.length)) reject(at('/expects/after'), '预期结果的步骤号越界');
   return { autoid: fields.autoid, path, priority: FORMAT.case_priority, statementStart: FORMAT.statement_type, steps };
