@@ -7,7 +7,8 @@ import { draftProblems } from './draft-shape.ts';
 import { withDefaults } from './plan-defaults.ts';
 import type { RunChecks } from './plan-ir.ts';
 import type { PriorRoundRecord } from './rework-history.ts';
-import { exampleDraft, statedSignature } from './writer-task.ts';
+import { exampleDraft, PLAN_FIELDS, statedSignature } from './writer-task.ts';
+import { lookupField } from './contract-lookup.ts';
 
 const ROOT = 'a'.repeat(64), hash = (sign: string): string => sign.repeat(64);
 const entry = (path: string, sign: string, statement: string, kind = 'definition') => ({ kind, statement, reference: `tree:${ROOT}${path}@${hash(sign)}` });
@@ -108,6 +109,12 @@ test('what a check can ask stands with the calls, and by itself what only blocks
   assert.equal(said({ steps: ['not_found'], blocks: ['found', 'not_found', 'found_times'], relations: ['same', 'differs'] }), `- a check, of the output of one step, and every one has to hold: that a text stands in it; ${absent}. In blocks also: ${any}; with op found_times, that the text stands there exactly \`count\` times; whether two kept outputs are the same or different`);
   const cell = (cells: boolean): boolean => writerTask({ brief: briefOf(), knowledge, checks: { steps: ['not_found'], blocks: ['found'], relations: [], cells } }).includes('\n- a value of an output, in blocks: CAPTURE keeps the output of a command, SELECT_CELL takes one cell without a blank in it out of that, and a later command can have it');
   assert.deepEqual([cell(true), cell(false)], [true, false]);
+});
+
+test('the look-ups are offered with what they give: the references of a locator, and the names of the fields, each of which a draft has', () => {
+  const text = writerTask({ brief: briefOf(), knowledge });
+  assert.ok(text.includes("gives its parameters, the manual's text with the references that a locator takes, and its undo") && text.includes('or `--field <name>`, such as steps, expects, blocks, block_context, scripts, address_bindings and cleanup_mode, or a field inside one of them.'), text);
+  for (const name of PLAN_FIELDS) assert.match(lookupField(name), new RegExp(`^# Field ${name} of a draft`), name);
 });
 
 test('a first plan is shown the form of a draft, which is one: the schema knows its fields and the program can fill in the rest', () => {

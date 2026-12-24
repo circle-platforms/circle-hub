@@ -79,8 +79,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "6ff9a106de77bec07a1d4a197cecc349d386f7a14a113c5d5020413ad42269f7",
-      "size": 4894
+      "sha256": "b9a70a8824dcc3b36a578854b6de8654e3f1ea5abc39848ccda8461549404c53",
+      "size": 4952
     },
     {
       "path": "checks.json",
@@ -999,8 +999,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "f3fac8be87da408fdcbde752711f276e51d989c75c49544f6212a1f43d39cf9a",
-      "size": 26736
+      "sha256": "179dc75bb3316ecb544200691c37291d98989098d1f58a95b0b7015d4e219138",
+      "size": 26796
     },
     {
       "path": "functions/subject.ts",
@@ -1059,8 +1059,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "972b9c5de8565d12c862cdb47ef8ae59e9004f2cfd21e2ba880ae1bb759cafe3",
-      "size": 33827
+      "sha256": "606abe0ecc8396bcfd3eb3eb11e9afa20f1e27e730459dc696af2c664767e97a",
+      "size": 34213
     },
     {
       "path": "policies/dispatch.json",

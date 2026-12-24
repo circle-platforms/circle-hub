@@ -270,10 +270,12 @@ export function writerTools({ skillDir, run, out, host }: { skillDir: string; ru
     ...(host ? { host: `${tool(skillDir, 'host-read.ts')} --hub %HUB_URL% --booking ${quotedPath(host.booking)} --inventory ${quotedPath(host.inventory)}${host.bed ? ` --bed ${quotedPath(host.bed)}` : ''} --host '<host>' --line '<line>' --out 'host-reads/<name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF` } : {}),
   };
 }
+/** The fields of a plan that a writer fills in and may look up. The look-up was offered without the names there are (17,700 characters of thinking of eight writers and analysts of 3.42.1). */
+export const PLAN_FIELDS = ['steps', 'expects', 'blocks', 'block_context', 'scripts', 'address_bindings', 'cleanup_mode'] as const;
 export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 'workDir'>): string[] {
   return ['## Look-ups and the check', `They run with execute, from ${workDir}, where every relative path of this file begins.`,
     `- A command of the device: \`${tools.command} --param '<command words>'\` gives its parameters, the manual's text with the references that a locator takes, and its undo, \`--heads '<prefix>'\` lists commands, \`--check '<command line>'\` judges a line, \`--text '<words>'\` finds passages of the manual, and \`--node '<path or reference>'\` prints one of its sections.`,
-    `- A call, a block, with a whole draft that has it, or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`.`,
+    `- A call, a block, with a whole draft that has it, or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`, such as ${list(PLAN_FIELDS)}, or a field inside one of them.`,
     ...(tools.host ? ['- A test host as it is now, with a line that only reads:', '```sh', tools.host, '```'] : []),
     `- The plan: \`${tools.check}\``,
     'These commands and the file tools are approved; another command may have to wait for the user.'];
