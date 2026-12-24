@@ -1,6 +1,6 @@
 {
   "schema": "case-compile.codes@1",
-  "origin": "编译包 2.0：只检查原执行器规则、发布配置与受限槽位",
+  "origin": "编译工作流 2.0：只检查原执行器规则、发布配置与受限槽位",
   "description": "模型可修复的反驳码均有修复行，最多两轮；文档和身份错误拒绝开始运行",
   "violations": [
     {
@@ -10,8 +10,8 @@
     },
     {
       "code": "case-compile.method_forbidden",
-      "when": "组合不是执行器规则启用条目，或计划未满足位置约束/清理义务（如把执行器收尾自动清理或保存写入了 cleanup:true）",
-      "fix": "只用执行器规则启用且非内部、非认证候选的组合；撤销设备配置的命令由程序写在计划末尾，草稿里不写，也没有 cleanup 字段；用例本身要做的保存或清理写成普通步骤"
+      "when": "组合不是执行器规则启用条目，或自动化用例未满足位置约束/清理义务（如把执行器自己执行的清理或保存写入了 cleanup:true）",
+      "fix": "只用执行器规则启用且非内部、非认证候选的组合；撤销设备配置的命令由程序写在自动化用例末尾，草稿里不写，也没有 cleanup 字段；用例本身要做的保存或清理写成普通步骤"
     },
     {
       "code": "case-compile.param_arity",
@@ -25,7 +25,7 @@
     },
     {
       "code": "case-compile.param_sensitive",
-      "when": "计划给出了默认值被脱敏的凭据参数",
+      "when": "自动化用例给出了默认值被脱敏的凭据参数",
       "fix": "删除凭据参数；需要密码的步骤本轮不开放"
     },
     {
@@ -55,8 +55,8 @@
     },
     {
       "code": "case-compile.environment_unreachable",
-      "when": "计划地址落在没有触发设备的盲网段",
-      "fix": "环境不可达，这份自动化用例 Excel 不会执行测试。把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译"
+      "when": "自动化用例的地址落在没有触发设备的盲网段",
+      "fix": "环境不可达，这份自动化用例 Excel 不会执行测试。把自动化用例的地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译"
     },
     {
       "code": "case-compile.driver_no_path",
@@ -130,8 +130,8 @@
     },
     {
       "code": "case-compile.workbook_invalid",
-      "when": "自动化用例 Excel、行结构、绑定身份、重算字节或引用运行与所检查脚本编写运行（generation.plan_run）已接收的计划不一致",
-      "fix": "若修改或返工了自动化用例，不要重新提交到已被脚本合并检查锁定的旧脚本编写运行或当前脚本合并运行；必须先以 test-bed 预订为前驱用 start_run 新建脚本编写运行提交并检查，再重新生成自动化用例 Excel、上传并以新脚本编写运行为前驱开始新脚本合并运行；仅内容未改时才按驳回提示检查原运行或自动化用例 Excel"
+      "when": "自动化用例 Excel、行结构、绑定身份、重算字节或引用运行与所检查脚本编写运行（generation.plan_run）已接收的自动化用例不一致",
+      "fix": "若修改或重新编写了自动化用例，不要重新提交到已被脚本合并检查锁定的旧脚本编写运行或当前脚本合并运行；必须先以 test-bed 预订为前驱用 start_run 新建脚本编写运行提交并检查，再重新生成自动化用例 Excel、上传并以新脚本编写运行为前驱开始新脚本合并运行；仅内容未改时才按驳回提示检查原运行或自动化用例 Excel"
     },
     {
       "code": "case-compile.expect_not_in_criterion",
@@ -140,13 +140,13 @@
     },
     {
       "code": "case-compile.fidelity_missing",
-      "when": "计划没带场景保真审计判断（data.fidelity）",
-      "fix": "用保真简报生成器算出简报并交给独立盲审子代理检查，把判断原样写入 data.fidelity 再做脚本合并"
+      "when": "自动化用例没带场景保真审计判断（data.fidelity）",
+      "fix": "用保真简报生成器算出简报并交给审核子代理独立审核，把判断原样写入 data.fidelity 再做脚本合并"
     },
     {
       "code": "case-compile.fidelity_stale",
-      "when": "审计判断针对的简报不是这份计划的",
-      "fix": "计划改过就重算简报、重新审计，再做脚本合并"
+      "when": "审计判断针对的简报不是这份自动化用例的",
+      "fix": "自动化用例改过就重算简报、重新审计，再做脚本合并"
     },
     {
       "code": "case-compile.fidelity_shape",
@@ -155,22 +155,22 @@
     },
     {
       "code": "case-compile.scenario_changed",
-      "when": "审核没有放行某条测试步骤：它找到一台没有做到作者的预期、这份计划却照样通过的设备",
-      "fix": "改计划，让审核理由写的那台设备不能通过，重新审核后再做脚本合并"
+      "when": "审核没有放行某条测试步骤：它找到一台没有做到作者的预期、这份自动化用例却照样通过的设备",
+      "fix": "改自动化用例，让审核理由写的那台设备不能通过，重新审核后再做脚本合并"
     },
     {
       "code": "case-compile.author_step_unrealized",
-      "when": "审计判某条测试步骤没有计划步骤实现",
+      "when": "审计判自动化用例里没有步骤实现某条测试步骤",
       "fix": "补上实现它的步骤后重新审计再做脚本合并，或报告它实现不了的原因"
     },
     {
       "code": "case-compile.author_step_unbound",
-      "when": "审计判保留的测试步骤没指出实现它的计划步骤",
-      "fix": "在 step_indices 写上实现它的计划步骤号"
+      "when": "审计判保留的测试步骤没指出自动化用例里实现它的步骤",
+      "fix": "在 step_indices 写上实现它的步骤号"
     },
     {
       "code": "case-compile.author_step_unreferenced",
-      "when": "重组记录里某条作者动作原句，没有任何计划步骤（分块计划是块）的 author_step_refs 写了它的编号",
+      "when": "重组记录里某条作者动作原句，自动化用例里没有任何步骤（分块的是块）的 author_step_refs 写了它的编号",
       "fix": "在实现它的步骤或块的 author_step_refs 写上它的编号；现有步骤都不实现它就补上；确认实现不了的不要硬凑，在最终回复向主代理报告原因"
     }
   ],
@@ -252,7 +252,7 @@
     },
     {
       "code": "case-compile.workbook_context",
-      "when": "绑定自动化用例 Excel 时没有合式的已确认正确的脚本编写运行号 parameters.plan_run；多于一个用例时缺脚本编写运行经脚本合并检查的结果 inputs.plan_result，或它没有逐用例检查唯一计划和命令目录的记录",
+      "when": "绑定自动化用例 Excel 时没有合式的已确认正确的脚本编写运行号 parameters.plan_run；多于一个用例时缺脚本编写运行经脚本合并检查的结果 inputs.plan_result，或它没有逐用例检查唯一的自动化用例和命令目录的记录",
       "fix": "从已确认正确的脚本编写运行复制运行号，将其同时填入顶层 predecessor 与 parameters.plan_run（多于一个用例时并在 inputs.plan_result 填 {\"run\": \"<同一运行号>\"}），再绑定 inputs.workbook 开始脚本合并运行"
     },
     {

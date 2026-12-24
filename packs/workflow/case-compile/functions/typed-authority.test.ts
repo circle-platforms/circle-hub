@@ -57,7 +57,7 @@ test('each value that does not fit its declared type is refused in the words of 
     [type('string', { pattern: '^[a-z]+$' }), 'A', '不符合声明的文字形状'],
     [type('hostname'), '192.0.2.1', 'hostname 不能代替已声明 IP 类型'],
     [type('hostname'), '-a', '不符合声明的 DNS 标签语法'],
-    [type('some-other-type'), 'x', '未实现该声明类型的完整核验'],
+    [type('some-other-type'), 'x', '未实现该声明类型的完整检查'],
   ];
   saidToBoth(cases.map(([declared, value]) => valueProblem(declared, value)!), cases.map((row) => row[2]));
   assert.equal(valueProblem(type('hostname'), '192.0.2.1')!.english, 'the parameter is declared as a hostname, and the value is an IP address');
@@ -82,9 +82,9 @@ test('each fact that the contract, the profile or the case lacks for a call is s
   saidToBoth(gapsOf(({ call }) => { call.parameters.line = 'host_shell'; }), ['参数 line 的配置角色不等于合约闭集声明']);
   saidToBoth(gapsOf(({ authority }) => { delete authority.roles.device_cli!.bed_member; authority.parameters.line!.type = { declaration: { name: 't', catalog_type: 'ipv4', declaration: 'd', grammar: 'g' }, address_kind: 'ipv4' } as ValueType; }), ['地址角色缺 bed_member 用途声明', '不符合已声明地址类型']);
   saidToBoth(gapsOf(() => {}, [{}]), ['用例声明身份结构未检查；修正 case_index 的明确声明后重检']);
-  saidToBoth(gapsOf(() => {}, [address]), ['计划命令与用例明确声明的命令身份不一致（已核显式类型化替换）']);
+  saidToBoth(gapsOf(() => {}, [address]), ['自动化用例的命令与测试用例明确声明的命令身份不一致（已计入显式类型化替换）']);
   const none: DestructiveCommands = { source: 'fixture/destructive.json', sha256: 'e'.repeat(64), exact: [], prefixes: [], segments: [] };
-  const banned = (hit: string) => `破坏性命令不派发：${line.path} 命中执行器合约的破坏性命令声明（${hit}；来源 fixture/destructive.json@${'e'.repeat(12)}，同参考实现的禁令）。测试环境是共享的，用例不重启、不关机、不整机清配；改用对象级的配置和 no 形式收尾`;
+  const banned = (hit: string) => `破坏性命令不派发：${line.path} 命中执行器合约的破坏性命令声明（${hit}；来源 fixture/destructive.json@${'e'.repeat(12)}，同参考实现的禁令）。测试环境是共享的，用例不重启、不关机、不整机清配；改用对象级的配置，用 no 形式撤销`;
   const hits: Array<[Partial<DestructiveCommands>, string, string]> = [[{ exact: [line.path] }, `命令 ${line.path}`, `the command ${line.path}`], [{ prefixes: ['/commands/widget'] }, '/commands/widget 及其下的命令', '/commands/widget and the commands under it'], [{ segments: ['health'] }, '路径段 health', 'the path segment health']];
   for (const [declared, hit, english] of hits) {
     const gaps = gapsOf(({ contract }) => { contract.destructive = { ...none, ...declared }; });

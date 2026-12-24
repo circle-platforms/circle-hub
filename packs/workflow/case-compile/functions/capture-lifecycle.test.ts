@@ -172,10 +172,10 @@ test('what is wrong with a capture session is said in English too, with the plac
   const again = bothTexts(gaps(show, step('capture_start'), step('capture_start'), step('capture_stop', ['capA'])), '已在第 2 步（/steps/1）开启且尚未关闭', 'device0', 'handle="capA"', '/steps/1');
   assert.equal(again, 'the capture session handle="capA" of device0 was started at /steps/1 and is still open: capture_start cannot start it again');
   bothTexts(gaps(step('capture_stop', ['capA'])), '尚未通过 capture_start 开启（或已关闭）', 'device0', 'handle="capA"');
-  bothTexts(gaps(show, step('capture_start')), '在计划结束前未调用 capture_stop 关闭', 'device0', 'handle="capA"', '/steps/1');
+  bothTexts(gaps(show, step('capture_start')), '在自动化用例结束前未调用 capture_stop 关闭', 'device0', 'handle="capA"', '/steps/1');
   // A plan in blocks has no list of steps: the place is the call of the block.
   const read = readSlots(plan([{ kind: 'OBSERVE_ONLY', id: 'warmup', call: show }, { kind: 'STEP', id: 'open', call: step('capture_start') }])); assert.ok(read.ok);
-  assert.match(bothTexts(captureLifecycleGaps(f.contract, f.profile, read.slots), '在计划结束前未调用 capture_stop 关闭'), / that device0 starts at \/blocks\/1\/call is still open /);
+  assert.match(bothTexts(captureLifecycleGaps(f.contract, f.profile, read.slots), '在自动化用例结束前未调用 capture_stop 关闭'), / that device0 starts at \/blocks\/1\/call is still open /);
 });
 
 test('capture_stop works as raw_text producer for CAPTURE + table_cell + OBSERVE_ASSERT and flat expects, round-tripping through workbook', () => {

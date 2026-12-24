@@ -83,8 +83,8 @@
     },
     {
       "path": "skill.json",
-      "sha256": "08acc399d8b7f6744daa124b5068fec7d4ea6064db0710e1bcf8634ff3fde5e6",
-      "size": 555
+      "sha256": "ed26ca6ff7af734b63b8a8ac252e2b2bd041ed1dfe0e03a678688ce63a277043",
+      "size": 576
     },
     {
       "path": "tables/command-qa.input.schema.json",

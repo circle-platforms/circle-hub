@@ -59,15 +59,15 @@ test('a block plan is counted in blocks, a block is named by its id, and a block
  assert.deepEqual([coverage.noun,coverage.unit,coverage.list,coverage.total],['块','块','/blocks',3]);
  assert.deepEqual(coverage.uncovered.map(row=>row.n),['a2']);
  const text=uncoveredAuthorStep(brief,coverage,coverage.uncovered[0]!).message;
- has(text,'没有任何计划块声明实现它','没有一块的 author_step_refs','/slots/plan/0/data/blocks/<序号>/author_step_refs','计划共 3 块','"a3"：第 1 块（prepare）','"a4"：第 3 块（send）','"a5"：第 3 块（send）','没写的是第 2 块（observe）','在实现它的块的 author_step_refs 里加上 "a2"');
+ has(text,'在自动化用例里没有块声明实现它','没有一块的 author_step_refs','/slots/plan/0/data/blocks/<序号>/author_step_refs','自动化用例共 3 块','"a3"：第 1 块（prepare）','"a4"：第 3 块（send）','"a5"：第 3 块（send）','没写的是第 2 块（observe）','在实现它的块的 author_step_refs 里加上 "a2"');
 });
 
 test('a plan that names nothing says so, and the text carries the author\'s words, the closed set of ids, where they are disclosed and the next steps',()=>{
  const {brief,coverage}=coverageOf(flat([undefined,undefined]));
  const text=uncoveredAuthorStep(brief,coverage,coverage.uncovered[0]!).message;
  has(text,
-  '测试步骤 a2（"HA 已配置"）没有任何计划步骤声明实现它','没有一步的 author_step_refs 写了 "a2"',
-  '位置：/slots/plan/0/data/steps/<序号>/author_step_refs','看到：计划共 2 步，没有一步写了 author_step_refs',
+  '测试步骤 a2（"HA 已配置"）在自动化用例里没有步骤声明实现它','没有一步的 author_step_refs 写了 "a2"',
+  '位置：/slots/plan/0/data/steps/<序号>/author_step_refs','看到：自动化用例共 2 步，没有一步写了 author_step_refs',
   '允许：a2、a3、a4、a5','`items/<序号>.json`（里面的 `id` 是 doc:1）的 `/fields/recomposition/record/traceability/source_atoms` 里 `kind` 为 `action` 的 `id`',
   '下一步：在实现它的步骤的 author_step_refs 里加上 "a2"','补上实现它的步骤并在那一步写上 "a2"','不要删这条测试步骤','在最终回复里向主代理报告缺什么、为什么实现不了');
  assert.ok(!text.includes('重组记录把这一步改写成'),'an action the record did not adapt has no adaptation clause: '+text);
@@ -86,7 +86,7 @@ test('many carriers are listed up to the limit and counted, never dropped silent
  const refs:Array<string[]|undefined>=Array.from({length:30},()=>['a3']);
  const {brief,coverage}=coverageOf(flat(refs));
  const text=uncoveredAuthorStep(brief,coverage,coverage.uncovered[0]!).message;
- has(text,'计划共 30 步','共 30 个');
+ has(text,'自动化用例共 30 步','共 30 个');
  assert.ok(!text.includes('、30 步'),'the list stops at the limit: '+text);
 });
 

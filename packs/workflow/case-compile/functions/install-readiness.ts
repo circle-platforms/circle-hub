@@ -25,7 +25,7 @@ export function installBinding(run: string, booking: string, build: string, reco
       record.predecessor !== booking || !isRecord(group) || group.kind !== 'bed-install' ||
       typeof group.bed !== 'string' || !group.bed || !isRecord(record.parameters) || record.parameters.bed !== group.bed ||
       !isRecord(group.request) || group.request.schema !== 'bed-install@1' || typeof group.request.build !== 'string' || !sameBuild(group.request.build, build)) {
-    failCall('invalid_parameters', '装构建运行与本次预订或目标构建不符，或无法读取该运行', '核对 install_run、booking 和 build，使用同一预订下的装构建运行');
+    failCall('invalid_parameters', '装构建运行与本次预订或目标构建不符，或无法读取该运行', '检查 install_run、booking 和 build，使用同一预订下的装构建运行');
   }
   const { devices, targets, upgrade_cases: cases, request_sha256: digest, manifest_sha256: inventory } = group;
   const sources = Array.isArray(record.sources) ? record.sources.filter(isRecord) : [];
@@ -35,7 +35,7 @@ export function installBinding(run: string, booking: string, build: string, reco
   if (!uniqueNames(devices) || !uniqueNames(targets) || !targets.every(device => devices.includes(device)) || !uniqueNames(cases) || targets.length !== cases.length || items.length !== targets.length ||
       !targets.every((device, i) => items.some(item => item.id === cases[i] && isRecord(item.fields) && item.fields.device === device && item.fields.position === i)) ||
       typeof digest !== 'string' || typeof inventory !== 'string' || !bound('request', digest) || !bound('inventory', inventory)) {
-    failCall('temporarily_unavailable', '装构建运行的目标设备、升级用例或原件绑定不完整', '核对原装构建运行的设备清单和安装请求');
+    failCall('temporarily_unavailable', '装构建运行的目标设备、升级用例或原件绑定不完整', '检查原装构建运行的设备清单和安装请求');
   }
   return { run, booking, build, bed: group.bed, devices, targets, cases, digest, inventory };
 }
@@ -43,8 +43,8 @@ export function installBinding(run: string, booking: string, build: string, reco
 /** An accepted submission, a terminal job and all device verdicts are three distinct facts. */
 export function verifiedInstallJob(binding: InstallBinding, answer: unknown): string {
   const jobs = parseRunJobs(answer, binding.run).filter(j => j.verification_run === binding.run);
-  const next = '核对原装构建运行的派发和设备回执';
-  if (jobs.length === 0) failCall('temporarily_unavailable', '装构建运行没有可核对的派发作业，不能确认设备已经升级', next);
+  const next = '检查原装构建运行的派发和设备回执';
+  if (jobs.length === 0) failCall('temporarily_unavailable', '装构建运行没有可检查的派发作业，不能确认设备已经升级', next);
   if (jobs.some(j => j.ended !== 'done' || j.frozen)) failCall('temporarily_unavailable', '装构建作业未结束或结果尚未确认', next);
   const effective = jobs.filter(job => job.outcome !== 'not_dispatched');
   const job = effective[0];
@@ -89,7 +89,7 @@ export function verifyInstalledBuild(binding: InstallBinding, fresh: Record<stri
   const labels = now.map(row => isRecord(row) ? row.label : undefined);
   if (fresh?.run !== binding.booking || fresh.schema !== 'run-inputs@1' || !isRecord(devices) || devices.reason ||
       !buildComparisonAvailable(devices, new Set(binding.targets.map(device => binding.bed + '/' + device))) || missing.length || !uniqueNames(labels) || labels.some(label => !booked.has(label))) {
-    failCall('temporarily_unavailable', `安装后未能确认${(missing.length ? missing : binding.targets).join('、')} 均已运行目标构建 ${binding.build}`, '核对原预订的设备版本读取通道和实际构建');
+    failCall('temporarily_unavailable', `安装后未能确认${(missing.length ? missing : binding.targets).join('、')} 均已运行目标构建 ${binding.build}`, '检查原预订的设备版本读取通道和实际构建');
   }
 }
 

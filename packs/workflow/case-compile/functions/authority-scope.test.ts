@@ -75,7 +75,7 @@ test('a command the author named without its arguments is owed on the command al
  const replaced=fixture(['demo poolish add one 10'],['demo pool add']);
  const refused=named(checkCommandsKnown(replaced.input));
  assert.equal(refused.length,1,JSON.stringify(checkCommandsKnown(replaced.input)));
- assert.match(refused[0].statement,/可以改参数，不可以删命令：作者写了命令 demo pool add（没有写出参数）1 次，计划里这条命令 0 次，尚缺 1 次；换成别的命令不算/);
+ assert.match(refused[0].statement,/可以改参数，不可以删命令：作者写了命令 demo pool add（没有写出参数）1 次，自动化用例里这条命令 0 次，尚缺 1 次；换成别的命令不算/);
  const kept=fixture(['demo pool add one 10',cleanup('no demo pool add one')],['demo pool add']);
  assert.ok(checkCommandsKnown(kept.input).every(row=>row.verdict==='pass'),JSON.stringify(checkCommandsKnown(kept.input)));
  const described=fixture(['demo pool add one 10',cleanup('no demo pool add one')],['demo pool add 一个新池']);

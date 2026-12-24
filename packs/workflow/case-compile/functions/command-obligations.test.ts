@@ -22,8 +22,8 @@ const POOL='demo pool add a 1',UNDO='no demo pool add a';
 
 test('a command of the author that the plan leaves out is said to both readers',()=>{
  saidToBoth(gapsOf([],null,{texts:[POOL]}),['缺锁定目录，无法检查作者命令义务']);
- saidToBoth(gapsOf([],catalog,{texts:[POOL]}),['可以改参数，不可以删命令：/commands/demo/pool/add 作者 1 次、计划 0 次，尚缺 1 次']);
- saidToBoth(gapsOf([],catalog,{texts:['demo pool add 一个池']}),['可以改参数，不可以删命令：作者写了命令 demo pool add（没有写出参数）1 次，计划里这条命令 0 次，尚缺 1 次；换成别的命令不算']);
+ saidToBoth(gapsOf([],catalog,{texts:[POOL]}),['可以改参数，不可以删命令：/commands/demo/pool/add 作者 1 次、自动化用例 0 次，尚缺 1 次']);
+ saidToBoth(gapsOf([],catalog,{texts:['demo pool add 一个池']}),['可以改参数，不可以删命令：作者写了命令 demo pool add（没有写出参数）1 次，自动化用例里这条命令 0 次，尚缺 1 次；换成别的命令不算']);
  const passed=gapsOf([POOL],{...catalog,missing:'目录读取失败'});assert.deepEqual([passed[0]!.message,passed[0]!.english],['目录读取失败','目录读取失败'],'the reason why the catalog is missing is passed on in the words it came in');
 });
 
@@ -35,7 +35,7 @@ test('a cleanup that is missing, wrong or cannot be written is said to both read
  saidToBoth(gapsOf(['demo both on enable'],catalogWith({'demo both':[[native('enum',['on','off']),native('enum',['enable','disable'])]]})),['声明的枚举互逆不能在同一签名中得到唯一完整身份；下一步由产品包作者修正互逆声明或命令树后重核']);
  saidToBoth(gapsOf(['demo feature on']),['配置命令 /commands/demo/feature 缺同设备、逆序的清理操作（声明的枚举互逆：demo feature off）']);
  saidToBoth(gapsOf(['demo lamp dim']),['配置命令 /commands/demo/lamp/dim 缺唯一的产品撤销命令规则；下一步由产品包作者补声明后重检']);
- saidToBoth(gapsOf(['demo lamp dim'],catalogWith({},{inverse_rules:[{source_prefix:'/commands/demo/lamp',inverse_prefix:'/commands/no/demo/lamp'}]})),['配置命令 /commands/demo/lamp/dim 按产品规则的撤销命令 /commands/no/demo/lamp/dim 不在锁定树里，计划写不出这条清理。不猜撤销命令，也不改用范围更大的清除；先换一种在锁定树里有逐对象撤销命令的等价写法，没有这样的写法才照实报告这个缺口；下一步由产品包作者声明这条命令的真实撤销命令，并由管理员重新生成该构建的手册和命令树后重检']);
+ saidToBoth(gapsOf(['demo lamp dim'],catalogWith({},{inverse_rules:[{source_prefix:'/commands/demo/lamp',inverse_prefix:'/commands/no/demo/lamp'}]})),['配置命令 /commands/demo/lamp/dim 按产品规则的撤销命令 /commands/no/demo/lamp/dim 不在锁定树里，自动化用例写不出这条清理。不猜撤销命令，也不改用范围更大的清除；先换一种在锁定树里有逐对象撤销命令的等价写法，没有这样的写法才照实报告这个缺口；下一步由产品包作者声明这条命令的真实撤销命令，并由管理员重新生成该构建的手册和命令树后重检']);
  saidToBoth(gapsOf([POOL]),['配置命令 /commands/demo/pool/add 缺同设备、逆序的清理操作 /commands/no/demo/pool/add（清理命令必须由锁定树完整解析）']);
  // Both undo commands are there, one before the other: only their order is wrong.
  const swapped=gapsOf([POOL,'demo feature on',cleanup('no demo pool add a'),cleanup('demo feature off')]);
@@ -67,7 +67,7 @@ test('a cleanup at the wrong place is said to both readers, and the English one 
 
 test('a cleanup that is not the plan\'s to write is said to both readers',()=>{
  const runner={source:'fixture/clear',sha256:'a'.repeat(64),pinned:true,objects:['D'],order:{rule_match:'first_hit',tail:['clear demo lamp'],before:[]},rules:[{prefixes:['demo pool'],line:null},{prefixes:['demo lamp'],clears:['clear demo lamp'],line:7}]};
- saidToBoth(gapsOf([cleanup('demo lamp dim')],catalog,{runner}),['清理段中的“demo lamp dim”不能放在 cleanup:true：这一步由执行器在收尾时做（规则 2，fixture/clear 第 7 行，前缀“demo lamp”，清理命令 “clear demo lamp”，收尾阶段末尾执行），若用例过程本身需要执行则写在主步骤 main 中，cleanup:true 中删掉这步']);
+ saidToBoth(gapsOf([cleanup('demo lamp dim')],catalog,{runner}),['清理段中的“demo lamp dim”不能放在 cleanup:true：这一步由执行器在清理时做（规则 2，fixture/clear 第 7 行，前缀“demo lamp”，清理命令 “clear demo lamp”，在清理的末尾执行），若用例过程本身需要执行则写在主步骤 main 中，cleanup:true 中删掉这步']);
  saidToBoth(gapsOf([cleanup(UNDO)]),['清理段含没有对应执行命令的额外配置操作：“no demo pool add a”不是本设备任何配置的声明撤销命令']);
- saidToBoth(gapsOf([POOL,cleanup('no demo pool add b')],catalog,{runner}),['清理段含没有对应执行命令的额外配置操作：“no demo pool add b”不是本设备任何配置的声明撤销命令；本设备 1 条配置由执行器清理收尾，不用写清理，删掉这步']);
+ saidToBoth(gapsOf([POOL,cleanup('no demo pool add b')],catalog,{runner}),['清理段含没有对应执行命令的额外配置操作：“no demo pool add b”不是本设备任何配置的声明撤销命令；本设备 1 条配置由执行器自己清理，不用写清理，删掉这步']);
 });

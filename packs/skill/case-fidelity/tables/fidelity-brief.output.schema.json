@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "scenario-fidelity-brief@4",
-  "title": "场景保真盲审简报输出",
+  "title": "场景保真审核简报输出",
   "description": "Digest-locked brief of one blind audit: the author's case, the plan in one form for steps and for blocks, the question and the form of the answer.",
   "type": "object",
   "additionalProperties": false,

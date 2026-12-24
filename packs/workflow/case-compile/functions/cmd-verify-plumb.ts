@@ -53,7 +53,7 @@ const RULES = [
   '- 命令树检查通过而 Plumb 拒绝：标需人工复核（review_required），带 Plumb 的概率，不阻断，退出码 0；加 --strict-review 才阻断。',
   '- 命令树检查未通过：阻断（退出码 1），不论 Plumb 怎么说；先照 check-plan.ts 的同名问题改命令。',
   '- 命令树检查未执行或没有得出结论（没有 --run 的冻结运行与命令树，或这一步缺事实）：只有 Plumb 的判断，它拒绝就阻断，并在这一步写明命令树检查为什么没有得出结论。',
-  '- --tree-only：不问 Plumb，只做命令树检查（用户选定判断方式为 model 时由流水线内部调用带上）。命令树检查未通过照样阻断；通过就过；没有得出结论的步骤标需人工复核、状态未知并写明原因，不阻断，加 --strict-review 才阻断。一步命令也没有检查（计划都标为跳过，或没有一步下发设备命令）时状态也是未知，写明缺什么和下一步。',
+  '- --tree-only：不问 Plumb，只做命令树检查（用户选定判断方式为 model 时由流水线内部调用带上）。命令树检查未通过照样阻断；通过就过；没有得出结论的步骤标需人工复核、状态未知并写明原因，不阻断，加 --strict-review 才阻断。一步命令也没有检查（自动化用例都标为跳过，或没有一步下发设备命令）时状态也是未知，写明缺什么和下一步。',
   '- --judge jev：由 Jev 判断，不问 Plumb（用户选定判断方式为 jev 时由流水线内部调用带上，密钥只从标准输入第一行读入，不需要 --base-url）。Jev 的回答一律未确认、只作参考：每一步都标需人工复核并带 Jev 给的概率，不放行也不拒绝；命令树检查未通过的照样阻断。',
   '- 步骤意图取这一步（块或顺序步骤）自己写的 description；没写就用测试用例标题，并在这一步的 disclosure 里说明，不借脑图里同位置的步骤，也不用测试步骤的摘要。',
 ].join('\n');
@@ -242,7 +242,7 @@ function extractUnitsForPlan(params: {
     expanded = lowered.value;
   }
   if (!isRecord(expanded) || !isRecord(expanded.slots) || !Array.isArray(expanded.slots.plan) || expanded.slots.plan.length === 0) {
-    throw plumbFailure('参数无效', `计划文件 ${params.file} 缺少 slots.plan[0]`, '请先用 check-plan.ts 修复计划格式', inEnglish(`${basename(params.file)} has no slots.plan[0]`, 'Write the plan in the shape check-plan.ts takes'));
+    throw plumbFailure('参数无效', `自动化用例文件 ${params.file} 缺少 slots.plan[0]`, '请先用 check-plan.ts 修正自动化用例的格式', inEnglish(`${basename(params.file)} has no slots.plan[0]`, 'Write the plan in the shape check-plan.ts takes'));
   }
   const firstPlan = expanded.slots.plan[0];
   const planData = isRecord(firstPlan) ? firstPlan.data : null;
@@ -250,8 +250,8 @@ function extractUnitsForPlan(params: {
   if (!checked.ok) {
     throw plumbFailure(
       '参数无效',
-      `计划文件 ${params.file} 结构校验未通过：${checked.problems.map((p) => p.message).join('；')}`,
-      '请先用 check-plan.ts 修复计划格式',
+      `自动化用例文件 ${params.file} 的结构检查没有通过：${checked.problems.map((p) => p.message).join('；')}`,
+      '请先用 check-plan.ts 修正自动化用例的格式',
       inEnglish(`the structure of ${basename(params.file)} is refused: ${checked.problems.map((p) => `${p.pointer || '/'}: ${p.english}`).join('; ')}`, 'Write the plan in the shape check-plan.ts takes'),
     );
   }
@@ -461,7 +461,7 @@ export async function runCmdVerifyPlumb(
       const dir = resolve(plansArg!);
       const entries = (await readdir(dir)).filter((n) => n.endsWith('.json') && !n.startsWith('.')).sort();
       if (entries.length === 0) {
-        throw plumbFailure('参数无效', `目录 ${dir} 下没有计划文件 (.json)`, '请先编写自动化计划后重试');
+        throw plumbFailure('参数无效', `目录 ${dir} 下没有自动化用例文件 (.json)`, '请先编写自动化用例再重试');
       }
       for (const name of entries) targetFiles.push(join(dir, name));
     }
@@ -472,7 +472,7 @@ export async function runCmdVerifyPlumb(
     for (const fPath of targetFiles) {
       const raw = await readJsonSafe(fPath);
       if (!isRecord(raw)) {
-        throw plumbFailure('参数无效', `计划文件 ${fPath} 顶层必须是 JSON 对象`, '请修正计划文件后重试', inEnglish(`${basename(fPath)} is no JSON object`, 'Write the plan as one JSON object'));
+        throw plumbFailure('参数无效', `自动化用例文件 ${fPath} 顶层必须是 JSON 对象`, '请修正自动化用例文件后重试', inEnglish(`${basename(fPath)} is no JSON object`, 'Write the plan as one JSON object'));
       }
       if (raw.handling === 'skipped') {
         skipped.push({
@@ -781,8 +781,8 @@ export async function runCmdVerifyPlumb(
       blocked_count: blockedItems.length,
       review_required_count: reviewRequiredCount,
       ...(nothingChecked ? {
-        missing_fact: `没有检查任何命令：${results.length === 0 ? `这次给的计划都标为跳过（${skipped.length} 份）` : '计划里没有一步下发设备命令'}，命令树检查一步也没有做`,
-        next_action: '确认这些计划本来就不下发设备命令（跳过的测试用例看它写的理由）；本该有命令的先写入计划，再重新运行 cmd-verify-plumb.ts',
+        missing_fact: `没有检查任何命令：${results.length === 0 ? `这次给的自动化用例都标为跳过（${skipped.length} 份）` : '自动化用例里没有一步下发设备命令'}，命令树检查一步也没有做`,
+        next_action: '确认这些自动化用例本来就不下发设备命令（跳过的测试用例看它写的理由）；本该有命令的先补上命令，再重新运行 cmd-verify-plumb.ts',
       } : {}),
       results,
     };

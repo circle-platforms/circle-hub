@@ -1036,13 +1036,13 @@ test('a reworked case whose task cannot be generated stops with the tool\'s word
   const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'fail' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]);
   await writeFile(join('notes', '00.json'), '{}');
   const run: RunTool = async (skill, tool, args, stdin) => {
-    if (tool === 'task-brief.ts' && args[args.indexOf('--case') + 1] === state.cases[0]!.autoid) return bad('参数无效：--prior-notes 文件 notes/00.json 缺少 cases 或归因字段（judged/remedy）。');
+    if (tool === 'task-brief.ts' && args[args.indexOf('--case') + 1] === state.cases[0]!.autoid) return bad('参数无效：--prior-notes 文件 notes/00.json 缺少 cases 或失败分析字段（judged/remedy）。');
     return t.run(skill, tool, args, stdin);
   };
   const step = await rework(state, OPENED, 'returns-1', 'notes', gates(run));
   assert.deepEqual([step.reworked, step.actions.map((a) => a.label), step.carried], [['00', '01'], ['编写 01'], []], 'the case whose task was generated is dispatched');
   assert.deepEqual(step.stopped.map((row) => row.label.slice(0, 2)), ['00']);
-  assert.match(step.stopped[0]!.reason, /^第 2 轮的编写任务没有生成：生成编写任务失败（.*）：参数无效：--prior-notes 文件 notes\/00\.json 缺少 cases 或归因字段/);
+  assert.match(step.stopped[0]!.reason, /^第 2 轮的编写任务没有生成：生成编写任务失败（.*）：参数无效：--prior-notes 文件 notes\/00\.json 缺少 cases 或失败分析字段/);
   assert.deepEqual([state.plan_run, state.cases.map((c) => c.stage)], [NEXT_PLAN, ['stopped', 'writing', 'ready']], 'the new run and what was carried are kept');
 });
 
@@ -2083,7 +2083,7 @@ test('judge jev: the notes about who judged are written once however often a cas
 
 // ---- Jev service failures keep the failed gate and its original plan ----
 
-const SILENT = '暂时不可用：Jev 暂时不可用（timeout）：Jev 请求超时（30000 毫秒）；服务可能已经处理并计费。没有重发这个请求；请先确认是否要再问一次。稍后再启动 compile-flow 重试；计划不用改。';
+const SILENT = '暂时不可用：Jev 暂时不可用（timeout）：Jev 请求超时（30000 毫秒）；服务可能已经处理并计费。没有重发这个请求；请先确认是否要再问一次。稍后再启动 compile-flow 重试；自动化用例不用改。';
 async function writingCases(state: PipelineState) {
   for (const [i, c] of state.cases.entries()) { c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true; await mkdir(join('cases', c.k, 'plan'), { recursive: true }); await writeFile(join('cases', c.k, 'plan', `0${i}.json`), '{}'); }
 }
@@ -2105,7 +2105,7 @@ test('judge plumb: a call Plumb refuses stops the case at the first answer by th
   assert.deepEqual(t.calls.map((x) => x.tool.split('/')[1]), ['check-plan.ts', 'cmd-verify-plumb.ts'], 'one try, no wake and no second try');
   assert.deepEqual([zero!.stage, zero!.attempts.write, stopped.actions.length], ['stopped', 1, 0], 'no attempt was spent and no writer was started');
   assert.deepEqual([zero!.judge_gate?.code, zero!.judge_gate?.exit_code], ['permission_denied', 77]);
-  assert.equal(zero!.stopped, 'Plumb 没有接受这次调用，计划没有改：命令验证：无权限：Authentication failed (key_expired)', 'what the service said, without the next steps of its line');
+  assert.equal(zero!.stopped, 'Plumb 没有接受这次调用，自动化用例没有改：命令验证：无权限：Authentication failed (key_expired)', 'what the service said, without the next steps of its line');
   // the same words under the exit class of an ordinary failure are a fault of the plan, which goes to one more writer
   const ordinary = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? bad(refusal) : undefined));
   const mended = await next(state, '编写 01', gates(ordinary.run));
@@ -2245,14 +2245,14 @@ test('judge jev: a key the client finds unusable as written stops the case under
   await world(1);
   const time = clockAt();
   let usable = false;
-  const local = '无权限：Jev 密钥照现在的写法用不了（密钥为空、太长或含不允许的字符），没有发出任何请求（invalid_key）。请使用者向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow；计划不用改。';
+  const local = '无权限：Jev 密钥照现在的写法用不了（密钥为空、太长或含不允许的字符），没有发出任何请求（invalid_key）。请用户向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow；自动化用例不用改。';
   const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (usable ? ok(JSON.stringify({ judge: 'jev', review_required_count: 1 })) : gateErr('jev_key_unusable', local)) : undefined));
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
   await writingCases(state);
   const c = state.cases[0]!;
   const step = await next(state, '编写 00', jevGates(t.run, time));
   assert.equal(c.stage, 'stopped');
-  assert.ok(c.stopped!.startsWith('Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：命令验证：无权限：Jev 密钥照现在的写法用不了'), c.stopped);
+  assert.ok(c.stopped!.startsWith('Jev 密钥没有通过本地检查，没有发出任何请求，自动化用例没有改：命令验证：无权限：Jev 密钥照现在的写法用不了'), c.stopped);
   assert.ok(!c.stopped!.includes('没有接受密钥') && !c.stopped!.includes('拒绝了密钥'), 'the service refused nothing: it was never asked');
   assert.deepEqual([c.attempts.write, step.actions.length], [1, 0], 'no attempt was spent and no writer was started');
   usable = true;
@@ -2266,8 +2266,8 @@ test('judge jev: the note that the text of the case goes to TypeSafe is written 
   const outcomes: Array<[string, ToolRun, (c: CaseState) => void]> = [
     ['no answer yet', gateErr('temporarily_unavailable', SILENT), (c) => assert.equal(c.stage, 'stopped')],
     ['the plan is sent back by the command gate', gateErr('invalid_parameters', '参数无效：Jev 命令验证未通过（阻断 1 处）：00.json:/steps/0 命令树核对未通过'), (c) => assert.deepEqual([c.stage, c.attempts.write], ['writing', 2])],
-    ['the key is refused', gateErr('jev_key_refused', '无权限：Jev 拒绝了密钥（HTTP 401，unauthorized）：合成。请使用者向管理员重新领取 Jev 密钥'), (c) => assert.match(c.stopped!, /^Jev 没有接受密钥，计划没有改：命令验证：/)],
-    ['the request log cannot be written', gateErr('jev_log_failed', '参数无效：Jev 的请求记录没有写成（audit_failed）：合成。先修好请求记录的位置和权限'), (c) => assert.match(c.stopped!, /^Jev 的请求记录没有写成，计划没有改：命令验证：/)],
+    ['the key is refused', gateErr('jev_key_refused', '无权限：Jev 拒绝了密钥（HTTP 401，unauthorized）：合成。请使用者向管理员重新领取 Jev 密钥'), (c) => assert.match(c.stopped!, /^Jev 没有接受密钥，自动化用例没有改：命令验证：/)],
+    ['the request log cannot be written', gateErr('jev_log_failed', '参数无效：Jev 的请求记录没有写成（audit_failed）：合成。先修好请求记录的位置和权限'), (c) => assert.match(c.stopped!, /^Jev 的请求记录没有写成，自动化用例没有改：命令验证：/)],
   ];
   for (const [what, said, check] of outcomes) {
     await world(1);
@@ -2295,7 +2295,7 @@ test('judge jev: a request log that cannot be written stops the case under its s
     await writeFile(planFile, '{"plan":"as the writer left it"}');
     const step = await next(state, '编写 00', jevGates(t.run, time));
     assert.deepEqual([c.stage, c.attempts.write, c.pending, step.actions.length, step.waiting], ['stopped', 1, undefined, 0, undefined], head);
-    assert.ok(c.stopped!.startsWith('Jev 的请求记录没有写成，计划没有改：' + (stage === 'commands' ? '命令验证：' : '场景保真审计：')), head);
+    assert.ok(c.stopped!.startsWith('Jev 的请求记录没有写成，自动化用例没有改：' + (stage === 'commands' ? '命令验证：' : '场景保真审计：')), head);
     assert.deepEqual([c.judge_gate?.stage, c.judge_gate?.code], [stage, 'jev_log_failed']);
     assert.match(c.stopped!, /Jev 的请求记录没有写成（audit_failed）/);
     assert.equal(readFileSync(planFile, 'utf8'), '{"plan":"as the writer left it"}');
@@ -3310,7 +3310,7 @@ test('a plan taken along that no device has run goes to a writer where its check
   const notes = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).map((call) => call.args[call.args.indexOf('--note') + 1]!);
   assert.equal(notes.length, 1);
   assert.equal(notes[0], `The plan in the plan file was taken along. The checks take it, and its self-check says this of the outputs of earlier runs: ${fact} The plan may be handed in as it is, or it may be changed.`);
-  assert.deepEqual(state.cases[1]!.review, [`第 1 版自动化用例是沿用的；自检在以前的设备输出里查到和它不一致的事实，先交给编写模型决定改不改（${fact}）`]);
+  assert.deepEqual(state.cases[1]!.review, [`第 1 版自动化用例是沿用的；本地检查在以前的设备输出里查到和它不一致的事实，先交给编写模型决定改不改（${fact}）`]);
   // Handed in as it was, it goes on to its audit and does not come back to a writer.
   await next(state, '编写 01', gates(run));
   assert.deepEqual([state.cases[1]!.stage === 'writing', state.cases[1]!.stopped], [false, undefined]);

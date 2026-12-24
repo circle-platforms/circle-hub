@@ -54,9 +54,9 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
     if(knownIds===null||knownIds.some(i=>i===null)){note(v.pointer,'用例声明身份结构未检查；修正 case_index 的明确声明后重检','the command identities that the case declares could not be read; correct the declarations in case_index, then check again');continue;}
     const parsed=resolution.byPointer.get(v.pointer)?.identity;const matches=parsed?[parsed]:[];
     if(matches.length!==1)continue;
-    const identity=matches[0];if(step.cleanup!==true&&knownIds.length&&!keys.has(definitionKey(identity)))note(v.pointer,'计划命令与用例明确声明的命令身份不一致（已核显式类型化替换）','this command has none of the command identities that the case declares (its typed replacements are taken into account)','fail');
+    const identity=matches[0];if(step.cleanup!==true&&knownIds.length&&!keys.has(definitionKey(identity)))note(v.pointer,'自动化用例的命令与测试用例明确声明的命令身份不一致（已计入显式类型化替换）','this command has none of the command identities that the case declares (its typed replacements are taken into account)','fail');
     const destroys=destructiveHit(contract,identity.path);
-    if(destroys!==null)note(v.pointer,`破坏性命令不派发：${identity.path} 命中执行器合约的破坏性命令声明（${destroys.message}；来源 ${contract.destructive!.source}@${contract.destructive!.sha256.slice(0,12)}，同参考实现的禁令）。测试环境是共享的，用例不重启、不关机、不整机清配；改用对象级的配置和 no 形式收尾`,`a destructive command is not sent: ${identity.path} falls under what the contract declares as destructive (${destroys.english}; source ${contract.destructive!.source}@${contract.destructive!.sha256.slice(0,12)}, the same ban as in the reference implementation). The test environment is shared: a case does not restart it, shut it down or clear its whole configuration. Configure single objects and undo them with the no form`,'fail');
+    if(destroys!==null)note(v.pointer,`破坏性命令不派发：${identity.path} 命中执行器合约的破坏性命令声明（${destroys.message}；来源 ${contract.destructive!.source}@${contract.destructive!.sha256.slice(0,12)}，同参考实现的禁令）。测试环境是共享的，用例不重启、不关机、不整机清配；改用对象级的配置，用 no 形式撤销`,`a destructive command is not sent: ${identity.path} falls under what the contract declares as destructive (${destroys.english}; source ${contract.destructive!.source}@${contract.destructive!.sha256.slice(0,12)}, the same ban as in the reference implementation). The test environment is shared: a case does not restart it, shut it down or clear its whole configuration. Configure single objects and undo them with the no form`,'fail');
     else if(!a.effects.some(e=>e.commands!==undefined?scopeAllows(contract,e,identity.path)&&e.commands.some(i=>!isCommandTemplate(identity)&&identityKey(replacedIdentity(i,slots))===identityKey(identity)):scopeAllows(contract,e,identity.path))){
      const unresolved=isCommandTemplate(identity)&&a.effects.some(effect=>scopeAllows(contract,effect,identity.path)&&effect.commands?.some(candidate=>definitionKey(candidate)===definitionKey(identity)));
      const outside='the complete command is not within both the command_scope and the listed commands that the contract allows';
@@ -110,7 +110,7 @@ export function typedAddressUses(contract:RuntimeContract,profile:RuntimeProfile
  // Flat callers keep their existing boundary; a block carrier must be lowered even when its steps is empty.
  if(slots.blocks?.length){
   const parsed=readSlots(slots);
-  if(!parsed.ok)throw new CallFailure("invalid_parameters", '类型化地址检查需要完整结构计划：'+parsed.problems.map(problem=>problem.pointer+' '+problem.message).join('；'), "按返回的问题位置修正完整 blocks 结构计划，再执行类型化地址检查");
+  if(!parsed.ok)throw new CallFailure("invalid_parameters", '类型化地址检查需要结构完整的自动化用例：'+parsed.problems.map(problem=>problem.pointer+' '+problem.message).join('；'), "按返回的问题位置修正自动化用例的 blocks 结构，再执行类型化地址检查");
   slots=parsed.slots;
  }
  const resolved=planCommands(contract,profile,slots,catalog,executionContext);

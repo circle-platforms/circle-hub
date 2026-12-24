@@ -62,7 +62,7 @@ test('a source that is an address of an adapted command of the recomposition rec
     `看到：{"case":"${PLACEHOLDER}","bed":"${ON}"}`,
     `允许：${AUTHORED}`,
     '作者动作 a2 的改写命令“show demo peer 203.0.113.9”（/test_inputs/actions/1/adaptation/commands/0）',
-    `下一步：从写着 ${PLACEHOLDER} 的那条地址绑定里去掉 author_case_literal（发送格式的自动化用例里，是 replacements 里的那一行）；命令照旧写 \${addr:<key>}，程序把它换成 ${ON}（该改写命令在计划里就是“show demo peer ${ON}”）；author_case_literal 只写作者写过的地址`);
+    `下一步：从写着 ${PLACEHOLDER} 的那条地址绑定里去掉 author_case_literal（发送格式的自动化用例里，是 replacements 里的那一行）；命令照旧写 \${addr:<key>}，程序把它换成 ${ON}（该改写命令在自动化用例里就是“show demo peer ${ON}”）；author_case_literal 只写作者写过的地址`);
   lacks(row.statement,'a3','198.51.100.77','ipv4:','直接写入','删掉这一行');
 });
 
@@ -115,7 +115,7 @@ test('an address the record does not hold, or a case with no record, keeps the p
 test('an IPv6 address is matched by its value whatever its notation, and the command of the record is shown with the bed address in its place',()=>{
   const value=subjectOf(ON6,[{case:'2001:0DB8:0:0:0:0:0:1',bed:ON6}],recordOf({adapted:[adapted('a2',`show demo peer6 ${PLACEHOLDER6}`)]}),[]);
   const [row]=refusals(value);
-  has(row.statement,'2001:0DB8:0:0:0:0:0:1','重组记录里暂用的文档保留地址','作者动作 a2 的改写命令“show demo peer6 2001:db8::1”',`在计划里就是“show demo peer6 ${ON6}”`);
+  has(row.statement,'2001:0DB8:0:0:0:0:0:1','重组记录里暂用的文档保留地址','作者动作 a2 的改写命令“show demo peer6 2001:db8::1”',`在自动化用例里就是“show demo peer6 ${ON6}”`);
 });
 
 test('a source that is not a documentation address is still said to come from the record when the record holds it, without the documentation wording',()=>{
@@ -143,7 +143,7 @@ test('the refusal of a source is said to both readers: with a command of the rec
   const unnamed=recordOf({adapted:[adapted('a2',...[1,2,3].map(()=>'show demo peer 127.0.0.9'))]});delete (unnamed.test_inputs.actions[0] as {atom_id?:string}).atom_id;
   const cases:Array<[Parameters<typeof replacementSourceRefusal>[0],string,RegExp]>=[
     [{replacement:{case:PLACEHOLDER,bed:ON},index:0,allowed:[AUTHORED],catalog,record:recordOf({adapted:[adapted('a2',`show demo peer ${PLACEHOLDER}`)],open_issues:[{missing:`暂用 ${PLACEHOLDER}`}]})},
-      `替换的来源 ${PLACEHOLDER} 不是作者写过的地址，是重组记录里暂用的文档保留地址；位置：/slots/plan/0/data/replacements/0；${seen(PLACEHOLDER,ON)}；允许：${AUTHORED}；${rule}；${PLACEHOLDER} 出自重组记录：作者动作 a2 的改写命令“show demo peer ${PLACEHOLDER}”（/test_inputs/actions/0/adaptation/commands/0）；这是用例重组子代理填的文档保留地址，作者没有写过；重组记录的文字里也写了它：open_issues 第 1 条（/open_issues/0/missing）写着“暂用 ${PLACEHOLDER}”；${next(PLACEHOLDER,ON,`（该改写命令在计划里就是“show demo peer ${ON}”）`)}`,
+      `替换的来源 ${PLACEHOLDER} 不是作者写过的地址，是重组记录里暂用的文档保留地址；位置：/slots/plan/0/data/replacements/0；${seen(PLACEHOLDER,ON)}；允许：${AUTHORED}；${rule}；${PLACEHOLDER} 出自重组记录：作者动作 a2 的改写命令“show demo peer ${PLACEHOLDER}”（/test_inputs/actions/0/adaptation/commands/0）；这是用例重组子代理填的文档保留地址，作者没有写过；重组记录的文字里也写了它：open_issues 第 1 条（/open_issues/0/missing）写着“暂用 ${PLACEHOLDER}”；${next(PLACEHOLDER,ON,`（该改写命令在自动化用例里就是“show demo peer ${ON}”）`)}`,
       /reserved for documentation .*of the author's action a2\. .*\/open_issues\/0\/missing says "暂用 203\.0\.113\.9"\. Next: .*puts 192\.0\.2\.10 there \(in the plan this rewritten command is then "show demo peer 192\.0\.2\.10"\)/],
     [{replacement:{case:PLACEHOLDER,bed:ON},index:1,allowed:[],catalog,record:recordOf({open_issues:[{missing:'无关'},{next_action:`暂用 ${PLACEHOLDER} 示意`}]})},
       `替换的来源 ${PLACEHOLDER} 不是作者写过的地址，是重组记录里暂用的文档保留地址；位置：/slots/plan/0/data/replacements/1；${seen(PLACEHOLDER,ON)}；允许：无；${rule}；${PLACEHOLDER} 出自重组记录：open_issues 第 2 条（/open_issues/1/next_action）写着“暂用 ${PLACEHOLDER} 示意”，只在文字里，不在任何改写命令里；${next(PLACEHOLDER,ON)}`,

@@ -35,7 +35,7 @@ export function blockPointer(slots:PlanSlots,pointer:string):string{
  return pointer;
 }
 export function readBlockSlots(value:Record<string,unknown>):{ok:true;slots:PlanSlots}|{ok:false;problems:BlockProblem[]}{
- if(!schema(SHAPE).safeParse(value).success)return {ok:false,problems:[{pointer:'/blocks',message:'块计划不符合包声明的完整形状；按 slots.schema.json 修正，不能与 steps/expects 混写',english:'the block plan does not have the whole shape that slots.schema.json declares; blocks do not go together with steps or expects'}]};
+ if(!schema(SHAPE).safeParse(value).success)return {ok:false,problems:[{pointer:'/blocks',message:'分块的自动化用例不符合包声明的完整形状；按 slots.schema.json 修正，不能与 steps/expects 混写',english:'the block plan does not have the whole shape that slots.schema.json declares; blocks do not go together with steps or expects'}]};
  const blocks=value.blocks as Array<Record<string,any>>,criteria=Array.isArray(value.criteria)?value.criteria as Array<Record<string,any>>:[],steps:PlanStep[]=[],expects:PlanExpect[]=[],problems:BlockProblem[]=[];
  const meta:BlockMeta={raw:value,registers:new Map(),steps:new Map(),deferred:[]},ids=new Set<string>(),assertions=new Set<string>();
  const issue=(pointer:string,message:string,english:string,fix?:string)=>problems.push({pointer,message,english,...(fix===undefined?{}:{fix})});
@@ -53,7 +53,7 @@ export function readBlockSlots(value:Record<string,unknown>):{ok:true;slots:Plan
   if(raw.op==='found_times'&&(!Number.isSafeInteger(raw.count)||raw.count<1))issue(origin+'/count','次数断言必须有正整数 count','a found_times assertion needs a count, a whole number from 1');
   if(raw.op!=='found_times'&&raw.count!==undefined)issue(origin+'/count','只有次数断言可以写 count','only a found_times assertion takes a count');
   // A captured text is no pattern (block-runtime.ts), so nothing can be looked for beside it.
-  if(isNumberOp(raw.op)&&extra.register)issue(origin+'/op','数的检查只能写在计划给出的文字旁边，不能写在捕获的原文旁边',`${raw.op} looks beside a text that the plan writes, not beside a captured one`);
+  if(isNumberOp(raw.op)&&extra.register)issue(origin+'/op','数的检查只能写在自动化用例给出的文字旁边，不能写在捕获的原文旁边',`${raw.op} looks beside a text that the plan writes, not beside a captured one`);
   else for(const problem of rangeProblems(raw))issue(origin+'/'+problem.field,problem.message,problem.english);
   const written=raw.criterion?criteria.find(row=>row.id===raw.criterion):undefined;
   expects.push({id,origin,operator:raw.op,output:raw.output,text:raw.literal??raw.quote?.text??'',quote:raw.quote,after,expectation:raw.expectation,...(raw.count!==undefined?{count:raw.count}:{}),...(raw.min!==undefined?{min:raw.min,max:raw.max}:{}),...(raw.criterion?{criterion:raw.criterion,basis:'model_judgment',rationale:typeof written?.rationale==='string'&&written.rationale.trim()?written.rationale:'类型化判据由模型自写，状态未确认'}:{}),...extra});
@@ -110,7 +110,7 @@ export function readBlockSlots(value:Record<string,unknown>):{ok:true;slots:Plan
    if(!captured||captured.cell||!target||captured.step>=target||target>=steps.length)issue(at,'恢复必须引用改动前的捕获及前序配置块','a restore has to name a capture from before the change, and the earlier configuration block');
    if(captured&&captured.object!==call.object)issue(at,'捕获和恢复必须是同一设备对象','the capture and the restore have to be on the same device object');
    step.restore_for=target;step.input_register=block.register;
-   if(call.args.length!==1||call.args[0]!=='{}')issue(at+'/call/args','捕获还原只接收完整原文参数 {}，由声明的守卫方法核验后执行；不拼接或解析回显','a restore takes one argument only, {} for the whole captured text, and the declared guard method checks it before it runs. The echo is not joined or parsed');
+   if(call.args.length!==1||call.args[0]!=='{}')issue(at+'/call/args','捕获还原只接收完整原文参数 {}，由声明的守卫方法检查后执行；不拼接或解析回显','a restore takes one argument only, {} for the whole captured text, and the declared guard method checks it before it runs. The echo is not joined or parsed');
   }
  }
  const slots:PlanSlots={...(value.scripts!==undefined?{scripts:value.scripts as PlanSlots['scripts']}:{}),...(value.execution_requirements!==undefined?{execution_requirements:value.execution_requirements as PlanSlots['execution_requirements']}:{}),...(value.recomposition!==undefined?{recomposition:value.recomposition as PlanSlots['recomposition']}:{}),bucket:String(value.bucket),blocks:blocks,steps,expects,replacements:value.replacements as PlanSlots['replacements'],...(Object.hasOwn(value,'command_identities')?{command_identities:value.command_identities}:{}),...(value.block_context!==undefined?{block_context:value.block_context as Record<string,any>}:{}),...(value.criteria!==undefined?{criteria:value.criteria as Array<Record<string,any>>}:{}),...(value.obligations!==undefined?{obligations:value.obligations as Array<Record<string,any>>}:{})};

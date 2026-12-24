@@ -300,7 +300,7 @@ test('cases that last failed in different dispatches go into the unsuccessful vo
 
 test('a merged workbook names every plan run and refuses cases of another contract; the default stays one plan run', () => {
   const [a, b] = [planRun(PLAN1, [CASES[0]], []), planRun(PLAN2, [CASES[1]], [])].map((p) => satisfiedRecipes({ run: p.record, result: p.result, submission: p.submission, contract, profile, inventory })[0]);
-  assert.throws(() => generateWorkbookSet([a, b]), /共用同一执行器规则、配置、计划运行/);
+  assert.throws(() => generateWorkbookSet([a, b]), /共用同一执行器规则、配置、脚本编写运行/);
   assert.ok(generateWorkbookSet([a, b], { merged: true }).length > 0);
   assert.deepEqual(generateWorkbookSet([a]), generateWorkbookSet([a], { merged: true }));
   const other = { ...b, profile: { ...b.profile, device_count: b.profile.device_count + 1 } };

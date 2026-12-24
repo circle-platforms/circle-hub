@@ -274,7 +274,7 @@ export function parseManifest(input: unknown): ParsedManifest {
                     /[?#@:\\\x00-\x1f]/.test(file.path) || file.path.split('/').includes('..') ||
                     !Number.isSafeInteger(file.bytes) || Number(file.bytes) < 0 ||
                     typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)))) {
-                problems.push(problem(sat, '服务、文件或认证引用无效', 'the name of the service, its application, its file or its auth_ref is not valid', '核对环境清单中的服务声明'));
+                problems.push(problem(sat, '服务、文件或认证引用无效', 'the name of the service, its application, its file or its auth_ref is not valid', '检查环境清单中的服务声明'));
                 continue;
               }
               service.name = name;

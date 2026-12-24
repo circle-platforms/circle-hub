@@ -50,7 +50,7 @@ export function mapPlumbSequenceToFidelityRow(params: {
   } else { verdict = normalizedChoice === '未实现' ? 'unrealized' : 'changed'; notes.push(`${name} gate=reject，拒绝自动放行`); }
 
   if (verdict === 'preserved' && stepIndices.length === 0) {
-    throw new CallFailure('invalid_parameters', `${brief.item} 的测试步骤 ${authorStep.n} 缺确定的计划步骤对应（没有块的 author_step_refs 含 "${authorStep.n}"，也没有与它的 adapted_commands 整行相同的命令），不能把缺对应依据判成未实现；本条测试步骤编号：${brief.author_steps.map((step) => step.n).join('、')}`, `在实现这条测试步骤的块上写 author_step_refs:["${authorStep.n}"] 后重新运行`,
+    throw new CallFailure('invalid_parameters', `${brief.item} 的测试步骤 ${authorStep.n} 在自动化用例里没有能确定对应的步骤（没有块的 author_step_refs 含 "${authorStep.n}"，也没有与它的 adapted_commands 整行相同的命令），不能把缺对应依据判成未实现；本条测试步骤编号：${brief.author_steps.map((step) => step.n).join('、')}`, `在实现这条测试步骤的块上写 author_step_refs:["${authorStep.n}"] 后重新运行`,
       inEnglish(`${name} judged the test step ${authorStep.n} of ${brief.item} as kept, and no step of the plan can be named for it: none has "${authorStep.n}" in author_step_refs, and none runs a line of its adapted_commands unchanged. Test steps of this case: ${brief.author_steps.map((step) => step.n).join(', ')}`, `Write author_step_refs ["${authorStep.n}"] on the block or step that carries it out`));
   }
   if (partitioned.exemptSummaryLines.length > 0 && verdict === 'preserved') notes.push(partitioned.exemptSummaryLines.join('；'));
@@ -102,7 +102,7 @@ export function buildFidelityVerdictDocument(params: {
     for (const sub of literalSubstitutions) perStep.set(sub.step, [...(perStep.get(sub.step) ?? []), `${sub.name}（${sub.length} 个字符，出现 ${sub.occurrences} 次，SHA-256 前 12 位 ${sub.sha256_12}）`]);
     segments.push(`长字面量换名：${[...perStep].map(([step, r]) => `步骤 ${step} 的 ${r.join('、')}`).join('；')}，送 ${name} 的题面里逐字相同的长字面量写成了名字，原文只在题面的对照表里列一次，自动化用例和简报里的原文没有改`);
   }
-  segments.push(`依据 ${name}(${modelVersion}) 判断（状态未确认，决定者模型）${judge === 'jev' ? '；Jev 的回答一律只作参考，不自动放行，逐条交独立盲审' : ''}。`);
+  segments.push(`依据 ${name}(${modelVersion}) 判断（状态未确认，决定者模型）${judge === 'jev' ? '；Jev 的回答一律只作参考，不自动放行，逐条交独立审核' : ''}。`);
   return {
     steps: rows,
     disclosure: segments.join('；').slice(0, 8192),

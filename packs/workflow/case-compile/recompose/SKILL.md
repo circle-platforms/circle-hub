@@ -1,6 +1,6 @@
 ---
 name: recompose
-description: Recompose raw mind-map test cases into structured recomposed records with verbatim quotes, adapted executable commands, explicit preconditions, and open issues, either standalone or as stage 1 of case-compile. Triggers on Chinese phrases like “用例重组”, “重组测试用例”, “整理原始用例”, or “做一下用例重组”.
+description: Recompose raw mind-map test cases into structured recomposed records with verbatim quotes, adapted executable commands, explicit preconditions, and open issues, either standalone or as stage 1 of case-compile. Triggers on Chinese phrases like “用例重组”, “重组测试用例”, “整理测试用例”, or “做一下用例重组”.
 ---
 
 # Recompose

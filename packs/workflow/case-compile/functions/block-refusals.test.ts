@@ -26,7 +26,7 @@ const model=(change:Change)=>(doc:any)=>change(doc.runtime.block_model);
 test('what is wrong with the structure of a block plan has a text for each reader, and the pointer names the field',()=>{
  const criterion={id:'c',expectation:EXPECTED_REF,quote:quote(),kind:'literal',operator:'abs_found',literal:EXPECTED,rationale:' ',scope_root:BLOCK_ROOT};
  const broken:Array<[string,PlanSlots,Change,string]>=[
-  ['块计划不符合包声明的完整形状',kinds.CONFIG,d=>{delete d.blocks[0].call;},'/blocks'],
+  ['分块的自动化用例不符合包声明的完整形状',kinds.CONFIG,d=>{delete d.blocks[0].call;},'/blocks'],
   ['类型化判据必须有非空 rationale',kinds.CONFIG,d=>{d.criteria=[criterion];},'/criteria/0/rationale'],
   ['寄存器必须是区分大小写的 ASCII 标识符',kinds.CAPTURE,d=>{d.blocks[0].register='9bad';},'/blocks/0/register'],
   ['寄存器已经捕获',kinds.CAPTURE_COMPARE,d=>{d.blocks[1].register='baseline';},'/blocks/1/register'],
@@ -37,7 +37,7 @@ test('what is wrong with the structure of a block plan has a text for each reade
   ['number_before 要写 min 和 max',NUMBER,d=>{delete d.blocks[0].assertions[0].max;},'/blocks/0/assertions/0/max'],
   ['max 是 45，小于 min 的 60',NUMBER,d=>{Object.assign(d.blocks[0].assertions[0],{min:60,max:45});},'/blocks/0/assertions/0/max'],
   ['只有 number_before 和 number_after 可以写 min',kinds.OBSERVE_ASSERT,d=>{d.blocks[0].assertions[0].min=1;},'/blocks/0/assertions/0/min'],
-  ['数的检查只能写在计划给出的文字旁边',kinds.EXPECT_FROM,d=>{d.blocks[1].op='number_before';},'/blocks/1/op'],
+  ['数的检查只能写在自动化用例给出的文字旁边',kinds.EXPECT_FROM,d=>{d.blocks[1].op='number_before';},'/blocks/1/op'],
   ['块 id 不合式或重复',kinds.CONFIG,d=>{d.blocks[1].id='configure';},'/blocks/1/id'],
   ['description 是这一块的一句单行描述',kinds.CONFIG,d=>{d.blocks[0].description='two\nlines';},'/blocks/0/description'],
   ['捕获比较必须引用前序两个不同的捕获',kinds.CAPTURE_COMPARE,d=>{d.blocks[2].left='second';},'/blocks/2'],
@@ -73,9 +73,9 @@ test('what the executor or the runner contract lacks for a block has a text for 
  const none:Change=()=>{};
  const lacking:Array<[string,PlanSlots,Change,Change?,unknown?]>=[
   ['缺已发布 block-runtime 能力',kinds.CONFIG,none,p=>{p.block_model=false;}],
-  ['缺该调用产生完整原文输出的运行器声明',kinds.CONFIG,model(m=>{m.output_methods=[];})],
-  ['捕获寄存器与运行器对象或保留命名冲突',changed(kinds.CAPTURE,d=>{d.blocks[0].register='synthetic_internal';}),none],
-  ['缺运行器保留寄存器闭集',kinds.CAPTURE,model(m=>{delete m.reserved_registers;})],
+  ['缺该调用产生完整原文输出的执行器声明',kinds.CONFIG,model(m=>{m.output_methods=[];})],
+  ['捕获寄存器与执行器对象或保留命名冲突',changed(kinds.CAPTURE,d=>{d.blocks[0].register='synthetic_internal';}),none],
+  ['缺执行器保留寄存器闭集',kinds.CAPTURE,model(m=>{delete m.reserved_registers;})],
   ['缺 H 列原文捕获能力',kinds.CAPTURE,model(m=>{m.capture_registers=false;})],
   ['取格方法只能用于 SELECT_CELL',kinds.CONFIG,model(m=>{m.cell_methods=[{object:'ORBIT_0',method:'command'}];})],
   ['SLEEP 必须精确对应本轮允许的 wait 调用',changed(kinds.SLEEP,d=>{d.blocks[0].call=call();}),none],
@@ -153,7 +153,7 @@ test('what is wrong with the preconditions, the responders and the assertions of
  bothTexts(row('responders',{kind:'undetermined'}),'模型检查来源和请求链后补明确应答者');
  assert.match(bothTexts(row('responders',{kind:'undetermined',missing:'不知道谁应答',next_action:'读取拓扑'}),'不知道谁应答；下一步：读取拓扑'),/: "不知道谁应答"\. Next: "读取拓扑"$/);
  bothTexts(row('responders',{kind:'fixture',ref:'observe'}),'案内 fixture 必须指向本次观察之前已安排的步骤');
- bothTexts(row('responders',{kind:'bed_service',ref:'nobody'}),'床服务应答者没有冻结服务声明');
+ bothTexts(row('responders',{kind:'bed_service',ref:'nobody'}),'测试环境服务的应答者没有冻结服务声明');
  bothTexts(graphGaps(slots=>{slots.block_context.responders[0].kind='bed_service';},null),'缺冻结测试环境服务清单');
  bothTexts(graphGaps(slots=>{slots.expects[0].output='configure';}),'断言必须明确指向产生原文的观察');
  bothTexts(row('responders',{output:'source_text'}),'它是观察块 source 的保存名','"source_text"','source');
@@ -197,13 +197,13 @@ test('what the expected results of a block plan lack has a text for each reader'
  bothTexts(check(slots=>{slots.expects[0].quote={...words,text:'标题'};}),'断言 quote 必须逐字来自本用例该预期结果节点','quote');
  bothTexts(check(slots=>{slots.expects[0].text=' SYNTH-SIG';}),'字面断言必须合单行取值规则');
  bothTexts(check(undefined,[{...node,declaration:{op:'like',literal:'x'}}]),'作者字面声明格式未检查');
- bothTexts(check(undefined,[{...node,declaration:{op:'found',literal:'x'}}]),'计划不能更换作者已明确声明的算子、字面、次数或范围');
+ bothTexts(check(undefined,[{...node,declaration:{op:'found',literal:'x'}}]),'自动化用例不能更换作者已明确声明的算子、字面、次数或范围');
  bothTexts(check(slots=>{slots.criteria=[];}),'缺唯一的类型化判据','literal / count / capture_relation','rationale','description');
  assert.match(bothTexts(check(slots=>{slots.criteria[0].kind='count';}),'类型化判据的来源、类型或取值不等于本断言声明'),/^the criterion "c_sig" has to repeat this assertion: kind received "count", and the assertion has "literal"$/);
  assert.match(bothTexts(check(slots=>{slots.criteria[0].operator='found';delete slots.criteria[0].literal;}),'类型化判据的来源、类型或取值不等于本断言声明'),/has to repeat this assertion: operator received "found", and the assertion has "abs_found"; literal received nothing, and the assertion has "SYNTH-SIG"$/);
  const ranged=(most:number):Change=>slots=>{Object.assign(slots.expects[0],{operator:'number_before',min:45,max:60});Object.assign(slots.criteria[0],{operator:'number_before',min:45,max:most});};
  assert.deepEqual(check(ranged(60)),[]);assert.match(bothTexts(check(ranged(600)),'类型化判据的来源、类型或取值不等于本断言声明'),/has to repeat this assertion: max received 600, and the assertion has 60$/);
- const declared=(max:number)=>[{...node,declaration:{op:'number_before',literal:'SYNTH-SIG',min:45,max}}];assert.deepEqual(check(ranged(60),declared(60)),[]);bothTexts(check(ranged(60),declared(50)),'计划不能更换作者已明确声明的算子、字面、次数或范围');
+ const declared=(max:number)=>[{...node,declaration:{op:'number_before',literal:'SYNTH-SIG',min:45,max}}];assert.deepEqual(check(ranged(60),declared(60)),[]);bothTexts(check(ranged(60),declared(50)),'自动化用例不能更换作者已明确声明的算子、字面、次数或范围');
  // An absent text needs no criterion of its own. Where it is all an output is checked for, the outcome names it: check-plan.ts asks its writer for more.
  const absent=(more:Record<string,unknown>={}):Change=>slots=>{slots.expects.push({...slots.expects[0],id:'a_none',operator:'not_found',text:'SYNTH-ERROR',criterion:undefined,...more});slots.obligations[0].assertions.push('a_none');};
  const outcome=(change:Change)=>{const slots=slotsOf(good());change(slots);return checkBlockExpected(slots,[node],undefined,'synthetic-case')[0]!;};

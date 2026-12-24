@@ -88,7 +88,7 @@ test('a blank as separator is refused as before, and what it says next is what t
  assert.deepEqual(said(ALL).map(row=>row.pointer),['/blocks/1/table/separator','/blocks/3/table/separator']);
  assert.match(said(ALL)[0]!.message,/gets "", not the separator you wrote\. Next: .*; where only blanks divide the columns, write format blanks with an empty separator$/);
  assert.match(said()[0]!.message,/where only blanks divide the columns, no notation takes the cell: /);
- saidToBoth([cellSelectionValueProblem({keyword:'separator'},' ',ALL)!],['看到分隔符 " "（全是空白，1 个字符）：首尾带空白；运行器读 G 里的关键字值时会去掉首尾空白，传给取格方法的会是 ""，不是你写的分隔符；下一步：改用设备输出里实际出现、首尾不带空白的分隔符；输出只靠空白分列时，format 写 blanks，分隔符留空']);
+ saidToBoth([cellSelectionValueProblem({keyword:'separator'},' ',ALL)!],['看到分隔符 " "（全是空白，1 个字符）：首尾带空白；执行器读 G 里的关键字值时会去掉首尾空白，传给取格方法的会是 ""，不是你写的分隔符；下一步：改用设备输出里实际出现、首尾不带空白的分隔符；输出只靠空白分列时，format 写 blanks，分隔符留空']);
  for(const formats of [ALL,undefined])assert.equal(/no notation takes the cell/.test(cellSelectionValueProblem({where:0},'where 1=x ',formats)!.english!),formats===undefined);
 });
 

@@ -118,7 +118,7 @@ export function replacementSourceRefusal(input: ReplacementInput): Refusal {
   }
   // The way out of a draft: the address itself never goes into a command there, that is refused (forbidden_bed_literal).
   const shown = commands[0]?.fixed;
-  const next = `从写着 ${source} 的那条地址绑定里去掉 author_case_literal（发送格式的自动化用例里，是 replacements 里的那一行）；命令照旧写 \${addr:<key>}，程序把它换成 ${addressKey(bed) === null ? '测试环境的地址' : bed}${shown === undefined ? '' : `（该改写命令在计划里就是“${shown}”）`}；author_case_literal 只写作者写过的地址，没有就不写`;
+  const next = `从写着 ${source} 的那条地址绑定里去掉 author_case_literal（发送格式的自动化用例里，是 replacements 里的那一行）；命令照旧写 \${addr:<key>}，程序把它换成 ${addressKey(bed) === null ? '测试环境的地址' : bed}${shown === undefined ? '' : `（该改写命令在自动化用例里就是“${shown}”）`}；author_case_literal 只写作者写过的地址，没有就不写`;
   const same = { place: input.place ?? `${PLAN_DATA}/replacements/${index}`, seen: shownValue({ case: source, bed }), allowed };
   return {
     message: refusalText({ ...same, also, next,

@@ -70,7 +70,7 @@ export function captureLifecycleGaps(contract:RuntimeContract,profile:RuntimePro
    document:'contract',
    pointer:`/steps/${open.stepIndex}`,
    verdict:'fail',
-   message:`对象 ${open.object} 在第 ${open.stepIndex+1} 步（/steps/${open.stepIndex}）开启的抓包会话 handle=${shownValue(open.handle)} 在计划结束前未调用 capture_stop 关闭`,
+   message:`对象 ${open.object} 在第 ${open.stepIndex+1} 步（/steps/${open.stepIndex}）开启的抓包会话 handle=${shownValue(open.handle)} 在自动化用例结束前未调用 capture_stop 关闭`,
    english:`the capture session handle=${shownValue(open.handle)} that ${open.object} starts at ${placeOf(slots,open.stepIndex)} is still open at the end of the plan: no capture_stop closes it`,
   });
  }
@@ -90,7 +90,7 @@ export function responderOutputGaps(slots:PlanSlots,seats:readonly string[]=[]):
    :saved?.cell?say(`；它是块 ${saved.block}（${kindOf(saved.block)}）保存的单格，不是观察块`,`; ${quoted(value)} is the cell that the block ${saved.block} (${kindOf(saved.block)}) saves, no observation block`)
    :named!==undefined?say(`；它是块 ${named}（${kindOf(named)}）的 id，但该块不产生设备原文，不是观察块`,`; ${named} is a ${kindOf(named)} block, which returns no device output and is no observation block`):UNSAID;
   const ref=row?.kind==='device'&&seats.length&&!seats.includes(row.ref)?say(`；另外 kind=device 的 ref 要填冻结设备座位（${seats.join('、')}），这一条的 ref 是 ${quoted(row.ref)}`,`; besides, the ref of kind=device is one of the frozen device seats (${seats.join(', ')}), and here it is ${quoted(row.ref)}`):UNSAID;
-  return [{document:'blocks',pointer:`/block_context/responders/${index}/output`,verdict:'fail' as const,requested_output:value,allowed_output_ids:ids,...(expected!==undefined?{expected_output:expected}:{}),message:`应答者 output 写的是 ${quoted(value)}，它不是本条任何观察块的 id；output 要填产生设备原文的观察块的 id，不是保存名或设备名；本条的观察块 id：${listed.message}${why.message}${ref.message}；不自动改写计划`,
+  return [{document:'blocks',pointer:`/block_context/responders/${index}/output`,verdict:'fail' as const,requested_output:value,allowed_output_ids:ids,...(expected!==undefined?{expected_output:expected}:{}),message:`应答者 output 写的是 ${quoted(value)}，它不是本条任何观察块的 id；output 要填产生设备原文的观察块的 id，不是保存名或设备名；本条的观察块 id：${listed.message}${why.message}${ref.message}；程序不改写自动化用例`,
    english:`the \`output\` of this responder is ${quoted(value)}, the id of no observation block of this plan. It takes the id of a block that returns device output, not a saved name and not the name of a device; the observation blocks of this plan: ${listed.english}${why.english}${ref.english}; the program does not rewrite the plan`}];
  });
 }
@@ -121,13 +121,13 @@ function causalEdgeText(slots:PlanSlots,meta:BlockMeta,link:{from:string;to:stri
   also:[...(fromWrong&&toWrong?[ends[language]]:[]),...(fromWrong?[]:[blocks])],
   next:next[language],
  });
- return refusal(form('message','因果边必须由已有步骤指向不早于它的原文观察，这一条不是：',`本条的块 id（按计划顺序）：${listed(all,MAX_LISTED)}`,'；'),
+ return refusal(form('message','因果边必须由已有步骤指向不早于它的原文观察，这一条不是：',`本条的块 id（按自动化用例里的顺序）：${listed(all,MAX_LISTED)}`,'；'),
   form('english','a causal link goes from a step of the plan to an observation of raw output at or after it, and this one does not: ',`The ids of the blocks of this plan, in its order: ${listedEnglish(all,MAX_LISTED)}`,'; '));
 }
 // The edge as a draft writes it: the program slices the words from the locator, and a draft that has quote.text is refused.
 const edgeOf=(from:string,to:Told):Told=>say(`{"from":"${from}","to":"<${to.message}>","locator":{"reference":"<引用>","line_range":[<首行>,<末行>]}}`,`{"from":"${from}","to":"<${to.english}>","locator":{"reference":"<reference>","line_range":[<first line>,<last line>]}}`);
 // The undo of a device command is written by the program after the last block, so a draft that has it gives a configuration nobody looks at.
-const UNDO_BY_PROGRAM=say('撤销设备配置的命令由程序写在计划末尾，草稿里不写，也没有 cleanup 字段；撤销命令在命令树里有几种写法的，对的那条写在 manual_cleanup_blocks，cleanup_mode 写 manual','The program writes the commands that undo a device configuration at the end of the plan: a draft has none of them and no `cleanup` field; an undo that has more than one form in the command tree goes into manual_cleanup_blocks, with cleanup_mode manual');
+const UNDO_BY_PROGRAM=say('撤销设备配置的命令由程序写在自动化用例末尾，草稿里不写，也没有 cleanup 字段；撤销命令在命令树里有几种写法的，对的那条写在 manual_cleanup_blocks，cleanup_mode 写 manual','The program writes the commands that undo a device configuration at the end of the plan: a draft has none of them and no `cleanup` field; an undo that has more than one form in the command tree goes into manual_cleanup_blocks, with cleanup_mode manual');
 function missingEdgeText(slots:PlanSlots,meta:BlockMeta,links:Array<{from:string;to:string}>,step:PlanStep,index:number):Told{
  const id=String(step.id),later=observationsFrom(slots,index),call=`${step.object}.${step.method}`;
  const why=(to:string):Told=>{const at=meta.steps.get(to);return at===undefined?say('终点不是本条任何步骤块的 id','its end is the id of no step block of this plan'):!slots.steps[at-1]!.output?say(`终点是 ${kindOf(slots,to)} 块，不是观察块`,`its end is a ${kindOf(slots,to)} block, no observation block`):say('终点排在它前面','its end stands before it');};
@@ -195,7 +195,7 @@ export function blockGraphGaps(contract:RuntimeContract,profile:RuntimeProfile,s
   if(!TABLE.responder_kinds.includes(row.kind))note(at,'应答者类型不在包声明闭集中','the `kind` of this responder is not in the closed set that the pack declares',true);
   else if(row.kind==='undetermined')note(at,(row.missing??'应答者未定')+'；下一步：'+(row.next_action??'模型检查来源和请求链后补明确应答者'),`the responder is undetermined${row.missing==null?'':`: ${quoted(row.missing)}`}. Next: ${row.next_action==null?'check the sources and the request chain, then name the responder':quoted(row.next_action)}`);
   else if(row.kind==='fixture'){const source=meta.steps.get(row.ref),target=meta.steps.get(step.id!);if(!source||!target||source>=target)note(at,'案内 fixture 必须指向本次观察之前已安排的步骤','the `ref` of a fixture is the id of a step of this plan that stands before this observation',true);}
-  else if(row.kind==='bed_service'){if(!Array.isArray(services))note(at,'缺冻结测试环境服务清单；下一步：补绑定 inventory 后重新验证','the frozen list of the services of the test environment is missing. Next: bind the inventory, then check again');else if(!services.some(service=>isRecord(service)&&service.host===row.ref))note(at,'床服务应答者没有冻结服务声明','the `ref` of this bed_service is the host of no service that the frozen inventory declares',true);}
+  else if(row.kind==='bed_service'){if(!Array.isArray(services))note(at,'缺冻结测试环境服务清单；下一步：补绑定 inventory 后重新验证','the frozen list of the services of the test environment is missing. Next: bind the inventory, then check again');else if(!services.some(service=>isRecord(service)&&service.host===row.ref))note(at,'测试环境服务的应答者没有冻结服务声明','the `ref` of this bed_service is the host of no service that the frozen inventory declares',true);}
  }
  for(const [index,expect]of slots.expects.entries())if(!observations.some(row=>row.step.id===expect.output))note(expect.origin??'/expects/'+index,'断言必须明确指向产生原文的观察，等待和配置不是输出','an assertion names an observation that returns raw output; a wait or a configuration is no output',true);
  gaps.push(...responderOutputGaps(slots,[...new Set(profile.seats.map(seat=>seat.device))]));
