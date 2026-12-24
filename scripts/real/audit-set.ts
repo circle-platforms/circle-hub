@@ -1,5 +1,5 @@
 // Measures the audit of plans on plans whose faults are known: with the text in force and with a new one, before a text of the audit changes. A plan goes back to its writer only when two auditors refuse it,
-// so what counts is how many faulty plans two of them send back and how many sound ones. On 2026-12-24 one rule of the auditors was turned round twice within a day, the second time without a number.
+// so what counts is how many faulty plans two of them send back and how many sound ones. From 23 to 24 December 2026 one rule of the auditors was turned round within 14 hours, without a number.
 //   node scripts/real/audit-set.ts run --set <folder> --out <folder> --circle <folder> --home <folder> --model <id> [--tree <checkout>] [--width 12] [--only <id,id>] [--both]
 //   node scripts/real/audit-set.ts report --set <folder> --out <folder> [--against <results.json of another text>]
 //   node scripts/real/audit-set.ts collect --set <folder> --work <copy of the work folder of a compile> --group <name>
@@ -42,7 +42,7 @@ export function tally(labels: Readonly<Record<string, Label>>, audits: readonly 
   return [...rows.values()];
 }
 
-const TRUTH: Readonly<Record<Truth, string>> = { fault: '有毛病', sound: '没有毛病', disputed: '有争议', passed: '上机通过过，没有标注' };
+const TRUTH: Readonly<Record<Truth, string>> = { fault: '有毛病', sound: '没有毛病', disputed: '有争议', passed: '测试执行通过过，没有标注' };
 const names = (ids: readonly string[]): string => (ids.length ? ids.join('、') : '无');
 /** For the people who decide on the text: the numbers, the plans where the audit and the label differ with the words of the auditors, and what differs from the text before. */
 export function reportLines(labels: Readonly<Record<string, Label>>, results: Results, before?: Results): string[] {
@@ -55,7 +55,7 @@ export function reportLines(labels: Readonly<Record<string, Label>>, results: Re
     `有毛病的计划：退回 ${sum('fault', 'back')} 份，放行 ${sum('fault', 'released')} 份，没有判完 ${sum('fault', 'open')} 份。单个审核员退回 ${single('fault')} 次。`,
     `没有毛病的计划：误退 ${sum('sound', 'back')} 份，放行 ${sum('sound', 'released')} 份，没有判完 ${sum('sound', 'open')} 份。单个审核员误退 ${single('sound')} 次。`,
     ...rows.map((row) => `  ${row.group}（${TRUTH[row.truth]}，${row.plans} 份）：退回 ${row.back.length}，放行 ${row.released.length}${row.open.length ? `，没有判完 ${row.open.length}` : ''}；单个审核员退回 ${row.refused}/${row.audits}`),
-    `有毛病却放行的：${names(missed)}`, `没有毛病却退回的：${names(returned)}`, ...(rows.some((row) => row.truth === 'passed') ? [`上机通过过、没有标注，两位都退回的：${names(unlabelled)}`] : []),
+    `有毛病却放行的：${names(missed)}`, `没有毛病却退回的：${names(returned)}`, ...(rows.some((row) => row.truth === 'passed') ? [`测试执行通过过、没有标注，两位都退回的：${names(unlabelled)}`] : []),
     ...(before ? [`和 ${before.pack}（提交 ${before.commit}）相比，结果不同的 ${changed.length} 份：`, ...changed.map((line) => `  ${line}`)] : []),
     ...(missed.length || returned.length || unlabelled.length ? ['请逐份看这些审核员的原话，再决定是审核文字不对，还是计划或标注不对：', ...[...missed, ...returned, ...unlabelled].flatMap((id) => wrong(id).map((one) => `  ${id} 第 ${one.n} 位（${one.back ? '退回' : '放行'}）：${one.why}`))] : []),
   ];
@@ -144,7 +144,7 @@ async function collect(set: string, work: string, group: string, tree: string): 
     labels[id] = { group, truth: 'passed' }; added++;
   }
   write(join(set, 'labels.json'), JSON.stringify(labels, null, 1) + '\n');
-  console.log(`加进 ${added} 份上机通过过的计划；这份编译共 ${state.cases.length} 条用例`);
+  console.log(`加进 ${added} 份测试执行通过过的计划；这份编译共 ${state.cases.length} 条用例`);
 }
 
 export async function main(argv: readonly string[]): Promise<number> {
