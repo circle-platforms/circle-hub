@@ -26,7 +26,7 @@ function jobs(sessionBytes: Uint8Array = session) {
   return { schema: 'run-jobs@1', run: RUN, jobs: [{ job: 'c'.repeat(64), verification_run: RUN, plan_run: PLAN, items: ['990000000000000301', '990000000000000302'], sha256: 'd'.repeat(64), ended: 'done', outcome: 'effective', frozen: false, result: `src:${'9'.repeat(64)}`, device_return: ref(deviceReturn),
     rows: [{ item: '990000000000000301', verdict: 'fail', evidence: { log: ref(log), sessions: { 'dev-a.txt': ref(sessionBytes), '../escape.txt': ref(held) } } }, { item: '990000000000000302', verdict: 'pass' }] }] };
 }
-async function hub(answer: unknown, served: Uint8Array[], forbidden: Uint8Array[] = [], plan?: { record: unknown; result: unknown; submission: unknown }) {
+async function hub(answer: unknown, served: Uint8Array[], forbidden: Uint8Array[] = [], plan?: { record: unknown; result: unknown; submission: unknown }, times?: { opened: string; ended: Record<string, string> }) {
   const bytes = new Map(served.map((b) => [sha256(b), b])), denied = new Set(forbidden.map((b) => sha256(b)));
   const server = createServer((request, response) => {
     if (request.headers.authorization !== `Bearer ${TOKEN}`) { response.statusCode = 401; response.end(); return; }
@@ -36,6 +36,8 @@ async function hub(answer: unknown, served: Uint8Array[], forbidden: Uint8Array[
       if (now === null) { response.statusCode = 503; response.end('稍后\n'); return; }
       response.end(JSON.stringify(now)); return;
     }
+    if (times && url === `/run-export/${RUN}/run`) { response.end(JSON.stringify({ schema: 'run-export@1', run: { run: RUN, started_at: times.opened } })); return; }
+    if (times && url === `/run-export/${RUN}/jobs?version=2`) { response.end(JSON.stringify({ schema: 'run-jobs@2', run: RUN, jobs: Object.entries(times.ended).map(([job, ended_at]) => ({ job, ended_at })) })); return; }
     if (plan && url === `/run-export/${PLAN}`) { response.end(JSON.stringify({ schema: 'run-export@1', run: plan.record, result: plan.result, submission: plan.submission })); return; }
     const source = /^\/run-export\/run_\w+\/sources\/([0-9a-f]{64})$/.exec(url);
     if (source && denied.has(source[1])) { response.statusCode = 403; response.end('不给\n'); return; }
@@ -74,6 +76,18 @@ test('the device return, every saved log and session land as checked files; a wi
   assert.equal(JSON.parse(done.stdout).response.withheld.length, 1);
   assert.deepEqual(index.jobs[0].rows[0].syntax_rejected, [], 'sessions read, no lone caret in them');
   assert.equal('syntax_rejected' in index.jobs[0].rows[1], false, 'a row without sessions has nothing to read');
+  assert.equal(index.ran, undefined, 'this Hub does not say when the job began and ended');
+});
+
+test('the index says when the job began and ended at the Hub, for logs that have no times: it began when the run was opened, or when the job before it had ended', async (t) => {
+  const own = 'c'.repeat(64), opened = '2026-12-24T10:00:00.000Z', to = '2026-12-24T10:39:00.000Z', before = '2026-12-24T10:04:00.000Z';
+  const ranAt = async (ended: Record<string, string>): Promise<unknown> => {
+    const h = await hub(jobs(), [deviceReturn, log, session], [held], undefined, { opened, ended }); t.after(h.close);
+    const out = join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns');
+    assert.equal((await run(h.url, out)).code, 0);
+    return JSON.parse(await readFile(join(out, 'index.json'), 'utf8')).ran;
+  };
+  assert.deepEqual([await ranAt({ [own]: to }), await ranAt({ ['e'.repeat(64)]: before, [own]: to }), await ranAt({ ['e'.repeat(64)]: before })], [{ from: opened, to }, { from: before, to }, undefined]);
 });
 
 test('a command the device answered with a lone caret is listed for its row with the session, the word under the caret and the prompt', async (t) => {

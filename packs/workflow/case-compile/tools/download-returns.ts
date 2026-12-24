@@ -341,7 +341,12 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       }
       index.push({ outcome: job.outcome, missing_facts: job.missing_facts ?? [], ...(job.member_missing_facts ? { member_missing_facts: job.member_missing_facts } : {}), next_action: job.next_action ?? null, job: job.job, plan_run: job.plan_run, workbook_sha256: job.sha256, ended: job.ended, device_return: deviceReturn, ...(abort ? { aborted: abort } : {}), rows });
     }
-    outputs.push({ name: 'index.json', bytes: json({ schema: 'device-returns@1', format: RETURNS_FORMAT, run: args.run, jobs: index, withheld, pass_review: passReview }) });
+    // The logs of some environments have no clock. The Hub says when the run was opened to hand its workbook in, and when each of its jobs ended; the one that ran began after those before it. What a Hub does not say is left out.
+    const theRan = ranJob(jobs), said = async (path: string): Promise<unknown> => { try { return JSON.parse(new TextDecoder().decode(await getRetrying(`${origin}/run-export/${args.run}/${path}`, bearer, { ...readRetry, maxWaitMs: 0 }))); } catch { return null; } };
+    const [record, timed] = theRan === undefined ? [null, null] : [await said('run'), await said('jobs?version=2')];
+    const ends = isRecord(timed) && Array.isArray(timed.jobs) ? timed.jobs.filter(isRecord).flatMap((job) => (typeof job.ended_at === 'string' ? [{ job: job.job, at: job.ended_at }] : [])) : [], to = ends.find((one) => one.job === theRan?.job)?.at;
+    const opened = isRecord(record) && isRecord(record.run) && typeof record.run.started_at === 'string' ? record.run.started_at : undefined, from = to === undefined || opened === undefined ? undefined : [opened, ...ends.map(({ at }) => at).filter((at) => at < to)].sort().at(-1);
+    outputs.push({ name: 'index.json', bytes: json({ schema: 'device-returns@1', format: RETURNS_FORMAT, run: args.run, jobs: index, ...(from === undefined ? {} : { ran: { from, to } }), withheld, pass_review: passReview }) });
     for (const { name } of outputs) await mkdir(join(args.out, name, '..'), { recursive: true, mode: 0o700 });
     for (const { name, bytes } of outputs) await writeFile(join(args.out, name), bytes, { flag: 'wx', mode: 0o600 });
     const ended = jobs.map((job) => job.ended ?? 'running');
