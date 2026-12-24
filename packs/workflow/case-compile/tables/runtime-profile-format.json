@@ -13,6 +13,7 @@
   ],
   "header_columns": 9,
   "max_preparation_calls": 32,
+  "job_seconds": 2400,
   "manifest_device_types": [
     "load-balancer",
     "router",

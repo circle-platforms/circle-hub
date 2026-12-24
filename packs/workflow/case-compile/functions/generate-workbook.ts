@@ -126,15 +126,9 @@ export interface GeneratedWorkbookResult {
   moved_text?: string;
 }
 
-export async function generateWorkbookFile(input: {
-  runDir: string;
-  resultPath: string;
-  submissionPath: string;
-  outPath: string;
-  contractPath?: string;
-  profilePath?: string;
-  inventoryPath?: string;
-}): Promise<GeneratedWorkbookResult> {
+interface RunFiles { runDir: string; resultPath: string; submissionPath: string; contractPath?: string; profilePath?: string; inventoryPath?: string }
+/** The recipes of the plans that the Hub has judged correct in a downloaded run. */
+export async function recipesOfFiles(input: RunFiles): Promise<GenerationInput[]> {
   const run = resolveRun(input.runDir);
   const runPath = run.file.lexical, directory = run.directory.lexical;
   const hasManifest = await lstat(join(directory, 'sources.json')).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; });
@@ -147,8 +141,10 @@ export async function generateWorkbookFile(input: {
     return path !== undefined ? readSubmittedFileBytes(path, slot) : readSourceBytes(directory, slot);
   };
   const [runBytes, result, submission, contract, profile, inventory] = await Promise.all([readRunFileBytes(runPath, 'run'), readRunFileBytes(input.resultPath, 'result'), readRunFileBytes(input.submissionPath, 'submission'), sourceBytes('contract'), sourceBytes('profile'), sourceBytes('inventory')]);
-  const recipes = satisfiedRecipes({ run: parseSubmittedJson('run', runPath, runBytes, '重新检查后生成工作簿'), result: parseSubmittedJson('result', input.resultPath, result, '重新检查后生成工作簿'), submission: parseSubmittedJson('submission', input.submissionPath, submission, '重新检查后生成工作簿'), contract, profile, inventory });
-  const bytes = generateWorkbookSet(recipes);
+  return satisfiedRecipes({ run: parseSubmittedJson('run', runPath, runBytes, '重新检查后生成工作簿'), result: parseSubmittedJson('result', input.resultPath, result, '重新检查后生成工作簿'), submission: parseSubmittedJson('submission', input.submissionPath, submission, '重新检查后生成工作簿'), contract, profile, inventory });
+}
+export async function generateWorkbookFile(input: RunFiles & { outPath: string }): Promise<GeneratedWorkbookResult> {
+  const recipes = await recipesOfFiles(input), bytes = generateWorkbookSet(recipes);
   await writeFile(input.outPath, bytes, { flag: 'wx', mode: 0o600 });
   const moved = volumeOrder(recipes).moved, titles = new Map(recipes.map((recipe) => [recipe.fields.autoid, recipe.fields.title] as const));
   return { sha256: sha256(bytes), generator: GENERATOR, bytes: bytes.length, ...(moved.length ? { moved_tail: moved, moved_text: movedText(moved, titles) } : {}) };

@@ -22,6 +22,11 @@
       "%JEV_API_KEY%"
     ],
     "apart": [],
+    "whole": [
+      "%HUB_TOKEN%",
+      "%PLUMB_API_KEY%",
+      "%JEV_API_KEY%"
+    ],
     "reopen": [
       "%HUB_TOKEN%",
       "%PLUMB_API_KEY%",
@@ -209,6 +214,22 @@
       "type": "path"
     },
     {
+      "name": "said",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<answer of the Hub>",
+      "type": "text"
+    },
+    {
+      "name": "cases",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<item,...>",
+      "type": "text"
+    },
+    {
       "name": "waiting",
       "required": false,
       "kind": "string",
@@ -309,7 +330,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<nothing_delivered|not_opened>",
+      "placeholder": "<nothing_delivered|not_opened|cut|refused>",
       "type": "text"
     },
     {

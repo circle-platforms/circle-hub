@@ -5,18 +5,15 @@
 //   1. readScopeReceipt, readScopeInput   read what a scope delivered (delivery.json, delivery-input.json); the tool reads the bytes and compares
 //                                         their digests with the index first.
 //   2. partProblems, refusePart           an executed workbook against the Hub's own record of its test execution: the Hub is the only witness.
-//   3. choosePassVolume, planMergedVolume the pass volume: nothing, the one executed workbook as it ran, or one case.xlsx merged from the executed
-//                                         workbooks, each generated again from the Hub's plan run and compared with the digest of what ran.
+//   3. passFiles                          the workbooks that passed, each as it ran.
 //   4. planUnsuccessfulVolume             unsuccessful_cases.xlsx over all scopes.
-//   5. mergeReportInputs, unwrittenNote   the one report input over all scopes; compositionOf, compositionLines  the lines that say how case.xlsx was made.
+//   5. mergeReportInputs, unwrittenNote   the one report input over all scopes.
 //   6. passVolumeRecord, unsuccessfulVolumeRecord, finalDispatches, sumProgress, mergedPassAudit, finalCases   the fields of delivery.json that come from the scopes.
 //   7. selectionWords, finalSummary       the scope the report names, and the delivery.json of the final delivery made of those fields.
 //
 // Nothing here reads a file, calls the Hub or writes anything. A refusal is a CallFailure whose path is the position of what was refused.
-// The final directory holds case.xlsx, unsuccessful_cases.xlsx and the report files, and no copy of the workbook of a scope: the report says where each executed workbook stays.
-// The merged case.xlsx is not executed again. Nothing here handles executed workbooks that cannot be put together or a plan larger than the template, and no row limit is
-// checked: what the generator or satisfiedRecipes refuses is not caught and surfaces as the CallFailure it raises, as in the delivery of one scope. These are the owner's
-// answers of 2026-12-20 17:33: the merged file is not executed again, nothing is built for what cannot be put together, no limit is set now, and no copies are made.
+// The final directory holds each workbook that passed as it ran, unsuccessful_cases.xlsx and the report files. The scopes ran apart and their cases never together, and no file is put together that has not run: the owner's
+// decision of 2026-12-24, which takes back that of 2026-12-20 (one merged case.xlsx, not executed again). What satisfiedRecipes or the generator refuses for unsuccessful_cases.xlsx is not caught, as in the delivery of one scope.
 // Decision 260: nothing here is a cap, a window or a count of its own. The checks that a file of a scope has the fields the final step reads (readScopeReceipt, readScopeInput,
 // workbookOf) compare nothing: they name the file instead of letting a TypeError stop the step. Every other refusal and must-be-equal has beside it what goes wrong without it;
 // none of those errors is recorded from a real compile, because the final step has not run on one.
@@ -177,52 +174,18 @@ export function refusePart(part: ExecutedPart, problems: readonly PartProblem[])
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
-// 3. The pass volume: nothing, the one executed workbook as it ran, or one merged file
+// 3. The workbooks that passed, each as it ran
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 
 /** Whether the recipe belongs to a managed execution: its workbook is checked step by step by the executor. The unsuccessful volume of a delivery has no file for one (assemble-delivery.ts). */
 export const isManaged = (recipe: Pick<GenerationInput, 'profile' | 'fields'>): boolean => Boolean(recipe.profile.certification) || (Boolean(recipe.fields.execution_context) && !isLegacyRoute(recipe.fields.execution_context));
 
-/** An executed workbook of a delivered scope with the recipes of the plan run that the Hub's job names (satisfiedRecipes of that plan run, under the installed pack). */
-export interface PartRecipes { verified: VerifiedPart; recipes: readonly GenerationInput[] }
-export interface MergedVolume { bytes: Uint8Array; sha256: string; items: string[]; moved: MovedCase[] }
-
-/**
- * The merged case.xlsx of executed workbooks (two or more; one workbook is delivered as it ran): the recipes of the parts in the order of the selection, written as one
- * workbook by the generator. Each part is first generated again from its recipes and compared with the digest of its executed workbook, so the merged file is made of what ran.
- * Nothing else is checked and nothing is caught: what satisfiedRecipes refused before this (a plan run made under another version of the pack) and what the generator refuses
- * (a case in two parts, execution identities that differ, more rows than the template holds) surface as the CallFailure they raise, as in the delivery of one scope. The
- * merged file is not read back (the client has no xlsx parser) and not executed. recipes come from the Hub's plan run (dispatch.plan_run), not from the one the delivery.json
- * of the scope names: the final step trusts only the Hub.
- */
-export function planMergedVolume(parts: readonly PartRecipes[], selection: readonly string[]): MergedVolume {
-  for (const { verified: { part, dispatch }, recipes } of parts) {
-    // Catches: a part whose plan run, read from the Hub, does not give the workbook that was executed, merged into case.xlsx as if it did. The delivery of one scope refuses the same way.
-    if (sha256(generateWorkbookSet([...recipes])) !== dispatch.sha256) failCall('invalid_parameters', `编译范围 ${part.scope} 的 ${part.path}：重新生成的自动化用例 Excel 与测试执行用的文件不一致`, '请维护者检查这次测试执行对应的脚本编写运行', { path: part.path });
-    // As in assemble-delivery's workbook bindings check, the actual workbook and its result must cover the same cases.
-    const items = recipes.map((recipe) => recipe.fields.autoid);
-    const problems = partProblems({ ...part, items }, dispatch, dispatch.sha256);
-    if (problems.length) refusePart(part, problems);
-  }
-  const place = new Map(selection.map((id, at) => [id, at] as const));
-  // A case that is not in the selection goes last: mergeReportInputs refuses a delivered case that is not in it, with the position of its scope, and that is the one check.
-  const ordered = parts.flatMap(({ recipes }) => [...recipes]).sort((a, b) => (place.get(a.fields.autoid) ?? selection.length) - (place.get(b.fields.autoid) ?? selection.length));
-  const bytes = generateWorkbookSet(ordered, { merged: true });
-  return { bytes, sha256: sha256(bytes), items: ordered.map((recipe) => recipe.fields.autoid), moved: volumeOrder(ordered).moved };
-}
-
-export type PassVolumeChoice =
-  | { kind: 'none' }
-  | { kind: 'single'; part: VerifiedPart }
-  | { kind: 'merged'; parts: VerifiedPart[]; merged: MergedVolume };
-/**
- * What the pass volume of the final delivery is. No part: none. One part: that workbook, byte for byte as it was executed (it ran as a whole, nothing is generated again).
- * Several: the merged file. planMerge is called only for several parts, because it needs the plan runs of the parts from the Hub.
- */
-export function choosePassVolume(parts: readonly VerifiedPart[], planMerge: () => MergedVolume): PassVolumeChoice {
-  if (parts.length === 0) return { kind: 'none' };
-  if (parts.length === 1) return { kind: 'single', part: parts[0] };
-  return { kind: 'merged', parts: [...parts], merged: planMerge() };
+/** A workbook of the final delivery: the name of the file, and the executed workbook of a scope whose bytes it has. */
+export interface PassFile { file: string; verified: VerifiedPart }
+/** Each executed workbook byte for byte. The one with the most cases comes first and is case.xlsx, and the others are numbered, as in the delivery of one scope (put-together.ts). */
+export function passFiles(parts: readonly VerifiedPart[]): PassFile[] {
+  const first = parts.toSorted((a, b) => b.dispatch.items.length - a.dispatch.items.length)[0];
+  return parts.toSorted((a, b) => Number(b === first) - Number(a === first)).map((verified, at) => ({ file: at === 0 ? 'case.xlsx' : `case-${at}.xlsx`, verified }));
 }
 
 /** unsuccessful_cases.xlsx as written: its bytes, its digest and the cases the generator placed last. */
@@ -267,11 +230,10 @@ export interface MergeArguments {
   files: ReportInput['files'];
   artifacts?: string[];
   /**
-   * The cases placed last in the files this delivery writes. unsuccessful is always the final step's own (it writes one unsuccessful volume over all scopes, or none).
-   * pass is given for a merged file; absent (one workbook, or none), the cases placed last are those the scope recorded for the workbook it delivered.
+   * The cases placed last in the unsuccessful volume, which is the final step's own (it writes one over all scopes, or none). Those of the workbooks that passed are the ones the scopes recorded.
    */
-  placed: { pass?: readonly MovedCase[]; unsuccessful: readonly MovedCase[] };
-  composedHead?: string[];
+  placed: { unsuccessful: readonly MovedCase[] };
+  whole?: string;
 }
 type Field = keyof ReportInput;
 
@@ -335,7 +297,7 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
     const markers = audits.flatMap((audit) => (audit.markers === null ? [] : [audit.markers]));
     return { markers: markers.length ? Math.max(...markers) : null, read: audits.reduce((n, a) => n + a.read, 0), downgraded: audits.reduce((n, a) => n + a.downgraded, 0), wordless: audits.reduce((n, a) => n + a.wordless, 0) };
   },
-  placedLast: (c) => ({ pass: [...(c.args.placed.pass ?? c.inputs.flatMap((input) => input.placedLast?.pass ?? []))], unsuccessful: [...c.args.placed.unsuccessful] }),
+  placedLast: (c) => ({ pass: c.inputs.flatMap((input) => input.placedLast?.pass ?? []), unsuccessful: [...c.args.placed.unsuccessful] }),
   scope: (c) => c.scope,
   userRulings: (c) => unionPer(c.inputs, (input) => input.userRulings),
   unsent: (c) => c.inputs.flatMap((input) => input.unsent ?? []),
@@ -353,8 +315,7 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   },
   // A delivery that repeats the device result of an earlier delivery of its own directory says so in its own report. The final delivery is no device run and has no such earlier delivery.
   repeats: () => undefined,
-  composedHead: (c) => c.args.composedHead,
-  composed: (c) => (c.args.composedHead ? ['case.xlsx'] : undefined),
+  whole: (c) => c.args.whole,
   // Every scope is opened on the same mind map and counts these in the whole of it.
   unnumbered: (c) => c.inputs.reduce<number | undefined>((most, { unnumbered = 0 }) => Math.max(most ?? 0, unnumbered) || undefined, undefined),
 };
@@ -427,44 +388,15 @@ export function mergeReportInputs(args: MergeArguments): ReportInput {
 // 5. What the head of the report says, and the fields of delivery.json that come from the scopes
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 
-/** The executed workbooks a merged case.xlsx is put together from: the scope, the cases, and where the workbook stays (a path in the work folder). */
-export interface CompositionInput { parts: ReadonlyArray<{ scope: number; items: readonly string[]; path: string }> }
-/**
- * The lines on case.xlsx in the list of files when it is merged from several executed workbooks, in place of the line of a workbook that ran as a whole. None for fewer
- * than two parts: then the report says, as for any delivery, that the one Excel is the one that ran. The lines carry no run number and no digest. They name where each
- * executed workbook stays, because the final directory holds no copy of it, and say that the merged file has not run as a whole and has another order.
- */
-export function compositionLines(input: CompositionInput): string[] {
-  if (input.parts.length < 2) return [];
-  const total = input.parts.reduce((n, part) => n + part.items.length, 0);
-  return [
-    `- case.xlsx：通过的 ${total} 条用例，由 ${input.parts.length} 份分别执行通过的 Excel 合成。合成后没有再执行，用例的顺序也变了，整份执行的结果可能不同。`,
-    ...input.parts.map((part) => `- 工作目录里的 ${part.path}：其中 ${part.items.length} 条执行时用的原件。`),
-  ];
-}
-
-/** The input of compositionLines for the pass volume the final step made: the parts of the merged file. One workbook, or none, needs no such lines: null. */
-export function compositionOf(choice: PassVolumeChoice): CompositionInput | null {
-  if (choice.kind !== 'merged') return null;
-  return { parts: choice.parts.map((verified) => ({ scope: verified.part.scope, items: verified.dispatch.items, path: verified.part.path })) };
-}
-
 const originOf = (part: ExecutedPart) => ({ scope: part.scope, delivery: part.delivery });
 /**
- * pass_volume of the final delivery.json. One part keeps the form of a delivery of one workbook and says it ran as a whole. The merged file lists the executed workbooks it
- * is put together from, each with the scope and the delivery directory where it stays, and says it did not run as a whole. Every run, job and digest is the Hub's. moved
- * is the cases placed last in the one workbook that ran as it was (the scope recorded them).
+ * pass_volume of the final delivery.json: each workbook with its test execution, its digest and its cases, and with the scope and the delivery directory it comes from. Every run, job and digest is the Hub's. moved is the
+ * cases placed last in the one workbook of a delivery that has no other (the scope recorded them).
  */
-export function passVolumeRecord(choice: PassVolumeChoice, moved: readonly MovedCase[] = []): Record<string, unknown> | null {
-  const from = (verified: VerifiedPart) => ({ ...originOf(verified.part), file: verified.part.file, sha256: verified.dispatch.sha256, run: verified.dispatch.run, job: verified.dispatch.job, plan_run: verified.dispatch.plan_run, items: [...verified.dispatch.items] });
-  switch (choice.kind) {
-    case 'none': return null;
-    case 'single': {
-      const { dispatch, part } = choice.part;
-      return { file: 'case.xlsx', sha256: dispatch.sha256, run: dispatch.run, job: dispatch.job, plan_run: dispatch.plan_run, items: [...dispatch.items], executed_as_whole: true, source: { ...originOf(part), file: part.file }, ...(moved.length ? { moved_tail: [...moved] } : {}) };
-    }
-    case 'merged': return { file: 'case.xlsx', sha256: choice.merged.sha256, items: [...choice.merged.items], executed_as_whole: false, composed_of: choice.parts.map(from), ...(choice.merged.moved.length ? { moved_tail: [...choice.merged.moved] } : {}) };
-  }
+export function passVolumeRecord(files: readonly PassFile[], moved: readonly MovedCase[] = []): Record<string, unknown> | null {
+  const rows = files.map(({ file, verified: { dispatch, part } }) => ({ file, sha256: dispatch.sha256, run: dispatch.run, job: dispatch.job, plan_run: dispatch.plan_run, items: [...dispatch.items], source: { ...originOf(part), file: part.file } })), [only] = rows;
+  if (!only) return null;
+  return rows.length === 1 ? { ...only, ...(moved.length ? { moved_tail: [...moved] } : {}) } : { workbooks: rows, runs: rows.map(({ run }) => run), items: rows.flatMap(({ items }) => items) };
 }
 
 /** unsuccessful_volume of the final delivery.json: every case of the unsuccessful volume with the plan run and the test execution it comes from and the scope it belongs to. */
@@ -523,16 +455,16 @@ export const selectionWords = (index: { words?: string; cases: readonly string[]
 export interface ScopeListing { scope: number; cases: readonly string[]; delivery: string | null; sha256: string | null; input_sha256: string | null; reasons?: readonly string[]; excluded?: readonly LeftOut[] }
 
 /**
- * The delivery.json of the final delivery (case-delivery@1, with the fields `scopes`, `pass_volume.composed_of` and `executed_as_whole` that a delivery of one scope does
+ * The delivery.json of the final delivery (case-delivery@1, with the field `scopes` and the `source` of each workbook, which a delivery of one scope does
  * not have). Totals, progress, dispatches and cases come from the scopes' own receipts and the one report input, not from anything counted here: a case is in the
  * totals once, with the status the report gives it. hints is empty and incomplete false because the final step is made only from deliveries that were finished.
  */
-export function finalSummary(args: { input: ReportInput; judge: JudgeMode; generatedAt: string; receipts: readonly ScopeReceipt[]; scopes: readonly ScopeListing[]; choice: PassVolumeChoice; written: UnsuccessfulFile | null }): Record<string, unknown> {
-  const { input, receipts, scopes, choice, written } = args;
+export function finalSummary(args: { input: ReportInput; judge: JudgeMode; generatedAt: string; receipts: readonly ScopeReceipt[]; scopes: readonly ScopeListing[]; passed: readonly PassFile[]; written: UnsuccessfulFile | null }): Record<string, unknown> {
+  const { input, receipts, scopes, passed, written } = args;
   // mergeReportInputs always gives the report input its scope: the whole selection.
   const scope = input.scope!;
   const scopeOf = new Map(scopes.flatMap((row) => row.cases.map((autoid) => [autoid, row.scope] as const)));
-  const moved = choice.kind === 'single' ? receipts.find((receipt) => receipt.ref.scope === choice.part.part.scope)?.passMoved ?? [] : [];
+  const moved = passed.length === 1 ? receipts.find((receipt) => receipt.ref.scope === passed[0]!.verified.part.scope)?.passMoved ?? [] : [];
   return {
     schema: 'case-delivery@1', generator: GENERATOR, name: input.name, generated_at: args.generatedAt, build: input.build, judge: args.judge, judge_line: judgeLine(args.judge, input.fidelityJudges),
     totals: input.assembly.totals,
@@ -551,7 +483,7 @@ export function finalSummary(args: { input: ReportInput; judge: JudgeMode; gener
     added_runs: receipts.flatMap((receipt) => receipt.addedRuns),
     unsent_runs: receipts.flatMap((receipt) => receipt.unsentRuns),
     pass_audit: mergedPassAudit(receipts),
-    pass_volume: passVolumeRecord(choice, moved),
+    pass_volume: passVolumeRecord(passed, moved),
     unsuccessful_volume: unsuccessfulVolumeRecord(input, scopeOf, written),
     ...(input.clarificationBatch ? { clarification_batch: input.clarificationBatch } : {}),
     hints: [],

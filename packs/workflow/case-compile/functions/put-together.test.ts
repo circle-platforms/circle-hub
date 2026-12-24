@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
 import { AUTOIDS, recipe } from '../testing/channels.ts';
 import { fixture, other } from '../testing/managed.ts';
 import { generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
-import { asTheyRan, passVolumeOf, putTogether, putTogetherLine, type Delivered, type PassedWorkbook } from './put-together.ts';
+import { asTheyRan, inFewest, passVolumeOf, type PassedWorkbook } from './put-together.ts';
 
 const [A, B, C, D, E] = AUTOIDS, SHOW = 'show pool';
 const RUN = (k: number): string => `run_${String(k).padStart(26, '0')}`;
@@ -22,46 +23,36 @@ function inPartition(k: number, autoid: string, elsewhere = false): PassedWorkbo
   const slots = elsewhere ? { ...made.slots, steps: [{ ...first!, keywords: { ...first!.keywords, context: other.id } }, ...rest] } : made.slots;
   return ranOf(k, [{ ...made, slots, fields: { ...made.fields, autoid, ...(elsewhere ? { execution_context: { segment: other.segment, identity: other.identity } } : {}) } }]);
 }
-const shape = ({ workbooks }: Delivered) => workbooks.map(({ file, items, from }) => [file, items, from.map(({ run }) => run)]);
+/** The runs whose workbooks go into one, and why there is more than one. */
+const joined = (passed: PassedWorkbook[], order: string[]) => { const { workbooks, ...why } = inFewest(passed, order); return { ...why, runs: workbooks.map((parts) => parts.map(({ dispatch }) => Number(dispatch.run.slice(4)))) }; };
 
-test('workbooks that passed apart are one case.xlsx in the order of the mind map, and the record names each of them with its test execution', () => {
-  const parts = [ran(1, [[C, 1], [A, 1]]), ran(2, [[B, 1]])], made = putTogether(parts, [A, B, C]);
-  assert.deepEqual([shape(made), made.apart, made.refused], [[['case.xlsx', [A, B, C], [RUN(1), RUN(2)]]], {}, undefined]);
-  assert.equal(sha256(made.workbooks[0]!.bytes), made.workbooks[0]!.sha256);
-  assert.equal(putTogetherLine(made), '- case.xlsx：通过的 3 条用例，由 2 份分别执行通过的 Excel 合成，合成后没有再执行。');
-  const one = (k: number) => ({ in: 'case.xlsx', sha256: parts[k - 1]!.dispatch.sha256, run: RUN(k), job: String(k).repeat(64), plan_run: RUN(k + 10), items: parts[k - 1]!.dispatch.items });
-  assert.deepEqual(passVolumeOf(made, [A, B, C], new Map([[RUN(2), 'deliver-1/merge-1/case.xlsx']])), { file: 'case.xlsx', sha256: made.workbooks[0]!.sha256, items: [A, B, C], executed_as_whole: false, composed_of: [one(1), { ...one(2), executed: 'deliver-1/merge-1/case.xlsx' }] });
+test('workbooks that passed apart go into one where it can hold them', () => {
+  assert.deepEqual(joined([ran(1, [[C, 1], [A, 1]]), ran(2, [[B, 1]])], [A, B, C]), { runs: [[1, 2]], apart: {} });
+  assert.deepEqual([joined([ran(1, [[A, 1], [B, 1]])], [A, B]), joined([], [])], [{ runs: [[1]], apart: {} }, { runs: [], apart: {} }]);
 });
 
-test('the one workbook that ran, and those of a scope that is one of several, stay the bytes that ran', () => {
-  const single = ran(1, [[A, 1], [B, 1]]), alone = putTogether([single], [A, B]);
-  assert.ok(Buffer.from(alone.workbooks[0]!.bytes).equals(single.bytes));
-  assert.deepEqual([putTogetherLine(alone), passVolumeOf(alone, [A, B], new Map())], [undefined, { file: 'case.xlsx', sha256: single.dispatch.sha256, run: RUN(1), job: '1'.repeat(64), plan_run: RUN(11), items: [A, B] }]);
-  const parts = [ran(1, [[A, 1]]), ran(2, [[B, 1], [C, 1]])], kept = asTheyRan(parts);
-  assert.deepEqual(shape(kept), [['case.xlsx', [B, C], [RUN(2)]], ['case-1.xlsx', [A], [RUN(1)]]]);
-  assert.deepEqual([putTogetherLine(kept), (passVolumeOf(kept, [A, B, C], new Map()) as { workbooks: Array<{ file: string; sha256: string }> }).workbooks.map(({ file, sha256: digest }) => [file, digest])], [undefined, [['case.xlsx', parts[1]!.dispatch.sha256], ['case-1.xlsx', parts[0]!.dispatch.sha256]]]);
-  assert.deepEqual([putTogether([], []), passVolumeOf(putTogether([], []), [], new Map())], [{ workbooks: [], apart: {} }, null]);
+test('cases that need another partition stay apart', () => {
+  assert.deepEqual(joined([inPartition(1, A), inPartition(2, B, true), inPartition(3, C)], [A, B, C]), { runs: [[1, 3], [2]], apart: { identity: true } });
 });
 
-test('cases that need another partition stay apart, and the line says why and which file has not run', () => {
-  const made = putTogether([inPartition(1, A), inPartition(2, B, true), inPartition(3, C)], [A, B, C]);
-  assert.deepEqual([shape(made), made.apart], [[['case.xlsx', [A, C], [RUN(1), RUN(3)]], ['case-1.xlsx', [B], [RUN(2)]]], { identity: true }]);
-  assert.equal(putTogetherLine(made), '- case.xlsx（2 条）、case-1.xlsx（1 条）：通过的 3 条用例分在这 2 份里，因为执行时用的账号、分区或服务不同。case.xlsx（2 条）由 2 份分别执行通过的 Excel 合成，合成后没有再执行；其余的就是执行通过的文件。');
-  const volume = passVolumeOf(made, [A, B, C], new Map()) as { files: Array<{ file: string; executed_as_whole: boolean }>; composed_of: Array<{ in: string; run: string }>; executed_as_whole: boolean };
-  assert.deepEqual([volume.files.map((one) => [one.file, one.executed_as_whole]), volume.composed_of.map((one) => [one.in, one.run]), volume.executed_as_whole], [[['case.xlsx', false], ['case-1.xlsx', true]], [['case.xlsx', RUN(1)], ['case.xlsx', RUN(3)], ['case-1.xlsx', RUN(2)]], false]);
-  const two = putTogether([inPartition(1, A), inPartition(2, B, true)], [A, B]);
-  assert.equal(putTogetherLine(two), '- case.xlsx（1 条）、case-1.xlsx（1 条）：通过的 2 条用例分在这 2 份里，因为执行时用的账号、分区或服务不同，就是执行通过的文件。');
+test('what one workbook cannot hold goes into the next, a workbook that passed at a time: by its rows, and by the cases that one run takes', () => {
+  assert.deepEqual(joined([ran(1, [[A, 30]]), ran(2, [[B, 30]]), ran(3, [[C, 30], [D, 1]]), ran(4, [[E, 1]])], [A, B, C, D, E]), { runs: [[1, 2], [3, 4]], apart: { rows: true } });
+  const half = DISPATCH.max_items / 2, ids = Array.from({ length: DISPATCH.max_items + 1 }, (_, n) => String(990000000000001000n + BigInt(n)));
+  const books = [ran(1, ids.slice(0, half).map((id) => [id, 1])), ran(2, ids.slice(half, 2 * half).map((id) => [id, 1])), ran(3, [[ids.at(-1)!, 1]])];
+  assert.deepEqual(joined(books, ids).runs, [[1, 2], [3]]);
 });
 
-test('what one file cannot hold goes into the next, a workbook that ran as a whole at a time', () => {
-  const made = putTogether([ran(1, [[A, 30]]), ran(2, [[B, 30]]), ran(3, [[C, 30], [D, 1]]), ran(4, [[E, 1]])], [A, B, C, D, E]);
-  assert.deepEqual([shape(made), made.apart, made.refused], [[['case.xlsx', [C, D, E], [RUN(3), RUN(4)]], ['case-1.xlsx', [A, B], [RUN(1), RUN(2)]]], { rows: true }, undefined]);
-  assert.equal(putTogetherLine(made), '- case.xlsx（3 条）、case-1.xlsx（2 条）：通过的 5 条用例分在这 2 份里，因为一份放不下。由 4 份分别执行通过的 Excel 合成，合成后没有再执行。');
+test('workbooks that the generator does not put together for another reason stay apart, with what it said', () => {
+  const { runs, apart, refused } = joined([ran(1, [[A, 1]]), ran(2, [[A, 1]])], [A]);
+  assert.deepEqual([runs, apart, refused?.length], [[[1], [2]], {}, 1]);
 });
 
-test('workbooks that the generator does not put together for another reason are delivered as they ran, and the record says what it said', () => {
-  const made = putTogether([ran(1, [[A, 1]]), ran(2, [[A, 1]])], [A]);
-  assert.deepEqual([shape(made), made.apart, made.refused?.length], [[['case.xlsx', [A], [RUN(1)]], ['case-1.xlsx', [A], [RUN(2)]]], {}, 1]);
-  assert.equal(putTogetherLine(made), undefined);
-  assert.deepEqual((passVolumeOf(made, [A], new Map()) as { refused: string[] }).refused, made.refused);
+test('each workbook is delivered with the bytes that ran, and the record names its test execution', () => {
+  const single = ran(1, [[A, 1], [B, 1]]), [alone, ...none] = asTheyRan([single]);
+  assert.ok(none.length === 0 && Buffer.from(alone!.bytes).equals(single.bytes));
+  assert.deepEqual(passVolumeOf([alone!], [A, B]), { file: 'case.xlsx', sha256: single.dispatch.sha256, run: RUN(1), job: '1'.repeat(64), plan_run: RUN(11), items: [A, B] });
+  const parts = [ran(1, [[A, 1]]), ran(2, [[B, 1], [C, 1]])], both = asTheyRan(parts);
+  assert.deepEqual(both.map(({ file, items, dispatch }) => [file, items, dispatch.run]), [['case.xlsx', [B, C], RUN(2)], ['case-1.xlsx', [A], RUN(1)]]);
+  assert.deepEqual((passVolumeOf(both, [A, B, C]) as { workbooks: Array<{ file: string; sha256: string }> }).workbooks.map(({ file, sha256: digest }) => [file, digest]), [['case.xlsx', parts[1]!.dispatch.sha256], ['case-1.xlsx', parts[0]!.dispatch.sha256]]);
+  assert.equal(passVolumeOf(asTheyRan([]), []), null);
 });

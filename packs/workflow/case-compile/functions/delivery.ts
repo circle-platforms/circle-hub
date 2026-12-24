@@ -592,13 +592,8 @@ export interface ReportInput {
   unmet?: Record<string, string[]>;
   clarificationBatch?: ClarificationBatch;
   repeats?: Repeats;
-  /**
-   * The lines in the list of files that say how case.xlsx was made when it is put together from several executed workbooks (the final step of a compile cut into
-   * scopes, compositionLines of scope-delivery.ts). They stand in place of the line of a workbook that ran as a whole, which would be untrue of the merged file.
-   */
-  composedHead?: string[];
-  /** The names of the workbooks that are put together and have not run as a whole. */
-  composed?: string[];
+  /** What there is to say of a delivery of several workbooks: why their cases did not run in one (whyDelivered of whole-run.ts). */
+  whole?: string;
   /** How many cases of the mind map have no automation number. No compile takes them. */
   unnumbered?: number;
 }
@@ -693,13 +688,15 @@ function trustLines(input: ReportInput): string[] {
     ...(all.length ? ['上面说到的用例请您复核，编号和内容在 delivery.json 里。'] : []),
   ];
 }
+/** How the delivered cases passed: in one test execution, or in as many as there are workbooks. */
+export const passedTogether = (cases: number, workbooks: number): string => (workbooks > 1 ? `通过的 ${cases} 条用例分在 ${workbooks} 份里，每一份各执行一次` : `${cases} 条在同一次测试执行里全部通过`);
 /** What each file of the delivery is for. */
 function fileLines(input: ReportInput): string[] {
   const names = input.artifacts ?? [...(input.files.pass ? ['case.xlsx'] : []), ...(input.files.unsuccessful ? ['unsuccessful_cases.xlsx'] : []), ...WRITTEN_REPORT_FILES];
   const passed = names.filter((name) => /^case(?:-[0-9]+)?\.xlsx$/.test(name)), executed = names.filter((name) => /^unsuccessful-[0-9]+\.xlsx$/.test(name));
   const put = names.includes('unsuccessful_cases.xlsx') ? input.assembly.unsuccessful?.items ?? [] : [], ran = new Set((input.files.executed ?? []).flatMap((book) => book.items)), out = unpassed(input).filter(({ autoid }) => !put.includes(autoid) && !ran.has(autoid)).length, left = out > 0 ? `另外 ${out} 条没有放进 Excel。` : '';
   return [
-    ...(passed.length ? input.composedHead ?? [`- ${passed.join('、')}：通过的 ${input.assembly.totals?.accepted ?? 0} 条用例${passed.length > 1 ? `分在这 ${passed.length} 份里` : ''}，就是执行通过的文件。`] : []),
+    ...(passed.length ? [`- ${passed.join('、')}：${passedTogether(input.assembly.totals?.accepted ?? 0, passed.length)}，就是执行通过的文件。${input.whole ?? ''}`] : []),
     ...(names.includes('unsuccessful_cases.xlsx') ? [`- unsuccessful_cases.xlsx：没有通过的 ${put.length} 条用例。${left}`] : []),
     ...(executed.length ? [`- ${executed.join('、')}：没有通过的用例最后一次执行用的文件。${put.length ? '' : left}`] : []),
     ...(out > 0 && !executed.length && !names.includes('unsuccessful_cases.xlsx') ? [`- 没有通过的 ${out} 条用例没有放进 Excel。`] : []),
