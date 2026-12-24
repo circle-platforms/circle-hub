@@ -250,10 +250,13 @@ function lastChange({ rounds, run, round }: AnalystTaskInput): string[] {
   return [...remedy, ...(lines.length ? [`What the plan of this run changed against that of round ${last.round}, its checks aside:`, ...kept.map((line) => `  ${line}`), ...(kept.length < lines.length ? [`  ... (${lines.length - kept.length} more changes)`] : [])] : [`The plan of this run sends what that of round ${last.round} sent; only checks differ.`])];
 }
 
-/** The entries of the commands in question. Without them every analyst looked them up, and one that the manual does not have was looked for up to eight times. */
+/**
+ * The entries of the commands in question. Without them every analyst looked them up, and one that the manual does not have was looked for up to eight times. Under a heading that promised the manual's text on them the
+ * analysts of 3.42.1 looked for it here: a passage of a chapter stands in the manual alone.
+ */
 function askedCommands({ run }: AnalystTaskInput): string[] {
   const asked = run?.asked ?? [];
-  return asked.length ? ['## The commands whose output a failed check read, and those the device did not take', ...asked.flatMap(({ path, entries, manual, at }) => {
+  return asked.length ? ['## The commands whose output a failed check read, and those the device did not take', ...(asked.some((one) => one.manual) ? ['These are their own entries, without the passages of the manual on them. "Where to look things up" names the lines of the first of those.'] : []), ...asked.flatMap(({ path, entries, manual, at }) => {
     const rows = entries.flatMap((entry) => entry.split('\n')), kept: string[] = [];
     let room = ENTRY_CHARS;
     for (const row of rows) { if (row.length + 3 > room) break; room -= row.length + 3; kept.push(row); }
