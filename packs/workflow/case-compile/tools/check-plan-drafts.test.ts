@@ -24,10 +24,9 @@ import { main as contractLookup } from './contract-lookup.ts';
 
 // The self-check takes a draft as the lowering, the Hub and the executor read it: what one of them drops or refuses is told here, at its place.
 const LOCATOR = { reference: EXPECTED_REF };
-function world(change: (contract: Record<string, any>) => void = () => {}, opened: (method: string) => boolean = () => true, commands: (tree: Record<string, any>) => void = () => {}) {
-  const f = fixture(), doc = structuredClone(f.contractDoc) as Record<string, any>, profileDoc = structuredClone(f.profileDoc) as Record<string, any>;
+function world(change: (contract: Record<string, any>) => void = () => {}, opened: (method: string) => boolean = () => true, more: Record<string, unknown> = {}, f: Pick<ReturnType<typeof fixture>, 'fields' | 'catalog'> & { contractDoc: unknown; profileDoc: unknown; inventory: unknown } = fixture()) {
+  const doc = structuredClone(f.contractDoc) as Record<string, any>, profileDoc = structuredClone(f.profileDoc) as Record<string, any>;
   change(doc);
-  commands(f.catalog);
   const contractDoc = signTypedRuntime(doc as never), contract = parseRuntimeContract(contractDoc), beds = parseManifest(f.inventory);
   assert.ok(contract.ok && beds.ok, JSON.stringify(contract));
   profileDoc.allowed = profileDoc.allowed.filter((row: { method: string }) => opened(row.method));
@@ -35,7 +34,7 @@ function world(change: (contract: Record<string, any>) => void = () => {}, opene
   const profile = parseProfile(profileDoc, contract.contract, beds.beds);
   assert.ok(profile.ok, JSON.stringify(profile));
   const group = caseGroup({ contract: contractDoc, profile: profileDoc, manifest: f.inventory }, { leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } });
-  const fields = { ...f.fields, expected_nodes: [{ reference: EXPECTED_REF, text: EXPECTED }] }, item = { id: 'synthetic-case', label: '合成', location: EXPECTED_REF, fields };
+  const fields = { ...f.fields, expected_nodes: [{ reference: EXPECTED_REF, text: EXPECTED }], ...more }, item = { id: 'synthetic-case', label: '合成', location: EXPECTED_REF, fields };
   const run = frozenRun({ groups: [group.group], sources: group.sources, items: [item], root: f.catalog.root, command_policy: f.catalog.policy }), catalog = lockedTreeOf(f.catalog);
   const lower = (draft: Record<string, unknown>): PlanSlots => {
     const lowered = lowerPlanIrRecord(draft, { run, item, catalog, objects: group.objects });
@@ -240,11 +239,13 @@ test('an answer that ends early names the parts of the check that have not run, 
   assert.deepEqual(w.check(draft({ steps: [{ ...device, args: ['demo sho'] }, { ...host, args: [`ping ${known}`] }, device], expects: [unsaid] })).problems.map((row) => row.code), ['invalid_ir', 'forbidden_bed_literal', 'command_not_in_tree'], 'a part tells all that it finds');
 });
 
-// demo link has a declared pair, and what demo lamp sets the executor clears by itself.
-const undoWorld = () => world((contract) => { contract.cleanup = { source: 'fixture/clear', sha256: 'a'.repeat(64), objects: ['ORBIT_0'], rules: [{ prefixes: ['demo lamp'], clears: ['clear demo lamp'] }] }; }, undefined, (tree) => {
+/** demo link has a declared pair, and what demo lamp sets the executor clears by itself. */
+const undoWorld = () => {
+  const f = fixture(), tree = f.catalog as Record<string, any>;
   tree.policy.inverse_alternatives = [['on', 'off']];
   for (const words of [['demo', 'link', 'on'], ['demo', 'link', 'off'], ['demo', 'lamp'], ['no', 'demo', 'lamp']]) tree.entries.push({ words, reference: `tree:${tree.root}/commands/${words.join('/')}`, signatures: [{ id: '1', reference: `src:${tree.root}/xml@1/x/commands/${words.join('/')}/arguments`, params: [] }] });
-});
+  return world((contract) => { contract.cleanup = { source: 'fixture/clear', sha256: 'a'.repeat(64), objects: ['ORBIT_0'], rules: [{ prefixes: ['demo lamp'], clears: ['clear demo lamp'] }] }; }, undefined, undefined, f);
+};
 const byHand = (...undos: Array<[string, string]>) => ({ cleanup_mode: 'manual', manual_cleanup_blocks: undos.map(([step_or_block_id, undo]) => ({ step_or_block_id, call: { ...device, args: [undo] } })) });
 
 test('an undo that the writer gives is compared with the one of the command tree: the right one is taken, and another is refused with the right one named', () => {
