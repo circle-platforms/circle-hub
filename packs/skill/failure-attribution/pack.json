@@ -13,13 +13,13 @@
     },
     {
       "path": "agents/failure-attributor.md",
-      "sha256": "da3b409e5eab63e832fe0aae09ca010016d32f06cd645bfdd14943bebf4f8129",
-      "size": 4514
+      "sha256": "bdfb2bb388bd4e7c950987761865053e62929eb089069aef21272981ac6660ca",
+      "size": 4592
     },
     {
       "path": "functions/modules/attribution/agent.ts",
-      "sha256": "fb10fc1f118afd50f1b7abfc1782e49f0e9bead48ce9d4e02496fdcefcc3e751",
-      "size": 5962
+      "sha256": "3bd2a20c9c559a6b65deac4381455754590212b610d43a8ade7bd5ea68be8b76",
+      "size": 6040
     },
     {
       "path": "functions/modules/attribution/core.ts",
