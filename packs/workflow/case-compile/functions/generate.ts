@@ -105,6 +105,13 @@ export function executionVolumes(inputs: GenerationInput[]): GenerationInput[][]
   }
   return volumes;
 }
+/** How many rows a case takes in a workbook: one for each step and each check, and the empty one after them. */
+export const rowsOfCase = ({ steps, expects }: Pick<PlanSlots, 'steps' | 'expects'>): number => steps.length + expects.length + 1;
+/** How many rows of cases a workbook of this environment has room for: its first row describes it, its last one closes it, and the calls that prepare the devices stand before the first case. */
+export function roomForCases(profile: Pick<RuntimeProfile, 'workbook' | 'preparation' | 'certification'>): number {
+  const { headerRow, lastRow } = readTemplate(profile.workbook);
+  return Math.min(FORMAT.max_rows, lastRow - headerRow) - 2 - (profile.certification?.initialization_sha256 ? 0 : profile.preparation?.length ?? 0);
+}
 /** Rows are constructed only here; the independent workbook reader does not call this routine to interpret input. */
 export function generateWorkbook(input: GenerationInput): Uint8Array { return generateWorkbookSet([input]); }
 export function generateWorkbookSet(given: GenerationInput[], options: { merged?: boolean; findings?: RecipeFindings } = {}): Uint8Array {

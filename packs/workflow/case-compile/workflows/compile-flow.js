@@ -955,7 +955,7 @@ async function compile() {
       // The others have ended: what waits for an answer or a judgement is taken up again first, and so is a ruling of the user on a case that is out for another reason, once in a launch.
       // Where nobody answered, those that wait are left for the next launch, but not what the user has decided since the last one.
       const decided = s.ruled_since?.length || s.waiting?.some((c) => c.decided), over = { event: !g.takenUp && (decided || s.waiting?.length && !g.waitingAsked) ? 'reopen_waiting' : s.whole?.due ? 'run_whole' : 'deliver' }, together = s.whole?.under_way === true
-      // Nothing left to deliver, or every workbook of what is left has passed as a whole.
+      // Nothing is left to deliver, or every case that is left has passed.
       if (s.counts.ready === 0 || s.counts.in_run === 0) return over
       if (s.unjudged) return { event: together ? 'run_whole' : 'take_apart' }
       if (!s.merge.run && !s.returns.done) return { event: s.merge.refused ? (together ? 'run_whole' : 'reopen_refused') : 'merge_step' }
@@ -1017,7 +1017,7 @@ async function compile() {
       }
       // A compile of more cases than one batch holds is merged and verified a batch at a time: the position names the batch the round is at, and the
       // merge tool opens that batch's own plan run and merge run. The next batch is made ready meanwhile (mergeAhead) and handed in when the device returns of this one are here.
-      // The batches have passed: where the Hub does not take the workbook of all cases, that ends the whole run and not the compile. A refusal that is kept in a file is met again at the next step (run_whole).
+      // The cases have passed before: where the Hub does not take the workbook of all of them, that ends the whole run and not the compile. A refusal that is kept in a file is met again at the next step (run_whole).
       const notTaken = async (said) => { await endWhole(s, ' --said ' + q(safe(said, 600))); return { event: 'next' } }
       let refused
       try { refused = await mergeSegmented(g, s, plansDir, s.merge.dir, s.merge.batch) }
@@ -1104,7 +1104,7 @@ async function compile() {
       if (s.whole?.under_way) log(made.message)
       return { event: 'next' }
     },
-    // Every batch has passed as a whole: all cases go into one workbook, which runs from its beginning to its end and is then delivered. Or a run of it is over without one that every case passes (functions/whole-run.ts).
+    // Every case has passed: all of them go into one workbook, which runs from its beginning to its end and is then delivered. Or a run of it is over without one that every case passes (functions/whole-run.ts).
     async run_whole(g) {
       const s = g.pos.state
       if (!s.whole.due) await endWhole(s, s.whole.cut ? '' : (s.merge.refused ? ' --refused ' + q(s.merge.refused) : '') + (s.unjudged ? ' --unjudged ' + q(s.unjudged) : ''), s.whole.cut ? 'cut' : 'refused')

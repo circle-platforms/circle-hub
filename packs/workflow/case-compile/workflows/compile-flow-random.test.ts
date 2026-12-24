@@ -14,7 +14,7 @@ import { WAITS, type StopKind } from '../functions/stop-words.ts';
 import { MAX_WHOLE_RUNS, type WholeRun } from '../functions/whole-run.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 
-interface Case { k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; after_record?: { waits?: string }; plan: { index: string } }
+interface Case { k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; batch?: number; part?: number; after_record?: { waits?: string }; plan: { index: string } }
 interface Kept { cases?: Case[]; plan_run?: string; plan_dir?: string; volume?: { n: number; result?: string }; whole?: WholeRun; whole_aside?: string[] }
 const readJson = (path: string): any => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const kept = (): Kept => readJson('pipeline.json') ?? {};
@@ -119,10 +119,10 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     // What a renewal took along goes on in several commands: a hand-in takes the time of one.
     takes: (tool) => (tool === 'open-compile.ts' ? 30_000 : tool === 'submit-records.ts' ? 25_000 : tool === 'check-plan.ts' ? 5_000 : 0),
     // Most often one workbook holds all cases; else it takes two, one would run too long, or no two fit into one.
-    whole: (returns, asked) => {
-      const how = drawn('room', asked, returns.length), one = (seconds: number | null) => ({ workbooks: [{ returns, seconds }], apart: {} });
-      if (how < 0.15 && returns.length > 2) { const at = 1 + Math.floor(drawn('cut at', asked) * (returns.length - 1)); return { workbooks: [{ returns: returns.slice(0, at), seconds: 1200 }, { returns: returns.slice(at), seconds: of([1200, 1200, 4914], 'seconds', asked) }], apart: { rows: true } }; }
-      return how < 0.25 ? one(4914) : how < 0.3 ? { workbooks: returns.map((alone) => ({ returns: [alone], seconds: 60 })), apart: { rows: true } } : one(how < 0.4 ? null : 1200);
+    whole: (batches, asked) => {
+      const how = drawn('room', asked, batches.length), one = (seconds: number | null) => ({ workbooks: [{ batches, seconds }], apart: {} });
+      if (how < 0.15 && batches.length > 2) { const at = 1 + Math.floor(drawn('cut at', asked) * (batches.length - 1)); return { workbooks: [{ batches: batches.slice(0, at), seconds: 1200 }, { batches: batches.slice(at), seconds: of([1200, 1200, 4914], 'seconds', asked) }], apart: { rows: true } }; }
+      return how < 0.25 ? one(4914) : how < 0.3 ? { workbooks: batches.map((alone) => ({ batches: [alone], seconds: 60 })), apart: { rows: true } } : one(how < 0.4 ? null : 1200);
     },
     cutAfter: (_run, merge) => (wholes.has(merge) && drawn('cut short', merge) < cutShort ? (met.add('the executor ends a run of all cases'), Math.floor(drawn('after', merge) * casesOf.get(merge)!.length)) : undefined),
     unjudged: ({ cases, stage }) => (launch < 9 && drawn('blind', cases.join(), stage, version) < blind ? cases : undefined), pack: () => `x@${version}`, quoted: { author: AUTHOR, root: ROOT, entries: [entryOf(NOT_SUPPORTED), entryOf(RANGE)], specification: SPECIFIED },
@@ -150,7 +150,11 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     submitPlans: ({ run }) => { if (lostNow.has(run)) wrong.push(`the plans of ${run} are handed in again, and nobody knows what came of it`); return undefined; },
     unsent: (asked) => { if (drawn('turned down', asked) >= turnedDown) return undefined; met.add('a workbook is turned down'); return { outcome: of(['target_rejected', 'proven_not_executed'] as const, 'how', asked) }; },
     says: (autoid) => (askedOf(caseOf(autoid)) === 'refused' ? REFUSED : undefined),
-    handedIn: (cases, run) => { look(); plansOf.set(run, handed); casesOf.set(run, [...cases]); if (kept().whole && kept().whole!.result === undefined) wholes.add(run); for (const c of kept().cases ?? []) if (cases.includes(c.autoid) && c.stage !== 'ready') wrong.push(`${c.k} is ${c.stage}${c.excluded ? ` (${c.excluded})` : ''} and goes to the devices`); },
+    handedIn: (cases, run) => { look(); plansOf.set(run, handed); casesOf.set(run, [...cases]); if (kept().whole && kept().whole!.result === undefined) wholes.add(run); for (const c of kept().cases ?? []) if (cases.includes(c.autoid) && c.stage !== 'ready') wrong.push(`${c.k} is ${c.stage}${c.excluded ? ` (${c.excluded})` : ''} and goes to the devices`);
+      // Until a run of all cases was given up, a case that has passed goes to the devices with all of them only. One batch has no run beside it.
+      const before = kept(), books = new Set(before.cases?.filter((c) => c.stage === 'ready').map((c) => c.part ?? c.batch ?? 1));
+      if (books.size > 1 && !before.whole && cases.every((autoid) => saidOf.get(`${caseOf(autoid)} ${writerOf(handed[autoid]!)}`) === 'pass')) wrong.push(`${cases.map(caseOf).join(', ')} have passed, and run once more before the run of all cases`);
+    },
     ran: (rows, run) => {
       // Read again after a cut it is no other run.
       const again = readBefore.has(run); readBefore.add(run);

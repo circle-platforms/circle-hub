@@ -990,8 +990,8 @@ test('a compile of several batches reworks a case that failed in a later batch: 
   const result = await w.run(startArgs());
   assert.equal(result.status, 'done', String(result.reason ?? ''));
   const reworks = w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' rework '));
-  assert.equal(reworks.length, 2, 'one rework round, and the delivery run of the one workbook whose cases passed in different rounds');
-  // Only the case that failed was written again, and only its workbook ran again as a whole: the plans of the other two batches ran once.
+  assert.equal(reworks.length, 1, 'one rework round');
+  // Only the case that failed was written again. There is no room for all cases in one workbook here, and only the workbook whose cases passed in different rounds ran again as a whole: the plans of the other two batches ran once.
   assert.deepEqual(w.pipelineCalls.filter((call) => call.includes('carry-plans.ts')).map((call) => /--rework (\S+)/.exec(call)?.[1]), [failed, undefined]);
   // Decision 252: the runs of a later batch are opened once; its cases are handed in to its own recomposition run, from a directory of
   // its own, and read back from its own plan run; the first batch keeps the two runs the compile was opened with.
@@ -1045,7 +1045,7 @@ test('a batch whose cases are all written goes to the devices while a case of an
   assert.ok(reads.indexOf('returns') < reads.indexOf('note') && reads.indexOf('note') < w.commands.findIndex((c) => c.includes('--finished ' + quote('编写 03'))), reads.join(' '));
   assert.ok(calledFor(w, 'open-merge.ts', 1) < calledFor(w, 'open-merge.ts', 2));
   assert.equal(analysed, 1, 'what was analysed while others were written is not analysed again at the end of the round');
-  assert.equal(w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' rework ')).length, 2, 'one rework of the round, and the run for the delivery');
+  assert.equal(w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' rework ')).length, 1, 'one rework of the round');
   assertMatchesWorkflowCommands(w.commands);
 });
 

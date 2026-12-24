@@ -17,7 +17,7 @@ import { parseRunJobs } from '../functions/delivery.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
 import { readOpeningBatchRuns, writeBatchRuns } from '../functions/batch-runs.ts';
-import type { WholePlan } from '../functions/whole-run.ts';
+import type { PassedCase, WholePlan } from '../functions/whole-run.ts';
 
 // The worlds made here are written for six subagents at once, said the way Circle is told (decision 265).
 process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = '6';
@@ -118,10 +118,10 @@ export interface Options {
   /** The line a device answers a case with, in its log and its session. LOG_LINE where nothing is given. */
   says?: (autoid: string) => string | undefined;
   /**
-   * What the workbooks that passed one by one can be put together to for the run of all cases (tools/pipeline.ts, openWhole), by the folders of their returns. Unless a test says so, no two fit into one: then the workbooks are
-   * delivered as they passed, and what a test is about ends with them.
+   * Which batches go into one workbook for the run of all cases (tools/pipeline.ts, openWhole), by their numbers. Unless a test says so, no two fit into one: then each batch runs as a whole and is delivered, and what a test is about ends
+   * with that.
    */
-  whole?: (returns: string[], asked: number) => WholePlan;
+  whole?: (batches: number[], asked: number) => WholePlan;
   /** The executor ends this run at its time limit after so many of its cases: the others have no output. */
   cutAfter?: (run: number, merge: string) => number | undefined;
   /** The cases of a workbook that the Hub was given for the devices, and the rows of a run that is back. */
@@ -204,7 +204,7 @@ export async function makeWorld(options: Options = {}) {
       return ok('就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRun + '，共 ' + count + ' 条用例');
     }
     if (tool === 'download-run.ts') { await downloadRun(word('--out'), word('--run'), skill === 'recompose' ? 'recompose' : 'plan'); return ok(); }
-    if (tool === 'whole-workbooks.ts') { const returns = word('--returns').split(','); return ok(JSON.stringify(options.whole?.(returns, tally('whole')) ?? { workbooks: returns.map((one) => ({ returns: [one], seconds: 60 })), apart: { rows: true } })); }
+    if (tool === 'whole-workbooks.ts') { const batches = [...new Set((JSON.parse(word('--cases')) as PassedCase[]).map((one) => one.batch))]; return ok(JSON.stringify(options.whole?.(batches, tally('whole')) ?? { workbooks: batches.map((one) => ({ batches: [one], seconds: 60 })), apart: { rows: true } })); }
     if (tool === 'open-batch.ts' && args.includes('--whole')) return ok(JSON.stringify({ recompose_run: WHOLE_RECOMPOSE_RUN, recompose_record: 'rec:' + 'e'.repeat(64) }));
     // The two runs a batch has of its own from the second batch on: the real tool opens them at the Hub and keeps them beside the open-compile file.
     if (tool === 'open-batch.ts') {

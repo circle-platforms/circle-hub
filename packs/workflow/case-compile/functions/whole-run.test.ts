@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { endedAtLimit, secondsNeeded, secondsOnDevice, whyDelivered, type WholeRun } from './whole-run.ts';
+import { AUTOIDS, recipe } from '../testing/channels.ts';
+import { roomForCases, rowsOfCase } from './generate.ts';
+import { readSlots } from './slots.ts';
+import { endedAtLimit, planWhole, secondsByCase, secondsNeeded, secondsOnDevice, whyDelivered, type WholeRun } from './whole-run.ts';
 
 /** The returns of a run: of each case the times of the first and the last line of its log, no log (null), or a log without times. */
 async function returns(cases: ReadonlyArray<[string, string] | null | 'untimed'>, job: Record<string, unknown> = {}, ran?: { from: string; to: string }): Promise<string> {
@@ -22,6 +25,32 @@ test('how long a workbook was at work is told from the first and the last line o
   assert.equal(await secondsOnDevice(await returns([['10:00:00', '10:03:00'], ['10:03:10', '10:08:20']])), 500);
   assert.equal(await secondsOnDevice(await returns(['untimed'])), null);
   assert.deepEqual([secondsNeeded([500, 1000]), secondsNeeded([500, null]), secondsNeeded([null])], [1800, 600, null]);
+});
+
+test('a case had the devices until the next one began, and a whole run needs what its cases took when they ran last', async () => {
+  const ran = await returns([['10:00:00', '10:03:00'], ['10:04:00', '10:05:00'], 'untimed', null]);
+  assert.deepEqual([...await secondsByCase(ran)], [['0', 240], ['1', 60], ['2', null], ['3', null]]);
+});
+
+test('batches go into one workbook for the run of all cases by the rows of the plans that passed last, and it needs the time of those runs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'whole-plan-')), [a, b, c] = AUTOIDS as [string, string, string], { profile } = recipe(a, ['show pool']);
+  /** A merge whose plans have so many lines, and the returns of its run. */
+  const ran = async (name: string, lines: Record<string, number>): Promise<{ returns: string; merge: string }> => {
+    const merge = join(dir, name), cases = Object.keys(lines);
+    await mkdir(join(merge, 'plan-run'), { recursive: true });
+    await writeFile(join(merge, 'plan-run', 'run.json'), JSON.stringify({ run: { items: cases.map((autoid) => ({ id: 'n/' + autoid, fields: { autoid } })) } }));
+    await writeFile(join(merge, 'plan-run', 'submission.json'), JSON.stringify({ items: cases.map((autoid) => ({ item: 'n/' + autoid, slots: { plan: [{ data: recipe(autoid, Array(lines[autoid]!).fill('show pool')).slots }] } })) }));
+    const back = await returns(cases.map((_, n): [string, string] => [`10:0${n}:00`, `10:0${n}:50`])), file = join(back, 'index.json');
+    await writeFile(file, (await readFile(file, 'utf8')).replace(/"item":"(\d)"/g, (_, n: string) => `"item":"${cases[Number(n)]}"`));
+    return { returns: back, merge };
+  };
+  const first = await ran('merge-1', { [a]: 10, [b]: 10 }), later = await ran('merge-2', { [c]: 10 }), of = (autoid: string, batch: number, run: { returns: string; merge?: string }) => ({ autoid, batch, ...run });
+  assert.deepEqual(await planWhole([of(a, 1, first), of(b, 1, first), of(c, 2, later)], profile), { workbooks: [{ batches: [1, 2], seconds: Math.ceil((60 + 50 + 50) * 1.2) }], apart: {} });
+  // The third plan leaves no room for the others. Where it cannot be read its merge will say so.
+  const rows = (lines: number): number => { const read = readSlots(recipe(c, Array(lines).fill('show pool')).slots); return read.ok ? rowsOfCase(read.slots) : NaN; }, long = Array.from({ length: roomForCases(profile) }, (_, n) => n + 1).findLast((n) => rows(n) <= roomForCases(profile))!;
+  const full = await ran('merge-3', { [c]: long });
+  assert.deepEqual((await planWhole([of(a, 1, first), of(b, 1, first), of(c, 2, full)], profile)).workbooks.map(({ batches }) => batches), [[1], [2]]);
+  assert.deepEqual(await planWhole([of(a, 1, first), of(b, 1, first), of(c, 2, { returns: full.returns })], profile), { workbooks: [{ batches: [1, 2], seconds: Math.ceil(160 * 1.2) }], apart: {} });
 });
 
 test('a run was ended at the time limit where its last cases have no output, no case ended it, and the devices were at work for about as long as a job may take', async () => {
@@ -43,9 +72,9 @@ test('a delivery of several workbooks says why, and which cases did not pass whe
   assert.match(whyDelivered(whole({ n: 0, result: 'none', why: { kind: 'time', seconds: 4914, limit: 2400 } }), 2, name)!, /约 82 分钟，.*40 分钟/);
   assert.match(whyDelivered(whole({ n: 0, result: 'none', why: { kind: 'time', seconds: 4914, limit: 2400, more: true } }), 2, name)!, / 82 分钟以上，.*40 分钟/);
   assert.equal(whyDelivered(whole({ n: 1 }), 1, name), undefined);
-  assert.match(whyDelivered(whole({ result: 'failed', missed: ['02', '05'], ruled: { '05': ['a defect'] } }), 2, name)!, /case 02、case 05。其中用户决定属于设备缺陷的：case 05，此前分别执行时通过，照常交付。$/);
+  assert.match(whyDelivered(whole({ result: 'failed', missed: ['02', '05'], ruled: { '05': ['a defect'] } }), 2, name)!, /case 02、case 05。其中用户决定属于设备缺陷的：case 05，分别执行时通过，照常交付。$/);
   // The cases were put into two workbooks, and one of them passed as a whole and is delivered.
   const inTwo = { '00': { passed_in: 'returns-1', plan: '', part: 3 }, '01': { passed_in: 'returns-1-b2', plan: '', part: 4 } };
-  assert.match(whyDelivered(whole({ result: 'failed', missed: ['01'], apart: inTwo, passed: 1 }), 3, name)!, /^用例合成 2 份执行了 3 次，有 1 份整份通过，其余的没有一次全部通过，所以其余用例交付的是此前分别执行通过的文件。.*case 01/);
+  assert.match(whyDelivered(whole({ result: 'failed', missed: ['01'], apart: inTwo, passed: 1 }), 3, name)!, /^用例合成 2 份执行了 3 次，有 1 份整份通过，其余的没有一次全部通过，所以其余用例交付的是分别执行通过的文件。.*case 01/);
   for (const why of [{ kind: 'cut', limit: 2400 }, { kind: 'refused', said: '' }, { kind: 'unsent', said: '' }] as const) assert.match(whyDelivered(whole({ n: 1, not_passed: 1, result: why.kind === 'cut' ? 'failed' : 'none', apart: inTwo, passed: 1, why }), 3, name)!, /^用例合成 2 份.*有的.*没有全部整份/);
 });

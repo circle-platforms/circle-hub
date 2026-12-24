@@ -57,6 +57,8 @@ export interface CaseView {
   stopped?: string; stop_kind?: StopKind; judge_gate?: { stage: string; plan_run: string; plan_sha256: string; code?: string }; excluded?: string; run_index?: string; device_rounds?: number; review?: string[];
   /** The case is not in the run the compile is at: it passed in the run with these returns. `whole`: its workbook passed as a whole there, and is what is delivered. */
   passed_in?: string; whole?: true;
+  /** The batch of the compile the case is in, and the part of it, where the batch was taken apart or its cases run with those of others. */
+  batch?: number; part?: number;
   /** It passed before the last renewal, and nobody has changed its plan. Until it is left out of the run (reopen), it stands as `passed_already` in the counts. */
   passed_before?: string;
   /** It failed in the run with these returns, in this round, before the rest of the round was opened anew: it is not in the run the compile is at, and one of the failures of the round. */
@@ -631,9 +633,11 @@ export async function position(input: { state: string; open: string; recomposeDi
   let passed = 0;
   const rows: ReturnRow[] = [];
   const byCase = roundRows(returned), blamed = culprits([...byCase.values()].map((found) => found.row));
+  // The cases of the workbook in which each plan of the whole run had passed before.
+  const casesIn = new Map(await Promise.all([...new Set(Object.values(underWay?.apart ?? {}).map((one) => one.passed_in))].map(async (dir) => { const index = await readIndex(dir).catch(() => null); return [dir, reached(index) ? (ranJob((index.jobs as unknown[]).filter(isRecord))!.rows as unknown[]).length : 0] as const; })));
   const standing = (c: CaseView, dir: string): Pick<ReturnRow, 'whole'> => {
     if (underWay?.apart[c.k] === undefined) return {};
-    const before = underWay.written.includes(c.k) ? 0 : Object.values(underWay.apart).filter((one) => one.passed_in === underWay.apart[c.k]!.passed_in).length;
+    const before = underWay.written.includes(c.k) ? 0 : casesIn.get(underWay.apart[c.k]!.passed_in)!;
     return { whole: { cases: [...byCase.values()].filter((found) => found.dir === dir).length, ...(before ? { before } : {}) } };
   };
   const rowOf = (c: CaseView, row: Record<string, unknown>, dir: string, of?: { plan_dir: string; item_file: string }): ReturnRow => ({
@@ -671,11 +675,13 @@ export async function position(input: { state: string; open: string; recomposeDi
       rows.push(rowOf(c, row, found.dir));
     }
   }
+  // More than one batch has passed, or is on the way to it, and all cases have not run in one workbook yet: that is due when each of them has passed (functions/whole-run.ts). A batch does not run as a whole before it.
+  const due = state.whole === undefined && state.volume?.result !== 'failed' && new Set(state.cases.filter((c) => c.stage === 'ready').map((c) => c.part ?? c.batch ?? 1)).size > 1;
   // The cases that passed in an earlier run are delivered with this one only where their workbook has passed as a whole.
-  const before = state.cases.filter((c) => c.stage === 'ready' && c.passed_in !== undefined), ranPassed = done !== null && rows.length === 0 && before.every((c) => c.whole === true);
+  const before = state.cases.filter((c) => c.stage === 'ready' && c.passed_in !== undefined), ranPassed = done !== null && rows.length === 0 && (due && state.volume === undefined || before.every((c) => c.whole === true));
   // A round in which everything that ran has passed is not the last one while a case has its next round to come.
   const toCome = state.cases.filter((c) => c.next_round === true).length, allPassed = ranPassed && !toCome;
-  const limit = jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json'))), books = new Set(state.cases.filter((c) => c.stage === 'ready').map((c) => c.passed_in ?? byCase.get(c.autoid)?.dir ?? ''));
+  const limit = jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')));
   const cut = underWay !== undefined && done !== null && rows.length > 0 && (await Promise.all(returned.map(({ dir }) => endedAtLimit(dir, limit)))).includes(true);
   const everyJob = returned.flatMap((r) => (r.index.jobs as unknown[]).filter(isRecord));
   const residueChecks = await deterministicResidueChecks({ round, planDir: state.plan_dir, openRecord: isRecord(record) ? record : null, done: done ? { dir: done.dir, index: { ...done.index, jobs: everyJob } } : null, unsent, unsentFacts, allPassed: ranPassed });
@@ -695,7 +701,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
       width: typeof state.width === 'number' && state.width >= 1 ? Math.floor(state.width) : 1,
       volume: state.volume ? { ...state.volume } : null,
-      whole: state.whole ? { n: state.whole.n, of: MAX_WHOLE_RUNS, ...(state.whole.result ? { result: state.whole.result } : {}), ...(underWay ? { under_way: true as const, written: state.cases.filter((c) => underWay.written.includes(c.k)).map((c) => c.plan.item) } : {}), ...(cut ? { cut: true as const } : {}) } : books.size > 1 ? { n: 0, of: MAX_WHOLE_RUNS, due: true, ...(state.recomposed_together === undefined ? {} : { gathered: true as const }) } : null,
+      whole: state.whole ? { n: state.whole.n, of: MAX_WHOLE_RUNS, ...(state.whole.result ? { result: state.whole.result } : {}), ...(underWay ? { under_way: true as const, written: state.cases.filter((c) => underWay.written.includes(c.k)).map((c) => c.plan.item) } : {}), ...(cut ? { cut: true as const } : {}) } : due ? { n: 0, of: MAX_WHOLE_RUNS, due: true, ...(state.recomposed_together === undefined ? {} : { gathered: true as const }) } : null,
       job_seconds: limit,
       counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(leftOver ? { left_over: leftOver } : {}) },
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),

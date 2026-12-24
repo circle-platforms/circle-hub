@@ -449,8 +449,8 @@
     },
     {
       "path": "functions/generate.ts",
-      "sha256": "c68bd5dcad1fc9d76b7a4fa4b91accf6928478b0469a259596b8979f13c0ae2d",
-      "size": 22381
+      "sha256": "c184c48a0b236f20ff2528f0341ef9a5e5b35faea45804c340c821be7ccecb48",
+      "size": 23152
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/agent.ts",
@@ -809,8 +809,8 @@
     },
     {
       "path": "functions/put-together.ts",
-      "sha256": "288f29f4558b322d11daede358760b24b6ffa1f69701f3f18de335ab2556c1f6",
-      "size": 5117
+      "sha256": "00e90e8af47d0051bd7a18d339aa3e322c21378dce824b07f58c06815bc94b3f",
+      "size": 3501
     },
     {
       "path": "functions/quote-sources.ts",
@@ -899,8 +899,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "4ad62961f2421f07a8a3265d9b1c369d444665c04f75502cd6a4d2d2c21d4a71",
-      "size": 66794
+      "sha256": "4ad41c0aa0716d090e76856857e93f548491575ff74c0631236d0c9378123455",
+      "size": 67628
     },
     {
       "path": "functions/runner-version.ts",
@@ -1049,8 +1049,8 @@
     },
     {
       "path": "functions/whole-run.ts",
-      "sha256": "6ef684f3c81410d8b6d9eb731e59ef4b13c6691dc378a27e7898c63ef7d60a85",
-      "size": 11476
+      "sha256": "e7ae9ebe59cee5d34fbc206598a75817f46389829b0d51707688d23c40bc83ee",
+      "size": 15442
     },
     {
       "path": "functions/whole-text.ts",
@@ -1624,8 +1624,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "cdc597e4228da4aca2d3df0b3dfa72c26a0f5bbbcbeb1f219c7b39905be629a1",
-      "size": 386094
+      "sha256": "be8793c7b0788c6c6c628bac6302856bbdd52d303ebed921b9066d427846afa3",
+      "size": 389258
     },
     {
       "path": "tools/plan-fields.md",
@@ -1694,8 +1694,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "eca5946cb14fbbe8978d7cf4e5dcc16140ebccf04956077e2447529afaed8e89",
-      "size": 106925
+      "sha256": "37f871f9ffec45361280ea26b0db0fb7c852f29482ad3e00b0cd788d65dd248b",
+      "size": 106907
     }
   ]
 }

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AUTOIDS, recipe } from '../testing/channels.ts';
-import { fixture, other } from '../testing/managed.ts';
-import { generateWorkbookSet, type GenerationInput } from './generate.ts';
+import { generateWorkbookSet, roomForCases, rowsOfCase, type GenerationInput } from './generate.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { asTheyRan, inFewest, passVolumeOf, type PassedWorkbook } from './put-together.ts';
+import { readSlots } from './slots.ts';
 
-const [A, B, C, D, E] = AUTOIDS, SHOW = 'show pool';
+const [A, B, C] = AUTOIDS, SHOW = 'show pool';
 const RUN = (k: number): string => `run_${String(k).padStart(26, '0')}`;
 /** The workbook of one test execution. */
 function ranOf(k: number, made: GenerationInput[]): PassedWorkbook {
@@ -16,31 +16,19 @@ function ranOf(k: number, made: GenerationInput[]): PassedWorkbook {
 }
 /** Its cases have as many lines as told. */
 const ran = (k: number, cases: Array<[string, number]>): PassedWorkbook => ranOf(k, cases.map(([autoid, lines]) => recipe(autoid, Array(lines).fill(SHOW))));
-/** Its one case runs in the partition of the first session of the environment, or in that of the other. */
-function inPartition(k: number, autoid: string, elsewhere = false): PassedWorkbook {
-  const { recipe: made } = fixture(), [first, ...rest] = made.slots.steps;
-  const slots = elsewhere ? { ...made.slots, steps: [{ ...first!, keywords: { ...first!.keywords, context: other.id } }, ...rest] } : made.slots;
-  return ranOf(k, [{ ...made, slots, fields: { ...made.fields, autoid, ...(elsewhere ? { execution_context: { segment: other.segment, identity: other.identity } } : {}) } }]);
-}
-/** The runs whose workbooks go into one, and why there is more than one. */
-const joined = (passed: PassedWorkbook[], order: string[]) => { const { workbooks, ...why } = inFewest(passed, order); return { ...why, runs: workbooks.map((parts) => parts.map(({ dispatch }) => Number(dispatch.run.slice(4)))) }; };
-
-test('workbooks that passed apart go into one where it can hold them', () => {
-  assert.deepEqual(joined([ran(1, [[C, 1], [A, 1]]), ran(2, [[B, 1]])], [A, B, C]), { runs: [[1, 2]], apart: {} });
-  assert.deepEqual([joined([ran(1, [[A, 1], [B, 1]])], [A, B]), joined([], [])], [{ runs: [[1]], apart: {} }, { runs: [], apart: {} }]);
+test('batches go into one workbook as long as it has room for their rows and cases, and else into the first that has', () => {
+  const batch = (n: number, rows: number, cases = 1) => ({ batch: n, cases, rows });
+  assert.deepEqual([inFewest([batch(1, 40), batch(2, 60)], 100), inFewest([], 100), inFewest([batch(1, 200)], 100)], [[[1, 2]], [], [[1]]]);
+  assert.deepEqual(inFewest([batch(1, 60), batch(2, 60), batch(3, 40), batch(4, 40)], 100), [[1, 3], [2, 4]]);
+  assert.deepEqual(inFewest([batch(1, 1, 150), batch(2, 1, 60), batch(3, 1, 50)], 100), [[1, 3], [2]]);
 });
 
-test('cases that run in other partitions go into one as well', () => {
-  assert.deepEqual(joined([inPartition(1, A), inPartition(2, B, true), inPartition(3, C)], [A, B, C]), { runs: [[1, 2, 3]], apart: {} });
-});
-
-test('what one workbook cannot hold goes into the next, a workbook that passed at a time', () => {
-  assert.deepEqual(joined([ran(1, [[A, 30]]), ran(2, [[B, 30]]), ran(3, [[C, 30], [D, 1]]), ran(4, [[E, 1]])], [A, B, C, D, E]), { runs: [[1, 2], [3, 4]], apart: { rows: true } });
-});
-
-test('workbooks that the generator does not put together for another reason stay apart, with what it said', () => {
-  const { runs, apart, refused } = joined([ran(1, [[A, 1]]), ran(2, [[A, 1]])], [A]);
-  assert.deepEqual([runs, apart, refused?.length], [[[1], [2]], {}, 1]);
+test('the rows that a workbook has room for are those with which the generator still makes it', () => {
+  const { profile } = recipe(A, [SHOW]), room = roomForCases(profile), rows = (lines: number): number => { const read = readSlots(recipe(A, Array(lines).fill(SHOW)).slots); return read.ok ? rowsOfCase(read.slots) : NaN; };
+  const lines = Array.from({ length: room }, (_, n) => n + 1).findLast((n) => rows(n) + rows(1) <= room)!;
+  const made = (n: number) => generateWorkbookSet([recipe(A, Array(n).fill(SHOW)), recipe(B, [SHOW])]);
+  assert.ok(made(lines).length > 0 && rows(lines) + rows(1) === room);
+  assert.throws(() => made(lines + 1), /行/);
 });
 
 test('each workbook is delivered with the bytes that ran, and the record names its test execution', () => {

@@ -1533,11 +1533,14 @@ test('late delivery runs close down: no case is written again after the fourth, 
   assert.deepEqual(await at(VOLUMES_CLOSING, 0), ['excluded', '第 7 次交付用的测试执行没有通过；从第 7 次起不再重试，好让同一份 Excel 的其余用例整份通过（判定：未通过）', 'ready']);
 });
 
+/** The compile has several batches, and there was no run of all their cases. */
+const NO_WHOLE: NonNullable<PipelineState['whole']> = { n: 0, from: 0, result: 'none', apart: {}, missed: [], written: [] };
 test('a workbook that passed as a whole is not run again: a round runs the cases that have not passed, a delivery run the workbooks that have not passed as a whole', async () => {
   const { state, t } = await afterDevice(([a, b]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }], { count: 4 });
   const [a, b, c, d] = state.cases.map((row) => row.autoid) as [string, string, string, string];
   state.cases.forEach((row, n) => { row.batch = n < 2 ? 1 : 2; });
   await returned('returns-1-b2', [{ item: c, verdict: 'pass' }, { item: d, verdict: 'pass' }]);
+  state.whole = NO_WHOLE;
   const go = async (dir: string) => rework(state, JSON.parse(readFileSync(state.open!, 'utf8')), dir, undefined, gates(t.run));
   const left = () => flagOf(openCalls(t.calls).at(-1)!, '--exclude'), kept = () => state.cases.map((row) => [row.passed_in, row.whole]);
 
@@ -4647,6 +4650,7 @@ test('a batch the Hub gave no judgement of is halved down to single cases: no ru
   assert.deepEqual([rows(), state.cases.map((c) => [c.stage, c.passed_in])], [[[4, 1, [0]]], [['writing', undefined], ['excluded', undefined], ['ready', 'returns-1-b3'], ['ready', 'returns-1-b3']]]);
   Object.assign(state.cases[0]!, { stage: 'ready' });
   await returned(join('rework-2', 'returns-1-b4'), [{ item: ids[0], verdict: 'pass' }]);
+  state.whole = NO_WHOLE;
   const over = await rework(state, open(), join('rework-2', 'returns-1-b4'), undefined, gates(t.run));
   assert.deepEqual([state.volume, state.cases.map((c) => c.whole), openCalls(t.calls).length], [{ n: 0, result: 'passed' }, [true, undefined, true, true], 1], over.message);
 });
