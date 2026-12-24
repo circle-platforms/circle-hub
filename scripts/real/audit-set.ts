@@ -5,8 +5,9 @@
 //   node scripts/real/audit-set.ts collect --set <folder> --work <copy of the work folder of a compile> --group <name>
 // The set holds real plans and is kept outside the repository: labels.json has {"<id>": {"group", "truth", "why"?}} with "fault", "sound", "disputed" or "passed" for truth; plans/<id>.json has {item, record, plan, fields,
 // run_groups, note?}, the note as the pipeline gives it to the auditor; scope.md has the request of the user as an audit task shows it. `collect` adds the plans of a compile that passed on the device, which nobody has
-// labelled: people look at those that both auditors refuse. A plan that somebody has labelled stays with its label. It takes a copy, because the self-check of a plan keeps what it read beside the run. --circle is a release folder of Circle (runtime/node, app/dist/cli.js),
-// --home a scratch folder of Circle with the key of the model and no MCP server. The model is a real one. --tree is the checkout whose text is measured, this one by default, with its packs prepared. A run that was cut goes on where it stopped.
+// labelled: people look at those that both auditors refuse. A plan that somebody has labelled stays as it is, with its label. `collect` takes a copy, because the self-check of a plan keeps what it read beside the run.
+// --circle is a release folder of Circle (runtime/node, app/dist/cli.js), --home a scratch folder of Circle with the key of the model and no MCP server. The model is a real one. --tree is the checkout whose text is
+// measured, this one by default, with its packs prepared. A run that was cut goes on where it stopped.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -89,7 +90,7 @@ async function run(options: RunOptions): Promise<void> {
   if (unknown.length) throw new Error(`题目集里没有 --only 写的这些编号：${unknown.join('、')}`);
   if (!Number.isInteger(width) || width < 1) throw new Error(`--width 要写正整数，这次是 ${width}`);
   if (![node, cli].every(existsSync)) throw new Error(`--circle 里没有 runtime/node 或 app/dist/cli.js：${circle}。请写 Circle 的发布目录`);
-  if (stale.length) throw new Error(`工作流内嵌的审核文字和 skill 里的不一样（${stale.join('、')}），审核子代理读到的是内嵌的那一份。请先运行 node tools/prepare-packs.ts ${SKILL} ${WORKFLOW}`);
+  if (stale.length) throw new Error(`工作流内嵌的审核模块和 skill 里的不一样（${stale.join('、')}），审核子代理读到的是内嵌的那一份。请先运行 node tools/prepare-packs.ts ${SKILL} ${WORKFLOW}`);
   if (sameFolder(home, join(homedir(), '.circle'))) throw new Error('--home 不能是您自己的 Circle 目录，请另建一个试验用的');
   if (!existsSync(join(home, 'settings.json'))) throw new Error(`--home 里没有 settings.json：${home}。请写配置好模型的 Circle 目录`);
   const servers = Object.keys(read(join(home, 'settings.json')).mcpServers ?? {});

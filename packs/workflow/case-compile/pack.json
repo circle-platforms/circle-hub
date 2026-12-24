@@ -459,8 +459,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "c6baabc7b110e52a466ef49e7aec868e951b301e7af0fbdabd3a2cd859f11841",
-      "size": 98810
+      "sha256": "5045c4895ea066fb047c5f9d4cb4b176482800a461b017b532485d538637f399",
+      "size": 99370
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",

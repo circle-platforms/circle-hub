@@ -49,6 +49,9 @@ const sha = (value: unknown): string => createHash('sha256').update(canonicalJso
  * What the auditor of a plan is asked. It is one question: on 423 real audits up to 2026-12-23 nine long rules sent 15 plans back, nine of them because no assertion
  * showed an expected fact, and more than half of the thinking went to added steps, their grounds and their undo, which a program checks or which change no result.
  * Before a text of it changes, scripts/real/audit-set.ts measures both texts on plans whose faults are known.
+ * Two clauses keep "each of them" to the words of the author. What a step says of an answer that it presupposes was taken for a result in 11 audits of 44, for the step also says to look at the answer; since the
+ * text says that it stays a condition, in 1 of 102. And a plan that shows by its effect that a limit holds, and prints a counter besides, went back in each of seven measurements, for nothing reads the counter;
+ * since no value counts that the plan alone prints, in none of three.
  */
 const AUDIT_QUESTION = [
   'The plan under blocks passes a device when every entry under asserts holds; nobody reads any other output. Would it pass a device that does not do what the author of the test case expects? Such a device is a counterexample and sends the plan back to its writer. If there is none, the plan is released.',
@@ -58,7 +61,8 @@ const AUDIT_QUESTION = [
 ] as const;
 /**
  * Stands behind the question where a plan checks a number by its range. Asked without it, three of eight audits of one right plan wanted the exact age of a connection, which no plan can know
- * beforehand. Up to release 1.6.1 it spoke of every range alike: a plan that took any number from 1 to 1000 for a count that could only be 1 was refused in one audit of four, and in five of six with these words.
+ * beforehand. Up to release 1.6.1 it spoke of every range alike: a plan that took any number from 1 to 1000 for a count that could only be 1 was refused in one audit of four, and in seven of ten with these words, which is
+ * not often enough to send it back each time.
  */
 const AUDIT_RANGES = 'A number that the case or the plan itself settles is checked as that number. One that no plan can name beforehand, such as an age, is checked by a range, min to max: there a wrong number inside the range is no counterexample. A range so wide that no plainly wrong number lies outside it settles nothing.';
 /**
@@ -90,9 +94,9 @@ const ENTRY_HOLDS: Readonly<Record<string, string>> = {
 interface Asked { question: readonly string[]; readings: string; holds: Readonly<Record<string, string>>; ranges: string }
 const ASKED: Asked = { question: AUDIT_QUESTION, readings: AUDIT_READINGS, holds: ENTRY_HOLDS, ranges: AUDIT_RANGES };
 /**
- * What releases 1.6.0 and 1.6.1 asked, where it differs. One thing that is read was enough for them, however many the author names: of 12 plans that read all but one of these things two auditors let all 12 go, and
- * sent all 12 back both times that the text of today was measured. The price: of 41 plans held for sound two auditors sent one back with those texts, and one and six with these (2026-12-24). What these releases let
- * go is audited anew under this one.
+ * What releases 1.6.0 and 1.6.1 asked, word for word, where it differs. One thing that is read was enough for them, however many the author names: of 12 plans that read all but one of these things two auditors let
+ * all 12 go, and with the text of today they sent 11 back. Of 41 plans held for sound they sent one back with those texts and two with these, and of 42 with another fault 37 with either (2026-12-24). What these
+ * releases let go is audited anew under this one.
  */
 const ASKED_160: Asked = {
   ...ASKED,
