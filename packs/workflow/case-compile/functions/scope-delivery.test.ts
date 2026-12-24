@@ -213,6 +213,7 @@ function scopeInput(number: number, cases: CaseOutcome[], pass: Dispatch | null,
     checkpoints: { [cases[0].autoid]: [{ expectation: 'e', rationale: 'r' }] },
     rewrites: Object.fromEntries(lost.map((c) => [c.autoid, [{ original: 'o', rewritten: 'w', reason: 'r' }]])),
     fidelityJudges: Object.fromEntries(cases.map((c) => [c.autoid, 'blind' as const])),
+    auditWords: Object.fromEntries(cases.filter((c) => c.status === 'accepted').map((c) => [c.autoid, `合成说明 ${c.autoid}`])),
     suspected: Object.fromEntries(lost.map((c) => [c.autoid, [{ round: 1, judged: 'j' }]])),
     replacements: { [cases[0].autoid]: [{ case: 'old', bed: 'new' }] },
     claims: { [cases[0].autoid]: [{ case: 'claimed', bed: 'claimed' }] },
@@ -291,6 +292,7 @@ test('what the scopes say per case is joined, what is counted is added, and what
   assert.deepEqual(Object.keys(merged.checkpoints!).sort(), [A, C].sort());
   assert.deepEqual(Object.keys(merged.claims!).sort(), [A, C].sort());
   assert.deepEqual(Object.keys(merged.unmet!).sort(), [A, C].sort());
+  assert.deepEqual(merged.auditWords, { [A]: `合成说明 ${A}`, [C]: `合成说明 ${C}` });
   assert.deepEqual(Object.keys(merged.replacements!).sort(), [A, C].sort());
   assert.deepEqual(Object.keys(merged.rewrites!).sort(), [B, D].sort());
   assert.deepEqual(Object.keys(merged.userRulings!).sort(), [B, D].sort());

@@ -553,10 +553,19 @@ export const JUDGE_LINES: Record<JudgeMode, string> = {
 /** Who judged whether a plan keeps what its author asked for: the judge the compile was opened with, or the independent blind audit. A step the judge decided carries its record in the plan. */
 export type FidelityJudges = Record<string, 'judge' | 'blind'>;
 export function fidelityJudgeOf(submission: unknown, id: string): 'judge' | 'blind' | null {
+  const verdict = fidelityOf(submission, id), steps = Array.isArray(verdict?.steps) ? verdict.steps.filter(isRecord) : [];
+  return steps.length === 0 ? null : steps.every((step) => isRecord(step.model_judgment)) ? 'judge' : 'blind';
+}
+/** The verdict that the plan of a case was accepted with. The Hub takes no plan with the verdict on another one (checkScenarioFidelity). */
+function fidelityOf(submission: unknown, id: string): Record<string, unknown> | null {
   const entry = isRecord(submission) && Array.isArray(submission.items) ? submission.items.find((row) => isRecord(row) && row.item === id) : undefined;
   const plan = isRecord(entry) && isRecord(entry.slots) && Array.isArray(entry.slots.plan) ? entry.slots.plan[0] : undefined;
-  const steps = isRecord(plan) && isRecord(plan.data) && isRecord(plan.data.fidelity) && Array.isArray(plan.data.fidelity.steps) ? plan.data.fidelity.steps.filter(isRecord) : [];
-  return steps.length === 0 ? null : steps.every((step) => isRecord(step.model_judgment)) ? 'judge' : 'blind';
+  return isRecord(plan) && isRecord(plan.data) && isRecord(plan.data.fidelity) ? plan.data.fidelity : null;
+}
+/** What the model that audited the plan of a case wrote for people. null where the plan has no verdict, and where a judge decided: the text beside a judge's answers is the program's (fidelity-bind.ts). */
+export function auditWordsOf(submission: unknown, id: string): string | null {
+  const said = fidelityJudgeOf(submission, id) === 'blind' ? fidelityOf(submission, id)?.disclosure : undefined;
+  return typeof said === 'string' && said.trim() ? said.trim() : null;
 }
 /** The line of a report that says who judged. A compile opened with a judge gives it only the cases it can take, so how many it did judge is counted from the plans and not taken from how the compile was opened. */
 export function judgeLine(mode: JudgeMode, judges: FidelityJudges = {}): string {
@@ -593,6 +602,8 @@ export interface ReportInput {
   judge?: JudgeMode;
   /** By case, who judged the scenario fidelity of the plan that was used last. */
   fidelityJudges?: FidelityJudges;
+  /** For a delivered case: what the model that audited its plan wrote for people (auditWordsOf). */
+  auditWords?: Record<string, string>;
   assembly: Assembly; notes: Notes; originals: Record<string, Original>; excluded: string[];
   artifacts?: string[];
   /** executed: in place of one workbook of all cases that did not pass, those they were executed in last. A managed workbook is never put together from parts. */
@@ -661,6 +672,8 @@ const checkpointItems = (input: ReportInput, outcome: CaseOutcome): string[] => 
 const REWRITE_HEAD = '模型改写的步骤：测试用例的这些步骤，自动化用例没有照原句写，用例重组或脚本编写时由模型改了取值或写法，是模型的决定，未经作者确认；测试执行的结果只说明改写后的步骤，不说明原句的要求已被验证。';
 const SUSPECTED_HEAD = '这些测试用例最后测试执行通过，但较早的测试执行没有通过，当时的失败分析怀疑设备有问题（模型的判断，未经确认）。请作者确认：最后的自动化用例是否仍测到原来要测的内容，怀疑的设备问题是否另外处理。';
 const UNMET_HEAD = '这些预置条件在测试环境里找不到来源核实，编写时没有因此挡住用例；这些用例测试执行的结果，都是在没有核实这些预置条件的情况下得到的。';
+/** What audit_notes.md holds, for its own head and that of the report. The auditor is asked to name what of an expected result no check reads (case-fidelity); the program says nothing of its own on that. */
+const AUDIT_NOTES = '逐条列出独立审核的模型对交付的自动化用例写的说明，是模型的判断，未经确认；预期结果里自动化用例没有直接检查的部分，模型指出的也写在里面。';
 const bareSentence = (sentence: string): string => publicWords(sentence).replace(/[。.]+$/u, '');
 const rewriteItems = (input: ReportInput, outcome: CaseOutcome): string[] => [
   ...(input.rewrites?.[outcome.autoid] ?? []).map((rewrite) => `- 原句“${bareSentence(rewrite.original)}”${rewrite.rewritten ? `改写为“${bareSentence(rewrite.rewritten)}”` : '被改写'}。模型的理由：${publicWords(rewrite.reason)}`),
@@ -752,6 +765,7 @@ function head(input: ReportInput): string[] {
     ...(input.judge ? [judgeLine(input.judge, input.fidelityJudges)] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     ...(pass && input.files.pass ? input.composedHead ?? [passRuns && passRuns.length > 1 ? `共 ${passCount} 条测试用例。交付的 ${passRuns.length} 份工作簿逐份与测试执行的文件摘要一致。` : `自动化用例 Excel case.xlsx：${passCount} 条测试用例，这份 Excel 已测试执行，全部通过。`] : ['没有测试执行通过的自动化用例 Excel。']),
+    ...(pass && input.files.pass ? [`审核说明 ${REPORT_FILES.audit}：${AUDIT_NOTES}`] : []),
     unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或没有得出结论的测试用例，各用最后一次写好的自动化用例；这些写法是否执行过见逐条记录，这份 Excel 未经测试执行。` : executedLine(input) ?? '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);
@@ -832,12 +846,12 @@ export function closingHints(cases: CaseOutcome[], notes: Notes, unsent: readonl
   });
 }
 
-export const REPORT_FILES = { report: 'delivery_report.md', unsuccessful: 'unsuccessful_cases.md', summary: 'delivery.json', junit: 'junit.xml', input: 'delivery-input.json' } as const;
+export const REPORT_FILES = { report: 'delivery_report.md', audit: 'audit_notes.md', unsuccessful: 'unsuccessful_cases.md', summary: 'delivery.json', junit: 'junit.xml', input: 'delivery-input.json' } as const;
 /**
  * The report files every delivery writes. delivery-input.json, the report input the delivery was made from, is written only when the delivery is asked to keep it
  * (assemble-delivery.ts --keep-input yes): the final step of a compile cut into scopes reads it, and no other delivery has a use for it.
  */
-export const WRITTEN_REPORT_FILES = [REPORT_FILES.report, REPORT_FILES.unsuccessful, REPORT_FILES.summary, REPORT_FILES.junit] as const;
+export const WRITTEN_REPORT_FILES = [REPORT_FILES.report, REPORT_FILES.audit, REPORT_FILES.unsuccessful, REPORT_FILES.summary, REPORT_FILES.junit] as const;
 /** The bytes of delivery-input.json: the report input as the delivery had it, written once so that the digest of what was written can stand beside it in delivery.json. */
 export const keptInputBytes = (input: ReportInput): Uint8Array => Buffer.from(JSON.stringify(input) + '\n');
 
@@ -890,6 +904,17 @@ export function deliveryReport(input: ReportInput): string {
   }
   const names = input.artifacts ?? [...(input.files.pass ? ['case.xlsx'] : []), ...(input.files.unsuccessful ? ['unsuccessful_cases.xlsx'] : []), ...WRITTEN_REPORT_FILES];
   lines.push('', '---', `交付物：${names.join('、')}。`);
+  return lines.join('\n') + '\n';
+}
+
+/** audit_notes.md: for each delivered case what the model that audited its plan wrote for people, or that nothing of it is there. */
+export function auditNotes(input: ReportInput): string {
+  const delivered = input.assembly.cases.filter((outcome) => outcome.status === 'accepted');
+  const lines = [`# 审核说明 — ${input.name}`, `> 生成 ${input.generatedAt}`, '', `这个文件${AUDIT_NOTES}交付的测试用例 ${delivered.length} 条。`];
+  for (const { autoid } of delivered) {
+    const said = input.auditWords?.[autoid];
+    lines.push('', `## 测试用例 ${autoid} ${title(input, autoid)}`, '', said === undefined ? '交付记录里没有独立审核的模型写的说明。' : publicWords(said));
+  }
   return lines.join('\n') + '\n';
 }
 
