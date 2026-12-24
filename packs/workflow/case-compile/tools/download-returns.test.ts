@@ -376,7 +376,7 @@ test('run31 not-dispatched downloads expose the outcome, reason and next action 
   assert.deepEqual(index.jobs[0].missing_facts, [{ fact: '合成环境配置未恢复', next_action: '由测试环境管理员恢复后重开' }]);
   const summary = JSON.parse(result.stdout).response;
   assert.deepEqual(summary.outcomes, { not_dispatched: 1 });
-  assert.match(summary.message, /^有 1 个测试执行作业没有发到设备，不算一轮测试执行，也不返工：按 missing_facts 的原因和下一步处理/);
+  assert.match(summary.message, /^有 1 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写：按 missing_facts 的原因和下一步处理/);
   assert.equal(summary.missing_facts[0].next_action, '由测试环境管理员恢复后重开');
 });
 

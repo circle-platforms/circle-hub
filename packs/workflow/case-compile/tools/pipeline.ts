@@ -1793,7 +1793,7 @@ async function deviceRows(returnsDir: string): Promise<NonNullable<Awaited<Retur
   if (!ran) {
     const last = jobs.at(-1);
     const why = last && Array.isArray(last.missing_facts) ? last.missing_facts.filter(isRecord).map((f) => String(f.fact ?? '')).filter(Boolean).join('；') : '';
-    throw new CallFailure('invalid_parameters', `${returnsDir} 里没有一轮测试执行的结果：这次测试执行没有发到设备${why ? `（${why.slice(0, 400)}）` : ''}，不算一轮测试执行，也不返工`, '按 missing_facts 处理后再重新提交或重开');
+    throw new CallFailure('invalid_parameters', `${returnsDir} 里没有一轮测试执行的结果：这次测试执行没有发到设备${why ? `（${why.slice(0, 400)}）` : ''}，不算一轮测试执行，也不重新编写`, '按 missing_facts 处理后再重新提交或重开');
   }
   return (await rowsOfRound(returnsDir))!;
 }

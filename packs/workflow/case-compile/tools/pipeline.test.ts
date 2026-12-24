@@ -1057,7 +1057,7 @@ test('a rework round whose carry refuses leaves nothing behind, and the saved st
 test('a job that was not dispatched is no device round; a round all cases passed needs no rework', async () => {
   const none = await afterDevice(() => []);
   await writeFile(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', missing_facts: [{ fact: '该床尚未恢复，不能派发：合成原因' }], rows: [] }] }));
-  await assert.rejects(rework(none.state, OPENED, 'returns-1', undefined, gates(none.t.run)), /returns-1 里没有一轮测试执行的结果：这次测试执行没有发到设备（该床尚未恢复，不能派发：合成原因），不算一轮测试执行，也不返工/);
+  await assert.rejects(rework(none.state, OPENED, 'returns-1', undefined, gates(none.t.run)), /returns-1 里没有一轮测试执行的结果：这次测试执行没有发到设备（该床尚未恢复，不能派发：合成原因），不算一轮测试执行，也不重新编写/);
   assert.equal(none.t.calls.length, 0, 'nothing is opened');
   const passed = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
   const all = await rework(passed.state, OPENED, 'returns-1', undefined, gates(passed.t.run));

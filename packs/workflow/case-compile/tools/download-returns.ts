@@ -30,7 +30,7 @@ import { misreadChecks } from '../functions/host-reply.ts';
 import { hostDevices, sessionRejections } from '../functions/session-rejections.ts';
 
 function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Record<string, unknown>[] }): string | null {
-  if (!round.rows.length) return round.unsent ? `有 ${round.unsent} 个测试执行作业没有发到设备，不算一轮测试执行，也不返工：按 missing_facts 的原因和下一步处理` : null;
+  if (!round.rows.length) return round.unsent ? `有 ${round.unsent} 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写：按 missing_facts 的原因和下一步处理` : null;
   if (!round.ended) return null;
   const blamed = culprits(round.rows), total = round.rows.length;
   const wrong = round.rows.filter((row) => failed(row, blamed)).length, open = round.rows.filter((row) => row.verdict !== 'pass').length - wrong;

@@ -371,7 +371,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     }
     const without = (args.without ?? '').split(',').map((one) => one.trim()).filter(Boolean);
     if (args.without !== undefined && (batch === undefined || !without.length)) throw new MergeRefused('--without 写这一批里不执行的用例编号，用逗号分开，并和 --batch 一起写', '补上 --batch 和用例编号，或不写 --without', [], SYSEXITS.EX_USAGE);
-    if (!existsSync(resolve(args.plans))) throw new MergeRefused(`--plans ${args.plans} 不存在`, '先由流水线收拢就绪的计划后重试');
+    if (!existsSync(resolve(args.plans))) throw new MergeRefused(`--plans ${args.plans} 不存在`, '先由流水线收集就绪的自动化用例后重试');
     let open: unknown;
     try { open = JSON.parse(readFileSync(resolve(args.open), 'utf8')); }
     catch { throw new MergeRefused(`--open ${args.open} 读不出 JSON`, '使用 open-compile.ts 写出的文件重试'); }

@@ -1484,8 +1484,8 @@
     },
     {
       "path": "tools/download-returns.ts",
-      "sha256": "319a65c40ef70a145c083e05e852cdc85694ed1597bf080b1f8288a94ec91449",
-      "size": 29179
+      "sha256": "c6c878a2376f1e45ad0c33c2cba1f607d6fe08480a8d35e1995b09cddb3b5161",
+      "size": 29185
     },
     {
       "path": "tools/download-run.cli.json",
@@ -1569,8 +1569,8 @@
     },
     {
       "path": "tools/open-merge.ts",
-      "sha256": "5b5954e6b7a8af0622b880d03f2d5181ac543b40f4c6089b2b4a8bbd93a0fa11",
-      "size": 36056
+      "sha256": "9ce3fd34b1a93c4939d070d757b5004797a205fcd0362561a8e0f47b89f47750",
+      "size": 36065
     },
     {
       "path": "tools/pipeline.cli.json",
@@ -1579,8 +1579,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "b55155df8626e8f30337bfb35f834060d125ef24157fc10681dadf5fe1b96fd5",
-      "size": 340120
+      "sha256": "1e7d16c682ba9b126a80d69ed43625e083749f1a364c879722231c298e2abaaa",
+      "size": 340126
     },
     {
       "path": "tools/plan-fields.md",
@@ -1654,8 +1654,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "5e9527aa48aeb8972347dc94a99cc72e802fac037bcb1900795bdb1390e395b9",
-      "size": 93085
+      "sha256": "95779b3199111e487393fa8367c18e06254f00d59e1157f6079c04e70513fb42",
+      "size": 93211
     }
   ]
 }

@@ -284,7 +284,7 @@ export async function makeWorld(options: Options = {}) {
           // The Hub keeps a refused job for every submission of the plans of a run (the merge itself, then each submit-plans.ts) and lists them all; here each carries the facts of this read.
           const refused = 1 + resubmits.filter((call) => call.run === run).length, facts = Array.from({ length: refused }, () => mf);
           await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: facts.map((fact, k) => ({ outcome: 'not_dispatched', missing_facts: [fact], job: 'bbbb' + (k ? String(k) : ''), plan_run: merge.plan, ended: 'done', rows: [] })) });
-          const resp = { outcomes: { not_dispatched: refused }, missing_facts: facts, message: '有 ' + refused + ' 个上机验证作业没有发到设备，不算一轮上机，也不返工', run, out, jobs: refused, ended: facts.map(() => 'done'), verdicts: {} };
+          const resp = { outcomes: { not_dispatched: refused }, missing_facts: facts, message: '有 ' + refused + ' 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写', run, out, jobs: refused, ended: facts.map(() => 'done'), verdicts: {} };
           return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: refused, ended: resp.ended, outcomes: resp.outcomes }, 'response', resp) };
         }
         const runNumber = ++deviceRuns.n, folder = 'a'.repeat(12), rows = merge.cases.map((autoid) => ({ item: autoid, verdict: options.verdict?.(runNumber, autoid) ?? 'pass', log: join(folder, 'cases', autoid, 'log.txt'), sessions: { 'dut0.txt': join(folder, 'cases', autoid, 'dut0.txt') } }));
