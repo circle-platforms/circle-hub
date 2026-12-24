@@ -1,6 +1,6 @@
 // The last step of a compile of more than one batch in workflows/compile-flow.js: every batch has passed as a whole, and all the cases run once more in one workbook before the delivery is written (functions/whole-run.ts).
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { autoidOf, LOG_LINE, makeWorld, startArgs, UNJUDGED, WHOLE_RECOMPOSE_RUN, type Options } from '../testing/flow-bench.ts';
@@ -164,6 +164,23 @@ test('a workbook that never passed as a whole holds the others up no longer: the
   assert.equal((await w.run(startArgs())).status, 'done');
   const { whole, cases } = state();
   assert.deepEqual([workbooks(w).at(-1), whole!.n, whole!.result, cases.map((c) => c.stage)], ['01235', 1, undefined, ['ready', 'ready', 'ready', 'ready', 'excluded', 'ready']]);
+});
+
+test('a case that the user brings back after the whole run passes by itself first, and then all cases run in one workbook again, also where that had been given up', async () => {
+  const decide = () => writeFileSync('scope.md', readFileSync('scope.md', 'utf8') + '\n## 用例 ' + autoidOf(2) + '\n\n用户决定：合成的决定。\n');
+  // Case 2 has used up its rounds when the whole runs, in which case 3 fails or does not.
+  for (const given of [false, true]) {
+    let launch = 1;
+    const w = await world({ verdict: (_run, autoid, _plan, merge) => (launch === 1 && (autoid === autoidOf(2) || given && autoid === autoidOf(3) && w.merges.get(merge)!.cases.length === 3) ? 'fail' : 'pass') });
+    assert.equal((await w.run(startArgs())).status, 'done');
+    const before = state(), runs = [...w.merges.keys()];
+    assert.deepEqual([before.whole!.result, before.cases.map((c) => c.stage), workbooks(w).filter((one) => one === '013').length], [given ? 'failed' : undefined, ['ready', 'ready', 'excluded', 'ready'], given ? 3 : 1]);
+    launch = 2; decide();
+    const done = await w.run(startArgs()), { whole, whole_aside, cases } = state();
+    assert.deepEqual([done.status, [...w.merges.values()].slice(runs.length).map((merge) => numbersOf(merge.cases)), whole!.n, whole!.result, cases.map((c) => c.stage)], ['done', ['2', '0123'], 1, undefined, ['ready', 'ready', 'ready', 'ready']], String(done.reason ?? ''));
+    // What failed when the first whole run was given up is held against nothing now either, and the records of all cases are in one run already.
+    assert.deepEqual([whole_aside ?? [], calls(w, 'open-batch.ts').filter((call) => call.includes('--whole')).length], [given ? runs.slice(-3) : [], 1]);
+  }
 });
 
 test('a launch that ends at any command of the last step is followed by one that goes on from there: the same whole runs, and nothing is opened or written twice', async () => {
