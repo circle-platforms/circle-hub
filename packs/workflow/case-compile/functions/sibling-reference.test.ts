@@ -43,7 +43,7 @@ test('plans that passed on the device and share at least two command shapes are 
   const note = siblingNote(chosen)!;
   const at = (path: string) => note.indexOf(path);
   assert.ok(at('cases/00/plan/00.json') >= 0 && at('cases/00/plan/00.json') < at('cases/01/plan/01.json'), 'the plan that shares more commands is named first');
-  assert.equal(note, 'Plans of this compile that passed on the device and send commands of this case, each file with what was sent and checked, as steps and expects or as blocks at its top, and the scripts it names beside it: cases/00/plan/00.json (4 in common), cases/01/plan/01.json (2 in common)');
+  assert.equal(note, 'Plans of this compile that passed on the device and send commands of this case, each file with what was sent and checked, as steps and expects or as blocks at its top, and the scripts it names beside it: cases/00/plan/00.json (4 in common), cases/01/plan/01.json (2 in common). A pass says that the device took what the plan sends, not that its checks can fail');
   for (const path of ['cases/02/plan/02.json', 'cases/04/plan/04.json']) assert.equal(note.includes(path), false, `${path} is not named: it shares too little, or it has not passed on the device`);
   assert.equal(siblingNote(chooseSiblings(needed, siblings.slice(2, 3))), undefined, 'one shared shape is not enough to name a plan');
 });

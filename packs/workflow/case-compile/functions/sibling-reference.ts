@@ -144,5 +144,5 @@ const quoted = (text: string): string => (text.length > 160 ? `"${text.slice(0, 
 export function siblingNote(chosen: ReadonlyArray<Pick<ChosenSibling, 'path' | 'shared' | 'author'> & { own?: readonly string[] }>): string | undefined {
   if (chosen.length === 0) return undefined;
   const listed = chosen.map((row) => `${row.path} (${row.own?.length ? `sends ${row.own.map((head) => `"${head}"`).join(' and ')}, as the steps of this case do; ` : ''}${row.shared} in common${row.author ? `. What its author wrote: ${quoted(row.author.steps)}, expected: ${quoted(row.author.expected)}` : ''})`).join(', ');
-  return `Plans of this compile that passed on the device and send commands of this case, each file with what was sent and checked, as steps and expects or as blocks at its top, and the scripts it names beside it: ${listed}`;
+  return `Plans of this compile that passed on the device and send commands of this case, each file with what was sent and checked, as steps and expects or as blocks at its top, and the scripts it names beside it: ${listed}. A pass says that the device took what the plan sends, not that its checks can fail`;
 }
