@@ -1633,7 +1633,7 @@ test('which test hosts were not read is told where a launch opens its first run 
   let unread: string | undefined = 'bed-a/client0 这次没能连上设备（原因在管理员记录里）', changed: string[] = [], refusing = true;
   const w = await makeWorld({ cases: 2, unread: () => unread, inputs: () => (changed.length ? { changed } : undefined), verdict: (run) => (run === 1 ? 'fail' : 'pass'),
     intercept: (tool) => (tool === 'open-merge.ts' && refusing ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成。' } : undefined) });
-  const told = async (): Promise<string[]> => { const mark = w.logs.length; await w.run(startArgs()); return w.logs.slice(mark).filter((line) => line.startsWith('测试主机没有都读到')); };
+  const told = async (): Promise<string[]> => { const mark = w.logs.length; await w.run(startArgs()); return w.logs.slice(mark).flatMap((line) => line.match(/测试主机没有都读到：[^。]+/g) ?? []); };
   assert.deepEqual(await told(), ['测试主机没有都读到：' + unread]);
   // The renewal opens a run, and the rework of the round after it another one.
   changed = ['pack']; refusing = false;
