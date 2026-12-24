@@ -2,7 +2,6 @@
 // Python packages, and 31 wrote the frames of a protocol by hand on hosts that have a library for it.
 export interface HostRead { host: string; text: string }
 
-const LISTED = 6;
 const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 /** When a host was read, by the day: the note of a read bears the time in its first line. */
 const dayOf = (text: string): string | null => /\d{4}-\d\d-\d\d(?=T\d\d:)/.exec(text.split('\n', 1)[0]!)?.[0] ?? null;
@@ -26,7 +25,7 @@ function pythonLines(reads: readonly HostRead[]): string[] {
   const common = hosts[0]!.packages.filter((one) => hosts.every((host) => host.packages.includes(one))), versions = [...new Set(hosts.map((host) => host.version))];
   const python = versions.length === 1 ? `Python ${versions[0]} is on ${list(hosts.map((host) => host.host))}` : versions.map((version) => `Python ${version} is on ${list(hosts.filter((host) => host.version === version).map((host) => host.host))}`).join(', ');
   const own = hosts.flatMap((host) => { const more = host.packages.filter((one) => !common.includes(one)); return more.length ? [`${host.host} also has ${list(more.map(named))}`] : []; });
-  return [`- ${python}${common.length ? `, ${hosts.length > 1 ? 'each ' : ''}with the packages ${list(common.map(named))} in ${hosts[0]!.folder}` : ''}${own.length ? `. ${own.join('. ')}` : ''}. The packages of the operating system are in host-reads/python-<host>.txt${days(reads)}.`];
+  return [`- ${python}${common.length ? `, ${hosts.length > 1 ? 'each ' : ''}with the packages ${list(common.map(named))} in ${hosts[0]!.folder}` : ''}${own.length ? `. ${own.join('. ')}` : ''}.`];
 }
 
 const ranges = (ports: readonly number[]): string => {
@@ -34,21 +33,39 @@ const ranges = (ports: readonly number[]): string => {
   for (const port of ports) if (out.length && out.at(-1)![1] === port - 1) out.at(-1)![1] = port; else out.push([port, port]);
   return out.map(([from, to]) => (from === to ? String(from) : to === from + 1 ? `${from}, ${to}` : `${from}-${to}`)).join(', ');
 };
-function environmentLines(reads: readonly HostRead[]): string[] {
-  const rows = reads.map(({ host, text }) => ({ host,
-    tools: text.split('\n').flatMap((line) => /^\/\S*\/([\w.-]+)$/.exec(line.trim())?.[1] ?? []).filter((tool) => tool !== 'python3'),
-    ports: [...new Set(text.split('\n').flatMap((line) => { const hit = /^LISTEN\s+\S+\s+\S+\s+\S*:(\d+)\s/.exec(line); return hit ? [Number(hit[1])] : []; }))].sort((a, b) => a - b) }));
-  const sets = new Map<string, string[]>();
-  for (const row of rows) if (row.tools.length) { const tools = list(row.tools); sets.set(tools, [...(sets.get(tools) ?? []), row.host]); }
-  const taken = rows.filter((row) => row.ports.length);
-  return [...[...sets].map(([tools, hosts]) => `- ${tools} ${tools.includes(' and ') ? 'are' : 'is'} on ${hosts.length > LISTED ? `${hosts.length} hosts` : list(hosts)}.`),
-    ...(taken.length ? [`- Ports in use: ${taken.map((row) => `${row.host} ${ranges(row.ports)}`).join('; ')}${days(reads)}.`] : [])];
+const portsOf = (text: string): number[] => [...new Set(text.split('\n').flatMap((line) => { const hit = /^LISTEN\s+\S+\s+\S+\s+\S*:(\d+)\s/.exec(line); return hit ? [Number(hit[1])] : []; }))].sort((a, b) => a - b);
+/** The ports that every host listens on stand once. */
+function portLines(reads: readonly HostRead[]): string[] {
+  const rows = reads.map(({ host, text }) => ({ host, ports: portsOf(text) })).filter((row) => row.ports.length), common = rows.length > 1 ? rows[0]!.ports.filter((port) => rows.every((row) => row.ports.includes(port))) : [];
+  const own = rows.flatMap(({ host, ports }) => { const more = ports.filter((port) => !common.includes(port)); return more.length ? [`${host} ${ranges(more)}`] : []; });
+  return rows.length ? [`- Ports in use: ${[...(common.length ? [`${ranges(common)} on ${rows.length > 2 ? 'each of them' : 'both'}`] : []), ...own].join('; ')}.`] : [];
 }
 
-/** The hosts of which only the packages were read: a list of the hosts that have a tool reads as if the others had it not. Writers may have read those hosts since, so nothing is said of that. */
-function unread(reads: { python: readonly HostRead[]; environment: readonly HostRead[] }): string[] {
-  const hosts = reads.python.map((read) => read.host).filter((host) => !reads.environment.some((read) => read.host === host));
-  return hosts.length && reads.environment.length ? [`- Of ${list(hosts)} this list has neither the tools nor the ports.`] : [];
+/** A read that came back without its end (headOf of device-read.ts). The programs stand last in it. */
+const isCut = ({ text }: HostRead): boolean => / is cut$/.test(text.split('\n', 1)[0]!);
+/** The names of the programs in the read of a host (HOST_LINE), each a line of one word. */
+const programsIn = ({ text }: HostRead): ReadonlySet<string> => new Set(text.split('\n').filter((line) => /^[A-Za-z0-9][\w+]*$/.test(line)));
+/**
+ * Of the programs that plans of this compile run on a test host (`run`) those that only a part of the hosts has. One that no host has is not told: what the shell does itself, such as cd, is among them and stands in no
+ * directory. Which programs there are on a host is in its file.
+ */
+function programWords(reads: readonly HostRead[], run: readonly string[]): string {
+  const cut = reads.filter(isCut).map((read) => read.host), hosts = reads.filter((read) => !isCut(read)).map((read) => ({ host: read.host, programs: programsIn(read) }));
+  const apart = run.flatMap((name) => { const having = hosts.filter((one) => one.programs.has(name)).map((one) => one.host); return having.length && having.length < hosts.length ? [`${name} is on ${list(having)} alone`] : []; });
+  return `${apart.length ? ` Of the programs that plans of this compile run there, ${list(apart)}.` : ''}${cut.length ? ` The list of ${list(cut)} was cut, so a program can be there that it does not have.` : ''}`;
 }
 
-export const hostFactLines = (reads: { python: readonly HostRead[]; environment: readonly HostRead[] }): string[] => [...pythonLines(reads.python), ...environmentLines(reads.environment), ...unread(reads)];
+/** What was read of the hosts: `environment` is the system of each with its ports, routes and programs, `run` the programs that plans of this compile run there. */
+export interface HostReads { python: readonly HostRead[]; environment: readonly HostRead[]; run?: readonly string[] }
+/** Where the rest of the reads stands. */
+function fileLine({ python, environment, run = [] }: HostReads): string[] {
+  const files = [...(environment.length ? ['host-<host>.txt has the routes of a host and each program without a dot or a dash in its name'] : []), ...(python.length ? [environment.length ? 'python-<host>.txt the Python packages of its operating system' : 'python-<host>.txt has the Python packages of the operating system of a host'] : [])];
+  return files.length ? [`- In host-reads${days([...environment, ...python])}, ${list(files)}.${programWords(environment, run)}`] : [];
+}
+/** The hosts of which only the packages were read: a list of the hosts that have something reads as if the others had it not. Writers may have read those hosts since, so nothing is said of that. */
+function unread({ python, environment }: HostReads): string[] {
+  const hosts = python.map((read) => read.host).filter((host) => !environment.some((read) => read.host === host));
+  return hosts.length && environment.length ? [`- The ports, programs and routes of ${list(hosts)} were not read.`] : [];
+}
+
+export const hostFactLines = (reads: HostReads): string[] => [...pythonLines(reads.python), ...portLines(reads.environment), ...fileLine(reads), ...unread(reads)];

@@ -3841,7 +3841,7 @@ test('renew onto a new booking omits the released booking\'s pinned bed document
   assert.deepEqual([recorded.booking, recorded.contract, recorded.inventory, recorded.profile], [newBooking, BED_DOCS.contract, BED_DOCS.inventory, BED_DOCS.profile]);
 });
 
-test('startup host snapshots probe representative client and servers via host-read.ts and surface host-reads/*.txt in writer notes', async () => {
+test('every host that a plan can use is read once at the start, and a writer is told which reads are on their way and which brought nothing', async () => {
   await world(2);
   await mkdir(join('plan-run', 'sources'), { recursive: true });
   await writeFile(join('plan-run', 'sources', 'profile.json'), JSON.stringify({ bed: 'bed-a', seats: [{ object: 'DEV_0', device: 'dev0', ordinal: 0 }] }));
@@ -3873,18 +3873,13 @@ test('startup host snapshots probe representative client and servers via host-re
     }
   };
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:selected-inventory' }, 'synthetic-model');
-  assert.deepEqual(state.host_reads?.hosts, ['clientc', 'server231', 'server213']);
+  const every = ['clientc', 'clientd', 'server231', 'server213', 'server999'];
+  assert.deepEqual(state.host_reads?.hosts, every, 'the load balancer is none');
 
   await resume(state, { ...gates(t.run), start });
   assert.deepEqual(
     started.filter((s) => s.tool === 'case-compile/host-read.ts').map((s) => [s.args[s.args.indexOf('--host') + 1], s.args[s.args.indexOf('--out') + 1], s.stdin]),
-    [
-      ['clientc', join('host-reads', 'env-clientc.txt'), 'synthetic-token-1234\n'],
-      ['server231', join('host-reads', 'env-server231.txt'), 'synthetic-token-1234\n'],
-      ['server213', join('host-reads', 'env-server213.txt'), 'synthetic-token-1234\n'],
-      ...['clientc', 'clientd', 'server231', 'server213', 'server999'].map((host) => [host, join('host-reads', `python-${host}.txt`), 'synthetic-token-1234\n']),
-    ],
-    'the packages of every host a script can run on, the load balancer is none',
+    ['host', 'python'].flatMap((kind) => every.map((host) => [host, join('host-reads', `${kind}-${host}.txt`), 'synthetic-token-1234\n'])),
   );
   writeFileSync(join('host-reads', 'ports-routerb.txt'), '# 主机 routerb\n# 仅供\nLISTEN 443\n');
   writeFileSync(join('host-reads', 'python-routerb.txt'), '# Read-only output of host routerb\n1 0 lrwxrwxrwx 1 root root 9 Jan 1 2020 /usr/bin/python3 -> python3.8\n/usr/lib/python3/dist-packages: yaml-5.3\n/usr/local/lib/python3.8/dist-packages: wire-4.1.0 frames-6.0.1\n');
@@ -3892,18 +3887,19 @@ test('startup host snapshots probe representative client and servers via host-re
   await next(state, '重组 00', { ...gates(t.run), start });
   const writerCall = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!;
   // What a read says that is there stands in the task itself; the note names what is on its way and what brought nothing.
-  assert.match(flagOf(writerCall.args, '--given')!, /^Reads of the test hosts are in host-reads: 1 more stand there, named by host and by the number of the case they were made for; env-server231\.txt, env-server213\.txt, .*python-server213\.txt are being read and may not be there yet; not read: server999$/m);
+  assert.match(flagOf(writerCall.args, '--given')!, /^Reads of the test hosts are in host-reads: 1 more stand there, named by host and by the number of the case they were made for; host-clientd\.txt, host-server231\.txt, .*python-server213\.txt are being read and may not be there yet; not read: server999$/m);
 
-  // A compile that was begun by a pack that did not read the packages reads them when it goes on, and nothing twice.
-  const { packages: _packages, ...before } = state.host_reads!;
-  state.host_reads = { ...before, files: Object.fromEntries(Object.entries(before.files).filter(([name]) => !name.startsWith('python-'))) };
+  // A compile that was begun by a pack before 3.43 had three hosts read by the names of six tools: all of them are read when it goes on, and the packages not twice.
+  const { asked, files, ...before } = state.host_reads!, packages = (all: Record<string, unknown>) => Object.fromEntries(Object.entries(all).filter(([name]) => name.startsWith('python-')));
+  state.host_reads = { ...before, hosts: every.slice(0, 1), packages: every, files: { clientc: join('host-reads', 'env-clientc.txt'), ...packages(files) as Record<string, string> }, asked: { clientc: Date.now(), ...packages(asked) as Record<string, number> } };
   const at = started.length;
   await resume(state, { ...gates(t.run), start });
-  assert.deepEqual(started.slice(at).map((s) => s.args[s.args.indexOf('--out') + 1]), ['clientc', 'clientd', 'server231', 'server213', 'server999'].map((host) => join('host-reads', `python-${host}.txt`)));
+  assert.deepEqual(started.slice(at).map((s) => s.args[s.args.indexOf('--out') + 1]), every.map((host) => join('host-reads', `host-${host}.txt`)));
+  assert.deepEqual([state.host_reads.hosts, state.host_reads.packages], [every, undefined]);
 
   // What brought nothing is sent again when its time is over, three times in all: a host that gave a reason, and those whose read ended without one. A text that is there is not.
   const sentSince = (from: number) => started.slice(from).map((s) => s.args[s.args.indexOf('--out') + 1]!.replace(/^.*\//, ''));
-  const silent = ['env-server231.txt', 'env-server213.txt', 'python-clientd.txt', 'python-server231.txt', 'python-server213.txt', 'python-server999.txt'];
+  const silent = ['host', 'python'].flatMap((kind) => every.slice(1).map((host) => `${kind}-${host}.txt`));
   for (const [round, wanted] of [[1, silent], [2, silent], [3, []]] as const) {
     let from = started.length;
     await resume(state, { ...gates(t.run), start });
@@ -3964,12 +3960,12 @@ test('a read sent while a batch is out for its test execution is none of the thr
   };
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:selected-inventory' }, 'synthetic-model'), g = { ...gates(t.run), start };
   const look = async (minutes = 11): Promise<string[]> => { for (const name of Object.keys(state.host_reads!.asked)) state.host_reads!.asked[name]! -= minutes * 60_000; sent = []; await resume(state, g); return sent; };
-  const hosts = ['env-client0.txt', 'python-client0.txt'], names = ['names-wire-4.1.0.txt', 'names-wire-4.1.0-values.txt'];
+  const hosts = ['host-client0.txt', 'python-client0.txt'], names = ['names-wire-4.1.0.txt', 'names-wire-4.1.0-values.txt'];
   await outAndBack.out();
   assert.deepEqual([await look(), await look(), await look(), await look(), await look()], [hosts, [], [], [], []], 'each is sent once, and none again as long as the batch is out');
   await writeFile(join('records', '00.json'), '{}');
   await next(state, '重组 00', g);
-  assert.equal(flagOf(t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!.args, '--given'), 'The test hosts are not read yet, while a batch of this compile is out for its test execution, so their tools, ports and Python packages are not known: client0');
+  assert.equal(flagOf(t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!.args, '--given'), 'The test hosts are not read yet, while a batch of this compile is out for its test execution, so their programs, ports, routes and Python packages are not known: client0');
   await outAndBack.back();
   assert.deepEqual([await look(0), await look(), await look(), await look()], [hosts, hosts, hosts, []], 'sent as soon as the batch is back, and three times from then on where the host does not answer');
   // The names in the packages are asked for by the same rule.

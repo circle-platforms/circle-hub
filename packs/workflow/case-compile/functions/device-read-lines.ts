@@ -3,8 +3,12 @@ import { commandTokens } from './generated/skills/command-tools/command-check/gr
 
 export const READS_DIRECTORY = 'device-reads';
 export const HOST_READS_DIRECTORY = 'host-reads';
-/** What the program reads of the hosts of a plan for every writer: the system, the tools a case may use, the listening ports, these last and without the padding of ss (1,965 characters instead of 7,993). */
-export const HOST_ENV_PROBE_LINE = 'uname -sr; which curl nghttp h2load openssl tcpdump python3; ss -tlnp | tr -s " "';
+/**
+ * What the program reads of every test host for all writers: the system, the listening ports, without the padding of ss (1,965 characters instead of 7,993), the routes, and the names of its programs. Until 3.42 six names
+ * were asked for, two of them of one protocol, and a compile of another protocol was told nothing of its own tools. The texts of a compile give no names instead: those of the authors of two mind maps named no program.
+ * Names with a dot or a dash, half of them and mostly of versions and tool chains, are left out, because the Hub gives the first 16,000 characters of an answer.
+ */
+export const HOST_LINE = 'uname -sr; ss -tlnp | tr -s " " ; ip route; ip -6 route; ls /usr/local/bin /usr/local/sbin /usr/bin /usr/sbin | grep -v -E "[.-]"';
 /**
  * The Python of a host: what python3 is, and the packages beside the standard library that a script of a plan may import, one line of names with their
  * versions for each folder (77 packages in 1,336 characters on one host, where their paths take 4,388). Python can change a host and is not run: the link of
@@ -98,11 +102,11 @@ export function hostReadNote(
   missed: readonly string[] = [],
   held: readonly string[] = [],
 ): string | undefined {
-  const unknown = 'so their tools, ports and Python packages are not known';
+  const unknown = 'so their programs, ports, routes and Python packages are not known';
   if (!reads.length && !coming.length) return [...(missed.length ? [`The test hosts could not be read, ${unknown}: ${notRead(missed)}`] : []), ...(held.length ? [`The test hosts are not read yet, ${OUT}, ${unknown}: ${notRead(held)}`] : [])].join('. ') || undefined;
   const nameOf = (file: string): string => file.split(/[\\/]/).at(-1)!;
   const mine = (file: string): boolean => own !== undefined && new RegExp(`^c?${own}(?!\\d)`).test(nameOf(file));
-  const shown = reads.filter((row) => mine(row.file)), others = reads.filter((row) => !shown.includes(row) && !/^(?:env|python|names)-/.test(nameOf(row.file))).length;
+  const shown = reads.filter((row) => mine(row.file)), others = reads.filter((row) => !shown.includes(row) && !/^(?:env|host|python|names)-/.test(nameOf(row.file))).length;
   const place = placeOf([...reads, ...coming].map((row) => row.file));
   const parts = [
     ...(shown.length ? [`writers of this case read ${shown.map((row) => `${place.name(row.file)}${row.lines === undefined ? '' : ` (${row.lines} ${row.lines === 1 ? 'line' : 'lines'})`}`).join(', ')}`] : []),

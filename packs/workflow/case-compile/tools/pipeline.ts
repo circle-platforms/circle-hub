@@ -55,7 +55,7 @@ import { collapseJsonText } from '../functions/length-literals.ts';
 import { authorWords, chooseSiblings, neededShapes, ownCommands, planCheckedLines, planCommandLines, provedPlan, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { pythonOf } from '../functions/host-facts.ts';
 import { answerFiles, packageLines } from '../functions/package-names.ts';
-import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY, whyFile } from '../functions/device-read-lines.ts';
+import { deviceReadNote, HOST_LINE, HOST_PACKAGES_LINE, HOST_READS_DIRECTORY, hostReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY, whyFile } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
@@ -191,7 +191,7 @@ export interface PipelineState {
   device_reads?: { booking: string; inventory: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number>; tries?: Record<string, number> };
   /** Whether two runs of one plan with the same answer end a case for a ruling. No compile sets it (toRuleOn). */
   confirms_defects?: true;
-  /** hosts: whose tools and ports are read; packages: whose Python packages are, every host a script can run on (absent in a state of 3.38). */
+  /** hosts: every host a plan can use. A state of 3.42 has three of them here and all of them in packages. */
   host_reads?: { booking: string; inventory: string; bed?: string; hosts: string[]; packages?: string[]; files: Record<string, string>; asked: Record<string, number>; tries?: Record<string, number> };
 }
 /** `autoid`: the mind map's id of the case the task is for; a display names the subagent by it. */
@@ -401,12 +401,10 @@ async function hostReadsOf(planDir: string, open: Record<string, unknown>): Prom
     const selected = bedName ? beds.find((row) => row.name === bedName) : (beds.length === 1 ? beds[0] : undefined);
     if (!selected || !Array.isArray(selected.devices)) return undefined;
     const devices = selected.devices.filter((row): row is Record<string, unknown> => isRecord(row) && typeof row.name === 'string' && row.name.length > 0 && typeof row.type === 'string');
-    const clients = devices.filter((row) => row.type === 'client').slice(0, 1).map((row) => row.name as string);
-    const servers = devices.filter((row) => row.type === 'server').slice(0, 2).map((row) => row.name as string);
-    const hosts = [...new Set([...clients, ...servers])], packages = devices.filter((row) => ['client', 'server', 'router'].includes(row.type as string)).map((row) => row.name as string);
+    const hosts = [...new Set(devices.filter((row) => ['client', 'server', 'router'].includes(row.type as string)).map((row) => row.name as string))];
     if (hosts.length === 0) return undefined;
     const effectiveBed = typeof selected.name === 'string' && selected.name ? selected.name : bedName;
-    return { booking: open.booking, inventory: open.inventory, ...(effectiveBed ? { bed: effectiveBed } : {}), hosts, packages: [...new Set(packages)], files: {}, asked: {} };
+    return { booking: open.booking, inventory: open.inventory, ...(effectiveBed ? { bed: effectiveBed } : {}), hosts, files: {}, asked: {} };
   } catch { return undefined; }
 }
 
@@ -634,8 +632,9 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     reads.asked ??= {};
     const none = noneCome(reads, reads.files, now), busy = (await batchesOut(state)).length > 0;
     const { start, hub, token } = gates;
-    reads.packages ??= (await hostReadsOf(state.plan_dir, reads))?.packages ?? [];
-    const probes = [...reads.hosts.map((host) => ({ host, name: host, file: `env-${host}`, line: HOST_ENV_PROBE_LINE })), ...reads.packages.map((host) => ({ host, name: `python-${host}`, file: `python-${host}`, line: HOST_PACKAGES_LINE }))];
+    // A state of an earlier pack has three hosts here and the others in packages, or nowhere.
+    if (!Object.keys(reads.files).some((name) => name.startsWith('host-'))) { reads.hosts = [...new Set([...reads.hosts, ...(await hostReadsOf(state.plan_dir, reads))?.hosts ?? []])]; delete reads.packages; }
+    const probes = ([['host', HOST_LINE], ['python', HOST_PACKAGES_LINE]] as const).flatMap(([kind, line]) => reads.hosts.map((host) => ({ host, name: `${kind}-${host}`, line })));
     const ask = async (host: string, name: string, file: string, line: string) => {
       const send = start && hub && token ? (out: string) => start('case-compile', 'host-read.ts', ['--hub', hub, '--booking', reads.booking, '--inventory', reads.inventory, '--host', host, '--line', line, '--out', out, ...(reads.bed ? ['--bed', reads.bed] : []), ...READ_WAIT], `${token}\n`) : undefined;
       const got = await sentRead(reads, reads.files, name, join(hostReads, readFileName(file)), send, !none, now, busy);
@@ -643,8 +642,8 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
       return got;
     };
     const packages = new Map<string, { host: string; folder: string }>();
-    for (const { host, name, file, line } of probes) {
-      const got = await ask(host, name, file, line);
+    for (const { host, name, line } of probes) {
+      const got = await ask(host, name, name, line);
       if (got === 'missed') missed.push(host);
       else if (got === 'held') held.push(host);
       else if (got?.text !== null && got?.text !== undefined) {
@@ -664,7 +663,7 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     const text = await readFile(file, 'utf8').catch(() => null);
     if (text === null) continue;
     seenFiles.add(file);
-    have.push({ host: name.replace(/^env-/, '').replace(/\.txt$/, ''), file, lines: linesOf(text) });
+    have.push({ host: name.replace(/\.txt$/, ''), file, lines: linesOf(text) });
   }
   return hostReadNote(have, coming, own, missed, held);
 }

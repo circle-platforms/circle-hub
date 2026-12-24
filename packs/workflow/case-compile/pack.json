@@ -354,8 +354,8 @@
     },
     {
       "path": "functions/device-read-lines.ts",
-      "sha256": "64a95d7bd10fb49e471c50c45261ceeed7c87f4c73721db9741c785f6aedf150",
-      "size": 9283
+      "sha256": "3725fa11ea12571ea9cbafdd31865dfba53b470dc58622edb5cd536d7870edd5",
+      "size": 9740
     },
     {
       "path": "functions/device-runs.ts",
@@ -639,8 +639,8 @@
     },
     {
       "path": "functions/host-facts.ts",
-      "sha256": "bd3d9183eb0fe63cab737d5dee024e97a0de900b062502d316961e2e720d72f8",
-      "size": 5184
+      "sha256": "69de2df9c85bed8d1817c7c80c46076dfe93e2889d4958c94bd54f92a0967b8c",
+      "size": 7192
     },
     {
       "path": "functions/host-history.ts",
@@ -659,8 +659,8 @@
     },
     {
       "path": "functions/host-time.ts",
-      "sha256": "d0d52a6cfcbaececa6f06b01d0c10d0138f2874d653593edb2d1431663545712",
-      "size": 39061
+      "sha256": "b31916d5c197343c6e27912a61e0c4933d85b525746816f6d9e9b19adc438714",
+      "size": 39459
     },
     {
       "path": "functions/host-width.ts",
@@ -1024,8 +1024,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "4bba5ee0f3a89ff1f30b424c7a00dd52004b22bbbe13cf0a8009b56366d4a1ff",
-      "size": 31700
+      "sha256": "7c07bf5e508120033375916cc602ea0c939dbe55ad7a6a81c55495c75a93664b",
+      "size": 31645
     },
     {
       "path": "policies/dispatch.json",
@@ -1579,8 +1579,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "dc8eae2766f3f67f2656333db42c188f2b9f8ddd52aa73d575aa8a9325095a8c",
-      "size": 331617
+      "sha256": "00cf16c0e71f6e55a72c22299800e0946534e3dc27bbcb5c4a4fffb4880a06d1",
+      "size": 331409
     },
     {
       "path": "tools/plan-fields.md",
@@ -1629,8 +1629,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "c19b9095002c1444db09bf678403a1b43e70302216572de78df5c73ede7ca564",
-      "size": 60994
+      "sha256": "6a1a3011dcb58ef89131960bebf726a5265f9f5052e92b629d688638df4fcbe0",
+      "size": 61082
     },
     {
       "path": "tools/workspace-path.ts",
@@ -1639,8 +1639,8 @@
     },
     {
       "path": "tools/writer-task-inputs.ts",
-      "sha256": "7de003fae7d153349ea50e950dc0ae4d74879a9cda7094921daf84d94c7098f5",
-      "size": 4186
+      "sha256": "fa5623b5418e49eabec4c4a41df482eb8dfefe1525d6884bf208050a6fd45a08",
+      "size": 5324
     },
     {
       "path": "workflow.json",

@@ -6,7 +6,8 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { checkReadLine } from '../../../../hub/dispatch/read-line.ts';
 import { assertEnglish } from '../testing/english.ts';
-import { deviceReadNote, HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE, hostReadNote, readableLines, readFileName, wordsProblem } from './device-read-lines.ts';
+import { hostFactLines } from './host-facts.ts';
+import { deviceReadNote, HOST_LINE, HOST_PACKAGES_LINE, hostReadNote, readableLines, readFileName, wordsProblem } from './device-read-lines.ts';
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
 import { readonlyLinuxProblem } from './readonly-linux.ts';
 
@@ -89,7 +90,7 @@ test('the note names the device, the commands and the files, the file already re
 });
 
 test('the reads that writers of this case made are named, those of other cases are counted, and the environment of the hosts is left to the task, which says what is in it', () => {
-  const reads = [{ host: 'host1', file: 'host-reads/env-host1.txt', lines: 4 }, ...Array.from({ length: 90 }, (_, n) => ({ host: `${n + 10}-host1-port`, file: `host-reads/${n + 10}-host1-port.txt`, lines: 1 }))];
+  const reads = [{ host: 'host1', file: 'host-reads/host-host1.txt', lines: 4 }, ...Array.from({ length: 90 }, (_, n) => ({ host: `${n + 10}-host1-port`, file: `host-reads/${n + 10}-host1-port.txt`, lines: 1 }))];
   assert.equal(hostReadNote(reads, [], '17'), 'Reads of the test hosts are in host-reads: writers of this case read 17-host1-port.txt (1 line); 89 more stand there, named by host and by the number of the case they were made for');
   assert.ok(!hostReadNote(reads, [], '1')!.includes('17-host1-port'), 'case 1 is not case 17');
   assert.equal(hostReadNote(reads.slice(0, 1), [], '17'), undefined);
@@ -106,16 +107,25 @@ test('a writer is told what could not be read, each host once', () => {
   const out = 'while a batch of this compile is out for its test execution', read = [{ line: 'show widget', file: 'device-reads/show-widget.txt' }];
   assert.equal(deviceReadNote('dev0', [], [], ['show a'], ['show b']), `Not read on the device dev0: show a. Not read yet on the device dev0, ${out}: show b`);
   assert.ok(deviceReadNote('dev0', read, [], ['show a'], ['show b'])!.endsWith(`. Not read: show a. Not read yet, ${out}: show b`));
-  assert.equal(hostReadNote([], [], '17', [], missed), `The test hosts are not read yet, ${out}, so their tools, ports and Python packages are not known: host1, host2`);
+  assert.equal(hostReadNote([], [], '17', [], missed), `The test hosts are not read yet, ${out}, so their programs, ports, routes and Python packages are not known: host1, host2`);
   assert.equal(hostReadNote([{ host: 'host3', file: 'host-reads/env-host3.txt' }], [], '17', ['host4'], missed), `Reads of the test hosts are in host-reads: not read: host4; not read yet, ${out}: host1, host2`);
 });
 
 test('the fixed reads of a host are lines every gate on their way takes', () => {
-  for (const line of [HOST_ENV_PROBE_LINE, HOST_PACKAGES_LINE]) {
+  for (const line of [HOST_LINE, HOST_PACKAGES_LINE]) {
     assert.equal(readonlyLinuxProblem(line), null);
     assert.ok(commandTokens(line), 'the Hub reads it as whole words: no backslash inside quotes, a blank behind a closing quote');
     assert.ok(line.length <= 400, `${line.length} characters; an executor may declare that it takes no more than 400`);
   }
+});
+
+test('the read of a host brings the names of its programs, one a line, from every directory of programs that it has', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'host-programs-')), put = (path: string): void => { mkdirSync(join(root, path), { recursive: true }); };
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const path of ['usr/bin/probe', 'usr/bin/x86_64-tool-ld', 'usr/bin/runtime3.8', 'usr/local/bin/meter', 'usr/sbin/sniffer']) put(path);
+  const listing = /ls .*$/.exec(HOST_LINE)![0].replaceAll('/usr/', `${root}/usr/`), answer = spawnSync('sh', ['-c', listing], { encoding: 'utf8' });
+  const [plain] = hostFactLines({ python: [], environment: [{ host: 'host1', text: answer.stdout }, { host: 'host2', text: 'probe' }], run: ['probe', 'meter', 'sniffer', 'runtime3', 'cd'] });
+  assert.ok(plain!.endsWith(' Of the programs that plans of this compile run there, meter is on host1 alone and sniffer is on host1 alone.'), plain);
 });
 
 test('a line that the Hub cannot read as words is refused before it is sent, exactly where the Hub refuses it, with the character that does it', () => {

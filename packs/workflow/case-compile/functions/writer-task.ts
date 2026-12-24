@@ -3,7 +3,7 @@
 // a writer used about a third of its longest section. What check-plan.ts finds is not told here, and what a look-up prints is named with the line that prints it.
 import { dirname, join } from 'node:path';
 import { conditionKind, hostsAway, isSegmentScoped, managedCallLines, renderPriorDeviceHistoryLines, responderServiceLines, captureLines, serviceLines, type BriefKnowledge, type BriefNode, type CarriedOver, type CompileBriefV1 } from './authoring-brief.ts';
-import { hostFactLines, type HostRead } from './host-facts.ts';
+import { hostFactLines, type HostReads } from './host-facts.ts';
 import { earlierRoundLines, lastRoundLines } from './last-round.ts';
 import { addressKey } from './manifest.ts';
 import { implicitAccessRefused } from './plan-commands.ts';
@@ -42,7 +42,7 @@ export interface WriterTaskInput {
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>; sessions: Readonly<Record<string, string>>; unrecorded: PriorAttributionItem | null;
   /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed, each by how many rounds came before it. */
   passed?: readonly string[]; passes?: Parameters<typeof earlierRoundLines>[2];
-  specifications: readonly Specification[]; reads: { python: readonly HostRead[]; environment: readonly HostRead[] };
+  specifications: readonly Specification[]; reads: HostReads;
   calls: readonly AllowedCall[]; checks: RunChecks | null; references: readonly string[]; tools: ToolLines; workDir: string; scope: string;
   /** Command lines beside those of the recomposition whose signature the writer may need: those of the last plan, and those an analysis asked to be looked at. */
   lines: readonly string[];
