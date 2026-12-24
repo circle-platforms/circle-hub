@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, reachedNoDevice, settledDispatch, neverReachedBed, unexecutedRows, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
+import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, reachedNoDevice, settledDispatch, neverReachedBed, notProven, unexecutedRows, isUnproven, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import {
   DEFAULT_TIMING,
@@ -36,7 +36,8 @@ function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Rec
   const blamed = culprits(round.rows), total = round.rows.length;
   const wrong = round.rows.filter((row) => failed(row, blamed)).length, open = round.rows.filter((row) => row.verdict !== 'pass').length - wrong;
   if (wrong) return `这一轮测试执行 ${total} 条里 ${wrong} 条未通过`;
-  if (open) return `这一轮测试执行 ${total} 条里 ${open} 条的报告不完整、没有得出结论${open < total ? `，其余 ${total - open} 条通过` : ''}`;
+  const lacking = round.rows.filter(isUnproven).length;
+  if (open) return `这一轮测试执行 ${total} 条里 ${open} 条${lacking === open ? '没有得出结论，Hub 没能证实它们的结果' : '的报告不完整、没有得出结论'}${open < total ? `，其余 ${total - open} 条通过` : ''}`;
   return `这一轮测试执行 ${total} 条全部通过`;
 }
 
@@ -325,7 +326,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         built.push({
           entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(row.execution_contexts ? { execution_contexts:row.execution_contexts } : {}),
             ...(row.reported_verdict !== undefined && (row.execution_contexts || row.reported_verdict !== verdict) ? {runner_verdict:row.reported_verdict} :
-              dropped || unverified || misread.length ? {runner_verdict:row.verdict} : {}), ...(dropped ? { pass_review: dropped } : {}), ...(misread.length ? { misread } : {}), ...(unverified ? { missing_fact: '原始期望尚未核实' } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
+              dropped || unverified || misread.length ? {runner_verdict:row.verdict} : {}), ...(notProven(row) ? { unproven: row.missing_facts } : {}), ...(dropped ? { pass_review: dropped } : {}), ...(misread.length ? { misread } : {}), ...(unverified ? { missing_fact: '原始期望尚未核实' } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
           reach: { item: row.item, reached: Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0, log: logBytes ? new TextDecoder().decode(logBytes) : null },
         });
       }

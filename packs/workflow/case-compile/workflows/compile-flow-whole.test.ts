@@ -90,6 +90,32 @@ test('a case that fails with all the others is analysed with that fact and writt
   assert.deepEqual([whole!.n, whole!.result, whole!.missed, whole!.written, volume!.result, cases[2]!.device_rounds], [2, undefined, ['02'], ['02'], undefined, 1]);
 });
 
+// Matrix row 606. On 2026-12-25 the 72 cases of a compile had passed in one workbook, and the Hub could not prove it.
+test('a run of all cases whose results the Hub cannot prove runs once more with the same plans: nobody analyses a case or writes one again, no round is counted, and the next run is delivered', async () => {
+  const w = await world({ unproven: (run) => run === 3 });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  const { whole, volume, cases } = state();
+  assert.deepEqual([workbooks(w), startsOf(w, '失败分析'), startsOf(w, '编写 ').length, w.delivered.length], [['01', '23', '0123', '0123'], [], 4, 1]);
+  assert.deepEqual([whole!.n, whole!.result, whole!.missed, whole!.written, volume!.result, cases.map((c) => [c.stage, c.device_rounds])], [2, undefined, [], [], undefined, cases.map(() => ['ready', undefined])]);
+  for (const said of ['的测试执行已结束：通过 0 条，没有得出结论 4 条', '正在安排没有得出结论的 4 条用例的下一步']) assert.ok(w.logs.some((line) => line.includes(said)), w.logs.join('\n'));
+
+  // Where it never can, the workbooks are delivered as they had passed, and no case is said to have failed.
+  const never = await world({ unproven: (run) => run > 2 });
+  assert.equal((await never.run(startArgs())).status, 'done');
+  assert.deepEqual([workbooks(never), startsOf(never, '失败分析'), startsOf(never, '编写 ').length, state().whole!.result, state().whole!.missed, state().cases.map((c) => c.stage)], [['01', '23', '0123', '0123', '0123'], [], 4, 'failed', [], ['ready', 'ready', 'ready', 'ready']]);
+  assert.ok(never.logs.some((line) => line.includes('第 3 次把全部用例合在一起执行，4 条没有得出结论；不再合在一起执行，')), never.logs.join('\n'));
+});
+
+// The Hub gives no verdict of the batch three times, as in the workbook of all cases.
+test('a batch whose results the Hub cannot prove runs again as it is, without an analysis or a round, and after the third time people are told why its cases go no further', async () => {
+  const once = await world({ cases: 2, unproven: (run) => run === 1 });
+  assert.equal((await once.run(startArgs())).status, 'done');
+  assert.deepEqual([workbooks(once), startsOf(once, '失败分析'), startsOf(once, '编写 ').length, state().cases.map((c) => [c.stage, c.device_rounds])], [['01', '01'], [], 2, [['ready', undefined], ['ready', undefined]]]);
+  const never = await world({ cases: 2, unproven: () => true });
+  await never.run(startArgs());
+  assert.deepEqual([workbooks(never), startsOf(never, '失败分析'), state().cases.map((c) => c.excluded)], [['01', '01', '01'], [], Array(2).fill('同一份自动化用例 3 次测试执行都没有得出结论，Hub 没能证实最后一次的结果；请管理员检查后再编译这一条')]);
+});
+
 test('a plan written for the whole run is not told to have passed before', async () => {
   const prompts: string[] = [], w = await world({ verdict: failsIn(2, 3, 4), attributor: ({ prompt }) => { prompts.push(prompt); return undefined; } });
   assert.equal((await w.run(startArgs())).status, 'done');

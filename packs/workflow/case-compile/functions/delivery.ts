@@ -70,6 +70,8 @@ type ContextCheck = {
     sent_sha256?:string; executed_sha256?:string; restored_sha256?:string }>;
 };
 export interface JobRow { execution_contexts?: ContextCheck; report_check?: { mapped_verdict?: string; [key: string]: unknown }; reported_verdict?: string | null; qualifier?: { epistemic: string; marks: string[] }; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; item: string; verdict: string; evidence?: { log?: string; sessions?: Record<string, string> }; audit?: RowAudit; not_executed?: NotExecuted }
+/** Whether the runner had reported a verdict that the Hub does not take for one, as a fact is missing for it. The Hub names a fact as missing in each row without a verdict, also where the runner itself had none to report. */
+export const notProven = (row: Pick<JobRow, 'verdict' | 'reported_verdict' | 'missing_facts'>): boolean => row.verdict === 'inconc' && (row.reported_verdict === 'pass' || row.reported_verdict === 'fail') && Boolean(row.missing_facts?.length);
 export interface ExportedJob { job: string; verification_run: string; plan_run: string; items: string[]; sha256: string; ended: 'done' | 'unknown' | null; outcome: string; frozen: boolean; result: string | null; device_return: string | null; rows: JobRow[] | null;
   missing_facts?: Array<{ fact: string; next_action: string }>; member_missing_facts?: Array<{ fact: string; next_action: string }>; next_action?: string }
 /**
@@ -244,7 +246,7 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
     if (accepted.has(autoid)) return { autoid, status: 'accepted' as const, history, ...unexecuted };
     const latest = history.at(-1);
     if (!latest) return { autoid, status: 'unrun' as const, history, ...unexecuted };
-    return { autoid, status: latest.verdict === 'fail' ? 'failed' as const : 'unsettled' as const, history, ...unexecuted, ...(latest.verdict === 'pass' ? { pending: ['最近一次执行通过了，但所在的 Excel 不能整份交付'] } : latest.missing_facts?.length ? { pending: ['设备输出是否完整还没有核实'] } : latest.missing_fact ? { pending: [latest.missing_fact] } : {}) };
+    return { autoid, status: latest.verdict === 'fail' ? 'failed' as const : 'unsettled' as const, history, ...unexecuted, ...(latest.verdict === 'pass' ? { pending: ['最近一次执行通过了，但所在的 Excel 不能整份交付'] } : notProven(latest) ? { pending: ['没能证实这次测试执行的结果'] } : latest.missing_facts?.length ? { pending: ['设备输出是否完整还没有核实'] } : latest.missing_fact ? { pending: [latest.missing_fact] } : {}) };
   });
   const unpassed = cases.filter((c) => c.status === 'failed' || c.status === 'unsettled').map((c) => c.autoid);
   let unsuccessful: Assembly['unsuccessful'] = null;
@@ -645,6 +647,7 @@ export function rootCause(input: Pick<ReportInput, 'notes' | 'unsent'>, outcome:
   if (outcome.unwritten) return program(RECORDED_CAUSE.unfit);
   if (last?.audit) return program(RECORDED_CAUSE.overlooked);
   if (last?.verdict === 'pass') return program(RECORDED_CAUSE.together);
+  if (last !== undefined && notProven(last)) return program(RECORDED_CAUSE.unproven);
   if (last?.missing_facts?.length || last?.missing_fact) return program(RECORDED_CAUSE.part_output);
   return program(UNKNOWN_CAUSE);
 }
@@ -775,9 +778,14 @@ export function caseRecord(input: ReportInput, outcome: CaseOutcome): Record<str
 }
 
 type ReturnRowRaw = Record<string, unknown>;
+/**
+ * The runner reported that the case passed or failed, and the Hub gives no verdict, as a fact is missing for one (tools/download-returns.ts). On 2026-12-25 the 72 cases of a workbook had passed, and the Hub could not prove that the devices had
+ * been held all the time. Such a row says nothing of its plan, whatever was reported: nobody analyses it, no writer is sent for it, and it is none of the rounds of its case.
+ */
+export const isUnproven = (row: ReturnRowRaw): boolean => Array.isArray(row.unproven) && row.unproven.length > 0;
 export function culprits(rows: Iterable<ReturnRowRaw>): Set<string> {
-  const named = new Set<string>();
-  for (const row of rows) {
+  const named = new Set<string>(), all = [...rows];
+  for (const row of all) {
     if (isRecord(row.not_executed) && isRecord(row.not_executed.aborted_by)) named.add(String(row.not_executed.aborted_by.item));
     if (
       row.verdict === 'inconc' &&
@@ -788,6 +796,7 @@ export function culprits(rows: Iterable<ReturnRowRaw>): Set<string> {
       named.add(String(row.item));
     }
   }
+  for (const row of all) if (isUnproven(row)) named.delete(String(row.item));
   return named;
 }
 /** The runner sent the device nothing of this case: the return holds the runner's own diagnoses (diag-<row>.txt) and no session with a device or a host. */
@@ -795,7 +804,7 @@ export const neverSent = (row: ReturnRowRaw): boolean => {
   const kept = row.verdict === 'inconc' && isRecord(row.sessions) ? Object.keys(row.sessions) : [];
   return kept.length > 0 && kept.every((name) => name.startsWith('diag-'));
 };
-export const unjudged = (row: ReturnRowRaw): boolean => row.verdict === 'none' ||
+export const unjudged = (row: ReturnRowRaw): boolean => row.verdict === 'none' || isUnproven(row) ||
   (row.verdict === 'inconc' && isRecord(row.execution_contexts) &&
    (row.execution_contexts.checked === false || row.execution_contexts.observed === 'inconc')) || (isRecord(row.report_check) && row.report_check.resolved === false);
 

@@ -68,7 +68,7 @@ import { recordedSessionSyntaxRejected } from '../functions/session-rejections.t
 import { deviceDefectRulings } from '../functions/scope.ts';
 import { promptAlone } from '../functions/terminal-line.ts';
 import { ownWordsOf } from '../functions/own-words.ts';
-import { AttributionCallError, CLOSING, CONFLICT_CLOSINGS_BEFORE, culprits, deviceOutputs, failed as failedRow, leftAsUnsupported, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
+import { AttributionCallError, CLOSING, CONFLICT_CLOSINGS_BEFORE, culprits, deviceOutputs, failed as failedRow, leftAsUnsupported, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, isUnproven, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
 import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, BOOKING_PREFIX, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, handInCut, howFar, inRun, judgedPlanRun, latestReturns, mergedBatches, mergesNotRun, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges, type HowFar } from '../functions/round-position.ts';
@@ -2592,7 +2592,7 @@ export async function endWhole(state: PipelineState, open: Record<string, unknow
   if (end.cut) {
     run.not_passed = (run.not_passed ?? 0) + 1;
     // What did not pass before the executor ended the run. The case that it was at has output too, and says nothing unless it had failed.
-    const reached = [...ran].filter(([, { row }]) => hasOutput(row)), at = reached.at(-1)?.[0], missed = new Set(reached.flatMap(([autoid, { row }]) => (row.verdict === 'fail' || row.verdict !== 'pass' && autoid !== at ? [autoid] : [])));
+    const reached = [...ran].filter(([, { row }]) => hasOutput(row)), at = reached.at(-1)?.[0], missed = new Set(reached.flatMap(([autoid, { row }]) => (row.verdict === 'fail' || row.verdict !== 'pass' && autoid !== at && !isUnproven(row) ? [autoid] : [])));
     for (const c of state.cases) if (run.apart[c.k] !== undefined && missed.has(c.autoid) && !run.missed.includes(c.k)) run.missed.push(c.k);
   }
   await leaveWhole(state, run.n > 1 || end.cut ? 'failed' : 'none', why, ran);
@@ -2731,7 +2731,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   // None of them leaves whose subagents were not told what the user has decided on it: it is written again here, with new rounds. In a run of all cases that is asked below, and in the other delivery runs once they are over (takeUp).
   const card = await scopeCard(), decided = state.volume ? [] : usedUp.filter((c) => decidedOn(c, undefined, card)), gaveUp = usedUp.filter((c) => !decided.includes(c));
   for (const c of decided) newRounds(c);
-  for (const c of gaveUp) c.gave_up = spent(usedRounds(c)) ? roundsUsedUp(c, verdictLabel(verdictOf(c))) : spent(c.unsent_rounds) ? `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备` : spent(c.misread_rounds) ? `测试执行 ${c.misread_rounds} 次，检查读到的是别的主机命令的输出，没有得到这条用例自己的结果` : noConclusion(c);
+  for (const c of gaveUp) c.gave_up = spent(usedRounds(c)) ? roundsUsedUp(c, verdictLabel(verdictOf(c))) : spent(c.unsent_rounds) ? `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备` : spent(c.misread_rounds) ? `测试执行 ${c.misread_rounds} 次，检查读到的是别的主机命令的输出，没有得到这条用例自己的结果` : noConclusion(c, rows.get(c.autoid));
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   /** What a writer is told of the run its case comes back from: that it says nothing of the plan where that is so, `otherwise` how the plan did. */
   const said = async (c: CaseState, otherwise: string): Promise<string> => {
@@ -2741,7 +2741,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   };
   const together = wholeUnderWay(state);
   if (together) {
-    const notPassed = reachedInPlay.filter((c) => verdictOf(c) !== 'pass'), missed = notPassed.filter((c) => hasOutput(rows.get(c.autoid)!));
+    const notPassed = reachedInPlay.filter((c) => verdictOf(c) !== 'pass'), notProven = notPassed.filter((c) => isUnproven(rows.get(c.autoid)!)), missed = notPassed.filter((c) => hasOutput(rows.get(c.autoid)!) && !notProven.includes(c));
     if (unsentOut.length) {
       const why: NotWhole = { kind: 'unsent', said: unsentByCase.get(unsentOut[0]!.autoid)!.slice(0, NOTE_CHARS) };
       await leaveWhole(state, together.n > 1 ? 'failed' : 'none', why, ran);
@@ -2761,7 +2761,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     const again = judged.filter((c) => !ruling.has(c) && usedRounds(c) < MAX_ROUNDS), out = [...ruledOff.keys(), ...judged.filter((c) => !again.includes(c))];
     if (lastWholeRun(together) || emptiesWhole(state, out)) {
       await leaveWhole(state, 'failed', undefined, ran);
-      return asBatches(state, open, g, brought('whole_failed', { n: together.not_passed, failed: some(missed), not_reached: notPassed.length - missed.length, passed: together.passed }));
+      return asBatches(state, open, g, brought('whole_failed', { n: together.not_passed, failed: some(missed), not_reached: notPassed.length - missed.length - notProven.length, ...(notProven.length ? { not_proven: notProven.length } : {}), passed: together.passed }));
     }
     for (const c of again) if (!together.written.includes(c.k)) together.written.push(c.k);
     const ranAs = together.not_passed;
@@ -2781,7 +2781,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     }
     // Every plan here has passed before, so one that does not pass now runs once more, with its workbook, and leaves when it does not pass then either. In the last volumes one failure is enough.
     const missed = failed.length ? failed : notPassed, verified = state.volume.n;
-    for (const c of missed) c.volume_fails = (c.volume_fails ?? 0) + 1;
+    for (const c of missed) if (!isUnproven(rows.get(c.autoid)!)) c.volume_fails = (c.volume_fails ?? 0) + 1;
     const over = missed.filter((c) => c.volume_fails! > 1 || verified >= VOLUMES_CLOSING);
     // Such a plan passed where its case ran without the others of the workbook, and may read what they leave behind. In the first volumes a case that has rounds left is written again, and leaves when that plan fails once.
     const ruledOff = await ruledDefects(state, over.filter((c) => failed.includes(c)));
@@ -2859,7 +2859,7 @@ async function refusedCases(state: PipelineState, path: string): Promise<Map<Cas
 }
 
 /** Why a case leaves whose plan ran three times without a conclusion: of 60 real reruns after such a run 52 came to none again, and the two that passed did so at the third. */
-const noConclusion = (c: CaseState): string => `同一份自动化用例 ${c.unsettled_rounds} 次测试执行都没有得出结论，执行器没有交齐判定要的结果；执行器更新后再编译这一条`;
+const noConclusion = (c: CaseState, row: Record<string, unknown> | undefined): string => `同一份自动化用例 ${c.unsettled_rounds} 次测试执行都没有得出结论，${row !== undefined && isUnproven(row) ? 'Hub 没能证实最后一次的结果；请管理员检查后' : '执行器没有交齐判定要的结果；执行器更新后'}再编译这一条`;
 
 export async function reopen(state: PipelineState, open: Record<string, unknown>, refusedFile: string | undefined, g: Gates): Promise<Step> {
   if (state.volume?.result) throw new CallFailure('invalid_parameters', `交付用的测试执行已经结束，不再重开`, '直接组装交付目录');
@@ -2887,7 +2887,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const toRun = here.filter((c) => !passedNow.has(c) && !failedNow.includes(c)), silent = state.volume ? [] : toRun.filter((c) => ran.has(c.autoid));
   for (const c of silent) c.unsettled_rounds = (c.unsettled_rounds ?? 0) + 1;
   const spent = silent.filter((c) => c.unsettled_rounds! >= MAX_ROUNDS), members = toRun.filter((c) => !spent.includes(c));
-  for (const c of spent) c.gave_up = noConclusion(c);
+  for (const c of spent) c.gave_up = noConclusion(c, ran.get(c.autoid)?.row);
   const out = state.cases.filter((c) => c.stage === 'stopped' && !sentBack.includes(c) || spent.includes(c)), ready = state.cases.filter((c) => c.stage === 'ready' && !spent.includes(c));
   const why = (c: CaseState): string => (spent.includes(c) ? c.gave_up! : stopWords(c.stop_kind, c.stopped)), list = (rows: readonly CaseState[]): string => rows.map((c) => c.k).join('、');
   const spentSaid = spent.length ? `${spent.length} 条 ${MAX_ROUNDS} 次测试执行都没有得出结论，不再执行（${list(spent)}）` : '', halted = [...out, ...sentBack].filter((c) => !spent.includes(c));

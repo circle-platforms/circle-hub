@@ -20,6 +20,7 @@ export const RECORDED_CAUSE = {
   not_sent: '执行器没有把这条用例发到设备。',
   no_output: '执行器没有交回设备输出。',
   part_output: '设备输出不完整，无法判断。',
+  unproven: '没能证实这次测试执行的结果。',
   overlooked: '设备输出里有执行失败的提示，自动化用例没有检查到。',
   together: '同一份 Excel 里有别的用例没有通过，这条没有单独交付。',
   unclear: '测试用例写得不明确，需要作者澄清。',

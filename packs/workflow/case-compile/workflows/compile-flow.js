@@ -134,7 +134,7 @@ const CAME = {
   whole_begun: (f) => '第 ' + f.n + ' 次把全部用例合在一起执行：' + f.cases + ' 条用例合成 ' + f.books + ' 份 Excel' + (f.rewritten ? '；上次没有通过的 ' + f.rewritten.n + ' 条先重新编写（' + some(f.rewritten) + '）' : '')
     + (f.left_out ? '；' + f.left_out.n + ' 条不放进（' + some(f.left_out) + '）' : '') + (f.passed ? '；' + f.passed + ' 条所在的 Excel 已经全部通过，不再执行' : ''),
   whole_passed: (f) => f.cases + ' 条用例合在一起执行，全部通过',
-  whole_failed: (f) => '第 ' + f.n + ' 次把全部用例合在一起执行，' + [...(f.failed ? [f.failed.n + ' 条没有通过（' + some(f.failed) + '）'] : []), ...(f.not_reached ? [f.not_reached + ' 条没有执行到'] : [])].join('，') + '；不再合在一起执行，' + APART(f),
+  whole_failed: (f) => '第 ' + f.n + ' 次把全部用例合在一起执行，' + [...(f.failed ? [f.failed.n + ' 条没有通过（' + some(f.failed) + '）'] : []), ...(f.not_proven ? [f.not_proven + ' 条没有得出结论'] : []), ...(f.not_reached ? [f.not_reached + ' 条没有执行到'] : [])].join('，') + '；不再合在一起执行，' + APART(f),
   whole_ended: (f) => NOT_WHOLE[f.why](f) + '；' + APART(f),
   whole_not_again: (f) => '这些用例以前合在一起执行过 ' + f.times + ' 次，没有一次全部通过；不再合在一起执行，' + APART(f),
   whole_records: () => '全部用例的重组结果已经合到一起',
@@ -738,6 +738,8 @@ const sentBack = (r, { judged, cause, root_cause, remedy, attribution }, words) 
 const PARTS = { cause: '原因', root_cause: '根本原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', author_conflict: '测试用例与手册或规格书的冲突' }
 const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
 
+/** The rows of a run that an analyst is sent for: they hold output to read and are not analysed yet. What the runner had reported and the Hub could not prove says nothing of the plan (functions/delivery.ts, isUnproven). */
+const toAnalyse = (s, rows) => rows.filter((r) => r.output && !r.unproven && !s.notes.have.includes(r.index))
 /** `meanwhile`: others are still written. Whether the model service answers nobody is then left for the end of the round, which stops the launch. */
 async function analyze(g, s, rows, meanwhile = false) {
   phase('失败分析')
@@ -1068,7 +1070,7 @@ async function compile() {
       h.pos = await readPosition(batch)
       const s = h.pos.state, out = s.merge.run !== null || s.merge.started !== undefined
       if (s.returns.back) {
-        const rows = (s.returns.so_far ?? []).filter((r) => r.output && !s.notes.have.includes(r.index))
+        const rows = toAnalyse(s, s.returns.so_far ?? [])
         if (rows.length) await analyze(h, s, rows, true)
         if (h.dirty) g.dirty = true
         return
@@ -1368,8 +1370,9 @@ async function compile() {
       return { event: 'next' }
     },
     async analyze_and_rework(g) {
-      const s = g.pos.state, todo = s.returns.rows.filter((r) => r.output && !s.notes.have.includes(r.index)), written = todo.length ? await analyze(g, s, todo) : 0
-      now('step', s.returns.rows.length ? '正在安排没有通过的 ' + s.returns.rows.length + ' 条用例的下一步' : '正在准备交付前的测试执行：同一份 Excel 里的用例要一起通过')
+      const s = g.pos.state, todo = toAnalyse(s, s.returns.rows), written = todo.length ? await analyze(g, s, todo) : 0
+      const wrong = s.returns.rows.filter((r) => r.failed).length, open = s.returns.rows.length - wrong
+      now('step', wrong || open ? '正在安排' + [...(wrong ? ['没有通过的 ' + wrong + ' 条'] : []), ...(open ? ['没有得出结论的 ' + open + ' 条'] : [])].join('和') + '用例的下一步' : '正在准备交付前的测试执行：同一份 Excel 里的用例要一起通过')
       if (g.dirty) { await saveCheckpoint(g.cp); g.dirty = false }
       const made = await pipeline('rework --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --returns ' + q(s.returns.done) + (s.notes.have.length + written > 0 ? ' --notes ' + q(s.notes.dir) : ''), '正在准备下一轮编写', s.judge)
       g.rewriting = Array.isArray(made.reworked) && made.reworked.length > 0

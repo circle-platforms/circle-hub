@@ -14,6 +14,7 @@ import { planRunFixture } from '../testing/plan-run.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { loadPriorDeviceHistory } from './authoring-brief.ts';
 import { main, POLL_MS, RETURNS_FORMAT, UNDISPATCHED_MS, type Timing } from './download-returns.ts';
+import { culprits, failed, unjudged } from '../functions/delivery.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
 import { rowsOfRound } from '../functions/round-position.ts';
 
@@ -398,6 +399,24 @@ test('run31 not-dispatched downloads expose the outcome, reason and next action 
   assert.deepEqual(summary.outcomes, { not_dispatched: 1 });
   assert.match(summary.message, /^有 1 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写：按 missing_facts 的原因和下一步处理/);
   assert.equal(summary.missing_facts[0].next_action, '由测试环境管理员恢复后重开');
+});
+
+// Matrix row 606. On 2026-12-25 the 72 cases of a workbook had passed, and the Hub could not prove that the devices had been held all the time. Each row had no verdict, and each case would have been analysed, have lost a round and have been written again.
+test('a verdict of the runner that the Hub gives none for, as a fact is missing for one, says nothing of the plan, whatever it was; where the runner had none itself the row is read by what it holds', async (t) => {
+  const refused = text('seat#widget sync to peer-b\n\nwidget sync to peer-b \n^\nseat#\n'), answer = jobs(), items = ['990000000000000301', '990000000000000302', '990000000000000303'];
+  const row = (item: string, reported_verdict: string | null, missing_facts: string[]) => ({ item, reported_verdict, verdict: 'inconc', missing_facts, report_check: { resolved: reported_verdict !== null }, evidence: { log: ref(log), sessions: { 'dev-a.txt': ref(refused) } } });
+  answer.jobs[0].items = items;
+  // The device refused a command in each of them, as a case can expect.
+  answer.jobs[0].rows = [row(items[0]!, 'pass', ['continuity']), row(items[1]!, 'fail', ['continuity']), row(items[2]!, null, ['report'])] as unknown as typeof answer.jobs[0]['rows'];
+  const h = await hub(answer, [deviceReturn, log, refused]); t.after(h.close);
+  const out = join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'), done = await run(h.url, out);
+  assert.equal(done.code, 0, done.stderr);
+  const rows = JSON.parse(await readFile(join(out, 'index.json'), 'utf8')).jobs[0].rows as Array<Record<string, unknown>>, blamed = culprits(rows);
+  assert.deepEqual(rows.map((one) => [one.verdict, one.runner_verdict, one.unproven, unjudged(one), failed(one, blamed)]), [['inconc', 'pass', ['continuity'], true, false], ['inconc', 'fail', ['continuity'], true, false], ['inconc', null, undefined, true, true]]);
+
+  answer.jobs[0].items = items.slice(0, 2); answer.jobs[0].rows!.pop();
+  const both = await run(h.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
+  assert.equal(JSON.parse(both.stdout).response.message, '这一轮测试执行 2 条里 2 条没有得出结论，Hub 没能证实它们的结果');
 });
 
 test('a workbook that the executor turned down is no run on the devices, and one that an administrator settled without a result is one that came to no conclusion for each of its cases', async (t) => {

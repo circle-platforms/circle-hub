@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { CLOSING, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsUnsupported, leftForConflict, ranJob, reachedNoDevice, readNotes, rootCause, unjudged, type Notes } from './delivery.ts';
+import { CLOSING, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsUnsupported, leftForConflict, ranJob, reachedNoDevice, readNotes, rootCause, isUnproven, unjudged, type Notes } from './delivery.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { leftOut, WAITS, type LeftOut, type StopKind } from './stop-words.ts';
 import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, readableSentence } from './root-cause.ts';
@@ -84,6 +84,7 @@ export interface StateView {
 export interface ReturnRow {
   k: string; autoid: string; title: string; /** The plan index: the name of the case's plan file and of its notes file. */ index: string;
   verdict: string; failed: boolean; unjudged: boolean;
+  /** The runner had reported a verdict that the Hub cannot prove (delivery.ts, isUnproven): there is nothing in it to analyse. */ unproven?: true;
   /** Whether the row has device output to read (a log or a session), which a failure note has to quote. */ output: boolean;
   /** The log of the row, relative to its returns directory, or null. */ log: string | null;
   /** The returns directory of the batch the row ran in: its log, its sessions and its index.json are there. */ returns: string;
@@ -672,7 +673,7 @@ export async function position(input: { state: string; open: string; recomposeDi
     return { whole: { cases: [...byCase.values()].filter((found) => found.dir === dir).length, ...(before ? { before } : {}) } };
   };
   const rowOf = (c: CaseView, row: Record<string, unknown>, dir: string, of?: { plan_dir: string; item_file: string }): ReturnRow => ({
-    k: c.k, autoid: c.autoid, title: c.title, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row),
+    k: c.k, autoid: c.autoid, title: c.title, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row), ...(isUnproven(row) ? { unproven: true as const } : {}),
     output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
     log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(state.plan_dir, c), ...of, round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })), ...standing(c, dir),
   });

@@ -34,6 +34,8 @@ test('what a refusal of the Hub comes to is read from the registered codes of it
     ['LEASE_EXPIRED', undefined, { kind: 'booking_over' }], ['SOURCE_ABSENT', '/booking/run', { kind: 'booking_over' }],
     ['SOURCE_ABSENT', '/inputs/subject', { kind: 'mind_map_unreadable' }], ['SOURCE_NOT_PERMITTED', '/inputs/subject', { kind: 'mind_map_unreadable' }], ['SOURCE_NOT_PERMITTED', '/product', { kind: 'hub_denied' }],
     ['SOURCE_RETRYABLE', '/build', { kind: 'source_unread', what: 'knowledge' }], ['SOURCE_READ_FAILED', '/inputs/evidence', { kind: 'source_unread', what: 'evidence' }],
+    // Matrix row 602: a booking whose device list was registered anew was told as manuals that the Hub had not read.
+    ['SOURCE_READ_FAILED', '/booking/run', { kind: 'source_unread', what: 'documents' }], ['SOURCE_RETRYABLE', '/version', { kind: 'source_unread', what: 'knowledge' }], ['SOURCE_UNAVAILABLE', undefined, { kind: 'source_unread', what: 'documents' }],
     ['recompose.autoid_ambiguous', '/inputs/subject', { kind: 'mind_map_refused', what: 'repeated' }], ['case-compile.profile_invalid', '/inputs/profile', { kind: 'hub_refused' }],
   ] as const) assert.deepEqual(failureOfRefusal([{ code, message: 'synthetic', ...(path === undefined ? {} : { path }) }]), failure, code + ' ' + String(path));
   assert.deepEqual([failureOfRefusal(undefined), failureOfRefusal([])], [{ kind: 'hub_refused' }, { kind: 'hub_refused' }]);
