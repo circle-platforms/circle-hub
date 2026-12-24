@@ -80,6 +80,8 @@ export interface FlowOptions {
   /** Told the label of each command before it runs. */
   onCommand?: (label: string) => void;
 }
+/** One submission to the devices: its cases, and those of them that the launch had the devices fail in it (`fail` and `unsupported` of its options). */
+export interface DeviceRun { ids: string[]; failed: string[] }
 export interface FlowRun {
   /** The member's work folder. */
   folder: string;
@@ -104,6 +106,8 @@ export interface FlowRun {
   totals: Record<string, number>;
   /** The number of cases in each submission the devices got during this launch, in order. */
   submissions: number[];
+  /** The same submissions, with what failed in each. Which there are depends on how fast the writers are where a compile has several batches: support/runs.ts says what holds of them. */
+  runs: DeviceRun[];
   /** The original cases the devices failed during this launch. */
   failed: string[];
   /** The most failure analyses that were at work at one moment during this launch. */
@@ -120,7 +124,7 @@ export interface FlowRun {
  * without it, 133 ms with it, measured 2026-12-19). One folder for every story of the machine: a module is cached by its content.
  */
 const COMPILE_CACHE = process.env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'circle-hub-story-compile-cache');
-/** `STORY_TIMINGS=<file>`: one JSON line per command of the flow (its label, its tool, its milliseconds) and one for the flow, to see where a slow story spends its time. */
+/** `STORY_TIMINGS=<file>`: one JSON line per command of the flow (its label, its tool, its milliseconds) and one for the flow with the cases of each run, less those that failed, to see where a slow story spends its time. */
 const TIMINGS = process.env.STORY_TIMINGS;
 const SAID = (id: string): string => 'synthetic interval was not applied on pool-a ' + id;
 /** The sentence of the synthetic specification that a recomposer cites for a case the specification excludes. */
@@ -204,16 +208,16 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   // The devices: a case named to fail does so each time it is sent, for its first rounds of this launch; the batches are known once the compile is open.
   const sentBefore = bed.gateway.submissions.length, sent = () => bed.gateway.submissions.slice(sentBefore);
   const failing = new Map<string, { passes: number; rounds: number }>(), failed = new Set<string>();
+  /** Whether the nth run of a case in this launch fails. */
+  const failsIn = (id: string, nth: number): boolean => { const place = failing.get(id); return place !== undefined && nth > place.passes && nth <= place.passes + place.rounds; };
   const indexFile = join(folder, 'compile-scopes', 'index.json');
   const schedule = (): Schedule | undefined => existsSync(indexFile) ? json(indexFile) : undefined;
   const currentScope = (): number => { const index = schedule(); return index ? activeScope(index).number : 1; };
   const scopeFolder = (scope: number) => scope === 1 ? folder : join(folder, 'compile-scopes', String(scope));
   class ByRound extends Map<string, 'good' | 'bad'> {
     override get(id: string): 'good' | 'bad' | undefined {
-      const place = failing.get(id);
-      if (place === undefined) return super.get(id);
-      const run = sent().filter((one) => one.ids.includes(id)).length;
-      if (run <= place.passes || run > place.passes + place.rounds) return 'good';
+      if (!failing.has(id)) return super.get(id);
+      if (!failsIn(id, sent().filter((one) => one.ids.includes(id)).length)) return 'good';
       failed.add(id);
       return 'bad';
     }
@@ -499,7 +503,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   const totals: Record<string, number> = {};
   const phase = (title: string, options?: { total?: number }): void => { if (options?.total !== undefined) totals[title] = options.total; };
   const result = (await body(guarded(agent), guarded(execute), args, () => undefined, phase)) as Record<string, unknown>;
-  if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: 'FLOW', ms: Date.now() - flowBegan, agents: agents.length }) + '\n');
+  const runs = sent().map(({ ids }, at): DeviceRun => ({ ids, failed: ids.filter((id) => failsIn(id, sent().slice(0, at + 1).filter((one) => one.ids.includes(id)).length)) }));
+  if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: 'FLOW', ms: Date.now() - flowBegan, agents: agents.length, runs: runs.map((run) => run.ids.length + (run.failed.length ? '-' + run.failed.length : '')) }) + '\n');
   if (broken !== undefined) throw broken;
-  return { folder, booking, result, args, commands, mergeRefusals, agents, agentCalls, agentEnds, sent: sent(), schedule: schedule(), totals, submissions: sent().map((one) => one.ids.length), failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
+  return { folder, booking, result, args, commands, mergeRefusals, agents, agentCalls, agentEnds, sent: sent(), schedule: schedule(), totals, submissions: runs.map((one) => one.ids.length), runs, failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
 }
