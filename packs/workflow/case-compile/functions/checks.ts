@@ -444,7 +444,7 @@ function expectedSources(s: CheckSubject): Outcome[] {
           const source=sources.find(source=>source.direction_known)??sources[0];
           if(source&&!source.direction_known)out.push(missing('产品撤销命令声明不能确定唯一配置方向；下一步：资料维护者明确有向撤销命令声明，或保留原始预期结果的字面片段','the undo declaration of the product does not settle which of the two commands configures. Next: the maintainer of the source declares the direction of the undo, or the check keeps a verbatim piece of the original expected result'));
           else if(source)configured.push({at:i,source});
-          else out.push(refute(s,'expect_not_in_quote','不存在检查的文字必须来自原始预期结果，或本条在查询前配置并按声明撤销命令撤销、且未重建的完整文字参数','the text of a not_found check has to come from the original expected result, or be a complete text parameter that this plan configured before the query, removed with the declared undo command and did not build again',`${pointer}/text`));
+          else out.push(refute(s,'expect_not_in_quote','不存在检查的文字必须来自原始预期结果，或本条在查询前配置并按声明撤销命令撤销、且未重建的完整文字参数','the text of a not_found check has to come from the original expected result, or be a complete text parameter that this plan configured before the query, removed with the declared undo command and did not build again. A plan with blocks can check the absence of any text, beside a check that finds something in the same output for the same expected result',`${pointer}/text`));
         }
        }
       }
