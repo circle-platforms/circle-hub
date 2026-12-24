@@ -492,11 +492,11 @@ export interface AuditScope {
 interface Read { state: FidelityState; title: string; checks: PlanCheck[]; cited: ReadonlyMap<string, string>; readings: ReadonlyMap<string, string> }
 /** What a record says of an atom that its model had nothing to say of. */
 const NOTHING_SAID = '模型没有提出缺口';
-/** What the recomposition says of each atom, by its id. */
+/** What the recomposition says of each atom, by its id: the words of a source that a row quotes, where it quotes any, and those of the recomposer. A row without words of its own has the quote as its summary. */
 function readingsOf(preconditions: readonly Record<string, unknown>[]): Map<string, string> {
   const found = new Map<string, string>();
-  for (const { atom_id, summary } of preconditions) {
-    const atom = text(atom_id), said = text(summary).trim();
+  for (const { atom_id, summary, quote } of preconditions) {
+    const own = text(summary).trim(), quoted = text(quote).trim() && `“${text(quote).trim()}”`, atom = text(atom_id), said = quoted && own !== quoted ? [quoted, own].filter(Boolean).join(' ') : own;
     if (atom && said && said !== NOTHING_SAID) found.set(atom, [found.get(atom), said].filter(Boolean).join('\n'));
   }
   return found;

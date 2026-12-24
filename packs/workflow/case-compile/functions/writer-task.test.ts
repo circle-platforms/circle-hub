@@ -40,8 +40,15 @@ test('the task begins with the author\'s words and one sentence on what the plan
 
 test('a condition stands under what it is to the writer: to be set up, taken as settled, or not settled, whatever its status says beside', () => {
   const text = writerTask({ brief: briefOf([pre({}), pre({ id: 'p2', adjudication_state: 'settled', summary: '没有写数量，本记录取 5' }), pre({ id: 'p3', adjudication_state: 'underdetermined', summary: '没有写看哪一侧' })]), knowledge });
-  const at = ['Has to be set up first:\n- [a1] 先创建并启用部件', 'What it takes as settled:\n- [a1] 没有写数量，本记录取 5', 'Not settled:\n- [a1] 没有写看哪一侧'].map((words) => text.indexOf(words));
+  const at = ['It judges that the steps need this and that the test case does not say so. The plan sets it up:\n- [a1] 先创建并启用部件', 'What it takes as settled, in its own words:\n- [a1] 没有写数量，本记录取 5', 'Not settled:\n- [a1] 没有写看哪一侧'].map((words) => text.indexOf(words));
   assert.ok(at.every((place, n) => place > (at[n - 1] ?? 0)), `${at} ${text}`);
+});
+
+test('the words of a source that a condition quotes stand apart from those of the recomposer, with the place they are from', () => {
+  const SPEC = `src:${hash('5')}`, settled = (more: Record<string, unknown>) => pre({ status: 'declared', adjudication_state: 'settled', source_refs: [SPEC], ...more });
+  const text = writerTask({ brief: briefOf([settled({ quote: '列一：剩余的数量', summary: '取 5 以后这一列是 5' }), settled({ quote: '该命令只能查看。', summary: '“该命令只能查看。”' }), settled({ summary: '按默认值' }), pre({ quote: '部件创建后默认停用。' })]), knowledge });
+  assert.ok(text.includes(`From the sources, word for word:\n- [a1] “列一：剩余的数量” (src:${'5'.repeat(12)})\n  Its reading: 取 5 以后这一列是 5\n- [a1] “该命令只能查看。” (src:${'5'.repeat(12)})\nWhat it takes as settled, in its own words:\n- [a1] 按默认值\n`), text);
+  assert.ok(text.includes(`The plan sets it up:\n- [a1] 先创建并启用部件\n  “部件创建后默认停用。” (tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)})\n`), text);
 });
 
 test('an open point that quotes a specification cites it by the cut reference, as the task does elsewhere', () => {

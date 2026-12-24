@@ -91,15 +91,23 @@ function lastRun(input: WriterTaskInput): string[] {
     ...(another ? [] : label === 'target_side' || label === 'transient' ? [`It puts the cause ${label === 'transient' ? 'on something that passes' : 'on the device'}: the plan is run again as it is when you leave it unchanged.`] : last.attribution ? ['A plan that is left unchanged is not run again.'] : [])];
 }
 
+/** The conditions of a record by whose words they are: the plan sets the first up, the check of the record compared the second with their source, and nothing compared the third. */
+const CONDITIONS = [['to_set_up', 'It judges that the steps need this and that the test case does not say so. The plan sets it up:'], ['quoted', 'From the sources, word for word:'], ['settled', 'What it takes as settled, in its own words:'], ['open', 'Not settled:']] as const;
 /** What the recomposition says has to be in place, how it carries the author's words over, and what it left open. The prose is a model's; the manual's words stand under their references. */
 function conditions(input: WriterTaskInput): string[] {
   const brief = input.brief, original = brief?.materials.original_case, rows = brief?.materials.prerequisites.from_recompose_states ?? [];
   if (!brief || !original) return [];
   const manual = cited(input);
-  const row = (one: (typeof rows)[number]): string[] => [`- ${one.atom ? `[${one.atom}] ` : ''}${oneLine(one.reason)}`, ...one.prerequisites.filter((line) => !/^(?:tree|src|rec):/.test(line)).map((line) => `  ${oneLine(line)}`), ...(one.part?.missing_fact ? [`  Not known: ${oneLine(one.part.missing_fact)}${one.part.next_action ? `. Next: ${oneLine(one.part.next_action)}` : ''}`] : []), ...(one.part?.conflicts?.length ? [`  In conflict: ${one.part.conflicts.map(oneLine).join('; ')}`] : [])];
+  const kindOf = (one: (typeof rows)[number]): (typeof CONDITIONS)[number][0] => (conditionKind(one) === 'settled' && one.quote !== undefined ? 'quoted' : conditionKind(one));
+  /** A quote with the places it can stand in, and the recomposer's own words, each named where the other stands before it. A row without words of its own has the quote in their place. */
+  const words = (one: (typeof rows)[number]): string[] => {
+    const own = one.quote !== undefined && one.reason === `“${one.quote}”` ? '' : oneLine(one.reason), quote = one.quote === undefined ? '' : `“${oneLine(one.quote)}” (${one.prerequisites.map((reference) => shortReference(reference)).join(', ')})`;
+    return (kindOf(one) === 'quoted' ? [quote, own && `Its reading: ${own}`] : [own, quote]).filter(Boolean);
+  };
+  const row = (one: (typeof rows)[number]): string[] => [...words(one).map((line, n) => (n ? `  ${line}` : `- ${one.atom ? `[${one.atom}] ` : ''}${line}`)), ...one.prerequisites.filter((line) => !/^(?:tree|src|rec):/.test(line)).map((line) => `  ${oneLine(line)}`), ...(one.part?.missing_fact ? [`  Not known: ${oneLine(one.part.missing_fact)}${one.part.next_action ? `. Next: ${oneLine(one.part.next_action)}` : ''}`] : []), ...(one.part?.conflicts?.length ? [`  In conflict: ${one.part.conflicts.map(oneLine).join('; ')}`] : [])];
   const out = [
     ...(input.carried.length ? ['How the words of the author are carried over:', ...input.carried.map((part) => `- [${part.atom}] ${oneLine(part.adapted_text ?? part.action).replace(/[。.]$/, '')}${part.commands.length ? `. Commands: ${part.commands.map((line) => `\`${line}\``).join(', ')}` : ''}${part.conditions.length ? `. It holds where: ${part.conditions.map(oneLine).join('; ')}` : ''}`)] : []),
-    ...([['to_set_up', 'Has to be set up first:'], ['settled', 'What it takes as settled:'], ['open', 'Not settled:']] as const).flatMap(([kind, heading]) => { const own = rows.filter((one) => conditionKind(one) === kind); return own.length ? [heading, ...own.flatMap(row)] : []; }),
+    ...CONDITIONS.flatMap(([kind, heading]) => { const own = rows.filter((one) => kindOf(one) === kind); return own.length ? [heading, ...own.flatMap(row)] : []; }),
     ...(original.recomposition.unresolved_unknowns.length ? ['Left open:', ...original.recomposition.unresolved_unknowns.map((text) => `- ${shortReference(oneLine(text))}`)] : []),
     ...(brief.materials.prerequisites.from_product_catalog.length ? ['The product catalogue asks for:', ...brief.materials.prerequisites.from_product_catalog.map((text) => `- ${oneLine(text)}`)] : []),
   ];
