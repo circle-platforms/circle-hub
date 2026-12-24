@@ -3242,7 +3242,9 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const actions: Action[] = [];
   const { carried, regated } = tree ? { carried: [], regated: 0 } : await takeCarried(state, members, carriedBy, g, actions, passed, handedIn);
   if (tree && records) await takeRecordsAlong(state, records, new Map([...members.map((c) => [c, 'ready'] as const), ...handedIn.map((c) => [c, 'handed_in'] as const)]), stale, passed, trees, tree, g, actions);
-  const taken = state.cases.filter((c) => c.after_record?.taken), plansTaken = taken.filter((c) => c.after_record?.plan).length, anew = records ? records.accepted.size + records.drafts.size - taken.length : 0;
+  const taken = state.cases.filter((c) => c.after_record?.taken), plansTaken = taken.filter((c) => c.after_record?.plan).length;
+  // Of the records the compile had, those that a recomposer makes again. The one of a case that stays out is not among them, whatever became of it (waitOutside).
+  const anew = records ? [...records.accepted.keys(), ...records.drafts.keys()].filter((c) => c.stage !== 'excluded' && !c.after_record?.taken).length : 0;
   // The plans of records taken along are judged by the commands that follow, a part in each: there can be more of them than one command has time for.
   if (!tree) await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions), at = (...stages: Stage[]): number => state.cases.filter((c) => stages.includes(c.stage) && !c.after_record?.plan).length, toWrite = at('queued', 'recomposing', 'accepted', 'writing'), toAudit = at('auditing');

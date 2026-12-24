@@ -4155,7 +4155,7 @@ test('a case that waits for a ruling: its record goes along, a corrected manual 
   };
   const one = await republished(), third = one.cases[2];
   await waiting(third);
-  await renew(one.state, one.open, { recompose: true }, one.g);
+  assert.match((await renew(one.state, one.open, { recompose: true }, one.g)).message, /；2 条要重新做用例重组/, 'the second, whose text is another one now, and the fourth, whose record the Hub refused: the record of one that stays out is not made again');
   assert.deepEqual([third.stage, third.excluded, third.record_accepted, third.after_record], ['excluded', CLOSING.author_conflict, true, undefined]);
   assert.ok(one.handed[0]!.includes(third.recompose.item), 'the run the compile is at has its record');
   assert.equal(flagOf(openCalls(one.calls).at(-1)!, '--exclude'), third.autoid);
