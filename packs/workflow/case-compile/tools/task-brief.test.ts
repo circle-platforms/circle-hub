@@ -1070,7 +1070,7 @@ test('authoring, recomposition and attribution rules allow sourced preconditions
 test('attribution instructions disclose marker observations and consume generated reason labels', () => {
   const body = resolveSubagentRole('attribute')!.body;
   for (const code of ATTRIBUTION) assert.ok(body.includes(labelOf('attribution', code)), code);
-  assert.ok(body.includes('A refusal shows that a command was refused, not why.'));
+  assert.ok(body.includes('A refusal says what the device objected to.'));
   assert.ok(!body.includes('属于本条自动化用例自己的命令顺序'));
 });
 

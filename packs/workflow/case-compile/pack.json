@@ -364,8 +364,8 @@
     },
     {
       "path": "functions/device-said.ts",
-      "sha256": "15f87ff9acd7624e4fcb4d71e5a7910ffe9a16781417dd0261e757eb9823d026",
-      "size": 15317
+      "sha256": "b012abf5f6a8a8b9b7a2a7a6a33c29c1be156ffb52c4a9680c1f04deed636e96",
+      "size": 15386
     },
     {
       "path": "functions/dispatch-policy.ts",
@@ -764,8 +764,8 @@
     },
     {
       "path": "functions/plan-boundary.ts",
-      "sha256": "bfc050aed91c6810e86424faa719af3da13f61af38c18c6e6a5b9e57455a2dbc",
-      "size": 15878
+      "sha256": "b51740377e4ff3d05b9b2b7829967c5d1e459eeb4cdfd17c1057d1c2d37234f5",
+      "size": 16017
     },
     {
       "path": "functions/plan-commands.ts",

@@ -3,6 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BriefKnowledge } from './authoring-brief.ts';
+import type { Verdict } from './generated/vocabulary.ts';
 import { HISTORY_DIRECTORY, HISTORY_FILE, parseDeviceHistory, type DeviceHistoryFile } from './device-history.ts';
 import { keptRuns, type CaseRun, type RunStep } from './device-runs.ts';
 import { formsOf } from './sibling-reference.ts';
@@ -10,7 +11,7 @@ import { formsOf } from './sibling-reference.ts';
 const LINE_CHARS = 200, SENT_CHARS = 140, REPLY_CHARS = 600, COMMAND_CHARS = 1_800, READS_CHARS = 5_000, PASS_CHARS = 2_500, ALIKE = 2;
 const clip = (text: string, chars: number): string => { const line = text.split('\n', 1)[0]!.trim(); return line.length > chars ? `${line.slice(0, chars)}...` : line.length < text.trim().length ? `${line} ...` : line; };
 /** The log of a run and how the run ended. The path of a log names its case. */
-const ENDED: Readonly<Record<string, string>> = { pass: 'passed', fail: 'failed' }, endOf = (run: CaseRun): string => ENDED[run.verdict] ?? 'no verdict';
+const ENDED: Partial<Record<Verdict, string>> = { pass: 'passed', fail: 'failed' }, endOf = (run: CaseRun): string => ENDED[run.verdict as Verdict] ?? 'no verdict';
 const logOf = (run: CaseRun): string => `${run.log || `case ${run.case}, ${run.returns}`} (${endOf(run)})`;
 const sent = (step: RunStep): string => `${step.call ? `${step.call}: ` : ''}${clip(step.command, SENT_CHARS)}`;
 /** The lines of a reply. A device that rejects a command echoes it once more with a caret under the word it stopped at: without the caret the echo reads like an answer. */

@@ -80,9 +80,9 @@ export type Reader='model'|'both';
  * people and to the writer, so it asks for both: `message` in the words of the Hub, and `english` beside it.
  */
 export function refusalsFor(reader:Reader,outcome:Outcome):BoundaryProblem[]{
- // The words for people are never given to the model in the place of its own (the owner, 2026-12-24). A check of another pack that has none is named by its code and its place.
+ // The words for people are never given to the model in the place of its own (the owner, 2026-12-24). Some refusals are said in English only, those of the quotes for one; a check that has Chinese words alone is named by its code and its place.
  const code=outcome.code??outcome.reason,told=(given:unknown,chinese:unknown,pointer:unknown):{message:string;english?:string}=>{
-  const english=typeof given==='string'&&given!==''?given:`refused${code===undefined?'':` by ${code}`}${pointer?` at ${String(pointer)}`:''}; this check gives its reason to people alone`;
+  const text=String(chinese??''),english=typeof given==='string'&&given!==''?given:text!==''&&!/[\u3400-\u9fff]/.test(text)?text:`refused${code===undefined?'':` by ${code}`}${pointer?` at ${String(pointer)}`:''}; this check gives its reason to people alone`;
   return reader==='model'?{message:english}:{message:String(chinese??''),english};
  };
  const gaps=isRecord(outcome.data)&&Array.isArray(outcome.data.problems)?outcome.data.problems.filter(isRecord):[];
