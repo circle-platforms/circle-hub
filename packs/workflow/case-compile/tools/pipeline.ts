@@ -210,7 +210,7 @@ export interface PipelineState {
   /** The merge runs of whole runs that were given up (leaveWhole), also of those before a renewal: what failed in them is not held against the workbooks that had passed before. */
   whole_aside?: string[];
   /** The recomposition run that has the records of every batch, and its record at the Hub: opened for the whole run (recomposeTogether). From then on no batch has a recomposition run of its own. `before`: the records of the runs it took the place of. */
-  recomposed_together?: { run: string; record: string; before: string[] };
+  recomposed_together?: { run: string; record: string; before: string[]; /** Which workbooks go into one, as the step before the run of all cases found it (`of` these workbooks and cases). */ planned?: { of: string; plan: WholePlan } };
   /** Rounds that came back from the devices with a verdict, under the version of the pack the compile is at. Absent in a state of 3.38: the rounds of its cases say it there. */
   rounds?: number;
   device_reads?: { booking: string; inventory: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number>; tries?: Record<string, number> };
@@ -2467,16 +2467,23 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   // A workbook that never passed as a whole is not delivered, and the others run together without its cases.
   const members = ready.filter((c) => whole.has(c)), dirs = [...new Set(whole.values())];
   if (dirs.length < 2) return none({ kind: 'batches' });
-  const sent = await sentWorkbooks(state), merges = await Promise.all(dirs.map(async (dir) => { const index = await readJson(join(dir, 'index.json')), xlsx = isRecord(index) ? sent.get(String(index.run)) : undefined; if (xlsx === undefined) throw new CallFailure('not_found', `没有找到 ${dir} 这次测试执行的合并目录`, '请维护者检查工作目录'); return dirname(xlsx); }));
-  const made = await g.run('case-compile', 'whole-workbooks.ts', ['--returns', dirs.join(','), '--merges', merges.join(','), '--order', members.map((c) => c.autoid).join(',')]);
-  if (made.code !== 0) throw stepFailure('算不出全部用例合成几份自动化用例 Excel', made);
-  const { workbooks, apart, refused } = JSON.parse(made.stdout.trim().split(/\r?\n/).pop()!) as WholePlan, limit = jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null));
+  // Every workbook is made again for it, which took 64 seconds for the 143 cases of one compile. The second step has the same workbooks before it.
+  const of = JSON.stringify([dirs, members.map((c) => c.k)]), planned = state.recomposed_together?.planned;
+  let plan = planned?.of === of ? planned.plan : undefined;
+  if (plan === undefined) {
+    const sent = await sentWorkbooks(state), merges = await Promise.all(dirs.map(async (dir) => { const index = await readJson(join(dir, 'index.json')), xlsx = isRecord(index) ? sent.get(String(index.run)) : undefined; if (xlsx === undefined) throw new CallFailure('not_found', `没有找到 ${dir} 这次测试执行的合并目录`, '请维护者检查工作目录'); return dirname(xlsx); }));
+    const made = await g.run('case-compile', 'whole-workbooks.ts', ['--returns', dirs.join(','), '--merges', merges.join(','), '--order', members.map((c) => c.autoid).join(',')]);
+    if (made.code !== 0) throw stepFailure('算不出全部用例合成几份自动化用例 Excel', made);
+    plan = JSON.parse(made.stdout.trim().split(/\r?\n/).pop()!) as WholePlan;
+  }
+  const { workbooks, apart, refused } = plan, limit = jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null));
   const joined = workbooks.filter((book) => book.returns.length > 1), late = joined.filter((book) => book.seconds !== null && book.seconds > limit).sort((a, b) => b.seconds! - a.seconds!), go = joined.filter((book) => !late.includes(book));
   const why: NotWhole | undefined = late.length ? { kind: 'time', seconds: late[0]!.seconds!, limit, ...(late[0]!.more ? { more: true } : {}), ...(workbooks.length > 1 ? { workbooks: workbooks.length } : {}) }
     : joined.length ? undefined : apart.rows ? { kind: 'rows' } : { kind: 'refused', said: (refused ?? []).join('；') };
   if (!go.length) return none(why!);
   if (members.some((c) => handInBatch(state, c) > 1)) {
     const said = await recomposeTogether(state, open, members, g);
+    if (said === null) state.recomposed_together!.planned = { of, plan };
     return said === null ? { ...summary(state, []), message: '全部用例的重组记录已经交到同一个用例重组运行，下一步开整份执行的运行' } : none({ kind: 'refused', said: said.slice(0, NOTE_CHARS) });
   }
   const run: NonNullable<PipelineState['whole']> = { n: 0, from: (state.plan_history?.length ?? 0) + 1, apart: {}, used: {}, missed: [], written: [], ...(why ? { why } : {}), ...(workbooks.length > 1 ? { split: apart } : {}) }, kept = join(workRoot(state), WHOLE_PLANS_DIRECTORY);
@@ -2494,6 +2501,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
     }
   }
   state.whole = run;
+  if (planned) delete state.recomposed_together!.planned;
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round: state.volume?.n ?? 0, carried: [], reworked: [], gave_up: [] });
   // The launch may have been given another booking than the compile was opened under, which can be over by now.
   const { booking_acquired: _own, ...rest } = open, under = launch.booking === undefined ? open : { ...rest, booking: launch.booking, ...(launch.bookingAcquired ? { booking_acquired: true } : {}) };
