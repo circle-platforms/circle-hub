@@ -6,7 +6,7 @@ import { CallFailure, englishCallError, isRecord } from './text.ts';
 
 /** `fault` is what none of the others is: something that went wrong in the compile itself. */
 export const FAILURE_KINDS = ['hub_silent', 'hub_failed', 'hub_denied', 'hub_refused', 'key_missing', 'booking_none', 'booking_over', 'booking_no_device', 'workflow_missing', 'workflow_old', 'skill_other', 'builds_differ', 'build_unread', 'build_other', 'install_unproven',
-  'executor_unset', 'executor_differs', 'mind_map_unreadable', 'mind_map_refused', 'source_unread', 'product_none', 'spec_unbound', 'arguments', 'record_unreadable', 'pack_changed', 'fault'] as const;
+  'executor_unset', 'executor_differs', 'mind_map_unreadable', 'mind_map_refused', 'source_unread', 'product_none', 'spec_unbound', 'arguments', 'record_unreadable', 'pack_changed', 'workbook_full', 'fault'] as const;
 export type FailureKind = (typeof FAILURE_KINDS)[number];
 /** With the kind go the facts that people are told: the key that is missing, the devices, the build, the workflow and its versions, what of the mind map the Hub does not take, or what could not be read. `english`: what the
     error says to a model, where it says that; the line that the tool prints for it is Chinese. */

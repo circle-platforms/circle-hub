@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { autoidOf, LOG_LINE, makeWorld, startArgs, UNJUDGED, WHOLE_RECOMPOSE_RUN, type Options, type Out } from '../testing/flow-bench.ts';
 import { commandOf } from '../testing/step-names.ts';
 import type { ToolRun } from '../tools/pipeline.ts';
+import { kindLine } from '../functions/failure.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import type { WholeRun } from '../functions/whole-run.ts';
 
@@ -247,6 +248,16 @@ test('a workbook of all cases that passed only after a case had left it does not
   assert.deepEqual([workbooks(w), whole!.result, whole!.passed, whole!.missed], [['01', '23', '45', '67', '0123', '4567', '023', '467', '47'], 'failed', undefined, ['01', '05', '06', '04']]);
   assert.deepEqual(cases.map((c) => [c.stage, c.part, c.passed_in]), ['returns-1', 'returns-1-b2', 'returns-1-b3', 'returns-1-b4'].flatMap((dir) => [['ready', undefined, dir], ['ready', undefined, dir]]));
   assert.deepEqual(whole_aside, [...w.merges.keys()].slice(4));
+});
+
+test('where one workbook does not hold all cases after all, the compile delivers what passed, and a batch that does not go into its own stops it', async () => {
+  const full = (batch: string): Options => ({ intercept: (tool, words) => (tool === 'open-merge.ts' && words.includes(batch) ? { code: SYSEXITS.EX_DATAERR, output: '参数无效：合成：一份自动化用例 Excel 放不下。\n' + kindLine({ kind: 'workbook_full', english: 'Synthetic: one workbook cannot hold them.' }) } : undefined) });
+  const w = await world(full('3')), done = await w.run(startArgs());
+  assert.equal(done.status, 'done', String(done.reason ?? ''));
+  const { whole, cases } = state();
+  assert.deepEqual([workbooks(w), whole!.result, whole!.why, cases.map((c) => [c.stage, c.part])], [['01', '23'], 'none', { kind: 'rows' }, Array(4).fill(['ready', undefined])]);
+  assert.ok(w.logs.some((line) => line.includes('一份 Excel 放不下全部用例；用各份分开执行时通过的 Excel 交付')), w.logs.join('\n'));
+  assert.equal((await (await world(full('1'))).run(startArgs())).status, 'stopped');
 });
 
 test('a workbook of all cases that the devices never get ends the last step at the second start, and what passed is delivered', async () => {

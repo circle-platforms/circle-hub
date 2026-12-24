@@ -201,6 +201,7 @@ const TOLD = {
   no_scope: () => ['还没有记下这次要编译哪些用例', null, ''],
   record_unreadable: () => ['工作目录里的编译记录读不出来', null, '请换一个新的工作目录重新编译。'],
   pack_changed: () => ['编译过程中，本机的用例编译工作流更新了', null],
+  workbook_full: () => ['有一份 Excel 放不下要放进去的用例', null, '请把脑图拆成几份，分别编译。'],
   judge_down: ({ judge }) => [judge + ' 现在不能用，写好的自动化用例都保留着', '请等 ' + judge + ' 恢复'],
   judge_denied: ({ judge }) => [judge + ' 没有接受这次请求，写好的自动化用例都保留着', '请检查 ' + judge + ' 的密钥和证书设置'],
   model_silent: ({ n }) => ['模型服务没有回答（连续 ' + n + ' 个子代理）', '请等模型服务恢复'],
@@ -1236,7 +1237,13 @@ async function compile() {
       const notTaken = async (said) => { await endWhole(s, ' --said ' + q(safe(said, 600))); return { event: 'next' } }
       let refused
       try { refused = await mergeSegmented(g, s, plansDir, s.merge.dir, s.merge.batch) }
-      catch (error) { if (!s.whole?.under_way || error?.turnedDown === undefined) throw error; return notTaken(error.turnedDown) }
+      catch (error) {
+        if (!s.whole?.under_way) throw error
+        // What the batches take was put together from the workbooks they ran in (functions/whole-run.ts), and one of these may not have been there any more.
+        if (error?.result?.kind === 'workbook_full') { await endWhole(s, '', 'full'); return { event: 'next' } }
+        if (error?.turnedDown === undefined) throw error
+        return notTaken(error.turnedDown)
+      }
       if (refused === null || refused.unjudged) return { event: 'next' }
       // Only a plan that was written since the first whole run can be at fault itself: every other one has been judged and has passed.
       if (s.whole?.under_way && !refused.cases.every((r) => s.whole.written?.includes(String(r.item)))) return (await readPosition()).state.merge.refused ? { event: 'next' } : notTaken(refused.line)

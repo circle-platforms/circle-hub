@@ -1,6 +1,9 @@
 // A merge run asks the Hub for one object a case. While each of them held the workbook and all the plans, the Hub refused those of all 24 cases of a batch with 2.93 MB of plans (2026-12-23), and of 75 cases with 8 MB
 // of plans 17 did not get through their check in the ten seconds of a process (2026-12-24). The run judges the workbook when it is opened, and the object of a case holds no plan but its own.
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { callPackFunction, osIsolationAvailable } from '../../../../hub/rules/api.ts';
@@ -13,11 +16,14 @@ import { mindmapSubject } from '../testing/parsed-mindmap.ts';
 import { generationFixture } from '../testing/workbook.ts';
 import { coreModel } from '../testing/workbook-model.ts';
 import dispatchPolicy from './dispatch-policy.ts';
-import { generateWorkbook } from './generate.ts';
+import { failureOf } from './failure.ts';
+import { workbookToRun } from './generate-workbook.ts';
+import { bytesForCases, generateWorkbook, rowsOfCase } from './generate.ts';
 import { projectItems } from './project.ts';
 import { workbookSubject } from './subject.ts';
 import { AUTOID, CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from './test-support.ts';
 import type { Outcome } from './text.ts';
+import { bytesIn, planWhole, type PassedCase } from './whole-run.ts';
 import check from './workbook.ts';
 
 const packDir = fileURLToPath(new URL('../', import.meta.url)), isolated = await osIsolationAvailable();
@@ -33,14 +39,18 @@ async function throughHub(run: LargeMerge, module: string, exportName: string, i
   return answered.map((one) => { if (!one.ok) throw one.error; return one.result.output; });
 }
 
-// The plans of that batch, three times as much, and the cases of a whole compile in one workbook. The last two have about the most rows that the template of an executor has.
-for (const [cases, planBytes] of [[DISPATCH.batch_items, 3_000_000], [DISPATCH.batch_items, 9_000_000], [75, 8_600_000]] as const) test(`the Hub opens the merge run of ${cases} cases with ${planBytes / 1e6} MB of plans, and builds and judges all ${cases} objects`, { skip: isolated ? false : 'no OS isolation on this machine (sandbox-exec, bubblewrap)' }, async () => {
-  const run = largeMerge(cases, planBytes);
-  assert.ok(run.planBytes > planBytes * 0.97, `${run.planBytes} bytes of plans`);
+// The plans of that batch, three times as much, the cases of a whole compile in one workbook, and those of a larger one, whose lines are short: they take more than the 5,000 rows that the template of an executor had until 2026-12-25.
+for (const { cases, planBytes, rows, ...shape } of [
+  { cases: DISPATCH.batch_items, planBytes: 3_000_000, templateRows: 5_000 }, { cases: DISPATCH.batch_items, planBytes: 9_000_000, templateRows: 5_000 }, { cases: 75, planBytes: 8_600_000, templateRows: 5_000 },
+  { cases: 143, planBytes: 1_500_000, stepChars: 270, rows: 6_115 },
+] as Array<{ cases: number; planBytes: number; rows?: number; templateRows?: number; stepChars?: number }>) test(`the Hub opens the merge run of ${cases} cases with ${planBytes / 1e6} MB of plans, and builds and judges all ${cases} objects`, { skip: isolated ? false : 'no OS isolation on this machine (sandbox-exec, bubblewrap)' }, async () => {
+  const run = largeMerge(cases, planBytes, shape), taken = run.recipes.reduce((sum, { slots }) => sum + rowsOfCase(slots), 0);
+  assert.ok(run.planBytes > planBytes * 0.97 && taken >= (rows ?? 0), `${run.planBytes} bytes of plans, ${taken} rows`);
   const opened = (await callPackFunction({ packDir, module: 'functions/project.ts' }, run.start, { ...RUN_SANDBOX, ...TIME })).output as { groups: Array<{ workbook: unknown }> };
   assert.deepEqual(opened.groups[0]!.workbook, wire(run.group.workbook));
   const subjects = await throughHub(run, 'functions/subject.ts', 'workbookSubject', run.inputs), all = subjects.reduce<number>((sum, subject) => sum + bytesOf(subject), 0);
-  assert.equal(subjects.length, cases); assert.ok(all < planBytes * 1.5, `the objects have ${all} bytes together, so they hold the plans more than once`);
+  // Each has the plan of its own case, and of every case its number and its name in the run.
+  assert.equal(subjects.length, cases); assert.ok(all < run.planBytes + cases * (5_000 + cases * 120), `the objects have ${all} bytes together, so they hold the plans more than once`);
   for (const [module, table] of [['functions/workbook.ts', null], ['functions/dispatch-policy.ts', DISPATCH]] as const) {
     const outcomes = await throughHub(run, module, 'default', subjects.map((subject) => ({ subject, table })), { ...CHECK_SANDBOX, ...TIME }) as Outcome[][];
     assert.equal(outcomes.length, cases);
@@ -49,6 +59,20 @@ for (const [cases, planBytes] of [[DISPATCH.batch_items, 3_000_000], [DISPATCH.b
       assert.equal(outcome!.data!.sha256, run.sha256); assert.deepEqual(outcome!.data!.autoids, run.recipes.map((recipe) => recipe.fields.autoid));
     }
   }
+});
+
+test('batches whose workbook would have more bytes than a Hub sends go into several, by what each case took in the workbook it ran in, and where it is made all the same it is refused as one that does not hold them', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'whole-bytes-')), { recipes } = largeMerge(3, 6_800_000, { templateRows: 5_000 }), { profile } = recipes[0]!, cases: PassedCase[] = [];
+  for (const [n, recipe] of recipes.entries()) {
+    const merge = join(dir, String(n)); await mkdir(merge); await writeFile(join(merge, 'case.xlsx'), generateWorkbook(recipe));
+    cases.push({ autoid: recipe.fields.autoid, batch: n + 1, returns: merge, merge });
+  }
+  assert.deepEqual((await planWhole(cases, profile)).workbooks.map(({ batches }) => batches), [[1, 2], [3]]);
+  // By the cases there is less room than in the file that is made of them, and little less.
+  const taken = (await Promise.all(cases.slice(0, 2).map(async ({ autoid, merge }) => (await bytesIn(merge)).get(autoid)!))).reduce((sum, bytes) => sum + bytes, 0);
+  const over = FORMAT.max_workbook_bytes - workbookToRun(recipes.slice(0, 2)).length - (bytesForCases(profile) - taken);
+  assert.ok(over > 0 && over < 20_000, `${over} bytes`);
+  assert.throws(() => workbookToRun(recipes), (error: unknown) => failureOf(error).kind === 'workbook_full');
 });
 
 test('a workbook too large for the object of a case is refused at the start of the run, with its size and what fits', () => {

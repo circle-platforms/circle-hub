@@ -6,8 +6,8 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ranJob, trailingUnreached } from './delivery.ts';
-import { roomForCases, rowsOfCase } from './generate.ts';
-import { inFewest } from './put-together.ts';
+import { bytesForCases, roomForCases, rowsOfCase } from './generate.ts';
+import { inFewest, type Room } from './put-together.ts';
 import { readSlots } from './slots.ts';
 import { isRecord } from './text.ts';
 
@@ -34,7 +34,7 @@ export interface WholeRun {
   why?: NotWhole;
   /** How many of its workbooks passed as a whole all the same, where it takes more than one. They are delivered as they ran there. */
   passed?: number;
-  /** Why it takes more than one workbook, where it does. */
+  /** Why it takes more than one workbook, where it does. `rows`: one has no room for all cases, by its rows, its bytes or how many cases it may have. */
   split?: { rows?: true };
   /** By case (k). */
   apart: Record<string, PassedApart>;
@@ -95,7 +95,7 @@ export async function secondsByCase(returns: string): Promise<Map<string, number
   return new Map(rows.map(({ item, at: span }) => { const seconds = span === null ? 0 : ((begun.find((next) => next > span[0]) ?? span[1]) - span[0]) / 1000; return [item, seconds > 0 ? seconds : null]; }));
 }
 
-/** The workbooks of a whole run: which batches go into each, by their numbers, and what it has to have time for. `apart`: why there is more than one. */
+/** The workbooks of a whole run: which batches go into each, by their numbers, and what it has to have time for. `apart`: why there is more than one, as `split` of WholeRun says it. */
 export interface WholePlan { workbooks: Array<{ batches: number[]; seconds: number | null; more?: true }>; apart: { rows?: true } }
 /** A case that has passed: its batch, or the part of it, the folder of the returns of the run it passed in, and that of its merge, where the plans of that run were kept. */
 export interface PassedCase { autoid: string; batch: number; returns: string; merge?: string }
@@ -109,16 +109,34 @@ async function rowsIn(merge: string | undefined): Promise<Map<string, number>> {
     return autoid && read?.ok ? [[autoid, rowsOfCase(read.slots)] as const] : [];
   }));
 }
+const ROW = /<row r="\d+"[^>]*>(?:<c r="A\d+"[^>]*><is><t[^>]*>([^<]*)<\/t>)?[\s\S]*?<\/row>/g;
+/**
+ * How many bytes each case takes in the workbook of a merge beside the rows of the template, by its number. The file is not compressed (zip-store.ts), so its rows stand in it as they are. In the sheet of the steps an empty row stands behind each
+ * case, as the template has it. A case has its number in its first row there, and in each of its rows in the other sheets. The numbers of the rows are left out: further down they are longer, and so are those of the template.
+ */
+export async function bytesIn(merge: string | undefined): Promise<Map<string, number>> {
+  const file = merge === undefined ? '' : await readFile(join(merge, 'case.xlsx'), 'latin1').catch(() => ''), sizes = new Map<string, number>();
+  let own: string | undefined, rows = 0, bytes = 0;
+  const bytesOf = (row: string): number => row.replace(/(<(?:row|c) r="[A-Z]*)\d+/g, '$1').length;
+  const ended = (empty = 0): void => { if (own !== undefined) sizes.set(own, (sizes.get(own) ?? 0) + bytes - rows * empty); own = undefined; rows = bytes = 0; };
+  for (const [row, autoid] of file.matchAll(ROW)) {
+    if (autoid) { ended(); own = autoid; }
+    if (row.includes('<t') || row.includes('<v>')) { rows++; bytes += bytesOf(row); } else ended(bytesOf(row));
+  }
+  ended();
+  return sizes;
+}
 /** `cases`: in the order of the mind map. `profile`: that of the environment, as the plan run holds it. */
 export async function planWhole(cases: readonly PassedCase[], profile: unknown): Promise<WholePlan> {
-  const merges = new Map(await Promise.all([...new Set(cases.map(({ merge }) => merge))].map(async (merge) => [merge, await rowsIn(merge)] as const)));
+  const merges = new Map(await Promise.all([...new Set(cases.map(({ merge }) => merge))].map(async (merge) => [merge, { rows: await rowsIn(merge), bytes: await bytesIn(merge) }] as const)));
+  const sum = (own: readonly PassedCase[], what: 'rows' | 'bytes'): number => own.reduce((all, { autoid, merge }) => all + (merges.get(merge)![what].get(autoid) ?? 0), 0);
   const spans = new Map(await Promise.all([...new Set(cases.map(({ returns }) => returns))].map(async (returns) => [returns, await secondsByCase(returns)] as const)));
-  const batches = [...Map.groupBy(cases, ({ batch }) => batch)].map(([batch, own]) => ({ batch, own, rows: own.map(({ autoid, merge }) => merges.get(merge)!.get(autoid)) }));
-  let room = Infinity;
+  const batches = [...Map.groupBy(cases, ({ batch }) => batch)].map(([batch, own]) => ({ batch, own }));
+  let room: Room = { rows: Infinity, bytes: Infinity };
   const doc = isRecord(profile) ? { ...profile, certification: isRecord(profile.runtime) ? profile.runtime.certification : undefined } : {};
-  try { room = roomForCases(doc as unknown as Parameters<typeof roomForCases>[0]); } catch { /* The merge of the workbook says then whether there is room. */ }
-  // So it does where the plan of a case cannot be read any more.
-  const books = inFewest(batches.map(({ batch, own, rows }) => ({ batch, cases: own.length, rows: rows.reduce<number>((sum, one) => sum + (one ?? 0), 0) })), room);
+  try { room = { rows: roomForCases(doc as unknown as Parameters<typeof roomForCases>[0]), bytes: bytesForCases(doc as unknown as Parameters<typeof bytesForCases>[0]) }; } catch { /* The merge of the workbook says then whether there is room. */ }
+  // So it does where the plan or the workbook of a case cannot be read any more. A later version of the pack can have a step more in every case: one such step has 343 bytes, less than a hundredth of a full workbook with as many cases as it may have.
+  const books = inFewest(batches.map(({ batch, own }) => ({ batch, cases: own.length, rows: sum(own, 'rows'), bytes: Math.ceil(sum(own, 'bytes') * 1.01) })), room);
   return {
     workbooks: books.map((book) => { const took = batches.filter(({ batch }) => book.includes(batch)).flatMap(({ own }) => own.map(({ autoid, returns }) => spans.get(returns)!.get(autoid) ?? null)); return { batches: book, seconds: secondsNeeded(took), ...(took.includes(null) ? { more: true as const } : {}) }; }),
     apart: books.length > 1 ? { rows: true } : {},

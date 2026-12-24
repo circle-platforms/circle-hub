@@ -2578,16 +2578,16 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   }
 }
 /**
- * The whole run does not go on: the executor ended it at its time limit, or the Hub did not judge its workbook correct. A plan written for it that the Hub judges wrong is no reason: its case goes back to a writer, as from any merge.
+ * The whole run does not go on: the executor ended it at its time limit, its cases did not go into the workbook that they were to go into (`full`), or the Hub did not judge its workbook correct. A plan written for it that the Hub judges wrong is no reason: its case goes back to a writer, as from any merge.
  * `refused` and `unjudged` are the files of tools/open-merge.ts, `said` what the Hub said where there is none.
  */
-export async function endWhole(state: PipelineState, open: Record<string, unknown>, end: { cut?: boolean; said?: string; refused?: string; unjudged?: string }, g: Gates): Promise<Step> {
+export async function endWhole(state: PipelineState, open: Record<string, unknown>, end: { cut?: boolean; full?: boolean; said?: string; refused?: string; unjudged?: string }, g: Gates): Promise<Step> {
   const run = wholeUnderWay(state);
   if (!run) throw new CallFailure('invalid_parameters', '现在没有进行中的整份执行', '按 pipeline.ts position 给出的下一步做');
   const refused = end.refused === undefined ? undefined : await refusedCases(state, end.refused);
   if (refused && [...refused].every(([c, { workbook }]) => !workbook && run.written.includes(c.k))) return { ...await reopen(state, open, end.refused, g), ...brought('plans_refused', { cases: some([...refused.keys()]) }) };
   const answer = end.unjudged === undefined ? undefined : await readJson(end.unjudged).catch(() => null), said = (end.said ?? (refused ? [...refused.values()][0]!.words : isRecord(answer) ? String(answer.said ?? '') : '')).slice(0, NOTE_CHARS);
-  const back = await lastRun(state), why: NotWhole = end.cut ? { kind: 'cut', limit: jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null)) } : { kind: 'refused', said };
+  const back = await lastRun(state), why: NotWhole = end.cut ? { kind: 'cut', limit: jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null)) } : end.full ? { kind: 'rows' } : { kind: 'refused', said };
   const ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map();
   if (end.cut) {
     run.not_passed = (run.not_passed ?? 0) + 1;
@@ -4080,10 +4080,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await takeApart(state, a.open, a.unjudged));
     }
     if (command === 'whole') {
-      const a = parseCliOptions(rest, { state: true, open: true, end: false, said: false, refused: false, unjudged: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts whole --state <文件> --open <这一轮的 open-compile 文件> [--booking <这次启动给的预订> [--booking-acquired yes]] [--end cut | --end refused [--said '<Hub 的答复>'] [--refused <合并工具写的 refused.json>] [--unjudged <合并工具写的 unjudged.json>]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
-      if (a.end !== undefined && a.end !== 'cut' && a.end !== 'refused') throw new CallFailure('invalid_parameters', `--end 收到 ${a.end.slice(0, 40)}，只能写 cut 或 refused`, '写 --end cut 或 --end refused，或不写这个选项');
+      const a = parseCliOptions(rest, { state: true, open: true, end: false, said: false, refused: false, unjudged: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts whole --state <文件> --open <这一轮的 open-compile 文件> [--booking <这次启动给的预订> [--booking-acquired yes]] [--end cut | --end full | --end refused [--said '<Hub 的答复>'] [--refused <合并工具写的 refused.json>] [--unjudged <合并工具写的 unjudged.json>]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      if (a.end !== undefined && !['cut', 'full', 'refused'].includes(a.end)) throw new CallFailure('invalid_parameters', `--end 收到 ${a.end.slice(0, 40)}，只能写 cut、full 或 refused`, '写 --end cut、--end full 或 --end refused，或不写这个选项');
       const { state, gates } = await serviceState(a), open = (await readJson(a.open)) as Record<string, unknown>;
-      return reply(a.state, state, a.end === undefined ? await openWhole(state, open, gates, a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}) : await endWhole(state, open, a.end === 'cut' ? { cut: true } : { said: a.said, refused: a.refused, unjudged: a.unjudged }, gates));
+      return reply(a.state, state, a.end === undefined ? await openWhole(state, open, gates, a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}) : await endWhole(state, open, a.end === 'cut' ? { cut: true } : a.end === 'full' ? { full: true } : { said: a.said, refused: a.refused, unjudged: a.unjudged }, gates));
     }
     if (command === 'reopen') {
       const a = parseCliOptions(rest, { state: true, open: true, refused: false, waiting: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts reopen --state <文件> --open <这一轮的 open-compile 文件> [--refused <合并工具写的 refused.json> | --waiting yes [--booking <test-bed 运行号> [--booking-acquired yes]]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
