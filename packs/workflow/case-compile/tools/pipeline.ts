@@ -206,7 +206,7 @@ export interface PipelineState {
   renewed?: number;
   volume?: { n: number; result?: 'passed' | 'failed' };
   /** The run of all cases in one workbook, once every batch has passed as a whole (openWhole). While it is under way each delivery run is one of it. */
-  whole?: WholeRun;
+  whole?: WholeRun & { used?: Record<string, Partial<Record<(typeof COUNTED)[number], number>>> };
   /** The merge runs of whole runs that were given up (leaveWhole), also of those before a renewal: what failed in them is not held against the workbooks that had passed before. */
   whole_aside?: string[];
   /** The recomposition run that has the records of every batch, and its record at the Hub: opened for the whole run (recomposeTogether). From then on no batch has a recomposition run of its own. `before`: the records of the runs it took the place of. */
@@ -2417,6 +2417,8 @@ async function recomposeTogether(state: PipelineState, open: Record<string, unkn
   return null;
 }
 const readyFile = (c: CaseState): string => join('cases', c.k, 'ready', `${c.plan.index}.json`);
+/** The counts that make up the rounds a case has used (usedRounds). */
+const COUNTED = ['device_rounds', 'audit_rounds', 'unwritten_rounds'] as const;
 /** What becomes of the whole run where it does not pass: the cases are back in the workbooks they passed in one by one, with the plans that passed there, and those are delivered. A workbook of several that has passed as a whole stays. */
 async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['result']>, why?: NotWhole, ran: Ran = new Map()): Promise<void> {
   const run = state.whole!, went = state.cases.filter((c) => run.apart[c.k] !== undefined), { whole } = await settled(went.filter((c) => c.stage === 'ready'), ran), passed = new Set([...whole.keys()].map((c) => c.part));
@@ -2429,6 +2431,8 @@ async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['re
     for (const key of ['excluded', 'stopped', 'stop_kind', 'gave_up', 'defect_ruled', 'lacks', 'next_round', 'waits_to_end', 'failed_in', 'passed_before', 'volume_fails', 'carry', 'left_nothing', 'pending', 'audit_waits', 'audit_note', 'audit_refusal', 'audit_rewrite', 'first_findings', 'write_again', 'hub_refused', 'taken_up', 'part'] as const) delete c[key];
     c.stage = 'ready'; c.ready_sha256 = digestOf(plan); c.passed_in = was.passed_in; c.whole = true; c.device_passed = true;
     if (was.part_before !== undefined) c.part = was.part_before;
+    // The rounds it used since are those of the run that is given up, and go with it.
+    for (const key of COUNTED) { const used = run.used?.[c.k]?.[key]; if (used === undefined) delete c[key]; else c[key] = used; }
   }
   const stays = new Set(await Promise.all([...new Set(whole.values())].map(async (dir) => { const index = await readJson(join(dir, 'index.json')); return isRecord(index) ? String(index.run) : ''; })));
   state.whole_aside = [...new Set([...(state.whole_aside ?? []), ...[...await wholeMerges(state)].filter((merge) => !stays.has(merge))])];
@@ -2464,7 +2468,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
     const said = await recomposeTogether(state, open, members, g);
     return said === null ? { ...summary(state, []), message: '全部用例的重组记录已经交到同一个用例重组运行，下一步开整份执行的运行' } : none({ kind: 'refused', said: said.slice(0, NOTE_CHARS) });
   }
-  const run: WholeRun = { n: 0, from: (state.plan_history?.length ?? 0) + 1, apart: {}, missed: [], written: [], ...(why ? { why } : {}), ...(workbooks.length > 1 ? { split: apart } : {}) }, kept = join(workRoot(state), WHOLE_PLANS_DIRECTORY);
+  const run: NonNullable<PipelineState['whole']> = { n: 0, from: (state.plan_history?.length ?? 0) + 1, apart: {}, used: {}, missed: [], written: [], ...(why ? { why } : {}), ...(workbooks.length > 1 ? { split: apart } : {}) }, kept = join(workRoot(state), WHOLE_PLANS_DIRECTORY);
   let part = lastNumber(state, batchRows(state, open));
   await mkdir(kept, { recursive: true });
   for (const [c, dir] of whole) { c.passed_in = dir; c.whole = true; delete c.passed_before; }
@@ -2474,6 +2478,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
       const plan = join(kept, `${c.plan.index}.json`);
       await replaceFile(plan, await readFile(readyFile(c)));
       run.apart[c.k] = { passed_in: whole.get(c)!, ...(c.part === undefined ? {} : { part_before: c.part }), plan, part };
+      run.used![c.k] = Object.fromEntries(COUNTED.map((key) => [key, c[key]]));
       c.part = part;
     }
   }
