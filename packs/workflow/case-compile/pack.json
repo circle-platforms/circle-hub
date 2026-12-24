@@ -1614,8 +1614,8 @@
     },
     {
       "path": "tools/pipeline.cli.json",
-      "sha256": "3aa71a09b75179d14f8fc15b960016885ed40b2e2e238889871bafb4e8b033c8",
-      "size": 8373
+      "sha256": "051ceacc76614199462784857dc93f9856df31c7cfda856f8be8f18b559df3a7",
+      "size": 8539
     },
     {
       "path": "tools/pipeline.ts",
