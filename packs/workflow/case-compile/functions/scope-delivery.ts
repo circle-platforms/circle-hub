@@ -381,8 +381,8 @@ export function mergeReportInputs(args: MergeArguments): ReportInput {
   for (const entry of args.scopes) {
     if (!isDelivered(entry)) {
       for (const [at, autoid] of entry.cases.entries()) {
-        const stop = entry.excluded?.find((row) => row.autoid === autoid), note = unwrittenNote(entry.reasons[at] ?? '', stop);
-        place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true, claims_by_program: programTexts(note), ended: { by: stopJudged(stop?.kind, stop?.said) ? 'model' : 'program', ...(stop?.compile_fault ? { compile_fault: true as const } : {}) } });
+        const stop = entry.excluded?.find((row) => row.autoid === autoid), note = unwrittenNote(entry.reasons[at] ?? '', stop), judged = stopJudged(stop?.kind, stop?.said);
+        place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true, claims_by_program: programTexts(note).filter((text) => text !== 'root_cause' || !judged), ended: { by: judged ? 'model' : 'program', ...(stop?.compile_fault ? { compile_fault: true as const } : {}) } });
         notes[autoid] = note;
         excluded.add(autoid);
       }

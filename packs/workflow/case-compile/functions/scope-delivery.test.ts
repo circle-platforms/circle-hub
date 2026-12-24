@@ -418,6 +418,7 @@ test('of a scope without a delivery too the report marks as a model\'s the cause
   const excluded = stops.map(([autoid, stop_kind, stopped]) => leftOut({ autoid, excluded: STOPS[stop_kind], stopped, stop_kind }));
   const input = mergeReportInputs({ name: 'delivery-final', generatedAt: '', build: 'b', selection: { words: 'w', cases: [A, B, C, D] }, scopes: [{ scope: 1, cases: [A, B, C, D], reasons: excluded.map(({ reason }) => reason), excluded }], parts: [], files: { pass: null, unsuccessful: null }, placed: { unsuccessful: [] } });
   assert.deepEqual(input.assembly.cases.map((outcome) => rootCause(input, outcome)), stops.map(([, kind, said], n) => ({ sentence: stopCause(kind, said), by: n === 1 || n === 2 ? 'model' : 'program', ...(n === 3 ? { compile_fault: true } : {}) })));
+  assert.deepEqual(input.assembly.cases.map((outcome) => outcome.claims_by_program!.includes('root_cause')), [true, false, false, true], 'and the program does not claim it');
 });
 
 test('the note of a case that was never written carries the reason the pipeline recorded, without a record number', () => {
