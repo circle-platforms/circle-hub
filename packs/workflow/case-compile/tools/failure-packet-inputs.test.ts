@@ -19,7 +19,7 @@ const EXPECTS = [{ text: 'STATUS 200', after: 2, quote: QUOTE }];
 const LOG = ['####### step2: 开启', '192.0.2.1 - sends command in config: widget on "w1"', '####### step3: 请求一次', `host1 executes command: ${PY} run 1-9c12ab34 20 client.py 192.0.2.1 80`, '#### Fail Num 1: fail to find STATUS 200 in : ', 'STATUS 500'].map((line) => `2026-12-23 12:00:00 ${line}`).join('\n');
 
 /** What the analysis of a run is told of it. */
-const toldOf = ({ run }: FailurePacketBuilt): { text: string; files: TextFile[] } => renderAnalystTask({ autoid: '990000000000000001', path: ['合成'], atoms: [{ atom_id: 'a2', kind: 'expectation', text: '合成期望' }], rulings: [], round: 1, limit: 3, brief: null, run, rounds: [], logs: [], texts: 'round/analysis/00.texts', never: [], said: [], specifications: [], left: [], before: [], files: [], workDir: '/work', scope: '' });
+const toldOf = ({ run }: FailurePacketBuilt): { text: string; files: TextFile[] } => renderAnalystTask({ autoid: '990000000000000001', path: ['合成'], atoms: [{ atom_id: 'a2', kind: 'expectation', text: '合成期望' }], rulings: [], round: 1, limit: 3, brief: null, run, rounds: [], logs: [], texts: 'round/analysis/00.texts', tried: [], said: [], specifications: [], left: [], before: [], files: [], workDir: '/work', scope: '' });
 /** A work folder with the plan that ran and the returns of its round, and beside it the plans of other cases of the round. `row` is what the returns say of the case besides its log. */
 async function packetOf(plan: unknown, options: { others?: Record<string, { plan: unknown; log: string }>; log?: string; session?: string; row?: Record<string, unknown> } = {}): Promise<{ text: string; files: TextFile[]; sameCheck: string[] }> {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'cc-packet-')));
@@ -49,7 +49,7 @@ test('the run is told by the steps of its plan, with the text of the scripts beh
 test('a failed check of the number beside a text is told in words, for the log prints the pattern of it', async () => {
   const check = { op: 'number_before' as const, text: '(s)', min: 45, max: 60 }, pattern = searchPattern(check);
   const { text } = await packetOf(planOf({ steps: STEPS, scripts: SCRIPTS, expects: [{ ...check, after: 2, quote: QUOTE }] }), { log: LOG.replace('STATUS 200', pattern).replace('STATUS 500', 'age 62(s)') });
-  assert.match(text, /^- F1, step 2, a number from 45 to 60 directly before "\(s\)": the output has 62 there \(E1 line 5\)$/m);
+  assert.match(text, /^- step 2, a number from 45 to 60 directly before "\(s\)": the output has 62 there \(log line 5\)$/m);
 });
 
 test('of a check that counts the material says how often the text stood in the output, also where only the session of the device has the whole of it', async () => {
@@ -60,9 +60,9 @@ test('of a check that counts the material says how often the text stood in the o
   const session = ['', 'dut0# widget on "w1"', `dut0# ${show}`, 'Client  Widget', ...rows(99, 'w1'), ...rows(1, 'w2'), 'dut0# exit', 'dut0# '].join('\r\n');
   for (const data of [{ steps, expects: [{ ...check, text: named, after: 2, quote: QUOTE }] }, { blocks }]) {
     const { text } = await packetOf(planOf(data), { log, session });
-    assert.match(text, /^- F1, step (?:b2|2), "\(w1\)" 100 times: the output has it 99 times \(E1 line 4\)$/m);
-    assert.match(text, /^ {4}check F1 "\(w1\)" 100 times: FAILED$/m);
-    assert.match((await packetOf(planOf(data), { log })).text, /^- F1, step (?:b2|2), "\(w1\)" 100 times \(E1 line 4\)$/m);
+    assert.match(text, /^- step (?:b2|2), "\(w1\)" 100 times: the output has it 99 times \(log line 4\)$/m);
+    assert.match(text, /^ {4}check "\(w1\)" 100 times: FAILED$/m);
+    assert.match((await packetOf(planOf(data), { log })).text, /^- step (?:b2|2), "\(w1\)" 100 times \(log line 4\)$/m);
   }
 });
 
@@ -144,7 +144,7 @@ test('the replies to a command that only reads are taken from the session of the
     const made = async (text: string) => { await put('round/returns-1/j/00/dut0.txt', text); const one = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set([ITEM]), round: 1, pack: 'case-compile@test', knowledge: KNOWLEDGE }); assert.ok(!('skipped' in one), JSON.stringify(one).slice(0, 300)); return one; };
     const whole = await made(session());
     assert.deepEqual(whole.packet.divided_replies, [{ kind: 'computed', call: 'dut0.exec', command: 'show widget', calls: [{ number: '[2]', at: 0, command: 'show widget' }, { number: '[3]', command: 'show widget 100' }, { number: '[5]', at: 4, command: 'show widget "w1"' }], checks: [{ ids: ['F1'], in: ['[3]'] }] }]);
-    assert.match(toldOf(whole).text, /- F1: replies to dut0\.exec\n {5}0 s  step 2  has it not  show widget\n {10}step 3  has it      show widget 100\n {5}4 s  step 5  has it not  show widget "w1"\n/);
+    assert.match(toldOf(whole).text, /- "w1 {2}up": replies to dut0\.exec\n {5}0 s  step 2  has it not  show widget\n {10}step 3  has it      show widget 100\n {5}4 s  step 5  has it not  show widget "w1"\n/);
     // The plan run of a compile before the policy, and a session that came back without its beginning.
     assert.match(toldOf(await made(session(2))).text, /step 2  not known   show widget\n {10}step 3  has it      show widget 100\n/);
     await put('round/plan-run/run.json', { items: [] });

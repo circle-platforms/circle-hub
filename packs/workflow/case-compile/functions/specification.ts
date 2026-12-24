@@ -127,7 +127,7 @@ export function specificationLines(specifications: readonly Specification[], com
     places.set(command, [...(places.get(command) ?? []), `${file} ${said}${passages.length > PLACES ? ` and ${passages.length - PLACES} more` : ''}`]);
   }
   const headings = headingLines(specifications.map((one) => one.text), headingsChars);
-  return ['## Specifications bound to this compile', ...specifications.flatMap(({ path, bytes, document, reference }, at) => [`- ${path} (${[...(document === null ? [] : [`the file of ${document}`]), sizeWords(bytes)].join(', ')}), cited as ${reference}`, ...(headings[at] === null ? [] : [`  ${headings[at]}`])]),
+  return ['## Specifications bound to this compile', ...specifications.flatMap(({ path, bytes, document, reference }, at) => [`- ${path} (${[...(document === null ? [] : [document]), sizeWords(bytes)].join(', ')}), cited as ${reference}`, ...(headings[at] === null ? [] : [`  ${headings[at]}`])]),
     ...(places.size ? ['Where they describe the commands of this case:', ...[...places].map(([command, at]) => `- ${decodeURIComponent(command.split('/').slice(2).join(' '))}: ${at.join('; ')}`)] : [])];
 }
 

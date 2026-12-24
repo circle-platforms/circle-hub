@@ -1026,7 +1026,7 @@ test('authoring, recomposition and attribution rules allow sourced preconditions
     assert.equal(text.includes('不能加原始用例没写的对象或动作'), false, `${label} still has unqualified blocker`);
   }
 
-  assert.ok(attributor.includes('Where its proposal was carried out and the same answer came back, it was wrong.') && /falsif/i.test(deliveryDoc));
+  assert.ok(attributor.includes('Where what it held to be the cause was changed and the same answer came back, that was not the cause.') && /falsif/i.test(deliveryDoc));
   for (const [label, text] of [['failure-attributor', attributor], ['delivery.md', deliveryDoc]] as const) {
     assert.ok(text.includes('缺资料'), `${label} missing 缺资料 narrow rule`);
     // Two analysts had the right cause from the specification and from the output of another case, and dropped it: a manual entry alone counted as a ground.

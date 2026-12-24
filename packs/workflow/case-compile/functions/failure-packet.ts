@@ -41,7 +41,7 @@ export interface FailurePacket {
   /** What the texts of the plan and its replies say of the failed checks (packet-facts.ts). */
   script_lines?: ScriptLines[];
   divided_replies?: DividedReplies[];
-  /** The device output files of this case in this round, each whole: E1 is the runner log, S1 and on are the device sessions. */
+  /** The device output files of this case in this round, each whole, the log of the executor first. id: the name a reader knows the file by (outputNames). */
   excerpts: PacketExcerpt[];
   rejected: PacketRejection[];
   /** Why the list of rejected and refused commands says nothing where it is empty. */
@@ -92,6 +92,12 @@ function linesAsWritten(text: string, from: number, to: number): string {
   const ends = [...text.matchAll(LINE_END)];
   return text.slice(from === 1 ? 0 : ends[from - 2]!.index + ends[from - 2]![0].length, ends[to - 1]?.index ?? text.length);
 }
+const ENDING = /\.(?:txt|log)$/i, nameIn = (file: string): string => file.split('/').at(-1)!.replace(ENDING, '');
+/**
+ * What the output files of a run are called in the task of its analysis and in the conclusion: log, and the device or the host of each session, as the returns name their files. Files of one name are told
+ * apart by their paths. Under numbers of their own (E1, S2) they came back in the sentences for the report and for the next writer, who know none, in 6 of 37 conclusions of a trial.
+ */
+export const outputNames = (files: readonly string[]): string[] => files.map((file) => (files.filter((other) => nameIn(other) === nameIn(file)).length === 1 ? nameIn(file) : file));
 const whole = (id: string, file: PacketFile, cut: boolean): PacketExcerpt => ({ id, kind: 'verbatim', source: { file: file.file, sha256: sha256Text(file.text), lines: linesOf(file.text).length }, from_line: 1, to_line: linesOf(file.text).length, text: file.text, ...(cut ? { cut: true } : {}) });
 
 /**
@@ -251,7 +257,7 @@ const NUMBER_ROW = /^\s*([A-Za-z][\w .\/"-]*?)\s*[:=]?((?:\s+\d{1,15})+)\s*$/;
  * What changed between the first and the last answer to one command, read from rows of a name and its numbers (one for each core, say, added up) that stand once in each answer. A command with a
  * hidden path is passed over: the logs of two clients read like two answers to one "cat".
  */
-export function counterChanges(sessions: readonly PacketFile[]): NonNullable<FailurePacket['changes']> {
+export function counterChanges(sessions: readonly PacketFile[], names: readonly string[]): NonNullable<FailurePacket['changes']> {
   const out: NonNullable<FailurePacket['changes']> = [];
   sessions.forEach((session, n) => {
     const answers = new Map<string, Array<Map<string, number | null>>>();
@@ -266,7 +272,7 @@ export function counterChanges(sessions: readonly PacketFile[]): NonNullable<Fai
       const first = given.find((answer) => answer.size), last = given.at(-1)!;
       if (!first || first === last || command.includes(HIDDEN_PATH)) continue;
       const rows = [...last].flatMap(([name, to]) => { const from = first.get(name); return typeof from === 'number' && to !== null && from !== to ? [{ name, from, to }] : []; });
-      if (rows.length) out.push({ kind: 'computed', session: 'S' + (n + 1), command, rows });
+      if (rows.length) out.push({ kind: 'computed', session: names[n]!, command, rows });
     }
   });
   return out;
@@ -287,18 +293,19 @@ function lookedForIn(failed: readonly PacketFailedCheck[], logged: readonly Logg
 export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
   const excerpts: PacketExcerpt[] = [], unknown: string[] = [], failed_checks: PacketFailedCheck[] = [];
   let declared: number | null = null, looks: ReturnType<typeof lookedForIn> = [];
+  const sessionNames = outputNames([...(input.log ? [input.log] : []), ...input.sessions].map((one) => one.file)), logName = input.log ? sessionNames.shift()! : '';
   if (input.log) {
     const found = failedChecksOfLog(input.log.text);
     declared = found.declared;
-    excerpts.push(whole('E1', input.log, beginningMissing(input.log.text)));
+    excerpts.push(whole(logName, input.log, beginningMissing(input.log.text)));
     for (const c of found.checks) {
       const read = checkedStep(c, input.sent), stood = foundFor(c, read, input);
-      failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: kindOf(c, input.sent), text: lookedFor(c, input.sent), command: input.sent ? read?.command ?? null : c.command && c.on ? c.on + ': ' + c.command : c.command, ...(read?.number === undefined ? {} : { call: read.number }), marker: c.marker, excerpt: 'E1', ...(c.late === undefined ? {} : { late: c.late }), ...(stood ? { found: stood } : {}) });
+      failed_checks.push({ id: 'F' + c.n, lines: c.lines, step: c.step, check: kindOf(c, input.sent), text: lookedFor(c, input.sent), command: input.sent ? read?.command ?? null : c.command && c.on ? c.on + ': ' + c.command : c.command, ...(read?.number === undefined ? {} : { call: read.number }), marker: c.marker, excerpt: logName, ...(c.late === undefined ? {} : { late: c.late }), ...(stood ? { found: stood } : {}) });
     }
     looks = lookedForIn(failed_checks, found.checks, input.sent, linesOf(input.log.text));
     if (declared !== null && declared !== found.checks.length) unknown.push('the log declares ' + declared + ' failed check points and ' + found.checks.length + ' are marked in it');
   } else unknown.push('no runner log was returned for this case');
-  input.sessions.forEach((s, n) => excerpts.push(whole('S' + (n + 1), s, sessionCut(s.text, firstSentTo(s.file, input.sent)))));
+  input.sessions.forEach((s, n) => excerpts.push(whole(sessionNames[n]!, s, sessionCut(s.text, firstSentTo(s.file, input.sent)))));
   // The material goes out without these two where they cannot be computed: an analysis does not wait for them.
   const computed = <T>(facts: () => T[]): T[] => { try { return facts(); } catch { return []; } };
   const script_lines = computed(() => scriptLines(looks, input.sent?.steps.map((step) => step.command) ?? [], input.programs ?? []));
@@ -316,7 +323,7 @@ export function buildFailurePacket(input: FailurePacketInput): FailurePacket {
     plan: input.plan ? { kind: 'verbatim', source: { file: input.plan.file, sha256: sha256Text(input.plan.text), lines: linesOf(input.plan.text).length }, summary: input.plan.summary } : null,
     commands, same_batch: input.batch ? { kind: 'computed', rule: 'verdict_not_pass', of: input.batch.of, failed: input.batch.failed, ...(input.batch.same_check?.length ? { same_check: input.batch.same_check } : {}) } : null,
     ...(input.same_command?.length ? { same_command: input.same_command } : {}),
-    ...((changes) => (changes.length ? { changes } : {}))(counterChanges(input.sessions)),
+    ...((changes) => (changes.length ? { changes } : {}))(counterChanges(input.sessions, sessionNames)),
     rounds: input.rounds, unknown,
   };
 }
@@ -355,21 +362,24 @@ export const HOW_A_ROUND_RUNS: readonly string[] = [
 export const WHAT_STAYS_ON_A_HOST: readonly string[] = ['- The cases run one after another on the same devices and test hosts. What a shell command put into the background on a host goes on after its case until it ends or is stopped.', HOW_A_ROUND_RUNS[1]!];
 const LINE_CHARS = 240, LISTED_CALLS = 12;
 const cut = (line: string): string => (line.length > LINE_CHARS ? `${line.slice(0, LINE_CHARS)} ...` : line);
-const scriptPart = ({ checks, script, lines }: ScriptLines): string[] => [`- ${checks.join(', ')}: ${script}`, ...lines.map(({ line, text, printed }) => `${String(line).padStart(6)}  ${cut(text)}${printed === undefined ? '' : `   -> ${cut(printed)}`}`)];
+/** A failed check by what it looks for: a number of its own says nothing outside the task, and 13 of 37 conclusions of a trial handed one on. Several steps can have a check of one text. */
+export type CheckName = (id: string) => string;
+const checksSaid = (ids: readonly string[], checkOf: CheckName): string => [...new Set(ids.map(checkOf))].join(', ');
+const scriptPart = ({ checks, script, lines }: ScriptLines, checkOf: CheckName): string[] => [`- ${checksSaid(checks, checkOf)}: ${script}`, ...lines.map(({ line, text, printed }) => `${String(line).padStart(6)}  ${cut(text)}${printed === undefined ? '' : `   -> ${cut(printed)}`}`)];
 /** What the reader of the facts calls the step that has this number in the plan, and the second at which his list of the steps has it. */
 export type StepName = (number: string) => { name: string; at?: number | undefined };
 /** The calls stand in their order, for what a reply shows goes with the time as well as with the words of the command. Of many only those that have it are named. */
-const repliesPart = ({ call, command, calls, checks }: DividedReplies, nameOf: StepName): string[] => checks.flatMap(({ ids, in: has }) => {
+const repliesPart = ({ call, command, calls, checks }: DividedReplies, nameOf: StepName, checkOf: CheckName): string[] => checks.flatMap(({ ids, in: has }) => {
   const known = calls.filter((one) => !one.reply_not_known).length, names = calls.map((one) => nameOf(one.number)), wide = Math.max(...names.map((one) => one.name.length)), when = (at: number | undefined): string => (at === undefined ? '' : `${at} s`).padStart(6);
-  if (calls.length > LISTED_CALLS) return [`- ${ids.join(', ')}: in ${has.length} of the ${known} known replies to ${call} (${command}): ${has.map((number) => nameOf(number).name).join(', ')}`];
-  return [`- ${ids.join(', ')}: replies to ${call}`, ...calls.map((one, n) => `  ${when(names[n]!.at ?? one.at)}  ${names[n]!.name.padEnd(wide)}  ${(one.reply_not_known ? 'not known' : has.includes(one.number) ? 'has it' : 'has it not').padEnd(10)}  ${one.command}`)];
+  if (calls.length > LISTED_CALLS) return [`- ${checksSaid(ids, checkOf)}: in ${has.length} of the ${known} known replies to ${call} (${command}): ${has.map((number) => nameOf(number).name).join(', ')}`];
+  return [`- ${checksSaid(ids, checkOf)}: replies to ${call}`, ...calls.map((one, n) => `  ${when(names[n]!.at ?? one.at)}  ${names[n]!.name.padEnd(wide)}  ${(one.reply_not_known ? 'not known' : has.includes(one.number) ? 'has it' : 'has it not').padEnd(10)}  ${one.command}`)];
 });
 /** What the program computed from the run for its analysis, as sections of the task. Model-facing, so English; device output and commands keep the words they have. */
-export function factLines(packet: FailurePacket, nameOf: StepName = (name) => ({ name })): string[] {
-  const out: string[] = [], file = (id: string): string => packet.excerpts.find((e) => e.id === id)?.source.file.split('/').at(-1) ?? id;
-  if (packet.script_lines?.length) out.push('### Lines of a script of the plan that print what a failed check looks for', 'By number, with the branches they stand in and with lines that set the names used there. Behind -> stands an output line of this run that this line printed.', ...packet.script_lines.flatMap(scriptPart));
-  if (packet.divided_replies?.length) out.push('### Replies to one read-only command that differ in what a failed check looks for', 'Between its calls the plan sends the devices nothing that changes them. What traffic and time changed there meanwhile is not known.', ...packet.divided_replies.flatMap((one) => repliesPart(one, nameOf)));
-  if (packet.changes?.length) out.push('### Numbers that changed between the first and the last answer to one command (those of one row added up)', ...packet.changes.map((c) => `- ${c.session} (${file(c.session)})  ${c.command}: ${c.rows.map((r) => `${r.name} ${r.from} -> ${r.to}`).join('; ')}`));
+export function factLines(packet: FailurePacket, nameOf: StepName = (name) => ({ name }), checkOf: CheckName = (id) => JSON.stringify(packet.failed_checks.find((one) => one.id === id)?.text)): string[] {
+  const out: string[] = [];
+  if (packet.script_lines?.length) out.push('### Lines of a script of the plan that print what a failed check looks for', 'By number, with the branches they stand in and with lines that set the names used there. Behind -> stands an output line of this run that this line printed.', ...packet.script_lines.flatMap((one) => scriptPart(one, checkOf)));
+  if (packet.divided_replies?.length) out.push('### Replies to one read-only command that differ in what a failed check looks for', 'Between its calls the plan sends the devices nothing that changes them. What traffic and time changed there meanwhile is not known.', ...packet.divided_replies.flatMap((one) => repliesPart(one, nameOf, checkOf)));
+  if (packet.changes?.length) out.push('### Numbers that changed between the first and the last answer to one command (those of one row added up)', ...packet.changes.map((c) => `- ${c.session}  ${c.command}: ${c.rows.map((r) => `${r.name} ${r.from} -> ${r.to}`).join('; ')}`));
   const batch = packet.same_batch, same = packet.same_command ?? [];
   if (batch || same.length) out.push('### The other cases of this round', ...(batch ? [`${batch.failed} of the other ${batch.of} of this batch did not pass either.${batch.same_check?.length ? ` The same check of the same command failed in: ${batch.same_check.join(', ')}.` : ''}`] : []),
     ...same.map((row) => `- Over the batches of this round that are back, a failed check reads \`${row.command}\` in ${row.failed.length} other case(s)${row.failed.length ? `, ${peers(row.failed)}` : ''}; a check that held reads it in ${row.passed.length} that passed${row.passed.length ? `, ${peers(row.passed)}` : ''}`));
@@ -377,7 +387,7 @@ export function factLines(packet: FailurePacket, nameOf: StepName = (name) => ({
 }
 
 /**
- * The passage a conclusion names as its evidence: lines of E1, S1 and so on, or lines of one of those files by its path. The program takes
+ * The passage a conclusion names as its evidence: lines of an output file of the run, by the name the task gives it or by its path. The program takes
  * the text. A note carries no terminal control code and what it keeps has to stand in the device output byte for byte, so of the lines named
  * the longest stretch free of control codes is taken, and where the note has a length it may hold (noteChars, the rule of the note itself),
  * the whole lines from its start that fit. Naming many lines is no error: nothing is refused for its length.
@@ -386,8 +396,8 @@ export function evidenceOf(packet: unknown, ref: unknown, noteChars?: number): {
   const p = packet as FailurePacket | null, r = ref as { excerpt?: unknown; file?: unknown; from_line?: unknown; to_line?: unknown } | null;
   if (!p || p.schema !== FAILURE_PACKET_SCHEMA || !Array.isArray(p.excerpts)) return { problem: 'evidence names lines, and this case has no material packet', next: 'hand the evidence back as one passage copied from a device output file of this round' };
   const names = p.excerpts.map((e) => e.id + ' (' + e.source.file + ', lines 1-' + e.source.lines + ')').join(', ');
-  const e = p.excerpts.find((have) => (typeof r?.file === 'string' ? have.source.file === r.file : have.id === r?.excerpt));
-  if (!e) return { problem: '/evidence names ' + JSON.stringify(r?.file ?? r?.excerpt ?? null) + ', which is not a device output of this case in this round', next: 'name one of: ' + names };
+  const asked = typeof r?.file === 'string' ? r.file : r?.excerpt, e = p.excerpts.find((have) => have.source.file === asked || typeof asked === 'string' && !asked.includes('/') && have.id === nameIn(asked));
+  if (!e) return { problem: '/evidence names ' + JSON.stringify(asked ?? null) + ', which is not a device output of this case in this round', next: 'name one of: ' + names };
   const from = r?.from_line, to = r?.to_line, int = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
   if (!int(from) || !int(to) || from < e.from_line || to > e.to_line || to < from) return { problem: '/evidence lines ' + String(from) + '-' + String(to) + ' are not inside ' + e.id, next: 'give from_line and to_line within ' + e.from_line + '-' + e.to_line };
   const pieces = linesAsWritten(e.text, from - e.from_line + 1, to - e.from_line + 1).split(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/).filter((piece) => /\S/.test(piece));

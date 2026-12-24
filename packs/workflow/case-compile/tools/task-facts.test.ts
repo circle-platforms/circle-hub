@@ -49,7 +49,7 @@ const analysis = (): Promise<string> => task('attribution', { briefPath: 'return
 const times = (text: string, part: string): number => text.split(part).length - 1;
 
 test('a writer and an analyst are given the file of every specification, and the lines where it describes the commands of the case', async () => {
-  for (const text of [await task('write'), await analysis()]) assert.ok(text.includes('## Specifications bound to this compile\n- recompose-run/sources/evidence.md (the file of spec-1.md, '), text.slice(-1500));
+  for (const text of [await task('write'), await analysis()]) assert.ok(text.includes('## Specifications bound to this compile\n- recompose-run/sources/evidence.md (spec-1.md, '), text.slice(-1500));
   assert.match(await analysis(), /Where they describe the commands of this case:\n- widget on: recompose-run\/sources\/evidence\.md lines 8-10\n/);
 });
 

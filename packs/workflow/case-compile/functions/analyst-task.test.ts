@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { changeLine, renderAnalystTask, type AnalysedRun, type AnalystTaskInput } from './analyst-task.ts';
+import type { CompileBriefV1 } from './authoring-brief.ts';
 import { buildFailurePacket, evidenceOf } from './failure-packet.ts';
 import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 import { extractCaseDeviceEvidence, parsePriorPlanSnapshot, type PriorRoundRecord } from './rework-history.ts';
@@ -33,18 +34,27 @@ function ran(steps: readonly Step[], over: { scripts?: Array<{ name: string; pro
   const packet = buildFailurePacket({ pack: 'case-compile@test', autoid: CASE, round: 2, verificationRun: 'run_synthetic', job: 'j', verdict: 'fail', log: { file: LOG, text: logText }, sessions: files.map(({ file, text }) => ({ file, text })), rejected: [], plan: { file: 'cases/00/ready/00.json', text: '{}', summary: '编写者的话' }, sent, programs: plan.texts ?? [], commands: [], batch: null, rounds: [] });
   return { packet, record: { round: 2, plan, deviceEvidence, gateRefusals: [], errorSignatures: [] }, log: logText, sessions: Object.fromEntries(files.map((one) => [one.name, { path: one.file, text: one.text }])) };
 }
-const told = (run: AnalysedRun | null, over: Partial<AnalystTaskInput> = {}) => renderAnalystTask({ autoid: CASE, path: ['合成文档', '部件'], atoms: [{ atom_id: 'a1', kind: 'step', text: '开启部件' }, { atom_id: 'a2', kind: 'expectation', text: '显示 w1  up' }], rulings: ['只看 w1'], round: 2, limit: 3, brief: null, run, rounds: [], logs: [], texts: 'round/analysis/00.texts', never: [], said: [], specifications: [], left: [], before: [], files: ['The manual: manual.txt'], workDir: '/work', scope: '用户的话', ...over });
-/** The lines of output of a task, each with the file and the number it names. */
-const named = (text: string): Array<{ id: string; line: number; said: string }> => [...text.matchAll(/^ {4}([ES]\d+):(\d+) \| (.*)$/gm)].map(([, id, line, said]) => ({ id: id!, line: Number(line), said: said! }));
+const told = (run: AnalysedRun | null, over: Partial<AnalystTaskInput> = {}) => renderAnalystTask({ autoid: CASE, path: ['合成文档', '部件'], atoms: [{ atom_id: 'a1', kind: 'step', text: '开启部件' }, { atom_id: 'a2', kind: 'expectation', text: '显示 w1  up' }], rulings: ['只看 w1'], round: 2, limit: 3, brief: null, run, rounds: [], logs: [], texts: 'round/analysis/00.texts', tried: [], said: [], specifications: [], left: [], before: [], files: ['The manual: manual.txt'], workDir: '/work', scope: '用户的话', ...over });
+/** The lines of output of a task, each with its number and the file that it stands under. */
+function named(text: string): Array<{ id: string; line: number; said: string }> {
+  let file = '';
+  return text.split('\n').flatMap((said) => {
+    const under = /^ {4}(?:In|.* in) (\S+):$|^ {4}as at step .* \((\S+) lines? /.exec(said), row = /^ {4}(\d+) \| (.*)$/.exec(said);
+    if (under) file = under[1] ?? under[2]!;
+    return row ? [{ id: file, line: Number(row[1]), said: row[2]! }] : [];
+  });
+}
 
 const TABLE = ['name  state', 'w1  down'], READ: Step = { call: 'dut0.enable', line: 'show widget', reply: TABLE, at: 9, checks: [{ text: 'w1  up', fails: true }, { text: 'name' }] };
 
 test('a task begins with its question and the words of the author, and tells the run by its steps: when, what was sent, what came back, and what each check said', () => {
   const { text } = told(ran([{ call: 'dut0.config', line: 'widget on "w1"', reply: ['no room'], at: 3 }, READ], { rejected: true }));
   assert.match(text, /^# Why test case 990000000000000007 failed in round 2 of at most 3\n\nWhat kept the device from showing in this run what the author expects, and what has to change in the plan\? Or why can no plan show it\?\n/);
-  for (const line of ['Path: 合成文档 > 部件', '- a2, expected result: 显示 w1  up', '- Decided by the user: 只看 w1', '- F1, step 2, "w1  up" (E1 lines 6, 15). The author has these words', '- The device refused: DUT# widget on "w1" (it said no room)', '1  0 s  dut0.config: widget on "w1"', '    S1:2 | no room', '2  6 s  dut0.enable: show widget', '    S1:4 | name  state', '    S1:5 | w1  down', '    check F1 "w1  up": FAILED', '    check "name": held', '- The manual: manual.txt'])
+  for (const line of ['Path: 合成文档 > 部件', '- a2, expected result: 显示 w1  up', '- Decided by the user: 只看 w1', '- step 2, "w1  up" (log lines 6, 15)', '- The device refused: DUT# widget on "w1" (it said no room)', '1  0 s  dut0.config: widget on "w1"', '    In dut0:', '    2 | no room', '2  6 s  dut0.enable: show widget', '    4 | name  state', '    5 | w1  down', '    check "w1  up": FAILED', '    check "name": held', '- The manual: manual.txt'])
     assert.ok(text.split('\n').includes(line), `${line}\n${text}`);
   assert.ok(!text.includes('编写者的话') && text.trimEnd().endsWith('## What the user asked for, word for word\n用户的话'));
+  // A number that only the task knows comes back in the sentences for the report and for the next writer.
+  assert.doesNotMatch(text, /\b[EFS]\d+\b/);
 });
 
 test('every line of output in a task stands in the named file under its number, also behind a carriage return that ends a line, and a conclusion can quote it', () => {
@@ -59,16 +69,16 @@ test('every line of output in a task stands in the named file under its number, 
 
 test('a reply that stands above is named with its lines, and of a long one the lines that are not shown are', () => {
   const rows = Array.from({ length: 400 }, (_, n) => `row ${n} of a long table`), run = ran([{ ...READ, checks: [] }, { ...READ, at: 12, checks: [] }, { call: 'dut0.enable', line: 'show long', reply: rows, at: 13 }, READ]), { text } = told(run);
-  assert.match(text, /^2 {2}\d+ s {2}dut0\.enable: show widget\n {4}as at step 1 \(S1 lines 5-6\)$/m);
+  assert.match(text, /^2 {2}\d+ s {2}dut0\.enable: show widget\n {4}as at step 1 \(dut0 lines 5-6\)$/m);
   assert.ok(text.includes('row 0 of a long table') && text.includes('row 399 of a long table') && text.length < 9_000, String(text.length));
-  const gap = /\.\.\. \((\d+) more line\(s\), S1 lines (\d+)-(\d+)\)/.exec(text)!, shown = named(text).filter((one) => one.said.startsWith('row '));
-  assert.equal(Number(gap[1]) + shown.length, rows.length);
-  assert.ok(!shown.some((one) => one.line >= Number(gap[2]) && one.line <= Number(gap[3])));
+  const [, from, to] = /^ {4}\.\.\. \(not shown: lines (\d+)-(\d+)\)$/m.exec(text)!.map(Number), shown = named(text).filter((one) => one.said.startsWith('row '));
+  assert.equal(to! - from! + 1 + shown.length, rows.length);
+  assert.ok(!shown.some((one) => one.line >= from! && one.line <= to!));
 });
 
 test('a reply that lost a row since the step before is not told as the same, and one of which a row changed is told by that row', () => {
   const read = (reply: string[], at: number): Step => ({ ...READ, reply, at, checks: [] }), { text } = told(ran([read(['name  state', 'w1  up', 'w2  up'], 1), read(['name  state', 'w1  up'], 2), read(['name  state', 'w1  up'], 3), read(['name  state', 'w1  down'], 4), READ]));
-  assert.match(text, /^2 {2}1 s .*\n {4}S1:6 \| name {2}state\n {4}S1:7 \| w1 {2}up\n3 {2}2 s .*\n {4}as at step 2 \(S1 lines 9-10\)\n4 {2}3 s .*\n {4}as at step 2, but for \(S1 lines 12-13\)\n {4}S1:13 \| w1 {2}down$/m);
+  assert.match(text, /^2 {2}1 s .*\n {4}In dut0:\n {4}6 \| name {2}state\n {4}7 \| w1 {2}up\n3 {2}2 s .*\n {4}as at step 2 \(dut0 lines 9-10\)\n4 {2}3 s .*\n {4}as at step 2, but for \(dut0 lines 12-13\)\n {4}13 \| w1 {2}down$/m);
 });
 
 test('the script behind a failed check stands in the task with its lines numbered, and one that no failed check read is named by its file', () => {
@@ -86,15 +96,15 @@ test('the script behind a failed check stands in the task with its lines numbere
 test('a check that was given the reply to an earlier command says so in place of a reply, and a reply that no session has is taken from the log', () => {
   const dig = (name: string): string[] => ['', `; <<>> DiG 9 <<>> @192.0.2.1 ${name}`, `${name}. 60 IN A 192.0.2.9`], late: Step = { call: 'host1.shell', line: 'dig @192.0.2.1 two.example', reply: dig('one.example'), at: 5, checks: [{ text: '192.0.2.10', fails: true }] };
   const steps: Step[] = [{ call: 'host1.shell', line: 'dig @192.0.2.1 one.example', reply: dig('one.example'), at: 2, checks: [{ text: '192.0.2.9' }] }, late], run = ran(steps, { sessions: ({ 'host1.txt': text = '', ...rest }) => ({ ...rest, 'dut0.txt': 'DUT#', 'host1.txt': text.split('\r\n').slice(-1).join('') }) }), { text } = told(run);
-  assert.match(text, /^1 .*one\.example\n {4}E1:\d+ \| dig @192\.0\.2\.1 one\.example\n {4}E1:\d+ \| ; <<>> DiG 9 <<>> @192\.0\.2\.1 one\.example$/m);
-  assert.match(text, /^2 .*two\.example\n {4}The check was given the reply to an earlier command of this host, dig @192\.0\.2\.1 one\.example \(E1 lines \d+-\d+\)\.$/m);
+  assert.match(text, /^1 .*one\.example\n {4}In log:\n {4}\d+ \| dig @192\.0\.2\.1 one\.example\n {4}\d+ \| ; <<>> DiG 9 <<>> @192\.0\.2\.1 one\.example$/m);
+  assert.match(text, /^2 .*two\.example\n {4}The check was given the reply to an earlier command of this host, dig @192\.0\.2\.1 one\.example \(log lines \d+-\d+\)\.$/m);
   assert.match(text, /^ {2}It was given the reply to an earlier command of this host \(.*\): the readings of the host run one command behind\. It says nothing of the device or of what the plan expects\.$/m);
 });
 
 const READ_LOG = (line: string, reply: string[], at: number): Step => ({ call: 'host1.shell', line, reply, at });
 test('of a session that came back without its beginning, the rest of the output it begins in stands at its step, and the steps before have none', () => {
   const run = ran([READ_LOG('cat /tmp/one.log', ['one 1'], 1), READ_LOG('cat /tmp/two.log', ['two 1', 'two 2', 'two 3', 'two 4'], 2), READ_LOG('cat /tmp/three.log', ['three 1'], 3), READ], { sessions: ({ 'host1.txt': text = '', ...rest }) => ({ ...rest, 'host1.txt': `(900 characters before this line are left out)\r\n${text.slice(text.indexOf('two 3'))}` }) }), { text } = told(run);
-  assert.match(text, /^2 {2}\d s {2}host1\.shell: cat \/tmp\/two\.log\n {4}The beginning of its output was not returned: 900 characters of S\d are left out\. The rest:\n {4}(S\d):2 \| two 3\n {4}\1:3 \| two 4\n3 {2}\d s {2}host1\.shell: cat \/tmp\/three\.log\n {4}\1:5 \| three 1$/m);
+  assert.match(text, /^2 {2}\d s {2}host1\.shell: cat \/tmp\/two\.log\n {4}The beginning of its output was not returned \(900 characters of host1 are left out\)\. The rest, in host1:\n {4}2 \| two 3\n {4}3 \| two 4\n3 {2}\d s {2}host1\.shell: cat \/tmp\/three\.log\n {4}In host1:\n {4}5 \| three 1$/m);
   assert.match(text, /^No output is here for 1: device output for this step stands before the part of the session that was returned\.$/m);
   assert.ok(!text.includes('characters before this line') && !text.includes('begins within the output'), text);
 });
@@ -103,7 +113,7 @@ test('steps whose replies cannot be told apart have what their session holds bet
   // The terminal broke the line that was typed, so that no command of the plan is found in it.
   const broken = (text: string): string => text.replaceAll('cat /tmp/a-rather-long-name.log', 'cat /tmp/a-rather-long-na\r\nme.log');
   const run = ran([READ_LOG('echo begin', ['begin'], 1), READ_LOG('cat /tmp/a-rather-long-name.log', ['long 1', 'long 2'], 2), READ_LOG('rm -f /tmp/nothing.log', [], 3), READ_LOG('echo end', ['end'], 4), READ], { sessions: ({ 'host1.txt': text = '', ...rest }) => ({ ...rest, 'host1.txt': broken(text).replace('rm -f /tmp/nothing.log', 'rm -f /tmp/noth\r\ning.log') }) }), { text } = told(run);
-  assert.match(text, /^2 {2}1 s {2}host1\.shell: cat .*\n {4}Its reply cannot be told apart\. Between those of the steps around it stands in S\d:\n(?: {4}S\d:\d \| .*\n)* {4}S\d:5 \| long 1\n {4}S\d:6 \| long 2\n(?: {4}S\d:\d \| .*\n)*3 {2}2 s {2}host1\.shell: rm -f .*\n {4}Its reply cannot be told apart either: see step 2\.$/m);
+  assert.match(text, /^2 {2}1 s {2}host1\.shell: cat .*\n {4}Its reply cannot be told apart\. Between those of the steps around it stands in host1:\n(?: {4}\d \| .*\n)* {4}5 \| long 1\n {4}6 \| long 2\n(?: {4}\d \| .*\n)*3 {2}2 s {2}host1\.shell: rm -f .*\n {4}Its reply cannot be told apart either: see step 2\.$/m);
   assert.equal(text.split('| long 1').length, 2);
 });
 
@@ -111,16 +121,31 @@ test('what the executor wrote into a session, an output that no prompt closes an
   const packed: Step = READ_LOG('printf %s H4sIAAAA >/tmp/x.py.b64 && base64 -d </tmp/x.py.b64 | gzip -d >/tmp/x.py && rm -f /tmp/x.py.b64', [], 1), open = READ_LOG('cat /tmp/x.log', ['still at work'], 2);
   const run = ran([packed, open, READ], { sessions: ({ 'host1.txt': host = '', 'dut0.txt': dut = '' }) => ({ 'host1.txt': host.slice(0, host.lastIndexOf('\r\n')), 'dut0.txt': `${dut}\r\n[SESSION_RESTORED] the session had ended before the cleanup` }) }), { text } = told(run);
   assert.match(text, /^1 {2}0 s {2}host1\.shell: file \/tmp\/x\.py\n {4}Its text is not here: the plan sent it compressed\.$/m);
-  assert.match(text, /^ {4}S\d:\d \| still at work\n {4}\.\.\. \(the stored text ends here; no prompt follows in it\)$/m);
-  assert.match(text, /^The executor itself wrote at S\d:5: \[SESSION_RESTORED\] the session had ended before the cleanup$/m);
+  assert.match(text, /^ {4}\d \| still at work\n {4}\.\.\. \(the stored text ends here; no prompt follows in it\)$/m);
+  assert.match(text, /^The executor itself wrote in dut0, line 5: \[SESSION_RESTORED\] the session had ended before the cleanup$/m);
 });
 
-test('a line of the log has no control characters in a task, and the author has the words of a check only where they stand by themselves', () => {
-  const run = ran([{ ...READ, reply: ['\u001b[A\u0000\u0000up\u001b[K'], checks: [{ text: 'tc', fails: true }] }], { sessions: ({ 'dut0.txt': _, ...rest }) => ({ ...rest, 'host1.txt': 'root@host1:~# ' }) });
-  const over = (text: string): string => told(run, { atoms: [{ atom_id: 'a1', kind: 'expectation', text }] }).text;
-  assert.match(over('通过tcp请求'), /^ {4}E1:\d \| up$/m);
-  assert.doesNotMatch(over('通过tcp请求'), /[\u0000-\u0008\u000b-\u001f]|The author has these words/);
-  assert.match(over('通过 tc 请求'), /^- F1, step 1, "tc" \(E1 lines \d+, \d+\)\. The author has these words$/m);
+test('a line of the log has no control characters in a task', () => {
+  const { text } = told(ran([{ ...READ, reply: ['\u001b[A\u0000\u0000up\u001b[K'] }], { sessions: ({ 'dut0.txt': _, ...rest }) => ({ ...rest, 'host1.txt': 'root@host1:~# ' }) }));
+  assert.match(text, /^ {4}In log:\n(?: {4}\d \| .*\n)* {4}\d \| up$/m);
+  assert.doesNotMatch(text, /[\u0000-\u0008\u000b-\u001f]/);
+});
+
+test('what the executor wrote into a session is told of each, also where another has the same words at the same line', () => {
+  const steps = (session: string): Step[] => [{ ...READ, session, checks: [] }], remark = (text: string): string => `${text}\r\n[SESSION_RESTORED] the session had ended`;
+  const { text } = told(ran([...steps('dut0.txt'), ...steps('dut1.txt')], { sessions: (all) => Object.fromEntries(Object.entries(all).map(([name, said]) => [name, remark(said)])) }));
+  assert.ok(named(text).some((one) => one.id === 'dut0' && one.line === 5 && one.said.startsWith('[SESSION_RESTORED]')), text);
+  assert.match(text, /^The executor itself wrote in dut1, line 5: \[SESSION_RESTORED\] the session had ended$/m);
+});
+
+test('an expected result stands with how the recomposition read it, and what is left open without who settles it and by when', () => {
+  const row = (atom: string, state: string, reason: string) => ({ atom, state, reason, prerequisites: [], origin: 'record.preconditions' as const });
+  const brief = { materials: { original_case: { recomposition: { unresolved_unknowns: ['[atom a2] 没有写在哪里看 (next: 由编写时选定; owner: 编写模型; due: 脚本编写之前)', '[atom a1] 没有写名字'] } }, bed_facts: { facts_status: 'manifest_unavailable' },
+    prerequisites: { from_product_catalog: [], from_recompose_states: [row('a2', 'settled', '看 w1 那一行的 state 列'), row('a2', 'settled', '只看 w1'), row('a2', 'missing_prerequisite', '先有 w1'), row('a1', 'settled', '在全局配置里开启')] } } } as unknown as CompileBriefV1;
+  const { text } = told(ran([READ]), { brief });
+  assert.ok(text.includes('- a1, step: 开启部件\n- a2, expected result: 显示 w1  up\n  How another model read it for this build: 看 w1 那一行的 state 列\n- Decided by the user: 只看 w1\n'), text);
+  assert.ok(text.includes('- Has to be set up first: 先有 w1\n- Left open: [atom a2] 没有写在哪里看 (next: 由编写时选定)\n- Left open: [atom a1] 没有写名字\n'), text);
+  assert.doesNotMatch(text, /owner|due:|在全局配置里开启/);
 });
 
 test('a run whose plan cannot be read says so, and one whose sessions do not fit its plan', () => {
@@ -136,7 +161,7 @@ test('the computed facts call a step by the name and the second it has in the li
   run.packet.divided_replies = [{ kind: 'computed', call: 'dut0.enable', command: 'show widget', calls, checks: [{ ids: ['F1'], in: ['[2]'] }] }];
   const { text } = told(run);
   assert.match(text, /^1 {2}3 s {2}dut0\.enable: show widget$[^]*^2 {2}8 s {2}dut0\.enable: show widget$/m);
-  assert.match(text, /\n- F1: replies to dut0\.enable\n {5}3 s {2}step 1 {2}has it {6}show widget\n {5}8 s {2}step 2 {2}has it not {2}show widget\n/);
+  assert.match(text, /\n- "w1 {2}up": replies to dut0\.enable\n {5}3 s {2}step 1 {2}has it {6}show widget\n {5}8 s {2}step 2 {2}has it not {2}show widget\n/);
 });
 
 test('an earlier round is one line, with what its analysis proposed and what the plan of this run changed after it', () => {

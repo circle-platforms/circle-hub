@@ -27,7 +27,7 @@ A check fails when the output of its step does not hold its text, or holds one t
 
 - What a script of the plan prints shows what the script made of the bytes it received, not what the device sent.
 - A refusal shows that a command was refused, not why.
-- An analysis of an earlier round is the judgement of a model that nobody has confirmed. Where its proposal was carried out and the same answer came back, it was wrong.
+- An analysis of an earlier round is the judgement of a model that nobody has confirmed. Where what it held to be the cause was changed and the same answer came back, that was not the cause.
 - The device comes last. It is the cause when the plan does what the author says, what the manual asks for is in place, the check looks for the right thing at the right moment, and the output of the device still contradicts the author.
 - Where the evidence cannot tell causes apart, the cause is \`unattributed\`, and \`remedy\` names the evidence that is missing and the read-only step that brings it.
 
@@ -40,7 +40,7 @@ It can correct every step and every check, add a setting that the manual or its 
 ## The conclusion
 
 - \`attribution\`: \`producer_error\` where the plan is at fault, in a command, a script, an order, a moment, a missing setting, an address or a check. \`author_input\` where the test case contradicts the manual or a bound specification, or asks for what they exclude. \`data_gap\` where a fact is missing from the grounds, the environment or the author, and they support nothing that is still to be tried. \`transient\` where the same plan can pass when it runs again. \`target_side\` where the device itself is at fault; what it printed is the evidence. \`unattributed\` where the evidence settles no cause.
-- \`judged\`, \`cause\` and \`remedy\` are for Chinese readers of the report: natural Chinese with curved quotes “”, the verdicts ${labelOf('verdict', 'pass')}, ${labelOf('verdict', 'fail')} and ${labelOf('verdict', 'inconc')}, the causes ${ATTRIBUTION.map((code) => labelOf('attribution', code)).join('/')}, and the words 测试环境, 测试用例, 测试执行 and 执行器. \`judged\` says that nobody has confirmed it: “（模型的判断，未经确认）”. Ids of runs, references, checks (F1) and lines (S1:12), names of files and fields and the codes above mean nothing to these readers; names of devices, hosts, commands, options and protocol frames do.
+- \`judged\`, \`cause\` and \`remedy\` are for Chinese readers of the report: natural Chinese with curved quotes “”, the verdicts ${labelOf('verdict', 'pass')}, ${labelOf('verdict', 'fail')} and ${labelOf('verdict', 'inconc')}, the causes ${ATTRIBUTION.map((code) => labelOf('attribution', code)).join('/')}, and the words 测试环境, 测试用例, 测试执行 and 执行器. \`judged\` says that nobody has confirmed it: “（模型的判断，未经确认）”. Ids of runs, references, names of files and fields and the codes above mean nothing to these readers; names of devices, hosts, commands, options and protocol frames do.
 - \`author_conflict\` sets a sentence of the test case against the line of the manual or of a bound specification that the device follows instead. With \`author_input\` the case then waits for a ruling and does not run again: for a line of the manual at once, for one of a specification when the analysis of the run before named the same sentence too, or no round is left.
 - Where the task says that the specification states this function unsupported and the device refuses it, that is \`target_side\` with the refusal as evidence, and no \`defect_candidate\`.`,
 };

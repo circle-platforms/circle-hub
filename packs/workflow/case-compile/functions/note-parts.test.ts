@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildFailurePacket } from './failure-packet.ts';
-import { checksByText, settleNoteParts, sourceLine } from './note-parts.ts';
+import { settleNoteParts, sourceLine } from './note-parts.ts';
 
 const AUTOID = '990000000000001000', REF = `tree:${'a'.repeat(64)}/commands/widget/open@${'b'.repeat(64)}`;
 const LINES = { all: ['测试示例协议', '执行 widget open "demo://192.0.2.5"', '打开成功'], expected: ['打开成功'] };
@@ -16,14 +16,6 @@ test('a quote stands for the line of its source that it is part of, or that it h
   assert.equal(sourceLine('执行 widget open "demo://192.0.2.5"；期望：打开成功', LINES.all), LINES.all[1], 'two lines joined: the longer one');
   assert.equal(sourceLine('打开了', LINES.all), null);
   assert.equal(sourceLine(' \r\n', LINES.all), null);
-});
-
-test('the sentences for people name a check by its text and not by the number that the task of the analysis alone gives it', async () => {
-  const failed = { ...packet, failed_checks: [{ id: 'F1', text: 'w1  up' }, { id: 'F2', text: 'x'.repeat(80) }, { id: 'F3', text: '' }] };
-  const got = await settleNoteParts({ judged: '检查 F1 未通过，F2、F3 也是', cause: 'F1“w1  up”和 F1（“w1  up”）找不到；F9、CF1、F1.2 和 STEP-F1 不是检查', remedy: '把F1改成“w1  down”' }, { ...base, packet: failed });
-  assert.deepEqual(got, { given: { judged: `检查 “w1  up” 未通过，“${'x'.repeat(60)}…”、F3 也是`, cause: '“w1  up”和 （“w1  up”）找不到；F9、CF1、F1.2 和 STEP-F1 不是检查', remedy: '把“w1  up”改成“w1  down”' }, left: [] });
-  assert.equal(checksByText('F1', failed, 5), 'F1', 'a sentence that would be too long for a note stays as it is');
-  assert.equal(checksByText('F1', null, 4000), 'F1');
 });
 
 test('a claim against the test case is kept with the author\'s own line and the reference alone', async () => {
@@ -68,9 +60,9 @@ test('a line of a bound specification is kept as its file has it, and one on a c
 });
 
 test('a claim against the device takes the answer by its lines; what does not hold is left out and the conclusion stays', async () => {
-  const claim = { repro: '执行 widget open', expected: '打开成功（原句）', actual: { excerpt: 'E1', from_line: 2, to_line: 2 } };
+  const claim = { repro: '执行 widget open', expected: '打开成功（原句）', actual: { excerpt: 'log', from_line: 2, to_line: 2 } };
   assert.deepEqual((await settleNoteParts({ ...said, defect_candidate: claim }, base)).given.defect_candidate, { repro: claim.repro, expected: '打开成功', actual: '% Unknown command: widget open' });
-  const outside = await settleNoteParts({ ...said, evidence: { excerpt: 'E1', from_line: 2, to_line: 2 }, defect_candidate: { ...claim, actual: { excerpt: 'E1', from_line: 9, to_line: 9 } } }, base);
+  const outside = await settleNoteParts({ ...said, evidence: { excerpt: 'log', from_line: 2, to_line: 2 }, defect_candidate: { ...claim, actual: { excerpt: 'log', from_line: 9, to_line: 9 } } }, base);
   assert.deepEqual([outside.given, outside.left.length], [{ ...said, evidence: '% Unknown command: widget open' }, 1]);
   const both = await settleNoteParts({ ...said, defect_candidate: claim, author_conflict: { author: LINES.all[1], manual, reference: REF } }, base);
   assert.deepEqual([both.given, both.left.length], [said, 2], 'a conclusion that lays it on both lays it on neither');

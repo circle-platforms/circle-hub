@@ -51,25 +51,8 @@ function foreignCommands(packet: unknown, about: readonly string[] | null, autho
   return about.some(related) ? null : about.map(commandWords);
 }
 
-const CHECK_CHARS = 60;
-/**
- * A sentence of a conclusion with the text of a check in the place of the number that the task of the analysis gives it. Neither the report nor the writer of the next plan knows an "F2", and 12 of 41
- * conclusions of a trial named one. Where the text stands behind the number in quotes already, the number goes; a number that no check of this run has stays.
- */
-export function checksByText(sentence: string, packet: unknown, most: number): string {
-  const checks = isRecord(packet) && Array.isArray(packet.failed_checks) ? packet.failed_checks.filter(isRecord) : [];
-  const said = sentence.replace(/(?<![\w.:-])F(\d+)(?![\w.:-])/g, (all: string, n: string, at: number) => {
-    const text = checks.find((one) => one.id === `F${n}`)?.text;
-    if (typeof text !== 'string' || text.trim() === '') return all;
-    return /^\s*[（(]?\s*[“"‘]/.test(sentence.slice(at + all.length)) ? '' : `“${text.length > CHECK_CHARS ? `${text.slice(0, CHECK_CHARS)}…` : text}”`;
-  });
-  return said.length > most ? sentence : said;
-}
-
 export async function settleNoteParts(given: Record<string, unknown>, from: NoteSources): Promise<{ given: Record<string, unknown>; left: string[] }> {
   const kept: Record<string, unknown> = { ...given }, left: string[] = [];
-  for (const part of ['judged', 'cause', 'remedy']) if (typeof kept[part] === 'string') kept[part] = checksByText(kept[part], from.packet, from.noteMax);
-  if (isRecord(kept.defect_candidate) && typeof kept.defect_candidate.repro === 'string') kept.defect_candidate = { ...kept.defect_candidate, repro: checksByText(kept.defect_candidate.repro, from.packet, from.noteMax) };
   const drop = (part: string, why: string): void => { delete kept[part]; left.push(`${part}: ${why}`); };
   const passage = (ref: unknown): string | { problem: string } => {
     if (!isRecord(ref)) return typeof ref === 'string' ? ref : { problem: 'names no lines of a device output' };

@@ -75,7 +75,7 @@ test('the analysis of a plan that ran and failed is told what the plan looked fo
     await put(at('rework-2/returns-1/index.json'), { schema: 'device-returns@1', format: 3, run: 'run_m', jobs: [{ outcome: 'effective', plan_run: 'run_p', rows: [{ item: autoid, verdict: 'fail', log: 'a.txt', sessions: {}, syntax_rejected: [], execution_refused: [] }] }] });
     await put(at('rework-2/returns-1/a.txt'), logOf(autoid, 5, 'links: 7 of 9, set 5').replace('Success Num 1: successed to find links in', 'Fail Num 1: fail to find links: 7 of 8, set 5 in'));
     const text = await task('links: 7 of 8, set 5');
-    assert.match(text, /\n## What the program computed from this run\n### What the plan asks of an output and no output of the compile gives, this run included\n- Step 2 looks for "links: 7 of 8, set 5"\. None of the 13 outputs of "demo show" in the earlier runs \(13 cases, 2 rounds\) has it\. 13 have its form with the names, addresses and numbers of their own runs, and another value in the place of "8"\.\n\n/, 'not what stands there instead, nor a line that shows it');
-    assert.doesNotMatch(await task('links: 7 of 9, set 5'), /no output of the compile gives/);
+    assert.match(text, /\n## What the program computed from this run\n### What the plan asks of an output, tried on those of this compile so far, this run included\n- Step 2 looks for "links: 7 of 8, set 5"\. None of the 13 outputs of "demo show" in the earlier runs \(13 cases, 2 rounds\) has it\. 13 have its form with the names, addresses and numbers of their own runs, and another value in the place of "8"\.\n\n/, 'not what stands there instead, nor a line that shows it');
+    assert.doesNotMatch(await task('links: 7 of 9, set 5'), /What the plan asks of an output/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

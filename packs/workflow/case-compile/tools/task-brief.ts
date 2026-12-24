@@ -532,10 +532,10 @@ async function readVerifiedRoleReferences(packReal: string, role: SubagentRoleSp
 }
 
 /**
- * What the plan that ran looks for and no output of the compile has, in the words of the self-check of a plan. The writer may have been told it and kept his text, and an analyst was not told it. An
- * analysis goes out without it where it cannot be computed.
+ * What the plan that ran asks of a device output, tried on the outputs of the compile, in the words of the self-check of a plan. The writer may have been told it and kept his text, and an analyst was not told
+ * it. An analysis goes out without it where it cannot be computed.
  */
-async function neverPrinted(cwd: ResolvedCwd, context: RunStructuredContext, run: FailurePacketBuilt['run'], own: string): Promise<string[]> {
+async function triedOnOutputs(cwd: ResolvedCwd, context: RunStructuredContext, run: FailurePacketBuilt['run'], own: string): Promise<string[]> {
   const { knowledge, directory } = context, plan = run.record.plan;
   try {
     const frozen: unknown = JSON.parse(await readFile(join(directory, 'run.json'), 'utf8')), config = frozenConfig(frozen, await loadRunObjects(directory, frozen)), policy = policyOf(isRecord(frozen) ? frozen.command_policy : undefined), read = readSlots(planDataOf(JSON.parse(await readFile(join(cwd.canonical, run.record.planSource!), 'utf8'))));
@@ -760,7 +760,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     const told = renderAnalystTask({
       autoid: compileBrief?.identity.autoid || caseRef, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem),
       rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling), round, limit: compileBrief?.identity.attempt_limit ?? streak?.attemptLimit ?? 0, brief: compileBrief ?? null, run: packet?.run ?? null, ...('skipped' in made ? { skipped: `${made.skipped}. The task was asked for ${briefPath}. In the index.json of device returns the row of a case names its \`log\` and its \`sessions\`, and has what the device did not take in \`syntax_rejected\` and \`execution_refused\`, with the measured length of a long name in \`names[].chars\`` } : {}), ...(options.note?.trim() ? { note: options.note.trim() } : {}),
-      rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), texts: join(dirname(outPath), `${basename(outPath, '.json')}.texts`), said: await deviceWords(), never: runCtx && packet ? await neverPrinted(cwd, runCtx, packet.run, packet.packet.case.autoid) : [], workDir: cwd.canonical, scope: scopeText,
+      rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), texts: join(dirname(outPath), `${basename(outPath, '.json')}.texts`), said: await deviceWords(), tried: runCtx && packet ? await triedOnOutputs(cwd, runCtx, packet.run, packet.packet.case.autoid) : [], workDir: cwd.canonical, scope: scopeText,
       specifications: runCtx ? await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, asked: (packet?.run.asked ?? []).map((one) => one.path), knowledge: runCtx.knowledge }) : [], before,
       left: runCtx ? leftForModels(keptLeft(await readFile(join(cwd.canonical, HOST_READS_DIRECTORY, HOSTS_LEFT_FILE), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null), runCtx.runMeta.run)) : [],
       files: await lookUpFiles(cwd, runCtx, (packet?.packet.commands ?? []).map((command) => command.path)),

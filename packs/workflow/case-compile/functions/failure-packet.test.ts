@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildFailurePacket, checkedCall, counterChanges, evidenceOf, factLines, failedChecksOfLog, packetProblems, stepSeconds, type FailurePacketInput } from './failure-packet.ts';
+import { buildFailurePacket, checkedCall, counterChanges, evidenceOf, factLines, failedChecksOfLog, outputNames, packetProblems, stepSeconds, type FailurePacketInput } from './failure-packet.ts';
 
 // A synthetic runner log in the shape the real ones have: a failed check is written where it happened and again in the closing list.
 const LOG = [
@@ -76,8 +76,8 @@ test('a failed check is one number however often the log writes it, and the coun
 test('a packet gives the log and the sessions whole, an entry for every command, says what it could not establish, and stops holding when a file changes', () => {
   const packet = buildFailurePacket(input());
   assert.deepEqual(packetProblems(packet, read), []);
-  assert.deepEqual(packet.excerpts.map((e) => [e.id, e.from_line, e.to_line, e.source.lines]), [['E1', 1, 156, 156], ['S1', 1, 3, 3]]);
-  assert.deepEqual([packet.checks.failed, packet.checks.declared_failed, packet.failed_checks[0]!.excerpt, packet.failed_checks[0]!.lines], [1, 1, 'E1', [64, 155]]);
+  assert.deepEqual(packet.excerpts.map((e) => [e.id, e.from_line, e.to_line, e.source.lines]), [['log', 1, 156, 156], ['widget_1', 1, 3, 3]]);
+  assert.deepEqual([packet.checks.failed, packet.checks.declared_failed, packet.failed_checks[0]!.excerpt, packet.failed_checks[0]!.lines], [1, 1, 'log', [64, 155]]);
   assert.deepEqual(packet.unknown, ['"widget frobnicate" is not in the command tree this run locked']);
   assert.deepEqual(packet.commands.map((c) => c.path), ['/commands/show/widget/pool']);
   const many = buildFailurePacket({ ...input(), commands: Array.from({ length: 30 }, (_, n) => ({ command: 'cmd ' + n, path: '/commands/c' + n, text: 'entry ' + n })) });
@@ -87,20 +87,28 @@ test('a packet gives the log and the sessions whole, an entry for every command,
 
 test('evidence is taken by its reference: lines of a device output, by its id or its path; nothing is refused for its length, and a reference that does not stand is answered with what it may name', () => {
   const packet = buildFailurePacket(input());
-  assert.deepEqual(evidenceOf(packet, { excerpt: 'E1', from_line: 62, to_line: 63 }), { text: 'pool p1 members 1\n  member 192.0.2.11 state down (health check failed)' });
+  assert.deepEqual(evidenceOf(packet, { excerpt: 'log', from_line: 62, to_line: 63 }), { text: 'pool p1 members 1\n  member 192.0.2.11 state down (health check failed)' });
   assert.deepEqual(evidenceOf(packet, { file: 'returns-1/job/cases/900001/widget_1.txt', from_line: 3, to_line: 3 }), { text: '  member 192.0.2.11 state down (health check failed)' });
-  const all = evidenceOf(packet, { excerpt: 'E1', from_line: 1, to_line: 156 });
+  const all = evidenceOf(packet, { excerpt: 'log', from_line: 1, to_line: 156 });
   assert.ok('text' in all && all.text === LOG, 'the whole log may be named');
-  const fitted = evidenceOf(packet, { excerpt: 'E1', from_line: 1, to_line: 156 }, 40);
+  const fitted = evidenceOf(packet, { excerpt: 'log', from_line: 1, to_line: 156 }, 40);
   assert.deepEqual(fitted, { text: 'line 1\nline 2\nline 3\nline 4\nline 5' }, 'whole lines from its start, as many as the note holds');
-  assert.deepEqual(evidenceOf({ ...packet, excerpts: [{ ...packet.excerpts[1]!, text: 'ab\u001b[1mcdef\u0007\tg' }] }, { excerpt: 'S1', from_line: 1, to_line: 1 }), { text: '[1mcdef' }, 'the longest stretch free of control codes');
-  const unknownId = evidenceOf(packet, { excerpt: 'E9', from_line: 1, to_line: 2 });
-  assert.ok('problem' in unknownId && unknownId.problem.includes('"E9"') && unknownId.next.includes('E1 (returns-1/job/cases/900001/log.txt, lines 1-156)'));
-  const outside = evidenceOf(packet, { excerpt: 'S1', from_line: 2, to_line: 5 });
+  assert.deepEqual(evidenceOf({ ...packet, excerpts: [{ ...packet.excerpts[1]!, text: 'ab\u001b[1mcdef\u0007\tg' }] }, { excerpt: 'widget_1', from_line: 1, to_line: 1 }), { text: '[1mcdef' }, 'the longest stretch free of control codes');
+  const unknownId = evidenceOf(packet, { excerpt: 'widget_9', from_line: 1, to_line: 2 });
+  assert.ok('problem' in unknownId && unknownId.problem.includes('"widget_9"') && unknownId.next.includes('log (returns-1/job/cases/900001/log.txt, lines 1-156)'));
+  const outside = evidenceOf(packet, { excerpt: 'widget_1', from_line: 2, to_line: 5 });
   assert.ok('problem' in outside && outside.next === 'give from_line and to_line within 1-3');
   const otherFile = evidenceOf(packet, { file: 'cases/01/ready/01.json', from_line: 1, to_line: 1 });
   assert.ok('problem' in otherFile && otherFile.problem.includes('not a device output of this case'));
-  assert.ok('problem' in evidenceOf(null, { excerpt: 'E1', from_line: 1, to_line: 1 }));
+  assert.ok('problem' in evidenceOf(null, { excerpt: 'log', from_line: 1, to_line: 1 }));
+});
+
+test('an output file is called by its device or host, and two of one name by their paths; a conclusion may name it by that, by its file name or by its path', () => {
+  assert.deepEqual(outputNames(['r/log.txt', 'r/dut_192.0.2.1.txt', 'r/dut_192.0.2.2.txt', 'r/host1.txt']), ['log', 'dut_192.0.2.1', 'dut_192.0.2.2', 'host1']);
+  assert.deepEqual(outputNames(['r/log.txt', 'r/a/host1.txt', 'r/b/host1.txt']), ['log', 'r/a/host1.txt', 'r/b/host1.txt']);
+  const packet = buildFailurePacket(input()), at = { from_line: 3, to_line: 3 }, line = { text: '  member 192.0.2.11 state down (health check failed)' };
+  for (const named of [{ excerpt: 'widget_1' }, { excerpt: 'widget_1.txt' }, { file: 'widget_1' }, { file: 'returns-1/job/cases/900001/widget_1.txt', excerpt: 'log' }]) assert.deepEqual(evidenceOf(packet, { ...named, ...at }), line, JSON.stringify(named));
+  assert.ok('problem' in evidenceOf(packet, { file: 'returns-1/job/cases/900002/widget_1.txt', excerpt: 'widget_1', ...at }), 'the same file of another case');
 });
 
 test('a failed check names the call it reads by its number in the plan', () => {
@@ -116,13 +124,13 @@ test('what the program computed on the failed checks is told: the lines of a scr
   const call = (number: string, command: string, reply: string[]) => ({ number, call: 'dut0.exec', command, reads: '/commands/show/widget/table', reply }), device_calls = [call('[2]', 'show widget table', ['name']), { ...call('[3]', 'show widget table 100', ['name', 'w1  11(s)']), at: 7 }];
   const packet = buildFailurePacket({ ...input(), log, sent, programs, device_calls }), text = factLines(packet).join('\n') + '\n';
   assert.deepEqual([packet.script_lines!.map((one) => one.checks), packet.divided_replies!.map((one) => one.checks)], [[['F2']], [[{ ids: ['F1'], in: ['[3]'] }]]]);
-  assert.match(text, /\n### Lines of a script of the plan [^\n]*\n[^\n]*\n- F2: \/tmp\/probe\.py\n {5}1 {2}code = take\(\)\n {5}2 {2}print\("CODE %d" % code\) {3}-> CODE 0\n {5}3 {2}if code == 7:\n {5}4 {6}print\("RESULT OK"\)\n###/);
-  assert.match(text, /\n### Replies to one read-only command [^\n]*\n[^\n]*\n- F1: replies to dut0\.exec\n {10}\[2\]  has it not  show widget table\n {5}7 s  \[3\]  has it      show widget table 100\n###/);
+  assert.match(text, /\n### Lines of a script of the plan [^\n]*\n[^\n]*\n- "RESULT OK 2 times": \/tmp\/probe\.py\n {5}1 {2}code = take\(\)\n {5}2 {2}print\("CODE %d" % code\) {3}-> CODE 0\n {5}3 {2}if code == 7:\n {5}4 {6}print\("RESULT OK"\)\n###/);
+  assert.match(text, /\n### Replies to one read-only command [^\n]*\n[^\n]*\n- "w1": replies to dut0\.exec\n {10}\[2\]  has it not  show widget table\n {5}7 s  \[3\]  has it      show widget table 100\n###/);
   for (const heading of ['### Lines of a script', '### Replies to one']) assert.ok(!facts({}).includes(heading), 'nothing is said where there is nothing to say');
   assert.equal(facts({ batch: null }), '');
   // Of forty calls those are named that have it.
   const many = Array.from({ length: 40 }, (_, at) => ({ ...call(`[${at + 2}]`, 'show widget table', at === 7 ? ['w1'] : ['name']), at }));
-  assert.match(facts({ log, sent, device_calls: many }), /\n- F1: in 1 of the 40 known replies to dut0\.exec \(show widget table\): \[9\]\n/);
+  assert.match(facts({ log, sent, device_calls: many }), /\n- "w1": in 1 of the 40 known replies to dut0\.exec \(show widget table\): \[9\]\n/);
   // An analysis goes out without a fact that cannot be computed.
   assert.equal(buildFailurePacket({ ...input(), log, sent, programs: [{ name: '/tmp/probe.py', text: undefined as unknown as string }], device_calls }).script_lines, undefined);
 });
@@ -164,22 +172,22 @@ test('a failed check names the call whose output the plan says it reads, by the 
 
 test('numbers that changed between two answers to one command are listed, summed over their columns; a row that repeats in an answer is not compared', () => {
   const session = { file: 'dut0.txt', text: ['DUT# show widget errors', 'bad_frames   :   1   2', 'refused : 4', 'dup 1', 'dup 2', 'DUT# show widget table', 'x 1', 'DUT# show widget errors', 'bad_frames   :   1   5', 'refused : 4', 'dup 1', 'dup 9', 'DUT# '].join('\n') };
-  assert.deepEqual(counterChanges([session]), [{ kind: 'computed', session: 'S1', command: 'show widget errors', rows: [{ name: 'bad_frames', from: 3, to: 6 }] }]);
-  assert.deepEqual(counterChanges([{ file: 'x', text: 'DUT# show a\nn 1\nDUT# ' }]), []);
+  assert.deepEqual(counterChanges([session], ['dut0']), [{ kind: 'computed', session: 'dut0', command: 'show widget errors', rows: [{ name: 'bad_frames', from: 3, to: 6 }] }]);
+  assert.deepEqual(counterChanges([{ file: 'x', text: 'DUT# show a\nn 1\nDUT# ' }], ['x']), []);
   const logs = 'host1# cat <internal-path>\nanswers 3\nhost1# cat <internal-path>\nanswers 48\nhost1# ';
-  assert.deepEqual(counterChanges([{ file: 'host1.txt', text: logs }]), [], 'the files of two commands whose paths are hidden are no two answers to one');
+  assert.deepEqual(counterChanges([{ file: 'host1.txt', text: logs }], ['host1']), [], 'the files of two commands whose paths are hidden are no two answers to one');
   const host = 'root@host1:/srv/a# ', call = (n: number) => `${host}python3 /tmp/circle-py-1a2b3c4d/py run ${n}-0a0b0c0${n} 30 count.py 80`;
-  assert.deepEqual(counterChanges([{ file: 'host1.txt', text: [call(1), 'responses 1', '[count.py exit 0, call 1-0a0b0c01]', call(2), 'responses 5', host].join('\n') }]), [{ kind: 'computed', session: 'S1', command: 'count.py 80', rows: [{ name: 'responses', from: 1, to: 5 }] }], 'a script run twice is one command, whatever number the runner gives each call');
+  assert.deepEqual(counterChanges([{ file: 'host1.txt', text: [call(1), 'responses 1', '[count.py exit 0, call 1-0a0b0c01]', call(2), 'responses 5', host].join('\n') }], ['host1']), [{ kind: 'computed', session: 'host1', command: 'count.py 80', rows: [{ name: 'responses', from: 1, to: 5 }] }], 'a script run twice is one command, whatever number the runner gives each call');
 });
 
 test('lines are counted as the client reads the file, a lone carriage return ends one, and the passage keeps the line ends it has on the device', () => {
   const session = 'host1# \r<h/run.py\r\nTraceback:\r\r\n  bad indent\r\nhost1# ';
   const packet = buildFailurePacket({ ...input(), sessions: [{ file: 'returns-1/job/cases/900001/host1.txt', text: session }] });
-  const s1 = packet.excerpts.find((e) => e.id === 'S1')!;
-  assert.deepEqual([s1.source.lines, s1.to_line], [6, 6]);
-  const taken = evidenceOf(packet, { excerpt: 'S1', from_line: 3, to_line: 5 });
+  const host = packet.excerpts.find((e) => e.id === 'host1')!;
+  assert.deepEqual([host.source.lines, host.to_line], [6, 6]);
+  const taken = evidenceOf(packet, { excerpt: 'host1', from_line: 3, to_line: 5 });
   assert.ok('text' in taken && taken.text === 'Traceback:\r\r\n  bad indent' && session.includes(taken.text), JSON.stringify(taken));
-  assert.deepEqual(evidenceOf(packet, { excerpt: 'S1', from_line: 6, to_line: 6 }), { text: 'host1# ' });
+  assert.deepEqual(evidenceOf(packet, { excerpt: 'host1', from_line: 6, to_line: 6 }), { text: 'host1# ' });
 });
 
 test('a check that was given the reply to an earlier command of its host says so, and one that read its own does not', () => {
