@@ -7,7 +7,7 @@ import { MAX_ROUNDS, MAX_VOLUMES } from './delivery.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { main } from '../tools/pipeline.ts';
 import { capturing } from '../testing/flow-bench.ts';
-import { batchesToSend, deliveredRoundDirectories, judgedPlanRun, latestReturns, namedCases, position, roundDirectories, roundDirectory, settledBatches } from './round-position.ts';
+import { batchesOut, batchesToSend, deliveredRoundDirectories, judgedPlanRun, latestReturns, namedCases, position, roundDirectories, roundDirectory, settledBatches } from './round-position.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', NEXT = 'run_01planplanplanplanplan01', MERGE = 'run_01mergemergemergemerge01';
 const autoid = (n: number) => '99000000000000' + String(1000 + n);
@@ -163,7 +163,10 @@ test('a batch can go to the devices while others are written: one whose cases ar
   assert.deepEqual([(await of(2)).merge, (await of(1)).merge, (await of(3)).merge], [{ dir: 'merge-1-b2', run: null, refused: null, batch: 2, can_go: true }, { dir: 'merge-1', run: null, refused: null, batch: 1, can_go: true, without: [autoid(2)], unwritten: ['02'] }, { dir: 'merge-1-b3', run: null, refused: null, batch: 3 }]);
   merged('merge-1-b2', NEXT);
   assert.deepEqual([await send(), (await ask()).state!.merge.batch], [{ settled: [2], partly: [1] }, 2], 'the batch on the devices is the one the round is at, also for a launch that finds the first one still written');
+  const out = () => batchesOut(JSON.parse(readFileSync('pipeline.json', 'utf8')));
+  assert.deepEqual(await out(), [2]);
   returns('returns-1-b2', [3, 4, 5].map((n) => ({ item: autoid(n), verdict: 'pass' })));
+  assert.deepEqual(await out(), []);
   assert.deepEqual([await send(), (await of(2)).returns.back, (await ask()).state!.merge.batch], [{ settled: [], partly: [1] }, true, 1]);
   // The first batch went without a case that has been written since. It runs in a run opened for it, and is no case that failed.
   merged('merge-1', MERGE, { without: [autoid(2)] }); returns('returns-1', [0, 1].map((n) => ({ item: autoid(n), verdict: 'pass' })));

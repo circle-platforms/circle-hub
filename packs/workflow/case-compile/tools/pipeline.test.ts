@@ -3805,28 +3805,59 @@ test('once the hosts have said which packages their Python has, the names of eac
   assert.doesNotMatch(given, /names-|more stand there/);
 });
 
-test('while a run holds the test environment, the first read of the names alone is sent again, however long it takes, and the others follow when it has come', async () => {
-  await world(1);
+/** The first batch of the round goes out for its test execution, and comes back. */
+const outAndBack = { out: async () => { await mkdir('merge-1', { recursive: true }); await writeFile(join('merge-1', 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: OPEN.plan_run, merge_run: 'run_01mergemergemergemerge01', workbook: 'src:x', xlsx: 'x', items: 1 })); },
+  back: async () => { await mkdir('returns-1', { recursive: true }); await writeFile(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [{ item: '990000000000002001', verdict: 'pass' }] }] })); } };
+
+// While a job holds the test environment the Hub refuses every read. With batches that go out while others are written, three refusals ended the reads of a compile, and its writers were told that the device gave no output.
+test('a read sent while a batch is out for its test execution is none of the three: the reads of the hosts, of their packages and of the names in these are all sent again when it is back', async () => {
+  await world(2);
   await mkdir(join('plan-run', 'sources'), { recursive: true });
   const device = (name: string, type: string, n: number) => ({ name, type, ipv4: [`192.0.2.${n}/24`], ipv6: [] });
-  await writeFile(join('plan-run', 'sources', 'inventory.json'), JSON.stringify({ schema: 'test-bed-manifest@1', beds: [{ name: 'bed-a', devices: [device('dev0', 'load-balancer', 10), device('client0', 'client', 20), device('server0', 'server', 30)], services: [], reserved: [] }] }));
+  await writeFile(join('plan-run', 'sources', 'inventory.json'), JSON.stringify({ schema: 'test-bed-manifest@1', beds: [{ name: 'bed-a', devices: [device('dev0', 'load-balancer', 10), device('client0', 'client', 20)], services: [], reserved: [] }] }));
   const t = tools((tool) => (tool === 'submit-records.ts' ? accepted('n/r00') : undefined));
   let held = true, sent: string[] = [];
   const start = (_skill: string, _tool: string, args: string[]): void => {
     const out = args[args.indexOf('--out') + 1]!;
     sent.push(out.replace(/^.*[\\/]/, ''));
-    if (args.includes(HOST_PACKAGES_LINE)) writeFileSync(out, '# Read-only output\n# It shows\n 1 0 lrwxrwxrwx 1 root root 9 Jan 1 2020 /usr/bin/python3 -> python3.8\n/usr/local/lib/python3.8/dist-packages: frames-6.0.1 wire-4.1.0\n');
-    else writeFileSync(held && /names-/.test(out) ? `${out}.why` : out, '# Read-only output\n# It shows\n#\n');
+    if (held) writeFileSync(`${out}.why`, '合成：这次没有读\n');
+    else writeFileSync(out, args.includes(HOST_PACKAGES_LINE) ? '# Read-only output\n# It shows\n 1 0 lrwxrwxrwx 1 root root 9 Jan 1 2020 /usr/bin/python3 -> python3.8\n/usr/local/lib/python3.8/dist-packages: wire-4.1.0\n' : '# Read-only output\n# It shows\n#\n');
   };
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:selected-inventory' }, 'synthetic-model'), g = { ...gates(t.run), start };
-  const later = async (): Promise<string[]> => { for (const name of Object.keys(state.host_reads!.asked)) state.host_reads!.asked[name]! -= 11 * 60_000; sent = []; await resume(state, g); return sent; };
-  const all = ['names-frames-6.0.1.txt', 'names-frames-6.0.1-values.txt', 'names-wire-4.1.0.txt', 'names-wire-4.1.0-values.txt'];
-  await resume(state, g); sent = [];
-  await resume(state, g);
-  assert.deepEqual(sent, all);
-  for (let round = 0; round < 6; round++) assert.deepEqual(await later(), all.slice(0, 1), `round ${round}`);
-  held = false;
-  assert.deepEqual([await later(), await later(), await later()], [all.slice(0, 1), all.slice(1), []]);
+  const look = async (minutes = 11): Promise<string[]> => { for (const name of Object.keys(state.host_reads!.asked)) state.host_reads!.asked[name]! -= minutes * 60_000; sent = []; await resume(state, g); return sent; };
+  const hosts = ['env-client0.txt', 'python-client0.txt'], names = ['names-wire-4.1.0.txt', 'names-wire-4.1.0-values.txt'];
+  await outAndBack.out();
+  assert.deepEqual([await look(), await look(), await look(), await look(), await look()], [hosts, [], [], [], []], 'each is sent once, and none again as long as the batch is out');
+  await writeFile(join('records', '00.json'), '{}');
+  await next(state, '重组 00', g);
+  assert.equal(flagOf(t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!.args, '--given'), 'The test hosts are not read yet, while a batch of this compile is out for its test execution, so their tools, ports and Python packages are not known: client0');
+  await outAndBack.back();
+  assert.deepEqual([await look(0), await look(), await look(), await look()], [hosts, hosts, hosts, []], 'sent as soon as the batch is back, and three times from then on where the host does not answer');
+  // The names in the packages are asked for by the same rule.
+  const other = await initState('recompose-run', 'plan-run', { ...OPEN, booking: 'run_01bookingbookingbooking0', inventory: 'doc:doc:selected-inventory' }, 'synthetic-model');
+  state.host_reads = other.host_reads!; held = false; await rm('returns-1', { recursive: true });
+  for (const name of hosts) { await rm(join('host-reads', name), { force: true }); await rm(join('host-reads', `${name}.why`), { force: true }); }
+  assert.deepEqual(await look(), hosts);
+  held = true;
+  assert.deepEqual([await look(), await look(), await look(), await look()], [names, [], [], []]);
+  held = false; await outAndBack.back();
+  assert.deepEqual([await look(0), await look()], [names, []]);
+});
+
+test('a writer that is sent out while a batch is out is told that the lines of the device are not read yet, and the next one after it finds them asked for again', async () => {
+  let held = true;
+  const w = await readWorld((_line, out) => { if (held) writeFileSync(`${out}.why`, '合成：这次没有读\n'); else writeFileSync(out, '# 合成\n# 合成\nwidget-a 1\n'); }), g = { ...gates(w.run), start: w.start }, lines = ['show widget name', 'show widget size'];
+  for (const c of w.state.cases.slice(1)) Object.assign(c, { stage: 'excluded', excluded: '合成' });
+  const asked = (): string[] => w.started.splice(0).map(({ args }) => args[args.indexOf('--line') + 1]!), again = async (): Promise<string | null> => { const c = w.state.cases[0]!; Object.assign(c, { stage: 'accepted' }); delete c.action; for (const line of Object.keys(w.state.device_reads!.asked)) w.state.device_reads!.asked[line]! -= 11 * 60_000; await resume(w.state, g); return w.noteOf(); };
+  const notYet = 'Not read yet on the device dev0, while a batch of this compile is out for its test execution: show widget name, show widget size';
+  await outAndBack.out();
+  await next(w.state, '重组 00', g);
+  assert.deepEqual([asked(), w.noteOf()], [lines, notYet]);
+  for (let n = 0; n < 4; n++) assert.deepEqual([await again(), asked()], [notYet, []], `look ${n}`);
+  held = false; await outAndBack.back();
+  await again();
+  assert.deepEqual(asked(), lines);
+  assert.equal(await again(), 'What the device dev0 printed without the configuration of any case is in device-reads: "show widget name" is in show-widget-name.txt (1 line), "show widget size" is in show-widget-size.txt (1 line)');
 });
 
 test('writeEnded removes stray sibling json scratch files from cases/<k>/plan before running cmd-verify-plumb', async () => {
