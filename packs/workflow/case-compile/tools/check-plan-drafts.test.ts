@@ -92,7 +92,10 @@ test('a source on a block is sent to block_context.preconditions, and one on a s
 
 test('a malformed address binding is refused with its place, what stands there and what is taken, and never gives the address of another host', () => {
   const w = world(), bound = (binding: unknown) => w.check(draft({ address_bindings: { a: binding }, steps: [{ ...device, object: 'client', method: 'shell', args: ['echo ${addr:a}'] }, device], expects: [{ after: 2, locator: LOCATOR }] }));
-  assert.deepEqual(refusals(bound({ role: 'client_host', family: 'ipv4', device: 'client0' })), []);
+  const chosen = bound({ role: 'client_host', family: 'ipv4', device: 'client0' });
+  assert.deepEqual([refusals(chosen), Object.keys(chosen.addresses!)], [[], ['a']]);
+  const lowered = w.lower(draft({ address_bindings: { a: { role: 'client_host', family: 'ipv4', device: 'client0' } }, steps: [{ ...device, object: 'client', method: 'shell', args: ['echo ${addr:a}'] }, device], expects: [{ after: 2, locator: LOCATOR }] }));
+  assert.ok(lowered.steps.some((step) => step.args[0] === `echo ${chosen.addresses!.a}`), 'the address that the answer names is the one that is sent');
   for (const [binding, places, ...words] of [
     [{ family: 'ipv4' }, ['role'], 'client_host'], [{ role: 'client', family: 'ipv4' }, ['role'], '"client"', 'client_host'], [{ role: 'client_host', family: 'v4' }, ['family'], '"v4"', 'ipv4'],
     [{ role: 'client_host', family: 'ipv4', host: 'client0' }, ['host'], 'device'], [{ value: '198.51.100.9' }, ['role', 'family', 'value'], 'literal'], [null, [''], 'null'],

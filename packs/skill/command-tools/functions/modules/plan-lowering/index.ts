@@ -826,12 +826,12 @@ const PLACES = new WeakMap<object, (pointer: string) => WrittenPlace>();
  */
 export const writtenPlaces = (payload: object): ((pointer: string) => WrittenPlace) | undefined => PLACES.get(payload);
 
-/** Deterministically lower a validated ModelPlanIr into Hub slots.schema.json shape + review_flags. */
-export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; review_flags: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] } {
+/** Deterministically lower a validated ModelPlanIr into Hub slots.schema.json shape + review_flags. addresses: what each key of address_bindings became, which its writer cannot work out: it does not have the seats of the executor. */
+export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; review_flags: PlanReviewFlag[]; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[] } {
   const guardProblems = assertNoLoweredLiterals(rawIr, { bed: ctx.bed, leases: ctx.leases, now: ctx.now });
   if (guardProblems.length) return { ok: false, problems: guardProblems };
   const ir = rawIr as ModelPlanIr;
-  if (ir.handling === 'skipped') return { ok: true, payload: { item: ir.item, handling: 'skipped', ...(ir.reason ? { reason: ir.reason } : {}) }, review_flags: [] };
+  if (ir.handling === 'skipped') return { ok: true, payload: { item: ir.item, handling: 'skipped', ...(ir.reason ? { reason: ir.reason } : {}) }, review_flags: [], addresses: {} };
   const problems: PlanLoweringProblem[] = [], quotes: Array<{ reference: string; text: string }> = [], review_flags: PlanReviewFlag[] = [];
   const addrResult = resolveAddressBindings(ir.address_bindings, ctx);
   problems.push(...addrResult.problems);
@@ -1080,5 +1080,5 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   };
   const payload: LoweredPlanPayload = { item: ir.item, handling: 'handled', slots: { plan: [{ text: ir.text ?? '程序由 plan-ir@1 确定性下沉', quotes, data }] } };
   PLACES.set(payload, placesIn(ir, { list: blocks.length ? 'blocks' : 'steps', origins, written, bindings: applied.keys, quotedAt }));
-  return { ok: true, payload, review_flags };
+  return { ok: true, payload, review_flags, addresses: Object.fromEntries(Object.keys(ir.address_bindings ?? {}).map((key) => [key, addrResult.resolved.get(key)!.ip])) };
 }

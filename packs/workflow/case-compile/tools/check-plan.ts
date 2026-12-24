@@ -95,6 +95,8 @@ export interface PlanCheckResult {
   kind: 'flat' | 'blocks' | 'skipped' | null;
   ir_lowered?: boolean;
   review_flags?: PlanReviewFlag[];
+  /** The address that each key of address_bindings got. */
+  addresses?: Record<string, string>;
   expansions: string[];
   counts: {
     blocks: number;
@@ -392,7 +394,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   let written: Record<string, unknown> | null = null, author: unknown = null;
   // A name that a package lacks does not keep the rest of the plan from being checked. Its place is one of the file as the writer has it.
   let missing: CheckProblem[] = [];
-  let reviewFlags: PlanReviewFlag[] = [];
+  let reviewFlags: PlanReviewFlag[] = [], addresses: Record<string, string> = {};
   if (isPlanIr(expanded.value)) {
     written = expanded.value;
     const preProblems = [...notRead, ...formProblems(expanded.value), ...hostFileProblems(expanded.value)];
@@ -411,6 +413,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     }
     expanded = { value: lowered.value, expansions: expanded.expansions };
     reviewFlags = lowered.review_flags;
+    addresses = lowered.addresses;
   }
 
   const expandedRecord = isRecord(expanded.value) ? expanded.value : {};
@@ -504,7 +507,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       item,
       handling,
       kind: slots === null ? null : slots.blocks.length > 0 ? 'blocks' : 'flat',
-      ...(written !== null ? { ir_lowered: true, ...(reviewFlags.length ? { review_flags: reviewFlags } : {}) } : {}),
+      ...(written !== null ? { ir_lowered: true, ...(reviewFlags.length ? { review_flags: reviewFlags } : {}), ...(Object.keys(addresses).length ? { addresses } : {}) } : {}),
       expansions: expansionsInEnglish(file, expanded.expansions),
       ...(state.coverage !== undefined ? { hub_checks: state.coverage } : {}),
       cleanup_checked: state.cleanupChecked,

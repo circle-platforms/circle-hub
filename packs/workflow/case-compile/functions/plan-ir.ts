@@ -234,7 +234,7 @@ export function formProblems(parsed: Record<string, unknown>): PlanLoweringProbl
   return [...literals, ...draftProblems(parsed).filter((row) => !named.has(row.pointer))];
 }
 
-export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; review_flags: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] } {
+export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; review_flags: PlanReviewFlag[]; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[] } {
   const form = formProblems(parsed);
   if (form.length) return { ok: false, problems: form };
   const built = buildLoweringContext(params);
@@ -244,7 +244,7 @@ export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run
   const { plan, problems } = withDefaults(bindObservationSlots(normalized, record), params.item, record);
   if (problems.length) return { ok: false, problems };
   const lowered = lowerPlanIr(plan, built.ctx);
-  return lowered.ok ? { ok: true, value: lowered.payload, review_flags: lowered.review_flags } : lowered;
+  return lowered.ok ? { ok: true, value: lowered.payload, review_flags: lowered.review_flags, addresses: lowered.addresses } : lowered;
 }
 
 export async function loadRunLoweringInputs(runDirectory: string, run: Record<string, unknown>): Promise<Readonly<Record<string, unknown>>> {
