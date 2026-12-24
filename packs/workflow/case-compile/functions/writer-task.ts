@@ -248,10 +248,10 @@ export function exampleDraft(input: Pick<WriterTaskInput, 'item' | 'calls'> & { 
   const segment = input.segments?.find((one) => one.members.some(tested) && one.members.some(shell)), near = segment?.members.find(shell), host = near ? shell(near) : shells[0], family = segment?.family ?? 'ipv4';
   const bindings = segment ? { device: { role: 'dut_interface', family, device: segment.members.find(tested)!.device, subnet: segment.subnet }, host: { role: 'client_host', family, device: near!.device, same_subnet_as: 'device' } } : { device: { role: 'custom', family, literal: '<address>' } };
   const actions = input.atoms.filter((atom) => atom.kind !== 'expectation'), results = input.atoms.filter((atom) => atom.kind === 'expectation');
-  const step = (call: AllowedCall | undefined, line: string, more: Record<string, unknown>): Record<string, unknown> => ({ object: call?.object ?? '<object>', method: call?.method ?? '<method>', args: [line], keywords: {}, description: '<一句中文>', ...more });
-  return planText({ schema: 'plan-ir@1', item: input.item, handling: 'handled', text: '<一句中文>', address_bindings: bindings,
+  const step = (call: AllowedCall | undefined, line: string, more: Record<string, unknown>): Record<string, unknown> => ({ object: call?.object ?? '<object>', method: call?.method ?? '<method>', args: [line], keywords: {}, description: '<one Chinese sentence>', ...more });
+  return planText({ schema: 'plan-ir@1', item: input.item, handling: 'handled', text: '<one Chinese sentence>', address_bindings: bindings,
     steps: [step(device, '<command with ${addr:device}>', { precondition_locator: { reference: '<tree: reference of the manual>' } }), step(device, '<command>', { author_step_refs: [actions[0]?.atom_id ?? 'a1'] }), step(host, '<command>', { keywords: { timeout: 20 } })],
-    expects: [{ after: 3, text: '<words of that output>', rationale: '<一句中文>', ...(results.length > 1 ? { locator: { atom_id: results[0]!.atom_id } } : {}) }] }).trimEnd();
+    expects: [{ after: 3, text: '<words of that output>', rationale: '<one Chinese sentence>', ...(results.length > 1 ? { locator: { atom_id: results[0]!.atom_id } } : {}) }] }).trimEnd();
 }
 function example(input: WriterTaskInput): string[] {
   if (input.held !== null || !input.brief) return [];
