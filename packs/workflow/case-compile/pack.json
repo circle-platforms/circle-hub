@@ -69,8 +69,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "23f66ed42079095e9e8987119ba2cb48548bcb252a3eb82a4544cfe0217856d4",
-      "size": 9700
+      "sha256": "73348be3d703882b0c941a01aa80f705dea48355e1c01d83cb6482aadf485173",
+      "size": 9616
     },
     {
       "path": "agents/compile-recomposer.md",
