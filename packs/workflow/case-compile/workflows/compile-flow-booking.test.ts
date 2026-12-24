@@ -27,6 +27,7 @@ test('a round whose booking is over goes on under the booking of the next launch
   const stopped = await w.run(startArgs());
   // A workbook that did not reach the devices for want of the booking is not handed in again and again: that does not pass.
   assertStopped(stopped, 'booking_over'); assert.equal(w.resubmits.length, 0);
+  assert.match(String(stopped.reason), /停在测试执行，共 4 条用例：已经通过 2 条，还有 2 条没有做完。$/);
   const writers = w.started.length, before = readJson('pipeline.json').cases, done = await w.run(again());
   assert.equal(done.status, 'done', String(done.reason ?? ''));
   assert.deepEqual([workbooks(w), w.started.length - writers, w.deviceRuns.n], [['01', '23', "23'"], 0, 2]);

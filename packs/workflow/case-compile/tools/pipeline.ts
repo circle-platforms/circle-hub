@@ -2867,7 +2867,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再新开`, '等待所有条目走完流水线后再试');
   const refused = refusedFile === undefined ? new Map<CaseState, Refusal>() : await refusedCases(state, refusedFile);
-  // A case whose record was at the Hub when the compile was stopped stands as stopped. The answer that has come since is read before the case is left out.
+  // A case for whose record the Hub gave no answer stands as stopped. The answer that has come since is read before the case is left out.
   if (state.cases.some((c) => c.stage === 'stopped' && c.hand_in !== undefined)) {
     await promoteAccepted(state, g);
     const back = state.cases.filter((c) => c.stage === 'accepted');

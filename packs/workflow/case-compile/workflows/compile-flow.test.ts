@@ -505,7 +505,7 @@ test('an unavailable judge pauses with its actual connection failure and an expl
   const stopped = await world.run(startArgs());
   assertStopped(stopped, 'judge_down', fact);
   // Whoever is given the work folder finds there why each launch in it stopped.
-  assert.deepEqual(readFileSync('compile-stops.jsonl', 'utf8').trim().split('\n').map((line) => JSON.parse(line)).map(({ at, ...kept }) => [Number.isNaN(Date.parse(at)), kept]), [[false, { step: 'route_round', kind: 'judge_down', reason: withoutHowFar(stopped), detail: stopped.detail, far: { cases: 1, passed: 0, out: 0, undecided: 0 } }]]);
+  assert.deepEqual(readFileSync('compile-stops.jsonl', 'utf8').trim().split('\n').map((line) => JSON.parse(line)).map(({ at, ...kept }) => [Number.isNaN(Date.parse(at)), kept]), [[false, { step: 'resume_judge', kind: 'judge_down', reason: withoutHowFar(stopped), detail: stopped.detail, far: { cases: 1, passed: 0, out: 0, undecided: 0 } }]]);
   assert.equal(checked, 1);
   const state = readJson('pipeline.json');
   assert.equal(state.cases[0].stage, 'stopped');

@@ -1097,6 +1097,8 @@ async function compile() {
     if (refusedJudge) {
       // The judge's refusal is a failed call, independent of the plan. A later launch tries the gates of the kept plan again.
       await saveCheckpoint(g.cp); g.dirty = false
+      // The step that the compile stands at is what the stop is told with.
+      atStep = 'resume_judge'
       const { code, reason } = refusedJudge, denied = ['permission_denied', 'jev_key_refused', 'jev_key_unusable'].includes(code)
       throw stopOf(code === undefined || code === 'temporarily_unavailable' ? 'judge_down' : denied ? 'judge_denied' : 'fault', { facts: { judge: s.judge === 'jev' ? 'Jev' : 'Plumb' }, detail: 'The judge gave no verdict on a finished plan: ' + clip(reason, 800) })
     }
@@ -1214,7 +1216,7 @@ async function compile() {
       if (g.booking === null && (returns.unsent || returns.rows.some((r) => r.verdict === 'not_dispatched'))) g.booking = await bookingNow(g.pos.state)
       if (g.booking === null) return next
       // The booking of the round is over. What needs none was done first: the results of a run that is out are fetched, and a compile with nothing left to run is delivered.
-      if (g.booking.stop) throw g.booking.stop
+      if (g.booking.stop) { atStep = next.event; throw g.booking.stop }
       if (!g.booking.documents) return { event: 'rebook' }
       g.changed = [{ what: 'inventory' }]
       return { event: 'pack_changed' }
