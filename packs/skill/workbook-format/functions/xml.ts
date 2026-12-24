@@ -317,7 +317,18 @@ function digits(value: number): number {
   return String(value).length;
 }
 
-function parse(bytes: Uint8Array, options: ParseOptions = {}): ParsedDocument<XmlModel> {
+/** What a scan hands on, in the order of the document. `problems`: what was irregular in the start tag. */
+export interface XmlSink {
+  open(tag: { name: string; attributes: { [name: string]: string }; problems: string[]; start: number; tagEnd: number }): void;
+  /** Text and CDATA inside an element. One text can come in several pieces. */
+  text(value: string): void;
+  close(end: number): void;
+}
+/**
+ * Reads a document from its beginning to its end and builds nothing of it: the caller keeps what it needs. A tree of its own beside that of the caller did not fit into the memory of the sandbox for a sheet of 5,000 rows (2026-12-25).
+ * A refusal is thrown at once; whatever a caller has against an element has to wait until the syntax of the rest is known.
+ */
+export function scanXml(bytes: Uint8Array, options: ParseOptions, sink: XmlSink) {
   const limits = effectiveLimits(LIMITS, options);
   checkSize(KEY, bytes, limits);
   const charset = detectCharset(bytes, options.mediaType);
@@ -344,8 +355,8 @@ function parse(bytes: Uint8Array, options: ParseOptions = {}): ParsedDocument<Xm
   };
   const text = repaired.text;
 
-  const flats: Flat[] = [];
-  const open: number[] = [];
+  let depth = 0;
+  let nodes = 0;
   let pending: { name: string; start: number; problems: string[]; attributes: number } | null = null;
   let declaration: XmlModel['declaration'] = null;
   let doctype: NonNullable<XmlModel['doctype']> | null = null;
@@ -419,8 +430,8 @@ function parse(bytes: Uint8Array, options: ParseOptions = {}): ParsedDocument<Xm
     let start = end - tag.name.length - 2;
     if (text.charCodeAt(end - 1) === 0x0a && text.charCodeAt(end - 2) === 0x0d) start--;
     if (!text.startsWith(`<${tag.name}`, start)) start = text.lastIndexOf(`<${tag.name}`, end);
-    if (open.length + 1 > limits.maxDepth) throw depthError(KEY, limits.maxDepth, offsets.at(start));
-    if (flats.length + 1 > limits.maxNodes) throw nodesError(KEY, limits.maxNodes, offsets.at(start));
+    if (depth + 1 > limits.maxDepth) throw depthError(KEY, limits.maxDepth, offsets.at(start));
+    if (nodes + 1 > limits.maxNodes) throw nodesError(KEY, limits.maxNodes, offsets.at(start));
     pending = { name: tag.name, start, problems: [...(repaired.notes.get(start) ?? [])], attributes: 0 };
   });
   parser.on('attribute', () => {
@@ -438,38 +449,19 @@ function parse(bytes: Uint8Array, options: ParseOptions = {}): ParsedDocument<Xm
     }
     if (nulInTag) started.problems.push('起始标签里有 U+0000，已删除');
     attributeTotal += Object.keys(attributes).length;
-    const parent = open.length > 0 ? open[open.length - 1] : -1;
-    const index = flats.length;
-    flats.push({
-      name: tag.name,
-      attributes,
-      parent,
-      position: parent >= 0 ? flats[parent].elements.length : 0,
-      children: [],
-      elements: [],
-      start: started.start,
-      tagEnd: parser.position,
-      end: -1,
-      problems: started.problems,
-    });
-    if (parent >= 0) {
-      flats[parent].children.push(index);
-      flats[parent].elements.push(index);
-    }
-    open.push(index);
+    nodes++;
+    depth++;
+    sink.open({ name: tag.name, attributes, problems: started.problems, start: started.start, tagEnd: parser.position });
   });
   const appendText = (value: string): void => {
-    if (open.length === 0) return;
-    const children = flats[open[open.length - 1]].children;
-    const last = children.length - 1;
-    if (last >= 0 && typeof children[last] === 'string') children[last] = (children[last] as string) + value;
-    else children.push(value);
+    if (depth > 0) sink.text(value);
   };
   parser.on('text', appendText);
   parser.on('cdata', appendText);
   parser.on('closetag', () => {
-    const index = open.pop();
-    if (index !== undefined) flats[index].end = parser.position;
+    if (depth === 0) return;
+    depth--;
+    sink.close(parser.position);
   });
   parser.on('error', (error) => {
     const message = plainMessage(error);
@@ -486,7 +478,34 @@ function parse(bytes: Uint8Array, options: ParseOptions = {}): ParsedDocument<Xm
     if (error instanceof ParseError) throw error;
     throw new ParseSyntaxError(KEY, 'XML 格式不对', null, String(error));
   }
-  if (flats.length === 0) throw new ParseSyntaxError(KEY, 'XML 没有根元素');
+  if (nodes === 0) throw new ParseSyntaxError(KEY, 'XML 没有根元素');
+  return { limits, charset, source, offsets, declaration: declaration as XmlModel['declaration'], doctype: doctype as NonNullable<XmlModel['doctype']> | null, comments, processingInstructions, attributeTotal, nulRemoved, nodes };
+}
+
+function parse(bytes: Uint8Array, options: ParseOptions = {}): ParsedDocument<XmlModel> {
+  const flats: Flat[] = [];
+  const open: number[] = [];
+  const { limits, charset, source, offsets, declaration, doctype, comments, processingInstructions, attributeTotal, nulRemoved } = scanXml(bytes, options, {
+    open({ name, attributes, problems, start, tagEnd }) {
+      const parent = open.length > 0 ? open[open.length - 1] : -1;
+      const index = flats.length;
+      flats.push({ name, attributes, parent, position: parent >= 0 ? flats[parent].elements.length : 0, children: [], elements: [], start, tagEnd, end: -1, problems });
+      if (parent >= 0) {
+        flats[parent].children.push(index);
+        flats[parent].elements.push(index);
+      }
+      open.push(index);
+    },
+    text(value) {
+      const children = flats[open[open.length - 1]].children;
+      const last = children.length - 1;
+      if (last >= 0 && typeof children[last] === 'string') children[last] = (children[last] as string) + value;
+      else children.push(value);
+    },
+    close(end) {
+      flats[open.pop()!].end = end;
+    },
+  });
   const count = flats.length;
 
   // Nested model; built in two passes because children come after their parent in document order.

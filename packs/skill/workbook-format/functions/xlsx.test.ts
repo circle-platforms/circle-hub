@@ -3,10 +3,12 @@ import {createTestParserRegistry as createDefaultRegistry} from '../../../../hub
 import assert from 'node:assert/strict';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { callPackFunction } from '../../../../hub/rules/api.ts';
 import { assertLinearGrowth, describeGrowth } from '../../../../hub/testing/growth.ts';
 import { ParseError, ParseLimitError } from './format.ts';
 import { originalCore } from '../testing/baseline.ts';
-import { readXlsxArchive, XLSX_MODEL_BYTE_LIMIT, XLSX_ZIP_LIMITS } from './xlsx.ts';
+import { readXlsxArchive, XLSX_MODEL_BYTE_LIMIT, XLSX_ZIP_LIMITS, xlsxParser as current } from './xlsx.ts';
 
 type Member = { name: string; text?: string; bytes?: Buffer; method?: number; flags?: number; size?: number; crc?: number; extra?: Buffer; localExtra?: Buffer; nameBytes?: Buffer; attributes?: number; descriptor?: boolean | 12 | 16 | 20 | 24; zip64?: boolean; compressed?: Buffer };
 function zip(members: Member[]): Buffer {
@@ -213,7 +215,8 @@ test('xlsx@1 resolves namespace prefixes and parent-relative package relationshi
 });
 test('xlsx@1 limits XML structure and selectors and refuses undeclared prefixes and out-of-range shared indices', () => {
   assert.throws(() => xlsxParser.parse(workbook(), { maxNodes: 2 }), ParseLimitError);
-  assert.throws(() => xlsxParser.parse(workbook(), { maxSelectorChars: 1 }), ParseLimitError);
+  // The selectors of a workbook are limited. Those of the XML of its parts, which nobody can ask for, were counted too until 1.0.28.
+  assert.throws(() => current.parse(workbook(), { maxSelectorChars: 1 }), ParseLimitError);
   assert.throws(() => xlsxParser.parse(workbook(), { maxBytes: 1 }), ParseLimitError);
   badWorkbook({ sheet: '<wrong:worksheet/>' }, /前缀/);
   badWorkbook({ shared: `<sst xmlns="${MAIN}"><si><t>合成</t></si></sst>`, sheet: `<worksheet xmlns="${MAIN}"><sheetData><row r="1"><c r="A1" t="s"><v>7</v></c></row></sheetData></worksheet>` }, /共享字符串/);
@@ -562,4 +565,14 @@ test('XLSX selector budget messages retain the configured cap and the cause', ()
   const book = `<workbook xmlns="${MAIN}" xmlns:r="${DOC_REL}"><sheets><sheet name="${'x'.repeat(1000)}" sheetId="1" r:id="sheet"/></sheets></workbook>`;
   const sheet = `<worksheet xmlns="${MAIN}"><sheetData>${Array.from({ length: 200 }, (_, at) => `<row r="${at + 1}"><c r="A${at + 1}"><v>1</v></c></row>`).join('')}</sheetData></worksheet>`;
   assert.throws(() => xlsxParser.parse(workbook({ book, sheet }), { maxSelectorChars: 150000 }), (e: unknown) => e instanceof ParseLimitError && e.limit === 'maxSelectorChars' && /150000.*名称或标题/.test(e.message) && /成员 5/.test(e.message));
+});
+
+test('a sheet of 5,000 rows is read within the memory that the Hub gives a parser', { timeout: 120_000 }, async () => {
+  const cells = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'], text = 'show synthetic connection '.repeat(24);
+  const rows = Array.from({ length: 5000 }, (_, at) => `<row r="${at + 1}" ht="15" customHeight="1">${cells.map((name) => `<c r="${name}${at + 1}" s="3" t="inlineStr"><is><t xml:space="preserve">${name === 'G' && at < 4400 ? text + at : at < 4400 && 'ADEF'.includes(name) ? `合成${name}${at}` : ''}</t></is></c>`).join('')}</row>`).join('');
+  const bytes = workbook({ sheet: `<worksheet xmlns="${MAIN}"><sheetData>${rows}</sheetData></worksheet>` });
+  // As hub/refs/skills.ts calls a parser: it names no memory, so the default of the sandbox holds. Until 1.0.28 three trees of the sheet stood beside each other there, and a workbook of 73 cases was refused (2026-12-25).
+  const { output } = await callPackFunction({ packDir: fileURLToPath(new URL('..', import.meta.url)), module: 'functions/parse.ts', export: 'default' }, { bytes: bytes.toString('base64') }, { timeoutMs: 30_000, inputBytes: 96 * 1024 * 1024, outputBytes: 64 * 1024 * 1024 }, { requireOsIsolation: false });
+  const { document } = output as { document: { summary: { rows: number; cells: number } } };
+  assert.deepEqual([document.summary.rows, document.summary.cells], [5000, 45000]);
 });

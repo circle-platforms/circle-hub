@@ -3,7 +3,7 @@ import { crc32, inflateRawSync } from 'node:zlib';
 import { ParseError, ParseEncodingError, ParseForbiddenError, ParseLimitError, ParseSyntaxError } from './format.ts';
 import { checkSize, effectiveLimits, mediaTypeEssence, selectorCharsError, type Fragment, type ParsedDocument, type Parser, type ParseLimits, type ParseOptions } from './format.ts';
 import { MAX_SELECTOR_LENGTH, selectorOf, trySelectorSegments } from './selectors.ts';
-import { xmlParser, type XmlElement } from './xml.ts';
+import { scanXml } from './xml.ts';
 const KEY = 'xlsx@1';
 /** A structured parser finding; its text still remains untrusted at the Hub boundary. */
 export class XlsxCrcError extends ParseSyntaxError {}
@@ -384,6 +384,8 @@ type NamespaceScope = {
   parent: NamespaceScope | null;
   bindings: Map<string, string>;
 };
+/** What an element without attributes has. Never written to. */
+const NO_ATTRIBUTES: Map<string, string> = new Map();
 const children = (element: Element, name: string, uri = element.uri): Element[] => element.children.filter((child): child is Element => typeof child !== 'string' && child.name === name && child.uri === uri);
 const attribute = (element: Element, name: string, uri = ''): string | undefined => element.attributes.get(`${uri}\0${name}`);
 function textOf(element: Element): string {
@@ -510,56 +512,46 @@ function parse(bytes: Uint8Array, options: ParseOptions = {}): ParsedDocument<Xl
   if (!archive.has(actualPart('[Content_Types].xml')) || !archive.has(actualPart('_rels/.rels'))) syntax('XLSX 缺少工作簿必需部件');
   const cache = new Map<string, Element>();
   let nodeCount = 0;
-  const part = (name: string): Element => {
-    name = actualPart(name);
-    selectPart(name);
-    const cached = cache.get(name);
-    if (cached)
-      return cached;
+  // One string for each name of an attribute, and not one for each time it stands in a sheet.
+  const attributeKeys = new Map<string, string>();
+  const attributeKey = (uri: string, name: string): string => {
+    const key = `${uri}\0${name}`, known = attributeKeys.get(key);
+    if (known === undefined) attributeKeys.set(key, key);
+    return known ?? key;
+  };
+  /** The parts whose elements are in nodeCount already: a sheet is read twice. */
+  const counted = new Set<string>();
+  /**
+   * Reads a part and hands on its elements, each with its depth from 1, while the part is read. Nothing is kept here: the tree of a sheet of 5,000 rows alone filled the memory of the sandbox (2026-12-25).
+   * What the caller throws, and what is wrong with an element, is said when the syntax of the whole part is known, and the first in the order of the document is what is said.
+   */
+  const readPart = (name: string, sink: { open(element: Element, depth: number): void; text?(value: string): void; close(depth: number): void }): void => {
     const source = archive.get(name);
     if (!source)
       return syntax('XLSX 关系指向不存在的部件');
-    if (nodeCount >= limits.maxNodes)
+    const again = counted.has(name);
+    if (!again && nodeCount >= limits.maxNodes)
       throw nodesFailure();
-    let root: XmlElement;
-    try {
-      const xml = xmlParser.parse(source, { maxBytes: XLSX_ZIP_LIMITS.maxMemberBytes, maxDepth: limits.maxDepth, maxNodes: limits.maxNodes - nodeCount, maxAttributes: limits.maxAttributes, maxSelectorChars: limits.maxSelectorChars });
-      if (xml.model.nulRemoved)
-        forbidden('XLSX 部件 XML 被修复过，不能作为原样结构读取');
-      root = xml.model.root;
-    }
-    catch (error) {
-      if (error instanceof ParseLimitError) {
-        if (error.limit === 'maxNodes') throw nodesFailure();
-        throw limitError(error.limit, error.max, error.message);
-      }
-      if (error instanceof ParseError && error.parser === KEY)
-        throw error;
-      if (error instanceof ParseError)
-        syntax(`XLSX 部件 XML 无法解析：${error.message}`);
-      throw error;
-    }
-    let output: Element | undefined;
-    const stack: {
-      raw: XmlElement;
-      scope: NamespaceScope | null;
-      parent: Element | null;
-      index: number;
-    }[] = [{ raw: root, scope: { parent: null, bindings: new Map([['xml', XML_NS]]) }, parent: null, index: 0 }];
-    while (stack.length) {
-      const { raw, scope, parent, index } = stack.pop()!;
-      if (++nodeCount > limits.maxNodes)
-        throw nodesFailure();
-      if (raw.irregular !== null)
+    const scopes: NamespaceScope[] = [{ parent: null, bindings: new Map([['xml', XML_NS]]) }];
+    // What is wrong with an element is said when the syntax of the whole part is known, and the first in the order of the document is what is said.
+    let wrong: unknown;
+    let found = false;
+    const elementOf = (rawName: string, given: { [name: string]: string }, problems: string[]): Element => {
+      if (problems.length)
         forbidden('XLSX 部件 XML 起始标签不规范');
-      const own: NamespaceScope = { parent: scope, bindings: new Map() };
-      for (const [name, value] of Object.entries(raw.attributes))
-        if (name === 'xmlns')
-          own.bindings.set('', value);
-        else if (name.startsWith('xmlns:'))
-          own.bindings.set(name.slice(6), value);
-      if (own.bindings.has('xml') && own.bindings.get('xml') !== XML_NS || own.bindings.has('xmlns'))
-        syntax('XLSX XML 命名空间声明无效');
+      const names = Object.keys(given);
+      // Nearly no element of a sheet declares a namespace: they share the scope they stand in.
+      let own = scopes[scopes.length - 1];
+      if (names.some((name) => name === 'xmlns' || name.startsWith('xmlns:'))) {
+        own = { parent: own, bindings: new Map() };
+        for (const name of names)
+          if (name === 'xmlns')
+            own.bindings.set('', given[name]);
+          else if (name.startsWith('xmlns:'))
+            own.bindings.set(name.slice(6), given[name]);
+        if (own.bindings.has('xml') && own.bindings.get('xml') !== XML_NS || own.bindings.has('xmlns'))
+          syntax('XLSX XML 命名空间声明无效');
+      }
       const expanded = (name: string, attr: boolean): [
         string,
         string
@@ -583,28 +575,82 @@ function parse(bytes: Uint8Array, options: ParseOptions = {}): ParsedDocument<Xl
         }
         return [uri, split.at(-1)!];
       };
-      const [uri, name] = expanded(raw.name, false);
-      const element: Element = { name, uri, attributes: new Map(), children: [] };
-      for (const [key, value] of Object.entries(raw.attributes)) {
+      const [uri, name] = expanded(rawName, false);
+      let attributes: Map<string, string> | null = null;
+      for (const key of names) {
         if (key === 'xmlns' || key.startsWith('xmlns:'))
           continue;
         const [uri, name] = expanded(key, true);
-        const expandedKey = `${uri}\0${name}`;
-        if (element.attributes.has(expandedKey))
+        const expandedKey = attributeKey(uri, name);
+        attributes ??= new Map();
+        if (attributes.has(expandedKey))
           syntax('XLSX XML 展开后的属性重复');
-        element.attributes.set(expandedKey, value);
+        attributes.set(expandedKey, given[key]);
       }
-      if (parent)
-        parent.children[index] = element;
-      else
-        output = element;
-      element.children = raw.children.map((child) => typeof child === 'string' ? child : '');
-      for (let i = raw.children.length - 1; i >= 0; i--) {
-        const child = raw.children[i];
-        if (typeof child !== 'string')
-          stack.push({ raw: child, scope: own, parent: element, index: i });
-      }
+      scopes.push(own);
+      return { name, uri, attributes: attributes ?? NO_ATTRIBUTES, children: [] };
+    };
+    try {
+      const scan = scanXml(source, { maxBytes: XLSX_ZIP_LIMITS.maxMemberBytes, maxDepth: limits.maxDepth, maxNodes: again ? limits.maxNodes : limits.maxNodes - nodeCount, maxAttributes: limits.maxAttributes, maxSelectorChars: limits.maxSelectorChars }, {
+        open({ name, attributes, problems }) {
+          if (found) return;
+          try { sink.open(elementOf(name, attributes, problems), scopes.length - 1); }
+          catch (error) { found = true; wrong = error; }
+        },
+        text(value) {
+          if (!found) sink.text?.(value);
+        },
+        close() {
+          if (found) return;
+          try { sink.close(scopes.length - 1); scopes.pop(); }
+          catch (error) { found = true; wrong = error; }
+        },
+      });
+      if (!again) nodeCount += scan.nodes;
+      counted.add(name);
+      if (scan.nulRemoved)
+        forbidden('XLSX 部件 XML 被修复过，不能作为原样结构读取');
     }
+    catch (error) {
+      if (error instanceof ParseLimitError) {
+        if (error.limit === 'maxNodes') throw nodesFailure();
+        throw limitError(error.limit, error.max, error.message);
+      }
+      if (error instanceof ParseError && error.parser === KEY)
+        throw error;
+      if (error instanceof ParseError)
+        syntax(`XLSX 部件 XML 无法解析：${error.message}`);
+      throw error;
+    }
+    if (found) throw wrong;
+  };
+  /** Puts elements together to a tree as they come: `open`, `text` and `close` of a sink, for as long as `open` holds something. */
+  const growing = () => {
+    const open: Element[] = [];
+    return {
+      open,
+      add(element: Element): void {
+        const parent = open[open.length - 1];
+        if (parent) parent.children.push(element);
+        open.push(element);
+      },
+      text(value: string): void {
+        if (!open.length) return;
+        const { children } = open[open.length - 1], last = children.length - 1;
+        if (last >= 0 && typeof children[last] === 'string') children[last] = (children[last] as string) + value;
+        else children.push(value);
+      },
+    };
+  };
+  const part = (name: string): Element => {
+    name = actualPart(name);
+    selectPart(name);
+    const cached = cache.get(name);
+    if (cached)
+      return cached;
+    let output: Element | undefined;
+    const tree = growing();
+    readPart(name, { open(element, depth) { if (depth === 1) output = element; tree.add(element); }, text: tree.text, close() { tree.open.pop(); } });
     cache.set(name, output!);
     return output!;
   };
@@ -630,8 +676,23 @@ function parse(bytes: Uint8Array, options: ParseOptions = {}): ParsedDocument<Xl
   });
   // Opaque XML parts are checked for syntax/repairs only; no style, theme, property, macro or link is interpreted.
   for (const member of members)
-    if (/\.(?:xml|rels)$/i.test(member.name) || /(?:\+xml|\/xml)$/.test(mediaTypeEssence(member.contentType ?? '')))
-      part(member.name);
+    if (/\.(?:xml|rels)$/i.test(member.name) || /(?:\+xml|\/xml)$/.test(mediaTypeEssence(member.contentType ?? ''))) {
+      selectPart(member.name);
+      if (cache.has(member.name)) continue;
+      // The tree of a part is kept, but not that of a sheet: its rows are read below, one at a time.
+      let output: Element | undefined;
+      let sheet = false;
+      const tree = growing();
+      readPart(member.name, {
+        open(element, depth) {
+          if (depth === 1) { output = element; sheet = element.name === 'worksheet' && MAIN.includes(element.uri); }
+          if (!sheet) tree.add(element);
+        },
+        text: tree.text,
+        close() { tree.open.pop(); },
+      });
+      if (!sheet) cache.set(member.name, output!);
+    }
   const relationships: XlsxModel['relationships'] = [];
   const related = new Map<string, {
     id: string;
@@ -723,14 +784,12 @@ function parse(bytes: Uint8Array, options: ParseOptions = {}): ParsedDocument<Xl
   });
   for (const [at, { name, state, relationship, sheetPart }] of sheetTargets.entries()) {
     sheetNumber = at + 1; rowNumber = null; rowDeclaration = null;
-    const root = part(sheetPart);
+    selectPart(sheetPart);
     const rows: XlsxRow[] = [];
     let lastRow = 0;
     let previousRow = 0;
-    if (ofType(relationship!.type, 'worksheet') && (root.name !== 'worksheet' || !MAIN.includes(root.uri)))
-      syntax('XLSX 工作表部件 XML 无效');
     let rowOrdinal = 0;
-    for (const row of children(root, 'sheetData').flatMap((root) => children(root, 'row'))) {
+    const takeRow = (row: Element): void => {
       rowNumber = null; rowDeclaration = ++rowOrdinal;
       const number = attribute(row, 'r') === undefined ? previousRow + 1 : integer(attribute(row, 'r')!, '行号', 1);
       if (number <= previousRow) syntax('XLSX 行号必须严格递增');
@@ -763,10 +822,31 @@ function parse(bytes: Uint8Array, options: ParseOptions = {}): ParsedDocument<Xl
       charge(128 + (ht === null ? 0 : jsonStringBytes(ht)), '行结构');
       const customHeight = bool(attribute(row, 'customHeight'), '行 customHeight 标记');
       rows.push({ number, hidden: bool(attribute(row, 'hidden'), '行隐藏标记（hidden）') || (customHeight && ht !== null && ht.trim() !== '' && Number(ht) === 0), ht, customHeight, cells });
-    }
+    };
+    // Only what stands in a row is put together, and it is let go as soon as the row has been taken.
+    const tree = growing();
+    let root: Element | undefined;
+    let inData = false;
+    readPart(sheetPart, {
+      open(element, depth) {
+        if (depth === 1) {
+          root = element;
+          if (ofType(relationship!.type, 'worksheet') && (root.name !== 'worksheet' || !MAIN.includes(root.uri)))
+            syntax('XLSX 工作表部件 XML 无效');
+        }
+        else if (depth === 2) inData = element.name === 'sheetData' && element.uri === root!.uri;
+        if (tree.open.length || depth === 3 && inData && element.name === 'row' && element.uri === root!.uri) tree.add(element);
+      },
+      text: tree.text,
+      close() {
+        const row = tree.open.pop();
+        if (row && !tree.open.length) takeRow(row);
+      },
+    });
     selectPart(bookPart); rowNumber = null; rowDeclaration = null;
     charge(256 + [relationship.id, relationship.type, name, state, sheetPart].reduce((sum, text) => sum + jsonStringBytes(text), 0), '工作表结构');
     sheets.push({ relationshipId: relationship.id, relationshipType: relationship.type, name, state, part: sheetPart, rows, lastRow });
+    cache.delete(sheetPart);
   }
   selectPart(bookPart); sheetNumber = null; rowNumber = null; rowDeclaration = null;
   if (definedNames.some((name) => name.scope !== null && name.scope >= sheets.length)) syntax('XLSX 定义名作用域指向不存在的工作表');
