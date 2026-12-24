@@ -4,11 +4,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { autoidOf, LOG_LINE, makeWorld, startArgs, UNJUDGED, WHOLE_RECOMPOSE_RUN, type Options } from '../testing/flow-bench.ts';
+import { SYSEXITS } from '../functions/sysexits.ts';
 import type { WholeRun } from '../functions/whole-run.ts';
 
 type World = Awaited<ReturnType<typeof makeWorld>>;
 interface Row { k: string; stage: string; excluded?: string; passed_in?: string; part?: number; device_rounds?: number; ready_sha256?: string }
-const state = () => JSON.parse(readFileSync('pipeline.json', 'utf8')) as { whole?: WholeRun; volume?: { n: number; result?: string }; recompose_run: string; plan_run: string; plan_history: unknown[]; cases: Row[] };
+const state = () => JSON.parse(readFileSync('pipeline.json', 'utf8')) as { whole?: WholeRun; whole_aside?: string[]; volume?: { n: number; result?: string }; recompose_run: string; plan_run: string; plan_history: unknown[]; cases: Row[] };
 const numbersOf = (autoids: readonly string[]): string => autoids.map((autoid) => String(Number(autoid.slice(-4)) - 1000)).join('');
 /** The cases of each workbook that went to the devices, in the order of time. */
 const workbooks = (w: World): string[] => [...w.merges.values()].map((merge) => numbersOf(merge.cases));
@@ -70,6 +71,7 @@ test('when none of three whole runs passes, the workbooks are delivered as they 
   assert.deepEqual([workbooks(w), whole!.n, whole!.result, whole!.missed, volume!.result], [['01', '23', '0123', '0123', '0123'], 3, 'failed', ['02'], 'passed']);
   assert.deepEqual(cases.map((c) => [c.stage, c.passed_in, c.part]), [['ready', 'returns-1', undefined], ['ready', 'returns-1', undefined], ['ready', 'returns-1-b2', undefined], ['ready', 'returns-1-b2', undefined]]);
   assert.equal(plan('02'), passed);
+  assert.deepEqual(state().whole_aside, [...w.merges.keys()].slice(2));
   assert.ok(w.logs.some((line) => line.startsWith('第 3 次整份执行没有全部通过（没有通过：02），不再整份执行：交付此前分别执行通过的 Excel')), w.logs.join('\n'));
 });
 
@@ -112,6 +114,8 @@ test('of two whole workbooks the one that passed stays, and the cases of the one
   const { whole, cases } = state();
   assert.deepEqual([workbooks(w), whole!.result, whole!.missed], [['01', '23', '45', '67', '0123', '4567', '4567', '4567'], 'failed', ['05']]);
   assert.deepEqual(cases.map((c) => c.part), [5, 5, 5, 5, undefined, undefined, undefined, undefined]);
+  // The run of the first of them holds, and the three of the other are set aside.
+  assert.deepEqual(state().whole_aside, [...w.merges.keys()].slice(5));
   assert.deepEqual([new Set(cases.slice(0, 4).map((c) => c.passed_in)).size, cases.slice(4).map((c) => c.passed_in)], [1, ['returns-1-b3', 'returns-1-b3', 'returns-1-b4', 'returns-1-b4']]);
 });
 
@@ -121,11 +125,14 @@ test('where the Hub does not take the workbook of all cases, the compile deliver
     { refuse: (_n, { cases, stage }) => (cases.length === 4 && stage === 'plan' ? refusal('plan') : undefined) },
     { refuse: (_n, { cases, stage }) => (cases.length === 4 && stage === 'merge' ? refusal('merge') : undefined) },
     { unjudged: ({ cases, stage }) => (cases.length === 4 && stage === 'merge' ? cases : undefined) },
+    // No run is opened at all: the Hub refuses the start of the plan run of all cases, or the records of all batches in one recomposition run.
+    { gate: (tool, args) => (tool === 'open-compile.ts' && args.includes('--whole') ? { code: SYSEXITS.EX_DATAERR, stdout: '', stderr: '参数无效：合成的拒绝。' } : undefined) },
+    { gate: (tool, args) => (tool === 'submit-records.ts' && args.includes(WHOLE_RECOMPOSE_RUN) ? { code: 0, stdout: '合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { rejected: [{ item: 'n/r02', requirements: [{ requirement: 'record', status: 'failed', claims: [] }] }] } } }), stderr: '' } : undefined) },
   ] satisfies Options[]) {
-    const w = await world(options), done = await w.run(startArgs());
+    const w = await world(options), done = await w.run(startArgs()), opened = options.gate === undefined ? 1 : 0;
     assert.equal(done.status, 'done', String(done.reason ?? ''));
     const { whole, cases } = state(), why = whole!.why as { kind: string; said: string };
-    assert.deepEqual([w.deviceRuns.n, whole!.n, whole!.result, why.kind, cases.map((c) => c.stage)], [2, 1, 'none', 'refused', ['ready', 'ready', 'ready', 'ready']]);
+    assert.deepEqual([w.deviceRuns.n, whole!.n, whole!.result, why.kind, cases.map((c) => c.stage), cases.map((c) => c.part)], [2, opened, 'none', 'refused', ['ready', 'ready', 'ready', 'ready'], [undefined, undefined, undefined, undefined]]);
     assert.ok(why.said.length > 0 && (options.unjudged === undefined || why.said.includes(UNJUDGED)), why.said);
     assert.ok(w.logs.some((line) => line.startsWith('全部用例合成一份以后没有通过 Hub 的检查，所以没有整份执行。')), w.logs.join('\n'));
   }

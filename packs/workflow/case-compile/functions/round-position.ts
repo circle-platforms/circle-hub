@@ -74,7 +74,7 @@ export interface CaseView {
 }
 export interface StateView {
   schema: string; width?: number; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
-  volume?: { n: number; result?: 'passed' | 'failed' }; whole?: WholeRun; recomposed_together?: { run: string; record: string; before: string[] }; rounds?: number; plan_history?: Array<{ run: string; dir: string }>; renewed?: number; cases: CaseView[];
+  volume?: { n: number; result?: 'passed' | 'failed' }; whole?: WholeRun; whole_aside?: string[]; recomposed_together?: { run: string; record: string; before: string[] }; rounds?: number; plan_history?: Array<{ run: string; dir: string }>; renewed?: number; cases: CaseView[];
 }
 
 export interface ReturnRow {
