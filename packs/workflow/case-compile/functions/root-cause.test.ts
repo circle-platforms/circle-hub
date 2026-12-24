@@ -57,6 +57,15 @@ test('a fault of the compile itself stands in a class of its own, told apart fro
   assert.deepEqual([deliveryReport(alone).match(/^## .*$/gm), unsuccessfulReport(alone).split('\n')[0]], [['## 编译工作流的问题', '## 交付的文件'], '# 编译工作流的问题 — synthetic']);
 });
 
+test('the list of files counts the cases that did not pass by the classes of the result line, whether a workbook holds them or none does', () => {
+  const unrun = (autoid: string, over: Partial<CaseOutcome> = {}): CaseOutcome => ({ autoid, status: 'unrun', history: [], ...over }), over = { notes: { cases: { d: note({ root_cause: stopCause('hub_unjudged') }) } } };
+  const cases = [failed(), failed({ autoid: 'b' }), unrun('c', { not_executed: [{ ordinal: 1, run: 'r1', job: 'j1', plan_run: 'p1', aborted_at: 'b', aborted_title: null }] }), unrun('d', { unwritten: true, ended: { by: 'program', compile_fault: true } })];
+  const counts = (line: string) => [...line.matchAll(/(没有通过|没有执行|没有做完)的? (\d+) 条/gu)].map(([, kind, n]) => [kind, Number(n)]);
+  const lines = (items: string[], artifacts: string[]) => { const report = deliveryReport(input(failed(), undefined, { ...over, artifacts, assembly: { cases, pass: null, unsuccessful: { items, sources: {} }, totals: { cases: 4, accepted: 0, failed: 2, unsettled: 0, unrun: 2 } } })).split('\n'); return [report[3]!, report.find((line) => line.startsWith('- '))!]; };
+  for (const [result, list] of [lines(['a', 'b', 'c', 'd'], ['unsuccessful_cases.xlsx']), lines([], ['delivery.json'])]) assert.deepEqual([counts(result!), counts(list!)], Array(2).fill([['没有通过', 2], ['没有执行', 1], ['没有做完', 1]]), list);
+  assert.deepEqual(counts(lines(['a', 'b'], ['unsuccessful_cases.xlsx'])[1]!), [['没有通过', 2]]);
+});
+
 test('where the plan that failed has passed as it is in another run, nothing is said against the device or the test case, and a cause that lies in the plan is shown', () => {
   const both = (over: Partial<CaseOutcome> = {}) => failed({ passed_too: { failed: 'rework-1/returns-1', passed: 'returns-1' }, ...over }), varies = [RECORDED_CAUSE.varies, 'program'];
   for (const attribution of ATTRIBUTION) assert.deepEqual(said(both(), note({ root_cause: '合成请求发得太早。', attribution })), attribution === 'producer_error' ? ['合成请求发得太早。', 'model'] : varies, attribution);

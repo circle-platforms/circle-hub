@@ -689,16 +689,21 @@ function trustLines(input: ReportInput): string[] {
     ...(all.length ? ['上面说到的用例请您复核，编号和内容在 delivery.json 里。'] : []),
   ];
 }
+/** How many of these cases are in each class of the result line: they failed, they were not executed, or a fault of the compile itself kept them from a result. */
+function kindsOf(input: ReportInput, cases: readonly CaseOutcome[]): string {
+  const kinds = cases.map((outcome) => (rootCause(input, outcome).compile_fault ? '没有做完' : outcome.status === 'unrun' ? '没有执行' : '没有通过'));
+  return ['没有通过', '没有执行', '没有做完'].map((kind) => ({ kind, n: kinds.filter((one) => one === kind).length })).filter(({ n }) => n).map(({ kind, n }) => `${kind}的 ${n} 条`).join('、');
+}
 /** What each file of the delivery is for. */
 function fileLines(input: ReportInput): string[] {
   const names = input.artifacts ?? [...(input.files.pass ? ['case.xlsx'] : []), ...(input.files.unsuccessful ? ['unsuccessful_cases.xlsx'] : []), ...WRITTEN_REPORT_FILES];
   const passed = names.filter((name) => /^case(?:-[0-9]+)?\.xlsx$/.test(name)), executed = names.filter((name) => /^unsuccessful-[0-9]+\.xlsx$/.test(name));
-  const put = names.includes('unsuccessful_cases.xlsx') ? input.assembly.unsuccessful?.items ?? [] : [], ran = new Set((input.files.executed ?? []).flatMap((book) => book.items)), out = unpassed(input).filter(({ autoid }) => !put.includes(autoid) && !ran.has(autoid)).length, left = out > 0 ? `另外 ${out} 条没有放进 Excel。` : '';
+  const put = names.includes('unsuccessful_cases.xlsx') ? input.assembly.unsuccessful?.items ?? [] : [], ran = new Set((input.files.executed ?? []).flatMap((book) => book.items)), all = unpassed(input), out = all.filter(({ autoid }) => !put.includes(autoid) && !ran.has(autoid)), left = out.length ? `另外 ${out.length} 条没有放进 Excel。` : '';
   return [
     ...(passed.length ? input.composedHead ?? [`- ${passed.join('、')}：通过的 ${input.assembly.totals?.accepted ?? 0} 条用例${passed.length > 1 ? `分在这 ${passed.length} 份里` : ''}，就是执行通过的文件。`] : []),
-    ...(names.includes('unsuccessful_cases.xlsx') ? [`- unsuccessful_cases.xlsx：没有通过的 ${put.length} 条用例。${left}`] : []),
+    ...(names.includes('unsuccessful_cases.xlsx') ? [`- unsuccessful_cases.xlsx：${kindsOf(input, all.filter(({ autoid }) => put.includes(autoid)))}用例。${left}`] : []),
     ...(executed.length ? [`- ${executed.join('、')}：没有通过的用例最后一次执行用的文件。${put.length ? '' : left}`] : []),
-    ...(out > 0 && !executed.length && !names.includes('unsuccessful_cases.xlsx') ? [`- 没有通过的 ${out} 条用例没有放进 Excel。`] : []),
+    ...(out.length && !executed.length && !names.includes('unsuccessful_cases.xlsx') ? [`- ${kindsOf(input, out)}用例没有放进 Excel。`] : []),
     `- ${REPORT_FILES.summary}、${REPORT_FILES.junit}：给程序读的结果和证据。`,
   ];
 }
