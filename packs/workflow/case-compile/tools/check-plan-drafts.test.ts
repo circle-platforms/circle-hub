@@ -24,9 +24,10 @@ import { main as contractLookup } from './contract-lookup.ts';
 
 // The self-check takes a draft as the lowering, the Hub and the executor read it: what one of them drops or refuses is told here, at its place.
 const LOCATOR = { reference: EXPECTED_REF };
-function world(change: (contract: Record<string, any>) => void = () => {}, opened: (method: string) => boolean = () => true) {
+function world(change: (contract: Record<string, any>) => void = () => {}, opened: (method: string) => boolean = () => true, commands: (tree: Record<string, any>) => void = () => {}) {
   const f = fixture(), doc = structuredClone(f.contractDoc) as Record<string, any>, profileDoc = structuredClone(f.profileDoc) as Record<string, any>;
   change(doc);
+  commands(f.catalog);
   const contractDoc = signTypedRuntime(doc as never), contract = parseRuntimeContract(contractDoc), beds = parseManifest(f.inventory);
   assert.ok(contract.ok && beds.ok, JSON.stringify(contract));
   profileDoc.allowed = profileDoc.allowed.filter((row: { method: string }) => opened(row.method));
@@ -237,10 +238,41 @@ test('an answer that ends early names the parts of the check that have not run, 
   assert.deepEqual(w.check(draft({ steps: [{ ...device, args: ['demo sho'] }, { ...host, args: [`ping ${known}`] }, device], expects: [unsaid] })).problems.map((row) => row.code), ['invalid_ir', 'forbidden_bed_literal', 'command_not_in_tree'], 'a part tells all that it finds');
 });
 
+// demo link has a declared pair, and what demo lamp sets the executor clears by itself.
+const undoWorld = () => world((contract) => { contract.cleanup = { source: 'fixture/clear', sha256: 'a'.repeat(64), objects: ['ORBIT_0'], rules: [{ prefixes: ['demo lamp'], clears: ['clear demo lamp'] }] }; }, undefined, (tree) => {
+  tree.policy.inverse_alternatives = [['on', 'off']];
+  for (const words of [['demo', 'link', 'on'], ['demo', 'link', 'off'], ['demo', 'lamp'], ['no', 'demo', 'lamp']]) tree.entries.push({ words, reference: `tree:${tree.root}/commands/${words.join('/')}`, signatures: [{ id: '1', reference: `src:${tree.root}/xml@1/x/commands/${words.join('/')}/arguments`, params: [] }] });
+});
+const byHand = (...undos: Array<[string, string]>) => ({ cleanup_mode: 'manual', manual_cleanup_blocks: undos.map(([step_or_block_id, undo]) => ({ step_or_block_id, call: { ...device, args: [undo] } })) });
+
 test('an undo that the writer gives is compared with the one of the command tree: the right one is taken, and another is refused with the right one named', () => {
-  const w = world(), by = (undo: string, line = 'demo set 5') => w.check(draft({ cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: 'step_1', call: { ...device, args: [undo] }, reason: '合成', rationale: '合成' }], steps: [{ ...device, args: [line] }, device], expects: [{ after: 2, locator: LOCATOR }] }));
-  assert.deepEqual(refusals(by('no demo set')), []);
-  const other = by('demo set 6'), needless = by('no demo set', 'demo show');
+  const w = undoWorld(), given = (undo: string) => w.check(draft({ ...byHand(['step_1', undo]), steps: [{ ...device, args: ['demo set 5'] }, device], expects: [{ after: 2, locator: LOCATOR }] })), other = given('demo set 6');
+  assert.deepEqual(refusals(given('no demo set')), []);
   assert.deepEqual([other.ok, other.problems.map((row) => [row.pointer, row.message.includes('/commands/no/demo/set')])], [false, [['/steps/0/args/0', true]]], JSON.stringify(other.problems));
-  assert.deepEqual([needless.ok, needless.problems.map((row) => row.pointer)], [false, ['/manual_cleanup_blocks/0/call/args/0']], JSON.stringify(needless.problems));
+});
+
+test('an undo by hand for a command that needs none is sent where it undoes what the executor would clear, and else takes the place of no other', () => {
+  const w = undoWorld(), others = ['demo link off', 'no demo set'];
+  for (const [lines, undo, sent] of [
+    [['demo set 5', 'demo show', 'demo link on'], 'no demo set', others],
+    [['demo set 5', 'demo lamp', 'demo link on'], 'demo link off', others],
+    [['demo set 5', 'demo lamp', 'demo link on'], 'demo lamp', others],
+    [['demo set 5', 'demo lamp', 'demo link on'], 'no demo lamp', ['demo link off', 'no demo lamp', 'no demo set']],
+    [['demo set 5', 'demo link on', 'demo link off', 'demo link on'], 'demo link off', others],
+  ] as const) {
+    const plan = draft({ ...byHand(['step_2', undo]), steps: [...lines.map((line) => ({ ...device, args: [line] })), device], expects: [{ after: lines.length + 1, locator: LOCATOR }] });
+    assert.deepEqual(refusals(w.check(plan)), [], `${lines[1]}: ${undo}`);
+    assert.deepEqual(w.lower(plan).steps.filter((step) => step.cleanup).map((step) => step.args[0]), sent, `${lines[1]}: ${undo}`);
+  }
+  const unknown = w.check(draft({ ...byHand(['step_2', 'no demo lamp 7']), steps: ['demo set 5', 'demo lamp', 'demo link on', 'demo show'].map((line) => ({ ...device, args: [line] })), expects: [{ after: 4, locator: LOCATOR }] }));
+  assert.deepEqual(refusals(unknown), ['/manual_cleanup_blocks/0/call/args/0'], 'what is no command is said, also where nothing needs it');
+});
+
+test('a device command in an observation counts for the undo as the check of the commands counts it', () => {
+  const w = undoWorld(), [seen] = blocks().blocks, see = (id: string, line = 'demo show') => ({ ...seen!, id, call: { ...device, args: [line] }, assertions: [{ ...seen!.assertions[0]!, id: `${id}_x`, output: id }] }), config = (id: string, line: string) => ({ id, kind: 'CONFIG', call: { ...device, args: [line] } });
+  const plan = (rows: Array<{ id: string; kind: string; call: { args: string[] } }>, more: Record<string, unknown> = {}) => { const all = [...rows, see('seen')]; return blocks({ blocks: all, block_context: { preconditions: [], causal_links: rows.map(({ id }) => ({ from: id, to: 'seen', locator: LOCATOR })), responders: [] }, obligations: [{ expectation: EXPECTED_REF, status: 'asserted', assertions: all.flatMap(({ id, kind }) => (kind === 'CONFIG' ? [] : [`${id}_x`])) }], ...more }); };
+  const undos = (draft: Record<string, unknown>) => { assert.deepEqual(refusals(w.check(draft)), []); return w.lower(draft).steps.filter((step) => step.cleanup).map((step) => step.args[0]); };
+  assert.deepEqual(undos(plan([see('on', 'demo link on')])), ['demo link off'], 'the check asked for this undo, and the program did not write it');
+  assert.deepEqual(undos(plan([config('on', 'demo link on'), see('off', 'demo link off')])), [], 'the program wrote an undo that the check refused, and its writer could not take it out');
+  assert.deepEqual(undos(plan([config('set', 'demo set 5'), see('on', 'demo link on')], byHand(['on', 'demo link off']))), ['demo link off', 'no demo set'], 'an undo by hand stood at the wrong place');
 });

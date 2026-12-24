@@ -76,9 +76,9 @@ export function configuringLine(policy: CommandPolicy | null, catalog: LockedTre
   };
 }
 
-/** Replay only the original operations. Different managed identities can never discharge one another's cleanup. */
+/** Replay only the original operations. Different managed identities can never discharge one another's cleanup. cleared: also of what the executor clears by itself, which needs no undo in the plan. */
 export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTree | undefined, contract: RuntimeContract, profile: RuntimeProfile): NonNullable<PlanLoweringContext['requiredInverses']> {
-  return entries => {
+  return (entries, cleared = false) => {
     const unresolved = () => new Map(entries.map(e => [e.ptr, null]));
     if (!policy || !catalog) return unresolved();
     const lines = [...new Set(entries.map(e => e.line))];
@@ -93,7 +93,7 @@ export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTr
     const proposed = new Map<string, ResolvedCommand | null | UnreadLine | NoUndo>();
     const raw = { ...selected, root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
     for (const ops of groups.values()) {
-      for (const [ptr, inverse] of proposedInverses(ops, raw, contract.cleanup, contract.cellOutputType)) proposed.set(ptr, inverse);
+      for (const [ptr, inverse] of proposedInverses(ops, raw, cleared ? undefined : contract.cleanup, contract.cellOutputType)) proposed.set(ptr, inverse);
     }
     const required = new Map<string, string | null | UnreadLine | NoUndo>();
     for (const { object, method, ptr } of entries) {

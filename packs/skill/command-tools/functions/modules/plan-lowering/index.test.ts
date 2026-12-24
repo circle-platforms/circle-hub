@@ -1281,6 +1281,19 @@ test('the undo that the lowering asks for is taken from the writer, also where a
   assert.deepEqual(given.ok ? (given.payload.slots!.plan[0]!.data as { steps: Array<{ args: string[] }> }).steps.map((step) => step.args[0]) : given.problems, ['no widget add pool1', 'widget add pool1 80']);
 });
 
+test('a device command counts for the undo whatever its block is for, and an undo by hand of a call that is no device command is sent as it is', () => {
+  const undo = new Map([['widget add a', 'no widget add a'], ['widget feature on', 'widget feature off']]);
+  // As the replay of the plan answers: of the lines that need an undo what it is, and of a line that the tree does not read that alone.
+  const requiredInverses = (operations: readonly { ptr: string; line: string }[]) => { const unread = operations.filter(({ line }) => line === 'widget ad a'); return new Map<string, string | { unread: null }>(unread.length ? unread.map(({ ptr }) => [ptr, { unread: null }]) : operations.flatMap(({ ptr, line }) => (undo.has(line) ? [[ptr, undo.get(line)!]] : []))); };
+  const device = (line: string) => ({ object: 'seat0', method: 'command', args: [line], keywords: {} }), host = (line: string) => ({ ...device(line), object: 'host0', method: 'shell' });
+  const cleanup = (plan: Record<string, unknown>, ...byHand: Array<[string, { args: string[] }]>) => { const result = lowerPlanIr(readPlan({ cleanup_mode: 'manual', manual_cleanup_blocks: byHand.map(([step_or_block_id, call]) => ({ step_or_block_id, call })), ...plan }), ctx({ requiredInverses })); assert.ok(result.ok, JSON.stringify(result)); const { steps, blocks } = result.payload.slots!.plan[0]!.data as any; return [...steps, ...blocks].filter((row) => row.cleanup).map((row) => (row.call ?? row).args[0]); };
+  assert.deepEqual(cleanup({ steps: [{ id: 'a', ...device('widget add a') }, { id: 'free', ...device('widget pool add p') }, { id: 'host', ...host('touch /tmp/x') }] }, ['free', host('rm /tmp/y')], ['host', host('rm /tmp/x')]), ['rm /tmp/x', 'rm /tmp/y', 'no widget add a']);
+  const see = (id: string, line: string) => ({ id, kind: 'OBSERVE_ASSERT', call: device(line), assertions: [{ id: `${id}_x`, locator: { atom_id: 'a4' } }] }), blocks = [{ id: 'a', kind: 'CONFIG', call: device('widget add a') }, see('on', 'widget feature on'), see('shown', 'show widget')];
+  assert.deepEqual(cleanup({ blocks }), ['widget feature off', 'no widget add a']);
+  assert.deepEqual(cleanup({ blocks }, ['on', device('widget feature off now')]), ['widget feature off now', 'no widget add a'], 'the undo by hand stands where that of the program would');
+  assert.deepEqual(cleanup({ blocks: [...blocks, see('odd', 'widget ad a')] }), ['widget feature off', 'no widget add a'], 'a line that the tree does not read in an observation is for the check of the commands');
+});
+
 test('a binding that shares a subnet with one that has no address says so, and one that names no binding says that', () => {
   const steps = [{ object: 'seat0', method: 'command', args: ['show widget ${addr:vip}'], keywords: {} }], problems = (address_bindings: Record<string, unknown>) => { const lowered = lowerPlanIr(readPlan({ address_bindings, steps }), ctx()); return lowered.ok ? [] : lowered.problems.filter((p) => p.pointer.endsWith('/same_subnet_as')).map((p) => p.message); };
   const vip = { role: 'dut_interface', family: 'ipv4', same_subnet_as: 'gone' };
