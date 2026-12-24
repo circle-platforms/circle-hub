@@ -15,12 +15,12 @@ import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts'
 const skip = COMPILE_SKIP;
 
 test('S12 整条流程：两批都整份通过以后，全部用例合成一份再执行；一条在这一份里没有通过，分析、重新编写以后再执行一次，交付的就是最后这一次执行的文件', { skip, timeout: 1_500_000 }, async () => {
-  const size = DISPATCH.batch_items, count = size + 2;
-  const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), width: 12, fail: [{ batch: 2, at: 0, rounds: 1, passes: 1 }] });
+  const size = DISPATCH.batch_items, count = size + 2, ids = autoids(count);
+  const ran = await runCompileFlow(bed, { cases: standardCases(ids), width: 12, fail: [{ batch: 2, at: 0, rounds: 1, passes: 1 }] });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual([ran.failed.length, ran.result.totals], [1, all(count)]);
-  assertRuns(ran.runs, { batches: batchesOf(ran.folder), delivered: autoids(count), together: 2 });
+  assertRuns(ran.runs, { batches: batchesOf(ran.folder), delivered: ids, together: 2 });
   const labels = (stage: string) => ran.agents.filter((label) => label.startsWith(stage + ' ')).length;
   assert.deepEqual([labels('失败分析'), labels('编写')], [1, count + 1], '没有通过的一条做了失败分析，多写了一次');
 

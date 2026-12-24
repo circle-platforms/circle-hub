@@ -14,12 +14,12 @@ import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts'
 const skip = COMPILE_SKIP;
 
 test('S12 整条流程：用例重组的结果有几十 MB、脚本编写运行带给各条用例的重组记录超过 8 MiB，每一批的脚本合并照常核对，全部交付', { skip, timeout: 1_500_000 }, async () => {
-  const size = DISPATCH.batch_items, count = size + 2;
-  const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), width: count, weight: { record: 340_000, plan: 70_000 } });
+  const size = DISPATCH.batch_items, count = size + 2, ids = autoids(count);
+  const ran = await runCompileFlow(bed, { cases: standardCases(ids), width: count, weight: { record: 340_000, plan: 70_000 } });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, all(count));
-  assertRuns(ran.runs, { batches: batchesOf(ran.folder), delivered: autoids(count) });
+  assertRuns(ran.runs, { batches: batchesOf(ran.folder), delivered: ids });
   assertLastIsDelivered(ran);
   // the sizes were reached: what the plan run hands its cases of the recomposition, and the recomposition result every plan names
   const late = join(ran.folder, 'plan-run', 'late.json');

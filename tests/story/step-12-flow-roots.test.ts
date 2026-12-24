@@ -14,14 +14,14 @@ import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts'
 const skip = COMPILE_SKIP;
 
 test('S12 整条流程：编到第二批时产品资料有了新修订、这个构建换了知识根，两批都仍按开编时的知识根合并、上机和返工，全部交付，一次启动做完', { skip, timeout: 1_500_000 }, async () => {
-  const size = DISPATCH.batch_items, count = size + 2;
-  const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), width: count, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }], revision: { batch: 2 } });
+  const size = DISPATCH.batch_items, count = size + 2, ids = autoids(count);
+  const ran = await runCompileFlow(bed, { cases: standardCases(ids), width: count, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }], revision: { batch: 2 } });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, all(count));
   // The second round runs only the two that failed. Then each batch runs as a whole, and all cases together.
   assert.equal(ran.failed.length, 2);
-  assertRuns(ran.runs, { batches: batchesOf(ran.folder), delivered: autoids(count) });
+  assertRuns(ran.runs, { batches: batchesOf(ran.folder), delivered: ids });
   assertLastIsDelivered(ran);
   const roots = ran.roots;
   assert.ok(roots !== undefined && roots.before !== roots.after, '编到第二批时这个构建换了知识根');

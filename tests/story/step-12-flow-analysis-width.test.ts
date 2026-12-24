@@ -18,7 +18,7 @@ test('S12 整条流程：九条第一轮没有通过，同时在做的失败分�
   const fail = [...Array.from({ length: 8 }, (_, at) => ({ batch: 1, at, rounds: at < 2 ? never : 1 })), { batch: 2, at: 0, rounds: never }];
   // The size of a scope is frozen when it is opened. An interrupted client is restarted with six subagents.
   // This preserves the original scenario of more failed cases than the available places.
-  const cases = standardCases(autoids(count));
+  const ids = autoids(count), cases = standardCases(ids);
   const opened = await runCompileFlow(bed, { cases, width: count, interrupt: { scope: 1, tool: 'download-run.ts' } });
   assert.deepEqual([opened.result.status, opened.agents, opened.submissions], ['stopped', [], []]);
   const ran = await runCompileFlow(bed, { cases, width: 6, folder: opened.folder, booking: opened.booking, fail });
@@ -30,7 +30,7 @@ test('S12 整条流程：九条第一轮没有通过，同时在做的失败分�
   assert.deepEqual(ran.result.totals, { cases: count, accepted: count - 3, failed: 3, unsettled: 0, unrun: 0 });
   // The three that never pass run in three rounds and are set down. What is left of each batch then runs as a whole, and all of it together.
   const batches = batchesOf(ran.folder), down = fail.filter((one) => one.rounds === never).map((one) => batches[one.batch - 1]![one.at]!);
-  assertRuns(ran.runs, { batches, delivered: autoids(count).filter((id) => !down.includes(id)) });
+  assertRuns(ran.runs, { batches, delivered: ids.filter((id) => !down.includes(id)) });
   assert.deepEqual(down.map((id) => ran.runs.filter((run) => run.ids.includes(id)).length), [3, 3, 3]);
   assertLastIsDelivered(ran);
   const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
