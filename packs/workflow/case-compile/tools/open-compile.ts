@@ -7,6 +7,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { get as hubGet, HubReplyError, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
+import { refusedContent } from '../functions/answer-statuses.ts';
 import { DEFAULT_TIMING, requireBearerToken, type RetryTiming } from '../functions/hub-retry.ts';
 import { createFile } from '../functions/whole-file.ts';
 import { parseHubOrigin } from '../functions/client-cli.ts';
@@ -26,6 +27,7 @@ const compact = <T extends Record<string, unknown>>(obj: T) => Object.fromEntrie
 
 export class NotReady extends Error {
   readonly exitCode: SysExitCode;
+  /** 'turned_down': the Hub refused the content of the call (refusedContent). */
   readonly code?: string;
   /** What did not happen, for a model that called the tool itself: the message is for people. */
   readonly english?: string;
@@ -819,7 +821,7 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   const plan = await startRun(options.whole !== undefined ? { ...planArgs, client_key: keyOf('whole', { args: planArgs, after: options.whole }) } : options.previousPlan !== undefined ? { ...planArgs, client_key: keyOf('reopen', planArgs) } : planArgs);
   if (product === undefined && lineUnsettled(plan)) throw productDecision(undecided ?? []);
   const planRun = runOf(plan);
-  if (plan.failed || !planRun) throw new NotReady(`${refusalWords(plan)}${options.reuse ? '' : `。已开的用例重组运行 ${String(recomposeRun.run)} 没有用到，不影响下一次`}`, SYSEXITS.EX_DATAERR);
+  if (plan.failed || !planRun) throw new NotReady(`${refusalWords(plan)}${options.reuse ? '' : `。已开的用例重组运行 ${String(recomposeRun.run)} 没有用到，不影响下一次`}`, SYSEXITS.EX_DATAERR, refusedContent(plan.envelope) ? 'turned_down' : undefined);
   product ??= str(planRun.product);
   if (product === undefined) throw new NotReady('Hub 开出的运行没有写明产品线，这次编译不能继续；请带上 --product 写明产品后重试', SYSEXITS.EX_DATAERR);
   const planItems = Array.isArray(planRun.items) ? planRun.items : [];

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { autoidOf, LOG_LINE, makeWorld, startArgs, UNJUDGED, WHOLE_RECOMPOSE_RUN, type Options } from '../testing/flow-bench.ts';
+import { autoidOf, LOG_LINE, makeWorld, startArgs, UNJUDGED, WHOLE_RECOMPOSE_RUN, type Options, type Out } from '../testing/flow-bench.ts';
+import type { ToolRun } from '../tools/pipeline.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import type { WholeRun } from '../functions/whole-run.ts';
 
@@ -126,10 +127,11 @@ test('where the Hub does not take the workbook of all cases, the compile deliver
     { refuse: (_n, { cases, stage }) => (cases.length === 4 && stage === 'merge' ? refusal('merge') : undefined) },
     { unjudged: ({ cases, stage }) => (cases.length === 4 && stage === 'merge' ? cases : undefined) },
     // No run is opened at all: the Hub refuses the start of the plan run of all cases, or the records of all batches in one recomposition run.
-    { gate: (tool, args) => (tool === 'open-compile.ts' && args.includes('--whole') ? { code: SYSEXITS.EX_DATAERR, stdout: '', stderr: '参数无效：合成的拒绝。' } : undefined) },
-    { gate: (tool, args) => (tool === 'submit-records.ts' && args.includes(WHOLE_RECOMPOSE_RUN) ? { code: 0, stdout: '合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { rejected: [{ item: 'n/r02', requirements: [{ requirement: 'record', status: 'failed', claims: [] }] }] } } }), stderr: '' } : undefined) },
+    { gate: (tool, args) => (tool === 'open-compile.ts' && args.includes('--whole') ? { code: SYSEXITS.EX_DATAERR, stdout: '', stderr: '参数无效：合成的拒绝。', turned_down: true } : undefined) },
+    { intercept: (tool, words) => (tool === 'open-merge.ts' && words.includes('3') ? { code: SYSEXITS.EX_DATAERR, output: '参数无效：脚本合并运行开不起来：合成的拒绝。\n' + JSON.stringify({ name: 'operations/merge/x', done: true, metadata: {}, error: { code: SYSEXITS.EX_DATAERR, message: '参数无效：脚本合并运行开不起来：合成的拒绝。', turned_down: true } }) } : undefined) },
+    { gate: (tool, args) => (tool === 'submit-records.ts' && args.includes(WHOLE_RECOMPOSE_RUN) ? { code: 0, stdout: '合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { rejected: [{ item: 'n/r02', requirements: [{ requirement: 'record', status: 'failed', claims: [{ statement: { text: '合成：引文对不上', verdict: 'fail' } }] }] }] } } }), stderr: '' } : undefined) },
   ] satisfies Options[]) {
-    const w = await world(options), done = await w.run(startArgs()), opened = options.gate === undefined ? 1 : 0;
+    const w = await world(options), done = await w.run(startArgs()), opened = 'gate' in options ? 0 : 1;
     assert.equal(done.status, 'done', String(done.reason ?? ''));
     const { whole, cases } = state(), why = whole!.why as { kind: string; said: string };
     assert.deepEqual([w.deviceRuns.n, whole!.n, whole!.result, why.kind, cases.map((c) => c.stage), cases.map((c) => c.part)], [2, opened, 'none', 'refused', ['ready', 'ready', 'ready', 'ready'], [undefined, undefined, undefined, undefined]]);
@@ -153,6 +155,41 @@ test('a plan written for the whole run that the Hub judges wrong goes back to a 
     const { whole } = state();
     assert.deepEqual([refused, startsOf(w, '编写 02').length, workbooks(w).at(-1), whole!.result, w.deviceRuns.n], [1, 3, '0123', undefined, 4], kind);
   }
+});
+
+test('a failure that is none of the workbook stops the launch in the last step, and the next one goes on with it: a Hub that does not answer, a booking that is over, records that were not checked to an end', async () => {
+  const outage = { code: SYSEXITS.EX_UNAVAILABLE, stdout: '', stderr: '暂时不可用：合成：Hub 不可达。' }, over = { code: SYSEXITS.EX_DATAERR, stdout: '', stderr: '参数无效：合成：预订已经结束。' };
+  let left = 0;
+  const once = (failure: Out | ToolRun): any => (left-- > 0 ? failure : undefined);
+  for (const options of [
+    { intercept: (tool, words) => (tool === 'open-merge.ts' && words.includes('3') ? once({ code: outage.code, output: outage.stderr }) : undefined) },
+    { intercept: (tool, words) => (tool === 'open-merge.ts' && words.includes('3') ? once({ code: over.code, output: '参数无效：脚本合并运行开不起来：合成：预订已经结束。\n' + JSON.stringify({ name: 'operations/merge/x', done: true, metadata: {}, error: { code: over.code, message: '参数无效：脚本合并运行开不起来：合成：预订已经结束。' } }) }) : undefined) },
+    ...[outage, over].map((failure): Options => ({ gate: (tool, args) => (tool === 'open-compile.ts' && args.includes('--whole') ? once(failure) : undefined) })),
+    { gate: (tool, args) => (tool === 'open-batch.ts' && args.includes('--whole') ? once(over) : undefined) },
+    { gate: (tool, args) => (tool === 'submit-records.ts' && args.includes(WHOLE_RECOMPOSE_RUN) ? once({ code: 0, stdout: '合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { pending: [{ item: 'n/r02', requirements: [{ requirement: 'record', status: 'pending', claims: [] }] }] } } }), stderr: '' }) : undefined) },
+  ] satisfies Options[]) {
+    left = 1;
+    const w = await world(options), first = await w.run(startArgs());
+    assert.deepEqual([first.status, state().whole?.result, workbooks(w)], ['stopped', undefined, ['01', '23']], String(first.reason));
+    // The next launch was given another booking: the run of all cases is opened under that one where it is not open yet.
+    const opened = state().whole !== undefined, booking = 'run_01otherbookingotherbooki', done = await w.run(startArgs({ booking }));
+    assert.deepEqual([done.status, workbooks(w), state().whole!.result], ['done', ['01', '23', '0123'], undefined], String(done.reason ?? ''));
+    if (!opened) assert.ok(calls(w, 'open-compile.ts').at(-1)!.includes('--booking ' + booking + ' --booking-acquired yes'), calls(w, 'open-compile.ts').at(-1));
+  }
+});
+
+test('where no writer leaves a new plan for any case of a workbook of all cases, what had passed before is delivered, with another such workbook that passed', async () => {
+  const first = await world({ verdict: (_run, _autoid, _plan, merge) => (first.merges.get(merge)!.cases.length === 4 ? 'fail' : 'pass'), writes: (_label, start) => start === 1 });
+  // The next launch finds it so, and begins nothing again.
+  for (const launch of [1, 2]) {
+    assert.equal((await first.run(startArgs())).status, 'done', 'launch ' + launch);
+    const { whole, volume, cases } = state();
+    assert.deepEqual([workbooks(first), whole!.result, whole!.missed, volume!.result, cases.map((c) => [c.stage, c.passed_in])], [['01', '23', '0123'], 'failed', ['00', '01', '02', '03'], 'passed', [['ready', 'returns-1'], ['ready', 'returns-1'], ['ready', 'returns-1-b2'], ['ready', 'returns-1-b2']]]);
+  }
+  const two: World = await world({ batchSize: 1, whole: (returns) => ({ workbooks: [{ returns: returns.slice(0, 2), seconds: 1200 }, { returns: returns.slice(2), seconds: 1200 }], apart: { rows: true } }), verdict: (_run, autoid, _plan, merge) => (two.merges.get(merge)!.cases.length === 2 && [autoidOf(2), autoidOf(3)].includes(autoid) ? 'fail' : 'pass'), writes: (_label, start) => start === 1 });
+  assert.equal((await two.run(startArgs())).status, 'done');
+  const { whole, cases } = state();
+  assert.deepEqual([workbooks(two), whole!.result, cases.map((c) => [c.stage, c.part])], [['0', '1', '2', '3', '01', '23'], 'failed', [['ready', 5], ['ready', 5], ['ready', undefined], ['ready', undefined]]]);
 });
 
 test('a workbook of all cases that the devices never get ends the last step at the second start, and what passed is delivered', async () => {

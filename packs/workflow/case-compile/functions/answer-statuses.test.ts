@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { answerStatuses, uncheckedWhole } from './answer-statuses.ts';
+import { answerStatuses, refusedContent, uncheckedWhole } from './answer-statuses.ts';
 
 const claim = (text: string, verdict: string, english = 'A synthetic check passed.') => ({ pointer: '/steps/3', statement: { text, verdict, code: 'unknown_command', data: { large: true, english } } });
 const whole = {
@@ -52,4 +52,11 @@ test('a hand-in refused as a whole was not judged where every error of the Hub i
   const refused = (...codes: string[]) => ({ call_result: 'error', acceptance: 'not_accepted', errors: codes.map((code) => ({ code, message: '合成' })) });
   assert.deepEqual([refused('check_error'), refused('SOURCE_READ_FAILED', 'SOURCE_READ_FAILED'), refused('SOURCE_READ_LIMIT'), refused('SOURCE_RETRYABLE')].map(uncheckedWhole), [true, true, true, true]);
   assert.deepEqual([refused('QUOTE_MISMATCH'), refused('check_error', 'QUOTE_MISMATCH'), refused('RUN_SUPERSEDED'), refused(), { acceptance: 'accepted', errors: [{ code: 'check_error' }] }, null].map(uncheckedWhole), [false, false, false, false, false, false]);
+});
+
+test('a refusal is of the content where every error has a code for content and names a place in it; a lease, a source that is read again, a document of the environment and another run are none', () => {
+  const refused = (...errors: Array<[code: string, path?: string]>) => refusedContent({ errors: errors.map(([code, path]) => ({ code, message: 'synthetic', ...(path === undefined ? {} : { path }) })) });
+  for (const content of [['SUBMISSION_SCHEMA_VIOLATION', '/inputs/workbook'], ['SUBMISSION_SCHEMA_VIOLATION', '/inputs/subject'], ['case-compile.synthetic', '/inputs/plan_result/0'], ['QUOTE_MISMATCH', '/items/3/slots/plan/0/quotes/0/text'], ['CREDENTIAL_IN_UPLOAD', '/file_path'], ['SUBMISSION_SCHEMA_VIOLATION', '/parameters/scope']] as Array<[string, string]>) assert.equal(refused(content), true, content.join(' '));
+  for (const around of [['LEASE_EXPIRED'], ['LEASE_UNAVAILABLE', '/inputs/subject'], ['SOURCE_RETRYABLE', '/inputs/subject'], ['SOURCE_READ_FAILED', '/inputs/workbook'], ['SUBMISSION_SCHEMA_VIOLATION', '/inputs/profile'], ['SUBMISSION_SCHEMA_VIOLATION', '/pack'], ['SUBMISSION_SCHEMA_VIOLATION'], ['RUN_SUPERSEDED', '/run']] as Array<[string, string?]>) assert.equal(refused(around), false, around.join(' '));
+  assert.deepEqual([refused(['QUOTE_MISMATCH', '/items/0'], ['LEASE_EXPIRED']), refused(), refusedContent(null)], [false, false, false]);
 });

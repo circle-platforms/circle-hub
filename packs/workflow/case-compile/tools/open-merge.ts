@@ -9,9 +9,9 @@ import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.t
 import { fetchRunToDir, getRunExport } from '../functions/fetch-run.ts';
 import { generateWorkbookFile } from '../functions/generate-workbook.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
-import { isRecord, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
 import { answerLine } from '../functions/answer.ts';
-import { answerStatuses, uncheckedWhole, WORKBOOK_CHECK as WORKBOOK } from '../functions/answer-statuses.ts';
+import { answerStatuses, refusedContent, uncheckedWhole, WORKBOOK_CHECK as WORKBOOK } from '../functions/answer-statuses.ts';
 import { readLateFile } from '../functions/late.ts';
 import { UNJUDGED_FILE } from '../functions/round-position.ts';
 import { cutAs, inBatches, readBatchRuns } from '../functions/batch-runs.ts';
@@ -39,11 +39,14 @@ export class MergeRefused extends ExitFailure {
   readonly cases: Refused[];
   readonly refusedPath?: string;
   readonly hubErrors?: unknown[];
-  constructor(fact: string, nextAction = '按返回信息修正后重新合并', cases: Refused[] = [], exitCode: SysExitCode = SYSEXITS.EX_DATAERR, refusedPath?: string, hubErrors?: unknown[]) {
+  /** The Hub refused the plans or the workbook themselves (refusedContent): it will at every launch. */
+  readonly turnedDown: boolean;
+  constructor(fact: string, nextAction = '按返回信息修正后重新合并', cases: Refused[] = [], exitCode: SysExitCode = SYSEXITS.EX_DATAERR, refusedPath?: string, hubErrors?: unknown[], answer?: Record<string, unknown> | null) {
     super(exitCode === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', fact, nextAction, { exitCode });
     this.cases = cases;
     this.refusedPath = refusedPath;
     this.hubErrors = hubErrors;
+    this.turnedDown = refusedContent(answer);
   }
 }
 
@@ -130,7 +133,7 @@ export function envelopeRefusal(text: string, what: string, planStage = false): 
     const cases = planStage && envelope.acceptance === 'not_accepted' && envelope.call_result === 'error' && errors
       ? namedPlanQuoteRefusals(errors) : [];
     const detail = (errors ?? []).filter(isRecord).map(errorWords).slice(0, 6).join('；另：');
-    throw new MergeRefused(`${what}整份没有被 Hub 受理：${detail || '没有说明'}`, undefined, cases, SYSEXITS.EX_DATAERR, undefined, errors);
+    throw new MergeRefused(`${what}整份没有被 Hub 受理：${detail || '没有说明'}`, undefined, cases, SYSEXITS.EX_DATAERR, undefined, errors, envelope);
   }
   return envelope;
 }
@@ -151,18 +154,21 @@ export function inputOf(sources: Array<Record<string, unknown>>, slot: string): 
   throw new MergeRefused(`脚本编写运行的输入槽 ${slot} 没有外部名字也没有引用`);
 }
 
+/** What the Hub exports of a run; null where that cannot be read as JSON. A Hub that does not answer says nothing of the run, and the step is taken again later: its failure is thrown as it is. */
+async function exportedOf(url: string, bearer: string, retry?: RetryControl): Promise<unknown> {
+  try { return JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(url, bearer, retry))); }
+  catch (error) { if (error instanceof ExitFailure || error instanceof CallFailure && error.category === 'temporarily_unavailable') throw error; return null; }
+}
 /** The record of a run as the Hub holds it (its sources and frozen parameters), without its result. */
 export async function runRecord(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<Record<string, unknown>> {
-  let exported: unknown = null;
-  try { exported = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${run}/run`, bearer, retry))); } catch (error) { if (error instanceof ExitFailure) throw error; }
+  const exported = await exportedOf(`${origin}/run-export/${run}/run`, bearer, retry);
   if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== run) throw new MergeRefused(`读不到脚本编写运行 ${run} 的记录`, '重新下载这个运行检查');
   return exported.run;
 }
 
 /** Whether a run follows this one already (a merge run follows the plan run it merged). */
 async function followed(origin: string, bearer: string, run: string, retry?: RetryControl): Promise<boolean> {
-  let listed: unknown = null;
-  try { listed = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${run}/successors`, bearer, retry))); } catch (error) { if (error instanceof ExitFailure) throw error; }
+  const listed = await exportedOf(`${origin}/run-export/${run}/successors`, bearer, retry);
   if (!isRecord(listed) || listed.schema !== 'run-successors@1' || listed.run !== run || !Array.isArray(listed.successors)) throw new MergeRefused(`读不到脚本编写运行 ${run} 有没有后继运行`, '稍后重试脚本合并');
   return listed.successors.length > 0;
 }
@@ -283,7 +289,7 @@ export async function openMergeStep(
       },
     });
     const batchPlanRun = runOf(begun);
-    if (begun.failed || !batchPlanRun) throw new MergeRefused(`第 ${resolvedBatch.batch} 批的脚本编写运行开不起来：${refusalWords(begun)}`);
+    if (begun.failed || !batchPlanRun) throw new MergeRefused(`第 ${resolvedBatch.batch} 批的脚本编写运行开不起来：${refusalWords(begun)}`, undefined, [], SYSEXITS.EX_DATAERR, undefined, undefined, begun.envelope);
     await mkdir(options.out, { recursive: true, mode: 0o700 });
     return saveOp({ ...started, batch_plan_run: batchPlanRun, step: 'submit_plan' }, 'start_plan_run', 'submit_plan', { batch_plan_run: batchPlanRun });
   }
@@ -335,7 +341,7 @@ export async function openMergeStep(
     const bytes = await readFile(xlsx), digest = sha256(bytes);
     const uploaded = await call('upload_file', { file_path: bytes.toString('base64'), name: 'case.xlsx', media_type: XLSX, provenance_type: 'declared' });
     const reference = typeof uploaded.envelope?.reference === 'string' ? uploaded.envelope.reference : '';
-    if (uploaded.failed || reference !== `src:${digest}`) throw new MergeRefused(`自动化用例 Excel 没有传上去：${uploaded.failed ? refusalWords(uploaded) : `Hub 记下的是 ${reference || '（没有引用）'}，本地生成的是 src:${digest}`}`);
+    if (uploaded.failed || reference !== `src:${digest}`) throw new MergeRefused(`自动化用例 Excel 没有传上去：${uploaded.failed ? refusalWords(uploaded) : `Hub 记下的是 ${reference || '（没有引用）'}，本地生成的是 src:${digest}`}`, undefined, [], SYSEXITS.EX_DATAERR, undefined, undefined, uploaded.envelope);
     // One key per start attempt, saved before the call, so an answer that was lost is recovered inside the Hub's idempotency window instead of starting a second merge run.
     return saveOp({ ...state, xlsx, workbook: reference, client_key: randomUUID(), step: 'start_merge_run' }, 'build_and_upload_workbook', 'start_merge_run', { workbook: reference, xlsx });
   }
@@ -360,7 +366,7 @@ export async function openMergeStep(
       },
     });
     const mergeRun = runOf(started);
-    if (started.failed || !mergeRun) throw new MergeRefused(`脚本合并运行开不起来：${refusalWords(started)}`);
+    if (started.failed || !mergeRun) throw new MergeRefused(`脚本合并运行开不起来：${refusalWords(started)}`, undefined, [], SYSEXITS.EX_DATAERR, undefined, undefined, started.envelope);
     return saveOp({ ...state, merge_run: mergeRun, step: 'submit_merge' }, 'start_merge_run', 'submit_merge', { merge_run: mergeRun, workbook: state.workbook, xlsx: state.xlsx });
   }
 
@@ -424,7 +430,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
       const op: OpenMergeOperation = {
         name: `operations/merge/${planRun || 'unknown'}`, done: true,
         metadata: { schema: 'open-merge-operation@1', ...(planRun ? { plan_run: planRun } : {}), ...(refused?.refusedPath ? { refused: refused.refusedPath } : {}) },
-        error: { code: exitCode, message, ...(refused?.cases.length ? { cases: refused.cases } : {}), ...(refused?.refusedPath ? { refused: refused.refusedPath } : {}), ...(refused?.hubErrors ? { errors: refused.hubErrors } : {}), ...(unjudged === undefined ? {} : { unjudged }) },
+        error: { code: exitCode, message, ...(refused?.cases.length ? { cases: refused.cases } : {}), ...(refused?.refusedPath ? { refused: refused.refusedPath } : {}), ...(refused?.hubErrors ? { errors: refused.hubErrors } : {}), ...(refused?.turnedDown ? { turned_down: true } : {}), ...(unjudged === undefined ? {} : { unjudged }) },
       };
       // A refusal lists every requirement of the batch that was not met, with the Hub's words: it can be longer than a client hands back.
       process.stdout.write(await answerLine(op, 'merge') + '\n');

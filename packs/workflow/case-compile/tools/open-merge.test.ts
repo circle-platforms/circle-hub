@@ -362,6 +362,22 @@ test('beside a case the Hub judged against, one it did not judge is not named as
   assert.deepEqual([once.code, once.json.metadata.unjudged, once.json.metadata.said, twice.code, inMerge(whole, 'unjudged.json').cases, inMerge(whole, 'unjudged.json').said], [0, 2, said, 69, [], said]);
 });
 
+test('a merge that comes to nothing says whether the Hub refused the plans and the workbook themselves: a lease that is over and a Hub that does not answer are none of them', async () => {
+  const refusing = (code: string, path?: string): ToolAnswer => said({ call_result: 'error', errors: [{ code, message: 'synthetic', ...(path ? { path } : {}) }] }, true);
+  const last = async (answer: ToolAnswer) => {
+    const dir = await world(), d = makeDeps({ plan: answerOf(ROWS('pending')), merge: '' }), h = hub({ upload_file: UPLOADED, start_run: answer });
+    for (let n = 0; n < 2; n++) assert.equal((await step(dir, h.connect, d.deps)).code, 0);
+    return step(dir, h.connect, d.deps);
+  };
+  const content = await last(refusing('SUBMISSION_SCHEMA_VIOLATION', '/inputs/workbook')), lease = await last(refusing('LEASE_EXPIRED'));
+  assert.deepEqual([content.code, content.json.error.turned_down, lease.code, lease.json.error.turned_down], [65, true, 65, undefined]);
+  // The record of the run is read before the run of a part is opened. No answer, after the retries of the read, is an outage.
+  const rows = withParts([{ batch: 1, total: 1, count: 2, cases: ids.slice(0, 2) }], (autoid) => (autoid === ids[0] ? 2 : 3)), dir = await world({ batches: rows, items: 2 }), clock = pausedClock(), { deps } = makeDeps({ plan: '', merge: '' });
+  deps.retry = { timing: clock.timing, fetch: async () => { throw new TypeError('fetch failed'); } };
+  const away = await step(dir, hub({}).connect, deps, undefined, ['--batch', '2']);
+  assert.deepEqual([away.code, away.json?.error?.turned_down], [69, undefined], away.err);
+});
+
 test('a part of a batch that was taken apart is merged in runs that have its cases alone, whatever run the batch was given with its recomposition', async () => {
   // 30 cases: the Hub cuts them into 24 and 6 (functions/project.ts), and the second batch was taken apart into 4 and 2, of which the last left the round.
   const all = Array.from({ length: 30 }, (_, n) => '99000000000000' + (1000 + n)), second = all.slice(24), part = second.slice(0, 4), gone = second[5]!;

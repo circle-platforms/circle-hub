@@ -237,8 +237,8 @@ export interface Step {
   /** The batches of which only the last cases are still written, while no case waits for its turn: they go without these where the devices would stand idle (functions/round-position.ts). */
   partly?: number[];
 }
-/** english: the failure line of a tool for the model whose file it refused. The one on the standard error is for people. */
-export interface ToolRun { code: number; stdout: string; stderr: string; english?: string }
+/** english: the failure line of a tool for the model whose file it refused. The one on the standard error is for people. turned_down: the Hub refused the content of the call, as it will each time (refusedContent). */
+export interface ToolRun { code: number; stdout: string; stderr: string; english?: string; turned_down?: true }
 export type RunTool = (skill: string, tool: string, args: string[], stdin?: string) => Promise<ToolRun>;
 
 const RECOMPOSER = 'case-compile:compile-recomposer', WRITER = 'case-compile:compile-writer', AUDITOR = 'case-fidelity:fidelity-auditor';
@@ -325,7 +325,7 @@ function defaultRunner(skillsRoot: string): RunTool {
       // tool prints them when it is run as a command. It is no CallFailure: formatted as one, its words were lost and every one of them
       // read as an outage, so a start the Hub had refused was asked again without end. That the Hub is still reading the manuals is said in a line of its own (stillReading), which the
       // workflow waits on: without it a renewal under new manuals ended the compile.
-      return { code: error instanceof NotReady ? error.exitCode : clientErrorExitCode(error), stdout: error instanceof OpenWait ? JSON.stringify(error.payload) + '\n' : '', stderr: (error instanceof NotReady ? error.message : formatClientCallError(error)) + '\n', ...(error instanceof NotReady ? {} : { english: englishCallError(error) }) };
+      return { code: error instanceof NotReady ? error.exitCode : clientErrorExitCode(error), stdout: error instanceof OpenWait ? JSON.stringify(error.payload) + '\n' : '', stderr: (error instanceof NotReady ? error.message : formatClientCallError(error)) + '\n', ...(error instanceof NotReady ? error.code === 'turned_down' ? { turned_down: true as const } : {} : { english: englishCallError(error) }) };
     }
   };
 }
@@ -1933,7 +1933,8 @@ function stillReading(run: ToolRun): StillReading | null {
 }
 function stepFailure(what: string, run: ToolRun): CallFailure {
   const code = (run.code >= 64 ? run.code : SYSEXITS.EX_DATAERR) as SysExitCode;
-  return new ExitFailure(code === SYSEXITS.EX_UNAVAILABLE ? 'temporarily_unavailable' : code === SYSEXITS.EX_NOPERM || code === SYSEXITS.EX_CONFIG ? 'permission_denied' : code === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', `${what}：${words(run) || '没有输出'}`, '按错误信息处理后重试', { exitCode: code });
+  const failure = new ExitFailure(code === SYSEXITS.EX_UNAVAILABLE ? 'temporarily_unavailable' : code === SYSEXITS.EX_NOPERM || code === SYSEXITS.EX_CONFIG ? 'permission_denied' : code === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', `${what}：${words(run) || '没有输出'}`, '按错误信息处理后重试', { exitCode: code });
+  return run.turned_down ? Object.assign(failure, { turned_down: true as const }) : failure;
 }
 
 async function newPlanRun(state: PipelineState, open: Record<string, unknown>, base: string, exclude: string[], what: string, g: Gates, anew?: { exclude: string[]; booking?: string; bookingAcquired?: boolean; recompose?: boolean; opened?: string }, previousPlan?: string): Promise<{ target: string; planDir: string; openFile: string; booking?: string; recompose?: { run: string; dir: string } }> {
@@ -2399,7 +2400,7 @@ async function openVolume(state: PipelineState, open: Record<string, unknown>, i
  */
 async function recomposeTogether(state: PipelineState, open: Record<string, unknown>, needed: readonly CaseState[], g: Gates): Promise<string | null> {
   const opened = await g.run('case-compile', 'open-batch.ts', ['--hub', g.hub, '--open', openFileOf(state), '--whole', 'yes'], `${g.token}\n`), said: unknown = opened.code === 0 ? JSON.parse(opened.stdout.trim().split(/\r?\n/).pop() ?? 'null') : null;
-  if (!isRecord(said) || typeof said.recompose_run !== 'string' || typeof said.recompose_record !== 'string') { if (opened.code === SYSEXITS.EX_DATAERR) return words(opened); throw stillReading(opened) ?? stepFailure('全部用例的用例重组运行没有开成', opened); }
+  if (!isRecord(said) || typeof said.recompose_run !== 'string' || typeof said.recompose_record !== 'string') { if (opened.turned_down) return words(opened); throw stillReading(opened) ?? stepFailure('全部用例的用例重组运行没有开成', opened); }
   const directory = `${submitDir(state)}-whole`, run = said.recompose_run;
   await mkdir(directory, { recursive: true });
   for (const c of state.cases) {
@@ -2408,8 +2409,9 @@ async function recomposeTogether(state: PipelineState, open: Record<string, unkn
   }
   const answers_before = await answerNames(directory), sent = await g.run('recompose', 'submit-records.ts', ['--hub', g.hub, '--run', run, '--model', state.model, '--records', directory, '--partial', 'yes'], `${g.token}\n`);
   if (unavailable(sent)) throw stepFailure('Hub 没有确认收到全部用例的重组记录', sent);
-  const answer = await hubAnswer(sent, { run, directory, sha256: '', answers_before }), refused = needed.map((c) => recordStatus(answer, c.recompose.item)).find((status) => !status.satisfied);
+  const answer = await hubAnswer(sent, { run, directory, sha256: '', answers_before }), left = needed.map((c) => recordStatus(answer, c.recompose.item)).filter((status) => !status.satisfied), refused = left.find((status) => status.judged);
   if (refused) return refused.said ?? refused.seen;
+  if (left.length) throw new ExitFailure('temporarily_unavailable', `Hub 没有检查完全部用例的重组记录（${left[0]!.seen}）`, '稍后用同一命令重试', { exitCode: SYSEXITS.EX_UNAVAILABLE });
   (state.recompose_history ??= []).push({ run: state.recompose_run, dir: state.recompose_dir, records: state.records_dir });
   state.recompose_run = run; state.recomposed_together = { run, record: said.recompose_record, before: [String(open.recompose_record), ...[...readBatchRuns(openFileOf(state)).values()].map((runs) => runs.recompose_record)] };
   return null;
@@ -2445,7 +2447,7 @@ function emptiesWhole(state: PipelineState, out: readonly CaseState[]): boolean 
  * to one recomposition run, the second opens the run. Neither opens anything at the Hub twice for one and the same whole run: each start has a client key. Where there is to be no such run the state says why, and the workbooks
  * are delivered as they passed.
  */
-export async function openWhole(state: PipelineState, open: Record<string, unknown>, g: Gates): Promise<Step> {
+export async function openWhole(state: PipelineState, open: Record<string, unknown>, g: Gates, launch: { booking?: string; bookingAcquired?: boolean } = {}): Promise<Step> {
   checkOpen(state, open); knowParts(state, open);
   if (state.whole) throw new CallFailure('invalid_parameters', '全部用例的整份执行已经开始过', '按 pipeline.ts position 给出的下一步做');
   const ready = state.cases.filter((c) => c.stage === 'ready'), busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'excluded');
@@ -2482,10 +2484,13 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   }
   state.whole = run;
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round: state.volume?.n ?? 0, carried: [], reworked: [], gave_up: [] });
-  try { return await openVolume(state, open, ready, again, () => '所在的自动化用例 Excel 一直没有整份通过', g, done); }
+  // The launch may have been given another booking than the compile was opened under, which can be over by now.
+  const { booking_acquired: _own, ...rest } = open, under = launch.booking === undefined ? open : { ...rest, booking: launch.booking, ...(launch.bookingAcquired ? { booking_acquired: true } : {}) };
+  for (const reads of [state.device_reads, state.host_reads]) if (launch.booking !== undefined && reads) reads.booking = launch.booking;
+  try { return await openVolume(state, under, ready, again, () => '所在的自动化用例 Excel 一直没有整份通过', g, done); }
   catch (error) {
-    // The Hub has refused to open it: that would be so at every launch, and the workbooks have passed.
-    if (!(error instanceof ExitFailure) || error.exitCode !== SYSEXITS.EX_DATAERR) throw error;
+    // The Hub has refused to put these cases into one run: that would be so at every launch, and the workbooks have passed. Any other failure (a booking that is over, a Hub that does not answer) stops the launch, and the next one asks again.
+    if (!(error instanceof ExitFailure) || !('turned_down' in error)) throw error;
     await leaveWhole(state, 'none', { kind: 'refused', said: error.fact });
     return done(`${whyNotWhole(state.whole!.why!)}各份 Excel 照执行通过的样子交付。Hub 的答复：${error.fact.slice(0, NOTE_CHARS)}`);
   }
@@ -3990,10 +3995,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await takeApart(state, a.open, a.unjudged));
     }
     if (command === 'whole') {
-      const a = parseCliOptions(rest, { state: true, open: true, end: false, said: false, refused: false, unjudged: false, hub: true, plumb: false }, "pipeline.ts whole --state <文件> --open <这一轮的 open-compile 文件> [--end cut | --end refused [--said '<Hub 的答复>'] [--refused <合并工具写的 refused.json>] [--unjudged <合并工具写的 unjudged.json>]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, open: true, end: false, said: false, refused: false, unjudged: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts whole --state <文件> --open <这一轮的 open-compile 文件> [--booking <这次启动给的预订> [--booking-acquired yes]] [--end cut | --end refused [--said '<Hub 的答复>'] [--refused <合并工具写的 refused.json>] [--unjudged <合并工具写的 unjudged.json>]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
       if (a.end !== undefined && a.end !== 'cut' && a.end !== 'refused') throw new CallFailure('invalid_parameters', `--end 收到 ${a.end.slice(0, 40)}，只能写 cut 或 refused`, '写 --end cut 或 --end refused，或不写这个选项');
       const { state, gates } = await serviceState(a), open = (await readJson(a.open)) as Record<string, unknown>;
-      return reply(a.state, state, a.end === undefined ? await openWhole(state, open, gates) : await endWhole(state, open, a.end === 'cut' ? { cut: true } : { said: a.said, refused: a.refused, unjudged: a.unjudged }, gates));
+      return reply(a.state, state, a.end === undefined ? await openWhole(state, open, gates, a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}) : await endWhole(state, open, a.end === 'cut' ? { cut: true } : { said: a.said, refused: a.refused, unjudged: a.unjudged }, gates));
     }
     if (command === 'reopen') {
       const a = parseCliOptions(rest, { state: true, open: true, refused: false, waiting: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts reopen --state <文件> --open <这一轮的 open-compile 文件> [--refused <合并工具写的 refused.json> | --waiting yes [--booking <test-bed 运行号> [--booking-acquired yes]]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
