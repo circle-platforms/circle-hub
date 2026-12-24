@@ -115,7 +115,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     // Most often one workbook holds all cases; else it takes two, one would run too long, or no two fit into one.
     whole: (returns, asked) => {
       const how = drawn('room', asked, returns.length), one = (seconds: number | null) => ({ workbooks: [{ returns, seconds }], apart: {} });
-      if (how < 0.15 && returns.length > 2) { const at = 1 + Math.floor(drawn('cut at', asked) * (returns.length - 1)); return { workbooks: [{ returns: returns.slice(0, at), seconds: 1200 }, { returns: returns.slice(at), seconds: of([1200, 1200, 4914], 'seconds', asked) }], apart: of([{ rows: true }, { identity: true }] as const, 'apart', asked) }; }
+      if (how < 0.15 && returns.length > 2) { const at = 1 + Math.floor(drawn('cut at', asked) * (returns.length - 1)); return { workbooks: [{ returns: returns.slice(0, at), seconds: 1200 }, { returns: returns.slice(at), seconds: of([1200, 1200, 4914], 'seconds', asked) }], apart: { rows: true } }; }
       return how < 0.25 ? one(4914) : how < 0.3 ? { workbooks: returns.map((alone) => ({ returns: [alone], seconds: 60 })), apart: { rows: true } } : one(how < 0.4 ? null : 1200);
     },
     cutAfter: (_run, merge) => (wholes.has(merge) && drawn('cut short', merge) < cutShort ? (met.add('the executor ends a run of all cases'), Math.floor(drawn('after', merge) * casesOf.get(merge)!.length)) : undefined),

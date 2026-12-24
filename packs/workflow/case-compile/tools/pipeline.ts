@@ -2421,13 +2421,17 @@ async function recomposeTogether(state: PipelineState, open: Record<string, unkn
 const readyFile = (c: CaseState): string => join('cases', c.k, 'ready', `${c.plan.index}.json`);
 /** The counts that make up the rounds a case has used (usedRounds). */
 const COUNTED = ['device_rounds', 'audit_rounds', 'unwritten_rounds'] as const;
-/** What becomes of the whole run where it does not pass: the cases are back in the workbooks they passed in one by one, with the plans that passed there, and those are delivered. A workbook of several that has passed as a whole stays. */
+/**
+ * What becomes of the whole run where it does not pass: the cases are back in the workbooks they passed in one by one, with the plans that passed there, and those are delivered. A workbook of several that has passed as a whole stays, with all
+ * the cases that went into it: where one has left, it would be lost although it had passed.
+ */
 async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['result']>, why?: NotWhole, ran: Ran = new Map()): Promise<void> {
-  const run = state.whole!, went = state.cases.filter((c) => run.apart[c.k] !== undefined), { whole } = await settled(went.filter((c) => c.stage === 'ready'), ran), passed = new Set([...whole.keys()].map((c) => c.part));
+  const run = state.whole!, went = state.cases.filter((c) => run.apart[c.k] !== undefined), partOf = (c: CaseState): number => run.apart[c.k]!.part, { whole } = await settled(went.filter((c) => c.stage === 'ready'), ran);
+  const passed = new Set([...whole.keys()].map(partOf).filter((part) => went.every((c) => partOf(c) !== part || whole.has(c))));
   for (const [c, dir] of whole) { c.passed_in = dir; c.whole = true; }
   for (const c of went) {
     const was = run.apart[c.k]!;
-    if (passed.has(was.part)) continue;
+    if (passed.has(partOf(c))) continue;
     if (c.defect_ruled?.length) (run.ruled ??= {})[c.k] = c.defect_ruled;
     const plan = await readFile(was.plan);
     for (const file of [readyFile(c), writerFile(c)]) { await mkdir(dirname(file), { recursive: true }); await replaceFile(file, plan); }
@@ -2437,7 +2441,7 @@ async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['re
     // The rounds it used since are those of the run that is given up, and go with it.
     for (const key of COUNTED) { const used = run.used?.[c.k]?.[key]; if (used === undefined) delete c[key]; else c[key] = used; }
   }
-  const stays = new Set(await Promise.all([...new Set(whole.values())].map(async (dir) => { const index = await readJson(join(dir, 'index.json')); return isRecord(index) ? String(index.run) : ''; })));
+  const stays = new Set(await Promise.all([...new Set([...whole].flatMap(([c, dir]) => (passed.has(partOf(c)) ? [dir] : [])))].map(async (dir) => { const index = await readJson(join(dir, 'index.json')); return isRecord(index) ? String(index.run) : ''; })));
   state.whole_aside = [...new Set([...(state.whole_aside ?? []), ...[...await wholeMerges(state)].filter((merge) => !stays.has(merge))])];
   run.result = result;
   if (why) run.why = why;
