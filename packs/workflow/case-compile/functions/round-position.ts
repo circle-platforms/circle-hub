@@ -78,7 +78,7 @@ export interface StateView {
 }
 
 export interface ReturnRow {
-  k: string; autoid: string; /** The plan index: the name of the case's plan file and of its notes file. */ index: string;
+  k: string; autoid: string; title: string; /** The plan index: the name of the case's plan file and of its notes file. */ index: string;
   verdict: string; failed: boolean; unjudged: boolean;
   /** Whether the row has device output to read (a log or a session), which a failure note has to quote. */ output: boolean;
   /** The log of the row, relative to its returns directory, or null. */ log: string | null;
@@ -125,7 +125,7 @@ export interface Position {
     /** Where the plans are collected to next: a collection never goes into a directory that holds one. */
     plans: { dir: string; latest?: string };
     /** The merge of the batch the round is at. `batch` is its number when the compile has more than one: the merge tool is given it. */
-    merge: { dir: string; run: string | null; refused: string | null; in_progress?: boolean; /** The merge run of a merge that is under way: the Hub may have sent its workbook to the devices. */ started?: string; batch?: number; /** Its cases that do not run with it, where it goes to the devices while others are still written. */ without?: string[]; /** Those of them that are still written. */ unwritten?: string[]; /** While others are still written: the batch that was asked about can go to the devices as it is now. */ can_go?: true; /** While this batch is on the devices: the next one of the round, whose merge has not begun. */ ahead?: { dir: string; batch: number; without?: string[] } };
+    merge: { dir: string; run: string | null; refused: string | null; in_progress?: boolean; /** The merge run of a merge that is under way: the Hub may have sent its workbook to the devices. */ started?: string; batch?: number; /** How many cases run with it. */ cases?: number; /** Its cases that do not run with it, where it goes to the devices while others are still written. */ without?: string[]; /** Those of them that are still written. */ unwritten?: string[]; /** While others are still written: the batch that was asked about can go to the devices as it is now. */ can_go?: true; /** While this batch is on the devices: the next one of the round, whose merge has not begun. */ ahead?: { dir: string; batch: number; without?: string[] } };
     /** The merge run of every round that has one, oldest first. */
     merge_runs: string[];
     /** What the Hub said of the merge of the batch the round is at, where it gave no judgement of it: the batch is to be taken apart (tools/pipeline.ts apart). */
@@ -637,7 +637,7 @@ export async function position(input: { state: string; open: string; recomposeDi
     return { whole: { cases: [...byCase.values()].filter((found) => found.dir === dir).length, ...(before ? { before } : {}) } };
   };
   const rowOf = (c: CaseView, row: Record<string, unknown>, dir: string, of?: { plan_dir: string; item_file: string }): ReturnRow => ({
-    k: c.k, autoid: c.autoid, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row),
+    k: c.k, autoid: c.autoid, title: c.title, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row),
     output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
     log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(state.plan_dir, c), ...of, round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })), ...standing(c, dir),
   });
@@ -662,10 +662,10 @@ export async function position(input: { state: string; open: string; recomposeDi
       if (!found || !row) {
         const unsentDir = unsentCaseDir.get(c.autoid);
         if (unsentDir !== undefined) {
-          rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'not_dispatched', failed: false, unjudged: true, output: false, log: null, returns: unsentDir, item_file: itemFile(state.plan_dir, c), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
+          rows.push({ k: c.k, autoid: c.autoid, title: c.title, index: c.plan.index, verdict: 'not_dispatched', failed: false, unjudged: true, output: false, log: null, returns: unsentDir, item_file: itemFile(state.plan_dir, c), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
           continue;
         }
-        rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'missing', failed: true, unjudged: false, output: false, log: null, returns: done.dir, item_file: itemFile(state.plan_dir, c), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
+        rows.push({ k: c.k, autoid: c.autoid, title: c.title, index: c.plan.index, verdict: 'missing', failed: true, unjudged: false, output: false, log: null, returns: done.dir, item_file: itemFile(state.plan_dir, c), round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })) });
         continue;
       }
       rows.push(rowOf(c, row, found.dir));
@@ -705,7 +705,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       excluded: count('ready') || everyRun.length ? out.map(leftOut) : await Promise.all(out.map((c) => outWithCause(state, c))),
       reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
-      merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}), ...(busy && input.batch !== undefined && without(at) !== undefined ? { can_go: true as const } : {}), ...(without(at)?.length ? { without: without(at)!, ...(unwritten(at).length ? { unwritten: unwritten(at) } : {}) } : {}), ...(ahead !== undefined && latestPlanDir !== undefined ? { ahead: { dir: dirOfBatch(round, MERGE_PREFIX, 1, ahead), batch: ahead, ...(without(ahead)?.length ? { without: without(ahead)! } : {}) } } : {}) },
+      merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}), cases: state.cases.filter((c) => runsNow(c) && (!batched || casesOfRow(listed, at).includes(c.autoid))).length, ...(busy && input.batch !== undefined && without(at) !== undefined ? { can_go: true as const } : {}), ...(without(at)?.length ? { without: without(at)!, ...(unwritten(at).length ? { unwritten: unwritten(at) } : {}) } : {}), ...(ahead !== undefined && latestPlanDir !== undefined ? { ahead: { dir: dirOfBatch(round, MERGE_PREFIX, 1, ahead), batch: ahead, ...(without(ahead)?.length ? { without: without(ahead)! } : {}) } } : {}) },
       merge_runs: everyRun,
       ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: gone.includes(c) ? '用户不再认定是设备的缺陷' : decided.includes(c) ? '用户已经写了决定' : c.excluded ?? '', ...(decided.includes(c) ? { decided: true as const } : {}) })) } : {}), ...(undecided ? { undecided } : {}), ...(since.length ? { ruled_since: since.map((c) => c.k) } : {}),
       delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },

@@ -217,12 +217,14 @@ export interface PipelineState {
   /** hosts: every host a plan can use. A state of 3.42 has three of them here and all of them in packages. */
   host_reads?: { booking: string; inventory: string; bed?: string; hosts: string[]; packages?: string[]; files: Record<string, string>; asked: Record<string, number>; tries?: Record<string, number> };
 }
-/** `autoid`: the mind map's id of the case the task is for; a display names the subagent by it. `lacks`, of a writer: the kinds of checks that a plan can name and the executor of the run does not have, where there are any. */
-export interface Action { label: string; subagent_type: string; description: string; autoid?: string; lacks?: string[] }
+/** `autoid` and `title`: the case the task is for, as the mind map has it; a display names the subagent and the case by them. `lacks`, of a writer: the kinds of checks that a plan can name and the executor of the run does not have, where there are any. */
+export interface Action { label: string; subagent_type: string; description: string; autoid?: string; title?: string; lacks?: string[] }
 export interface Step {
   actions: Action[]; running: string[]; ready: string[]; stopped: Array<{ label: string; reason: string }>; queued: number; all_done: boolean; message: string;
   /** By stage, the cases that will still be handed a task of that stage: those not there yet. The tasks in `actions` and those at work are not counted. */
   pending: { recompose: number; write: number; audit: number };
+  /** How far the round is: the cases that run in it, those of them whose recomposition is over, and those whose plan is finished. */
+  progress: { of: number; recomposed: number; written: number };
   /** A checked draft kept for a writer that is dispatched again: the label of the assignment and the copy's path. */
   waiting?: Array<{ label: string; reason: string }>;
   /** Set by a renewal that had nothing to open: the compile goes on as it stands. */
@@ -244,10 +246,14 @@ export type RunTool = (skill: string, tool: string, args: string[], stdin?: stri
 const RECOMPOSER = 'case-compile:compile-recomposer', WRITER = 'case-compile:compile-writer', AUDITOR = 'case-fidelity:fidelity-auditor';
 const NOTE_CHARS = 1500, FOUND_CHARS = 700;
 const label = (stage: 'recompose' | 'write' | 'audit', k: string) => `${stage === 'recompose' ? '重组' : stage === 'write' ? '编写' : '审计'} ${k}`;
-const taskFor = (c: CaseState, stage: 'recompose' | 'write' | 'audit', subagent_type: string, description: string): Action => ({ label: label(stage, c.k), subagent_type, description, ...(c.autoid ? { autoid: c.autoid } : {}) });
+const taskFor = (c: CaseState, stage: 'recompose' | 'write' | 'audit', subagent_type: string, description: string): Action => ({ label: label(stage, c.k), subagent_type, description, ...(c.autoid ? { autoid: c.autoid } : {}), ...(c.title ? { title: c.title } : {}) });
 const RUNNING: Stage[] = ['recomposing', 'writing', 'auditing'];
 /** What a tool said. The answer of a plan check with a dozen problems is longer than a task or a state should carry: what is cut says that it was. */
 export const words = (run: ToolRun) => { const all = `${run.stderr.trim()}\n${run.stdout.trim()}`.trim(); return all.length > NOTE_CHARS ? `${all.slice(0, NOTE_CHARS)}… [${all.length - NOTE_CHARS} more characters]` : all; };
+
+const NAMED = 5, TITLE_CHARS = 24;
+/** Cases as people know them: by the number of the mind map, and by the title too where they are one or two. The compile's own numbers for them (k) stand in no sentence that people read. */
+const byNumber = (cases: readonly CaseState[]): string => `用例 ${cases.slice(0, NAMED).map((c) => (cases.length < 3 && c.title ? `${c.autoid} ${c.title.length > TITLE_CHARS ? `${c.title.slice(0, TITLE_CHARS - 1)}…` : c.title}` : c.autoid)).join('、')}${cases.length > NAMED ? ` 等 ${cases.length} 条` : ''}`;
 
 export function spawnTool(skillsRoot: string): RunTool {
   return (skill, tool, args, stdin) => new Promise((done) => {
@@ -1717,6 +1723,7 @@ export function summary(state: PipelineState, actions: Action[]): Step {
   const before = (...stages: Stage[]) => state.cases.filter((c) => stages.includes(c.stage)).length;
   const pending = { recompose: before('queued'), write: before('queued', 'recomposing', 'accepted') - state.cases.filter((c) => c.after_record?.plan).length, audit: before('queued', 'recomposing', 'accepted', 'writing') + state.cases.filter(auditWaits).length };
   const waiting = state.cases.filter((c) => c.pending && c.stage !== 'stopped' && c.stage !== 'ready').map((c) => ({ label: c.stage === 'accepted' ? c.k : label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k), reason: c.pending! }));
+  const round = state.cases.filter((c) => c.stage !== 'excluded' && inRun(c) && c.passed_before === undefined), progress = { of: round.length, recomposed: round.filter((c) => c.stage !== 'queued' && c.stage !== 'recomposing').length, written: round.filter((c) => c.stage === 'ready').length };
   const taken = state.cases.filter((c) => handInWaits(c) && c.after_record?.unanswered !== undefined), away = state.cases.filter((c) => c.stage === 'accepted' && c.hub_away !== undefined);
   const unanswered = [...taken.map((c) => ({ label: label('recompose', c.k), reason: c.after_record!.unanswered! })), ...away.map((c) => ({ label: label('write', c.k), reason: c.hub_away! }))];
   const message = [
@@ -1731,7 +1738,7 @@ export function summary(state: PipelineState, actions: Action[]): Step {
     taken.length ? `${taken.length} 条沿用的重组记录 Hub 还没有答复` : '',
     away.length ? `${away.length} 条在等 Hub 恢复，还没有开始编写` : '',
   ].filter(Boolean).join('，');
-  return { actions, running, ready, stopped, queued, all_done: allDone, message, pending, ...(waiting.length ? { waiting } : {}), ...(unanswered.length ? { unanswered } : {}), ...(excluded.length ? { excluded } : {}) };
+  return { actions, running, ready, stopped, queued, all_done: allDone, message, pending, progress, ...(waiting.length ? { waiting } : {}), ...(unanswered.length ? { unanswered } : {}), ...(excluded.length ? { excluded } : {}) };
 }
 
 const withSettled = async (state: PipelineState, step: Step): Promise<Step> => { const { settled, partly } = await batchesToSend(state); return { ...step, ...(settled.length ? { settled } : {}), ...(partly.length ? { partly } : {}) }; };
@@ -2391,7 +2398,7 @@ async function openVolume(state: PipelineState, open: Record<string, unknown>, i
   const step = summary(state, actions);
   const list = (cases: readonly CaseState[]): string => cases.map((c) => c.k).join('、');
   const message = together
-    ? `第 ${together.n} 次整份执行：${members.length} 条用例合成 ${new Set(members.map((c) => c.part)).size} 份自动化用例 Excel，从头到尾执行一遍${anew.cases.length ? `；上一次没有通过的 ${anew.cases.length} 条先重新编写（${list(anew.cases)}）` : ''}${out.length ? `；${out.length} 条不放进（${list(out)}）` : ''}${whole.size ? `；${whole.size} 条所在的 Excel 已经整份通过，不再执行` : ''}。新开脚本编写运行 ${opened.target}（${opened.openFile}）${regated ? `，${regated} 条重新检查和审核` : ''}。${step.message}`
+    ? `第 ${together.n} 次把全部用例合在一起执行：${members.length} 条用例合成 ${new Set(members.map((c) => c.part)).size} 份 Excel${anew.cases.length ? `；上次没有通过的 ${anew.cases.length} 条先重新编写（${byNumber(anew.cases)}）` : ''}${out.length ? `；${out.length} 条不放进（${byNumber(out)}）` : ''}${whole.size ? `；${whole.size} 条所在的 Excel 已经全部通过，不再执行` : ''}`
     : `第 ${n} 次交付用的测试执行：${out.length ? `${out.length} 条不放进自动化用例 Excel（${list(out)}），` : ''}${once.length ? `${once.length} 条第一次没有通过，连同它那一份再执行一次（${list(once)}），` : ''}${anew.cases.length ? `${anew.cases.length} 条以前通过过、整份执行两次没有通过，重新编写（${list(anew.cases)}），` : ''}${whole.size ? `${whole.size} 条所在的 Excel 已经整份通过，不再执行，` : ''}${carried.length} 条已原样沿用到新开的脚本编写运行 ${opened.target}（${opened.openFile}）${regated ? `，${regated} 条重新检查和审核` : ''}。${step.message}`;
   return { ...step, message, round: n, carried, reworked: anew.cases.map((c) => c.k), gave_up: out.filter((c) => c.gave_up).map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
@@ -2450,7 +2457,9 @@ async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['re
   state.volume = { n: state.volume?.n ?? 0, result: 'passed' };
 }
 /** What is delivered of a whole run that was given up, for people. */
-const deliveredThen = (state: PipelineState): string => `不再整份执行：${state.whole?.passed ? `整份通过的 ${state.whole.passed} 份照这样交付，其余用例` : ''}交付此前分别执行通过的 Excel`;
+const deliveredThen = (state: PipelineState): string => `不再合在一起执行，${state.whole?.passed ? `已经全部通过的 ${state.whole.passed} 份照这样交付，其余用例` : ''}${APART}`;
+/** What is delivered where the cases do not run in one workbook. */
+const APART = '用各份分开执行时通过的 Excel 交付';
 const listed = (cases: readonly CaseState[]): string => cases.map((c) => c.k).join('、');
 /** Whether a workbook of the whole run has no case left when these leave. Its cases had passed in workbooks of their own, and those are delivered then (leaveWhole). */
 function emptiesWhole(state: PipelineState, out: readonly CaseState[]): boolean {
@@ -2468,7 +2477,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   const ready = state.cases.filter((c) => c.stage === 'ready'), busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${listed(busy)}）；等它们结束再整份执行`, '等待所有条目走完流水线后再试');
   const back = await lastRun(state), { whole, again } = await settled(ready, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map());
-  const none = (why: NotWhole): Step => { state.whole = { n: 0, from: 0, apart: {}, missed: [], written: [], result: 'none', why }; return { ...summary(state, []), message: `${whyNotWhole(why)}各份 Excel 照执行通过的样子交付` }; };
+  const none = (why: NotWhole): Step => { state.whole = { n: 0, from: 0, apart: {}, missed: [], written: [], result: 'none', why }; return { ...summary(state, []), message: `${whyNotWhole(why)}${APART}` }; };
   // A workbook that never passed as a whole is not delivered, and the others run together without its cases.
   const members = ready.filter((c) => whole.has(c)), dirs = [...new Set(whole.values())];
   if (dirs.length < 2) return none({ kind: 'batches' });
@@ -2489,7 +2498,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   if (members.some((c) => handInBatch(state, c) > 1)) {
     const said = await recomposeTogether(state, open, members, g);
     if (said === null) state.recomposed_together!.planned = { of, plan };
-    return said === null ? { ...summary(state, []), message: '全部用例的重组记录已经交到同一个用例重组运行，下一步开整份执行的运行' } : none({ kind: 'refused', said: said.slice(0, NOTE_CHARS) });
+    return said === null ? { ...summary(state, []), message: '全部用例的重组结果已经合到一起' } : none({ kind: 'refused', said: said.slice(0, NOTE_CHARS) });
   }
   const run: NonNullable<PipelineState['whole']> = { n: 0, from: (state.plan_history?.length ?? 0) + 1, apart: {}, used: {}, missed: [], written: [], ...(why ? { why } : {}), ...(workbooks.length > 1 ? { split: apart } : {}) }, kept = join(workRoot(state), WHOLE_PLANS_DIRECTORY);
   let part = lastNumber(state, batchRows(state, open));
@@ -2516,7 +2525,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
     // The Hub has refused to put these cases into one run: that would be so at every launch, and the workbooks have passed. Any other failure (a booking that is over, a Hub that does not answer) stops the launch, and the next one asks again.
     if (!(error instanceof ExitFailure) || !('turned_down' in error)) throw error;
     await leaveWhole(state, 'none', { kind: 'refused', said: error.fact });
-    return done(`${whyNotWhole(state.whole!.why!, wholeBooks(state.whole!))}各份 Excel 照执行通过的样子交付。Hub 的答复：${error.fact.slice(0, NOTE_CHARS)}`);
+    return done(`${whyNotWhole(state.whole!.why!, wholeBooks(state.whole!))}${APART}`);
   }
 }
 /**
@@ -2527,7 +2536,7 @@ export async function endWhole(state: PipelineState, open: Record<string, unknow
   const run = wholeUnderWay(state);
   if (!run) throw new CallFailure('invalid_parameters', '现在没有进行中的整份执行', '按 pipeline.ts position 给出的下一步做');
   const refused = end.refused === undefined ? undefined : await refusedCases(state, end.refused);
-  if (refused && [...refused].every(([c, { workbook }]) => !workbook && run.written.includes(c.k))) return reopen(state, open, end.refused, g);
+  if (refused && [...refused].every(([c, { workbook }]) => !workbook && run.written.includes(c.k))) return { ...await reopen(state, open, end.refused, g), message: `${refused.size} 条新写的自动化用例没有通过 Hub 检查，要重新编写（${byNumber([...refused.keys()])}）` };
   const answer = end.unjudged === undefined ? undefined : await readJson(end.unjudged).catch(() => null), said = (end.said ?? (refused ? [...refused.values()][0]!.words : isRecord(answer) ? String(answer.said ?? '') : '')).slice(0, NOTE_CHARS);
   const back = await lastRun(state), why: NotWhole = end.cut ? { kind: 'cut', limit: jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null)) } : { kind: 'refused', said };
   const ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map();
@@ -2538,7 +2547,7 @@ export async function endWhole(state: PipelineState, open: Record<string, unknow
     for (const c of state.cases) if (run.apart[c.k] !== undefined && missed.has(c.autoid) && !run.missed.includes(c.k)) run.missed.push(c.k);
   }
   await leaveWhole(state, run.n > 1 || end.cut ? 'failed' : 'none', why, ran);
-  return { ...summary(state, []), message: `${whyNotWhole(why, wholeBooks(run))}${said ? `Hub 的答复：${said}` : ''}` };
+  return { ...summary(state, []), message: `${whyNotWhole(why, wholeBooks(run))}${APART}` };
 }
 
 /** The note a folder keeps of the analysis of a case. */
@@ -2683,9 +2692,9 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     if (unsentOut.length) {
       const why: NotWhole = { kind: 'unsent', said: unsentByCase.get(unsentOut[0]!.autoid)!.slice(0, NOTE_CHARS) };
       await leaveWhole(state, together.n > 1 ? 'failed' : 'none', why, ran);
-      return done(`${whyNotWhole(why, wholeBooks(together))}原因：${why.said}`);
+      return done(`${whyNotWhole(why, wholeBooks(together))}原因：${why.said}。${APART}`);
     }
-    if (!notPassed.length) { state.volume!.result = 'passed'; return done(`${here.length} 条用例在同一次测试执行里全部通过`); }
+    if (!notPassed.length) { state.volume!.result = 'passed'; return done(`${here.length} 条用例合在一起执行，全部通过`); }
     together.not_passed = (together.not_passed ?? 0) + 1;
     for (const c of missed) if (!together.missed.includes(c.k)) together.missed.push(c.k);
     const ruledOff = await ruledDefects(state, failed), notes = new Map(await Promise.all(failed.map(async (c) => [c, notesDir ? await noteOfRound(c, notesDir) : undefined] as const)));
@@ -2696,7 +2705,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     const ruling = await notDecided(judged.length ? await inConflict(state, judged, ran, notesDir, g) : new Map()), again = judged.filter((c) => !ruling.has(c) && usedRounds(c) < MAX_ROUNDS), out = [...ruledOff.keys(), ...judged.filter((c) => !again.includes(c))];
     if (together.n >= MAX_WHOLE_RUNS || emptiesWhole(state, out)) {
       await leaveWhole(state, 'failed', undefined, ran);
-      return done(`第 ${together.not_passed} 次整份执行没有全部通过（${[...(missed.length ? [`没有通过：${listed(missed)}`] : []), ...(notPassed.length > missed.length ? [`${notPassed.length - missed.length} 条没有执行到`] : [])].join('；')}），${deliveredThen(state)}`);
+      return done(`第 ${together.not_passed} 次把全部用例合在一起执行，${[...(missed.length ? [`${missed.length} 条没有通过（${byNumber(missed)}）`] : []), ...(notPassed.length > missed.length ? [`${notPassed.length - missed.length} 条没有执行到`] : [])].join('，')}；${deliveredThen(state)}`);
     }
     for (const c of again) if (!together.written.includes(c.k)) together.written.push(c.k);
     const ranAs = together.not_passed;
@@ -2823,7 +2832,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   // Of the run of all cases, as after one that failed (rework): four cases of a joint workbook failed in it, no writer left a new plan for any, and the compile ended with nothing delivered of what had passed.
   if (emptiesWhole(state, out)) {
     await leaveWhole(state, 'failed', undefined, ran);
-    return { ...summary(state, []), message: `${halted.length ? `停下的 ${halted.length} 条（${list(halted)}）没有能执行的自动化用例，` : ''}${deliveredThen(state)}` };
+    return { ...summary(state, []), message: `${halted.length ? `${halted.length} 条没有可以执行的自动化用例（${byNumber(halted)}）；` : ''}${deliveredThen(state)}` };
   }
   // Nothing else is left to run in this round, and it ends with what is back. No run is opened, and what passed before a renewal is left out of the round all the same.
   if (!members.length && (failedNow.length || ready.some((c) => c.failed_in !== undefined))) {
@@ -2889,7 +2898,7 @@ export async function takeApart(state: PipelineState, openFile: string, file: st
   const members = state.cases.filter((c) => c.stage === 'ready' && inRun(c) && inBatch.has(c.autoid)), said = new Map<string, string[]>();
   if (!members.length) throw new CallFailure('invalid_parameters', `--unjudged ${file} 说的第 ${String(value.batch ?? 1)} 批没有就绪的用例`, '检查这份文件和当前轮次的创建运行记录');
   for (const one of value.cases.filter(isRecord)) said.set(String(one.item), [...new Set([...(said.get(String(one.item)) ?? []), String(one.words ?? '')])].filter(Boolean));
-  const answer = (c: CaseState): string => (said.get(c.plan.item)?.join('；') || String(value.said ?? '') || '没有说明原因').slice(0, NOTE_CHARS), list = (cases: readonly CaseState[]) => cases.map((c) => c.k).join('、');
+  const answer = (c: CaseState): string => (said.get(c.plan.item)?.join('；') || String(value.said ?? '') || '没有说明原因').slice(0, NOTE_CHARS);
   const parts = rows.filter((one) => cutAs(one) === cutAs(row!)), came = await mergedBatches(roundDirectory(state.plan_dir), state.plan_run), none = !parts.some((one) => came.has(Number(one.batch)));
   if (members.length === 1) {
     const [c] = members as [CaseState], whole = new Set(parts.flatMap((one) => (Array.isArray(one.cases) ? one.cases : []))), alone = state.cases.filter((one) => one.stage === 'excluded' && one.stop_kind === 'hub_unjudged' && whole.has(one.autoid));
@@ -2897,14 +2906,14 @@ export async function takeApart(state: PipelineState, openFile: string, file: st
     for (const one of waits) stop(one, answer(one), 'hub_unjudged');
     // The round goes on without them. Where they were the last ones, there is no round left: they are dealt with as any case that stopped (reopen).
     if (state.cases.some((other) => other.stage === 'ready' && inRun(other))) for (const one of waits) exclude(one, stopWords(one.stop_kind, one.stopped));
-    return { ...summary(state, []), message: `用例 ${c.k} 单独交给 Hub 检查，两次都没有得到结论${waits.length > 1 ? `。它所在的那一批没有一条得到过结论：剩下的 ${waits.length} 条（${list(waits)}）不再逐条交给 Hub，` : '，'}先不放进这一轮，写好的自动化用例留着；其余的接着做。Hub 的答复：${answer(c)}` };
+    return { ...summary(state, []), message: `Hub 两次都没有给出${byNumber([c])} 的检查结论，先放下${waits.length > 1 ? `，和它同一份的其余 ${waits.length - 1} 条也没有结论，一起放下（${byNumber(waits.filter((one) => one !== c))}）` : ''}；继续处理其他用例` };
   }
   const open_ = members.filter((c) => !said.size || said.has(c.plan.item)), correct = members.filter((c) => !open_.includes(c)), half = Math.ceil(members.length / 2), probe = row!.of !== undefined && none ? members[(state.plan_history?.length ?? 0) % members.length] : undefined;
   const halves = correct.length ? [correct, open_] : probe ? [[probe], members.filter((c) => c !== probe)] : [members.slice(0, half), members.slice(half)];
   let number = lastNumber(state, rows);
   for (const cases of halves) { number++; for (const c of cases) c.part = number; }
   await listParts(state, open, openFile);
-  return { ...summary(state, []), message: `第 ${String(value.batch ?? 1)} 批交给 Hub 检查，两次都没有得到结论，拆开分别检查：${halves.map((cases) => `第 ${cases[0]!.part} 批 ${cases.length} 条（${list(cases)}）`).join('、')}。别的批次不受影响` };
+  return { ...summary(state, []), message: `Hub 两次都没有给出第 ${String(value.batch ?? 1)} 份的检查结论，分成${halves.map((cases) => `第 ${cases[0]!.part} 份（${cases.length} 条）`).join('和')}分别检查` };
 }
 
 /**
@@ -2924,7 +2933,7 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再接着做`, '等待所有条目走完流水线后再试');
   const back = await lastRun(state), { whole, again } = await settled(ready, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map());
-  if (!due.length || again.length) return { ...summary(state, []), kept: true, message: due.length ? `还有 ${again.length} 条用例的自动化用例 Excel 没有整份通过，等着的 ${due.length} 条这次不接着做` : ruledNow.length ? `${ruledNow.length} 条用户已认定是设备的缺陷，不再重新编写（${ruledNow.map((c) => c.k).join('、')}）` : '没有等着接着做的用例' };
+  if (!due.length || again.length) return { ...summary(state, []), kept: true, message: due.length ? `先放下的 ${due.length} 条这次不处理，还有 ${again.length} 条用例所在的 Excel 没有全部通过` : ruledNow.length ? `${ruledNow.length} 条您已认定是设备的缺陷，不再重新编写（${byNumber(ruledNow)}）` : '没有先放下的用例' };
   let n = 1;
   while (existsSync(join(workRoot(state), `reopen-${n}`))) n++;
   const base = join(workRoot(state), `reopen-${n}`), others = state.cases.filter((c) => !due.includes(c)).map((c) => c.autoid), plans = due.filter((c) => c.stop_kind === 'hub_unjudged'), handedIn: CaseState[] = [];
@@ -2977,10 +2986,10 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
     else c.stage = 'queued';
   }
   const actions: Action[] = [];
-  const { carried, regated } = await takeCarried(state, plans, carriedBy, g, actions, undefined, handedIn);
+  await takeCarried(state, plans, carriedBy, g, actions, undefined, handedIn);
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
-  const step = summary(state, actions), waited = due.filter((c) => !anew.includes(c)), list = (cases: readonly CaseState[]): string => cases.map((c) => c.k).join('、');
-  return { ...step, message: `其余的用例都已结束${waited.length ? `，没有得到回答或判断的 ${waited.length} 条（${list(waited)}）从停下的地方接着做` : ''}${withdrawn.length ? `，用户不再认定是设备缺陷的 ${withdrawn.length} 条（${list(withdrawn)}）重新编写` : ''}${decided.length ? `，用户已经写了决定的 ${decided.length} 条（${list(decided)}）照决定重新编写` : ''}：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的自动化用例已原样沿用${regated ? `，${regated} 条重新检查和审核` : ''}。${step.message}` };
+  const waited = due.filter((c) => !anew.includes(c));
+  return { ...summary(state, actions), message: ['其他用例都已结束', ...(waited.length ? [`先放下的 ${waited.length} 条继续处理（${byNumber(waited)}）`] : []), ...(withdrawn.length ? [`您不再认定是设备缺陷的 ${withdrawn.length} 条重新编写（${byNumber(withdrawn)}）`] : []), ...(decided.length ? [`您写了决定的 ${decided.length} 条照决定重新编写（${byNumber(decided)}）`] : [])].join('；') };
 }
 
 /** What the next subagent of a case is told that comes back because the user has decided on it. */
@@ -3262,7 +3271,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   };
   const nobodyLeft = (): boolean => state.cases.every((c) => staysOut.has(c));
   const asItIs = (message: string): Step => { stayOut(); return { ...summary(state, []), message, kept: true }; };
-  const nothingToDo = (): string => { const out = [...staysOut].filter((c) => !ruledOff.has(c)), lack = out.filter((c) => lacking.includes(c)).length, wait = out.filter((c) => !lacking.includes(c) && !leftAsUnsupported(waitsNow.get(c)?.why ?? leftFor(c))).length, rest = out.length - lack - wait; return `没有要编译的用例，编译照原样留着：${[ruledOff.size && `${ruledOff.size} 条用户已认定是设备的缺陷`, rest && `${rest} 条设备不支持，手册或规格书也这样写明`, lack && `${lack} 条要等执行器有预期结果需要的检查`, wait && `${wait} 条等用户决定`].filter(Boolean).join('，')}`; };
+  const nothingToDo = (): string => { const out = [...staysOut].filter((c) => !ruledOff.has(c)), lack = out.filter((c) => lacking.includes(c)).length, wait = out.filter((c) => !lacking.includes(c) && !leftAsUnsupported(waitsNow.get(c)?.why ?? leftFor(c))).length, rest = out.length - lack - wait; return `没有需要继续编译的用例：${[ruledOff.size && `${ruledOff.size} 条您已认定是设备的缺陷`, rest && `${rest} 条设备不支持，手册或规格书也这样写明`, lack && `${lack} 条要等执行器有需要的检查`, wait && `${wait} 条等您决定`].filter(Boolean).join('，')}`; };
   if (nobodyLeft() && !launch.recompose && !lacking.length) return asItIs(nothingToDo());
   let base = '', opened: Awaited<ReturnType<typeof newPlanRun>>, tree: TreeTexts | null = null;
   for (;;) {
@@ -3288,7 +3297,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
       return asItIs(nothingToDo());
     }
     // The Hub was reading the same manuals again: the runs the compile has read them already.
-    if (await sameInputs([state.plan_dir, state.recompose_dir], [opened.planDir, opened.recompose.dir])) { await rm(base, { recursive: true, force: true }); return asItIs('手册、命令树和包都和这次编译用的相同，接着原来的编译做'); }
+    if (await sameInputs([state.plan_dir, state.recompose_dir], [opened.planDir, opened.recompose.dir])) { await rm(base, { recursive: true, force: true }); return asItIs('手册和命令树没有变化，继续原来的编译'); }
     // A conflict with a text of the manuals that is another one now is no conflict any more: the case is taken in again, as one that was ruled on.
     const gone: CaseState[] = [];
     for (const c of staysOut) { const quoted = ruledOff.has(c) || lacking.includes(c) ? undefined : await conflictOf(state, c); if (quoted !== undefined && underTree(quoted, trees, tree).changed.length) gone.push(c); }
@@ -3451,12 +3460,12 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const anew = records ? [...records.accepted.keys(), ...records.drafts.keys()].filter((c) => c.stage !== 'excluded' && !c.after_record?.taken).length : 0;
   // The plans of records taken along are judged by the commands that follow, a part in each: there can be more of them than one command has time for.
   if (!tree) await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
-  const step = summary(state, actions), at = (...stages: Stage[]): number => state.cases.filter((c) => stages.includes(c.stage) && !c.after_record?.plan).length, toWrite = at('queued', 'recomposing', 'accepted', 'writing'), toAudit = at('auditing');
+  const step = summary(state, actions), at = (...stages: Stage[]): number => state.cases.filter((c) => stages.includes(c.stage) && !c.after_record?.plan).length, toWrite = at('queued', 'recomposing', 'accepted', 'writing');
   const what = opened.recompose
-    ? `手册、命令树或用例重组工作流有了新版本：新开用例重组运行 ${opened.recompose.run} 和脚本编写运行 ${opened.target}（${opened.openFile}），${taken.length} 条用例引用的手册原文没有变，用例重组记录沿用、由 Hub 重新受理，其中 ${plansTaken} 条的自动化用例也沿用、重新检查，要审核的内容变了的重新审核${anew ? `；${anew} 条要重新做用例重组` : ''}`
-    : `编译工作流有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的自动化用例原样沿用、由 Hub 重新检查${regated ? `，${regated} 条重新检查和审核` : ''}`;
+    ? `手册、命令树或用例重组工作流已更新：${taken.length} 条用例沿用重组结果并重新检查，其中 ${plansTaken} 条的自动化用例也沿用${anew ? `；${anew} 条重新做用例重组` : ''}`
+    : `编译工作流已更新：${carried.length} 条写好的自动化用例沿用并重新检查${regated ? `，其中 ${regated} 条重新审核` : ''}`;
   const resting = state.cases.filter((c) => c.passed_before !== undefined).length, stillLacking = lacking.filter((c) => staysOut.has(c));
-  const message = `${what}${toAudit ? `（${toAudit} 条在等审核）` : ''}${resting ? `；${resting} 条以前测试执行正确、自动化用例没有改，审核通过后这一轮不执行，交付时整份验证` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${corrected.length ? `，其中 ${corrected.map((c) => c.k).join('、')} 引用的手册原文已经改了，不再等决定` : ''}${checkedNow.length ? `，其中 ${checkedNow.map((c) => c.k).join('、')} 需要的检查执行器现在有了` : ''}${withdrawn.size ? `，其中 ${[...withdrawn].map((c) => c.k).join('、')} 用户不再认定是设备的缺陷` : ''}${toAsk.length ? `；${toAsk.length} 条等作者或用户决定，不再编写（${toAsk.map((c) => c.k).join('、')}）` : ''}${refusedNow.length ? `；${refusedNow.length} 条设备不支持，手册或规格书也这样写明，不再编写（${refusedNow.map((c) => c.k).join('、')}）` : ''}${ruledOff.size ? `；${ruledOff.size} 条用户已认定是设备的缺陷，不再重新编写（${[...ruledOff.keys()].map((c) => c.k).join('、')}）` : ''}${stillLacking.length ? `；${stillLacking.length} 条的预期结果需要执行器还没有的检查，不再编写（${stillLacking.map((c) => c.k).join('、')}）` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的设备输出和分析重写` : ''}` : ''}。${step.message}`;
+  const message = `${what}${resting ? `；${resting} 条以前已经通过，交付前再执行一次` : ''}${back.length ? `；以前停下或没有放进编译的 ${back.length} 条重新加入` : ''}${corrected.length ? `，其中${byNumber(corrected)} 引用的手册原文已经改了，不再等决定` : ''}${checkedNow.length ? `，其中${byNumber(checkedNow)} 需要的检查执行器现在有了` : ''}${withdrawn.size ? `，其中${byNumber([...withdrawn])} 您不再认定是设备的缺陷` : ''}${toAsk.length ? `；${toAsk.length} 条等作者或您决定，不再编写（${byNumber(toAsk)}）` : ''}${refusedNow.length ? `；${refusedNow.length} 条设备不支持，手册或规格书也这样写明，不再编写（${byNumber(refusedNow)}）` : ''}${ruledOff.size ? `；${ruledOff.size} 条您已认定是设备的缺陷，不再重新编写（${byNumber([...ruledOff.keys()])}）` : ''}${stillLacking.length ? `；${stillLacking.length} 条需要执行器还没有的检查，不再编写（${byNumber(stillLacking)}）` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条按上次的设备输出和分析重新编写` : ''}` : ''}`;
   return { ...step, message };
 }
 

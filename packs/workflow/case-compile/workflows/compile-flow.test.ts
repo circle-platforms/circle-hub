@@ -36,6 +36,11 @@ const toolOf = (c: string): string => commandLine(c).replace(/^node ["'][^"']*\/
 const shape = (cs: string[]): string[] => cs.map((c) => { const t = toolOf(c), w = commandLine(c).slice(commandLine(c).indexOf(t) + t.length + 2).split(' '); return t === 'pipeline.ts' ? t + ' ' + w[0] : t; });
 const word = (c: string, name: string): string => { const f = wordsOf(commandLine(c)); return f[f.indexOf(name) + 1]!; };
 const readJson = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
+/** Cases as people read of them: by the number of the mind map, with the title where they are one or two. */
+const casesNamed = (...cases: number[]): string => '用例 ' + cases.map((n) => autoidOf(n) + (cases.length < 3 ? ' 合成用例 0' + n : '')).join('、');
+/** What people read of a batch whose returns are not waited for any more, of one that is left for the end of the writing, of a call without an answer, and while the Hub reads the manuals. */
+const NOT_WAITED_FOR = '这一份测试执行没有结果，不再等。', READING = '正在等 Hub 读完这个构建的手册和命令树';
+const leftForLater = (line: string): boolean => line.includes('有一份测试执行没有做完'), unansweredLine = (line: string): boolean => line.includes('没有得到回答，先放下');
 const failFirstTwo: Options = { verdict: (run) => (run < 3 ? 'fail' : 'pass'), slices: 1 };
 
 function assertMatchesWorkflowCommands(commands: readonly string[]): void {
@@ -327,7 +332,7 @@ test('a launch that finds the flow stopped at a dispatch the Hub did not send re
   assert.deepEqual([ranTool(second, 'submit-plans.ts'), ranTool(second, 'open-merge.ts'), world.resubmits.slice(3)], [1, 0, [{ run: MERGE_RUN, model: 'synthetic-model', plans: 'plans-1' }]], 'the plans go once, as they are, and nothing is merged again');
   assert.equal(word(resubmit, '--timeout-sec'), '480');
   assert.equal(world.labels[mark + second.indexOf(resubmit)], '正在重新提交自动化用例，上次没有发到设备');
-  assert.ok(world.logs.includes('上次停在没有发到设备的测试执行上，这次重新启动：已原样重新提交 1 次（' + MERGE_RUN + '），再读取设备输出'), world.logs.join('\n'));
+  assert.ok(world.logs.some((line) => line.endsWith('正在重新提交自动化用例：上次没有发到设备')), world.logs.join('\n'));
   assert.equal(readJson('compile-checkpoint.json').relaunch_resubmits[MERGE_RUN], 'returns-5');
 });
 
@@ -440,7 +445,7 @@ test('a launch under a newer pack that meets a run whose outcome the Hub does no
     assert.deepEqual([stopped.status, again.status, again.reason, inPipeline(w.commands, 'renew').length], ['stopped', 'stopped', stopped.reason, 0]);
     const done = await w.run(startArgs());
     assert.deepEqual([done.status, inPipeline(w.commands, 'renew').length, w.deviceRuns.n, w.resubmits.length], ['done', 1, 1, 0], String(done.reason));
-    assert.ok(w.logs.some((line) => line.startsWith('这一批没有结果可取，不再等，接着做：测试执行的结果未知，Hub 没有查清它在设备上做到了哪一步；请管理员在 Hub 上处置这次测试执行，处置以前这套测试环境不能再执行测试')), w.logs.join('\n'));
+    assert.ok(w.logs.some((line) => line.startsWith(NOT_WAITED_FOR)), w.logs.join('\n'));
   }
 });
 
@@ -634,7 +639,7 @@ test('a writer that used up its model requests has had its attempt: the plan it 
   assert.deepEqual(w.commands.filter((command) => command.includes(' --used-up ')).map((command) => word(command, '--finished')).sort(), ['编写 00', '编写 01', '编写 02']);
   assertMatchesWorkflowCommands(w.commands);
   assert.equal(done.reply, '合成回复', 'none of them is among those that handed back no result');
-  assert.ok(w.logs.includes('编写 01 的子代理用完了请求次数') && w.logs.every((line) => !line.includes('没有交回结果')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.startsWith('用例 ' + autoidOf(1) + ' 合成用例 01 的脚本编写用完了次数')) && w.logs.every((line) => !line.includes('没有得到回答')), w.logs.join('\n'));
 });
 
 test('writers and analysts that used up their requests say nothing of the model service: the launch goes on, and a case for which every writer ended so is left out when its rounds are used up', async () => {
@@ -682,11 +687,11 @@ test('a case whose writer names the check that an expected result needs and the 
   assert.deepEqual(await launch(), ['done', OUT, [1, 1, 1], '']);
   changed = ['pack'];
   assert.deepEqual(await launch(), ['done', OUT, [1, 1, 1], '']);
-  assert.ok(w.logs.some((line) => line.includes('2 条的预期结果需要执行器还没有的检查，不再编写（01、02）')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.includes('；2 条需要执行器还没有的检查，不再编写（' + casesNamed(1, 2) + '）')), w.logs.join('\n'));
 
   compares = true; fields.length = 0;
   assert.deepEqual(await launch(), ['done', Array(3).fill('ready'), [1, 2, 2], '']);
-  assert.ok(w.logs.some((line) => line.includes('其中 01、02 需要的检查执行器现在有了')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.includes('其中' + casesNamed(1, 2) + ' 需要的检查执行器现在有了')), w.logs.join('\n'));
   assert.deepEqual([fields.map((field) => Object.keys(field)), [1, 2].map((n) => (caseOf(n) as { lacks?: string }).lacks)], [Array(2).fill(['outcome', 'reason']), [undefined, undefined]], 'an executor that has every check leaves the hand-back as it was');
 });
 
@@ -720,8 +725,7 @@ test('a failed analysis brief is recorded and does not discard independently ava
   const failures = Object.entries(readJson('compile-checkpoint.json').idempotency).filter(([key]) => key.includes(':analysis_unavailable:'));
   assert.equal(failures.length, 1);
   assert.ok(String(failures[0]![1]).includes(fact));
-  const named = world.logs.flatMap((line) => /^失败分析 00 的任务简报没有生成，原因记在 (\S+)$/.exec(line)?.[1] ?? []);
-  assert.deepEqual([named.length, readFileSync(named[0] ?? '', 'utf8').includes(fact), world.logs.some((line) => line.includes(fact))], [1, true, false], 'the log says what did not happen and names the file with the words of the tool');
+  assert.deepEqual([world.logs.filter((line) => line.startsWith(casesNamed(0) + ' 的失败分析没有做成')).length, world.logs.some((line) => line.includes(fact))], [1, false], 'people read what did not happen, and the words of the tool are in the checkpoint');
   // The analyst hands back a code of the cause: which ones there are is a list, and what they are called in Chinese is for the report.
   const { attribution } = (asked[0] as { properties: Record<string, { enum?: string[]; description: string }> }).properties;
   assert.deepEqual(attribution!.enum, ATTRIBUTION); assertEnglish(attribution!.description);
@@ -779,7 +783,7 @@ test('a sentence for people with a word of the compile goes back once with that 
   assert.deepEqual([own.asked.length, own.kept.root_cause], [1, '脚本没有执行。']);
   const silent = await failing(['本轮没有执行。', null]);
   assert.deepEqual([silent.asked.length, silent.kept.root_cause], [2, '本轮没有执行。']);
-  assert.ok(silent.logs.includes('失败分析 00 的这一句没有改写，保留原来的'));
+  assert.ok(silent.logs.some((line) => line.includes(casesNamed(0) + ' 的失败原因没有改写成，用原来的句子')), silent.logs.join('\n'));
 });
 
 test('an analysis that got no answer is not recorded as made: a round in which none was answered stops the launch once, and the next launch asks again', async () => {
@@ -825,7 +829,7 @@ test('an analyst that gives no answer is not sent for again in the round, whethe
   assert.deepEqual(failures, ['.:analysis_unavailable:04:1']);
   assert.deepEqual(readJson('pipeline.json').cases.map((c: { prior: Array<{ notes?: string }> }) => c.prior[0]!.notes), ['notes', undefined, 'notes', undefined, undefined]);
   // The user is told of them by name, in the log and in the last reply.
-  assert.ok(world.logs.includes('失败分析结束：2 条已记下，01、03、04 未取得可接收的结论'), world.logs.join('\n'));
+  assert.ok(world.logs.some((line) => line.includes('失败分析已结束：2 条有结论，3 条没有（用例 ' + [1, 3, 4].map(autoidOf).join('、') + '）')), world.logs.join('\n'));
   assert.ok(String(result.reply).endsWith(`子代理：失败分析 2 个。它们处理的测试用例：${silent.join('、')}。`), String(result.reply));
 });
 
@@ -866,17 +870,15 @@ test('failure analysis notes leave out a passage that is not the device\'s, keep
   const failures = Object.entries(readJson('compile-checkpoint.json').idempotency).filter(([key]) => key.includes(':analysis_unavailable:'));
   assert.equal(failures.length, 0, 'the conclusion is kept: only the passage that did not hold is left out');
   assert.deepEqual(readJson(join('notes', '00.json')).cases[autoidOf(0)], { judged: good.judged, cause: good.cause, remedy: good.remedy, round: 1 });
-  const partial = wRefused.logs.flatMap((line) => /的结论已收下，其中“证据”没有通过检查，已去掉，原因记在 (\S+)$/.exec(line)?.[1] ?? []);
-  assert.equal(partial.length, 1, JSON.stringify(wRefused.logs));
-  assert.match(readFileSync(partial[0]!, 'utf8'), /evidence: the passage is not/);
+  assert.equal(wRefused.logs.filter((line) => line.includes(casesNamed(0) + ' 的失败分析已完成，其中的“证据”没有通过检查，没有采用')).length, 1, JSON.stringify(wRefused.logs));
+  assert.match(readFileSync(join('analysis', '00.hints.json'), 'utf8'), /evidence: the passage is not/);
   assert.ok(!wRefused.logs.some((line) => line.includes('the passage is not')), 'the reason in English is for the analyst and the next writer, not for the people who read the log');
 
-  // A conclusion the tool refuses as a whole: the log names the file with its words too.
+  // A conclusion the tool refuses as a whole: its words are in the checkpoint.
   const wBare = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: () => ({ ...good, judged: ' ' }) });
   assert.equal((await wBare.run(startArgs())).status, 'done');
-  const whole = wBare.logs.flatMap((line) => /^失败分析 00 的结论未收下，原因记在 (\S+)$/.exec(line)?.[1] ?? []);
-  assert.equal(whole.length, 1, JSON.stringify(wBare.logs));
-  assert.match(Object.entries(readJson(whole[0]!).idempotency).find(([key]) => key.includes(':analysis_unavailable:'))![1] as string, /^失败分析 00 的结论未收下：Invalid parameters: /);
+  assert.equal(wBare.logs.filter((line) => line.includes(casesNamed(0) + ' 的失败分析没有做成')).length, 1, JSON.stringify(wBare.logs));
+  assert.match(Object.entries(readJson('compile-checkpoint.json').idempotency).find(([key]) => key.includes(':analysis_unavailable:'))![1] as string, /^失败分析 00 的结论未收下：Invalid parameters: /);
 
   const odd = { judged: '无结论：含\'单引号\'"双引号"\\斜杠😀\n换行\t制表', cause: 'it\'s 😀', remedy: '$HOME `echo` %HUB_TOKEN%', evidence: LOG_LINE };
   const wOdd = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: () => odd });
@@ -1022,7 +1024,7 @@ test('while a batch is on the devices the next one is made ready up to its merge
   const gone = await again.run(startArgs());
   assert.equal(gone.status, 'done', String(gone.reason ?? ''));
   assert.ok(steps(again).indexOf('merge 2') < steps(again).lastIndexOf('wait returns-1'));
-  assert.ok(again.logs.some((line) => line.startsWith('提前准备第 2 批没有做完')), again.logs.join('\n').slice(0, 2000));
+  assert.ok(again.logs.some((line) => line.startsWith('第 2 份还没有准备好')), again.logs.join('\n').slice(0, 2000));
 });
 
 /** A door that a writer waits at until the test opens it. */
@@ -1040,7 +1042,7 @@ test('a batch whose cases are all written goes to the devices while a case of an
     intercept: (tool, argv) => { if (tool === 'pipeline.ts' && argv[0] === 'note') setTimeout(slow.open, 5); return undefined; } });
   const result = await w.run(startArgs());
   assert.equal(result.status, 'done', String(result.reason ?? ''));
-  assert.ok(w.logs.some((line) => line.startsWith('第 1 批没有还在编写的用例了')), w.logs.join('\n').slice(0, 1500));
+  assert.ok(w.logs.some((line) => /^正在做脚本编写：.*；正在做测试执行：第 1 份，2 条用例$/.test(line)), 'one line says both: ' + w.logs.join('\n').slice(0, 1500));
   const reads = w.commands.map((c) => (toolOf(c) === 'download-returns.ts' ? 'returns' : toolOf(c) === 'pipeline.ts' ? commandLine(c).split("'").at(2)!.trim().split(' ')[0]! : toolOf(c)));
   assert.ok(reads.indexOf('returns') < reads.indexOf('note') && reads.indexOf('note') < w.commands.findIndex((c) => c.includes('--finished ' + quote('编写 03'))), reads.join(' '));
   assert.ok(calledFor(w, 'open-merge.ts', 1) < calledFor(w, 'open-merge.ts', 2));
@@ -1076,7 +1078,7 @@ test('what goes wrong with a batch while others are written stops neither the wr
     intercept: (tool) => { if (tool !== 'download-returns.ts' || broken-- <= 0) return undefined; setTimeout(slow.open, 5); return { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的一次读取失败' }; } });
   const result = await w.run(startArgs());
   assert.equal(result.status, 'done', String(result.reason ?? ''));
-  assert.ok(w.logs.some((line) => line.startsWith('有一批的测试执行没有做完，编写结束后接着做：')), w.logs.join('\n').slice(0, 1500));
+  assert.ok(w.logs.some(leftForLater), w.logs.join('\n').slice(0, 1500));
   // Its workbook is with the Hub: it is waited for again before the other batch is merged, and handed in once.
   assert.ok(w.commands.findLastIndex((c) => toolOf(c) === 'download-returns.ts' && basename(word(c, '--out')) === 'returns-1') < calledFor(w, 'open-merge.ts', 2));
   assert.equal(w.commands.filter((c) => toolOf(c) === 'open-merge.ts' && word(c, '--batch') === '1').length, 5);
@@ -1094,7 +1096,7 @@ test('a batch that the Hub does not send while others are written stops the laun
         if (way === 'refused' ? existsSync(join('returns-4', 'index.json')) : tool === 'download-returns.ts') setTimeout(slow.open, 5);
         return way === 'no job' && launch === 1 && tool === 'download-returns.ts' ? noJob(argv[argv.indexOf('--run') + 1]!) : undefined;
       } });
-    const stopped = await w.run(startArgs()), again = (): number => w.logs.filter((line) => line.startsWith('上次停在没有发到设备的测试执行上')).length, stages = (): string[] => readJson('pipeline.json').cases.map((c: { stage: string }) => c.stage), ready = ['ready', 'ready', 'ready', 'ready'];
+    const stopped = await w.run(startArgs()), again = (): number => w.logs.filter((line) => line.includes('正在重新提交第 1 份：上次没有发到设备')).length, stages = (): string[] => readJson('pipeline.json').cases.map((c: { stage: string }) => c.stage), ready = ['ready', 'ready', 'ready', 'ready'];
     assert.equal(stopped.status, 'stopped', way);
     if (way === 'refused') assert.equal(wordsOfStop(stopped.reason), STOP_FIRST); else assert.match(String(stopped.reason), /合成：没有这次测试执行的作业/);
     assert.deepEqual([again(), ranTool(w.commands, 'submit-plans.ts'), stages()], [0, submitted, ready], `${way}: nobody has started the flow again yet, and nothing leaves the compile`);
@@ -1119,7 +1121,7 @@ test('what the Hub refused of a batch while others were written is not counted f
         broken = true; return { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的一次读取失败' };
       } });
     // The last writer ends when the line beside the writers has used up its tries.
-    const waiting = setInterval(() => { if (w.logs.some((line) => line.startsWith('有一批的测试执行没有做完'))) slow.open(); }, 5);
+    const waiting = setInterval(() => { if (w.logs.some(leftForLater)) slow.open(); }, 5);
     try {
       if (breaks) {
         const stopped = await w.run(startArgs());
@@ -1141,7 +1143,7 @@ test('a launch whose writing stops waits for no further slice of the batch that 
   for (const job of [true, false]) {
     let launch = 1, broken = false, after = 0, waits = 0;
     const w = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, slices: 9,
-      ends: async (label) => { if (launch === 1 && label.startsWith('编写 03')) while (waits < 1 || !job && !w.logs.some((line) => line.startsWith('有一批的测试执行没有做完'))) await new Promise((resolve) => setTimeout(resolve, 2)); return true; },
+      ends: async (label) => { if (launch === 1 && label.startsWith('编写 03')) while (waits < 1 || !job && !w.logs.some(leftForLater)) await new Promise((resolve) => setTimeout(resolve, 2)); return true; },
       intercept: async (tool, argv) => {
         if (tool === 'download-returns.ts') { waits++; if (broken) after++; await new Promise((resolve) => setTimeout(resolve, 15)); if (!job && launch === 1) return noJob(argv[argv.indexOf('--run') + 1]!); }
         if (launch > 1 || tool !== 'pipeline.ts' || argv[0] !== 'next' || !argv.includes('编写 03')) return undefined;
@@ -1151,7 +1153,7 @@ test('a launch whose writing stops waits for no further slice of the batch that 
     assert.deepEqual([stopped.status, after <= 1, existsSync(join('returns-1', 'index.json'))], ['stopped', true, false], `${after} slices after the writers had stopped`);
     // The user reads the reason of the stop alone, and may take the test environment for free.
     const why = '暂时不可用：合成的一次读取失败。再启动 compile-flow（参数不变），它从状态接着做。', beside = '第 1 批已经提交测试执行，结果还没有取回，可能还在设备上执行；下次启动会取回结果';
-    assert.deepEqual([stopped.reason, w.logs.at(-1) === beside], [job ? why + beside + '。' : why, job]);
+    assert.deepEqual([stopped.reason, w.logs.at(-1)!.endsWith(String(stopped.reason))], [job ? why + beside + '。' : why, true]);
     launch = 2; broken = false;
     const done = await w.run(startArgs());
     assert.equal(done.status, 'done', String(done.reason ?? ''));
@@ -1169,7 +1171,7 @@ test('where only the last cases of every batch are still written and the devices
   const ranIn = (dir: string): string[] => readJson(join(dir, 'index.json')).jobs[0].rows.map((row: { item: string }) => row.item);
   assert.ok(w.commands.every((c) => toolOf(c) !== 'pipeline.ts' || !c.includes(' --after-sec ')), 'and nobody waits for the last cases while the devices are free');
   assert.deepEqual([ranIn('returns-1'), ranIn('returns-1-b2')], [[autoidOf(0), autoidOf(1)], [autoidOf(3), autoidOf(4)]]);
-  assert.ok(w.logs.some((line) => line === '设备空着，第 1 批先做测试执行，不等还在编写的 02：写好以后单独做测试执行'), w.logs.join('\n').slice(0, 1500));
+  assert.ok(w.logs.some((line) => line.startsWith('第 1 份先做测试执行，还在编写的 1 条写好后另外执行。')), w.logs.join('\n').slice(0, 1500));
   assert.deepEqual([...ranIn(join('reopen-1', 'returns-1')), ...ranIn(join('reopen-1', 'returns-1-b2'))], late, 'what was left out runs, and nothing else a second time');
   assertMatchesWorkflowCommands(w.commands);
 });
@@ -1225,7 +1227,7 @@ test('a launch given another booking than the finished compile was opened under 
       `${quote('delivery-3')} --booking ${quote(OTHER_BOOKING)} --booking-acquired yes`,
     ),
   );
-  assert.ok(world.logs.some((line) => line.includes('不是创建运行记录里的那份')), 'the flow says in its log that it settles the booking this launch was given');
+  assert.ok(world.logs.some((line) => line.includes('处理两份测试环境的预订')), 'people read that the booking this launch was given is settled too');
 
   // A booking the user already had is not said to be taken by the compile; keeping and releasing are passed on as they always were, beside the booking.
   for (const [given, expected] of [
@@ -1400,10 +1402,8 @@ test('the Hub is still reading the manuals and the command tree of the build: th
   assert.equal(opens.length, 3);
   assert.deepEqual([...new Set(opens)], [opens[0]], 'the same command each time');
   assert.deepEqual(shape(world.commands).slice(0, 5), ['pipeline.ts position', 'open-compile.ts', 'open-compile.ts', 'open-compile.ts', 'pipeline.ts position']);
-  const waits = world.logs.filter((line) => line.startsWith('Hub 还在读取这个构建的资料（手册、命令树）'));
-  assert.equal(waits.length, 2, 'one line for each time the tool is run again');
-  assert.match(waits[0]!, /^Hub 还在读取这个构建的资料（手册、命令树），这次等了 420 秒还没有读完；读取在 Hub 上继续，再创建一次运行（第 2\/\d+ 次）$/);
-  assert.ok(world.logs.some((line) => line.startsWith('就绪：用例重组运行')), 'what the tool concluded is its first line, however many lines of waiting came before it');
+  assert.deepEqual(world.logs.filter((line) => line.startsWith(READING)), [7, 14].map((minutes) => READING + '：已等约 ' + minutes + ' 分钟'), 'one line for each time the tool is run again');
+  assert.ok(world.logs.some((line) => line.startsWith('运行已创建：共 1 条用例。')), 'what the tool concluded is its last line, however many lines of waiting came before it');
   assert.deepEqual([released, world.commands.some((command) => command.includes(' --end '))], [[], false], 'a tool that waits is no refusal: the booking this launch took is not released');
 
   // The waits are used up: OPEN_WAITS runs in all, and then the stop that was always taken for a compile that could not be opened. The booking this launch took itself is released, once, and only then.
@@ -1415,7 +1415,7 @@ test('the Hub is still reading the manuals and the command tree of the build: th
   assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), CATEGORY_RE);
   assert.equal(stopped.reason, STILL_READING_LINE + '。测试环境的预订已释放。处理这一行说的问题后，先重新预订测试环境，再启动 compile-flow：booking 写新预订的编号，booking_acquired 写 true，其余参数不变。');
   assert.deepEqual(released, [BOOKING]);
-  assert.equal(stuck.logs.filter((line) => line.startsWith('Hub 还在读取这个构建的资料（手册、命令树）')).length, OPEN_WAITS - 1);
+  assert.equal(stuck.logs.filter((line) => line.startsWith(READING)).length, OPEN_WAITS - 1);
 
   // A booking the member brought stays, as for every stop of this kind; the next step is the one it had.
   released.length = 0;
@@ -1467,7 +1467,7 @@ test('a launch asks the Hub whether the inputs of the folder\'s compile are the 
   assert.equal(done.status, 'done');
   assert.deepEqual(shape(world.commands.slice(mark)).slice(0, 5), ['pipeline.ts position', 'pipeline.ts inputs', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts'], 'nothing of the old compile goes to the Hub again');
   assert.deepEqual([count(mark, 'pipeline.ts inputs'), count(mark, 'open-compile.ts')], [1, 1], 'asked once in a launch, and not about the compile the launch opened');
-  assert.ok(world.logs.includes('这个目录里上一次编译用的资料已经更新（规格书、编译工作流）：它的文件已收进 previous-compile-1，这次从头重新编译'), world.logs.join('\n'));
+  assert.ok(world.logs.some((line) => line.startsWith('规格书、编译工作流已更新，从头重新编译；上一次编译的文件都留着。')), world.logs.join('\n'));
   // The old compile is kept whole, including the checkpoint which identifies the unfinished work.
   for (const name of ['open-compile.json', 'pipeline.json', 'compile-checkpoint.json', join('plan-run', 'run.json'), join('recompose-run', 'run.json'), 'cases', 'records', 'plans-1']) assert.ok(existsSync(join('previous-compile-1', name)), name);
   assert.equal(readJson(join('previous-compile-1', 'open-compile.json')).plan_run, oldPlanRun);
@@ -1498,7 +1498,7 @@ test('what the Hub cannot tell is not taken for changed, and a launch that names
     const mark = world.commands.length;
     assert.equal((await world.run(startArgs())).status, 'done');
     assert.deepEqual(shape(world.commands.slice(mark)).filter((c) => c !== 'pipeline.ts checkpoint'), ['pipeline.ts position', 'pipeline.ts inputs', 'assemble-delivery.ts']);
-    assert.ok(world.logs.some((line) => line.startsWith('Hub 现在答不出这份编译用的资料有没有更新（') && line.endsWith('）：照原样接着做')), world.logs.join('\n'));
+    assert.ok(world.logs.some((line) => line.startsWith('这次没能向 Hub 确认资料有没有更新，按原来的资料继续。')), world.logs.join('\n'));
     assert.ok(!existsSync('previous-compile-1'));
   }
 
@@ -1508,7 +1508,7 @@ test('what the Hub cannot tell is not taken for changed, and a launch that names
   let mark = other.commands.length;
   assert.equal((await other.run(startArgs({ subject: 'agile:mindmap:900002' }))).status, 'done');
   assert.deepEqual(shape(other.commands.slice(mark)).slice(0, 4), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
-  assert.ok(other.logs.includes('这个目录里上一次编译用的资料已经更新（脑图）：它的文件已收进 previous-compile-1，这次从头重新编译'));
+  assert.ok(other.logs.some((line) => line.startsWith('脑图已更新，从头重新编译')), other.logs.join('\n'));
   assert.equal(word(other.commands.slice(mark).find((c) => toolOf(c) === 'open-compile.ts')!, '--subject'), 'agile:mindmap:900002');
   assert.ok(existsSync('delivery-1') && existsSync(join('previous-compile-1', 'open-compile.json')), 'the delivery of the first compile stays where it was made');
 
@@ -1522,7 +1522,7 @@ test('what the Hub cannot tell is not taken for changed, and a launch that names
   mark = build.commands.length;
   assert.equal((await build.run(startArgs({ build: 'Fixture_Build_B' }))).status, 'done');
   assert.deepEqual(shape(build.commands.slice(mark)).slice(0, 4), ['pipeline.ts position', 'pipeline.ts set-aside', 'pipeline.ts position', 'open-compile.ts']);
-  assert.ok(build.logs.includes('这个目录里上一次编译用的资料已经更新（构建）：它的文件已收进 previous-compile-1，这次从头重新编译'));
+  assert.ok(build.logs.some((line) => line.startsWith('构建已更新，从头重新编译')), build.logs.join('\n'));
   assert.equal(word(build.commands.slice(mark).find((c) => toolOf(c) === 'open-compile.ts')!, '--build'), 'Fixture_Build_B');
   assert.equal(readJson('open-compile.json').build, 'Fixture_Build_B');
 });
@@ -1764,7 +1764,7 @@ test('a case with a decision of the user in scope.md does not leave for the conf
   assert.deepEqual([done.status, workbooks(w).slice(3), caseOf(1).stage, caseOf(1).device_rounds], ['done', ['1', '1'], 'ready', 1], String(done.reason));
   assert.equal(inPipeline(w.commands.slice(mark), 'reopen').filter((command) => command.includes(' --waiting yes')).length, 1);
   assert.match(writersOf(w, 1)[2]!, /--note The user has decided on this case since it was left out, and it is worked on again with new rounds\. The decision is in the task file/);
-  assert.ok(w.logs.some((line) => line.includes('用户已经写了决定的 1 条（01）照决定重新编写')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.includes('您写了决定的 1 条照决定重新编写（' + casesNamed(1) + '）')), w.logs.join('\n'));
   // A decision does not make its rounds endless.
   const used = await conflicting(t, [1], { cases: 2, verdict: (_run, autoid) => (autoid === autoidOf(1) ? 'fail' : 'pass'), assemble: () => assembled(2, 1) });
   decide({ 1: DECISION });
@@ -1796,7 +1796,7 @@ test('a decision brings back a case that is out for any other reason too: one wi
   const done = await w.run(startArgs());
   assertMatchesWorkflowCommands(w.commands);
   assert.deepEqual([done.status, stages(), sent().map((n, i) => n - before[i]!)], ['done', ['ready', 'ready', 'ready'], [1, 1, 1]], String(done.reason));
-  assert.ok(w.logs.some((line) => line.includes('用户已经写了决定的 2 条（00、01）照决定重新编写')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.includes('您写了决定的 2 条照决定重新编写（' + casesNamed(0, 1) + '）')), w.logs.join('\n'));
 });
 
 test('a case that the manual and the device both call unsupported ends with that whatever its writers were told, and a decision of which they were not told brings it back once', async (t) => {
@@ -1824,7 +1824,7 @@ test('where every case of a compile waits for a decision the launch delivers wha
   assert.deepEqual([(await w.run(startArgs())).reply, w.deviceRuns.n], [asks('写好后先重新预订测试环境，再启动一次编译。'), 2]);
   changed = ['pack'];
   assert.deepEqual([(await w.run(startArgs())).reply, w.deviceRuns.n, inPipeline(w.commands, 'renew').length], [asks('写好后先重新预订测试环境，再启动一次编译。'), 2, 1]);
-  assert.ok(w.logs.includes('没有要编译的用例，编译照原样留着：2 条等用户决定'), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.startsWith('没有需要继续编译的用例：2 条等您决定。')), w.logs.join('\n'));
   changed = []; booking = undefined;
 
   // What is written as the reply says is what the next launch finds: the case with a decision is written again, and the one whose failure is a defect of the device is over.
@@ -1945,7 +1945,7 @@ test('a writer that says it is blocked and changed nothing has handed in no plan
   assertMatchesWorkflowCommands(w.commands);
   assert.deepEqual(w.commands.filter((command) => command.includes(' --blocked ')).map((command) => word(command, '--finished')), ['编写 00']);
   for (const line of [...w.commands, ...w.logs, ...w.pipelineCalls, JSON.stringify(readJson('pipeline.json'))]) for (const said of [words.slice(0, 2), SECRETS[0]!]) assert.ok(!line.includes(said), line);
-  assert.ok(w.logs.some((line) => line.startsWith('编写 00 ') && line.includes('没有写成')));
+  assert.ok(w.logs.some((line) => line.startsWith(casesNamed(0) + ' 没有写成自动化用例')), w.logs.join('\n'));
   // Handed in as it was, the same plan runs once more: it confirms or refutes the analysis.
   const same = await world('written');
   assert.equal((await same.run(startArgs())).status, 'done');
@@ -2042,7 +2042,7 @@ test('a pack published anew while a batch is on the devices: its job is waited f
   assert.deepEqual([word(waited, '--run'), word(waited, '--out')], ['run_01mergemergemergemerge02', 'returns-1-b2']);
   assert.deepEqual(w.started.slice(begun).map((label) => label.split(' ').slice(0, 2).join(' ')), ['失败分析 01', '编写 01'], 'the two cases that did not fail go on with their plans');
   assert.match(writersBriefs(w.pipelineCalls.slice(briefs))[0]!, /--prior-returns returns-1-b2 --prior-notes notes/);
-  assert.ok(w.logs.includes('这份编译用的资料已经更新（编译工作流）。有一批用例的测试执行结果还没有取回：先取回，再接着做'), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => /^编译工作流已更新；先等上一份测试执行的结果，再按更新后的继续。正在做测试执行：第 2 份/.test(line)), w.logs.join('\n'));
 });
 
 test('what a launch with a newer pack finds of the batch that went to the devices: a job that ended meanwhile is collected, and one that gives nothing holds the renewal up for one command at most', async () => {
@@ -2072,8 +2072,7 @@ test('what a launch with a newer pack finds of the batch that went to the device
     assert.deepEqual(beforeRenewal(w.commands.slice(mark)), ['pipeline.ts position', 'pipeline.ts inputs', ...(way.reads ? ['download-returns.ts', 'pipeline.ts position'] : []), ...analysed], way.name);
     assert.deepEqual(w.started.slice(begun).filter((label) => label.startsWith('编写 ')).map((label) => label.slice(0, 5)), way.used ? ['编写 01'] : [], way.name);
     assert.equal(w.resubmits.length, sent, way.name + ': the renewal hands nothing of the old round in again');
-    const said = w.logs.filter((line) => line.startsWith('这一批没有结果可取，不再等，接着做：'));
-    assert.deepEqual(said, way.said === undefined ? [] : ['这一批没有结果可取，不再等，接着做：' + way.said], way.name);
+    assert.equal(w.logs.filter((line) => line.startsWith(NOT_WAITED_FOR)).length, way.said === undefined ? 0 : 1, way.name);
   }
 });
 
@@ -2127,7 +2126,7 @@ test('a job that never comes to its end stops one launch with a newer pack at th
   const mark = w.commands.length, done = await w.run(startArgs());
   assert.equal(done.status, 'done', String(done.reason ?? ''));
   assert.equal(beforeRenewal(w.commands.slice(mark)).filter((c) => c === 'download-returns.ts').length, 12);
-  assert.ok(w.logs.includes('这一批没有结果可取，不再等，接着做：测试执行等了 84 分钟还没有结束'), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.startsWith(NOT_WAITED_FOR)), w.logs.join('\n'));
   assert.equal(readJson('pipeline.json').renewed, 1);
 });
 
@@ -2201,8 +2200,8 @@ test('a batch the Hub gives no judgement of is handed in once more after a pause
   assertMatchesWorkflowCommands(w.commands);
   assert.deepEqual([done.status, stages().every((stage) => stage === 'ready'), done.excluded], ['done', true, []], String(done.reason ?? ''));
   assert.deepEqual(w.commands.filter((c) => toolOf(c) === 'open-merge.ts' && c.includes('--after-sec')).map((c) => [word(c, '--batch'), word(c, '--out'), word(c, '--after-sec')]), [['3', 'merge-1-b3', '120']]);
-  assert.ok(w.logs.includes('Hub 没有给出 4 条自动化用例的检查结论（' + UNJUDGED + '）：2 分钟后原样再交一次'), w.logs.join('\n'));
-  assert.ok(w.logs.some((line) => line.startsWith('第 3 批交给 Hub 检查，两次都没有得到结论，拆开分别检查：第 5 批 2 条（08、09）、第 6 批 2 条（10、11）。')), w.logs.join('\n'));
+  assert.ok(w.logs.includes('正在等 2 分钟，然后请 Hub 再检查一次第 3 份：4 条自动化用例这次没有检查结论'), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.startsWith('Hub 两次都没有给出第 3 份的检查结论，分成第 5 份（2 条）和第 6 份（2 条）分别检查。')), w.logs.join('\n'));
   // The batches that are left come before the parts of the one that made trouble, and every workbook ran once.
   assert.deepEqual(merged(w).sort((a, b) => a[0]! - b[0]!), [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9], [10, 11], [12, 13]]);
   assert.deepEqual([w.deviceRuns.n, w.pipelineCalls.filter((call) => call.includes('/open-compile.ts ')).length, ['returns-1-b4', 'returns-1-b5', 'returns-1-b6'].every((dir) => existsSync(dir))], [5, 0, true]);
@@ -2302,7 +2301,7 @@ test('a compile of which the Hub judges nothing stops with what the Hub said and
 test('a run for the cases that wait which cannot be opened holds nothing back: the others are delivered, and the log says why', async () => {
   const w = await makeWorld({ cases: 2, ...delivers, unjudged: ({ cases, stage }) => (stage === 'merge' && cases.includes(autoidOf(1)) ? cases : undefined), gate: (tool) => (tool === 'open-compile.ts' ? { code: SYSEXITS.EX_DATAERR, stdout: '', stderr: '参数无效：合成：预订已经释放。换一个预订后重试。\n' } : undefined) }), done = await w.run(startArgs());
   assert.deepEqual([done.status, stages(), (done.excluded as unknown[]).length], ['done', ['ready', 'excluded'], 1], String(done.reason ?? ''));
-  assert.ok(w.logs.some((line) => line.startsWith('先前留下的 1 条这次没有接着做：') && line.includes('合成：预订已经释放')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.startsWith('先放下的 1 条这次没有处理，下次启动编译时再处理')), w.logs.join('\n'));
 });
 
 const nameOf = (label: string): string => label.split(' ').slice(0, 2).join(' ');
@@ -2336,7 +2335,7 @@ test('a recomposer, a writer, an auditor and an analyst whose call brings no ans
     assert.match(rework, /--round 2 .*Its last run on the devices did not pass/, said); assert.equal(/--prior-notes/.test(rework), !names.includes('失败分析 04'), said); assert.doesNotMatch(rework, /analysis/, said);
     const roles = names.map((name) => `${name.split(' ')[0]!.replace('审计', '审核')} 1 个`).join('、');
     assert.ok(String(done.reply).endsWith(`\n这次启动里没有交回结果的子代理：${roles}。它们处理的测试用例：${names.map((name) => autoidOf(Number(name.slice(-1)))).join('、')}。`), String(done.reply));
-    for (const name of names) assert.ok(w.logs.includes(name + ' 的子代理没有交回结果'), w.logs.join('\n'));
+    for (const name of names) assert.ok(w.logs.some((line) => line.includes(casesNamed(Number(name.slice(-1))) + ' 的') && line.includes('没有得到回答')), w.logs.join('\n'));
   }
 });
 
@@ -2357,12 +2356,12 @@ test('a model service that answers nobody stops the launch and takes no case out
   const w = await makeWorld({ cases: 8, refuses: () => (down ? '合成：模型服务没有应答' : undefined) }), first = await w.run(startArgs());
   assert.match(String(first.reason), CATEGORY_RE);
   assert.match(String(first.reason), /^暂时不可用：6 个子代理都没有得到回答（重组 0\d 的子代理调用结束：合成：模型服务没有应答）。等模型服务恢复后再启动 compile-flow/);
-  assert.equal(w.logs.filter((line) => line.includes('的子代理调用结束')).length, 6);
+  assert.equal(w.logs.filter(unansweredLine).length, 6);
   assert.deepEqual([stages(), inPipeline(w.commands, 'stop-case').length], [[...Array(6).fill('recomposing'), 'queued', 'queued'], 0]);
   // Two cases have not had their turn. The six bring no answer again and leave them their places, and with nothing to go on with it stops again. All eight wait, and none has left.
   const second = await w.run(startArgs());
   assert.match(String(second.reason), /^暂时不可用：没有可以交付的用例，其中 8 条还没有得到回答或判断（用例重组没有得到模型的回答；重组 0\d 的子代理调用结束：合成：模型服务没有应答）。原因消除后再启动 compile-flow/);
-  assert.deepEqual([stages(), w.logs.filter((line) => line.includes('的子代理调用结束')).length, inPipeline(w.commands, 'stop').length], [Array(8).fill('excluded'), 6 + 8, 0]);
+  assert.deepEqual([stages(), w.logs.filter(unansweredLine).length, inPipeline(w.commands, 'stop').length], [Array(8).fill('excluded'), 6 + 8, 0]);
   down = false;
   const done = await w.run(startArgs());
   assert.deepEqual([done.status, stages()], ['done', Array(8).fill('ready')], String(done.reason ?? ''));
