@@ -467,8 +467,9 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted 
       stop.lost = lost.length > 0
       stop.noJob = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.ended) && metadata.ended.length === 0
       // What the tool said where no job is known to be at work: it came to nothing, never was, or cannot be read. A command the client did not run says nothing of it, and neither does one read
-      // that failed after this launch has seen the job at work: the next launch asks again.
-      if (!ran.rejected && !seen && !(Array.isArray(metadata?.ended) && metadata.ended.includes('running'))) stop.over = lost.length ? UNKNOWN_OUTCOME + '；' + SETTLE + '，' + HELD : String(op?.error?.message || firstLine(ran.output) || '退出码 ' + ran.code)
+      // that failed after this launch has seen the job at work: the next launch asks again. That its outcome is not known says the Hub itself, also of a job this launch has seen at work.
+      if (lost.length) stop.over = UNKNOWN_OUTCOME + '；' + SETTLE + '，' + HELD
+      else if (!ran.rejected && !seen && !(Array.isArray(metadata?.ended) && metadata.ended.includes('running'))) stop.over = String(op?.error?.message || firstLine(ran.output) || '退出码 ' + ran.code)
       throw stop
     }
     if (halted()) return null
@@ -701,15 +702,16 @@ async function nothingDelivered(pos) {
   }
 }
 
-// Every case of the compile is out until the user decides on it. The compile is not over, and no delivery says why each did not pass: the stop does, and where the workflow reads a decision.
-const DECIDED_NEXT = '再启动 compile-flow（参数不变），它照您的决定重新编写', DECISIONS_ASKED = 20
-function askForDecisions(all) {
-  const cases = all.filter((c) => !c.decided), lines = cases.slice(0, DECISIONS_ASKED).map((c) => '- ' + c.autoid + ' ' + c.title + '：' + c.cause)
-  if (!cases.length) return new Stop({ status: 'stopped', reason: sentence('没有别的用例可以接着编译，' + all.length + ' 条测试用例的决定您都写好了') + sentence(DECIDED_NEXT) })
-  return new Stop({ status: 'stopped', reason: [
-    '没有别的用例可以接着编译，' + cases.length + ' 条测试用例都要您决定：', ...lines, ...(cases.length > lines.length ? ['另有 ' + (cases.length - lines.length) + ' 条。'] : []), '这些原因没有经过人工确认。',
-    '请在工作目录的 scope.md 里给每条用例单独写一节：标题写“## 用例 ' + cases[0].autoid + '”，编号换成那条用例的；下面另起一行，写“用户决定：”和您的决定。写好后' + DECIDED_NEXT + '。测试环境的预订还留着，不再编译时请要求释放。',
-  ].join('\n') })
+// Every case of the compile is out until the user decides on it. The delivery says why each did not pass, and its reply where the workflow reads a decision, in which two forms, and what becomes of the case by each.
+function withRequest(result, all) {
+  const cases = all.filter((c) => !c.decided), released = ['released', 'released_before'].includes(result.booking?.state)
+  if (!cases.length) return result
+  return { ...result, reply: [result.reply, '',
+    '没有别的用例可以接着编译，' + cases.length + ' 条测试用例都要您决定。请在工作目录的 scope.md 里给每条用例单独写一节：标题写“## 用例 ' + cases[0].autoid + '”，编号换成那条用例的；下面另起一行，写其中一种：',
+    '- “用户决定：”加上您的决定。这条用例照您的决定重新编写，再做测试执行。',
+    '- “用户决定（设备缺陷）：”加上您的说明。这条用例没有通过算作设备的缺陷，不再重新编写。',
+    released ? '写好后先重新预订测试环境，再启动一次编译。' : '写好后再启动一次编译。',
+  ].join('\n') }
 }
 
 const pendingResidueChecks = (g, s) => (s.residue_checks?.checks ?? []).filter((c) => !g.cp.idempotency[idemKey(s.merge.run ?? s.plan_run, 'residue_check', c.device + ':' + c.line)])
@@ -975,8 +977,8 @@ async function compile() {
         const refusedFile = (await readPosition()).state.merge.refused
         if (refusedFile) return { event: 'next' }
         for (const item of new Set(refused.cases.map((r) => String(r.item)))) {
-          const words = refused.cases.filter((r) => String(r.item) === item).map((r) => r.words).join('；')
-          await pipeline('stop-case --state ' + q(ctx.state) + ' --case ' + q(item) + ' --reason ' + q(safe(words)), '记录脚本合并拒绝 ' + item)
+          const rows = refused.cases.filter((r) => String(r.item) === item), english = rows.map((r) => r.english).filter(Boolean).join('; ')
+          await pipeline('stop-case --state ' + q(ctx.state) + ' --case ' + q(item) + ' --reason ' + q(safe(rows.map((r) => r.words).join('；'))) + (english ? ' --english ' + base64(english) : ''), '记录脚本合并拒绝 ' + item)
         }
         return { event: 'next' }
       }
@@ -1067,16 +1069,16 @@ async function compile() {
       const empty = s.counts.ready === 0 && s.merge_runs.length === 0
       // Nothing can be delivered. What the user has decided on has been taken up before this step, unless no run could be opened for it: then the user is told why.
       if ((empty || s.undecided) && !ctx.part && g.notTakenUp && s.waiting?.some((c) => c.decided)) throw g.notTakenUp
-      if (s.undecided && !ctx.part) throw askForDecisions(s.undecided)
+      const said = (result) => (s.undecided && !ctx.part ? withRequest(result, s.undecided) : result)
       // Nothing can be delivered, and some cases wait for a judgement: the compile is not over, and it keeps its booking for the launch that takes them up. A scope gives way to the next one.
       const refusedCall = (s.waiting ?? []).map((c) => g.refusedCalls[c.k]).find(Boolean)
       if (empty && s.waiting?.length && !ctx.part) throw failure(WORD.unavailable, '没有可以交付的用例，其中 ' + s.waiting.length + ' 条还没有得到回答或判断（' + clip(s.waiting[0].reason, 400) + (refusedCall ? '；' + clip(refusedCall, 300) : '') + '）', '原因消除后' + again)
-      if (empty && !ctx.part) return { terminal: await nothingDelivered(g.pos) }
+      if (empty && !ctx.part) return { terminal: said(await nothingDelivered(g.pos)) }
       const result = empty ? null : await deliver(g.pos)
       if (result) {
         g.cp.idempotency[idemKey('compile', 'deliver', s.delivery.dir)] = 'done'; g.cp.node = 'deliver'; g.dirty = false; await saveCheckpoint(g.cp)
       }
-      if (!ctx.part) return { terminal: result }
+      if (!ctx.part) return { terminal: said(result) }
       await pipeline('finish-scope --state ' + q(ctx.state) + ' --open ' + q(root.open) + (empty ? '' : ' --out ' + q(s.delivery.dir) + ' --result ' + q(result.receipt)), '登记编译范围的交付')
       g.cpSynced = false; g.dirty = false; g.lastMark = ''; g.lastUnsent = null; g.waitingAsked = g.takenUp = false
       return { event: 'next' }

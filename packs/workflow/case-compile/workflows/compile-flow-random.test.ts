@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cutAt, power } from '../testing/power.ts';
-import { autoidOf, makeWorld, startArgs } from '../testing/flow-bench.ts';
+import { autoidOf, makeWorld, specificationOf, startArgs } from '../testing/flow-bench.ts';
 import { assemble, CLOSING, CONFLICT_CLOSINGS_BEFORE, leftAsUnsupported, leftForConflict, MAX_ROUNDS, neverReachedBed, parseRunJobs, settledDispatch, UNSUPPORTED_CLOSING_BEFORE } from '../functions/delivery.ts';
 import { WAITS, type StopKind } from '../functions/stop-words.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
@@ -24,10 +24,10 @@ const flagOf = (words: readonly string[], name: string): string => words[words.i
 const writerOf = (plan: string): number => Number(/written again (\d+)/.exec(plan)?.[1] ?? 1);
 const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
-// What the author asks for and what the manual says of it. The device refuses the first in the manual's sense; of the second it says nothing; the third is an ordinary conflict.
-const ROOT = 'c'.repeat(64), AUTHOR = '配置合成间隔 61', NOT_SUPPORTED = '目前不支持这个取值', RANGE = '间隔只可取 1 到 60', REFUSED = 'This value is not supported.';
+// What the author asks for and what the manual says of it. The device refuses the first in the manual's sense; of the second it says nothing; the third is an ordinary conflict, and the fourth is one with a specification.
+const ROOT = 'c'.repeat(64), AUTHOR = '配置合成间隔 61', NOT_SUPPORTED = '目前不支持这个取值', RANGE = '间隔只可取 1 到 60', SPECIFIED = '间隔默认 60，更大的值只计数', REFUSED = 'This value is not supported.';
 const entryOf = (statement: string) => ({ statement, reference: `tree:${ROOT}/manual/synthetic@${sha256(statement)}` });
-type Asked = 'refused' | 'only the manual says so' | 'conflict' | null;
+type Asked = 'refused' | 'only the manual says so' | 'conflict' | 'a specification' | null;
 
 /** One compile, by its number: what was wrong with it, and what it went through. */
 async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string> }> {
@@ -40,7 +40,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const refused = of([0, 0, 0.2, 0.4], 'refused by the Hub'), silentRuns = of([0, 0, 0.15, 0.4], 'no conclusion'), lost = of([0, 0, 0.2], 'lost'), turnedDown = of([0, 0, 0.15], 'turned down'), leaves = of([0, 0, 0.3], 'left as it was');
   const wrong: string[] = [], met = new Set<string>(), all = Array.from({ length: n }, (_, at) => labelOf(at)), last = new Map<string, string>(), counted = new Map<string, number>();
   let version = 1, launch = 0;
-  const askedOf = (k: string): Asked => (every ? 'conflict' : drawn('quotes', k) >= quotes ? null : of(['refused', 'refused', 'only the manual says so', 'conflict'] as const, 'asked', k));
+  const askedOf = (k: string): Asked => { const asked = every ? 'conflict' : drawn('quotes', k) >= quotes ? null : of(['refused', 'refused', 'only the manual says so', 'conflict'] as const, 'asked', k); return asked === 'conflict' && drawn('specification', k) < 0.6 ? 'a specification' : asked; };
   const causeOf = (k: string): string => every ? 'author_input' : of(['author_input', 'author_input', 'target_side', 'producer_error'], 'cause', k);
 
   // The user's lines, by the case each stands under, and since when a case has had none. `plain`: a decision that calls nothing a defect of the device.
@@ -80,6 +80,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       else if (waitsFor.get(c.k) !== why) {
         waitsFor.set(c.k, why);
         // A closing that an older version left behind is judged by the renewal, not here.
+        const used = (c.device_rounds ?? 0) + (c.audit_rounds ?? 0) + (c.unwritten_rounds ?? 0);
+        // The manual is a reference (decision 254): a conflict with it waits when no round is left. A renewal begins the count anew.
+        if (why === CLOSING.author_conflict && askedOf(c.k) === 'conflict' && used && used < MAX_ROUNDS) wrong.push(`${c.k} left for a conflict with the manual after ${used} rounds`);
         if (leftForConflict(why) ? stood.length : stood.some((words) => !c.told?.includes(words))) wrong.push(`${c.k} left for “${why}”, and the user had decided on it: ${stood.join('; ')}`);
       }
       if (stood.length && c.stage !== 'excluded') met.add('a case with a decision goes on');
@@ -97,9 +100,11 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   // dealt with when its batch has its turn. The same plan runs three times at most without a conclusion.
   const judgedWrong = new Set<string>(), noVerdict = new Map<string, number>(), asksOfRun = new Map<string, number>(), lostNow = new Set<string>(), readBefore = new Set<string>(), planIn = new Map<string, string>();
   const planOf = (k: string, plan: string): string => `${version} ${k} ${writerOf(plan)}`;
+  /** What the last run of each plan said of it, by the case and its writer. */
+  const saidOf = new Map<string, string>();
 
   const w = await makeWorld({
-    cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true, pack: () => `x@${version}`, quoted: { author: AUTHOR, root: ROOT, entries: [entryOf(NOT_SUPPORTED), entryOf(RANGE)] },
+    cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true, pack: () => `x@${version}`, quoted: { author: AUTHOR, root: ROOT, entries: [entryOf(NOT_SUPPORTED), entryOf(RANGE)], specification: SPECIFIED },
     // From the fifth writer of a case on every plan holds, so that each compile comes to its end.
     verdict: (_run, autoid, plan, merge) => { const k = caseOf(autoid), writer = writerOf(plan); return writer < 5 && drawn('no conclusion', merge, k) < silentRuns ? 'none' : writer < 5 && drawn('fails', k, writer) < (every ? 1 : askedOf(k) ? 0.85 : fails) ? 'fail' : 'pass'; },
     refuse: (_n, { cases, stage, plans }) => {
@@ -130,7 +135,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       const again = readBefore.has(run); readBefore.add(run);
       for (const row of rows) {
         const k = caseOf(row.item), plan = planIn.get(row.item)!;
-        last.set(k, row.verdict);
+        last.set(k, row.verdict); saidOf.set(plan.slice(plan.indexOf(' ') + 1), row.verdict);
         if (row.verdict !== 'none' || kept().volume) { noVerdict.delete(plan); continue; }
         if (again) continue;
         const times = (noVerdict.get(plan) ?? 0) + 1; noVerdict.set(plan, times); met.add('a run without a conclusion');
@@ -149,12 +154,19 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     // Now and then a writer says that it has written the plan, and the file is as it was.
     writes: (label, start) => !(start > 1 && start < 5 && drawn('left as it was', label, start) < leaves), writerResult: () => ({ outcome: 'written', reason: '' }),
     attributor: ({ autoid }) => {
-      const k = caseOf(autoid), asked = askedOf(k), statement = asked === 'conflict' ? RANGE : NOT_SUPPORTED;
+      const k = caseOf(autoid), asked = askedOf(k), { statement, reference } = asked === 'a specification' ? { statement: SPECIFIED, reference: specificationOf(SPECIFIED) } : entryOf(asked === 'conflict' ? RANGE : NOT_SUPPORTED);
       user('analysis', often / 2);
-      return { judged: '合成', cause: '合成', remedy: '合成', ...(asked === 'refused' ? { evidence: REFUSED } : {}), attribution: asked ? causeOf(k) : 'producer_error', ...(asked ? { author_conflict: { author: AUTHOR, manual: statement, reference: entryOf(statement).reference } } : {}) };
+      return { judged: '合成', cause: '合成', remedy: '合成', ...(asked === 'refused' ? { evidence: REFUSED } : {}), attribution: asked ? causeOf(k) : 'producer_error', ...(asked ? { author_conflict: { author: AUTHOR, manual: statement, reference } } : {}) };
     },
     gate: (tool, args) => {
       const done = (value: object) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
+      if (tool === 'task-brief.ts' && flagOf(args, '--role') === 'write') {
+        const k = caseOf(flagOf(args, '--case')), returns = args.includes('--prior-returns') ? flagOf(args, '--prior-returns').split(',') : [], file = flagOf(args, '--out'), verdict = existsSync(file) ? saidOf.get(`${k} ${writerOf(readFileSync(file, 'utf8'))}`) : undefined;
+        const held = args.includes('--held') ? flagOf(args, '--held') : undefined, is = verdict === undefined ? 'new' : verdict === 'pass' ? 'passed' : verdict === 'none' ? 'silent' : 'ran';
+        if (new Set(returns).size !== returns.length) wrong.push(`the writer of ${k} is given one run as two rounds: ${returns.join(', ')}`);
+        if (held !== undefined && held !== is) wrong.push(`the writer of ${k} is told that the plan it has is ${held}, and by its runs it is ${is}`);
+        if (held !== undefined) met.add(`a writer has a plan that is ${held}`);
+      }
       if (tool === 'fidelity-plumb.ts') { const plans = flagOf(args, '--plans'); for (const name of readdirSync(plans)) if (name.endsWith('.json') && !readJson(join(plans, name))?.fidelity) writeFileSync(join(flagOf(args, '--briefs'), name.replace('.json', '.12345678.brief.json')), '{}'); return done({ ok: true }); }
       if (tool === 'fidelity-apply.ts') {
         const plans = flagOf(args, '--plans'), briefs = flagOf(args, '--briefs'), verdict = readdirSync(briefs).find((name) => name.endsWith('.verdict.json')), name = verdict?.replace(/\..*$/, '.json');
@@ -211,20 +223,23 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     const said: Record<string, unknown> = await w.run(startArgs()).catch((error: Error) => ({ status: 'threw', reason: String(error.stack) }));
     const cut = power.off;
     power.off = false;
+    let answered = false;
     if (cut) { met.add('a launch is cut'); await wait(30); }
     else if (said.status === 'done') {
       look(); ended = 'done';
       if (said.delivery !== null) await delivered();
+      const request = /没有别的用例可以接着编译，(\d+) 条测试用例都要您决定。.*?“## 用例 (\d+)”/s.exec(String(said.reply));
+      if (request) {
+        // Every case waits, and of those the reply speaks of the user had decided on none. Sooner or later the user does what it says, with the heading and the line it asks for.
+        const state = kept(), open = state.cases!.filter((c) => !decidedAtStart.get(c.k)?.length);
+        met.add('every case waits for a decision');
+        for (const c of state.cases!) if (!leftForConflict(c.stage === 'excluded' ? c.excluded : undefined)) wrong.push(`launch ${launch} asks for a decision, and ${c.k} is ${c.stage} (${c.excluded})`);
+        if (Number(request[1]) > open.length || !open.some((c) => c.autoid === request[2])) wrong.push(`launch ${launch} asks for ${request[1]} decisions, of ${request[2]} first, and only ${open.map((c) => c.k).join(', ')} had none`);
+        if (drawn('answers', launch) < 0.5) { answered = true; for (const { k } of open) card.push({ k, words: `合成答复 ${launch}`, plain: true }); writeCard(); met.add('the user answers a request'); }
+      }
     } else {
       look(); ended = `${said.status}: ${String(said.reason)}`;
-      if (!/子代理|没有得到回答|没有可以交付的用例|测试执行的结果未知|没有发到设备|没有别的用例可以接着编译/.test(ended)) wrong.push(`launch ${launch} ${ended}`);
-      if (ended.includes('没有别的用例可以接着编译')) {
-        // Each case the stop names waits, and the user has decided on none of them. Sooner or later the user does what the stop says, with the heading and the line it asks for.
-        const asked = [...ended.matchAll(/^- (\d+) /gm)].map((found) => caseOf(found[1]!)), state = kept();
-        met.add('every case waits for a decision');
-        for (const c of state.cases!) if (!leftForConflict(c.stage === 'excluded' ? c.excluded : undefined) || asked.includes(c.k) && decidedAtStart.get(c.k)?.length) wrong.push(`launch ${launch} asks for a decision, and ${c.k} is ${c.stage} (${c.excluded}), decided: ${decidedAtStart.get(c.k)?.join('; ')}`);
-        if (launch > 6 || drawn('answers', launch) < 0.5) { for (const k of asked) card.push({ k, words: `合成答复 ${launch}`, plain: true }); writeCard(); met.add('the user answers a stop'); }
-      }
+      if (!/子代理|没有得到回答|没有可以交付的用例|测试执行的结果未知|没有发到设备/.test(ended)) wrong.push(`launch ${launch} ${ended}`);
     }
     const goneOn = version <= renewals && launch > version && kept().cases !== undefined;
     if (goneOn) {
@@ -233,7 +248,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (older && version === 1) for (const c of state.cases as Case[]) if (c.stage === 'excluded' && (c.excluded === CLOSING.unsupported || leftForConflict(c.excluded))) { c.excluded = of([CLOSING.author_conflict, ...CONFLICT_CLOSINGS_BEFORE, ...(c.excluded === CLOSING.unsupported ? [UNSUPPORTED_CLOSING_BEFORE] : [])], 'older', c.k); met.add('a closing of an older version'); }
       writeFileSync('pipeline.json', JSON.stringify(state));
       version++; met.add('the pack is published anew');
-    } else if (!cut && ended === 'done' && more-- <= 0) break;
+    } else if (!cut && ended === 'done' && !answered && more-- <= 0) break;
   }
   for (const c of kept().cases ?? []) {
     if (c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect && !lineFor(c.k) && kept().volume?.result !== 'failed') { if (launch < 40) continue; wrong.push(`${c.k} is still out for a ruling whose line is gone`); }
@@ -257,5 +272,5 @@ test('whatever the user writes in scope.md of the failure of a case, and wheneve
   }
   assert.deepEqual(wrong, []);
   // Of numbers that someone asks for nothing is asked but that nothing is wrong.
-  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a stop', 'a case is out although the user has decided on it']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
+  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a request', 'a writer has a plan that is silent', 'a case is out although the user has decided on it']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
 });

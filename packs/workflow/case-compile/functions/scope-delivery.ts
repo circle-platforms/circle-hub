@@ -294,7 +294,7 @@ export function unwrittenNote(reason: string, stop?: LeftOut): CaseNote {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${said}`,
     cause: `没有写成，没有测试执行：${said}`,
     root_cause: stop?.cause ?? stopCause(stop?.kind, stop?.said),
-    remedy: `由用户决定：重新编译这一条，或这次不再编译它。${stop?.said === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
+    remedy: `还需要它时，请换一个工作目录单独编译这一条。${stop?.said === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
   };
 }
 function unionPer<T>(inputs: readonly ReportInput[], pick: (input: ReportInput) => Record<string, T> | undefined): Record<string, T> | undefined {
