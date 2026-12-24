@@ -159,6 +159,6 @@ test('a managed session is named in the row that reads again, and its proof is t
   const [proof] = Object.values(read.execution_contexts ?? {}).flat();
   assert.deepEqual([proof!.method, proof!.context, proof!.identity, proof!.timeout], [AGAIN, 'front', 'operator', 15]);
   // What the runner of such sessions is given for the row is the command, by the rules of the method it is sent through.
-  const bytes = generateWorkbook(given), runtime = createCellRuntime({ recipes: [given], autoid: given.fields.autoid, workbook: { model: coreModel(bytes), sha256: createHash('sha256').update(bytes).digest('hex') }, readOutput: () => undefined });
+  const bytes = generateWorkbook(given), runtime = createCellRuntime({ recipes: [given], autoid: given.fields.autoid, workbook: { model: coreModel(bytes), sha256: createHash('sha256').update(bytes).digest('hex') }, readOutput: () => null });
   assert.deepEqual(runtime?.(proof!.row), { template: 'demo show', rendered: 'demo show' });
 });

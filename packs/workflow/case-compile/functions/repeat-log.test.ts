@@ -37,8 +37,13 @@ test('the log says how often a command was read, what stood in each output and w
   assert.deepEqual(repeatRuns(late), [{ step: 3, command: LINE, sends: 3, of: 10, reads: [[], [1], [1, 2]], end: 'found', seconds: 4 }]);
   assert.deepEqual([laterReads(late), laterReads(ran([UP]).logText), laterReads(ran([HALF]).logText)], [[{ step: 3, read: 3, of: 10, texts: 2 }], [], []], 'what never stood there is no later read, and neither is the first one');
   const [one] = repeatRuns(ran([HALF]).logText); assert.deepEqual([one!.sends, one!.end, one!.reads.every((read) => read.join() === '1')], [10, 'times', true]);
-  // A shortened log of a case that passed may have the last line alone.
-  assert.deepEqual(laterReads(`#### (900 characters left out)\n#### ${AGAIN} end=found reads=4 seconds=7\n${STAMP}9 #### Success Num 1: successed to find w1 in : `), [{ read: 4 }]);
+  assert.deepEqual(laterReads(late.replace(/step3.*/, '$&\n#### (90 characters left out)')), [{ read: 3, of: 10, texts: 2 }], 'behind a place where something is left out the last number of a step is not that of this one');
+  // A log that was shortened may have the last line alone, and one that lost its beginning may begin between two reads.
+  for (const [left, more] of [['', []], [`${STAMP}3 192.0.2.1 - sends command in enable: ${LINE}\n${STAMP}5 #### ${AGAIN} 3/10 at=2026-12-25T10:00:05 lines=2 until=1\n`, []], [`${late}\n`, laterReads(late)]] as const) {
+    const lost = `#### (900 characters left out)\n${left}#### ${AGAIN} end=found reads=4 seconds=7\n${STAMP}9 #### Success Num 1: successed to find w1 in : `;
+    assert.deepEqual(laterReads(lost), [...more, { read: 4 }]);
+    assert.deepEqual([...placedRuns([LINE, LINE].map((command) => ({ command, checks: 3 })), repeatRuns(lost), true).keys()], more.map(() => 1));
+  }
   // A session that ends before a read printed anything leaves the command in the log and no line of that read.
   const lines = late.split('\n'), broken = [...lines.slice(0, lines.findIndex((line) => line.includes(` ${AGAIN} 2/10 `))), `${STAMP}9 #### ${AGAIN} end=session reads=1 seconds=2`].join('\n');
   assert.deepEqual(repeatRuns(broken).map(({ sends, reads, end }) => [sends, reads.length, end]), [[2, 1, 'session']]);

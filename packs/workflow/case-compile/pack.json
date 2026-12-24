@@ -219,8 +219,8 @@
     },
     {
       "path": "functions/block-runtime.ts",
-      "sha256": "6ad8562edd6efe0c706a9698d0f4a40ea175f320e4207b90a51a9c1e77b0b24b",
-      "size": 22392
+      "sha256": "0ce17e28bbc6ee88defdfa82fdc0fc84d84e5231e3254591e45161a3865a17e8",
+      "size": 22400
     },
     {
       "path": "functions/blocks.ts",
@@ -884,8 +884,8 @@
     },
     {
       "path": "functions/repeat-log.ts",
-      "sha256": "35bc0a6f60864d76b6948c9d8b40d13e812d119047e2a09427af2b3157181390",
-      "size": 7049
+      "sha256": "84ddf3ba2cbbc2f97e0d0aa89f29c48f481a7c5bda1de0bf2ddf693bce8c74ba",
+      "size": 7327
     },
     {
       "path": "functions/repeat-method.ts",
@@ -894,8 +894,8 @@
     },
     {
       "path": "functions/repeat-read.ts",
-      "sha256": "55a76eb80408df5d50c45765a1835d881ecd98acd1ae5962c27be0deae31b0c2",
-      "size": 12447
+      "sha256": "38161a6d0a7ad66582cfc3d5abe2a4e29aa7042917d96b0fe6ca92b2525dcec1",
+      "size": 12458
     },
     {
       "path": "functions/replacement-source.ts",
