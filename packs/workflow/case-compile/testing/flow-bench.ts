@@ -13,7 +13,7 @@ import { SYSEXITS } from '../functions/sysexits.ts';
 import { COMMAND_CATALOG, QUOTE } from '../functions/test-support.ts';
 import { caseGroup, frozenRun, writeDownload } from './frozen-run.ts';
 import { assertStepName, commandOf, stageOf, taskOf } from './step-names.ts';
-import { assertScreen } from './screen-lines.ts';
+import { assertScreen, assertStop } from './screen-lines.ts';
 import { parseRunJobs } from '../functions/delivery.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
@@ -413,7 +413,7 @@ export async function makeWorld(options: Options = {}) {
         const made = options.assemble?.({ words: argv, notes }), out = at(argv, '--out')!;
         if (made === undefined || made.code === 0) await mkdir(out, { recursive: true });
         if (made) return { code: made.code, output: made.out };
-        return { code: 0, output: JSON.stringify({ out, totals: { cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'd'.repeat(64), 'delivery_report.md': 'e'.repeat(64) }, runs: argv[argv.indexOf('--runs') + 1]!.split(','), added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '测试脑图共 ' + count + ' 条测试用例：通过 ' + count + ' 条，没有通过 0 条。\n自动化用例 Excel：' + out + '/case.xlsx\n交付报告：' + out + '/delivery_report.md\n测试环境的预订已释放。', message: '交付目录已组好：最后回复原样用 reply，不另加表格或逐条重述', cases: Array.from({ length: count }, (_, n) => ({ autoid: autoidOf(n), status: 'accepted', label: '交付' })) }) };
+        return { code: 0, output: JSON.stringify({ out, totals: { cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'd'.repeat(64), 'delivery_report.md': 'e'.repeat(64) }, runs: argv[argv.indexOf('--runs') + 1]!.split(','), added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '测试脑图共 ' + count + ' 条测试用例：通过 ' + count + ' 条，没有通过 0 条。\n自动化用例 Excel：' + out + '/case.xlsx\n交付报告：' + out + '/delivery_report.md\n测试环境的预订已释放。', message: '交付已完成：报告和自动化用例 Excel 已写好', cases: Array.from({ length: count }, (_, n) => ({ autoid: autoidOf(n), status: 'accepted', label: '交付' })) }) };
       }
       throw new Error('the world has no tool ' + tool);
     } finally { running.splice(running.indexOf(name), 1); }
@@ -457,6 +457,7 @@ export async function makeWorld(options: Options = {}) {
   return { dir, run: async (args: Record<string, unknown>) => {
     const before = logs.length, result = (await body(agent, execute, args, (line: string) => logs.push(line), (title: string, said?: { total?: number }) => { assert.ok(titles.has(title), title); const stage = stageOf(title); phases.push(stage); if (said?.total !== undefined) totals[stage] = said.total; })) as Record<string, unknown>;
     assertScreen(logs.slice(before));
+    if (result.status === 'stopped') { assertStop(result); assert.ok(logs.at(-1)!.endsWith(String(result.reason)), 'the screen ends with what the user is told'); }
     return result;
   }, commands, labels, logs, phases, totals, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, exported, most: () => most, source };
 }

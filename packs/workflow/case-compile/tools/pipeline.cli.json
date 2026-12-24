@@ -270,6 +270,14 @@
       "type": "text"
     },
     {
+      "name": "stopped",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<base64>",
+      "type": "text"
+    },
+    {
       "name": "runs",
       "required": false,
       "kind": "string",

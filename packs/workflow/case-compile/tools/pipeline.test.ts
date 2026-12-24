@@ -2641,7 +2641,7 @@ test('Batch 3 12-5: pipeline.ts stop reports step/remote jobs, keeps booking whi
 
   // Case 1: remote job still active -> keep booking, report active job
   const running = await stopCompile({ statePath: 'pipeline.json', hub: hubUrl, token: 'tok' });
-  assert.equal(running.stopped_at_step, '等待设备测试执行');
+  assert.equal(running.stopped_at_step, '测试执行');
   assert.equal(running.active_remote_jobs.length, 1);
   assert.equal(running.active_remote_jobs[0]!.run, MERGE_RUN);
   assert.equal(running.environment_released, false);
@@ -2689,17 +2689,18 @@ test('a stop that names a booking its caller does not hold never says the enviro
   const hubUrl = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`;
   const folder = async () => { const dir = await mkdtemp(join(tmpdir(), 'pipeline-stop-named-')); await writeFile(join(dir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: PLAN_RUN, booking: BOOKING_RUN, booking_acquired: true, inventory: 'doc:doc:bed-topology' })); return dir; };
   // Each view is asked in a work folder of its own: a folder whose checkpoint records the booking as released asks the Hub nothing (below).
-  for (const [shown, state, released, said] of [
-    ['held', 'not_released', false, /测试环境预订 \S+ 未释放（.*仍被持有，没有释放）/],
-    ['free', 'released', true, /测试环境预订 \S+ 已自动释放/],
-    ['unlisted', 'unknown', false, /测试环境预订 \S+ 是否已释放未知（.*读不到这个预订的设备在 Hub 里还被不被持有）/],
-    ['refused', 'unknown', false, /测试环境预订 \S+ 是否已释放未知（.*读不到这个预订的设备在 Hub 里还被不被持有）/],
+  for (const [shown, state, released, said, reason] of [
+    ['held', 'not_released', false, /。测试环境的预订没有释放。/, /仍被持有，没有释放/],
+    ['free', 'released', true, /。测试环境的预订已释放。$/, /没有未过期的租约行/],
+    ['unlisted', 'unknown', false, /。没能确认测试环境的预订有没有释放。/, /读不到这个预订的设备在 Hub 里还被不被持有/],
+    ['refused', 'unknown', false, /。没能确认测试环境的预订有没有释放。/, /读不到这个预订的设备在 Hub 里还被不被持有/],
   ] as const) {
     view = shown; asked.length = 0;
     const dir = await folder();
     const result = await stopCompile({ statePath: join(dir, 'pipeline.json'), hub: hubUrl, openPath: join(dir, 'open-compile.json'), token: 'tok' });
     assert.deepEqual([result.booking?.state, result.environment_released], [state, released], shown);
     assert.match(result.message, said, shown);
+    assert.match(result.booking?.reason ?? '', reason, `${shown}: what the Hub said stands beside it for the model`);
     assert.deepEqual(asked, ['start_run', 'list_task_packs'], shown);
     assert.equal(JSON.parse(readFileSync(join(dir, 'compile-checkpoint.json'), 'utf8')).environment_released, released, `${shown}: the checkpoint says what the answer says`);
     assert.deepEqual(JSON.parse(readFileSync(join(dir, 'compile-checkpoint.json'), 'utf8')).released_bookings ?? [], released ? [BOOKING_RUN] : [], `${shown}: only a booking that is released is recorded as released`);
@@ -2714,7 +2715,7 @@ test('a stop that names a booking its caller does not hold never says the enviro
   asked.length = 0;
   const second = await stopAgain();
   assert.deepEqual([second.booking, second.bookings, second.environment_released, asked], [{ run: BOOKING_RUN, state: 'released_before' }, [{ role: 'ran_on', run: BOOKING_RUN, state: 'released_before' }], true, []], 'nothing is asked of the Hub');
-  assert.match(second.message, new RegExp(`测试环境预订 ${BOOKING_RUN} 在此前已释放，这次没有再释放`));
+  assert.match(second.message, /。测试环境的预订之前已经释放。$/);
   assert.equal(JSON.parse(readFileSync(join(again, 'compile-checkpoint.json'), 'utf8')).environment_released, true);
 });
 
@@ -2758,12 +2759,12 @@ test('a stop settles the booking the compile ran on and the one its launch was g
   assert.deepEqual(asked, [RECORDED_CALL, GIVEN_CALL], 'the booking the compile ran on is released with its own inventory, then the one this stop was given, with the default one: the record\'s inventory belongs to its own booking');
   assert.deepEqual([both.result.booking, both.result.environment_released], [{ run: GIVEN, state: 'released' }, true]);
   assert.deepEqual(both.result.bookings, [{ role: 'ran_on', run: RECORDED, state: 'released' }, { role: 'given', run: GIVEN, state: 'released' }]);
-  assert.match(both.result.message, new RegExp(`测试环境预订 ${RECORDED} 已自动释放；测试环境预订 ${GIVEN} 已自动释放`));
+  assert.match(both.result.message, /。两份测试环境的预订都已释放。$/);
   assert.deepEqual([checkpoint(both.dir).booking.run, checkpoint(both.dir).released_bookings], [GIVEN, [RECORDED, GIVEN]], 'the checkpoint says what the answer says, and records both as released');
 
   const brought = await stop({ booking: { run: GIVEN, acquired: false } });
   assert.deepEqual([asked, brought.result.bookings, brought.result.environment_released], [[RECORDED_CALL], [{ role: 'ran_on', run: RECORDED, state: 'released' }, { role: 'given', run: GIVEN, state: 'kept', asked: false }], false], 'the compile took its own booking and releases it; the booking this launch brought is left where it is');
-  assert.match(brought.result.message, new RegExp(`测试环境预订 ${GIVEN} 仍保留（不是本次编译预订的`));
+  assert.match(brought.result.message, /。编译开始时用的测试环境预订已释放。这次启动给的测试环境预订还保留着（是您预订的）。/);
   assert.deepEqual(checkpoint(brought.dir).released_bookings, [RECORDED]);
   const forced = await stop({ booking: { run: GIVEN, acquired: false }, releaseBooking: true });
   assert.deepEqual([asked, forced.result.bookings.map((b) => b.state)], [[RECORDED_CALL, GIVEN_CALL], ['released', 'released']], 'a release the user asks for counts for both');
@@ -2857,11 +2858,11 @@ test('a compile that opened and has nothing to deliver settles its bookings as a
 
   // The compile did not take its booking: it stays, and says so; the user's own word to release counts, and so does his word to keep.
   const brought = await settle({}, { booking_acquired: undefined });
-  assert.deepEqual([hub.asked, brought.result.lines, brought.result.environment_released], [[], ['测试环境的预订仍保留（不是这次编译预订的）。不再使用时请要求释放。'], false]);
+  assert.deepEqual([hub.asked, brought.result.lines, brought.result.environment_released], [[], ['测试环境的预订还保留着（是您预订的）。不用时可以要求释放。'], false]);
   const forced = await settle({ releaseBooking: true }, { booking_acquired: undefined });
   assert.deepEqual([hub.asked.length, forced.result.lines], [1, ['测试环境的预订已释放。']]);
   const kept = await settle({ keepBooking: true });
-  assert.deepEqual([hub.asked, kept.result.lines], [[], ['测试环境的预订按要求保留。']]);
+  assert.deepEqual([hub.asked, kept.result.lines], [[], ['测试环境的预订按您的要求保留。']]);
 
   // This launch was given another booking: both are settled, the compile's first, and one the checkpoint records as released is not asked of the Hub again.
   const both = await settle({ booking: { run: GIVEN, acquired: true } });
@@ -2869,14 +2870,14 @@ test('a compile that opened and has nothing to deliver settles its bookings as a
   assert.deepEqual(both.result.lines, ['两份测试环境的预订都已释放。']);
   hub.asked.length = 0;
   const later = await settleCompile({ statePath: join(both.dir, 'pipeline.json'), hub: hub.url, openPath: join(both.dir, 'open-compile.json'), token: 'tok', end: 'nothing_delivered', booking: { run: GIVEN, acquired: true } });
-  assert.deepEqual([hub.asked, later.lines, later.environment_released], [[], ['两份测试环境的预订在此前都已释放，这次没有再释放。'], true]);
+  assert.deepEqual([hub.asked, later.lines, later.environment_released], [[], ['两份测试环境的预订之前都已经释放。'], true]);
 
   // Devices that may still run hold the bookings: the Hub cannot say the jobs ended (no answer for the plan run named by the record: not found), so nothing is released.
   const unsure = await mkdtemp(join(tmpdir(), 'pipeline-settle-'));
   await writeFile(join(unsure, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: 'run_01setlplan0000000000000002', booking: RECORDED, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
   hub.asked.length = 0;
   const held = await settleCompile({ statePath: join(unsure, 'pipeline.json'), hub: hub.url, openPath: join(unsure, 'open-compile.json'), token: 'tok', end: 'nothing_delivered' });
-  assert.deepEqual([hub.asked, held.environment_released, held.active_remote_jobs_unknown, held.lines], [[], false, true, ['测试环境的预订暂未释放（查不清设备上还有没有没做完的测试执行）。不再使用时请要求释放。']]);
+  assert.deepEqual([hub.asked, held.environment_released, held.active_remote_jobs_unknown, held.lines], [[], false, true, ['测试环境的预订还没有释放（没能查清设备上还有没有测试执行在做）。不用时可以要求释放。']]);
 });
 
 // Such a job was taken for one that is over: the stop said that nothing was at work on the devices, and gave the test environment back.
@@ -2890,9 +2891,9 @@ test('a stop with a test execution whose outcome is unknown says so and who sett
   const input = { statePath: join(dir, 'pipeline.json'), hub: hub.url, openPath: join(dir, 'open-compile.json'), runs: [MERGE], token: 'tok' };
   const stopped = await stopCompile(input);
   assert.deepEqual([hub.asked, stopped.environment_released, stopped.active_remote_jobs, stopped.active_remote_jobs_unknown], [[], false, [], true]);
-  assert.ok(stopped.message.includes(`有 1 个测试执行的结果未知（${MERGE}/${JOB}），Hub 没有查清它在设备上做到了哪一步，请管理员在 Hub 上处置；`), stopped.message);
+  assert.ok(stopped.message.includes('有 1 个测试执行的结果不明，请管理员在 Hub 上处理。'), stopped.message);
   const settled = await settleCompile({ ...input, end: 'nothing_delivered' });
-  assert.deepEqual([hub.asked, settled.lines, settled.active_remote_jobs_unknown], [[], ['测试环境的预订暂未释放（有测试执行的结果未知，要管理员在 Hub 上处置）。不再使用时请要求释放。'], true]);
+  assert.deepEqual([hub.asked, settled.lines, settled.active_remote_jobs_unknown], [[], ['测试环境的预订还没有释放（有测试执行的结果不明，要管理员在 Hub 上处理）。不用时可以要求释放。'], true]);
   // Settled by an administrator, it is over.
   now = { ...job, ended: 'done', frozen: false };
   const after = await stopCompile(input);
@@ -2911,14 +2912,14 @@ test('a launch that did not get to open its compile releases the booking it took
   assert.deepEqual([taken.result.environment_released, taken.result.bookings, taken.result.lines], [true, [{ role: 'given', run: GIVEN, state: 'released' }], ['测试环境的预订已释放。']]);
   assert.deepEqual(hub.paths.filter((path) => path.startsWith('/run-export/')), [], 'nothing was opened, so there are no devices to ask about');
   assert.throws(() => readFileSync(join(taken.dir, 'compile-checkpoint.json'), 'utf8'), { code: 'ENOENT' }, 'nothing was opened, so there is no checkpoint to write into');
-  assert.match(taken.result.message, /^这次编译没有开成：测试环境预订 \S+ 已自动释放。$/);
+  assert.equal(taken.result.message, '编译没有开始。测试环境的预订已释放。');
 
   const brought = await close({ booking: { run: GIVEN, acquired: false } });
-  assert.deepEqual([hub.asked, brought.result.lines], [[], ['测试环境的预订仍保留（不是这次编译预订的）。不再使用时请要求释放。']]);
+  assert.deepEqual([hub.asked, brought.result.lines], [[], ['测试环境的预订还保留着（是您预订的）。不用时可以要求释放。']]);
   const asked = await close({ booking: { run: GIVEN, acquired: true }, keepBooking: true });
-  assert.deepEqual([hub.asked, asked.result.lines], [[], ['测试环境的预订按要求保留。']]);
+  assert.deepEqual([hub.asked, asked.result.lines], [[], ['测试环境的预订按您的要求保留。']]);
   const forced = await close({ booking: { run: GIVEN, acquired: false }, releaseBooking: true });
-  assert.deepEqual([hub.asked, forced.result.lines], [[], ['测试环境的预订仍保留（不是这次编译预订的）。不再使用时请要求释放。']], 'a release asked for is for a compile that is done, not for one that never opened');
+  assert.deepEqual([hub.asked, forced.result.lines], [[], ['测试环境的预订还保留着（是您预订的）。不用时可以要求释放。']], 'a release asked for is for a compile that is done, not for one that never opened');
   const none = await close({});
   assert.deepEqual([hub.asked, none.result.booking, none.result.bookings, none.result.lines, none.result.environment_released], [[], null, [], [], false]);
 
@@ -2926,8 +2927,8 @@ test('a launch that did not get to open its compile releases the booking it took
   const open = await empty();
   await writeFile(join(open, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: 'run_01setlplan0000000000000003', booking: OTHER, booking_acquired: true }));
   const going = await close({ booking: { run: GIVEN, acquired: true } }, open);
-  assert.deepEqual([hub.asked, going.result.bookings.map((row) => [row.role, row.state, row.reason])], [[], [['ran_on', 'kept', '这次编译已经开出运行，还要接着做'], ['given', 'kept', '这次编译已经开出运行，还要接着做']]]);
-  assert.deepEqual(going.result.lines, ['两份测试环境的预订都暂未释放（这次编译已经开出运行，还要接着做）。不再使用时请要求释放。']);
+  assert.deepEqual([hub.asked, going.result.bookings.map((row) => [row.role, row.state, row.reason])], [[], [['ran_on', 'kept', '编译已经开始，还要继续'], ['given', 'kept', '编译已经开始，还要继续']]]);
+  assert.deepEqual(going.result.lines, ['两份测试环境的预订都还没有释放（编译已经开始，还要继续）。不用时可以要求释放。']);
 
   // The command line.
   const stdout: string[] = [], write = process.stdout.write, stderr: string[] = [], writeErr = process.stderr.write;

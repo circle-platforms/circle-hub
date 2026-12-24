@@ -15,3 +15,17 @@ export function assertScreen(lines: readonly string[]): void {
   for (const line of lines.slice(0, -1)) assertScreenLine(line);
   assert.doesNotMatch(lines.at(-1) ?? '', /^正在/, 'the last line says how the launch ended');
 }
+/** What a launch that stopped says of it. People read in one sentence what happened and, where they can do something, in another what. What a tool, the client or the model service said stands in a field of its own, for the model that
+    started the workflow and for whoever maintains the compile. */
+export function assertStop({ reason, detail, stopped_by_user: asked }: Record<string, unknown>): void {
+  assert.match(String(reason), asked === true ? /^已按您的要求停下编译[^\n]*。$/ : /^编译(?:停下了|没有开始)：[^\n]+。$/, 'the reason says that the compile stopped, and what happened');
+  assert.doesNotMatch(String(reason), INNER, 'the reason is in words that people know');
+  if (asked === true) return;
+  assert.match(String(detail), /\S/, 'what was said of it is kept');
+  assert.ok(!String(reason).includes(String(detail)), 'and stands beside the reason, not in it');
+}
+/** A launch that stopped for this kind of failure, and what was said of it. */
+export function assertStopped(result: Record<string, unknown>, kind: string, said: RegExp | string = '', which = ''): void {
+  assert.deepEqual([result.status, result.kind], ['stopped', kind], `${which} ${String(result.reason)} ${String(result.detail)}`);
+  if (typeof said === 'string') assert.ok(String(result.detail).includes(said), `${which} ${String(result.detail)}`); else assert.match(String(result.detail), said, which);
+}

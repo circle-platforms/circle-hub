@@ -24,6 +24,8 @@ const flagOf = (words: readonly string[], name: string): string => words[words.i
 /** Which writer of a case a plan is of. */
 const writerOf = (plan: string): number => Number(/written again (\d+)/.exec(plan)?.[1] ?? 1);
 const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+/** What a launch may stop for here: nobody answers, nothing can be delivered yet, or a test execution did not reach the devices or has an outcome that nobody knows. */
+const CAN_STOP: ReadonlySet<unknown> = new Set(['model_silent', 'case_silent', 'analyses_silent', 'nothing_yet', 'outcome_unknown', 'not_sent']);
 
 // What the author asks for and what the manual says of it. The device refuses the first in the manual's sense; of the second it says nothing; the third is an ordinary conflict, and the fourth is one with a specification.
 const ROOT = 'c'.repeat(64), AUTHOR = '配置合成间隔 61', NOT_SUPPORTED = '目前不支持这个取值', RANGE = '间隔只可取 1 到 60', SPECIFIED = '间隔默认 60，更大的值只计数', REFUSED = 'This value is not supported.';
@@ -294,7 +296,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       }
     } else {
       look(); ended = `${said.status}: ${String(said.reason)}`;
-      if (!/子代理|没有得到回答|没有可以交付的用例|测试执行的结果未知|没有发到设备/.test(ended)) wrong.push(`launch ${launch} ${ended}`);
+      if (!CAN_STOP.has(said.kind)) wrong.push(`launch ${launch} ${ended} ${String(said.detail)}`);
     }
     const goneOn = version <= renewals && launch > version && kept().cases !== undefined;
     if (goneOn) {

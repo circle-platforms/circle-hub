@@ -344,7 +344,7 @@ test('the verification runs the model left out are found in the Hub lineage, and
   assert.deepEqual(printed.added_runs, [WHOLE]);
   const replyLines = printed.reply.split('\n');
   assert.deepEqual(replyLines, ['测试脑图共 4 条测试用例：通过 2 条，没有通过 1 条，这次没有执行 1 条。', `自动化用例 Excel：${join(out,'case.xlsx')}`, '2 条在同一次测试执行里全部通过。', '', '没有通过和没有执行的 2 条：', '- 990000000000000102 合成用例 102：设备的表现和预期不一致。', '- 990000000000000104 合成意图 4：缺少编写自动化用例所需的资料。', '', '这些原因没有经过人工确认。', `没有通过的用例的 Excel：${join(out,'unsuccessful_cases.xlsx')}`, `交付报告：${join(out,'delivery_report.md')}`]);
-  assert.deepEqual([printed.hints, printed.message], [[], '交付目录已组好'], 'the answer names the next step: the reply is the closing answer');
+  assert.deepEqual([printed.hints, printed.message], [[], PLAIN_MESSAGE]);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
   assert.deepEqual(summary.added_runs, [WHOLE]);
 });
@@ -1255,7 +1255,7 @@ test('--open says who judged: the report says it plainly in all three modes, and
 const openWith = async (extra: Record<string, unknown>) => { const dir = await mkdtemp(join(tmpdir(), 'cc-open-')); const path = join(dir, 'open-compile.json'); await writeFile(path, JSON.stringify({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, inventory: 'doc:doc:bed-topology', recompose_run: RECOMPOSE, plan_run: PLAN1, ...extra })); return path; };
 const RELEASE_CALL = { name: 'start_run', arguments: { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:bed-topology' } }, predecessor: BOOKING, parameters: { action: 'release', booking: BOOKING } } };
 const ALL_FILES = ['case.xlsx', 'delivery.json', 'delivery_report.md', 'junit.xml', 'unsuccessful_cases.md', 'unsuccessful_cases.xlsx'];
-const PLAIN_MESSAGE = '交付目录已组好';
+const PLAIN_MESSAGE = '交付已完成：报告和自动化用例 Excel 已写好';
 const bookingOf = async (extra: string[], openExtra: Record<string, unknown>, setup?: (h: Awaited<ReturnType<typeof hub>>) => void, notesOf: Record<string, unknown> = NOTES) => {
   const h = await hub(); setup?.(h);
   try {
@@ -1287,7 +1287,7 @@ test('a compile that took its booking itself has it released when the delivery i
   assert.deepEqual(done.answer.booking, { run: BOOKING, state: 'released' });
   const lines = String(done.answer.reply).split('\n');
   assert.deepEqual([lines.at(-2)!.startsWith('交付报告：'), lines.at(-1)], [true, '测试环境的预订已释放。'], 'the sentence is the last line of the reply, after the line of the report');
-  assert.equal(done.answer.message, PLAIN_MESSAGE, 'a release that went through adds nothing to the message');
+  assert.deepEqual([done.answer.message, 'next' in done.answer], [PLAIN_MESSAGE, false], 'a release that went through leaves the model nothing to do');
   assert.ok(!String(done.answer.reply).includes(BOOKING), 'no run number in what the user reads');
   assert.deepEqual((await readdir(done.out)).sort(), ALL_FILES);
   assert.equal(JSON.parse(await readFile(join(done.out, 'delivery.json'), 'utf8')).booking, undefined, 'the summary was written before the Hub answered, so it says nothing of it');
@@ -1306,8 +1306,9 @@ test('a record that does not say the compile took the booking leaves it where it
   assert.equal(kept.code, 0, kept.stderr);
   assert.deepEqual(kept.h.mcp.calls, []);
   assert.deepEqual(kept.answer.booking, { run: BOOKING, state: 'kept' });
-  assert.equal(String(kept.answer.reply).split('\n').at(-1), '测试环境的预订仍保留（不是这次编译预订的）。不再使用时请要求释放。');
-  assert.equal(kept.answer.message, `${PLAIN_MESSAGE}。预订 ${BOOKING} 不是这次编译预订的，没有释放；用户要求时在重跑时加 \`--release-booking yes\`，或按 test-bed skill 的 release 释放`);
+  assert.equal(String(kept.answer.reply).split('\n').at(-1), '测试环境的预订还保留着（是您预订的）。不用时可以要求释放。');
+  assert.equal(kept.answer.message, PLAIN_MESSAGE);
+  assert.match(kept.answer.next, new RegExp(`^The compile did not make the booking ${BOOKING} and has not released it\\. When the user asks for that, `));
   assert.ok(!String(kept.answer.reply).includes(BOOKING));
   const none = await bookingOf([], { booking: undefined });
   assert.equal(none.code, 0, none.stderr);
@@ -1320,7 +1321,7 @@ test('--keep-booking leaves the booking, as asked, whether or not the compile to
     assert.equal(done.code, 0, `${name}: ${done.stderr}`);
     assert.deepEqual(done.h.mcp.calls, [], name);
     assert.deepEqual(done.answer.booking, { run: BOOKING, state: 'kept' }, name);
-    assert.equal(String(done.answer.reply).split('\n').at(-1), '测试环境的预订按要求保留。', name);
+    assert.equal(String(done.answer.reply).split('\n').at(-1), '测试环境的预订按您的要求保留。', name);
     assert.equal(done.answer.message, PLAIN_MESSAGE, name);
   }
 });
@@ -1342,7 +1343,7 @@ test('a delivery that still has hints releases nothing and says nothing of the b
     assert.deepEqual(done.h.mcp.calls, [], name);
     assert.equal(done.answer.booking, undefined, name);
     assert.ok(!/预订/.test(`${done.answer.reply}${done.answer.message}`), name);
-    assert.equal(done.answer.message, `交付目录还缺 ${done.answer.hints.length} 项（见 hints）`, name);
+    assert.equal(done.answer.message, `交付没有完成：报告里还缺 ${done.answer.hints.length} 条用例的内容`, name);
   }
 });
 
@@ -1359,12 +1360,13 @@ test('a Hub that refuses the release or cannot be reached does not undo the deli
     assert.deepEqual((await readdir(done.out)).sort(), ALL_FILES, name);
     assert.equal(done.h.mcp.calls.length, 1, `${name}: asked once, not again`);
     assert.deepEqual(done.answer.booking, { run: BOOKING, state, reason: words }, name);
-    assert.equal(String(done.answer.reply).split('\n').at(-1), `测试环境的预订${state === 'unknown' ? '是否已释放未知' : '没有释放'}：${words}。请再要求释放一次，或请管理员检查。`, name);
-    assert.equal(done.answer.message, `${PLAIN_MESSAGE}。预订 ${BOOKING} ${state === 'unknown' ? '是否已释放未知（原因见 booking.reason）：按 test-bed skill 的 release 再试一次；答复说没有持有这个预订的，不能当成已经释放，把原话告诉用户，请预订的持有人或管理员检查' : '没有释放（原因见 booking.reason）：按 test-bed skill 的 release 再试一次，仍被拒绝就把原话告诉用户'}`, name);
+    assert.equal(String(done.answer.reply).split('\n').at(-1), `${state === 'unknown' ? '没能确认测试环境的预订有没有释放' : '测试环境的预订没有释放'}。请再要求释放一次，或请管理员检查。`, name);
+    assert.equal(done.answer.message, PLAIN_MESSAGE, name);
+    assert.match(done.answer.next, new RegExp(state === 'unknown' ? `^Whether the booking ${BOOKING} is released is not known, .* does not show that it was released: tell the user these words` : `^The booking ${BOOKING} was not released, .* tell the user the words of the refusal\\.$`), name);
   }
   const long = await bookingOf([], { booking_acquired: true }, (h) => { h.mcp.answer = { kind: 'refused', errors: [{ code: 'x.y', message: '字'.repeat(400) }] }; });
   assert.equal(long.answer.booking.reason, '字'.repeat(300), 'at most 300 characters of the words');
-  assert.equal(String(long.answer.reply).split('\n').at(-1), `测试环境的预订没有释放：${'字'.repeat(300)}。请再要求释放一次，或请管理员检查。`);
+  assert.equal(String(long.answer.reply).split('\n').at(-1), '测试环境的预订没有释放。请再要求释放一次，或请管理员检查。');
 });
 
 test('a Hub that says the booking holds nothing, and whose lease view lists none of it, has nothing left to release: it is reported as released, with its words kept in the machine part only', async () => {
@@ -1386,7 +1388,7 @@ test('a Hub that says "not the holder" of a booking that is still held is not re
     assert.equal(done.answer.booking.state, state, view);
     assert.match(done.answer.booking.reason, said, view);
     assert.notEqual(String(done.answer.reply).split('\n').at(-1), '测试环境的预订已释放。', view);
-    assert.ok(!String(done.answer.message).includes('就是已经释放'), `${view}: no advice that a "not the holder" answer means released`);
+    assert.doesNotMatch(String(done.answer.next), /means that it was released|shows that it was released/, `${view}: no advice that a "not the holder" answer means released`);
     assert.deepEqual(done.h.mcp.calls.map((call) => call.name), ['start_run', 'list_task_packs'], view);
   }
 });
@@ -1432,19 +1434,19 @@ test('a launch given another booking than the record names settles both: the one
   assert.equal(kept.code, 0, kept.stderr);
   assert.deepEqual(kept.h.mcp.calls, [{ ...RELEASE_CALL, delivered: ALL_FILES }]);
   assert.deepEqual([kept.answer.booking, kept.answer.bookings], [{ run: OTHER_BOOKING, state: 'kept' }, [{ role: 'ran_on', run: BOOKING, state: 'released' }, { role: 'given', run: OTHER_BOOKING, state: 'kept' }]]);
-  assert.deepEqual(String(kept.answer.reply).split('\n').slice(-2), ['编译开始时用的测试环境预订已释放。', '这次启动给的测试环境预订仍保留（不是这次编译预订的）。不再使用时请要求释放。']);
-  assert.equal(kept.answer.message, `${PLAIN_MESSAGE}。预订 ${OTHER_BOOKING} 不是这次编译预订的，没有释放；用户要求时在重跑时加 \`--release-booking yes\`，或按 test-bed skill 的 release 释放`);
+  assert.deepEqual(String(kept.answer.reply).split('\n').slice(-2), ['编译开始时用的测试环境预订已释放。', '这次启动给的测试环境预订还保留着（是您预订的）。不用时可以要求释放。']);
+  assert.match(kept.answer.next, new RegExp(`^The compile did not make the booking ${OTHER_BOOKING} and has not released it`));
 
   // A record that does not say the compile took its booking leaves it, and the launch's own is released only when the launch took it itself.
   const mine = await bookingOf(givenBooking('--booking-acquired', 'yes'), {});
   assert.deepEqual([mine.h.mcp.calls, mine.answer.bookings], [[{ ...releaseOf(OTHER_BOOKING), delivered: ALL_FILES }], [{ role: 'ran_on', run: BOOKING, state: 'kept' }, { role: 'given', run: OTHER_BOOKING, state: 'released' }]]);
-  assert.deepEqual(String(mine.answer.reply).split('\n').slice(-2), ['编译开始时用的测试环境预订仍保留（不是这次编译预订的）。不再使用时请要求释放。', '这次启动给的测试环境预订已释放。']);
+  assert.deepEqual(String(mine.answer.reply).split('\n').slice(-2), ['编译开始时用的测试环境预订还保留着（是您预订的）。不用时可以要求释放。', '这次启动给的测试环境预订已释放。']);
   const neither = await bookingOf(givenBooking(), {});
-  assert.deepEqual([neither.h.mcp.calls, String(neither.answer.reply).split('\n').at(-1)], [[], '两份测试环境的预订都仍保留（不是这次编译预订的）。不再使用时请要求释放。']);
+  assert.deepEqual([neither.h.mcp.calls, String(neither.answer.reply).split('\n').at(-1)], [[], '两份测试环境的预订都还保留着（是您预订的）。不用时可以要求释放。']);
 
   // What the user asks for counts for both.
   const asked = await bookingOf(givenBooking('--booking-acquired', 'yes', '--keep-booking', 'yes'), { booking_acquired: true });
-  assert.deepEqual([asked.h.mcp.calls, asked.answer.booking, String(asked.answer.reply).split('\n').at(-1)], [[], { run: OTHER_BOOKING, state: 'kept' }, '两份测试环境的预订都按要求保留。']);
+  assert.deepEqual([asked.h.mcp.calls, asked.answer.booking, String(asked.answer.reply).split('\n').at(-1)], [[], { run: OTHER_BOOKING, state: 'kept' }, '两份测试环境的预订都按您的要求保留。']);
   const forced = await bookingOf(givenBooking('--release-booking', 'yes'), {});
   assert.deepEqual([forced.h.mcp.calls, forced.answer.bookings.map((row: { state: string }) => row.state)], [[{ ...RELEASE_CALL, delivered: ALL_FILES }, { ...releaseOf(OTHER_BOOKING), delivered: ALL_FILES }], ['released', 'released']]);
 
@@ -1468,14 +1470,14 @@ test('a refused release is said for the booking it was about, with the Hub\'s re
   assert.equal(refused.code, 0, `the delivery stays what it was: ${refused.stderr}`);
   assert.deepEqual(refused.answer.booking, { run: OTHER_BOOKING, state: 'not_released', reason: words });
   assert.deepEqual(refused.answer.bookings, [{ role: 'ran_on', run: BOOKING, state: 'released' }, { role: 'given', run: OTHER_BOOKING, state: 'not_released', reason: words }]);
-  assert.deepEqual(String(refused.answer.reply).split('\n').slice(-2), ['编译开始时用的测试环境预订已释放。', `这次启动给的测试环境预订没有释放：${words}。请再要求释放一次，或请管理员检查。`]);
-  assert.match(refused.answer.message, new RegExp(`^${PLAIN_MESSAGE}。预订 ${OTHER_BOOKING} 没有释放（原因见 booking.reason）`));
+  assert.deepEqual(String(refused.answer.reply).split('\n').slice(-2), ['编译开始时用的测试环境预订已释放。', '这次启动给的测试环境预订没有释放。请再要求释放一次，或请管理员检查。']);
+  assert.match(refused.answer.next, new RegExp(`^The booking ${OTHER_BOOKING} was not released, for the reason in booking\\.reason`));
   assert.equal(refused.h.mcp.calls.length, 2, 'asked once for each booking, and not again');
   // Both refused: each is said, the record\'s first.
   const neither = await bookingOf(givenBooking('--booking-acquired', 'yes'), { booking_acquired: true }, (h) => { h.mcp.answer = refusal; });
   assert.deepEqual(neither.answer.bookings.map((row: { role: string; state: string }) => [row.role, row.state]), [['ran_on', 'not_released'], ['given', 'not_released']]);
-  assert.deepEqual(String(neither.answer.reply).split('\n').slice(-2), [`编译开始时用的测试环境预订没有释放：${words}。请再要求释放一次，或请管理员检查。`, `这次启动给的测试环境预订没有释放：${words}。请再要求释放一次，或请管理员检查。`]);
-  assert.match(neither.answer.message, new RegExp(`^${PLAIN_MESSAGE}。预订 ${BOOKING} 没有释放（原因见 booking.reason）.*预订 ${OTHER_BOOKING} 没有释放（原因见 booking.reason）`));
+  assert.deepEqual(String(neither.answer.reply).split('\n').slice(-2), ['编译开始时用的测试环境预订没有释放。请再要求释放一次，或请管理员检查。', '这次启动给的测试环境预订没有释放。请再要求释放一次，或请管理员检查。']);
+  assert.match(neither.answer.next, new RegExp(`^The booking ${BOOKING} was not released, .*The booking ${OTHER_BOOKING} was not released, `));
 
   const unfinished = { ...NOTES, [CASES[3]]: { ...NOTES[CASES[3]], round: 1 } };
   const hinted = await bookingOf(givenBooking('--booking-acquired', 'yes'), { booking_acquired: true }, undefined, unfinished);
@@ -1502,7 +1504,7 @@ test('a delivery made again from the same state does not release a booking the s
     assert.equal(again.code, 0, `${name}: ${again.stderr}`);
     assert.deepEqual(again.h.mcp.calls, [], `${name}: the Hub is not asked: it would refuse, and the refusal would stay in its call log`);
     assert.deepEqual([again.answer.booking, again.answer.bookings], [{ run: BOOKING, state: 'released_before' }, [{ role: 'ran_on', run: BOOKING, state: 'released_before' }]], name);
-    assert.equal(String(again.answer.reply).split('\n').at(-1), '测试环境的预订在此前已释放，这次没有再释放。', `${name}: the reply says what is true`);
+    assert.equal(String(again.answer.reply).split('\n').at(-1), '测试环境的预订之前已经释放。', `${name}: the reply says what is true`);
     assert.equal(again.answer.message, PLAIN_MESSAGE, name);
     assert.ok(!String(again.answer.reply).includes(BOOKING), name);
     assert.deepEqual(await releasedIn(stateDir), [BOOKING], `${name}: nothing new to record`);
@@ -1511,10 +1513,10 @@ test('a delivery made again from the same state does not release a booking the s
   // Of two bookings, the one the state records is not released again and the other is.
   const mixed = await bookingOf(['--state', state, ...givenBooking('--booking-acquired', 'yes')], { booking_acquired: true });
   assert.deepEqual(mixed.h.mcp.calls.map((call) => (call.arguments.parameters as { booking: string }).booking), [OTHER_BOOKING]);
-  assert.deepEqual(String(mixed.answer.reply).split('\n').slice(-2), ['编译开始时用的测试环境预订在此前已释放，这次没有再释放。', '这次启动给的测试环境预订已释放。']);
+  assert.deepEqual(String(mixed.answer.reply).split('\n').slice(-2), ['编译开始时用的测试环境预订之前已经释放。', '这次启动给的测试环境预订已释放。']);
   assert.deepEqual(await releasedIn(stateDir), [BOOKING, OTHER_BOOKING]);
   const both = await bookingOf(['--state', state, ...givenBooking('--booking-acquired', 'yes')], { booking_acquired: true });
-  assert.deepEqual([both.h.mcp.calls, String(both.answer.reply).split('\n').at(-1)], [[], '两份测试环境的预订在此前都已释放，这次没有再释放。']);
+  assert.deepEqual([both.h.mcp.calls, String(both.answer.reply).split('\n').at(-1)], [[], '两份测试环境的预订之前都已经释放。']);
 
   // A state that records nothing, a delivery that names no state, and one that still has hints ask the Hub, or leave it, as they always did.
   const fresh = await mkdtemp(join(tmpdir(), 'cc-state-'));

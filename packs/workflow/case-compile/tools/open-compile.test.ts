@@ -11,6 +11,7 @@ import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileMindmap, compileProjection
 import { makeSkills } from '../testing/tool-skills.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
+import { kindLine } from '../functions/failure.ts';
 import { neededProblems } from '../pack-files.ts';
 import { MANIFEST_DOC } from '../functions/test-support.ts';
 import { INTERNAL, pausedClock, scriptedHub } from '../testing/scripted-hub.ts';
@@ -72,10 +73,10 @@ test('not ready: installed skill mismatch, refused starts and bad arguments stop
   const s2 = await setup();
   const refused = said({ call_result: 'error', errors: [{ code: 'case-compile.profile_invalid', message: '运行环境配置有 1 个问题，整份拒绝：/bed：运行环境配置属于自动化测试环境 bed-a，本谱系预订的是 bed-b', fix: '/bed：绑定属于 bed-b 的运行环境配置命名文档', path: '/inputs/profile' }] }, true);
   const h2 = hub({ list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': refused }), r1 = await run(argv(s2.at('o.json')), h2.connect, s2.root);
-  assert.equal(r1.code, 65); assert.equal(r1.out, `无法编译：运行环境配置有 1 个问题，整份拒绝：/bed：运行环境配置属于自动化测试环境 bed-a，本谱系预订的是 bed-b（位置 /inputs/profile）；下一步：/bed：绑定属于 bed-b 的运行环境配置命名文档。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n`); assert.equal(h2.calls.filter((c) => c.name === 'start_run').length, 2, 'no rebinding and no retry');
+  assert.equal(r1.code, 65); assert.equal(r1.out, `无法编译：运行环境配置有 1 个问题，整份拒绝：/bed：运行环境配置属于自动化测试环境 bed-a，本谱系预订的是 bed-b（位置 /inputs/profile）；下一步：/bed：绑定属于 bed-b 的运行环境配置命名文档。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n` + kindLine({ kind: 'hub_refused' })); assert.equal(h2.calls.filter((c) => c.name === 'start_run').length, 2, 'no rebinding and no retry');
 
   const h3 = hub({ list_task_packs: packs(), 'start_run:recompose': said({ call_result: 'error', errors: [{ code: 'SOURCE_ABSENT', message: '敏捷平台上没有文档 900001', path: '/inputs/subject', fix: '核对文档号' }] }, true) }), r2 = await run(argv(s2.at('o2.json')), h3.connect, s2.root);
-  assert.equal(r2.code, 65); assert.equal(r2.out, '无法编译：用例重组运行开不起来：敏捷平台上没有文档 900001（位置 /inputs/subject）；下一步：核对文档号\n');
+  assert.equal(r2.code, 65); assert.equal(r2.out, '无法编译：用例重组运行开不起来：敏捷平台上没有文档 900001（位置 /inputs/subject）；下一步：核对文档号\n' + kindLine({ kind: 'mind_map_unreadable' }));
   await writeFile(s2.at('exists.json'), '{}'); const again = hub({});
   const out = await run(argv(s2.at('exists.json')), again.connect, s2.root);
   assert.equal(out.code, 75); assert.match(out.out, /^无法编译：--out .+ 已经存在，不覆盖/); assert.equal(again.calls.length, 0);
@@ -216,7 +217,7 @@ test('a booking whose executor registers no rule or configuration document is re
   ] as const) {
     const h = hub({ list_task_packs: packs(undefined, undefined, [row], extra) }), result = await run(argv(at(name)), h.connect, root);
     assert.equal(result.code, 69, name);
-    assert.equal(result.out.trimEnd(), `暂时不可用：${name.startsWith('no lease') ? '这次预订的测试环境' : '测试环境 bed-a'}的执行器没有登记${missing}的文档。${COMMAND}`, name);
+    assert.equal(result.out, `暂时不可用：${name.startsWith('no lease') ? '这次预订的测试环境' : '测试环境 bed-a'}的执行器没有登记${missing}的文档。${COMMAND}\n` + kindLine({ kind: 'executor_unset', ...(name.startsWith('no lease') ? {} : { bed: 'bed-a' }) }), name);
     assert.ok(!/槽位|slot|inputs/.test(result.out), `${name}: no internal name in the sentence`);
     assert.deepEqual(h.calls.map((c) => c.name), ['list_task_packs'], `${name}: nothing was opened`);
   }
@@ -232,7 +233,7 @@ test('judge selection: default plumb vs explicit model vs explicit jev and stdin
   const usual = await run(argv(at('p.json')), hub(answers).connect, root);
   assert.equal(usual.code, 0); assert.equal('judge' in (await read('p.json')), false);
   const missing = await run(argv(at('a.json')).filter((v, n, all) => v !== '--plumb' && all[n - 1] !== '--plumb'), hub(answers).connect, root);
-  assert.equal(missing.code, 64); assert.equal(missing.out, '无法编译：缺 --plumb <Plumb地址>；只有用户明确说这次不经 Plumb 时才写 --judge model 或 --judge jev\n');
+  assert.equal(missing.code, 64); assert.equal(missing.out, '无法编译：缺 --plumb <Plumb地址>；只有用户明确说这次不经 Plumb 时才写 --judge model 或 --judge jev\n' + kindLine({ kind: 'arguments' }));
   assert.equal((await run(argv(at('b.json'), ['--judge', 'gpt']), hub(answers).connect, root)).code, 64);
 
   const events: string[] = [], ho = hub(answers);
@@ -365,7 +366,7 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
   assert.equal(mp.code, 65);
   const mpDec = JSON.parse(mp.out.trimEnd().split('\n').at(-1)!);
   assert.deepEqual([mpDec.decision, mpDec.options.map((o: any) => o.product)], ['product', ['alpha', 'beta']]);
-  assert.match(mpDec.question, /脑图来源和这次的构建都确定不了是哪一条/);
+  assert.match(mpDec.question, /从脑图和构建看不出/); assert.match(mpDec.pass_back, /product/);
   const asked = hAsk.calls.filter((c) => c.name === 'start_run');
   assert.deepEqual(asked.map((c) => [c.args.pack, 'product' in c.args, c.args.build]), [['recompose', false, 'B1']], 'one question to the Hub, with the build and no product');
   // The Hub settles the line (one line stands behind the names, or only one of the lines has this build): the run it opens names
@@ -740,17 +741,17 @@ test('open-compile gives up when the Hub has not read the manuals and the comman
 test('a refusal of another code is not waited for, a source that the Hub did not come to read is asked for twice more, and a Hub that is reading while the product line is not settled is waited for and not turned into a question for the user', async () => {
   const { root, at } = await setup();
   // SOURCE_RETRYABLE at the subject of the run is refused in the end with the words of the Hub, other codes at the places the Hub reads for a build at the first answer.
-  for (const [n, answer, path, pauses] of [[1, READING('/inputs/subject'), '/inputs/subject', [5_000, 15_000]], [2, READING('/build', 'SOURCE_ABSENT'), '/build', []], [3, READING('/version', 'REFERENCE_UNRESOLVED'), '/version', []]] as const) {
+  for (const [n, answer, path, pauses, failure] of [[1, READING('/inputs/subject'), '/inputs/subject', [5_000, 15_000], { kind: 'source_unread', what: 'subject' }], [2, READING('/build', 'SOURCE_ABSENT'), '/build', [], { kind: 'hub_refused' }], [3, READING('/version', 'REFERENCE_UNRESOLVED'), '/version', [], { kind: 'hub_refused' }]] as const) {
     const c = clock(), h = hub({ list_task_packs: packs(), 'start_run:recompose': answer });
     const refused = await run(argv(at(`refused-${n}.json`)), h.connect, root, undefined, undefined, c.wait);
     assert.equal(refused.code, 65, path);
-    assert.equal(refused.out, `无法编译：用例重组运行开不起来：${READING_WORDS(path)}\n`);
+    assert.equal(refused.out, `无法编译：用例重组运行开不起来：${READING_WORDS(path)}\n` + kindLine(failure));
     assert.deepEqual([startsOf(h.calls, 'recompose').length, c.slept, c.lines.length], [1 + pauses.length, pauses, pauses.length], path);
   }
   const cp = clock(), plan = hub({ list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': READING('/inputs/contract') });
   const planRefused = await run(argv(at('plan.json')), plan.connect, root, undefined, undefined, cp.wait);
   assert.equal(planRefused.code, 65);
-  assert.equal(planRefused.out, `无法编译：${READING_WORDS('/inputs/contract')}。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n`);
+  assert.equal(planRefused.out, `无法编译：${READING_WORDS('/inputs/contract')}。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n` + kindLine({ kind: 'source_unread', what: 'documents' }));
   assert.deepEqual([startsOf(plan.calls, 'case-compile').length, cp.slept], [3, [5_000, 15_000]]);
 
   // The line of the compile is not settled (two lines carry the names) and the Hub is still reading: that is no question for the user. The tool waits, and the Hub's next answer settles the line.

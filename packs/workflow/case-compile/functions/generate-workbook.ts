@@ -3,6 +3,7 @@ import { checkBlockExpected } from './block-expected.ts';
 import { configuredExpectedSources } from './flat-expected.ts';
 import { verifiedContext } from './managed-sessions.ts';
 import { CallFailure, isRecord } from './text.ts';
+import { ofKind } from './failure.ts';
 import { readManifestSlots, readSourceBytes } from './source-materials.ts';
 import { planStateOf } from './plan-state.ts';
 import {blockReviewSources} from './block-review-identity.ts';
@@ -24,7 +25,7 @@ import { readRunFileBytes } from './fetch-run.ts';
 import { resolveRun } from '../tools/workspace-path.ts';
 function record(value: unknown, message: string): Record<string, unknown> { if (!isRecord(value)) throw new CallFailure('invalid_parameters', message, "请根据本次验证中的条目、要求和错误位置修正自动化用例，再重新验证和生成工作簿"); return value; }
 /** What the check says when the tool that makes the workbook of a run is not of the version that run locked: a run is checked, merged and delivered by the version it was opened under (a launch after the pack was published again opens new runs under it, decision 261). */
-export const GENERATOR_MISMATCH = '自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符';
+const GENERATOR_MISMATCH = '自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符';
 const versionWords = (pack: unknown): string => (typeof pack === 'string' && pack ? pack.replace('@', ' ') : '另一个版本');
 /** One case of the run (the run's only item). */
 export function satisfiedRecipe(input: { run: unknown; result: unknown; submission: unknown; contract: Uint8Array; profile: Uint8Array; inventory: Uint8Array }): GenerationInput { const all = satisfiedRecipes(input); if (all.length !== 1) throw new CallFailure('invalid_parameters', '本次只生成一条已检查正确的自动化用例', "请根据本次验证中的条目、要求和错误位置修正自动化用例，再重新验证和生成工作簿"); return all[0]; }
@@ -34,7 +35,7 @@ export function satisfiedRecipes(input: { run: unknown; result: unknown; submiss
   const exportResult = record(input.result, '缺少已确认的检查结果'); const result = record(exportResult.result ?? exportResult, '缺少检查结果'); const submission = record(input.submission, '缺少原自动化用例');
   if (typeof run.run !== 'string' || submission.run !== run.run || result.run !== run.run || result.schema !== 'validation@1' || result.acceptance !== 'accepted' || !Array.isArray(result.errors)) throw new CallFailure('invalid_parameters', '测试用例、自动化用例和检查结果不一致，或检查发现错误；请先改好自动化用例再生成', "请根据本次验证中的条目、要求和错误位置修正自动化用例，再重新验证和生成工作簿");
   const locks = record(result.locks, '缺少本次检查所用的执行器规则和手册信息');
-  if (locks.pack !== GENERATOR) throw new CallFailure('invalid_parameters', GENERATOR_MISMATCH, `这个工作目录里的编译是用 ${versionWords(locks.pack)} 检查的，现在装的是 ${versionWords(GENERATOR)}：先装上 Hub 现在发布的 case-compile`);
+  if (locks.pack !== GENERATOR) throw ofKind({ kind: 'pack_changed' }, new CallFailure('invalid_parameters', GENERATOR_MISMATCH, `这个工作目录里的编译是用 ${versionWords(locks.pack)} 检查的，现在装的是 ${versionWords(GENERATOR)}：先装上 Hub 现在发布的 case-compile`));
   if (locks.pack_digest !== run.pack_digest || locks.root !== run.root || sha256(canonicalJson(submission)) !== result.submission) throw new CallFailure('invalid_parameters', '自动化用例或原始资料与检查结果不一致；请重新检查后生成', "请根据本次验证中的条目、要求和错误位置修正自动化用例，再重新验证和生成工作簿");
   if (!Array.isArray(run.sources) || run.sources.some((v) => isRecord(v) && v.slot === 'workbook')) throw new CallFailure('invalid_parameters', '请先检查自动化用例，再生成自动化用例 Excel', "请根据本次验证中的条目、要求和错误位置修正自动化用例，再重新验证和生成工作簿");
   for (const slot of ['contract', 'profile', 'inventory'] as const) {

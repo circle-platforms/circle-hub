@@ -75,8 +75,8 @@ test('S12 a scope none of whose subagents is answered stops the launch once and 
   const ids = autoids(6), cases = standardCases(ids);
   const ends = [0, 1, 2].map(at => ({ scope: 1, batch: 1, at, stage: 'recompose' as const, kind: 'none' as const, times: 99 }));
   const first = await runCompileFlow(bed, { cases, width: 3, legacyScopes: true, ends });
-  assert.equal(first.result.status, 'stopped', JSON.stringify(first.result).slice(0, 1200));
-  assert.match(String(first.result.reason), /3 个子代理都没有得到回答/);
+  assert.deepEqual([first.result.status, first.result.kind], ['stopped', 'model_silent'], JSON.stringify(first.result).slice(0, 1200));
+  assert.match(String(first.result.reason), /连续 3 个子代理/);
   assert.deepEqual(state(first).cases.map((one: { stage: string }) => one.stage), ['recomposing', 'recomposing', 'recomposing']);
   const run = await runCompileFlow(bed, { cases, width: 3, folder: first.folder, booking: first.booking, ends });
   noPackRestart(run);
@@ -147,8 +147,8 @@ test('S12 the client has no auditor: the writers at work keep their results, the
   const run = await runCompileFlow(bed, {
     cases, missingAgentType, hold: { agents: ['编写 01', '编写 02'], untilEnded: '审计 00' },
   });
-  assert.equal(run.result.status, 'stopped', JSON.stringify(run.result).slice(0, 1200));
-  assert.ok(String(run.result.reason).includes(missingAgentType), String(run.result.reason));
+  assert.deepEqual([run.result.status, run.result.kind], ['stopped', 'nothing_yet'], JSON.stringify(run.result).slice(0, 1200));
+  assert.ok(String(run.result.detail).includes(missingAgentType), String(run.result.detail));
   const refusal = run.agentEnds.indexOf('审计 00');
   assert.ok(refusal >= 0 && run.agentEnds.indexOf('编写 01') > refusal);
   assert.ok(run.agentEnds.indexOf('编写 02') > refusal);

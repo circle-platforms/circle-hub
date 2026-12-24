@@ -4,7 +4,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { knowledgeFiles } from '../../../packs/workflow/case-compile/functions/generated/skills/run-tools/hub-client/index.ts';
+import { kindLine } from '../../../packs/workflow/case-compile/functions/failure.ts';
 import type { CliProbe } from '../verify-tool-cli.ts';
+import { NO_TOKEN } from './local-cli-probes.ts';
 
 export const REMOTE_CASE_COMPILE_TOOLS = ['tools/assemble-delivery.ts', 'tools/assemble-scopes.ts', 'tools/download-returns.ts', 'tools/download-run.ts', 'tools/fetch-run.ts', 'tools/submit-plans.ts'] as const;
 export const REMOTE_RECOMPOSE_TOOLS = ['tools/download-run.ts', 'tools/submit-records.ts'] as const;
@@ -72,7 +74,7 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
     child.once('message', value => resolve((value as { origin: string }).origin));
     child.send({ token, run: RUN, receipt, routes });
   });
-  const probe = (argv: string[], complete: CliProbe['complete'] = { status: 0 }): CliProbe[] => [{ argv, cwd: workRoot, subcommand: null, stdinValues: [token], complete, empty: { status: 78, stdout: '', stderr: EMPTY_TOKEN_STDERR } }];
+  const probe = (argv: string[], complete: CliProbe['complete'] = { status: 0 }): CliProbe[] => [{ argv, cwd: workRoot, subcommand: null, stdinValues: [token], complete, empty: { ...NO_TOKEN, stderr: EMPTY_TOKEN_STDERR } }];
   const recomposeProbe = (argv: string[], complete: CliProbe['complete'] = { status: 0 }): CliProbe[] => [{ argv, cwd: workRoot, subcommand: null, stdinValues: [token], complete, empty: { status: 1, stdout: '', stderr: EMPTY_TOKEN_STDERR } }];
   const plumbDir = join(workRoot, 'plumb-run');
   const plumbKnowledgeRoot = 'a'.repeat(64);
@@ -124,16 +126,16 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
   const openArgv = ['--hub', origin + '/mcp', '--plumb', origin, '--subject', 'agile:mindmap:990001', '--product', 'synth-switch', '--build', 'b1', '--booking', PLAN, '--out', join(workRoot, 'open-compile.json')];
   const openProbe: CliProbe = {
     argv: openArgv, cwd: workRoot, subcommand: null, stdinValues: [token, 'synthetic-plumb-key', 'synthetic-jev-key'],
-    complete: { status: 64, stdout: '无法编译：Hub 答复 400：\n', stderr: '' },
-    empty: { status: 78, stdout: OPEN_EMPTY_STDOUT, stderr: '' },
+    complete: { status: 64, stdout: '无法编译：Hub 答复 400：\n' + kindLine({ kind: 'fault', english: 'the Hub answered with the HTTP status 400' }), stderr: '' },
+    empty: { status: 78, stdout: OPEN_EMPTY_STDOUT + NO_TOKEN.stdout, stderr: '' },
   };
   return {
     caseCompile: {
-      'tools/assemble-delivery.ts': probe(['--hub', origin + '/mcp', '--runs', EMPTY, '--notes', notes, '--out', join(workRoot, 'delivery'), '--open', opened], { status: 69, stdout: '', stderr: NO_DISPATCH_STDERR }),
-      'tools/assemble-scopes.ts': probe(['--hub', origin + '/mcp', '--index', 'compile-scopes/index.json', '--open', 'opened.json', '--state', 'pipeline.json', '--out', 'delivery-final'], { status: 65, stdout: '', stderr: NOT_CUT_STDERR }),
+      'tools/assemble-delivery.ts': probe(['--hub', origin + '/mcp', '--runs', EMPTY, '--notes', notes, '--out', join(workRoot, 'delivery'), '--open', opened], { status: 69, stdout: kindLine({ kind: 'hub_failed' }), stderr: NO_DISPATCH_STDERR }),
+      'tools/assemble-scopes.ts': probe(['--hub', origin + '/mcp', '--index', 'compile-scopes/index.json', '--open', 'opened.json', '--state', 'pipeline.json', '--out', 'delivery-final'], { status: 65, stdout: kindLine({ kind: 'fault' }), stderr: NOT_CUT_STDERR }),
       'tools/download-returns.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'returns')]),
       'tools/download-run.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'compile-download')]),
-      'tools/fetch-run.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'fetched')]),
+      'tools/fetch-run.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'fetched')]).map((row) => ({ ...row, empty: { status: 78, stdout: '', stderr: EMPTY_TOKEN_STDERR } })),
       'tools/submit-plans.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--model', 'synthetic-model', '--plans', plans]),
     },
     plumbCaseCompile: {
