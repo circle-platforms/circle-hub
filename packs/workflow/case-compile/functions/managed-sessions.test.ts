@@ -9,9 +9,9 @@ import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { generateWorkbook, generateWorkbookSet, executionVolumes } from './generate.ts';
 import { projectItems } from './project.ts';
 import { planSubject } from './subject.ts';
-import check, { readWorkbook } from './workbook.ts';
+import check, { frozenWorkbook, readWorkbook } from './workbook.ts';
 
-import { required, session, other, documents, fixture } from '../testing/managed.ts';
+import { required, session, other, everywhere, documents, fixture } from '../testing/managed.ts';
 import { saidToBoth } from '../testing/both-readers.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 
@@ -156,6 +156,23 @@ test('both parts of one original action are required and must be bound to separa
   const second = { ...recipe, fields: { ...recipe.fields, autoid: 'case-two', execution_context: parts } };
   assert.deepEqual(executionVolumes([recipe, second]).map(book => book.length), [1, 1]);
   assert.throws(() => generateWorkbookSet([recipe, second]));
+});
+
+test('the run of all cases has those of two partitions and of the global context in one workbook, each row bound to the identity of its case, and a batch has not', () => {
+  const { recipe } = fixture([session, other, everywhere]), [first, ...rest] = recipe.slots.steps;
+  const cases = [session, everywhere, other].map((context, n) => ({ ...recipe, slots: { ...recipe.slots, steps: [{ ...first!, keywords: { ...first!.keywords, context: context.id } }, ...rest] },
+    fields: { ...recipe.fields, autoid: `99000000000000004${n}`, execution_context: { segment: context.segment, identity: context.identity } } }));
+  assert.throws(() => generateWorkbookSet(cases), /同一份工作簿的执行身份或资源要求不一致/);
+  const whole = cases.map((one) => ({ ...one, whole: true as const })), bytes = generateWorkbookSet(whole), read = readWorkbook(coreModel(bytes), whole);
+  assert.ok(read.ok, JSON.stringify(read));
+  assert.deepEqual(cases.map(({ fields }) => read.execution_contexts?.[fields.autoid]?.map(({ context, segment, identity }) => [context, segment, identity])),
+    [session, everywhere, other].map(({ id, segment, identity }) => [[id, segment, identity]]));
+  // The Hub makes the workbook again from the plans that it accepted, when the run of the workbook is opened.
+  const { contract, profile, plan_run, build, fields: { bed_services, manifest_sha256, criteria_review } } = recipe;
+  const plans = cases.map(({ slots, fields }) => ({ item: fields.autoid, fields, plan: slots, command_catalog: fields.command_catalog, command_identities: fields.command_identities }));
+  const judged = (of: { whole?: true }) => frozenWorkbook(coreModel(bytes), plans, { contract, profile, plan_run, build, ...of }, { bed_services, manifest_sha256, criteria_review }).judged;
+  assert.deepEqual(judged({ whole: true }), { sha256: digest(bytes), autoids: cases.map(({ fields }) => fields.autoid), execution_contexts: read.execution_contexts });
+  assert.ok('error' in judged({}), JSON.stringify(judged({})));
 });
 
 test('an environment with managed identities cannot take an uncited global fallback', () => {

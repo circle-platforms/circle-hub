@@ -296,7 +296,7 @@ function generationFields(value: unknown, source: 'author' | 'plan_set'): Genera
     ? value.execution_context : requiredContext(value.execution_context, undefined);
   return { ...(context !== undefined ? { execution_context: context } : {}), autoid: value.autoid, title: value.title, ...(Array.isArray(value.path) ? { path: value.path as string[] } : {}), priority: value.priority, steps: value.steps as Array<{ text: string }> };
 }
-type Common = Pick<GenerationInput, 'contract' | 'profile' | 'plan_run' | 'build'>;
+type Common = Pick<GenerationInput, 'contract' | 'profile' | 'plan_run' | 'build' | 'whole'>;
 type Facts = Pick<GenerationFields, 'bed_services' | 'manifest_sha256' | 'criteria_review'>;
 /** What came of reading a workbook against the plans it is to hold and of making it again from them: what its check says of it. `incomplete`: one of the plans is not whole. */
 type WorkbookJudgement = { problems: WorkbookProblem[] } | { error: string } | { incomplete: true } | { sha256: string; autoids: string[]; execution_runtime?: ExecutionRuntime; execution_contexts?: Record<string, ContextProof[]>; moved?: MovedCase[]; moved_text?: string };

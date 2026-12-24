@@ -24,7 +24,8 @@ export const GENERATOR = FORMAT.generator;
 export { PATH_SEPARATOR, pathCell, stepDescription };
 export const describedRun = (planRun: string, build: string): string => formatDescribedRun(GENERATOR, planRun, build);
 export interface GenerationFields extends VerifiedContext {source_atoms?:unknown;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; autoid: string; title: string; path?: string[]; priority?: string | null; steps: Array<{ text: string }> }
-export interface GenerationInput { slots: PlanSlots; fields: GenerationFields; contract: RuntimeContract; profile: RuntimeProfile; plan_run: string; build: string; generator?: string }
+/** `whole`: its plan run holds all the cases of a compile that passed apart (parameters.whole), for the last run of them in one workbook. */
+export interface GenerationInput { slots: PlanSlots; fields: GenerationFields; contract: RuntimeContract; profile: RuntimeProfile; plan_run: string; build: string; generator?: string; whole?: true }
 export class GenerationError extends CallFailure { readonly rule: string; readonly pointer: string; constructor(pointer: string, message: string, rule = 'generation') { super('invalid_parameters', `${pointer}：${message}`, rule === 'xstring_escape' ? `按 ${pointer} 检查原文字符；使用不含 _xNNNN_ 转义外观序列的原文，无法保持原意时交来源维护者检查` : `按 ${pointer} 所列生成约束修正对应输入；来源资料不满足时请来源维护者补齐，重新检查后再生成`, { path: pointer }); this.name = 'GenerationError'; this.pointer = pointer; this.rule = rule; } }
 const reject = (at: string, message: string): never => { throw new GenerationError(at, message); };
 export function gOptions(object: string, method: string, contract: RuntimeContract, profile: RuntimeProfile): GOptions {
@@ -68,7 +69,10 @@ export function recipeDigest(recipes: Array<Record<string, unknown>>): string {
   else { for (const [i, recipe] of recipes.entries()) { digest.update(i ? ',' : '{"cases":[', 'utf8'); take(recipe); } digest.update(']}', 'utf8'); }
   return digest.digest('hex');
 }
-/** Keep one author's multi-part case together. Distinct identity sets need separate workbooks. */
+/**
+ * Keep one author's multi-part case together. Distinct identity sets need separate workbooks as long as cases are written. The run of all cases has them in one: every row is run in the identity that it names, the one before is restored after it,
+ * and the Hub gives no case a verdict whose rows were not run like that (matchesExecutionReceipt of hub/dispatch), so a case has always been able to change its identity from row to row.
+ */
 export function executionVolumes(inputs: GenerationInput[]): GenerationInput[][] {
   const groups = new Map<string, GenerationInput[]>();
   const volumes: GenerationInput[][] = [];
@@ -90,7 +94,7 @@ export function executionVolumes(inputs: GenerationInput[]): GenerationInput[][]
       return step && observationFor(input.profile,step,r.criterion)?.resource;
     }).filter(Boolean) ?? [];
     const key = canonicalJson([input.build, input.contract.pinned.identity, profileOf(input.profile),
-      [...new Set(identities)].sort(), [...new Set(resources)].sort()]);
+      ...(input.whole ? [] : [[...new Set(identities)].sort(), [...new Set(resources)].sort()])]);
     let group = groups.get(key);
     if (!group) {
       group = [];

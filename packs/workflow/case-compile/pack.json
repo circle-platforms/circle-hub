@@ -444,13 +444,13 @@
     },
     {
       "path": "functions/generate-workbook.ts",
-      "sha256": "8fa3796ea27a65c19c6b6a18eb89a3e498f673bfd0138212fd4cb5cd5e4951fb",
-      "size": 22040
+      "sha256": "dc2f253aa4bee1baef111c125b49f0e756b6682cedcd250cd1b8c253aba3463c",
+      "size": 22136
     },
     {
       "path": "functions/generate.ts",
-      "sha256": "5375d2ee11938377274705027b4b52e761699dd2d36249099bda00fc7994c5d7",
-      "size": 21856
+      "sha256": "c68bd5dcad1fc9d76b7a4fa4b91accf6928478b0469a259596b8979f13c0ae2d",
+      "size": 22381
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/agent.ts",
@@ -804,13 +804,13 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "9ca03caf08c77bd941784713204fcb229f7f8dd9c5df603aa7037de601be7213",
-      "size": 37873
+      "sha256": "f0d4a26f36bcd730710c9356da85fd32d6c33bed047d01c2e3e6b635ba3570fa",
+      "size": 37920
     },
     {
       "path": "functions/put-together.ts",
-      "sha256": "d54f2ced4c3dbaeccd54f9982c530a8e3356fb5d9ef948f2275b16379f6666d0",
-      "size": 5334
+      "sha256": "288f29f4558b322d11daede358760b24b6ffa1f69701f3f18de335ab2556c1f6",
+      "size": 5117
     },
     {
       "path": "functions/quote-sources.ts",
@@ -1049,8 +1049,8 @@
     },
     {
       "path": "functions/whole-run.ts",
-      "sha256": "0a4c34721fcd3ef6b64964cfec2e0a4d31f8e0ad5ad6f8facbb3591fb3e71147",
-      "size": 9724
+      "sha256": "72f103019ce7a8befc47291c901b1e8c8e5b38a063590b089bb9ed11eb5a4f89",
+      "size": 9356
     },
     {
       "path": "functions/whole-text.ts",
@@ -1059,8 +1059,8 @@
     },
     {
       "path": "functions/workbook.ts",
-      "sha256": "e4cf04e080658039479fff96637cea9563ae11eabb3002d196ab1231c946bc6a",
-      "size": 41402
+      "sha256": "8e25ba7608b027891e40d79d44eac26876ede9142fb832e6d1041d2eb4dd6ec2",
+      "size": 41412
     },
     {
       "path": "functions/writer-task.ts",
@@ -1624,8 +1624,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "98bc1aedac6f08c7d047404fd83ac8ca86543d2470bb429e621f8637430b044c",
-      "size": 382640
+      "sha256": "56a12188188f4c639b24c3e7ae93e9c0a75e5594db4c18958df2e8c5ad6f578b",
+      "size": 382600
     },
     {
       "path": "tools/plan-fields.md",

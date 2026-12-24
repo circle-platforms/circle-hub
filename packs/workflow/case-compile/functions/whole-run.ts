@@ -12,7 +12,7 @@ import { isRecord } from './text.ts';
 export const MAX_WHOLE_RUNS = 3;
 /** Why the workbooks are delivered, or some of them, as they passed one by one. `time`: one would take longer than a job may, `seconds` with the fifth more. `cut`: the executor ended the whole run at its time limit. `refused`: the Hub did not judge
  * the workbook of all cases correct, or opened no run for it. `unsent`: it never reached the devices. `batches`: fewer than two workbooks have passed as a whole. `workbooks`: how many it takes to hold the cases, where one does not. */
-export type NotWhole = { kind: 'time'; seconds: number; limit: number; workbooks?: number } | { kind: 'cut'; limit: number } | { kind: 'rows' } | { kind: 'identity' } | { kind: 'refused' | 'unsent'; said: string } | { kind: 'batches' };
+export type NotWhole = { kind: 'time'; seconds: number; limit: number; workbooks?: number } | { kind: 'cut'; limit: number } | { kind: 'rows' } | { kind: 'refused' | 'unsent'; said: string } | { kind: 'batches' };
 /** Where a case that goes into a whole run had passed before: the returns of that run, the part of its batch, and a copy of its plan. `part` is the workbook of the whole run it goes into. */
 export interface PassedApart { passed_in: string; part_before?: number; plan: string; part: number }
 /** The whole run in the state of a compile. It is under way as long as it has no result, or has passed: then every case of it passed in its last run, as the returns say. */
@@ -23,7 +23,7 @@ export interface WholeRun {
   result?: 'failed' | 'none';
   why?: NotWhole;
   /** Why it takes more than one workbook, where it does. */
-  split?: { identity?: true; rows?: true };
+  split?: { rows?: true };
   /** By case (k). */
   apart: Record<string, PassedApart>;
   /** The cases that did not pass in one of the runs, and those that were written again since the first of them: their plans had not passed before. */
@@ -79,7 +79,7 @@ export function whyDelivered(whole: WholeRun, workbooks: number, name: (k: strin
   const turnedDown = whole.why?.kind === 'refused' || whole.why?.kind === 'unsent' ? whole.why : undefined, ran = turnedDown ? whole.n - 1 : whole.n, missed = whole.missed.length ? `合成一份执行时没有通过的用例：${whole.missed.map(name).join('、')}。` : '';
   if (whole.result === 'failed' && whole.why?.kind !== 'cut') return `全部用例合成一份执行了 ${ran} 次，没有一次全部通过${turnedDown ? `，再合成的一份没有${turnedDown.kind === 'refused' ? '通过 Hub 的检查' : '发到设备'}` : ''}，所以交付的是此前分别执行通过的文件。${missed}`;
   if (whole.why) return `${whyNotWhole(whole.why)}${missed}`;
-  return whole.split?.identity ? `这些用例执行时用的账号、分区或服务不同，不能放在一份里${whole.split.rows ? '，而且一份放不下' : ''}。` : whole.split?.rows ? '一份放不下全部用例。' : undefined;
+  return whole.split?.rows ? '一份放不下全部用例。' : undefined;
 }
 
 const upTo = (seconds: number): number => Math.ceil(seconds / 60), within = (seconds: number): number => Math.floor(seconds / 60);
@@ -91,7 +91,6 @@ export function whyNotWhole(why: NotWhole): string {
       : `全部用例要合成 ${why.workbooks} 份，其中一份要执行约 ${upTo(why.seconds)} 分钟，超过这套测试环境一次执行的时限 ${within(why.limit)} 分钟，所以这一份没有整份执行。`;
     case 'cut': return `全部用例合成一份执行，到了这套测试环境一次执行的时限 ${within(why.limit)} 分钟还没有执行完，所以没有整份通过。`;
     case 'rows': return '一份 Excel 放不下更多的用例，所以没有合成一份整份执行。';
-    case 'identity': return '这些用例执行时用的账号、分区或服务不同，不能放在一份 Excel 里，所以没有合成一份整份执行。';
     case 'refused': return '全部用例合成一份以后没有通过 Hub 的检查，所以没有整份执行。';
     case 'unsent': return '全部用例合成一份以后没有发到设备，所以没有整份执行。';
     case 'batches': return '有的 Excel 一直没有整份通过，所以没有把全部用例合成一份整份执行。';

@@ -30,8 +30,8 @@ test('workbooks that passed apart go into one where it can hold them', () => {
   assert.deepEqual([joined([ran(1, [[A, 1], [B, 1]])], [A, B]), joined([], [])], [{ runs: [[1]], apart: {} }, { runs: [], apart: {} }]);
 });
 
-test('cases that need another partition stay apart', () => {
-  assert.deepEqual(joined([inPartition(1, A), inPartition(2, B, true), inPartition(3, C)], [A, B, C]), { runs: [[1, 3], [2]], apart: { identity: true } });
+test('cases that run in other partitions go into one as well', () => {
+  assert.deepEqual(joined([inPartition(1, A), inPartition(2, B, true), inPartition(3, C)], [A, B, C]), { runs: [[1, 2, 3]], apart: {} });
 });
 
 test('what one workbook cannot hold goes into the next, a workbook that passed at a time', () => {
