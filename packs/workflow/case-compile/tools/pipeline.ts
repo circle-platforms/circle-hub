@@ -207,7 +207,7 @@ export interface PipelineState {
   volume?: { n: number; result?: 'passed' | 'failed' };
   /** The run of all cases in one workbook, once every batch has passed as a whole (openWhole). While it is under way each delivery run is one of it. */
   whole?: WholeRun;
-  /** The merge runs of whole runs that were given up (leaveWhole): what failed in them is not held against the workbooks that had passed before. */
+  /** The merge runs of whole runs that were given up (leaveWhole), also of those before a renewal: what failed in them is not held against the workbooks that had passed before. */
   whole_aside?: string[];
   /** The recomposition run that has the records of every batch, and its record at the Hub: opened for the whole run (recomposeTogether). From then on no batch has a recomposition run of its own. `before`: the records of the runs it took the place of. */
   recomposed_together?: { run: string; record: string; before: string[] };
@@ -2134,12 +2134,13 @@ const leftFor = (c: CaseState): string | undefined => (c.stage === 'excluded' ? 
 /**
  * Of these cases, those whose failure the user has ruled a defect of the device (functions/scope.ts), each with the words of the ruling. scope.md is read each time: a ruling holds from the next step that asks on, under every
  * version of the pack, and no longer than it stands there. The program finds no defect by itself, and an analysis that names the device is no ruling. The newest run of the case has to be a failure on the device: a pass
- * after it speaks for itself, and a run that sent the device nothing, or whose checks were given the replies of other commands, says nothing of it. Of a case that is out for the ruling already that has been asked.
+ * after it speaks for itself, and a run that sent the device nothing, or whose checks were given the replies of other commands, says nothing of it, and neither does one that was set aside with a whole run (whole_aside). Of a
+ * case that is out for the ruling already that has been asked.
  */
 async function ruledDefects(state: PipelineState, cases: readonly CaseState[]): Promise<Map<CaseState, string[]>> {
   const card = cases.length ? await scopeCard() : '';
   const ruled = new Map(cases.flatMap((c) => { const words = deviceDefectRulings(card, namesOf(c)); return words.length ? [[c, words] as const] : []; }));
-  const newest = ruled.size ? await newestVerdicts(process.cwd(), roundDirectories(state), state.plan_dir) : null;
+  const newest = ruled.size ? await newestVerdicts(process.cwd(), roundDirectories(state), state.plan_dir, state.whole_aside) : null;
   for (const c of [...ruled.keys()]) if (leftFor(c) !== CLOSING.ruled_defect) {
     const last = newest!.get(c.autoid), found = last?.verdict === 'fail' ? (await rowsOfRound(last.returns))?.get(c.autoid) : undefined;
     if (!found || (await repliesOfOthers(found)).length) ruled.delete(c);
@@ -2942,7 +2943,7 @@ const DECIDED_ON = 'The user has decided on this case since it was left out, and
 /** What the next writer of a case is told whose ruling is gone from scope.md. */
 const RULING_GONE = 'The user had ruled that the failure of this case is a defect of the device, and has withdrawn that. The case is written again: see the task file for its last plan, device returns and failure analysis';
 /**
- * The device run in which a case failed for the last time: its returns, the plan run its plan was judged in, and the notes of its analysis. `newest`: it has not run since. Null when no round kept one.
+ * The device run in which a case failed for the last time: its returns, the plan run its plan was judged in, and the notes of its analysis. `newest`: it has not run since. Null when no round kept one. A run that was set aside with a whole run (whole_aside) is none of its cases.
  * A case comes back from such a run where it is its newest and not in its history yet (inHistory). Until 2026-12-24 one that had ended without a run after it was given the same run a second time, as a round of the plan in its file.
  */
 interface FailedRun { dir: string; planRun: string; row: Record<string, unknown>; newest: boolean; notes?: string; attribution?: string }
@@ -2954,6 +2955,7 @@ async function lastFailedRun(state: PipelineState, c: CaseState): Promise<Failed
   for (const { run, dir } of runs) {
     const round = roundDirectory(dir), returns = await latestReturns(round), found = returns === null ? undefined : (await rowsOfRound(returns.dir))?.get(c.autoid), notes = join(round, NOTES_DIRECTORY);
     const kept = await readJson(join(notes, `${c.plan.index}.json`)).catch(() => null), note = isRecord(kept) && isRecord(kept.cases) ? kept.cases[c.autoid] : undefined, own = isRecord(note) ? { notes, note } : undefined;
+    if (state.whole_aside?.includes(String(found?.index.run))) continue;
     if (!found) { later = own ?? later; continue; }
     if (found.row.verdict === 'pass' || (unjudged(found.row) && !neverSent(found.row))) { later = undefined; newest = false; continue; }
     const mergeRun = typeof found.index.run === 'string' ? found.index.run : null, said = own ?? later;
@@ -3337,7 +3339,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (c.stage !== 'excluded') delete c.defect_ruled;
     if (passed.has(c) && c.stage === 'ready') c.device_passed = true; else delete c.device_passed;
   }
-  delete state.volume; delete state.rounds; delete state.whole; delete state.whole_aside;
+  delete state.volume; delete state.rounds; delete state.whole;
   const members = state.cases.filter((c) => c.stage === 'ready');
   // The plan run a ready plan was written in: the newest of the compile's plan runs that has the case. Its record of the case is what the
   // carry compares with the new run's.

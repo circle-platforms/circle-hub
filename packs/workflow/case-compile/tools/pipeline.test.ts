@@ -3653,6 +3653,29 @@ test('a case that has ended without a run, or without a conclusion, since its la
   assert.equal(renewed.b.prior!.length, 1);
 });
 
+// On 2026-12-24 a compile left out a case that it had delivered as passed, for a ruling on such a failure, and told the writer that it sent for it later that no device had run its plan.
+test('a run that was set aside with a whole run is none of its cases: no ruling is about it, also after a renewal, and no case comes back from it', async () => {
+  const aside = async () => {
+    const made = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), { state } = made, run = 'run_01wholewholewholewhole01', file = join('returns-1', 'index.json');
+    await writeFile(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), run }));
+    for (const c of state.cases) c.device_passed = true;
+    Object.assign(state, { volume: { n: 3, result: 'passed' }, whole: { n: 3, from: 1, result: 'failed', apart: {}, missed: ['01'], written: [] }, whole_aside: [run] });
+    return made;
+  };
+  const { state, t } = await aside(), b = state.cases[1]!;
+  ruledOn(b);
+  for (let n = 1; n <= 2; n++) {
+    await renew(state, n === 1 ? { ...OPENED, plan_run: state.plan_run } : { ...writtenOpen(state), plan_run: state.plan_run }, {}, gates(t.run));
+    assert.deepEqual([b.stage, b.excluded, b.device_passed], ['ready', undefined, true], `renewal ${n}`);
+  }
+  const out = await aside(), c = out.state.cases[1]!;
+  Object.assign(c, { stage: 'excluded', excluded: STOPS.audit_refused }); delete c.device_passed;
+  const others = out.state.cases.filter((row) => row !== c); await returned('returns-0', others.map((row) => ({ item: row.autoid, verdict: 'pass' }))); for (const row of others) Object.assign(row, { passed_in: 'returns-0', whole: true });
+  await writeFile('scope.md', `## 用例 ${c.autoid}\n\n用户决定：按用例原句测试。\n`); await writeFile('open-compile.json', JSON.stringify(OPENED));
+  await takeUp(out.state, OPENED, {}, gates(out.t.run));
+  assert.deepEqual([c.stage, c.prior], ['writing', undefined]);
+});
+
 test('a plan that came to no conclusion and then failed is told as the one that failed where a renewal comes before the rework of that round', async () => {
   const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), b = state.cases[1]!;
   b.unsettled_rounds = 1;

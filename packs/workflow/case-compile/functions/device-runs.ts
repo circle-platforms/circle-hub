@@ -136,13 +136,13 @@ async function statesIn(root: string): Promise<Array<{ state: { cases: unknown[]
 }
 /**
  * The newest run of each case in these rounds, oldest first, that reached a device with the build of the plan run `run`: its verdict and the directory of its returns. A pass whose checks were given the replies of other
- * commands is no pass here either.
+ * commands is no pass here either. `aside`: the merge runs that are not asked, for what failed in them is not held against their cases.
  */
-export async function newestVerdicts(root: string, rounds: readonly string[], run: string): Promise<Map<string, { verdict: string; returns: string }>> {
+export async function newestVerdicts(root: string, rounds: readonly string[], run: string, aside: readonly string[] = []): Promise<Map<string, { verdict: string; returns: string }>> {
   const build = await buildOf(dirname(resolve(root, run))), out = new Map<string, { verdict: string; returns: string }>();
   for (const round of rounds) {
     if (await buildOf(join(root, round)) !== build) continue;
-    for (const batch of await roundReturns(join(root, round)).catch(() => [])) for (const job of (batch.index.jobs as unknown[]).filter(isRecord)) for (const row of (Array.isArray(job.rows) ? job.rows : []).filter(isRecord).map((one) => asItEnded(one, batch.index))) {
+    for (const batch of (await roundReturns(join(root, round)).catch(() => [])).filter((one) => !aside.includes(String(one.index.run)))) for (const job of (batch.index.jobs as unknown[]).filter(isRecord)) for (const row of (Array.isArray(job.rows) ? job.rows : []).filter(isRecord).map((one) => asItEnded(one, batch.index))) {
       // One that another case kept from running says nothing newer.
       if (row.not_executed) continue;
       const log = row.verdict === 'pass' && typeof row.log === 'string' ? await readFile(join(batch.dir, row.log), 'utf8').catch(() => '') : '';

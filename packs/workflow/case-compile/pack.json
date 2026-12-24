@@ -359,8 +359,8 @@
     },
     {
       "path": "functions/device-runs.ts",
-      "sha256": "e6e7d3e7e06ee8062709e344cdce3b36acfe5761f1720ff374207c37c4be2c74",
-      "size": 20858
+      "sha256": "fabd5b8933618b44bdb21f3766322f17284e79dc28fbcdb1e080867375f51db4",
+      "size": 21048
     },
     {
       "path": "functions/device-said.ts",
@@ -1624,8 +1624,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "f26802a4087d6c994cc471a31e76d06d1982adbe3fa8b6704eef287ada26ca65",
-      "size": 379468
+      "sha256": "080ff2dbccd9bbdd8c7c77dda57b97919c16857d357d1105958dd393771f0f1c",
+      "size": 379719
     },
     {
       "path": "tools/plan-fields.md",
