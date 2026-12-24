@@ -2,7 +2,7 @@ import { recordSha256 } from '../functions/recomposition.ts';
 import { position } from '../functions/round-position.ts';
 import { writeBatchRuns } from '../functions/batch-runs.ts';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
@@ -651,18 +651,18 @@ test('a plan in which two auditors hold a step changed is rewritten once with th
   const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args;
   const note = task[task.indexOf('--note') + 1]!;
   assert.deepEqual([/An independent audit sent the plan of this case back/.test(note), note.split(rationale).length - 1], [true, 1], 'the whole reason, once where both auditors give the same');
-  assert.match(c.review!.at(-1)!, /^场景保真：第 1 版自动化用例被独立审核退回，带着退回原因重写一次.*预期说的转发结果没有断言体现）$/);
-  assert.match(c.review!.at(-2)!, /^场景保真：第一位审核认为第 1 版自动化用例查不出设备的错误，再请一位审核，两位都这样认为才退回.*预期说的转发结果没有断言体现）$/);
+  assert.match(c.review!.at(-1)!, /^第 1 版自动化用例没有通过审核，带着原因又写了一次（.*预期说的转发结果没有断言体现）$/);
+  assert.match(c.review!.at(-2)!, /^审核认为第 1 版自动化用例发现不了设备的错误，又请了第二位审核（.*预期说的转发结果没有断言体现）$/);
   assert.ok(c.review!.every((line) => line.length < 1600) && c.audit_refusal!.endsWith(rationale), 'the note stands among others in the reply, so a long reason keeps its end there; the state has it whole');
   assert.equal(readFileSync(join('cases', '00', 'plan', '00.json'), 'utf8'), '{"plan":"first"}', 'the writer finds its plan as it was');
   const again = await judged('{"plan":"rewritten"}');
   assert.deepEqual([again.audits, again.step.actions.map((a) => a.label), again.step.ready, c.attempts.write], [2, [], [], 2]);
-  assert.ok(c.stopped!.startsWith('场景保真审计没有通过：测试步骤 a2 有反例，设备做错了自动化用例也会通过：合成理由：') && c.stopped!.endsWith('预期说的转发结果没有断言体现'), 'the words of the auditor, whole');
+  assert.ok(c.stopped!.startsWith('场景保真审计没有通过：测试步骤 2（设备做错了，自动化用例也会通过）：合成理由：') && c.stopped!.endsWith('预期说的转发结果没有断言体现'), 'the words of the auditor, whole');
   assert.deepEqual(readdirSync(audit).sort(), ['00.aaaa1111.brief.json', '00.aaaa1111.first-audit.json', '00.aaaa1111.verdict.json'], 'both verdicts are kept');
   // A plan taken along from an earlier pack has had no writer yet.
   Object.assign(c, { stage: 'writing', attempts: { recompose: 1, write: 0 }, audits: 0 }); delete c.stopped; delete c.audit_rewrite; delete c.ran_sha256; delete c.draft_sha256;
   assert.equal((await judged('{"plan":"rewritten"}')).audits, 2);
-  assert.match(c.review!.at(-1)!, /^场景保真：沿用的自动化用例被独立审核退回/);
+  assert.match(c.review!.at(-1)!, /^沿用的自动化用例没有通过审核/);
   c.stage = 'writing';
   delete c.stopped; // Exercise the independent passing plan fixture below.
   changed = false;
@@ -764,7 +764,8 @@ test('a judgment Plumb holds for review goes to a blind auditor, and to a second
   const second = await next(state, '编写 00', gates(t.run));
   assert.deepEqual([second.actions.map((a) => [a.label, a.subagent_type]), c.attempts.write], [[['审计 00', 'case-fidelity:fidelity-auditor']], 1], 'a second opinion, not another writer');
   assert.deepEqual(readdirSync(audit).sort(), ['00.aaaa1111.brief.json', '00.aaaa1111.plumb-review.json'], 'the Plumb judgment is kept beside the brief');
-  assert.match(c.review![0]!, /^场景保真：第 1 版自动化用例里有 Plumb 拿不准、标为“待人工复核”的步骤；本次无人值守，改由独立审核给出结论（Plumb 的原判断保存在 cases[\\/]00[\\/]audit[\\/][^）]+\.plumb-review\.json）$/);
+  assert.equal(c.review![0], '第 1 版自动化用例里有 Plumb 拿不准的步骤，改由通用大模型审核');
+  assert.equal((await readdir(join('cases', '00', 'audit'))).filter((name) => name.endsWith('.plumb-review.json')).length, 1, 'what Plumb had said is kept');
   await writeFile(join(audit, '00.aaaa1111.verdict.json'), JSON.stringify({ steps: [{ n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成：盲审也判改变' }] }));
   const other = await next(state, '审计 00', gates(t.run));
   assert.deepEqual([other.actions.map((a) => [a.label, a.subagent_type]), c.attempts.write], [[['审计 00', 'case-fidelity:fidelity-auditor']], 1], 'one auditor alone sends nothing back');
@@ -815,11 +816,11 @@ test('what a check, a gate, an audit or the Hub refuses goes to the next model i
   const gate = plumbGatePayloadError('invalid_parameters', SYSEXITS.EX_DATAERR, '参数无效：命令验证未通过（合成）。', '', 'Invalid parameters: 0.json /steps/0: a synthetic fault of a command.');
   const audited = ok(JSON.stringify({ ready: false, merged: [], skipped: [], attention: [{ file: '00.json', state: '未确认', message: '合成：审计判步骤 a2 改了场景', english: 'a synthetic finding of the audit' }], rows: [{ file: '00.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成理由一' }, { file: '00.json', n: 'a3', verdict: 'unrealized', step_indices: [], rationale: '合成理由二' }, { file: '00.json', n: 'a4', verdict: 'preserved', step_indices: [2], rationale: '合成：保留了' }] }));
   const cases: Array<[string, (tool: string) => ToolRun | undefined, string, string, string]> = [
-    ['check-plan.ts', () => ({ code: 1, stdout: refusedPlan, stderr: '' }), 'a synthetic fault of the plan', '第 1 版自动化用例没有写成，带着原因再派一次编写（写好的自动化用例没有通过检查）', refusedPlan],
-    ['cmd-verify-plumb.ts', () => gate, 'a synthetic fault of a command', '第 1 版自动化用例没有写成，带着原因再派一次编写（写好的自动化用例没有通过检查）', '命令验证没有通过：参数无效：命令验证未通过（合成）。'],
-    ['fidelity-apply.ts', () => audited, 'a synthetic finding of the audit', '场景保真：第 1 版自动化用例被独立审核退回，带着退回原因重写一次（测试步骤 a2：合成理由一；测试步骤 a3 没有对应的自动化用例步骤：合成理由二）', '场景保真审计没有通过：测试步骤 a2：合成理由一；测试步骤 a3 没有对应的自动化用例步骤：合成理由二'],
+    ['check-plan.ts', () => ({ code: 1, stdout: refusedPlan, stderr: '' }), 'a synthetic fault of the plan', '第 1 版自动化用例没有写成，带着原因又写了一次（写好的自动化用例没有通过检查）', refusedPlan],
+    ['cmd-verify-plumb.ts', () => gate, 'a synthetic fault of a command', '第 1 版自动化用例没有写成，带着原因又写了一次（写好的自动化用例没有通过检查）', '命令验证没有通过：参数无效：命令验证未通过（合成）。'],
+    ['fidelity-apply.ts', () => audited, 'a synthetic finding of the audit', '第 1 版自动化用例没有通过审核，带着原因又写了一次（测试步骤 2：合成理由一；测试步骤 3（自动化用例里没有对应的步骤）：合成理由二）', '场景保真审计没有通过：测试步骤 2：合成理由一；测试步骤 3（自动化用例里没有对应的步骤）：合成理由二'],
     // The judgment service above says whether the plan keeps a step. An auditor looks for a counterexample, and it takes two of them.
-    ['two auditors', () => audited, 'a synthetic finding of the audit', '场景保真：第 1 版自动化用例被独立审核退回，带着退回原因重写一次（测试步骤 a2 有反例，设备做错了自动化用例也会通过：合成理由一；测试步骤 a3 没有对应的自动化用例步骤：合成理由二）', '场景保真审计没有通过：测试步骤 a2 有反例，设备做错了自动化用例也会通过：合成理由一；测试步骤 a3 没有对应的自动化用例步骤：合成理由二'],
+    ['two auditors', () => audited, 'a synthetic finding of the audit', '第 1 版自动化用例没有通过审核，带着原因又写了一次（测试步骤 2（设备做错了，自动化用例也会通过）：合成理由一；测试步骤 3（自动化用例里没有对应的步骤）：合成理由二）', '场景保真审计没有通过：测试步骤 2（设备做错了，自动化用例也会通过）：合成理由一；测试步骤 3（自动化用例里没有对应的步骤）：合成理由二'],
   ];
   for (const [which, answer, told, note, kept] of cases) {
     await world(1);
@@ -1304,7 +1305,7 @@ test('a case the audit sent back is left out of the round, and the people who re
   assert.match(next.message, /^第 2 轮重新编写：新开脚本编写运行 \S+（rework-2[\\/]open-compile\.json），没有通过独立审核的 1 条（01）重新编写，2 条已经通过的这一轮不再执行，留到最后整份验证。等待启动 1 个子代理/);
   assert.deepEqual([next.reworked, back.stage, back.audit_rounds], [['01'], 'writing', 1]);
   const kept = back.review!.at(-1)!;
-  const [, before, rest] = /^场景保真：上一轮的自动化用例没有通过独立审核，这一轮带着退回原因重新编写（前面 (\d+) 字略去。(前面的部分都成立。.*不成立的在最后)）$/.exec(kept)!;
+  const [, before, rest] = /^上一轮的自动化用例没有通过审核，这一轮带着原因重新编写（前面 (\d+) 字略去。(前面的部分都成立。.*不成立的在最后)）$/.exec(kept)!;
   assert.deepEqual([Number(before) + rest!.length, kept.length < 1600], [back.audit_refusal!.length, true], 'a long reason keeps its end in the note, from the beginning of a sentence, and says how much stands before it');
   assert.match(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!, /synthetic words of the audit/);
   sentBack();
@@ -1312,7 +1313,7 @@ test('a case the audit sent back is left out of the round, and the people who re
   assert.match(alone.message, /；没有通过独立审核的 1 条（01）重新编写。等待启动 1 个子代理/, 'nothing else runs in this round: the next one begins at once');
   sentBack();
   const last = await reopen(state, { ...then, plan_run: state.plan_run }, undefined, gates(t.run));
-  assert.deepEqual([back.stage, back.excluded, back.stopped, back.audit_rounds], ['excluded', '独立审核没有放行写好的自动化用例', '合成', MAX_ROUNDS], 'the round that no other follows counts too');
+  assert.deepEqual([back.stage, back.excluded, back.stopped, back.audit_rounds], ['excluded', '写好的自动化用例没有通过审核', '合成', MAX_ROUNDS], 'the round that no other follows counts too');
   assert.match(last.message, /1 条不放进/, 'its rounds are used up');
 });
 
@@ -1418,7 +1419,7 @@ test('a writer whose call ended without a hand-back is judged by the file it lef
   await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"01 round 2"}');
   await next(wrote.state, '编写 01', gates(wrote.t.run), false, fact);
   assert.equal(wrote.state.cases[1]!.stage, 'auditing', 'the plan is audited like any other');
-  assert.ok(wrote.state.cases[1]!.review!.some((line) => line.includes(`没有交回（${fact}）`)));
+  assert.ok(wrote.state.cases[1]!.review!.some((line) => line.includes('是编写子代理中断以前写好的')));
   const half = await start();
   await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"half"}');
   await next(half.state, '编写 01', gates(half.t.run), false, fact);
@@ -1855,8 +1856,8 @@ test('judge model: a written case passes the tree-only command check and the bli
   assert.deepEqual(done.ready, ['00']);
   const collected = await collect(state, 'plans');
   assert.equal(collected.reviewed!.length, 1);
-  assert.match(collected.reviewed![0]!.notes[0]!, /^判断方式：这次按用户选定的方式不经 Plumb。命令验证只做了命令树的程序检查；场景保真由独立审核（通用模型）判断，状态未确认/);
-  assert.match(collected.reviewed![0]!.notes[1]!, /有 2 步命令树检查没有得出结论.*状态未知/);
+  assert.match(collected.reviewed![0]!.notes[0]!, /^按您的选择没有使用 Plumb：命令写法由程序检查，.*由通用大模型审核，没有经过人工确认$/);
+  assert.match(collected.reviewed![0]!.notes[1]!, /有 2 步命令，按命令树检查没有得出结论，也没有别的判断/);
 });
 
 
@@ -1871,9 +1872,9 @@ test('judge model: a plan the tree check looked at no command of says so in the 
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'model' }, 'synthetic-model');
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
-  const notes = () => c.review!.filter((line) => line.startsWith('命令验证：'));
+  const notes = () => c.review!.filter((line) => line.includes('所以没有检查命令'));
   await next(state, '编写 00', withoutPlumb(t.run));
-  assert.deepEqual(notes(), ['命令验证：第 1 版自动化用例没有检查任何命令（自动化用例标为跳过），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令']);
+  assert.deepEqual(notes(), ['第 1 版自动化用例标为跳过，所以没有检查命令。请您确认这条用例本来就不用下发设备命令']);
   c.stage = 'writing';
   await next(state, '编写 00', withoutPlumb(t.run));
   assert.equal(notes().length, 1, 'the same plan version, checked again, adds nothing');
@@ -1882,7 +1883,7 @@ test('judge model: a plan the tree check looked at no command of says so in the 
   said = { review_required_count: 0, steps_checked: 0, checked: 1 };
   c.stage = 'writing'; c.attempts.write = 2;
   await next(state, '编写 00', withoutPlumb(t.run));
-  assert.deepEqual(notes().slice(1), ['命令验证：第 2 版自动化用例没有检查任何命令（自动化用例里没有一步下发设备命令），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令']);
+  assert.deepEqual(notes().slice(1), ['第 2 版自动化用例没有一步下发设备命令，所以没有检查命令。请您确认这条用例本来就不用下发设备命令']);
 
   // A plan the tree did look at says nothing of the kind.
   said = { review_required_count: 0, steps_checked: 2, checked: 1 };
@@ -1902,14 +1903,14 @@ test('judge model: the note about steps the tree could not settle is written onc
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'model' }, 'synthetic-model');
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
-  const notes = () => c.review!.filter((line) => /^命令验证：第 \d+ 版自动化用例有 \d+ 步命令树检查没有得出结论/.test(line));
+  const notes = () => c.review!.filter((line) => /^第 \d+ 版自动化用例有 \d+ 步命令，按命令树检查没有得出结论/.test(line));
   for (let again = 0; again < 3; again++) { c.stage = 'writing'; await next(state, '编写 00', withoutPlumb(t.run)); }
   assert.equal(notes().length, 1, 'three passes of one plan version through the check: one note');
-  assert.match(notes()[0]!, /^命令验证：第 1 版自动化用例有 2 步命令树检查没有得出结论/);
+  assert.match(notes()[0]!, /^第 1 版自动化用例有 2 步命令，按命令树检查没有得出结论/);
   steps = 1; c.stage = 'writing'; c.attempts.write = 2;
   await next(state, '编写 00', withoutPlumb(t.run));
-  assert.deepEqual(notes().map((line) => /^命令验证：第 (\d+) 版自动化用例有 (\d+) 步/.exec(line)!.slice(1)), [['1', '2'], ['2', '1']]);
-  assert.equal(c.review!.filter((line) => line.startsWith('判断方式：')).length, 1, 'and the judge note stays one');
+  assert.deepEqual(notes().map((line) => /^第 (\d+) 版自动化用例有 (\d+) 步/.exec(line)!.slice(1)), [['1', '2'], ['2', '1']]);
+  assert.equal(c.review!.filter((line) => line.startsWith('按您的选择')).length, 1, 'and the judge note stays one');
 });
 
 // What the tree-only check and the blind audit say in a compile that Plumb does not judge, for a case written again after a device round.
@@ -1944,7 +1945,7 @@ test('judge model: a device round is reworked without Plumb: the new plan run is
   assert.deepEqual(t.calls.filter(asksPlumb), [], 'no tool that asks Plumb ran: no wake, no fidelity judgment, no command selection');
   const collected = await collect(state, 'plans-2');
   assert.deepEqual(readdirSync('plans-2').sort().map((name) => readFileSync(join('plans-2', name), 'utf8')), ['{"plan":"01 round 2"}']);
-  assert.deepEqual(collected.reviewed!.map((row) => row.notes.some((note) => /^判断方式：这次按用户选定的方式不经 Plumb/.test(note))), [true], 'the case judged in this round says who judged');
+  assert.deepEqual(collected.reviewed!.map((row) => row.notes.some((note) => /^按您的选择没有使用 Plumb/.test(note))), [true], 'the case judged in this round says who judged');
 });
 
 test('judge model: a case that stops again leaves this compile through reopen, which opens the new plan run without Plumb, carries the others and judges the case written again as before', async () => {
@@ -2045,6 +2046,8 @@ function clockAt(start = Date.UTC(2026, 10, 23, 4, 0, 0)) {
   let at = start;
   return Object.assign(() => at, { tick: (ms: number) => { at += ms; } });
 }
+/** What the notes of every case say where the user has chosen Jev. */
+const JEV_NOTE = /^按您的选择由外部服务 Jev 判断，测试步骤、命令和手册片段会发给它。它的判断只作参考，没有经过人工确认；/;
 const callsOf = (calls: Array<{ tool: string; args: string[]; stdin?: string }>, tool: string) => calls.filter((c) => c.tool === `case-compile/${tool}`);
 
 test('judge jev: a written case runs the command check and the fidelity audit with the Jev judge and key, wakes nothing, says once who judged, and its verdict goes to the blind audit', async () => {
@@ -2072,9 +2075,10 @@ test('judge jev: a written case runs the command check and the fidelity audit wi
   assert.deepEqual(step.actions.map((a) => [a.label, a.subagent_type]), [['审计 00', 'case-fidelity:fidelity-auditor']], 'what Jev said releases nothing: a second opinion is asked for');
   assert.deepEqual(readdirSync(audit).sort(), ['00.aaaa1111.brief.json', '00.aaaa1111.jev-review.json'], 'the Jev judgment is kept beside the brief under its own name');
   assert.equal(c.review!.length, 3);
-  assert.match(c.review![0]!, /^判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令验证和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝/);
-  assert.match(c.review![1]!, /^命令验证：第 1 版自动化用例有 3 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住$/);
-  assert.match(c.review![2]!, /^场景保真：第 1 版自动化用例的 Jev 判断（未确认）一律只作参考，逐条交独立审核；本次无人值守，由独立审核给出结论（Jev 的原判断保存在 cases[\\/]00[\\/]audit[\\/][^）]+\.jev-review\.json）$/);
+  assert.match(c.review![0]!, JEV_NOTE);
+  assert.match(c.review![1]!, /^第 1 版自动化用例有 3 步命令由 Jev 判断，只作参考，请您复核$/);
+  assert.equal(c.review![2], 'Jev 对第 1 版自动化用例的判断只作参考，改由通用大模型审核');
+  assert.equal((await readdir(join('cases', '00', 'audit'))).filter((name) => name.endsWith('.jev-review.json')).length, 1, 'what Jev had said is kept');
   assert.ok(c.review!.every((line) => !/Plumb 拿不准/.test(line)), 'no text says Plumb was unsure');
   await writeFile(join(audit, '00.aaaa1111.verdict.json'), JSON.stringify({ steps: [{ n: 'a2', verdict: 'preserved', step_indices: [1], rationale: '合成：盲审判保住' }] }));
   ready = true;
@@ -2091,12 +2095,12 @@ test('judge jev: the notes about who judged are written once however often a cas
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
   for (let again = 0; again < 3; again++) { c.stage = 'writing'; await next(state, '编写 00', jevGates(t.run)); }
-  assert.equal(c.review!.filter((line) => line.startsWith('判断方式：')).length, 1);
-  assert.equal(c.review!.filter((line) => /^命令验证：第 1 版自动化用例有 2 步命令由 Jev 判断/.test(line)).length, 1);
+  assert.equal(c.review!.filter((line) => JEV_NOTE.test(line)).length, 1);
+  assert.equal(c.review!.filter((line) => /^第 1 版自动化用例有 2 步命令由 Jev 判断/.test(line)).length, 1);
   steps = 1; c.stage = 'writing'; c.attempts.write = 2;
   await next(state, '编写 00', jevGates(t.run));
-  assert.deepEqual(c.review!.filter((line) => line.startsWith('命令验证：')).map((line) => /^命令验证：第 (\d+) 版自动化用例有 (\d+) 步/.exec(line)!.slice(1)), [['1', '2'], ['2', '1']]);
-  assert.equal(c.review!.filter((line) => line.startsWith('判断方式：')).length, 1);
+  assert.deepEqual(c.review!.flatMap((line) => { const found = /^第 (\d+) 版自动化用例有 (\d+) 步命令由 Jev 判断/.exec(line); return found ? [found.slice(1)] : []; }), [['1', '2'], ['2', '1']]);
+  assert.equal(c.review!.filter((line) => JEV_NOTE.test(line)).length, 1);
 });
 
 
@@ -2281,7 +2285,6 @@ test('judge jev: a key the client finds unusable as written stops the case under
 });
 
 test('judge jev: the note that the text of the case goes to TypeSafe is written when the first Jev request of the case is made, whatever the gates come to', async () => {
-  const JEV_NOTE = /^判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令验证和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）/;
   const outcomes: Array<[string, ToolRun, (c: CaseState) => void]> = [
     ['no answer yet', gateErr('temporarily_unavailable', SILENT), (c) => assert.equal(c.stage, 'stopped')],
     ['the plan is sent back by the command gate', gateErr('invalid_parameters', '参数无效：Jev 命令验证未通过（阻断 1 处）：00.json:/steps/0 命令树核对未通过'), (c) => assert.deepEqual([c.stage, c.attempts.write], ['writing', 2])],
@@ -2342,17 +2345,16 @@ test('judge jev: a question the service rejected is said in the review notes wit
   const step = await next(state, '编写 00', jevGates(t.run, clockAt()));
   assert.deepEqual([step.actions.map((a) => [a.label, a.subagent_type]), c.stage, c.attempts.write, c.pending], [[['审计 00', 'case-fidelity:fidelity-auditor']], 'auditing', 1, undefined], 'the blind audit is asked, and nothing goes back to the writer');
   assert.deepEqual(c.review!.slice(1), [
-    `命令验证：第 1 版自动化用例有 2 步 Jev 没有给出答复（${reason}），这些步骤只有命令树检查的结论，没有 Jev 的判断`,
-    '命令验证：第 1 版自动化用例有 1 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住',
-    `场景保真：第 1 版自动化用例的步骤 2、3 没有 Jev 的答复（${reason}）；Jev 对它们没有给出判断，这条用例整个交独立审核给出结论`,
+    `第 1 版自动化用例有 2 步命令没有得到 Jev 的答复（${reason}），只按命令树检查过`,
+    '第 1 版自动化用例有 1 步命令由 Jev 判断，只作参考，请您复核',
+    `第 1 版自动化用例的测试步骤 2、3 没有得到 Jev 的答复（${reason}），改由通用大模型审核`,
   ]);
-  assert.ok(c.review!.every((line) => !/Jev 的判断（未确认）一律只作参考，逐条交独立审核/.test(line)), 'no note says that Jev judged the case: it did not');
+  assert.ok(c.review!.every((line) => !/^Jev 对.*的判断只作参考/.test(line)), 'no note says that Jev judged the case: it did not');
 });
 
-test('judge jev: a case whose fidelity state is over the budget of a Jev state was not put to Jev: the review notes say so with its size and the budget, the blind audit is asked, and nothing goes back to the writer', async () => {
+test('judge jev: a case whose fidelity state is over the budget of a Jev state was not put to Jev: the review notes say so, the blind audit is asked, and nothing goes back to the writer', async () => {
   await world(1);
   const report = { judge: 'jev', review_required_count: 1, results: [{ steps: [{ review_required: true }] }] };
-  // The tool measured three steps: the largest after the repeated long literals were replaced by names is the one the note names.
   const summary = { judge: 'jev', checked: 1, written: [], over_budget: [{ file: '00.json', item: 'doc:00', verdict_present: false, steps: [{ n: '1', est_tokens: 40100, reduced_est_tokens: 39000 }, { n: '2', est_tokens: 41000, reduced_est_tokens: 39500 }, { n: '3', est_tokens: 33000, reduced_est_tokens: null }] }] };
   const stopped: ToolRun = { code: 1, stdout: JSON.stringify(summary), stderr: '参数无效：1 条自动化用例的保真核对题面超过给 Jev 的题面预算（32768 个估算 token，取自 InfoTest 给 Jev 题面定的预算，不是实测的服务上限），工具不在命令块中间截断，这些用例没有交给 Jev：00.json。' };
   const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? ok(JSON.stringify(report)) : tool === 'fidelity-plumb.ts' ? stopped : undefined));
@@ -2363,8 +2365,8 @@ test('judge jev: a case whose fidelity state is over the budget of a Jev state w
   await mkdir(audits, { recursive: true }); await writeFile(join(audits, '00.aaaa1111.brief.json'), '{}');
   const step = await next(state, '编写 00', jevGates(t.run, clockAt()));
   assert.deepEqual([step.actions.map((a) => [a.label, a.subagent_type]), c.stage, c.attempts.write, c.pending], [[['审计 00', 'case-fidelity:fidelity-auditor']], 'auditing', 1, undefined], 'the blind audit is asked, and nothing goes back to the writer');
-  assert.equal(c.review!.at(-1), '场景保真：第 1 版自动化用例的题面约 39500 个估算 token，超过给 Jev 的题面预算（32768），没有问 Jev；这条用例整个交独立审核给出结论');
-  assert.ok(c.review!.every((line) => !/Jev 的判断（未确认）一律只作参考，逐条交独立审核/.test(line)), 'no note says that Jev judged the case: it did not');
+  assert.equal(c.review!.at(-1), '第 1 版自动化用例的内容太长，没有交给 Jev 判断，改由通用大模型审核');
+  assert.ok(c.review!.every((line) => !/^Jev 对.*的判断只作参考/.test(line)), 'no note says that Jev judged the case: it did not');
 });
 
 test('the stdin lines of the pipeline are read by position: a blank line stays a line', () => {
@@ -3153,7 +3155,7 @@ test('where the checks of now send a plan back that an audit before had sent bac
     const told = () => flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args, '--note')!;
     await renew(state, OPENED, {}, gates(t.run));
     assert.deepEqual([c.stage, t.calls.some((call) => /fidelity/.test(call.tool) && call.args.join(' ').includes(join('cases', '01')))], ['writing', false], 'no audit was made');
-    assert.deepEqual(c.review, ['场景保真：以前版本的审核退回过这份自动化用例，之后没有改动；换到新版本后先重新检查，通过后再审核，没有通过才重新编写'], 'and the report does not say that one was');
+    assert.deepEqual(c.review, ['以前版本的审核退回过这份自动化用例，之后没有改动；现在重新检查和审核，没有通过才重新编写'], 'and the report does not say that one was');
     assert.equal(told(), `Your plan was handed in, and the checks as they are now send it back: change what is named and keep the rest. The checks: Local plan check failed: /steps/3: a synthetic fault\nAn audit under an earlier version of the pack sent the plan of this case back, as the plan was then.\n${found}`);
     await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"another"}'); await next(state, '编写 01', gates(t.run));
     assert.deepEqual([c.stage, told()], ['writing', 'The checks sent back the plan that is in the plan file: change what they name and keep the rest. Local plan check failed: /steps/3: a synthetic fault']);
@@ -3332,7 +3334,7 @@ test('a plan taken along that no device has run goes to a writer where its check
   const notes = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).map((call) => call.args[call.args.indexOf('--note') + 1]!);
   assert.equal(notes.length, 1);
   assert.equal(notes[0], `The plan in the plan file was taken along. The checks take it, and its self-check says this of the outputs of earlier runs: ${fact} The plan may be handed in as it is, or it may be changed.`);
-  assert.deepEqual(state.cases[1]!.review, [`第 1 版自动化用例是沿用的；本地检查在以前的设备输出里查到和它不一致的事实，先交给编写模型决定改不改（${fact}）`]);
+  assert.deepEqual(state.cases[1]!.review, ['第 1 版自动化用例和以前的设备输出对不上，先由编写子代理决定要不要改']);
   // Handed in as it was, it goes on to its audit and does not come back to a writer.
   await next(state, '编写 01', gates(run));
   assert.deepEqual([state.cases[1]!.stage === 'writing', state.cases[1]!.stopped], [false, undefined]);

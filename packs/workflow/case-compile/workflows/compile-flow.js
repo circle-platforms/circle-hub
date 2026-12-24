@@ -178,7 +178,7 @@ const TOLD = {
   hub_refused: () => ['Hub 没有接受这一步的请求', null, MAINTAINER],
   key_missing: ({ key }) => SETTING[key] ?? SETTING.HUB_TOKEN,
   booking_none: () => ['您还没有预订测试环境', '请先预订一套'],
-  booking_over: () => ['测试环境的预订已经到期或者释放', '请重新预订一套测试环境'],
+  booking_over: () => (keepsBooking() ? ['测试环境的预订已经到期或者释放，这个工作目录里的编译不能换用新的预订', null, '请重新预订一套测试环境，换一个新的工作目录重新编译。'] : ['测试环境的预订已经到期或者释放', '请重新预订一套测试环境']),
   booking_no_device: ({ bed }) => ['这份预订只占着测试环境' + (bed ? ' ' + bed + ' ' : '') + '的地址，没有设备', '请换一份包含设备的预订'],
   manuals_reading: ({ minutes }) => ['Hub 还没有读完这个构建的手册和命令树，已经等了约 ' + minutes + ' 分钟', LATER],
   workflow_missing: ({ workflow }) => ['您的账户还不能使用 Hub 上的' + (WORKFLOW[workflow] ?? '') + '工作流', '请管理员分配'],
@@ -218,6 +218,7 @@ const TOLD = {
   fault: () => ['编译工作流内部出错', null, MAINTAINER],
 }
 // What the next start needs beside the same arguments, for the model.
+const ELSEWHERE = 'This compile goes on under the booking that it was opened with, and does not take up a new one. Book a test environment and start compile-flow in a new work directory, with booking set to the new booking and booking_acquired true.'
 const ANEW = ' The other arguments stay the same.', BOOK_ANEW = 'Book a test environment and start compile-flow again with booking set to the new booking and booking_acquired true.' + ANEW
 const NEXT = {
   booking_none: BOOK_ANEW, booking_over: BOOK_ANEW, booking_no_device: 'Start compile-flow again with booking set to a booking that has devices.' + ANEW,
@@ -227,6 +228,8 @@ const NEXT = {
 }
 /** Whether the folder has a compile that is under way: a launch has not begun one before that, and goes on with it after. The step that the launch is at. */
 let begun = false, atStep = 'load_position'
+/** These steps open a run under the booking that the launch was given. Every other goes on under the one that the round was opened with, whatever the launch was given. */
+const TAKES_BOOKING = new Set(['renew', 'reopen_waiting', 'run_whole', 'deliver']), keepsBooking = () => begun && !TAKES_BOOKING.has(atStep)
 /** Where a stop tells what the flow was doing: what the Hub or the client did not do says little without it. */
 const AT_STEP = new Set(['hub_silent', 'hub_failed', 'hub_refused', 'not_run', 'timed_out', 'fault'])
 const bare = (words) => String(words).trim().replace(/[。．.!！;；]+$/u, '')
@@ -240,7 +243,7 @@ function stopOf(kind, { facts = {}, detail = '', label, between = '', rebook = f
   const [what, first, end, note = ''] = (TOLD[kind] ?? TOLD.fault)(facts), books = kind.startsWith('booking_')
   const todo = rebook && !books ? (first ? first + (first === LATER ? '' : '，') : '请') + '重新预订测试环境' : first
   const start = end ?? (todo ? todo + (todo === LATER ? '再' : '，然后再') : '再') + '启动一次编译' + (begun && !books ? '，会从停下的地方继续' : '') + '。'
-  const next = rebook ? BOOK_ANEW : NEXT[kind]
+  const next = rebook ? BOOK_ANEW : kind === 'booking_over' && keepsBooking() ? ELSEWHERE : NEXT[kind]
   const stop = new Stop({ status: 'stopped', kind, reason: (begun ? '编译停下了：' : '编译没有开始：') + (begun && label && AT_STEP.has(kind) ? during(label) : '') + what + '。' + between + start + note, detail, ...(next ? { next } : {}), ...more })
   stop.fact = what
   return stop
@@ -435,10 +438,10 @@ const missingResult = (label, autoid, refusal) => {
     ? { fact: taskName(label) + ' 的子代理没有交回结果', english: 'The ' + who + ' handed back no result.' }
     : { fact: taskName(label) + ' 的子代理调用结束：' + refusal, english: 'The call of the ' + who + ' ended: ' + refusal }
 }
-// The last reply says by role how many there were in this launch and for which cases, and nothing where there were none. People call the role of an auditor 审核.
+// The last reply says how many there were in this launch, in what they were at work, and for which cases; nothing where there were none.
 const withLost = (result) => {
-  const roles = Object.entries(LOST).filter(([, cases]) => cases.length > 0).map(([stage, cases]) => (stage === '审计' ? '审核' : stage) + ' ' + cases.length + ' 个')
-  return roles.length && typeof result.reply === 'string' ? { ...result, reply: result.reply + '\n这次启动里没有交回结果的子代理：' + roles.join('、') + '。它们处理的测试用例：' + [...new Set(Object.values(LOST).flat())].join('、') + '。' } : result
+  const roles = Object.entries(LOST).filter(([, cases]) => cases.length > 0), n = roles.reduce((sum, [, cases]) => sum + cases.length, 0)
+  return n && typeof result.reply === 'string' ? { ...result, reply: result.reply + '\n编译过程中有 ' + n + ' 个子代理没有交回结果（' + roles.map(([stage, cases]) => SHOWN[stage].title + ' ' + cases.length + ' 个').join('、') + '），涉及用例 ' + [...new Set(Object.values(LOST).flat())].join('、') + '；这些用例的结果以上面为准。' } : result
 }
 
 /** `told` is given every answer of the pipeline: it says which batches are settled. */

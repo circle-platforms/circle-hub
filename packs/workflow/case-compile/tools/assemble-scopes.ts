@@ -247,7 +247,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const merge = (unsuccessful: UnsuccessfulFile | null, artifacts?: string[]) => mergeReportInputs({
       name: basename(out), generatedAt: localMinute(now()), build: index.build, judge, selection: { words: selectionWords(index), cases: index.cases }, scopes, parts: verified.map((part) => part.dispatch),
       files: { pass: passed.length ? { sha256: passed[0]!.verified.dispatch.sha256 } : null, unsuccessful: unsuccessful === null ? null : { sha256: unsuccessful.sha256 } }, ...(artifacts === undefined ? {} : { artifacts }),
-      placed: { unsuccessful: unsuccessful?.moved ?? [] }, ...(passed.length > 1 ? { whole: `这次编译分成 ${index.scopes.length} 个编译范围，各自做测试执行，所以没有把全部用例合成一份整份执行。` } : {}),
+      placed: { unsuccessful: unsuccessful?.moved ?? [] }, ...(passed.length > 1 ? { whole: `这次编译分成 ${index.scopes.length} 部分，各自做测试执行，所以有几份 Excel。` } : {}),
     });
     const lost = merge(null).assembly.unsuccessful;
     let written: UnsuccessfulFile | null = null;

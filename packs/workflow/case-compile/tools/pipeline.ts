@@ -824,7 +824,7 @@ export const unavailable = (run: ToolRun) => {
 const sha256File = async (path: string) => createHash('sha256').update(await readFile(path)).digest('hex');
 // The user chose judge=model for this compile: Plumb is not asked. The program's command tree check stands alone and the
 // scenario audit goes to the blind auditor; every case says so in its review notes, which collect hands to the final report.
-const MODEL_JUDGE_NOTE = '判断方式：这次按用户选定的方式不经 Plumb。命令验证只做了命令树的程序检查；场景保真由独立审核（通用模型）判断，状态未确认，由测试执行的设备输出决定';
+const MODEL_JUDGE_NOTE = '按您的选择没有使用 Plumb：命令写法由程序检查，自动化用例有没有测到作者要测的内容由通用大模型审核，没有经过人工确认';
 function noteOnce(c: CaseState, note: string): void { if (!c.review?.includes(note)) (c.review ??= []).push(note); }
 function unsettledCommands(verified: ToolRun): number {
   try { const value: unknown = JSON.parse(verified.stdout); return isRecord(value) && typeof value.review_required_count === 'number' ? value.review_required_count : 0; } catch { return 0; }
@@ -851,7 +851,7 @@ function needJudge(state: PipelineState, plumb: string | undefined, plumbKey: st
 }
 // The user chose Jev for this compile (Jev's answers are 未确认 advice: nothing passes or fails on one). The same two gates run with the
 // Jev judge, without a wake, and every case says so in its review notes.
-const JEV_JUDGE_NOTE = '判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令验证和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝：命令验证每一步标需人工复核，命令树检查未通过的照样挡住；场景保真逐条交独立审核，由测试执行的设备输出决定';
+const JEV_JUDGE_NOTE = '按您的选择由外部服务 Jev 判断，测试步骤、命令和手册片段会发给它。它的判断只作参考，没有经过人工确认；自动化用例有没有测到作者要测的内容，由通用大模型审核';
 const JEV_LOG_STOP = 'Jev 的请求记录没有写成，自动化用例没有改：';
 // The three lines a child that declares them reads (the Hub token, the Plumb key, the Jev key): the key the recorded judge uses, and the literal
 // placeholder in the place of each of the others, which a tool already takes for no key. A stored key of a judge this compile does not use goes nowhere.
@@ -911,10 +911,8 @@ function overJevBudget(run: ToolRun): { largest: number } | null {
 const planName = (c: CaseState): string => (c.attempts.write ? `第 ${c.attempts.write} 版自动化用例` : '沿用的自动化用例');
 // What a verdict that was held back for the blind audit is saved as, and what the note about it says.
 const reviewSuffix = (state: PipelineState): string => (state.judge === 'jev' ? '.jev-review.json' : '.plumb-review.json');
-function reviewNote(state: PipelineState, c: CaseState, kept: string): string {
-  return state.judge === 'jev'
-    ? `场景保真：${planName(c)}的 Jev 判断（未确认）一律只作参考，逐条交独立审核；本次无人值守，由独立审核给出结论（Jev 的原判断保存在 ${kept}）`
-    : `场景保真：${planName(c)}里有 Plumb 拿不准、标为“待人工复核”的步骤；本次无人值守，改由独立审核给出结论（Plumb 的原判断保存在 ${kept}）`;
+function reviewNote(state: PipelineState, c: CaseState): string {
+  return state.judge === 'jev' ? `Jev 对${planName(c)}的判断只作参考，改由通用大模型审核` : `${planName(c)}里有 Plumb 拿不准的步骤，改由通用大模型审核`;
 }
 type JudgeStage = 'commands' | 'fidelity';
 
@@ -1353,7 +1351,7 @@ function writeAgain(c: CaseState, forPeople: string, refused?: string): boolean 
   const round = c.prior?.length ?? 0;
   if (c.write_again === round) return false;
   c.write_again = round;
-  (c.review ??= []).push(`${planName(c)}没有写成，带着原因再派一次编写（${forPeople.slice(0, 300)}）`);
+  (c.review ??= []).push(`${planName(c)}没有写成，带着原因又写了一次（${forPeople.slice(0, 300)}）`);
   c.stage = 'accepted'; delete c.pending; delete c.judge_gate;
   if (refused !== undefined) c.carry = sentBackBy(refused);
   return true;
@@ -1398,7 +1396,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   if (turned.length) c.turned_networks = turned; else delete c.turned_networks;
   const against = carried && !passed ? pastOutputs(checked) : [];
   if (against.length) {
-    noteOnce(c, `${planName(c)}是沿用的；本地检查在以前的设备输出里查到和它不一致的事实，先交给编写模型决定改不改（${against.join('；').slice(0, NOTE_CHARS)}）`);
+    noteOnce(c, `${planName(c)}和以前的设备输出对不上，先由编写子代理决定要不要改`);
     c.stage = 'accepted'; c.attempts.write = 0; delete c.judge_gate; delete c.pending;
     c.carry = `The plan in the plan file was taken along. The checks take it, and its self-check says this of the outputs of earlier runs: ${against.join(' ')}`.slice(0, NOTE_CHARS) + ' The plan may be handed in as it is, or it may be changed.';
     return null;
@@ -1431,9 +1429,9 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
     if (treeOnly.code !== 0) return refused(treeOnly);
     noteOnce(c, MODEL_JUDGE_NOTE);
     const unsettled = unsettledCommands(treeOnly);
-    if (unsettled) noteOnce(c, `命令验证：${planName(c)}有 ${unsettled} 步命令树检查没有得出结论，这次不经 Plumb，这些步骤没有判断，状态未知；下一步由用户对照同构建的手册和命令树复核`);
+    if (unsettled) noteOnce(c, `${planName(c)}有 ${unsettled} 步命令，按命令树检查没有得出结论，也没有别的判断。请您对照手册确认这些命令`);
     const bare = noCommandChecked(treeOnly);
-    if (bare) noteOnce(c, `命令验证：${planName(c)}没有检查任何命令（${bare.skipped ? '自动化用例标为跳过' : '自动化用例里没有一步下发设备命令'}），命令树检查一步也没有做，这次不经 Plumb，状态未知；下一步由用户确认这条用例本来就不下发设备命令`);
+    if (bare) noteOnce(c, `${planName(c)}${bare.skipped ? '标为跳过' : '没有一步下发设备命令'}，所以没有检查命令。请您确认这条用例本来就不用下发设备命令`);
     await mkdir(audits, { recursive: true });
     const briefed = await g.run('case-compile', 'fidelity-brief.ts', ['--run', state.plan_dir, '--plans', plans, '--out', audits]);
     if (briefed.code !== 0) return rejected(`场景保真简报没有生成：${words(briefed)}`, `Failed to generate scenario fidelity brief: ${toldModel(briefed)}`);
@@ -1451,17 +1449,17 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
       const checked = await jevGate(g, 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--audit-out', join(audits, 'jev-commands.jsonl')]);
       if (logFailed(checked) || unavailable(checked) || keyRefused(checked) || callRefused(checked)) return failed('commands', checked);
       const withoutJev = commandsWithoutJev(checked);
-      if (withoutJev) noteOnce(c, `命令验证：${planName(c)}有 ${withoutJev.count} 步 Jev 没有给出答复（${withoutJev.reason}），这些步骤只有命令树检查的结论，没有 Jev 的判断`);
+      if (withoutJev) noteOnce(c, `${planName(c)}有 ${withoutJev.count} 步命令没有得到 Jev 的答复（${withoutJev.reason}），只按命令树检查过`);
       if (checked.code !== 0) return refused(checked);
       const advised = unsettledCommands(checked) - (withoutJev?.undecided ?? 0);
-      if (advised > 0) noteOnce(c, `命令验证：${planName(c)}有 ${advised} 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树检查未通过的已经挡住`);
+      if (advised > 0) noteOnce(c, `${planName(c)}有 ${advised} 步命令由 Jev 判断，只作参考，请您复核`);
     }
     const audited = await jevGate(g, 'fidelity-plumb.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
     if (logFailed(audited) || unavailable(audited) || keyRefused(audited) || callRefused(audited)) return failed('fidelity', audited);
     const auditWithoutJev = stepsWithoutJev(audited);
-    if (auditWithoutJev) noteOnce(c, `场景保真：${planName(c)}的步骤 ${auditWithoutJev.steps} 没有 Jev 的答复（${auditWithoutJev.reason}）；Jev 对它们没有给出判断，这条用例整个交独立审核给出结论`);
+    if (auditWithoutJev) noteOnce(c, `${planName(c)}的测试步骤 ${auditWithoutJev.steps} 没有得到 Jev 的答复（${auditWithoutJev.reason}），改由通用大模型审核`);
     const overBudget = overJevBudget(audited);
-    if (overBudget) noteOnce(c, `场景保真：${planName(c)}的题面约 ${overBudget.largest} 个估算 token，超过给 Jev 的题面预算（${JEV_STATE_BUDGET_EST_TOKENS}），没有问 Jev；这条用例整个交独立审核给出结论`);
+    if (overBudget) noteOnce(c, `${planName(c)}的内容太长，没有交给 Jev 判断，改由通用大模型审核`);
     delete c.judge_gate;
     if (audited.code !== 0) {
       if ((await pendingBriefs(audits)).length && (c.audits ?? 0) === 0) return auditDue(c);
@@ -1584,9 +1582,9 @@ function judgedAnew(c: CaseState, found?: string): void {
  * asked whether the plan keeps each step, and gives no counterexample.
  */
 function auditFindings(applied: ToolRun, byAuditor: boolean, room = Infinity): string {
-  const found: Readonly<Record<string, string>> = { changed: byAuditor ? ' 有反例，设备做错了自动化用例也会通过' : '', unrealized: ' 没有对应的自动化用例步骤' };
+  const found: Readonly<Record<string, string>> = { changed: byAuditor ? '（设备做错了，自动化用例也会通过）' : '', unrealized: '（自动化用例里没有对应的步骤）' };
   const rows = (auditReport(applied)?.rows ?? []).filter((row) => Object.hasOwn(found, String(row.verdict))), each = Math.floor(room / Math.max(1, rows.length));
-  return rows.map((row) => `测试步骤 ${String(row.n)}${found[String(row.verdict)]}：${itsEnd(String(row.rationale ?? '没有写理由'), each)}`).join('；') || itsEnd(auditRefusal(applied), each);
+  return rows.map((row) => `测试步骤 ${String(row.n).replace(/^a(?=\d)/, '')}${found[String(row.verdict)]}：${itsEnd(String(row.rationale ?? '没有写理由'), each)}`).join('；') || itsEnd(auditRefusal(applied), each);
 }
 
 /** The plan of the case is the one that goes to the devices. */
@@ -1637,7 +1635,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
   if (refused && afterAudit && (c.audits === 1 || planRefused(applied) && c.first_findings === undefined && (c.audits ?? 0) < 3)) {
     if (planRefused(applied)) c.first_findings = findings; else delete c.first_findings;
     for (const name of (await readdir(audits).catch(() => [] as string[])).filter((one) => one.endsWith('.verdict.json'))) await rename(join(audits, name), join(audits, name.replace(/\.verdict\.json$/, '.first-audit.json')));
-    (c.review ??= []).push(planRefused(applied) ? `场景保真：第一位审核认为${planName(c)}查不出设备的错误，再请一位审核，两位都这样认为才退回（${auditFindings(applied, afterAudit, NOTE_CHARS)}）` : `场景保真：第一位审核交回的结果不能用，再请一位审核（${refused.slice(0, NOTE_CHARS)}）`);
+    (c.review ??= []).push(planRefused(applied) ? `审核认为${planName(c)}发现不了设备的错误，又请了第二位审核（${auditFindings(applied, afterAudit, NOTE_CHARS)}）` : '第一位审核交回的结果不能用，又请了一位审核');
     return auditDue(c);
   }
   const first = c.first_findings; delete c.first_findings;
@@ -1647,7 +1645,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     if (unsure.length && !afterAudit && (c.audits ?? 0) === 0) {
       const kept = (name: string) => join(audits, name.replace(/\.verdict\.json$/, reviewSuffix(state)));
       for (const name of unsure) await rename(join(audits, name), kept(name));
-      (c.review ??= []).push(reviewNote(state, c, kept(unsure[0]!)));
+      (c.review ??= []).push(reviewNote(state, c));
       return auditDue(c);
     }
     // An audit that names what the plan changed is new evidence for the writer, who never saw it: one rewrite in a round, with that reason and the plan as it was handed
@@ -1661,7 +1659,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     judgedAnew(c, foundIn(c.audit_note));
     if (c.audit_rewrite !== round) {
       c.audit_rewrite = round;
-      (c.review ??= []).push(`场景保真：${planName(c)}被独立审核退回，带着退回原因重写一次（${auditFindings(applied, afterAudit, NOTE_CHARS)}）`);
+      (c.review ??= []).push(`${planName(c)}没有通过审核，带着原因又写了一次（${auditFindings(applied, afterAudit, NOTE_CHARS)}）`);
       c.stage = 'accepted'; delete c.pending;
       return null;
     }
@@ -1799,7 +1797,7 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false, u
   if (notReturned !== undefined) {
     if (usedUp && asFound !== false) { c.left_nothing = `The writer before you used up its model requests, and ${left}.`; stop(c, `${notReturned}，没有交出自动化用例`, 'plan_missing'); return 'nothing'; }
     if (asFound !== false) return 'unanswered';
-    noteOnce(c, `${planName(c)}的编写没有交回（${notReturned}），自动化用例是它停下前写好的，按同样的检查和审核判断`);
+    noteOnce(c, `${planName(c)}是编写子代理${usedUp ? '用完请求次数' : '中断'}以前写好的，照常检查和审核`);
     return plan();
   }
   if (blocked && asFound !== false) return nothing(`编写模型交回“没有写成”，${bytes ? '自动化用例没有改动' : '没有写出自动化用例文件'}`, `The writer before you handed back that it was blocked, and ${left}.`);
@@ -2228,7 +2226,7 @@ function beginNextRound(c: CaseState): void {
   if (UNSETTLED.has(c.stop_kind)) c.taken_up = true;
   else {
     countRound(c);
-    (c.review ??= []).push(c.stop_kind === 'audit_refused' ? `场景保真：上一轮的自动化用例没有通过独立审核，这一轮带着退回原因重新编写（${itsEnd(c.audit_refusal ?? '见此前的复核记录', NOTE_CHARS)}）` : `编写：上一轮${c.stop_kind === 'plan_missing' ? '没有写出新的自动化用例' : `写好的自动化用例${NO_RUN.get(c.stop_kind)}`}，这一轮重新编写`);
+    (c.review ??= []).push(c.stop_kind === 'audit_refused' ? `上一轮的自动化用例没有通过审核，这一轮带着原因重新编写${c.audit_refusal === undefined ? '' : `（${itsEnd(c.audit_refusal, NOTE_CHARS)}）`}` : `上一轮${c.stop_kind === 'plan_missing' ? '没有写出新的自动化用例' : `写好的自动化用例${NO_RUN.get(c.stop_kind)}`}，这一轮重新编写`);
   }
   c.stage = c.stop_kind === 'recompose_unanswered' ? 'queued' : 'accepted';
   delete c.next_round; delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.audit_rewrite; delete c.write_again;
@@ -3359,7 +3357,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
       if (c.refused_pass !== undefined && c.refused_pass.why === foundIn(note)) c.refused_pass.again = true;
       if (c.stage === 'stopped' || c.stage === 'excluded') { back.push(c); delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision; }
       c.stage = 'auditing'; c.attempts.write = 0; delete c.carry;
-      noteOnce(c, '场景保真：以前版本的审核退回过这份自动化用例，之后没有改动；换到新版本后先重新检查，通过后再审核，没有通过才重新编写');
+      noteOnce(c, '以前版本的审核退回过这份自动化用例，之后没有改动；现在重新检查和审核，没有通过才重新编写');
     }
     const row = c.stage === 'ready' ? said?.get(c.autoid)?.row : undefined, lost = row !== undefined && failedRow(row, blamed);
     if (row?.verdict === 'pass') passed.add(c); else if (row !== undefined) passed.delete(c);

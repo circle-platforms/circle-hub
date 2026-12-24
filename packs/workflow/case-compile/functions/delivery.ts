@@ -678,10 +678,10 @@ function trustLines(input: ReportInput): string[] {
   const { rewritten, unmet, all } = toReview(input);
   return [
     ...(input.judge === 'jev' ? ['自动化用例有没有测到作者要测的内容，由外部的 TypeSafe 服务（Jev）判断，没有经过人工确认；测试用例的步骤、写出的命令和手册片段发给了它。'] : input.judge ? ['自动化用例检查什么、有没有测到作者要测的内容，由模型决定，没有经过人工确认。'] : []),
-    ...(input.passAudit?.markers === null && input.assembly.cases.some((outcome) => outcome.history.length) ? ['没有检查设备输出里有没有执行失败的提示，因为执行器规则没有写明是哪些提示。'] : []),
+    ...(input.passAudit?.markers === null && input.assembly.cases.some((outcome) => outcome.history.length) ? ['设备输出里可能有没被发现的执行失败提示：这套测试环境没有登记要检查哪些提示。'] : []),
     ...(rewritten.length ? [`${rewritten.length} 条通过的用例，步骤和作者写的不完全一样：模型改了写法或取值，或者换成了测试环境的地址和账号。`] : []),
     ...(unmet.length ? [`${unmet.length} 条通过的用例，有前提条件没有在测试环境里核实。`] : []),
-    ...(all.length ? ['上面说到的用例请您复核，编号和内容在 delivery.json 里。'] : []),
+    ...(all.length ? [`请您复核这些用例：${all.join('、')}。`] : []),
   ];
 }
 /** How the delivered cases passed: in one test execution, or in as many as there are workbooks. */
