@@ -1534,8 +1534,8 @@
     },
     {
       "path": "tools/host-read.ts",
-      "sha256": "eb6965651e707937b8901b6e1fc3207fc0f722a26a8718b249fd3cbb1ebc0bf4",
-      "size": 5277
+      "sha256": "ff472065a405f294ff2793b54b85bbd5acf30d9bbf73f41fdb3a26d3bc698dc3",
+      "size": 5560
     },
     {
       "path": "tools/install-build.md",

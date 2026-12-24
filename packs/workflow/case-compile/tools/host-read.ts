@@ -16,6 +16,8 @@ import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
 // Only the writer of a plan reads what this tool prints: the pipeline starts it too and reads the files alone.
 const USAGE = "host-read.ts --hub <MCP address> --booking <run id of the test-bed booking> --inventory <doc:doc:name> --host <test host> --line <read-only Linux command> --out <path under host-reads/> [--bed <test environment>] [--wait <seconds>]";
 
+/** An answer up to this length is printed as well. A writer opened the file of 10 of its 16 reads in a call of its own; of 184 reads of one compile half had at most 88 characters and 173 at most 2,000. */
+const SHOWN_CHARS = 2_000;
 export interface HostRead { read: true; file: string; host: string; line: string; lines: number; chars: number; truncated: boolean }
 export interface NoHostRead { read: false; why: string }
 
@@ -35,13 +37,13 @@ export async function main(
     const words = wordsProblem(args.line.trim());
     if (words !== null) failCall('invalid_parameters', `--line is refused: ${words}`, 'Write one line that the Hub can read as words');
     const cwdRoots = resolveCwdRoots(cwd);
-    const target = resolveInsideCwd(cwdRoots, args.out, '--out', 'for example host-reads/env-clientc.txt');
-    if (target.relative === '.') failCall('invalid_parameters', '--out names the working directory itself instead of a file in it', 'Give the path of a file, for example host-reads/env-clientc.txt');
+    const target = resolveInsideCwd(cwdRoots, args.out, '--out', 'for example host-reads/17-routes.txt');
+    if (target.relative === '.') failCall('invalid_parameters', '--out names the working directory itself instead of a file in it', 'Give the path of a file, for example host-reads/17-routes.txt');
     let probePath = target.lexical;
     while (probePath !== cwdRoots.canonical && probePath !== cwdRoots.lexical) {
       const existing = await lstat(probePath).catch(() => null);
       if (existing?.isSymbolicLink()) failCall('invalid_parameters', `The path --out has a symbolic link: ${args.out}`, 'Give the path of a regular file inside the working directory');
-      if (probePath === target.lexical && existing?.isDirectory()) failCall('invalid_parameters', `--out is a directory: ${args.out}`, 'Add the name of a file, for example host-reads/env-clientc.txt');
+      if (probePath === target.lexical && existing?.isDirectory()) failCall('invalid_parameters', `--out is a directory: ${args.out}`, 'Add the name of a file, for example host-reads/17-routes.txt');
       const parent = dirname(probePath);
       if (parent === probePath) break;
       probePath = parent;
@@ -59,7 +61,7 @@ export async function main(
     }
     const head = `${headOf(got, `Read-only output of host ${host} for "${line}"`, 'host')}# It shows the tools, ports and services of the host as they are. It does not take the place of a test result.\n`;
     await writeFile(target.canonical, head + bodyOf(got), { mode: 0o600 });
-    process.stdout.write(JSON.stringify({ read: true, file: args.out, host, line, ...sizeOf(got) } satisfies HostRead) + '\n');
+    process.stdout.write(JSON.stringify({ read: true, file: args.out, host, line, ...sizeOf(got) } satisfies HostRead) + '\n' + (got.output.length <= SHOWN_CHARS ? bodyOf(got) : ''));
     return SYSEXITS.EX_OK;
   } catch (error) {
     process.stderr.write(englishCallError(error) + '\n');
