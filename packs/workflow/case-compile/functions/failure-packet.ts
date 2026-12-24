@@ -360,7 +360,7 @@ const peers = (rows: readonly PacketPeer[]): string => rows.slice(0, PEERS).map(
  * and one took a row of it for a defect of the device: it came from the host of that case, whose own output did not name its port. No output says for certain whose a request is, so what can stand in it is said.
  */
 export const HOW_A_ROUND_RUNS: readonly string[] = [
-  '- The cases run one after another on the same devices and test hosts. What a shell command put into the background on a host goes on after its case until it ends or is stopped, and its connections and requests can stand in the outputs of later cases. The source port tells them from those of the case itself; the source address does not where both come from the same host.',
+  '- The cases run one after another on the same devices and test hosts. What a shell command put into the background on a host goes on after its case until it ends or is stopped, and its connections and requests can stand in the outputs of later cases.',
   '- A check reads the whole answer of its step, also a part that was not returned.'];
 /**
  * What the writer of a plan needs of that. The connections of other cases are for one who explains an output: told of them, three writers of one compile built counts, ports and filters against rows that
