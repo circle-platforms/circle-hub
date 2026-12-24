@@ -814,8 +814,8 @@
     },
     {
       "path": "functions/quote-sources.ts",
-      "sha256": "0d6b8902b1ba059d018c99e3540cbc611d24b850514f7c0cbe543a46fa722f25",
-      "size": 12727
+      "sha256": "87cf5a9a2afd66ca03388ff6dbaf082b555976f526fbb34ab0f6b6f13f8375aa",
+      "size": 12760
     },
     {
       "path": "functions/quote-width.ts",

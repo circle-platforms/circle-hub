@@ -180,13 +180,14 @@ export function quoteVerdicts(item:string,places:readonly QuotePlace[],view:Quot
   const cited=treeAddress(reference),citedPath=cited!==null&&cited.root===view.root?cited.path:null,key=`${citedPath??''}\0${text}`;
   let held=memo.get(key);if(held===undefined){held=holders(text,view,citedPath);memo.set(key,held);}
   const field=kind!=='mismatch'||held.total>0?'reference':'text';
-  outcomes.push({verdict:'fail',code:QUOTE_MISMATCH,statement:refusalEnglish({
+  const english=refusalEnglish({
    what:'refusal' in got?REFUSAL_WORDS[got.refusal]:blank(text)?'the quote is empty':`the quote ${quoted(text)} does not stand in the fragment it cites`,
    place:`${PLAN_DATA}${place}/${field}`,...(field==='reference'?{seen:reference}:{}),
    ...('text' in got?{also:[`The fragment ${field==='text'?`${reference} `:''}reads ${quoted(got.text)}`]}:{}),
    ...(held.total>1?{allowed:held.names}:{}),
    next:nextStep(kind,text,held),
-  }),...base,pointer:`/data${place}/${field}`,data:{quote:text,reference,why:kind}});
+  });
+  outcomes.push({verdict:'fail',code:QUOTE_MISMATCH,statement:english,...base,pointer:`/data${place}/${field}`,data:{quote:text,reference,why:kind,english}});
  }
  return {outcomes,unread};
 }
