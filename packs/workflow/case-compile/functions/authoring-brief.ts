@@ -709,7 +709,7 @@ export function serviceLines(services: BedFacts['services']) {
   const hasAuth = services.some((row) => row.authentication);
   return [
     hasAuth
-      ? 'Services and files registered in the inventory (availability is checked by the precheck, except for a responder service that this plan sets up; for a service with authentication=true the executor logs in with what is registered for it when the target matches the exact address and port of that service and the command carries no :password; a written user:password is sent as it is, and the password of the author is not the one of this environment. Keep the account the author names and leave the password out, unless the login itself is what the case tests)'
+      ? 'Services and files registered in the inventory (availability is checked by the precheck, except for a responder service that this plan sets up; for a service with authentication=true the executor fills in the registered login in a curl command of a device that goes to the exact address and port of that service and carries no :password. A written user:password is sent as it is, and the password of the author is not the one of this environment: in such a command keep the account the author names and leave the password out, unless the login itself is what the case tests)'
       : 'Services and files registered in the inventory (availability is checked by the precheck, except for a responder service that this plan sets up)',
     ...services.map((row) => JSON.stringify(row)),
   ];
