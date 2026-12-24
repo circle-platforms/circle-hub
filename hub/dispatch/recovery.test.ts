@@ -139,7 +139,7 @@ test('the first read of a result waits as long as its call declares, however sho
 
 test('a result that nobody could read after the run had ended is read later, when it is resumed or when the frozen job is reconciled, and the lease of the run counts as held', async t => {
   for (const frozen of [false, true]) {
-    const delay = { read_blob: 200 }, c = await setup({ delay, callTimeouts: { result: 40 } }); t.after(() => c.close());
+    const delay = { read_blob: 1200 }, c = await setup({ delay, callTimeouts: { result: 300 } }); t.after(() => c.close());
     let state = await c.service.dispatch(c.admin, c.run, c.executor.id);
     for (let more = 0; more < (frozen ? 2 : 1); more++) state = await c.service.resume(c.admin, state.job);
     assert.equal(state.frozen, frozen); assert.equal(await integrityOf(c, state.job), undefined);
@@ -153,7 +153,7 @@ test('a result that nobody could read after the run had ended is read later, whe
 });
 
 test('a lease that broke while the run was still on the devices is not made good by a result that is read later', async t => {
-  const delay = { inspect_blob: 200 }, c = await setup({ delay, callTimeouts: { status: 40 } }); t.after(() => c.close());
+  const delay = { inspect_blob: 1200 }, c = await setup({ delay, callTimeouts: { status: 300 } }); t.after(() => c.close());
   let state = await c.service.dispatch(c.admin, c.run, c.executor.id);
   assert.equal(state.frozen, false); assert.equal(await integrityOf(c, state.job), undefined);
   delay.inspect_blob = 0;
