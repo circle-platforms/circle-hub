@@ -724,8 +724,8 @@
     },
     {
       "path": "functions/output-trial.ts",
-      "sha256": "5d7a5d1acd150b739b645f7a4e6b39705715796ad11727a464ac45f4237a7c73",
-      "size": 47301
+      "sha256": "4b06dcea897fd64b078980017b6e66c64fe33021c55293a41b514dfcd235d45e",
+      "size": 49128
     },
     {
       "path": "functions/package-names.ts",
@@ -1449,8 +1449,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "04eb2981d3a25600707abea10932ce31756d58cd68d62f7d929117d9a83c0d3a",
-      "size": 65804
+      "sha256": "942c0e5ada9496e4ad97d48e10f6ff2359adfeeda5fa67b58418bf8f4af9cc91",
+      "size": 65808
     },
     {
       "path": "tools/contract-lookup.cli.json",
@@ -1579,8 +1579,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "dc8eae2766f3f67f2656333db42c188f2b9f8ddd52aa73d575aa8a9325095a8c",
-      "size": 331617
+      "sha256": "e786408525f811b88555cff1c46e29c56ceacc2b95b1bbc8137030988b680a5b",
+      "size": 331599
     },
     {
       "path": "tools/plan-fields.md",

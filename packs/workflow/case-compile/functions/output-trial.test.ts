@@ -215,13 +215,19 @@ test('neither a long path in one line nor very many lines hold the check up', ()
   assert.deepEqual(trial(asks(['8123(shelfX) 0 9 65535']), [...many, ran(31, ['8123(shelfX) 0 9 65535'])]), [], 'one that is not compared by its lines has the text');
 });
 
-test('an auditor is told how often a text that must be absent stood in the answers other cases got to the same command, with the line it stood in most, and nothing of the case itself', () => {
-  const LOG = '/commands/show/widget/log', said = (id: string, ...lines: string[]): PastRun => ({ case: id, round: 1, given: [], answers: [{ place: LOG, command: 'show widget log', lines }] });
+test('an auditor is told how often a text that must be absent stood in the answers other cases got to the same command, or that it stood in none, and nothing of the case itself', () => {
+  const LOG = '/commands/show/widget/log', RULE = '/commands/widget/rule', said = (id: string, ...lines: string[]): PastRun => ({ case: id, round: 1, given: [[RULE, ['r1', '192.0.2.7']]], answers: [{ place: LOG, command: 'show widget log', lines }] });
   const hit = (n: number): string => `2026-12-24 07:0${n}:00 rule "r1" has been triggered`, runs = [said('c1', hit(1), 'admin: rule "r1" added'), said('c2', hit(2), hit(3)), said('c3', 'started'), said('own', 'rule "r1" deleted'), ran(5)];
-  const gone = (text: string, place = LOG): Asked['absent'] => [{ place, text, escaped: true }];
-  assert.deepEqual(absencesSeen({ absent: gone('r1') }, runs, 'own'), ['"r1" stands in 2 of the 3 answers to "show widget log" that other cases of this compile got, most often in the line "2026-12-24 07:01:00 rule \\"r1\\" has been triggered".']);
-  assert.deepEqual([absencesSeen({ absent: gone('r2') }, runs, 'own'), absencesSeen({ absent: gone('r1', LINKS) }, runs, 'own'), absencesSeen({ absent: gone('r1') }, [runs[3]!], 'own')], [[], [], []], 'a text no answer has, another command, and the runs of the case itself');
+  const told = (texts: string[], { place = LOG, given = [], hosts = '', of = runs }: { place?: string; given?: Asked['given']; hosts?: string; of?: PastRun[] } = {}): string[] => absencesSeen({ absent: texts.map((text) => ({ place, text, escaped: true })), given, hosts }, of, 'own');
+  const got = 'the 3 answers to "show widget log" that other cases of this compile got';
+  assert.deepEqual(told(['r1']), [`"r1" stands in 2 of ${got}, most often in the line "2026-12-24 07:01:00 rule \\"r1\\" has been triggered".`]);
+  assert.deepEqual([told(['r1'], { place: '/commands/show/widget/state' }), told(['r1'], { of: [runs[3]!] })], [[], []], 'a command that no other case sent, and the runs of the case itself');
+  // "never printed" may stand in no answer because no device prints it, "mine" only because no other case has this name: of the second kind the auditor is told so.
+  assert.deepEqual(told(['never printed', 'r2'], { given: [[RULE, ['r2x', '192.0.2.7']]] }), [`"never printed" stands in none of ${got}.`, `"r2" stands in none of ${got}; no other case has it in its device commands.`]);
+  assert.deepEqual(told(['mine', 'yours.example', '192.0.2.7'], { given: [[RULE, ['mine', '192.0.2.7']]], hosts: 'ask yours.example' }), [`"mine", "yours.example" stand in none of ${got}; no other case has them in its device commands.`, `"192.0.2.7" stands in none of ${got}.`]);
+  assert.deepEqual(told(['from 192.0.2.9 to 192.0.2.7'], { given: [[RULE, ['mine', '192.0.2.9']], [RULE, ['mine', '192.0.2.7']]] }), [`"from 192.0.2.9 to 192.0.2.7" stands in none of ${got}; no other case has "192.0.2.9" in its device commands.`]);
   // As the runner compares: any blanks stand for one. Of an answer that was not kept to its end the number is the least there is.
   const kept = said('c4', 'started'), part: PastRun = { ...kept, answers: kept.answers.map((answer) => ({ ...answer, cut: true as const })) };
-  assert.match(absencesSeen({ absent: gone('rule  "r1"') }, [...runs, part], 'own').join(), /^"rule {2}\\"r1\\"" stands in at least 2 of the 4 answers/);
+  assert.match(told(['rule  "r1"'], { of: [...runs, part] }).join(), /^"rule {2}\\"r1\\"" stands in at least 2 of the 4 answers/);
+  assert.match(told(['never printed'], { of: [...runs, part] }).join(), /^"never printed" stands in none of the 4 answers .* got, as far as they were kept\.$/);
 });

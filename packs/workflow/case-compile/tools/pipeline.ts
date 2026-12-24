@@ -32,6 +32,7 @@ import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-kno
 import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
 import { settleFindings, workOf, type DeviceDefect } from '../functions/device-defect.ts';
 import { compileRuns, keptRuns, newestVerdicts, printedNothing } from '../functions/device-runs.ts';
+import { absentNote } from '../functions/output-trial.ts';
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, parsePriorPlanSnapshot, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
@@ -89,7 +90,7 @@ export interface CaseState {
   /** The checked bytes and response files of the particular hand-in that may have reached the Hub. */
   hand_in?: { run: string; directory: string; sha256: string; answers_before: string[]; later_hand_in?: boolean; late_checked?: boolean };
   decision?: string;
-  /** Where a text that the plan expects to be absent has stood in the answers other cases got (output-trial.ts): the auditor of the plan is told so beside its brief, whose digest does not know it. */
+  /** How often a text that the plan expects to be absent has stood in the answers other cases got (output-trial.ts): the auditor of the plan is told so beside its brief, whose digest does not know it. */
   absent_seen?: string[];
   run_index?: string;
   /** What the next subagent of the case is told beside its task. What a recomposer is told stays until the Hub has its record, and what a writer is told until one has left something new: one that left nothing has made no use of it. */
@@ -1440,7 +1441,7 @@ async function dispatchAudit(c: CaseState, g: Pick<Gates, 'run'>): Promise<Actio
   const audits = join('cases', c.k, 'audit'), brief = (await pendingBriefs(audits))[0]!;
   const attempt = (c.audits ?? 0) + 1;
   const task = join('tasks', 'audit', `${c.k}-${c.attempts.write}-${attempt}.md`);
-  const note = [c.decision, ...(c.absent_seen?.length ? [`Of texts that the plan expects to be absent: ${c.absent_seen.join(' ')}`] : [])].filter(Boolean).join(' ');
+  const note = [c.decision, ...absentNote(c.absent_seen)].filter(Boolean).join(' ');
   const made = await g.run('case-compile', 'task-brief.ts', ['--role', 'fidelity', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, ...(note ? ['--note', note] : [])]);
   if (made.code !== 0) throw new Error(`生成保真盲审任务失败（${c.autoid}）：${words(made)}`);
   c.stage = 'auditing'; c.audits = attempt; delete c.pending; delete c.audit_waits;
