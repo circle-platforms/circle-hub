@@ -11,7 +11,7 @@ import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-
 import { replyOwner } from './host-reply.ts';
 import { collapseText } from './length-literals.ts';
 import { programsOf } from './packet-facts.ts';
-import { diffPlanSnapshots, MISSING_STEP_TRUNCATION_MSG, OPEN_END, sanitizeTerminalExcerptLine, sessionRows, STEP_FILE_END, type PlanText, type PriorRoundRecord } from './rework-history.ts';
+import { diffPlanSnapshots, MISSING_STEP_TRUNCATION_MSG, OPEN_END, sanitizeTerminalExcerptLine, sessionRows, type PlanText, type PriorRoundRecord } from './rework-history.ts';
 import { promptAlone } from './terminal-line.ts';
 import { wrapProseLine } from './text.ts';
 
@@ -189,8 +189,7 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
         const short = had && reply.length > 0 && fresh.length <= reply.length / 2 && had.reply.filter((text) => !said.includes(text)).length <= fresh.length;
         if (short) out.push(`    as at step ${had.step.own}${fresh.length ? ', but for' : ''} (${session.id} ${linesSaid(reply)})`); else if (reply.length) out.push(`    In ${session.id}:`);
         put(session.id, short ? fresh : reply, fails(step) || excerpt.source !== 'plan_step');
-        const behind = [OPEN_END, STEP_FILE_END].find((note) => excerpt.excerpt?.endsWith(note));
-        if (behind) out.push(`    ${behind}`);
+        if (excerpt.excerpt?.endsWith(OPEN_END)) out.push(`    ${OPEN_END}`);
         if (reply.length && !same) before.push({ step, key, reply: said });
       } else if (logged.get(step)?.of !== undefined) {
         const { rows, of } = logged.get(step)!;
@@ -216,7 +215,7 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
   else out.push('The plan of this run cannot be read here, so its steps are not told.');
   if (log && !failures.length && !evidence?.stepExcerpts.some((one) => one.found)) { const last = logRows.map((text, n) => ({ line: n + 1, text: sanitizeTerminalExcerptLine(text) })).filter((row) => row.text.trim() !== '').slice(-30); out.push(`No step can be told apart in the log. Its end, in ${logName}:`, ...shownRows(last, 3_000)); }
   out.push(...(under.get(null)?.length ? ['Texts of the plan that no step names:', ...under.get(null)!] : []), HOW_A_ROUND_RUNS[0]!, ...betweenCases(input), ...HOW_A_ROUND_RUNS.slice(1),
-    `The whole output of the run: ${packet.excerpts.map((one) => `${one.id} ${one.source.file} (${one.source.lines} lines${one.cut ? ', without its beginning' : one.cut_end ? ', without its end' : ''})`).join('; ')}. \`evidence\` names lines of these files.${packet.plan ? ` The plan as it was sent: ${packet.plan.source.file}.` : ''}`);
+    `The whole output of the run: ${packet.excerpts.map((one) => `${one.id} ${one.source.file} (${one.source.lines} lines${one.cut ? ', without its beginning' : ''})`).join('; ')}. \`evidence\` names lines of these files.${packet.plan ? ` The plan as it was sent: ${packet.plan.source.file}.` : ''}`);
   if (packet.unknown.length) out.push(...packet.unknown.map((line) => `Not established: ${line}`));
   const nameOf: StepName = (number) => { const step = steps.find((one) => String(one.at) === /(\d+)\]$/.exec(number)?.[1]); return step ? { name: `step ${step.own ?? step.name}`, at: times.get(step.at) } : { name: number }; };
   const checkOf: CheckName = (id) => { const one = failures.find(({ n }) => `F${n}` === id); return one?.check ? looksFor(one.check) : JSON.stringify(one?.text); };

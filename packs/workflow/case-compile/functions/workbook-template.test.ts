@@ -37,7 +37,7 @@ test('rows read like the reference: statement types count up, id and priority on
   const value = (number: number, column: string) => rows.find((row) => row.number === number)?.cells.find((cell) => cell.reference === `${column}${number}`)?.text ?? '';
   const first = TEMPLATE_HEADER_ROW + 2;
   assert.equal(value(TEMPLATE_HEADER_ROW + 1, 'C'), '0');
-  assert.match(value(TEMPLATE_HEADER_ROW + 1, 'D'), new RegExp(`^Author {9}: ${GENERATOR}\\n计划运行 `));
+  assert.match(value(TEMPLATE_HEADER_ROW + 1, 'D'), new RegExp(`^Author {9}: ${GENERATOR}\\n脚本编写运行 `));
   assert.deepEqual([0, 1, 2, 3].map((k) => value(first + k, 'C')), ['2', '3', '4', '5']);
   assert.deepEqual([0, 1, 2, 3].map((k) => value(first + k, 'A')), [input.fields.autoid, '', '', '']);
   assert.deepEqual([0, 1, 2, 3].map((k) => value(first + k, 'B')), ['P1', '', '', '']);

@@ -523,7 +523,7 @@ test('deterministic read-only device-read.ts runs automatically for cleanup prob
 test('a compile that delivers nothing tells why each case stopped, with the words of whoever stopped it beside the sentence for people', async () => {
   const problems = Array.from({ length: 12 }, (_, n) => ({ pointer: `/steps/${n}`, verdict: 'fail', message: 'widget init is not in the command tree, so it cannot be sent to the device of this test environment' }));
   const ways: Array<[string, Options, (told: string, said: string) => boolean]> = [
-    ['writer_skipped', { writerResult: (label) => { const k = label.split(' ')[1]!; writeFileSync(join('cases', k, 'plan', k + '.json'), JSON.stringify({ item: 'doc:00', handling: 'skipped', reason: '测试环境里没有第二台设备' })); return { outcome: 'written', reason: '' }; } }, (told, said) => told.includes('测试环境里没有第二台设备') && said.includes('测试环境里没有第二台设备')],
+    ['writer_skipped', { writerResult: (label) => { const k = label.split(' ')[1]!; writeFileSync(join('cases', k, 'plan', k + '.json'), JSON.stringify({ item: 'doc:00', handling: 'skipped', reason: '测试环境里没有第二台设备' })); return { outcome: 'written', reason: '' }; } }, (told, said) => told.endsWith(' 合成用例 00：测试环境里没有第二台设备。') && said === '测试环境里没有第二台设备'],
     ['plan_refused', { gate: (tool) => (tool === 'check-plan.ts' ? { code: 65, stdout: JSON.stringify({ mode: 'plan', ok: false, problems }), stderr: '' } : undefined) }, (told, said) => !told.includes('command tree') && said.includes('/steps/0') && /… \[\d+ more characters\]$/.test(said)],
     ['audit_refused', { gate: (tool) => (tool === 'fidelity-apply.ts' ? { code: 0, stdout: JSON.stringify({ ready: false, attention: [{ file: '00.json', state: '未确认', message: '把“三次”写成一次' }], rows: [{ n: 'a1', verdict: 'changed', step_indices: [1], rationale: '把“三次”写成一次' }] }), stderr: '' } : undefined) }, (told, said) => said.includes('把“三次”写成一次')],
   ];
@@ -532,6 +532,7 @@ test('a compile that delivers nothing tells why each case stopped, with the word
     assert.deepEqual([done.status, done.delivery], ['done', null], kind);
     const [row] = done.excluded as Array<{ kind?: string; cause: string; said?: string }>, told = String(done.reply).split('\n').find((line) => line.includes(autoidOf(0)))!;
     assert.deepEqual([row!.kind, told.endsWith('：' + row!.cause), right(told, row!.said ?? '')], [kind, true, true], JSON.stringify([told, row]));
+    assert.equal(String(done.reply).includes('\n\n这些原因没有经过人工确认。\n'), kind !== 'plan_refused', 'a cause that a model judged is said to be unconfirmed');
     // The notes of a case go into the answer too, and are for people: no output of a tool.
     assert.ok(!JSON.stringify(readJson('pipeline.json').cases[0].review ?? []).includes('"pointer"'), kind);
   }
@@ -667,7 +668,7 @@ test('a case whose writer names the check that an expected result needs and the 
 
   const first = await w.run(startArgs());
   assert.deepEqual([first.status, stages(), [0, 1, 2].map((n) => writersOf(w, n).length)], ['done', OUT, [1, 1, 1]], String(first.reason ?? ''));
-  assert.deepEqual(first.excluded, [1, 2].map((n) => ({ autoid: autoidOf(n), title: '合成用例 0' + n, reason: STOPS.check_lacking, cause: NOT_YET, kind: 'check_lacking', said: NOT_YET })));
+  assert.deepEqual(first.excluded, [1, 2].map((n) => ({ autoid: autoidOf(n), title: '合成用例 0' + n, reason: STOPS.check_lacking, cause: NOT_YET, judged: true, kind: 'check_lacking', said: NOT_YET })));
   assert.deepEqual([1, 2].map((n) => [caseOf(n).unwritten_rounds, caseOf(n).audit_rounds]), Array(2).fill([undefined, undefined]));
   assert.ok(fields.length === 3 && fields.every(({ lacking_check: field }) => JSON.stringify(field?.enum) === '["same","differs"]'), JSON.stringify(fields[0]));
   assertEnglish(fields[0]!.lacking_check!.description);
@@ -1286,10 +1287,10 @@ test('a stop given another booking than the compile was opened under releases bo
   assert.deepEqual([same.environment_released, (same.booking as { run: string }).run, released], [true, BOOKING, [BOOKING]]);
 });
 
-test('where nothing is delivered, the reply keeps what the compile itself did not get done apart from the cases that no plan was written for', async () => {
+test('where nothing is delivered, the reply counts the cases of this compile as not executed, and keeps what the compile itself did not get done apart from them', async () => {
   const w = await makeWorld({ cases: 2, writes: (label) => !label.startsWith('编写 '), gate: (tool, args) => (tool === 'task-brief.ts' && args.includes('write') && args.includes(autoidOf(1)) ? { code: 1, stdout: '', stderr: '合成：任务没有生成' } : undefined) }), done = await w.run(startArgs());
-  assert.deepEqual([done.status, done.delivery, String(done.reply).split('\n').slice(0, 8)], ['done', null, ['测试脑图共 2 条测试用例：通过 0 条，没有通过 1 条，因为编译工具的问题没有做完 1 条。', '没有用例通过，所以没有自动化用例 Excel。',
-    '', '没有通过的 1 条：', `- ${autoidOf(0)} 合成用例 00：没有写出自动化用例。`, '', '编译工具的问题 1 条：', `- ${autoidOf(1)} 合成用例 01：脚本编写的任务没有生成。`]]);
+  assert.deepEqual([done.status, done.delivery, String(done.reply).split('\n').slice(0, 8)], ['done', null, ['这次编译了 2 条测试用例：通过 0 条，没有执行 1 条，因为编译工作流的问题没有做完 1 条。', '没有用例通过，所以没有自动化用例 Excel。',
+    '', '没有执行的 1 条：', `- ${autoidOf(0)} 合成用例 00：没有写出自动化用例。`, '', '编译工作流的问题 1 条：', `- ${autoidOf(1)} 合成用例 01：脚本编写的任务没有生成。`]]);
 });
 
 test('a compile that ends with nothing to deliver settles its bookings as a delivery does, and the reply says what became of them; the booking of the member stays', async (t) => {
@@ -1633,7 +1634,7 @@ test('a case whose plan the audit sends back in every round is left out when its
   const w = await makeWorld({ cases: 2, ...twoAuditors((k) => k === '01'), assemble: () => assembled(2, 1) }), done = await w.run(startArgs());
   assert.equal(done.status, 'done', String(done.reason));
   assert.deepEqual([workbooks(w), writersOf(w, 1).length, [0, 1].map((n) => labelsOf(w, '审计 0' + n)), w.deviceRuns.n, caseOf(1).audit_rounds], [['0'], 2 * MAX_ROUNDS, [1, 4 * MAX_ROUNDS], 1, MAX_ROUNDS]);
-  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '独立审核没有放行写好的自动化用例', cause: '自动化用例没有测到作者要测的内容。', kind: 'audit_refused', said: '场景保真审计没有通过：测试步骤 a1 有反例，设备做错了自动化用例也会通过：合成理由 12' }]);
+  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '独立审核没有放行写好的自动化用例', cause: '自动化用例没有测到作者要测的内容。', judged: true, kind: 'audit_refused', said: '场景保真审计没有通过：测试步骤 a1 有反例，设备做错了自动化用例也会通过：合成理由 12' }]);
   assert.match((w.delivered[0]!.notes.cases as Record<string, { cause: string }>)[autoidOf(1)]!.cause, /^没有写成，没有测试执行：独立审核没有放行写好的自动化用例$/);
 });
 

@@ -36,6 +36,6 @@ test('run31 machine data retain the caller facts while reports select the member
   assert.deepEqual(unissued.member_missing_facts,original.member);
   const outcome:CaseOutcome={autoid:'a',status:'unrun',history:[]};const input=inputOf(outcome);input.unsent=[unissued];
   assert.match(deliveryReport(input),/\| a \| 合成标题 \| 测试环境没有准备好，用例没有执行。 \|/);
-  assert.match(deliveryReport(input),/\n- 没有通过的 1 条用例没有放进 Excel。\n/,'also where no workbook of such cases is delivered');
+  assert.match(deliveryReport(input),/\n- 没有执行的 1 条用例没有放进 Excel。\n/,'also where no workbook of such cases is delivered');
   assert.deepEqual(unissued.missing_facts,original.admin,'presentation keeps the original authorized facts intact');
 });

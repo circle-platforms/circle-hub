@@ -117,11 +117,10 @@ test('steps whose replies cannot be told apart have what their session holds bet
   assert.equal(text.split('| long 1').length, 2);
 });
 
-test('an output that fills the file its executor writes of a step is said to go on, and that file to be without its end', () => {
+// No contract says how much of an output its executor keeps in the file of a step: what one of them does was told as true of every executor.
+test('the file that an executor writes of one step is not called cut, and nothing is said of its end', () => {
   const reply = Array.from({ length: 900 }, (_, n) => `row ${n} of it`), long = (chars: number): string => told(ran([{ call: 'dut0.enable', line: 'show long', reply, at: 3, checks: [] }], { sessions: ({ 'dut0.txt': text = '' }) => ({ 'cli-33.txt': text.slice(0, chars) }) })).text;
-  assert.match(long(8_192), /^ {4}\.\.\. \(the output went on: the executor keeps 8192 characters of a step\)$/m);
-  assert.match(long(8_192), /cli-33\.txt \(\d+ lines, without its end\)/);
-  assert.doesNotMatch(long(400), /the output went on|the stored text ends here|without its end/);
+  for (const text of [long(400), long(8_192)]) { assert.match(text, /cli-33\.txt \(\d+ lines\)/); assert.doesNotMatch(text, /the stored text ends here/); }
 });
 
 test('what the executor wrote into a session, an output that no prompt closes and a file sent compressed are said', () => {

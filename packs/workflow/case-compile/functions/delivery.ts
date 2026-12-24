@@ -2,12 +2,11 @@ import { confirmedAddresses, executableParameterTexts, parameterConfirms, positi
 import { isRecord, failCall, inEnglish, localMinute } from './text.ts';
 import { confirmedUnsupported, shownUnsupported, statedUnsupported } from './unsupported.ts';
 import type { MovedCase } from './channels.ts';
-import { ownWordsIn } from './own-words.ts';
 import type { PassedToo } from './same-plan.ts';
 import { STOPS } from './stop-words.ts';
 import { placeIn, type QuotePlace } from './specification-quote.ts';
 import { numberCheck, type NumberCheck } from './number-check.ts';
-import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, readableSentence, RECORDED_CAUSE, UNKNOWN_CAUSE } from './root-cause.ts';
+import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, plainSentence, readableSentence, RECORDED_CAUSE, UNKNOWN_CAUSE } from './root-cause.ts';
 import type { DeliveryDisposition, EffectOutcome } from '../../../../contracts/generated/vocabulary.ts';
 import { labelOf, isAttribution, isVerdict, type Attribution, type Verdict } from './generated/vocabulary.ts';
 import { FIDELITY_MAX_EST_TOKENS } from './generated/skills/case-fidelity/fidelity-audit/render.ts';
@@ -599,8 +598,6 @@ export interface ReportInput {
   composedHead?: string[];
   /** The names of the workbooks that are put together and have not run as a whole. */
   composed?: string[];
-  /** How many cases of the mind map have no automation number. No compile takes them. */
-  unnumbered?: number;
 }
 const title = (input: ReportInput, autoid: string): string => input.originals[autoid]?.title || '标题未知';
 const byProgram = (outcome: CaseOutcome, text: NoteText): boolean => outcome.claims_by_program?.includes(text) === true;
@@ -622,13 +619,15 @@ export function rootCause(input: Pick<ReportInput, 'notes' | 'unsent'>, outcome:
   if (outcome.missing?.kind === 'repair_exhausted') return program(RECORDED_CAUSE.unfit);
   if (!last && !outcome.closing) {
     const unsent = input.unsent?.findLast((one) => one.items.includes(outcome.autoid));
-    if (unsent) return program(unsent.by_executor ? RECORDED_CAUSE.turned_down : RECORDED_CAUSE.no_environment);
+    if (unsent) return unsent.by_executor ? { ...program(RECORDED_CAUSE.turned_down), compile_fault: true } : program(RECORDED_CAUSE.no_environment);
     if (outcome.not_executed?.length) return program(RECORDED_CAUSE.cut_short);
   }
   const said = (text: string | undefined): string | undefined => { const sentence = readableSentence(text); return sentence !== undefined && reportableProse(sentence) ? sentence : undefined; };
+  // Whoever wrote the cause of an analysis without the sentence wrote it for the next plan.
+  const earlier = byProgram(outcome, 'cause') ? undefined : said(plainSentence(note?.cause));
   // The user has said where the cause lies: a sentence of an analysis that lays it elsewhere is not repeated.
   if (outcome.closing === 'ruled_defect') {
-    const own = note?.attribution === undefined || note.attribution === 'target_side' ? said(note?.root_cause) ?? said(note?.cause) : undefined;
+    const own = note?.attribution === undefined || note.attribution === 'target_side' ? said(note?.root_cause) ?? earlier : undefined;
     return own === undefined ? program(CLOSED_CAUSE.device_defect) : model(own);
   }
   const root = said(note?.root_cause), { ended } = outcome;
@@ -642,9 +641,8 @@ export function rootCause(input: Pick<ReportInput, 'notes' | 'unsent'>, outcome:
   if (outcome.closing === 'author_conflict') return model(outcome.conflict !== undefined && quotesSpecification(outcome.conflict.reference) ? CLOSED_CAUSE.conflict_specification : CLOSED_CAUSE.conflict_manual);
   if (outcome.closing === 'unsupported') return outcome.conflict ? program(CLOSED_CAUSE.unsupported) : model(CLOSED_CAUSE.unsupported);
   if (outcome.closing === 'device_defect') return model(CLOSED_CAUSE.device_defect);
-  // Whoever wrote the cause of an analysis without the sentence wrote it for the next plan.
-  const earlier = byProgram(outcome, 'cause') ? undefined : said(note?.cause), cause = earlier === undefined || ownWordsIn([earlier]).length ? undefined : earlier, code = note?.attribution ?? outcome.basis?.attributions[0];
-  if (cause !== undefined) return model(cause);
+  if (earlier !== undefined) return model(earlier);
+  const code = note?.attribution ?? outcome.basis?.attributions[0];
   if (code !== undefined) return code === 'unattributed' ? program(UNKNOWN_CAUSE) : model(ATTRIBUTION_CAUSE[code]);
   if (outcome.unwritten) return program(RECORDED_CAUSE.unfit);
   if (last?.audit) return program(RECORDED_CAUSE.overlooked);
@@ -663,7 +661,7 @@ interface CauseList { heading: string; said: string; judged: boolean; rows: Arra
 export function causeLists(input: ReportInput, cases: readonly CaseOutcome[] = input.assembly.cases): CauseList[] {
   const all = unpassed({ assembly: { cases } }).map((outcome) => ({ outcome, cause: rootCause(input, outcome) })), own = all.filter(({ cause }) => !cause.compile_fault), idle = own.filter(({ outcome }) => outcome.status === 'unrun').length;
   const list = (rows: typeof all, name: string, of = ''): CauseList => ({ heading: name + of, said: `${name} ${rows.length} 条`, judged: rows.some(({ cause }) => cause.by === 'model'), rows: rows.map(({ outcome: { autoid }, cause: { sentence } }) => ({ autoid, title: title(input, autoid), sentence })) });
-  return [list(own, idle === 0 ? '没有通过的' : idle < own.length ? '没有通过和没有执行的' : '没有执行的', '用例'), list(all.filter(({ cause }) => cause.compile_fault), '编译工具的问题')].filter(({ rows }) => rows.length);
+  return [list(own, idle === 0 ? '没有通过的' : idle < own.length ? '没有通过和没有执行的' : '没有执行的', '用例'), list(all.filter(({ cause }) => cause.compile_fault), '编译工作流的问题')].filter(({ rows }) => rows.length);
 }
 const cell = (text: string): string => text.replace(/\s+/gu, ' ').trim().replace(/[\\|<]/gu, '\\$&');
 const causeTable = ({ rows }: CauseList): string[] => ['| 编号 | 标题 | 原因 |', '| --- | --- | --- |', ...rows.map(({ autoid, title: name, sentence }) => `| ${autoid} | ${cell(name)} | ${cell(sentence)} |`)];
@@ -671,11 +669,9 @@ const causeTable = ({ rows }: CauseList): string[] => ['| 编号 | 标题 | 原�
 export function resultLine(input: ReportInput): string {
   const cases = input.assembly.totals?.cases ?? input.assembly.cases.length, passed = input.assembly.totals?.accepted ?? 0, causes = unpassed(input).map((outcome) => ({ idle: outcome.status === 'unrun', fault: rootCause(input, outcome).compile_fault }));
   const whole = input.scope?.totalCases ?? cases, faults = causes.filter(({ fault }) => fault).length, idle = causes.filter((one) => one.idle && !one.fault).length;
-  const counts = `通过 ${passed} 条，没有通过 ${cases - passed - idle - faults} 条${idle ? `，这次没有执行 ${idle} 条` : ''}${faults ? `，因为编译工具的问题没有做完 ${faults} 条` : ''}。`;
+  const counts = `通过 ${passed} 条，没有通过 ${cases - passed - idle - faults} 条${idle ? `，这次没有执行 ${idle} 条` : ''}${faults ? `，因为编译工作流的问题没有做完 ${faults} 条` : ''}。`;
   return whole === cases ? `测试脑图共 ${cases} 条测试用例：${counts}` : `测试脑图共 ${whole} 条测试用例，这次编译了其中 ${cases} 条：${counts}`;
 }
-/** Below the result. The owner was asked on 2026-12-24 whether a report is to say this: it is said here alone, and an empty list takes it out of the report and of the reply. */
-export const unnumberedLine = ({ unnumbered }: ReportInput): string[] => (unnumbered ? [`另有 ${unnumbered} 条没有自动化编号，没有编译。`] : []);
 /** The cases that passed and that a person should look at again, by what the reason is. The lists behind the counts are in delivery.json. */
 export function toReview(input: ReportInput): { rewritten: string[]; unmet: string[]; all: string[] } {
   const passed = input.assembly.cases.filter((outcome) => outcome.status === 'accepted').map((outcome) => outcome.autoid), having = (...lists: Array<Record<string, readonly unknown[]> | undefined>): string[] => passed.filter((id) => lists.some((list) => list?.[id]?.length));
@@ -693,16 +689,21 @@ function trustLines(input: ReportInput): string[] {
     ...(all.length ? ['上面说到的用例请您复核，编号和内容在 delivery.json 里。'] : []),
   ];
 }
+/** How many of these cases are in each class of the result line: they failed, they were not executed, or a fault of the compile itself kept them from a result. */
+function kindsOf(input: ReportInput, cases: readonly CaseOutcome[]): string {
+  const kinds = cases.map((outcome) => (rootCause(input, outcome).compile_fault ? '没有做完' : outcome.status === 'unrun' ? '没有执行' : '没有通过'));
+  return ['没有通过', '没有执行', '没有做完'].map((kind) => ({ kind, n: kinds.filter((one) => one === kind).length })).filter(({ n }) => n).map(({ kind, n }) => `${kind}的 ${n} 条`).join('、');
+}
 /** What each file of the delivery is for. */
 function fileLines(input: ReportInput): string[] {
   const names = input.artifacts ?? [...(input.files.pass ? ['case.xlsx'] : []), ...(input.files.unsuccessful ? ['unsuccessful_cases.xlsx'] : []), ...WRITTEN_REPORT_FILES];
   const passed = names.filter((name) => /^case(?:-[0-9]+)?\.xlsx$/.test(name)), executed = names.filter((name) => /^unsuccessful-[0-9]+\.xlsx$/.test(name));
-  const put = names.includes('unsuccessful_cases.xlsx') ? input.assembly.unsuccessful?.items ?? [] : [], ran = new Set((input.files.executed ?? []).flatMap((book) => book.items)), out = unpassed(input).filter(({ autoid }) => !put.includes(autoid) && !ran.has(autoid)).length, left = out > 0 ? `另外 ${out} 条没有放进 Excel。` : '';
+  const put = names.includes('unsuccessful_cases.xlsx') ? input.assembly.unsuccessful?.items ?? [] : [], ran = new Set((input.files.executed ?? []).flatMap((book) => book.items)), all = unpassed(input), out = all.filter(({ autoid }) => !put.includes(autoid) && !ran.has(autoid)), left = out.length ? `另外 ${out.length} 条没有放进 Excel。` : '';
   return [
     ...(passed.length ? input.composedHead ?? [`- ${passed.join('、')}：通过的 ${input.assembly.totals?.accepted ?? 0} 条用例${passed.length > 1 ? `分在这 ${passed.length} 份里` : ''}，就是执行通过的文件。`] : []),
-    ...(names.includes('unsuccessful_cases.xlsx') ? [`- unsuccessful_cases.xlsx：没有通过的 ${put.length} 条用例。${left}`] : []),
+    ...(names.includes('unsuccessful_cases.xlsx') ? [`- unsuccessful_cases.xlsx：${kindsOf(input, all.filter(({ autoid }) => put.includes(autoid)))}用例。${left}`] : []),
     ...(executed.length ? [`- ${executed.join('、')}：没有通过的用例最后一次执行用的文件。${put.length ? '' : left}`] : []),
-    ...(out > 0 && !executed.length && !names.includes('unsuccessful_cases.xlsx') ? [`- 没有通过的 ${out} 条用例没有放进 Excel。`] : []),
+    ...(out.length && !executed.length && !names.includes('unsuccessful_cases.xlsx') ? [`- ${kindsOf(input, out)}用例没有放进 Excel。`] : []),
     `- ${REPORT_FILES.summary}、${REPORT_FILES.junit}：给程序读的结果和证据。`,
   ];
 }
@@ -734,7 +735,7 @@ export const keptInputBytes = (input: ReportInput): Uint8Array => Buffer.from(JS
 export function deliveryReport(input: ReportInput): string {
   const trust = trustLines(input);
   return [
-    `# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}${input.build ? `，构建 ${input.build}` : ''}`, '', resultLine(input), ...unnumberedLine(input), ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
+    `# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}${input.build ? `，构建 ${input.build}` : ''}`, '', resultLine(input), ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     ...causeLists(input).flatMap((list) => ['', `## ${list.heading}`, '', ...causeTable(list), ...(list.judged ? ['', CAUSE_BY_MODEL] : [])]),
     '', '## 交付的文件', '', ...fileLines(input),
     ...(trust.length ? ['', '## 使用结果前请注意', '', ...trust.map((line) => `- ${line}`)] : []),

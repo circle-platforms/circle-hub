@@ -1076,10 +1076,8 @@ test('what the runner measured for a criterion is told with its facts, and not o
   const record = JSON.stringify({ item: 'x', judged: false, method: 'exec', object: 'dut0', observations: [{ complete: true, facts: { exit_code: 7, request_complete: false }, id: 'small@1', resource: 'small' }], row: 31 });
   const md = historyOf([ranRound(1, { steps: [call('dut0', 'exec', ['fetch a'])] }, { 'cli-31.txt': 'dut0# fetch a\nREFUSED\n', '31.txt': record })]);
   assert.match(md, /· small@1 on dut0\.exec: exit_code=7, request_complete=false\n/);
-  // The file of one step ends with the reply, unless the reply is longer than such a file gets.
+  // The file of one step ends with the reply.
   assert.match(md, /REFUSED\n```/);
-  const long = historyOf([ranRound(1, { steps: [call('dut0', 'exec', ['fetch a'])] }, { 'cli-31.txt': `dut0# fetch a\n${'row\n'.repeat(2048)}`.slice(0, 8192) + '\n' })]);
-  assert.match(long, /\.\.\. \(the output went on: the executor keeps 8192 characters of a step\)/);
 });
 
 test('a command with a login that came back masked is the one of its step, and one that is sent twice is found for each step in the file of its row', () => {

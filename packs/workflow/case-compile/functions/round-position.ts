@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { CLOSING, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftForConflict, ranJob, reachedNoDevice, unjudged } from './delivery.ts';
+import { CLOSING, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsUnsupported, leftForConflict, ranJob, reachedNoDevice, readNotes, rootCause, unjudged, type Notes } from './delivery.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { leftOut, WAITS, type LeftOut, type StopKind } from './stop-words.ts';
 import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, readableSentence } from './root-cause.ts';
@@ -190,6 +190,21 @@ async function conflictOf(state: StateView, c: CaseView): Promise<string> {
     if (isRecord(note) && isRecord(note.author_conflict)) return readableSentence(typeof note.root_cause === 'string' ? note.root_cause : undefined) ?? CLOSED_CAUSE[quotesSpecification(String(note.author_conflict.reference)) ? 'conflict_specification' : 'conflict_manual'];
   }
   return ATTRIBUTION_CAUSE.author_input;
+}
+/** A case that is out of a compile that delivers nothing. Where no stop ended it, its cause is the sentence that a delivery would give (rootCause of delivery.ts), from its newest analysis or its closing. */
+async function outWithCause(state: StateView, c: CaseView): Promise<LeftOut> {
+  if (c.stopped !== undefined) return leftOut(c);
+  if (leftForConflict(c.excluded)) return { ...leftOut(c), cause: await conflictOf(state, c), judged: true };
+  let notes: Notes = { cases: {} };
+  for (const round of roundDirectories(state).reverse()) {
+    const kept = await readJson(join(round, NOTES_DIRECTORY, `${c.plan.index}.json`)), note = isRecord(kept) && isRecord(kept.cases) ? kept.cases[c.autoid] : undefined;
+    if (!isRecord(note)) continue;
+    try { notes = readNotes({ cases: { [c.autoid]: note } }, [c.autoid]); } catch { /* A note that a delivery cannot read says nothing in a reply either. */ }
+    break;
+  }
+  const closing = leftAsUnsupported(c.excluded) ? 'unsupported' as const : c.excluded === CLOSING.ruled_defect ? 'ruled_defect' as const : undefined;
+  const { sentence, by } = rootCause({ notes }, { autoid: c.autoid, status: 'unrun', history: [], ...(closing ? { closing } : {}) });
+  return { ...leftOut(c), cause: sentence, ...(by === 'model' ? { judged: true as const } : {}) };
 }
 /** Whether a case runs in this round: its plan is ready, it is in the run, and it has not passed before a renewal. */
 const runsNow = (c: CaseView): boolean => c.stage === 'ready' && inRun(c) && c.passed_before === undefined;
@@ -649,7 +664,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const unjudgedFile = run === null && latest !== undefined && !nothingLeft ? join(latest.dir, UNJUDGED_FILE) : undefined;
   const card = await readFile('scope.md', 'utf8').catch(() => ''), gone = state.cases.filter((c) => rulingGone(c, card)), decided = state.cases.filter((c) => decidedSince(c, card)), since = await ruledSince(state, card), waits = [...state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind)), ...gone, ...decided];
   const undecided = state.cases.length > 0 && state.cases.every((c) => c.stage === 'excluded' && leftForConflict(c.excluded)) ? await Promise.all(state.cases.map(async (c) => ({ autoid: c.autoid, title: c.title, cause: await conflictOf(state, c), ...(decided.includes(c) ? { decided: true as const } : {}) }))) : undefined;
-  const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length;
+  const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length, out = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round);
   const already = state.cases.filter((c) => c.stage === 'ready' && c.passed_in === undefined && c.passed_before !== undefined).length;
   return {
     ...base,
@@ -663,7 +678,8 @@ export async function position(input: { state: string; open: string; recomposeDi
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),
-      excluded: state.cases.filter((c) => c.stage === 'excluded' && !c.next_round).map(leftOut),
+      // Where nothing can be delivered, no report says why a case is out.
+      excluded: count('ready') || everyRun.length ? out.map(leftOut) : await Promise.all(out.map((c) => outWithCause(state, c))),
       reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}), ...(busy && input.batch !== undefined && without(at) !== undefined ? { can_go: true as const } : {}), ...(without(at)?.length ? { without: without(at)!, ...(unwritten(at).length ? { unwritten: unwritten(at) } : {}) } : {}), ...(ahead !== undefined && latestPlanDir !== undefined ? { ahead: { dir: dirOfBatch(round, MERGE_PREFIX, 1, ahead), batch: ahead, ...(without(ahead)?.length ? { without: without(ahead)! } : {}) } } : {}) },

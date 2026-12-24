@@ -43,7 +43,7 @@ export const stepDescription = (path: string | null, description: string | undef
   [path, description].filter((value) => value !== null && value !== undefined).join('\n');
 
 export const describedRun = (generator: string, planRun: string, build: string): string =>
-  `Author         : ${generator}\n计划运行 ${planRun}；构建 ${build}`;
+  `Author         : ${generator}\n脚本编写运行 ${planRun}；构建 ${build}`;
 
 export const closingRow = (row: readonly string[]): Array<string | number> =>
   row.map((value, column) => (column === 2 && value !== '' ? Number(value) : value));

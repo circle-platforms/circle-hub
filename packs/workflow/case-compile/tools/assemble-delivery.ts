@@ -10,15 +10,14 @@ import { answerLine } from '../functions/answer.ts';
 import { authoredWords, citedSpecifications, citedStatements, planOriginal, SPECIFICATION_UNREAD } from '../functions/rework-conflicts.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { isManaged } from '../functions/scope-delivery.ts';
-import { unnumberedIn } from '../functions/compile-scopes.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { deliveryEvidence, lastExecuted, type ExecutedWorkbook, leftAsUnsupported, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, CAUSE_BY_MODEL, caseRecord, causeLists, unnumberedLine, neverSent, toReview, neverReachedBed, parseSuccessors, unsentOf, type Unsent, type DefectRuling, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type DeliveryGround, type Dispatch, type Ended, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { deliveryEvidence, lastExecuted, type ExecutedWorkbook, leftAsUnsupported, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, CAUSE_BY_MODEL, caseRecord, causeLists, neverSent, toReview, neverReachedBed, parseSuccessors, unsentOf, type Unsent, type DefectRuling, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type DeliveryGround, type Dispatch, type Ended, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, rulingGone, sentWorkbooks, type CaseView, type StateView } from '../functions/round-position.ts';
 import { asTheyRan, composedFiles, passVolumeOf, putTogether, putTogetherLine } from '../functions/put-together.ts';
 import { COMPILE_FAULTS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
-import { readableSentence, RECORDED_CAUSE, stopCause } from '../functions/root-cause.ts';
+import { RECORDED_CAUSE, stopCause, stopJudged } from '../functions/root-cause.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { deviceQuoteMatches, quotesSpecification } from '../functions/generated/skills/failure-attribution/attribution/index.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -79,12 +78,11 @@ const lastOwnLine = (texts: readonly string[]): string | undefined => {
 const stopReason = (c: CaseView): string => clipText(plainWords(c.excluded !== undefined && c.excluded !== c.stopped ? c.excluded : stopWords(c.stop_kind, c.stopped)), REASON_CHARS);
 /** A note whose cause is what ended the case (Ended of delivery.ts), or that of an analysis, which has no `ended`. */
 interface NotedEnd { note: CaseNote; ended?: Ended }
-/** What stopped a case, as the cause of its note. That a plan does not test what its author asked for is the judgement of a model, and so is why a writer left a case out, or which check an expected result needs. */
+/** What stopped a case, as the cause of its note. */
 function endOf(c: CaseView): { root_cause: string; ended: Ended } {
   // Nothing stopped a case that is left out without the words of a stop before it ran: its workbook was written and did not get to the device.
   if (c.excluded !== undefined && c.stopped === undefined) return { root_cause: RECORDED_CAUSE.no_environment, ended: { by: 'program' } };
-  const root_cause = stopCause(c.stop_kind, c.stopped), judged = c.stop_kind === 'audit_refused' || c.stop_kind === 'check_lacking' || (c.stop_kind === 'writer_skipped' && root_cause === readableSentence(c.stopped));
-  return { root_cause, ended: { by: judged ? 'model' : 'program', ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}) } };
+  return { root_cause: stopCause(c.stop_kind, c.stopped), ended: { by: stopJudged(c.stop_kind, c.stopped) ? 'model' : 'program', ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}) } };
 }
 /** A case without device output: `sent` is how many of its runs a round's returns list, whatever the runner did with them. `over`: the compile has used up its delivery runs, and no launch takes a case up again. */
 function noOutputNote(c: CaseView, sent: number, over: boolean): NotedEnd {
@@ -309,7 +307,7 @@ export function replyText(out: string, files: string[], cases: CaseOutcome[], in
   const at = (name: string): string => join(out, name), passed = files.filter((name) => /^case(?:-[0-9]+)?\.xlsx$/.test(name));
   const review = toReview(input).all.length;
   return [
-    resultLine(input), ...unnumberedLine(input),
+    resultLine(input),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     ...(passed.length ? passed.map((name) => `自动化用例 Excel：${at(name)}`) : ['没有用例通过，所以没有自动化用例 Excel。']),
     ...(passed.length && input.composed?.length ? [`${passed.length === 1 ? '这份 Excel ' : `${input.composed.join('、')} `}由几份分别执行通过的 Excel 合成，合成后没有再执行。`] : []),
@@ -848,8 +846,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       return problems.length && note?.evidence !== undefined ? { ...outcome, evidence_unverified: true as const } : outcome;
     });
     const lastPlan = plans.get((assembly.pass ?? dispatches.at(-1) ?? unsent.at(-1)!).plan_run)!.run;
-    // A compile of one case by its number was not asked for the others.
-    const { parameters: asked, groups } = primaryMeta.run, unnumbered = isRecord(asked) && asked.autoid !== undefined ? 0 : unnumberedIn((Array.isArray(groups) ? groups : []).find((group) => isRecord(group) && group.kind === 'case-compile')?.projection_report);
     const userRulings:NonNullable<ReportInput['userRulings']>={};
     if(assembly.cases.some(outcome=>outcome.closing==='author_conflict')){
       const card=await readFile(resolve('scope.md')).catch((error:NodeJS.ErrnoException)=>{if(error.code==='ENOENT')return null;throw error;});
@@ -904,7 +900,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ? { schema: 'clarification-batch@1', count: clarificationQuestions.length, questions: clarificationQuestions }
       : undefined;
     const repeats = await repeatedDelivery(args.out, dispatches, started);
-    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(filesLine === undefined ? {} : { composedHead: [filesLine] }), ...(composed.length ? { composed } : {}), ...(unnumbered ? { unnumbered } : {}) };
+    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(filesLine === undefined ? {} : { composedHead: [filesLine] }), ...(composed.length ? { composed } : {}) };
     // delivery-input.json is the report input as it is now, with the artifacts it will be listed with: a final step over several scopes reads it back (assemble-scopes.ts).
     input.artifacts = [...outputs.map(output => output.name), ...WRITTEN_REPORT_FILES, ...(args['keep-input'] === undefined ? [] : [REPORT_FILES.input])];
     const keptInput = args['keep-input'] === undefined ? null : keptInputBytes(input);

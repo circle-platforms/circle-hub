@@ -3,6 +3,7 @@
 //
 // It comes from the one who knows the cause: the program, which has a fixed sentence for each thing it records itself, or the failure analysis, which hands one in (root_cause).
 import type { StopKind } from './stop-words.ts';
+import { ownWordsIn } from './own-words.ts';
 import type { Attribution } from './generated/vocabulary.ts';
 
 const UNFIT = '没有写出能通过检查的自动化用例。', UNWRITTEN = '没有写出自动化用例。', UNAUDITED = '自动化用例的审核没有做完。', DIFFERS = '设备的表现和预期不一致。';
@@ -66,7 +67,11 @@ export function readableSentence(text: string | undefined): string | undefined {
   const said = flat.slice(0, end).replace(/[\s.；，;,]+$/u, '');
   return said === '' || said.length > READABLE ? undefined : `${said}。`;
 }
+/** The same of a text that nobody has held to the words of its readers, such as the cause of an analysis without the sentence or the reason of a writer: none where it has a word of the compile's own workings (own-words.ts). */
+export const plainSentence = (text: string | undefined): string | undefined => { const sentence = readableSentence(text); return sentence === undefined || ownWordsIn([sentence]).length ? undefined : sentence; };
 /** Why a case stopped before it ran. A state written before the kinds were recorded has none. `said`: a writer that leaves a case out knows why, and says it for people; of a check that the executor lacks it is the sentence below. */
-export const stopCause = (kind: StopKind | undefined, said?: string): string => (kind === undefined ? '这条用例的检查没有做完。' : (kind === 'writer_skipped' || kind === 'check_lacking' ? readableSentence(said) : undefined) ?? STOP_CAUSE[kind]);
+export const stopCause = (kind: StopKind | undefined, said?: string): string => (kind === undefined ? '这条用例的检查没有做完。' : (kind === 'writer_skipped' ? plainSentence(said) : kind === 'check_lacking' ? readableSentence(said) : undefined) ?? STOP_CAUSE[kind]);
+/** Whether that sentence is a model's: that a plan does not test what its author asked for, which check an expected result needs, and why a writer left a case out. */
+export const stopJudged = (kind: StopKind | undefined, said?: string): boolean => kind === 'audit_refused' || kind === 'check_lacking' || kind === 'writer_skipped' && plainSentence(said) !== undefined;
 /** The sentence for people of a case that waits for this kind of check (LACKING_CHECK). */
 export const lackingCause = (check: string | undefined): string => LACKING_CHECK[check ?? ''] ?? STOP_CAUSE.check_lacking;
