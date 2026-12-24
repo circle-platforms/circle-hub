@@ -1040,7 +1040,7 @@ export function extractCaseDeviceEvidence(params: {
     return tryList(syntaxRejected, 'sr', 'syntax_rejected', () => true) ?? tryList(executionRefused, 'er', 'execution_refused', (er) => er.echo_cut === true);
   };
 
-  const plan = params.priorPlan, seconds = plan ? stepSeconds(logText, descriptionsOf(plan)) : new Map<number, number>(), repeated = plan ? placedRuns((plan.isBlocks ? plan.blocks : plan.steps).map((row) => row.commandText), repeatRuns(logText), beginningMissing(logText)) : new Map<number, RepeatRun>();
+  const plan = params.priorPlan, seconds = plan ? stepSeconds(logText, descriptionsOf(plan)) : new Map<number, number>(), repeated = plan ? placedRuns((plan.isBlocks ? plan.blocks : plan.steps).map((row, at) => ({ command: row.commandText, checks: plan.expects.filter((one) => ('id' in row ? one.output === row.id : one.after === at + 1)).length, cell: 'kind' in row && row.kind === 'SELECT_CELL' })), repeatRuns(logText), beginningMissing(logText)) : new Map<number, RepeatRun>();
   for (const [at, row] of (plan ? (plan.isBlocks ? plan.blocks : plan.steps) : []).entries()) {
     // Nothing is looked for where the plan leaves no reply to read: a wait, the line that widens the terminal, a part of a file.
     if (!row.commandText || row.commandText === HOST_WIDTH_LINE || row.sends?.part) continue;

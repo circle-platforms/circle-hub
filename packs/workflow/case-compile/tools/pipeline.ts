@@ -106,6 +106,8 @@ export interface CaseState {
   absent_seen?: string[];
   /** Which addresses the plan puts on the other side of a network of the author, as its self-check says. The auditor of the plan reads it in its task. */
   turned_networks?: string[];
+  /** Which blocks of the plan the executor reads again until their texts are there, as its self-check says. The auditor of the plan reads it in its task. */
+  read_again?: string[];
   run_index?: string;
   /** What the next subagent of the case is told beside its task. What a recomposer is told stays until the Hub has its record, and what a writer is told until one has left something new: one that left nothing has made no use of it. */
   carry?: string;
@@ -1367,7 +1369,7 @@ function writeAgain(c: CaseState, forPeople: string, refused?: string): boolean 
 const sentBackBy = (refused: string): string => `The checks sent back the plan that is in the plan file: change what they name and keep the rest. ${refused}`.slice(0, NOTE_CHARS);
 
 /** What the self-check found in the outputs of earlier runs that speaks against a plan it takes. */
-function pastOutputs(run: ToolRun, field: 'past_outputs' | 'absent_seen' | 'turned_networks' = 'past_outputs'): string[] {
+function pastOutputs(run: ToolRun, field: 'past_outputs' | 'absent_seen' | 'turned_networks' | 'read_again' = 'past_outputs'): string[] {
   try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))), lines = isRecord(said) ? said[field] : undefined; return Array.isArray(lines) ? lines.filter((line): line is string => typeof line === 'string') : []; }
   catch { return []; }
 }
@@ -1402,6 +1404,8 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   if (seen.length) c.absent_seen = seen; else delete c.absent_seen;
   const turned = pastOutputs(checked, 'turned_networks');
   if (turned.length) c.turned_networks = turned; else delete c.turned_networks;
+  const again = pastOutputs(checked, 'read_again');
+  if (again.length) c.read_again = again; else delete c.read_again;
   const against = carried && !passed ? pastOutputs(checked) : [];
   if (against.length) {
     noteOnce(c, `${planName(c)}和以前的设备输出对不上，先由编写子代理决定要不要改`);
@@ -1513,7 +1517,7 @@ async function dispatchAudit(c: CaseState, g: Pick<Gates, 'run'>): Promise<Actio
   const audits = join('cases', c.k, 'audit'), brief = (await pendingBriefs(audits))[0]!;
   const attempt = (c.audits ?? 0) + 1;
   const task = join('tasks', 'audit', `${c.k}-${c.attempts.write}-${attempt}.md`);
-  const note = [c.decision, ...absentNote(c.absent_seen), ...(c.turned_networks ?? [])].filter(Boolean).join(' ');
+  const note = [c.decision, ...absentNote(c.absent_seen), ...(c.turned_networks ?? []), ...(c.read_again ?? [])].filter(Boolean).join(' ');
   const made = await g.run('case-compile', 'task-brief.ts', ['--role', 'fidelity', '--case', `${c.plan.index}.json`, '--brief', join(audits, brief), '--out', join(audits, brief.replace(/\.brief\.json$/, '.verdict.json')), '--task-file', task, ...(note ? ['--note', note] : [])]);
   if (made.code !== 0) throw new Error(`生成保真审核任务失败（${c.autoid}）：${words(made)}`);
   c.stage = 'auditing'; c.audits = attempt; delete c.pending; delete c.audit_waits;

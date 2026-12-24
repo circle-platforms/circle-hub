@@ -35,11 +35,19 @@ export const isCutRead = (text: string): boolean => /\bevery read ends at its pr
 /** That reason, as the log has it under the line of the check. */
 export const cutReason = (log: string | null, line: number): string => (log ?? '').split(/\r\n|\n|\r/)[line]?.replace(STAMP, '').trim() ?? '';
 const bare = (text: string): string => text.replace(/\s+/g, ' ').trim();
-/** The commands that were read again by the place of their step in the plan. The log names a command alone, so they are taken in their order, from the end where the log came back without its beginning. */
-export function placedRuns(commands: ReadonlyArray<string | undefined>, runs: readonly RepeatRun[], cut: boolean): Map<number, RepeatRun> {
-  const placed = new Map<number, RepeatRun>(), order = <T>(list: readonly T[]): T[] => (cut ? [...list].reverse() : [...list]), places = order([...commands.keys()]);
+/**
+ * The commands that were read again by the place of their step in the plan. The executor numbers the steps from 2, with a number of its own for each check and each cell that is taken. Where the step of such a number has another
+ * command, it counts in another way, and they are laid to the steps with a check that have this command, in their order: from the end where the log came back without its beginning.
+ */
+export function placedRuns(steps: ReadonlyArray<{ command?: string; checks: number; cell?: boolean }>, runs: readonly RepeatRun[], cut: boolean): Map<number, RepeatRun> {
+  const numbers: number[] = [], isOf = (at: number, run: RepeatRun): boolean => steps[at]?.command !== undefined && bare(steps[at].command) === bare(run.command);
+  let number = 2;
+  for (const { checks, cell } of steps) { numbers.push(number); number += 1 + checks + (cell ? 1 : 0); }
+  const named = runs.map((run) => numbers.indexOf(run.step ?? -1));
+  if (runs.every((run, n) => isOf(named[n]!, run))) return new Map(runs.map((run, n) => [named[n]!, run]));
+  const placed = new Map<number, RepeatRun>(), order = <T>(list: readonly T[]): T[] => (cut ? [...list].reverse() : [...list]), places = order([...steps.keys()].filter((at) => steps[at]!.checks > 0));
   let from = 0;
-  for (const run of order(runs)) { const at = places.findIndex((place, n) => n >= from && commands[place] !== undefined && bare(commands[place]) === bare(run.command)); if (at < 0) continue; placed.set(places[at]!, run); from = at + 1; }
+  for (const run of order(runs)) { const at = places.findIndex((place, n) => n >= from && isOf(place, run)); if (at < 0) continue; placed.set(places[at]!, run); from = at + 1; }
   return placed;
 }
 /** A read that did not have all that the checks of its step look for before the read with this number: read once, the step would have failed. texts: how many texts that were. */

@@ -1,6 +1,7 @@
 import { hostTimeProblems, leftRunning } from '../functions/host-time.ts';
 import { historyReferences } from '../functions/host-history.ts';
 import { turnedNetworks } from '../functions/turned-networks.ts';
+import { readAgainNote, repeatedInTree } from '../functions/repeat-read.ts';
 import {frozenRunProblem,planBoundary,refusedShape,type HubCheckCoverage} from '../functions/plan-boundary.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
 import { escapedTexts, ownTextAdvice } from '../functions/idle-checks.ts';
@@ -112,6 +113,8 @@ export interface PlanCheckResult {
   absent_seen?: string[];
   /** Which addresses the plan puts on the other side of a network of the author (functions/turned-networks.ts): for the auditor as well. A writer reads it in advice. */
   turned_networks?: string[];
+  /** Which blocks of this plan the executor reads again until their texts are there (functions/repeat-read.ts): for the auditor, whose brief has the plan alone. A writer is not given it (main). */
+  read_again?: string[];
   problems: CheckProblem[];
 }
 /** The plans as they are sent, each with what says a place of it in the terms of its file. */
@@ -399,7 +402,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   }
 
   const cfg = frozenConfig(run, objects);
-  let turned: string[] = [];
+  let turned: string[] = [], again: string[] = [];
   let written: Record<string, unknown> | null = null, author: unknown = null;
   // A script that Python does not take, or a name that a package lacks, does not keep the rest of the plan from being checked. Its place is one of the file as the writer has it.
   let missing: CheckProblem[] = [];
@@ -494,6 +497,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     structureOk = checked.ok && boundary.structure_ok;
     authorityChecked = cfg.valid && coverage.some(row => row.check === 'contract_shape' && row.ran);
     cleanupChecked = cfg.valid && cfg.contract!.cleanup !== undefined && catalog !== undefined && catalog.root === run.root && run.command_policy !== undefined && structureOk && authorityChecked;
+    if (cfg.valid && checked.ok && catalog !== undefined) again = readAgainNote(checked.slots, repeatedInTree(cfg.contract!, cfg.profile!, checked.slots, catalog, run.command_policy).keys());
     if (cfg.valid && checked.ok) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...advice];
   }
   advice = [...turned, ...adviceOnRepeats(expandedRecord, priorRejections), ...advice];
@@ -529,6 +533,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       counts: slots === null ? null : { blocks: slots.blocks.length, steps: slots.steps.length, expects: slots.expects.length, cleanup_steps: cleanupSteps, replacements: slots.replacements.length },
       ...(advice.length > 0 ? { advice } : {}),
       ...(turned.length > 0 ? { turned_networks: turned } : {}),
+      ...(again.length > 0 ? { read_again: again } : {}),
       problems,
     };
     if (slots !== null) plansRead.set(made, { slots, named: (pointer) => terms?.pointer(pointer) ?? pointer });
@@ -900,7 +905,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
 export function forWriter(stdout: string): string {
   const said = JSON.parse(stdout) as PlanCheckResult & { mode?: string };
   if (said.mode !== 'plan') return stdout;
-  const { mode, ok, problems, counts, absent_seen: _forTheAuditor, turned_networks: _inAdvice, hub_checks: _inDisclosure, ...rest } = said, at = /\/steps\/(\d+)/.exec(JSON.stringify([problems, rest]))?.[1];
+  const { mode, ok, problems, counts, absent_seen: _forTheAuditor, read_again: _forTheAuditorToo, turned_networks: _inAdvice, hub_checks: _inDisclosure, ...rest } = said, at = /\/steps\/(\d+)/.exec(JSON.stringify([problems, rest]))?.[1];
   return JSON.stringify({ mode, ok, problems, ...(at === undefined ? {} : { places: `A pointer counts from 0 and \`after\` from 1: /steps/${at} is step ${Number(at) + 1}.` }), ...rest, ...(said.ir_lowered ? {} : { counts }) }) + '\n';
 }
 

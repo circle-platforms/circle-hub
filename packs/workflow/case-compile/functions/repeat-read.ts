@@ -6,9 +6,10 @@ import FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 import { bindArguments, hasSingleLineValue } from './binding.ts';
 import { assertionTarget, commandEchoIsolated, searchPattern } from './block-runtime.ts';
 import { encodeG, GSyntaxError } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
+import { selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import { readCommandPolicy, within } from './generated/skills/command-tools/command-check/command-policy.ts';
 import type { VerifiedScope } from './partition-route.ts';
-import { planCommands } from './plan-commands.ts';
+import { deviceCommandLines, planCommands } from './plan-commands.ts';
 import { allowedCall, type AllowedCall, type RuntimeProfile } from './profile.ts';
 import { repeatWords } from './repeat-log.ts';
 import { commandParameter, repeatMethods, type Range } from './repeat-method.ts';
@@ -85,4 +86,15 @@ export function repeatedReads(contract: RuntimeContract, profile: RuntimeProfile
     if (path !== undefined && !answers.has(index) && policy.read_only.some((prefix) => within(path, prefix))) found.set(index, row);
   }
   return found;
+}
+/** The same with the whole command tree of a run at hand, for a check beside the plan. */
+export function repeatedInTree(contract: RuntimeContract, profile: RuntimeProfile, slots: PlanSlots, tree: LockedTree, policy: unknown): Map<number, PlanStep> {
+  if (!profile.repeats?.length) return new Map();
+  const picked = selectedCatalog(tree, { base: '/commands', lines: deviceCommandLines(contract, profile, slots).map(({ line }) => line) });
+  return 'entries' in picked ? repeatedReads(contract, profile, slots, { root: tree.root, complete: tree.complete, entries: picked.entries, policy }) : new Map();
+}
+/** For the auditor of a plan: which of its blocks the executor reads again, by their number in the brief, and what the entries are held against then. The plan does not say it, for the program writes it into the workbook. */
+export function readAgainNote(slots: PlanSlots, indexes: Iterable<number>): string[] {
+  const numbers = [...indexes].map((index) => Number(/^\/blocks\/(\d+)\//.exec(slots.steps[index]!.origin ?? '')?.[1] ?? index) + 1), named = numbers.join(', ').replace(/, (\d+)$/, ' and $1');
+  return numbers.length ? [`The executor sends the command of block${numbers.length > 1 ? 's' : ''} ${named} again until one output has every text that has to be there, at most ${TIMES} times with ${PAUSE} s between two reads. The entries are held against that output, or against the last one.`] : [];
 }

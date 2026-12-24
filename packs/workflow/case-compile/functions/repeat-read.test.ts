@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { createCellRuntime } from './cell-runtime.ts';
 import { generateWorkbook, type GenerationInput } from './generate.ts';
 import { readWorkbook } from './workbook.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
@@ -10,7 +12,7 @@ import { specializePlanIrSchema } from './generated/skills/command-tools/plan-lo
 import { BASE_IR_SCHEMA } from './plan-ir.ts';
 import { repeatMethods } from './repeat-method.ts';
 import { withoutRepeatWords } from './repeat-log.ts';
-import { repeatedReads } from './repeat-read.ts';
+import { readAgainNote, repeatedReads } from './repeat-read.ts';
 import { sourceDocument } from './runtime-contract.ts';
 import { methodSource } from '../testing/contract-lookup-fixture.ts';
 import { assertion, call, EXPECTED, fixture, plan, positiveBlocks } from '../testing/blocks.ts';
@@ -144,10 +146,19 @@ test('a writer hears nothing of the method: neither among the calls, nor in the 
   for (const text of [lookupMethods(source, 'ORBIT_0'), lookupMethod(source, 'ORBIT_0.command')]) assert.ok(!text.includes(AGAIN), text);
 });
 
+test('an auditor is told which blocks are read again by their number in the brief, and nothing where none is', () => {
+  const f = repeatFixture(), look = { kind: 'OBSERVE_ASSERT', call: call() }, slots = decoded(plan([{ kind: 'OBSERVE_ONLY', id: 'first', call: call() }, { ...look, id: 'observe', assertions: [found(EXPECTED)] }, { ...look, id: 'second', assertions: [{ ...found(EXPECTED, 'assertB'), output: 'second' }] }]));
+  assert.deepEqual(readAgainNote(slots, repeatedReads(f.contract, f.profile, slots, f.catalog).keys()), ['The executor sends the command of blocks 2 and 3 again until one output has every text that has to be there, at most 10 times with 2 s between two reads. The entries are held against that output, or against the last one.']);
+  assert.deepEqual(readAgainNote(slots, []), []);
+});
+
 test('a managed session is named in the row that reads again, and its proof is the session of the method it sends through', () => {
   const f = repeatFixture(undefined, ['ORBIT_0'], true), slots = observing([found(EXPECTED)], { keywords: { context: 'front' } }), fields = { ...f.fields, execution_context: { segment: null, identity: 'operator' } }, given = { ...input(f, slots), fields };
   assert.deepEqual(again(f, slots)[0]![3], { context: 'front', by: 'command', times: 10, pause: 2, timeout: 15 });
   const read = readWorkbook(coreModel(generateWorkbook(given)), given); assert.ok(read.ok, JSON.stringify(read));
   const [proof] = Object.values(read.execution_contexts ?? {}).flat();
   assert.deepEqual([proof!.method, proof!.context, proof!.identity, proof!.timeout], [AGAIN, 'front', 'operator', 15]);
+  // What the runner of such sessions is given for the row is the command, by the rules of the method it is sent through.
+  const bytes = generateWorkbook(given), runtime = createCellRuntime({ recipes: [given], autoid: given.fields.autoid, workbook: { model: coreModel(bytes), sha256: createHash('sha256').update(bytes).digest('hex') }, readOutput: () => undefined });
+  assert.deepEqual(runtime?.(proof!.row), { template: 'demo show', rendered: 'demo show' });
 });
