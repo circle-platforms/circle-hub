@@ -140,8 +140,10 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
     out.push(...notTaken(evidence).map((text) => `- ${text}`));
     for (const line of evidence.anomalyLines) if (!OWN_LINES.test(line) && line !== passLine(evidence)) out.push(`- A line that counts as a failure: ${clip(oneLine(line), 300)}`);
     if (evidence.passReview) out.push(`- The run counts as failed for this line of ${evidence.passReview.where}: ${clip(oneLine(evidence.passReview.line), 300)}`);
-    out.push(...(evidence.criteria ?? []).map((line) => `- ${line}`));
   }
+  // Of 40 tasks two said that the run had failed and that no check had, and nothing else: the log of a managed run holds the digests of its lines (matrix row 378).
+  if (out.length === 1) out.push('What came back does not say what this verdict rests on: no check is marked as failed there.');
+  out.push(...(evidence?.criteria ?? []).map((line) => `- ${line}`));
   for (const { command, names } of packet.rejected) for (const name of names ?? []) out.push(`- In the ${name.in} of ${clip(oneLine(command), 60)} a name has ${name.chars} characters${name.final_dot ? ', without the dot behind it' : ''}: ${name.head}...${name.tail}`);
   if (packet.not_looked_for) out.push(`- Rejected and refused commands: ${packet.not_looked_for}`);
   const idOf = new Map(packet.excerpts.map((one) => [one.source.file, one.id])), logName = idOf.get(packet.checks.counted_from ?? '') ?? 'log', rowsOf = new Map(Object.entries(sessions).map(([name, { path, text }]) => [name, { id: idOf.get(path) ?? name, rows: sessionRows(text) }]));
