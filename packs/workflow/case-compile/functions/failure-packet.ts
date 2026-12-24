@@ -396,6 +396,7 @@ export function evidenceOf(packet: unknown, ref: unknown, noteChars?: number): {
   const p = packet as FailurePacket | null, r = ref as { excerpt?: unknown; file?: unknown; from_line?: unknown; to_line?: unknown } | null;
   if (!p || p.schema !== FAILURE_PACKET_SCHEMA || !Array.isArray(p.excerpts)) return { problem: 'evidence names lines, and this case has no material packet', next: 'hand the evidence back as one passage copied from a device output file of this round' };
   const names = p.excerpts.map((e) => e.id + ' (' + e.source.file + ', lines 1-' + e.source.lines + ')').join(', ');
+  // Two of 38 conclusions of a trial gave the name with its ending, or as the path. A path that is none of these is refused, for it can be the log of another case.
   const asked = typeof r?.file === 'string' ? r.file : r?.excerpt, e = p.excerpts.find((have) => have.source.file === asked || typeof asked === 'string' && !asked.includes('/') && have.id === nameIn(asked));
   if (!e) return { problem: '/evidence names ' + JSON.stringify(asked ?? null) + ', which is not a device output of this case in this round', next: 'name one of: ' + names };
   const from = r?.from_line, to = r?.to_line, int = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
