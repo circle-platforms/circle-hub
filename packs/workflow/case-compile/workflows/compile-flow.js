@@ -441,7 +441,8 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
   throw failure(WORD.unavailable, '脚本合并超过 ' + MERGE_STEPS_MAX + ' 步仍未完成', again)
 }
 
-async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
+/** `halted`: whether the launch is ending. It then waits for no further slice (null), and the next launch fetches the returns. */
+async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted = () => false) {
   phase('测试执行')
   let seen = false
   for (let slice = 1; slice <= WAIT_SLICES; slice++) {
@@ -462,6 +463,7 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
       if (!ran.rejected && !seen && !(Array.isArray(metadata?.ended) && metadata.ended.includes('running'))) stop.over = String(op?.error?.message || firstLine(ran.output) || '退出码 ' + ran.code)
       throw stop
     }
+    if (halted()) return null
     seen = true
     log('测试执行还没有结束，接着等（第 ' + slice + ' 段）')
   }
@@ -750,7 +752,7 @@ async function compile() {
     }
   }
   async function sendBatch(g, writing, batch) {
-    const h = Object.create(g)
+    const h = Object.assign(Object.create(g), { meanwhile: true, halted: () => writing.halted })
     for (let before; !writing.halted;) {
       h.pos = await readPosition(batch)
       const s = h.pos.state, out = s.merge.run !== null || s.merge.started !== undefined
@@ -932,13 +934,14 @@ async function compile() {
     async wait_returns(g) {
       const s = g.pos.state, ahead = s.merge.ahead ? mergeAhead(s) : undefined
       let waited
-      try { waited = await waitReturns(s) }
+      try { waited = await waitReturns(s, undefined, undefined, g.halted) }
       catch (error) {
         // The Hub refused the dispatch before it made a job of it: the next launch hands the plans in again, as after a refused job.
-        if (error?.noJob) { g.cp.stopped_unsent[s.merge.run] = s.returns.dir; delete g.cp.relaunch_resubmits[s.merge.run]; g.dirty = false; await saveCheckpoint(g.cp) }
+        if (error?.noJob && !g.meanwhile) { g.cp.stopped_unsent[s.merge.run] = s.returns.dir; delete g.cp.relaunch_resubmits[s.merge.run]; g.dirty = false; await saveCheckpoint(g.cp) }
         throw error
       }
       finally { await ahead }
+      if (waited === null) return { event: 'next' }
       const unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
       g.lastUnsent = unsentOnly ? waited : null
       if (!unsentOnly) {
@@ -980,7 +983,8 @@ async function compile() {
       // What was tried already is said, so that it is not taken for something still to try.
       const relaunched = g.cp.relaunch_resubmits[run] !== undefined
       const tried = relaunched ? '重新启动后已原样重新提交 1 次仍未发到设备' : tries ? '每隔 ' + UNSENT_WAIT / 60 + ' 分钟原样重新提交一次，共 ' + tries + ' 次，仍未发到设备' : ''
-      g.cp.stopped_unsent[run] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp)
+      // While others are written nothing stops, so no stop is recorded: the round comes to this batch again when the writing is over, and stops then.
+      if (!g.meanwhile) { g.cp.stopped_unsent[run] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp) }
       throw failure(WORD.unavailable, '这次测试执行没有发到设备' + (factText ? '（' + clip(factText, 600) + '）' : '') + (s.returns.unsent_job ? '，作业编号 ' + s.returns.unsent_job : '') + residueSummary(g, s), (nextHint ? (tried ? tried + '；' : '') + '按这些原因处理（' + clip(nextHint, 300) + '），处理好后' : tried ? tried + '，请检查原因后' : '按这些原因处理后') + again + '；这次不算一轮测试执行，也不返工')
     },
     async relaunch_resubmit(g) {

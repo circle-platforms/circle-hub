@@ -101,8 +101,13 @@ test('a writer is told what could not be read, each host once', () => {
   const missed = ['host1', 'host2', 'host1'];
   assert.match(hostReadNote([], [], '17', missed)!, /not known: host1, host2$/);
   assert.equal(hostReadNote([{ host: 'host3', file: 'host-reads/env-host3.txt' }], [], '17', missed), 'Reads of the test hosts are in host-reads: not read: host1, host2');
-  assert.match(deviceReadNote('dev0', [], [], ['show widget'])!, /device dev0 .* gave no output: show widget$/);
+  assert.equal(deviceReadNote('dev0', [], [], ['show widget']), 'Not read on the device dev0: show widget', 'the Hub may have refused the read, and the device was then not asked');
   assert.equal(hostReadNote([], [], '17', []), undefined);
+  const out = 'while a batch of this compile is out for its test execution', read = [{ line: 'show widget', file: 'device-reads/show-widget.txt' }];
+  assert.equal(deviceReadNote('dev0', [], [], ['show a'], ['show b']), `Not read on the device dev0: show a. Not read yet on the device dev0, ${out}: show b`);
+  assert.ok(deviceReadNote('dev0', read, [], ['show a'], ['show b'])!.endsWith(`. Not read: show a. Not read yet, ${out}: show b`));
+  assert.equal(hostReadNote([], [], '17', [], missed), `The test hosts are not read yet, ${out}, so their tools, ports and Python packages are not known: host1, host2`);
+  assert.equal(hostReadNote([{ host: 'host3', file: 'host-reads/env-host3.txt' }], [], '17', ['host4'], missed), `Reads of the test hosts are in host-reads: not read: host4; not read yet, ${out}: host1, host2`);
 });
 
 test('the fixed reads of a host are lines every gate on their way takes', () => {

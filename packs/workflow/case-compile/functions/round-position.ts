@@ -201,6 +201,11 @@ async function mergesOf(round: string, planRun: string): Promise<BatchMerge[]> {
 
 /** Whether the workbook of a batch may be on the devices: its merge run is open. */
 const wentOut = (merges: readonly BatchMerge[], batch: number): boolean => merges.some((merge) => merge.batch === batch && (merge.run !== null || merge.started !== undefined));
+/** The batches of the round that have gone out and are not back. While one of them runs, the Hub refuses every read of the test environment. */
+export async function batchesOut(state: Pick<StateView, 'plan_dir' | 'plan_run'>): Promise<number[]> {
+  const round = roundDirectory(state.plan_dir), back = new Set((await roundReturns(round)).map((one) => one.batch)), merges = await mergesOf(round, state.plan_run);
+  return merges.map((one) => one.batch).filter((batch) => wentOut(merges, batch) && !back.has(batch));
+}
 /**
  * The batches that can go to the devices while cases of the round are still written, the one that is there already first: those whose cases are all done, and those of which the last cases are still written
  * (`partly`), the one with the most to run first.
@@ -208,7 +213,7 @@ const wentOut = (merges: readonly BatchMerge[], batch: number): boolean => merge
 export async function batchesToSend(state: StateView): Promise<{ settled: number[]; partly: number[] }> {
   const open = state.volume || !state.cases.some(unfinished) || !state.open ? null : await readJson(state.open), can = settledBatches(state.cases, open);
   if (!isRecord(open) || !inBatches(open)) return { settled: [], partly: [] };
-  const round = roundDirectory(state.plan_dir), back = new Set((await roundReturns(round)).map((one) => one.batch)), merges = await mergesOf(round, state.plan_run), out = merges.map((one) => one.batch).filter((batch) => wentOut(merges, batch) && !back.has(batch));
+  const round = roundDirectory(state.plan_dir), back = new Set((await roundReturns(round)).map((one) => one.batch)), merges = await mergesOf(round, state.plan_run), out = await batchesOut(state);
   const left = can.filter((one) => !back.has(one.batch) && !out.includes(one.batch)), size = (batch: number): number => casesOfRow(open.batches as Record<string, unknown>[], batch).length - left.find((one) => one.batch === batch)!.without.length;
   return { settled: [...out, ...left.filter((one) => !one.unwritten.length).map((one) => one.batch)], partly: left.filter((one) => one.unwritten.length > 0 && !merges.some((merge) => merge.batch === one.batch)).map((one) => one.batch).sort((a, b) => size(b) - size(a) || a - b) };
 }

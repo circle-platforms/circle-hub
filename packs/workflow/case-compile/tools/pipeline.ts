@@ -62,7 +62,7 @@ import { recordedSessionSyntaxRejected } from '../functions/session-rejections.t
 import { extractScopeUserRulings } from '../functions/scope.ts';
 import { AttributionCallError, CLOSING, CONFLICT_CLOSING_BEFORE, culprits, deviceOutputs, failed as failedRow, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
-import { ANALYSIS_DIRECTORY, batchesToSend, COMPILE_DIRECTORIES, itemFileIn, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, mergedBatches, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
+import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, itemFileIn, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, mergedBatches, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
 import { DEFAULT_TIMING, getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
@@ -587,42 +587,46 @@ const READS_PER_COMPILE = 40, PACKAGES_PER_COMPILE = 12, READ_WAIT_MS = 600_000,
 const READ_WAIT = ['--wait', String(READ_WAIT_MS / 1000 - 60)];
 /**
  * A read that is sent and not waited for: its text once that is there, else the file it will be in, or that it brought nothing. One that brought nothing in its time is sent
- * again, `most` times in all. On 2026-12-23 the Hub answered eight reads sent at once after two and a half minutes; their senders had given up after two, nothing asked again,
- * and no writer of that compile was told which Python packages the test hosts have.
+ * again, three times in all. On 2026-12-23 the Hub answered eight reads sent at once after two and a half minutes; their senders had given up after two, nothing asked again,
+ * and no writer of that compile was told which Python packages the test hosts have. `busy`: a batch of the compile is out for its test execution, and the Hub refuses every read. One sent
+ * then is none of the three ('held'), and it is sent again when the batch is back.
  */
-async function sentRead(reads: { asked: Record<string, number>; tries?: Record<string, number> }, files: Record<string, string>, name: string, target: string, send: ((file: string) => void) | undefined, first: boolean, now: number, most = READ_TRIES): Promise<{ file: string; text: string | null } | 'missed' | null> {
+async function sentRead(reads: { asked: Record<string, number>; tries?: Record<string, number> }, files: Record<string, string>, name: string, target: string, send: ((file: string) => void) | undefined, first: boolean, now: number, busy: boolean): Promise<{ file: string; text: string | null } | 'missed' | 'held' | null> {
   const kept = files[name], text = kept === undefined ? null : await readFile(kept, 'utf8').catch(() => null);
   if (kept !== undefined && text !== null) return { file: kept, text };
-  const late = now - (reads.asked[name] ?? 0) > READ_WAIT_MS, tries = reads.tries?.[name] ?? 1, file = kept ?? target;
-  if (send && (kept === undefined ? first : late && tries < most)) {
+  const late = now - (reads.asked[name] ?? 0) > READ_WAIT_MS, tries = reads.tries?.[name] ?? (kept === undefined ? 0 : 1), file = kept ?? target;
+  if (send && (kept === undefined ? first : !busy && (tries === 0 || late && tries < READ_TRIES))) {
     try {
       await mkdir(dirname(file), { recursive: true });
       for (const old of [file, whyFile(file)]) await rm(old, { force: true });
       send(file);
     } catch { return null; }
     files[name] = file; reads.asked[name] = now;
-    if (kept !== undefined) (reads.tries ??= {})[name] = tries + 1;
-    return { file, text: null };
+    if (busy || kept !== undefined) (reads.tries ??= {})[name] = busy ? 0 : tries + 1;
+    return busy ? 'held' : { file, text: null };
   }
   if (kept === undefined) return null;
-  return existsSync(whyFile(kept)) ? 'missed' : late ? null : { file: kept, text: null };
+  return busy ? 'held' : existsSync(whyFile(kept)) ? 'missed' : late ? null : { file: kept, text: null };
 }
+/** Three reads have had their time and not one has come: nothing new is asked. One sent while a batch was out says nothing of the environment. */
+const noneCome = (reads: { asked: Record<string, number>; tries?: Record<string, number> }, files: Record<string, string>, now: number): boolean =>
+  Object.entries(reads.asked).filter(([name, at]) => now - at > READ_WAIT_MS && reads.tries?.[name] !== 0).length >= READ_MISSES_END && !Object.values(files).some((kept) => existsSync(kept));
 const linesOf = (text: string): number => Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2);
 async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'> & Partial<Gates>, own?: string): Promise<string | undefined> {
   const reads = state.host_reads, hostReads = join(workRoot(state), HOST_READS_DIRECTORY);
   const now = Date.now();
   const have: Array<{ host: string; file: string; lines: number }> = [];
-  const coming: Array<{ host: string; file: string }> = [], missed: string[] = [];
+  const coming: Array<{ host: string; file: string }> = [], missed: string[] = [], held: string[] = [];
   const seenFiles = new Set<string>();
   if (reads) {
-    const overdue = Object.values(reads.asked ??= {}).filter((at) => now - at > READ_WAIT_MS).length;
-    const none = overdue >= READ_MISSES_END && !Object.values(reads.files).some((kept) => existsSync(kept));
+    reads.asked ??= {};
+    const none = noneCome(reads, reads.files, now), busy = (await batchesOut(state)).length > 0;
     const { start, hub, token } = gates;
     reads.packages ??= (await hostReadsOf(state.plan_dir, reads))?.packages ?? [];
     const probes = [...reads.hosts.map((host) => ({ host, name: host, file: `env-${host}`, line: HOST_ENV_PROBE_LINE })), ...reads.packages.map((host) => ({ host, name: `python-${host}`, file: `python-${host}`, line: HOST_PACKAGES_LINE }))];
-    const ask = async (host: string, name: string, file: string, line: string, most?: number) => {
+    const ask = async (host: string, name: string, file: string, line: string) => {
       const send = start && hub && token ? (out: string) => start('case-compile', 'host-read.ts', ['--hub', hub, '--booking', reads.booking, '--inventory', reads.inventory, '--host', host, '--line', line, '--out', out, ...(reads.bed ? ['--bed', reads.bed] : []), ...READ_WAIT], `${token}\n`) : undefined;
-      const got = await sentRead(reads, reads.files, name, join(hostReads, readFileName(file)), send, !none, now, most);
+      const got = await sentRead(reads, reads.files, name, join(hostReads, readFileName(file)), send, !none, now, busy);
       if (reads.files[name] !== undefined) seenFiles.add(reads.files[name]!);
       return got;
     };
@@ -630,6 +634,7 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     for (const { host, name, file, line } of probes) {
       const got = await ask(host, name, file, line);
       if (got === 'missed') missed.push(host);
+      else if (got === 'held') held.push(host);
       else if (got?.text !== null && got?.text !== undefined) {
         have.push({ host: name, file: got.file, lines: linesOf(got.text) });
         const python = line === HOST_PACKAGES_LINE ? pythonOf({ host, text: got.text }) : null;
@@ -638,10 +643,7 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     }
     // What the self-check compares the scripts of a plan with (functions/package-names.ts). A package of one version is the same on every host and is read once. No writer is told of it.
     const names = [...packages].slice(0, PACKAGES_PER_COMPILE).flatMap(([one, { host, folder }]) => { const lines = packageLines(folder, one), files = answerFiles(one); return lines ? [{ host, name: files.structure, line: lines.structure }, { host, name: files.values, line: lines.values }] : []; });
-    // While a run holds the test environment the Hub refuses every read. A compile that goes on under a new pack in the middle of a run would use up the three times of all of them within it: until one has come,
-    // the first alone is sent again, each time its time is over, and the others follow it.
-    const came = names.some(({ name }) => reads.files[name] !== undefined && existsSync(reads.files[name]!));
-    for (const [i, { host, name, line }] of names.entries()) await ask(host, name, name, line, came ? READ_TRIES : i ? 1 : Infinity);
+    for (const { host, name, line } of names) await ask(host, name, name, line);
   }
   const extra = (await readdir(hostReads).catch(() => [] as string[])).filter((name) => name.endsWith('.txt')).sort();
   for (const name of extra) {
@@ -652,7 +654,7 @@ async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'>
     seenFiles.add(file);
     have.push({ host: name.replace(/^env-/, '').replace(/\.txt$/, ''), file, lines: linesOf(text) });
   }
-  return hostReadNote(have, coming, own, missed);
+  return hostReadNote(have, coming, own, missed, held);
 }
 async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>): Promise<string | undefined> {
   const hostNote = await hostReadReference(state, gates, c.k).catch(() => undefined);
@@ -662,19 +664,20 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
     const brief = await readFile(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), 'utf8').catch(() => null);
     if (brief !== null) {
       const now = Date.now(), { start, hub, token } = gates;
-      const overdue = Object.values(reads.asked ??= {}).filter((at) => now - at > READ_WAIT_MS).length;
-      const none = overdue >= READ_MISSES_END && !Object.values(reads.lines).some((kept) => existsSync(kept));
-      const have: Array<{ line: string; file: string; lines: number }> = [], coming: Array<{ line: string; file: string }> = [], missed: string[] = [];
+      reads.asked ??= {};
+      const none = noneCome(reads, reads.lines, now), busy = (await batchesOut(state)).length > 0;
+      const have: Array<{ line: string; file: string; lines: number }> = [], coming: Array<{ line: string; file: string }> = [], missed: string[] = [], held: string[] = [];
       const prefixes = declaredReadOnly(await readJson(join(state.plan_dir, 'run.json')).catch(() => null));
       for (const line of readableLines(brief, prefixes, 12)) {
-        if (have.length + coming.length >= READ_LINES_PER_CASE) break;
+        if (have.length + coming.length + held.length >= READ_LINES_PER_CASE) break;
         const send = start && hub && token ? (out: string) => start('case-compile', 'device-read.ts', ['--hub', hub, '--booking', reads.booking, '--inventory', reads.inventory, '--device', reads.device, '--line', line, '--out', out, ...(reads.bed ? ['--bed', reads.bed] : []), ...READ_WAIT], `${token}\n`) : undefined;
-        const got = await sentRead(reads, reads.lines, line, join(workRoot(state), READS_DIRECTORY, readFileName(line)), send, !none && Object.keys(reads.lines).length < READS_PER_COMPILE, now);
+        const got = await sentRead(reads, reads.lines, line, join(workRoot(state), READS_DIRECTORY, readFileName(line)), send, !none && Object.keys(reads.lines).length < READS_PER_COMPILE, now, busy);
         if (got === 'missed') missed.push(line);
+        else if (got === 'held') held.push(line);
         else if (got?.text !== null && got?.text !== undefined) have.push({ line, file: got.file, lines: linesOf(got.text) });
         else if (got) coming.push({ line, file: got.file });
       }
-      deviceNote = deviceReadNote(reads.device, have, coming, missed);
+      deviceNote = deviceReadNote(reads.device, have, coming, missed, held);
     }
   }
   return [deviceNote, hostNote].filter(Boolean).join('\n') || undefined;
