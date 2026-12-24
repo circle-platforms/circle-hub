@@ -314,8 +314,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "e51869c495af71206762e96a2ba227b75cc67351f9fe1a00cc4489e82babbccd",
-      "size": 40122
+      "sha256": "11bc5b591c92b4f5fadee2003115db3c0330a84b2e68d0302c798fc17e513333",
+      "size": 40487
     },
     {
       "path": "functions/command-tree-verdict.ts",
@@ -1584,8 +1584,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "e4ad78c1e7cd18978d54ef3f7eed02e15dec12f788a33f60ddd4545774e6cb2c",
-      "size": 343597
+      "sha256": "ed16dd71e299d05f64b399b2688ee106d3a847408745f8f91dbd8f8b8b46505b",
+      "size": 343879
     },
     {
       "path": "tools/plan-fields.md",

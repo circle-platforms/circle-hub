@@ -40,6 +40,10 @@ test('a cleanup that is missing, wrong or cannot be written is said to both read
  // Both undo commands are there, one before the other: only their order is wrong.
  const swapped=gapsOf([POOL,'demo feature on',cleanup('no demo pool add a'),cleanup('demo feature off')]);
  assert.deepEqual(swapped.map(gap=>gap.english),['the undo "demo feature off" of "demo feature on" is written, but not at its place: on one device, what was configured later is undone first',`the undo "no demo pool add a" of "${POOL}" is written, but not at its place: on one device, what was configured later is undone first`]);
+ // One undo command is missing, and what is left stands in the right order: only the missing one is named.
+ const lacking=gapsOf([POOL,'demo feature on',cleanup('no demo pool add a')]);
+ assert.equal(lacking.some(gap=>/not at its place: on one device/.test(gap.english??'')),false);
+ saidToBoth(lacking.slice(0,1),['配置命令 /commands/demo/feature 缺同设备、逆序的清理操作（声明的枚举互逆：demo feature off）']);
  saidToBoth(gapsOf([POOL,cleanup('no demo pool add b')]),['配置命令 /commands/demo/pool/add 在逆序位置的清理参数不等于声明的前导身份参数：no demo pool add a']);
  const open={inverse_rules:[{source_prefix:'/commands/demo/pool',inverse_prefix:'/commands/no/demo/pool'}]};
  const several=gapsOf([POOL,cleanup('no demo pool add b')],catalogWith({'no demo pool add':[[native('string')],[native('string'),native('int')]]},open));

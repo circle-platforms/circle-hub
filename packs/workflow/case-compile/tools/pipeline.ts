@@ -2930,8 +2930,9 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   // An earlier pack used up the rounds of a case whose last run shows what its manual says too: the device does not do this. New rounds would only show it again.
   const shownBefore: CaseState[] = [];
   for (const c of state.cases) if (c.stage === 'excluded' && c.gave_up !== undefined && !leftBefore.has(c) && !hasRuling(c)) {
-    const last = await lastFailedRun(state, c);
-    if (last?.notes === undefined || !shownUnsupported(await noteIn(c, last.notes))) continue;
+    const last = await lastFailedRun(state, c), ranIn = last?.notes === undefined ? undefined : (await rowsOfRound(last.dir))?.get(c.autoid);
+    // Both quotes are checked as after any run: a note that an earlier pack took in may hold a sentence that stands nowhere.
+    if (ranIn === undefined || (await inConflict(state, [c], new Map([[c.autoid, ranIn]]), last!.notes, g)).get(c.autoid) !== CLOSING.unsupported) continue;
     delete c.gave_up; c.excluded = CLOSING.unsupported; shownBefore.push(c); leftBefore.add(c); staysOut.add(c);
   }
   // What failed in the round that is back and someone has to rule on waits for that from here on, as a rework would have left it.

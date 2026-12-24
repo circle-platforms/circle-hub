@@ -330,6 +330,8 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
    }
    rest.push(step);
   }
+  // Whether each configuration has an undo command of its own among the written ones, wherever it stands. Only then can the order be what is wrong.
+  const spare=[...rest],allWritten=ordered.every(operation=>{const at=spare.findIndex(step=>inverseProblem(operation,step)===null);if(at<0)return clearsLater(operation);spare.splice(at,1);return true;});
   let next=0;
   for(const operation of ordered){
    if(next<rest.length&&inverseProblem(operation,rest[next])===null){next++;continue;}
@@ -348,7 +350,7 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
     proposed.set(operation.pointer,candidate&&modifies(candidate)?candidate:{no_undo:inverseProblem(operation,undefined)?.english??'no undo command is known for it',forms});
     continue;
    }
-   const problem=inverseProblem(operation,rest[next]),undo=problem&&rest.find(step=>inverseProblem(operation,step)===null);
+   const problem=inverseProblem(operation,rest[next]),undo=problem&&allWritten&&rest.find(step=>inverseProblem(operation,step)===null);
    // All the undo commands can be there and only their order be wrong: told that three commands had no cleanup, a writer read the source of this check to find out what it lacked.
    if(undo)note(operation.pointer,`配置命令“${operation.line}”的撤销命令“${undo.line}”写了，但不在逆序的位置：同一台设备上，后执行的配置先撤销`,`the undo "${undo.line}" of "${operation.line}" is written, but not at its place: on one device, what was configured later is undone first`,'fail',problem.obligation);
    else if(problem)note(problem.pointer,problem.message,problem.english,problem.verdict,problem.obligation);
