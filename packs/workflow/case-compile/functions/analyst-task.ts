@@ -45,11 +45,12 @@ export interface AnalystTaskInput {
  */
 const readingsOf = ({ brief, rulings }: AnalystTaskInput, atom: Atom): string[] => (atom.kind === 'expectation' ? brief?.materials.prerequisites.from_recompose_states ?? [] : [])
   .filter((row) => row.atom === atom.atom_id && conditionKind(row) === 'settled' && row.reason.trim() !== '' && !rulings.includes(row.reason)).map((row) => `  How another model read it for this build: ${clip(oneLine(row.reason), CONDITION_CHARS)}`);
+/** The first entry of a path is the title of the mind map. Without a word on whose it is, analysts of 3.42.1 took one for a sentence of the specification, and two cases were closed as not supported (matrix row 150). */
 function goal(input: AnalystTaskInput): string[] {
   const { autoid, path, branchNotes, atoms, rulings, round, limit, note } = input;
   return [`# Why test case ${autoid} failed in round ${round}${limit ? ` of at most ${limit}` : ''}`, '',
     'What kept the device from showing in this run what the author expects, and what has to change in the plan? Or why can no plan show it?', '',
-    '## What the case has to show', ...(path.length ? [`Path: ${path.join(' > ')}`] : []), ...(branchNotes ?? []),
+    '## What the case has to show', ...(path.length ? [`Path${path.length > 1 ? ' in the mind map of the author, its title first' : ''}: ${path.join(' > ')}`] : []), ...(branchNotes ?? []),
     ...atoms.flatMap((atom) => [`- ${atom.atom_id}, ${atom.kind === 'expectation' ? 'expected result' : 'step'}: ${atom.text}`, ...readingsOf(input, atom)]),
     ...rulings.map((ruling) => `- Decided by the user: ${oneLine(ruling)}`), ...(note ? [`- ${note}`] : [])];
 }

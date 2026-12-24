@@ -164,8 +164,8 @@
     },
     {
       "path": "functions/analyst-task.ts",
-      "sha256": "69ade8c0ff0e0660a4c32585554bb363d25933c03a30aeb8ccbe3247ff172f5b",
-      "size": 33745
+      "sha256": "c98b3782e63be6beff2b76390004052b4ce6a1a36a2cfe5751e094657278961a",
+      "size": 34040
     },
     {
       "path": "functions/answer-statuses.ts",
