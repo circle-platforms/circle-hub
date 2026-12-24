@@ -8,7 +8,7 @@
 //   3. choosePassVolume, planMergedVolume the pass volume: nothing, the one executed workbook as it ran, or one case.xlsx merged from the executed
 //                                         workbooks, each generated again from the Hub's plan run and compared with the digest of what ran.
 //   4. planUnsuccessfulVolume             unsuccessful_cases.xlsx over all scopes.
-//   5. mergeReportInputs, unwrittenNote   the one report input over all scopes; compositionOf, compositionLines  the lines of its head that say how case.xlsx was made.
+//   5. mergeReportInputs, unwrittenNote   the one report input over all scopes; compositionOf, compositionLines  the lines that say how case.xlsx was made.
 //   6. passVolumeRecord, unsuccessfulVolumeRecord, finalDispatches, sumProgress, mergedPassAudit, finalCases   the fields of delivery.json that come from the scopes.
 //   7. selectionWords, finalSummary       the scope the report names, and the delivery.json of the final delivery made of those fields.
 //
@@ -23,13 +23,14 @@
 import { isLegacyRoute } from './partition-route.ts';
 import { volumeOrder, type MovedCase } from './channels.ts';
 import {
-  CLOSING, judgeLine, programTexts, REPORT_FILES, STATUS, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict,
+  CLOSING, judgeLine, programTexts, REPORT_FILES, STATUS, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseRecord, caseVerdict,
   type Assembly, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type Dispatch, type JudgeMode, type Original, type OutOfScopeCase,
   type ReportInput, type ScopeSummary, type Status,
 } from './delivery.ts';
 import { GENERATOR, generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import type { LeftOut } from './stop-words.ts';
+import { stopCause } from './root-cause.ts';
 import { failCall, isRecord } from './text.ts';
 
 /** The workbook names the delivery of a scope holds: case.xlsx, or for several workbooks case-1.xlsx and so on with the last one case.xlsx (assemble-delivery.ts names them). */
@@ -287,12 +288,13 @@ const REFERENCES = /(?:run|usr|exe)_[a-z0-9]{26}\b|(?:src|rec):[a-f0-9]{64}|tree
 /** A text of the machine as one line that a person can read: no record numbers (the reports of a delivery carry none), the same scrub as plainWords in assemble-delivery.ts. */
 const plain = (text: string): string => text.replace(REFERENCES, '（对应记录见机器资料）').replace(/\s+/g, ' ').trim();
 /** The note of a case whose scope ended without a written plan: what the pipeline recorded, and that nothing ran (the sentences of neverRanNote in assemble-delivery.ts). */
-export function unwrittenNote(reason: string, kept = false): CaseNote {
+export function unwrittenNote(reason: string, stop?: LeftOut): CaseNote {
   const said = plain(reason) || '没有记下原因';
   return {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${said}`,
     cause: `没有写成，没有测试执行：${said}`,
-    remedy: `由用户决定：重新编译这一条，或这次不再编译它。${kept ? '停下时的原话在 delivery.json 里。' : ''}`,
+    root_cause: stop?.cause ?? stopCause(stop?.kind, stop?.said),
+    remedy: `由用户决定：重新编译这一条，或这次不再编译它。${stop?.said === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
   };
 }
 function unionPer<T>(inputs: readonly ReportInput[], pick: (input: ReportInput) => Record<string, T> | undefined): Record<string, T> | undefined {
@@ -378,7 +380,7 @@ export function mergeReportInputs(args: MergeArguments): ReportInput {
   for (const entry of args.scopes) {
     if (!isDelivered(entry)) {
       for (const [at, autoid] of entry.cases.entries()) {
-        const note = unwrittenNote(entry.reasons[at] ?? '', entry.excluded?.some((row) => row.autoid === autoid && row.said !== undefined));
+        const note = unwrittenNote(entry.reasons[at] ?? '', entry.excluded?.find((row) => row.autoid === autoid));
         place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true, claims_by_program: programTexts(note) });
         notes[autoid] = note;
         excluded.add(autoid);
@@ -425,20 +427,16 @@ export function mergeReportInputs(args: MergeArguments): ReportInput {
 /** The executed workbooks a merged case.xlsx is put together from: the scope, the cases, and where the workbook stays (a path in the work folder). */
 export interface CompositionInput { parts: ReadonlyArray<{ scope: number; items: readonly string[]; path: string }> }
 /**
- * The lines of the head of the report that say how case.xlsx was made when it is merged from several executed workbooks, in place of the line of a workbook that ran as
- * a whole. None for fewer than two parts: then the report says, as for any delivery, that the one Excel was tested. The lines carry no run number and no digest. They name
- * where each executed workbook stays, because the final directory holds no copy of it. The merged file is said not to have been executed as a whole, and its order and
- * preparation are said to differ from those of the executed files; it is not said to have been read back, because it was not.
+ * The lines on case.xlsx in the list of files when it is merged from several executed workbooks, in place of the line of a workbook that ran as a whole. None for fewer
+ * than two parts: then the report says, as for any delivery, that the one Excel is the one that ran. The lines carry no run number and no digest. They name where each
+ * executed workbook stays, because the final directory holds no copy of it, and say that the merged file has not run as a whole and has another order.
  */
 export function compositionLines(input: CompositionInput): string[] {
   if (input.parts.length < 2) return [];
   const total = input.parts.reduce((n, part) => n + part.items.length, 0);
   return [
-    `自动化用例 Excel case.xlsx：${total} 条测试用例，由 ${input.parts.length} 份各自测试执行过的自动化用例 Excel 合在一起生成。这 ${input.parts.length} 份都已在测试环境上测试执行，全部通过；合在一起的这份本身没有整份测试执行。`,
-    ...input.parts.map((part) => `- 编译范围 ${part.scope}：${part.items.length} 条，全部通过，测试执行用的 Excel 在工作目录里的 ${part.path}。`),
-    '合在一起的每条测试用例，用的是测试执行时的那份自动化用例：各份已重新生成，与测试执行用的文件一致。',
-    '合在一起的这份按脑图里的顺序排列测试用例，命令会留下用例结束后仍未清除的配置的测试用例排在最后。',
-    '测试环境的准备步骤只在开头做一次，与测试执行用的各份不是逐行相同；前面的用例留下的状态，在合并后的顺序里对后面的用例的影响，可能与测试执行时不同。',
+    `- case.xlsx：通过的 ${total} 条用例，由 ${input.parts.length} 份分别执行通过的 Excel 合成。合成后没有再执行，用例的顺序也变了，整份执行的结果可能不同。`,
+    ...input.parts.map((part) => `- 工作目录里的 ${part.path}：其中 ${part.items.length} 条执行时用的原件。`),
   ];
 }
 
@@ -502,7 +500,7 @@ export function finalCases(input: ReportInput, receipts: readonly ScopeReceipt[]
     if (!own) return {
       autoid: outcome.autoid, title: input.originals[outcome.autoid]?.title ?? null, status: outcome.status, label: STATUS[outcome.status], verdict: caseVerdict(outcome), disposition: caseDisposition(outcome),
       anomaly_classification: caseAnomalyClassification(outcome, input.notes),
-      ...(input.notes.cases[outcome.autoid] ? { model_claims: { ...input.notes.cases[outcome.autoid] } } : {}), ...(outcome.claims_by_program ? { claims_by_program: outcome.claims_by_program } : {}), ...(stopped.has(outcome.autoid) ? { stopped: stopped.get(outcome.autoid) } : {}), dispatches: [],
+      ...caseRecord(input, outcome), ...(input.notes.cases[outcome.autoid] ? { model_claims: { ...input.notes.cases[outcome.autoid] } } : {}), ...(outcome.claims_by_program ? { claims_by_program: outcome.claims_by_program } : {}), ...(stopped.has(outcome.autoid) ? { stopped: stopped.get(outcome.autoid) } : {}), dispatches: [],
     };
     // Catches: one test execution with two numbers. A delivered case carries the number its scope gave it, and the report numbers the same execution across the scopes
     // (mergeReportInputs): the report would say the 2nd where delivery.json says 1.

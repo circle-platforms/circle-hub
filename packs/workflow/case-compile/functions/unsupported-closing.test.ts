@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { labelOf } from './generated/vocabulary.ts';
-import { caseAnomalyClassification, caseConclusion, caseDisposition, CLOSING, closeFailed, closingLine, deliveryReport, junitXmlReport, type CaseOutcome, type Notes, type ReportInput } from './delivery.ts';
+import { caseAnomalyClassification, caseDisposition, CLOSING, closeFailed, deliveryReport, junitXmlReport, type CaseOutcome, type Notes, type ReportInput } from './delivery.ts';
 
 // A case the specification says is unsupported, and the device confirmed it (the owner's answer of 2026-12-20, item 8): the case closes with its
-// fact kept, and the report states the fact with the device's own words as evidence. What decides it is in unsupported.ts; here is what the closing
-// and the report do with it.
+// fact kept, and the report states the fact. What decides it is in unsupported.ts; here is what the closing and the report do with it.
 
 const STATEMENT = '合成规格书：这个组件不支持健康检查间隔';
 const SAID = 'synthetic device says the interval is not available here';
@@ -46,14 +44,10 @@ test('the delivery uses the session classification and retains the failed verdic
   assert.equal(rejected(true).closing, undefined);
 });
 
-test('the report states the fact with the device words and the recorded statement, as a model judgment', () => {
-  const closed = close(outcome(), notes()).cases[0], given = notes(), input = reportOf(closed, given);
-  const text = caseConclusion(input, closed);
-  assert.ok(text.includes('未经确认') && text.includes(SAID) && text.includes('测试执行 1 次'), text);
-  assert.ok(!text.includes(labelOf('attribution', 'target_side')), 'the label of a defect is not what the case is closed as');
-  const report = deliveryReport(input);
-  assert.ok(report.includes(SAID) && report.includes(STATEMENT), report);
-  assert.ok((closingLine(closed) ?? '').startsWith(CLOSING.unsupported));
+test('the report says in one sentence that the device does not have the function: the analyst\'s, which names it, or else the program\'s', () => {
+  const row = (given: Notes): string => deliveryReport(reportOf(close(outcome(), given).cases[0], given)).split('\n').find((line) => line.startsWith('| c1 |'))!;
+  assert.equal(row(notes()), '| c1 | 合成标题 | 设备不支持这项功能。 |');
+  assert.equal(row(notes({ root_cause: '设备不支持合成的健康检查间隔。' })), '| c1 | 合成标题 | 设备不支持合成的健康检查间隔。 |');
 });
 
 test('the case stays a failed case in the verdict, and is classified as the model judgment it is, by the registered cause the analysis gave', () => {

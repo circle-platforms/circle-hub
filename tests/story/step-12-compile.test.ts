@@ -28,7 +28,7 @@ import { runCompileFlow } from './support/flow.ts';
 import { coreModel } from '../../packs/workflow/case-compile/testing/workbook-model.ts';
 import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };
 import {
-  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, PREPARATION, REQUEST_STEP, SPEC_PAGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, openMixedVersionCompileBed, sectionsHolding, standardCases, waitUntil,
+  COMPILE_SKIP, GOOD_EXPECTED, GOOD_STEP, OUT_OF_RANGE, PREPARATION, REQUEST_STEP, SPEC_PAGE, UNKNOWN_COMMAND, autoids, caseCause, clarificationsOf, closeCompileBed, openCompileBed, openMixedVersionCompileBed, standardCases, waitUntil,
   type Compile, type CompileBed, type Delivery, type Job, type Stopped, type SubmitAnswer, type Verification,
 } from './support/compile.ts';
 
@@ -142,11 +142,11 @@ test('S12-3 原始用例有歧义：定不了的几条不拖住别的，其余�
   assert.deepEqual((s.job.rows ?? []).map((row) => row.verdict), ['pass', 'pass']);
 });
 
-test('S12-3 原始用例有歧义：编译结束时，交付里把定不了的几条一起列出来（各自缺什么），其余的照常交付', T, async () => {
+test('S12-3 原始用例有歧义：编译结束时，交付里把定不了的几条一起列出来，其余的照常交付', T, async () => {
   const s = await ambiguousStory();
   assert.equal(s.delivery.code, 0, '交付没有被拒绝：' + s.delivery.stderr + JSON.stringify(s.delivery.out.hints));
   assert.deepEqual(s.delivery.summary?.totals, { cases: 4, accepted: 2, failed: 0, unsettled: 0, unrun: 2 }, JSON.stringify(s.delivery.summary?.totals));
-  for (const id of [s.b1, s.b2]) assert.ok(caseSection(s.delivery.report ?? '', id).includes(undecided(id)), '这一条写明缺什么：\n' + (s.delivery.report ?? '').slice(0, 1200));
+  for (const id of [s.b1, s.b2]) assert.equal(caseCause(s.delivery.report ?? '', id), '测试用例写得不明确，需要作者澄清。', (s.delivery.report ?? '').slice(0, 1200));
 });
 
 test('S12-3 原始用例有歧义：他回答以后补编，只编这几条，已经交付的结果不动', T, async () => {
@@ -172,11 +172,10 @@ test('S12-3 原始用例有歧义：集中的这一次提问问的是使用者�
   assert.deepEqual(asked.map((one) => one.user), [bed.member.user.id, bed.member.user.id], '问的是他：' + JSON.stringify(asked));
 });
 
-test('S12-3 原始用例有歧义：交付报告里有一处把定不了的几条问题集中写在一起，不是只散在各条的说明里', T, async () => {
+test('S12-3 原始用例有歧义：delivery.json 里有一处把定不了的几条问题集中写在一起，写明各自缺什么', T, async () => {
   const s = await ambiguousStory();
-  const report = s.delivery.report ?? '';
-  const together = sectionsHolding(report, [undecided(s.b1), undecided(s.b2)]);
-  assert.equal(together.length, 1, '报告里要有且只有一处同时写着这两条的问题：\n' + report.slice(0, 1500));
+  const batch = (s.delivery.summary as { clarification_batch?: { questions: Array<{ autoid: string; missing: string }> } } | null)?.clarification_batch;
+  assert.deepEqual(batch?.questions.map((one) => [one.autoid, one.missing.includes(undecided(one.autoid))]).sort(), [s.b1, s.b2].map((id) => [id, true]).sort(), JSON.stringify(batch));
 });
 
 // ================================================================ S12-4: the automated case is wrong for the Hub's check
@@ -343,7 +342,7 @@ function mixed(): Promise<Mixed> {
     const node = knowledge.body.split('\n').filter(Boolean).map((line) => JSON.parse(line) as { path?: string; entries?: Array<{ reference: string; statement: string }> }).find((one) => one.path === '/commands/widget/health/interval');
     const manual = { reference: node!.entries![0].reference, statement: node!.entries![0].statement };
     const notes = {
-      [wrong]: { round: 1, judged: '模型的判断：自动化用例没有让间隔生效', cause: '间隔没有生效', remedy: '由编写模型改写自动化用例后重新上机', evidence: DEVICE_LOG.wrong, attribution: 'producer_error' },
+      [wrong]: { round: 1, judged: '模型的判断：自动化用例没有让间隔生效', cause: '间隔没有生效', root_cause: '合成的间隔要重启组件后才生效。', remedy: '由编写模型改写自动化用例后重新上机', evidence: DEVICE_LOG.wrong, attribution: 'producer_error' },
       [original]: { round: 1, judged: '模型的判断：原始用例要的间隔 61 超出手册的范围', remedy: '由作者或使用者裁定原始用例', evidence: DEVICE_LOG.original, attribution: 'author_input', author_conflict: { author: OUT_OF_RANGE, manual: 'arg2:int 1..60', reference: manual.reference } },
       [device]: { round: 1, judged: '模型的判断：设备没有应答', cause: '设备没有应答', remedy: '由使用者联系管理员检查设备', evidence: DEVICE_LOG.device, attribution: 'target_side', defect_candidate: { repro: GOOD_STEP, expected: '合成健康检查生效（设备有问题）', actual: DEVICE_LOG.device } },
     };
@@ -360,43 +359,39 @@ function mixed(): Promise<Mixed> {
   })();
   return mixedStory;
 }
-const failedCase = (m: Mixed, id: string) => (m.delivery.summary?.cases ?? []).find((one) => one.autoid === id) as { status: string; closing?: string; rounds?: number; model_claims?: { attribution?: string; evidence?: string }; dispatches?: unknown[] } | undefined;
+const failedCase = (m: Mixed, id: string) => (m.delivery.summary?.cases ?? []).find((one) => one.autoid === id) as { status: string; closing?: string; rounds?: number; root_cause?: string; root_cause_by?: string; device_output?: { end?: string }; conflict?: { author: string; manual: string }; anomaly_classification?: Array<{ label: string }>; model_claims?: { attribution?: string; evidence?: string }; dispatches?: unknown[] } | undefined;
 
-test('S12-5 上机没跑通，原因是自动化用例写错了：设备输出留在 Hub 里，交付里这一条写明未通过、设备输出原话、原因和下一步', T, async () => {
+test('S12-5 上机没跑通，原因是自动化用例写错了：设备输出留在 Hub 里，报告用一句话写明根本原因，delivery.json 里有设备输出原话和分析', T, async () => {
   const m = await mixed();
   const row = (m.job.rows ?? []).find((one) => one.item === m.wrong)!;
   assert.equal(row.verdict, 'fail', '设备报这一条没通过');
   assert.ok(m.deviceOutput.get(m.wrong)?.includes(DEVICE_LOG.wrong), 'Hub 里留着这一条的设备输出原话：' + m.deviceOutput.get(m.wrong));
   assert.equal(failedCase(m, m.wrong)?.status, 'failed', '交付里这一条是上机未通过');
-  const part = caseSection(m.delivery.report ?? '', m.wrong);
-  assert.ok(part.includes(DEVICE_LOG.wrong), '交付里引了设备输出原话：\n' + part);
-  assert.ok(part.includes('原因'), '写明原因：\n' + part);
-  assert.ok(part.includes('下一步'), '写明下一步：\n' + part);
-  assert.ok(part.includes(ATTRIBUTION_UI.producer_error), '原因的说法是词表里的：' + ATTRIBUTION_UI.producer_error + '\n' + part);
+  const one = failedCase(m, m.wrong)!;
+  assert.deepEqual([caseCause(m.delivery.report ?? '', m.wrong), one.root_cause, one.root_cause_by], ['合成的间隔要重启组件后才生效。', '合成的间隔要重启组件后才生效。', 'model']);
+  assert.ok(one.device_output?.end?.includes(DEVICE_LOG.wrong) && one.model_claims?.evidence?.includes(DEVICE_LOG.wrong), 'delivery.json 里有设备输出原话：' + JSON.stringify(one.model_claims));
+  assert.deepEqual(one.anomaly_classification?.map((row) => row.label), [ATTRIBUTION_UI.producer_error], '原因归类的说法是词表里的');
 });
 
-test('S12-6 上机没跑通，原因是原始用例本身有问题：不硬改，标出来，写明原因和依据（原始用例原句、手册原话），由使用者裁定', T, async () => {
+test('S12-6 上机没跑通，原因是原始用例本身有问题：不硬改，报告写明用例和手册不一致，delivery.json 里有依据（原始用例原句、手册原话）', T, async () => {
   const m = await mixed();
   const one = failedCase(m, m.original);
   assert.equal(one?.closing, 'author_conflict', '标成原始用例与手册冲突，等裁定：' + JSON.stringify(one?.closing));
   assert.equal(one?.dispatches?.length, 1, '不硬改，没有为它再上机：' + JSON.stringify(one?.dispatches));
-  const part = caseSection(m.delivery.report ?? '', m.original);
-  assert.ok(part.includes(OUT_OF_RANGE), '依据一，原始用例原句：\n' + part);
-  assert.ok(part.includes('arg2:int 1..60'), '依据二，手册原话：\n' + part);
+  assert.equal(caseCause(m.delivery.report ?? '', m.original), '测试用例的要求和手册不一致。');
+  assert.ok(one?.conflict?.author.includes(OUT_OF_RANGE) && one.conflict.manual.includes('arg2:int 1..60'), '依据是原始用例原句和手册原话：' + JSON.stringify(one?.conflict));
   assert.ok(m.manual.statement.includes('arg2:int 1..60'), 'Hub 锁定的手册里确有这句');
-  assert.ok(part.includes(ATTRIBUTION_UI.author_input), '原因的说法是词表里的：' + ATTRIBUTION_UI.author_input + '\n' + part);
-  assert.match(part, /下一步：由用户/, '下一步写明由谁做什么：\n' + part);
+  assert.ok(one?.anomaly_classification?.some((row) => row.label === ATTRIBUTION_UI.author_input), '原因归类的说法是词表里的');
 });
 
-test('S12-7 上机没跑通，原因是设备的问题：标出来，附上设备输出', T, async () => {
+test('S12-7 上机没跑通，原因是设备的问题：报告写明，delivery.json 里有设备输出', T, async () => {
   const m = await mixed();
   const one = failedCase(m, m.device);
   assert.equal(one?.closing, 'device_defect', '标成设备的问题，待仲裁：' + JSON.stringify(one?.closing));
-  const part = caseSection(m.delivery.report ?? '', m.device);
-  assert.ok(part.includes(DEVICE_LOG.device), '附上设备输出：\n' + part);
+  assert.equal(caseCause(m.delivery.report ?? '', m.device), '设备的表现和预期不一致。');
+  assert.ok(one?.device_output?.end?.includes(DEVICE_LOG.device), 'delivery.json 里有设备输出');
   assert.ok(m.deviceOutput.get(m.device)?.includes(DEVICE_LOG.device), '这段设备输出就是 Hub 里留着的那一份');
-  assert.ok(part.includes(ATTRIBUTION_UI.target_side), '原因的说法是词表里的：' + ATTRIBUTION_UI.target_side + '\n' + part);
-  assert.ok(part.includes('下一步'), '写明下一步：\n' + part);
+  assert.ok(one?.anomaly_classification?.some((row) => row.label === ATTRIBUTION_UI.target_side), '原因归类的说法是词表里的');
 });
 
 test('S12-5 原因的六个说法：词表里原因的显示文字，就是所有者定的那六个（缺资料、测试用例的问题、编写模型的问题、临时故障、设备的问题、还没查清）', T, () => {
@@ -407,7 +402,7 @@ test('S12-5 原因的六个说法：词表里原因的显示文字，就是所�
   );
 });
 
-test('S12-18 只有一部分跑通：跑通的照常交付，没跑通的逐条写原因和下一步（谁做什么）', T, async () => {
+test('S12-18 只有一部分跑通：跑通的照常交付，没跑通的逐条写一句根本原因，报告、回复和 delivery.json 是同一句', T, async () => {
   const m = await mixed();
   assert.equal(m.delivery.code, 0, m.delivery.stderr + JSON.stringify(m.delivery.out.hints));
   assert.deepEqual(m.delivery.summary?.totals, { cases: 4, accepted: 1, failed: 3, unsettled: 0, unrun: 0 });
@@ -415,9 +410,9 @@ test('S12-18 只有一部分跑通：跑通的照常交付，没跑通的逐条�
   assert.equal(failedCase(m, m.pass)?.status, 'accepted');
   assert.deepEqual((m.volumeJob.rows ?? []).map((row) => [row.item, row.verdict]), [[m.pass, 'pass']], '交付的那一卷整卷上机，逐条通过');
   for (const id of [m.wrong, m.original, m.device]) {
-    const part = caseSection(m.delivery.report ?? '', id);
-    assert.ok(part.includes('原因') && part.includes('下一步'), id + ' 写明原因和下一步：\n' + part);
-    assert.match(part, /下一步[：:][^\n]*由/, id + ' 下一步写明谁做什么：\n' + part);
+    const cause = caseCause(m.delivery.report ?? '', id);
+    assert.match(cause, /^[^。]+。$/, id);
+    assert.ok(failedCase(m, id)?.root_cause === cause && String(m.delivery.out.reply).includes(`：${cause}`), id + '：' + cause);
   }
 });
 
@@ -666,8 +661,7 @@ test('S12-5 有轮数上限：同一条改了三份不同内容仍没跑通，�
     const one = (delivery.summary?.cases ?? []).find((row) => row.autoid === x) as { status: string; closing?: string; rounds?: number } | undefined;
     assert.equal(one?.rounds, 3, '做了三轮：' + JSON.stringify(one));
     assert.equal(one?.closing, 'authoring_failure', '到了上限，这一条标成没编成：' + JSON.stringify(one));
-    const part = caseSection(delivery.report ?? '', x);
-    assert.ok(part.includes('原因') && part.includes('下一步'), '写明原因和下一步：\n' + part);
+    assert.equal(caseCause(delivery.report ?? '', x), '间隔没有生效。', '没有根本原因那一项的分析，用它的原因里的第一句');
   } finally {
     await bed.release(booked.run);
   }
@@ -697,23 +691,14 @@ function noneePassed() {
   return noneStory;
 }
 
-test('S12-19 一条都没跑通：逐条写原因和下一步，最后说明测试环境有没有释放', T, async () => {
+test('S12-19 一条都没跑通：逐条写原因，共同的原因是同一句话，最后说明测试环境有没有释放', T, async () => {
   const { cases, delivery, heldAfter } = await noneePassed();
   assert.equal(delivery.code, 0, delivery.stderr + JSON.stringify(delivery.out.hints));
   assert.deepEqual(delivery.summary?.totals, { cases: 2, accepted: 0, failed: 2, unsettled: 0, unrun: 0 });
   assert.ok(!delivery.files.includes('case.xlsx'), '没有可交付的自动化用例 Excel');
-  for (const one of cases) {
-    const part = caseSection(delivery.report ?? '', one.autoid!);
-    assert.ok(part.includes('原因') && part.includes('下一步'), one.autoid + ' 写明原因和下一步：\n' + part);
-  }
+  for (const one of cases) assert.equal(caseCause(delivery.report ?? '', one.autoid!), '构建不对。', one.autoid);
   assert.match(String(delivery.out.reply), /测试环境的预订已释放/, '最后说明环境已经释放');
   assert.deepEqual(heldAfter, [], '环境确实释放了');
-});
-
-test('S12-19 一条都没跑通：交付里另外指出共同的原因（两条都是设备的问题，设备上的构建不对）', T, async () => {
-  const { delivery } = await noneePassed();
-  const batch = batchPart(delivery.report ?? '');
-  assert.ok(batch.includes(ATTRIBUTION_UI.target_side) || batch.includes('设备的问题'), '总的部分点出共同的原因：\n' + batch);
 });
 
 // ================================================================ S12-8: the device refuses what the original case demands
@@ -747,9 +732,8 @@ test('S12-8 设备拒绝了原始用例要求的命令：不问使用者，同�
     const one = (delivery.summary?.cases ?? []).find((row) => row.autoid === x) as { status: string; closing?: string; dispatches?: unknown[] } | undefined;
     assert.equal(one?.dispatches?.length, 3, '交付里列出三次上机：' + JSON.stringify(one?.dispatches?.length));
     assert.equal(one?.closing, 'device_defect', '这一条标成设备的问题：' + JSON.stringify(one?.closing));
-    const part = caseSection(delivery.report ?? '', x);
-    assert.ok(part.includes(refusal), '报告里有设备原话：\n' + part);
-    assert.ok(part.includes(ATTRIBUTION_UI.target_side), '原因写设备的问题：\n' + part);
+    assert.equal(caseCause(delivery.report ?? '', x), '设备的表现和预期不一致。');
+    assert.ok(JSON.stringify(one).includes(JSON.stringify(refusal).slice(1, -1)), 'delivery.json 里有设备原话');
   } finally {
     await bed.release(booked.run);
   }
@@ -786,9 +770,8 @@ test('S12-8 续 三轮都没过，失败分析提出原始用例与手册冲突�
     const one = (delivery.summary?.cases ?? []).find((row) => row.autoid === x) as { status: string; closing?: string; dispatches?: unknown[] } | undefined;
     assert.equal(one?.dispatches?.length, 3, '交付里列出三次上机');
     assert.notEqual(one?.closing, 'author_conflict', '没有核对上的冲突不算定论：' + JSON.stringify(one?.closing));
-    const part = caseSection(delivery.report ?? '', x);
-    assert.ok(part.includes(claimed.author) && part.includes(claimed.manual), '报告里照样列出模型提出的两段话：\n' + part);
-    assert.ok(part.includes(refusal), '报告里有设备原话：\n' + part);
+    assert.equal(caseCause(delivery.report ?? '', x), '设备拒绝了这条命令。');
+    assert.deepEqual((one as { model_claims?: { author_conflict?: unknown } } | undefined)?.model_claims?.author_conflict, claimed, 'delivery.json 里照样有模型提出的两段话');
   } finally {
     await bed.release(booked.run);
   }

@@ -50,7 +50,7 @@ Default judge is Plumb. Pass `"judge":"jev"` or `"judge":"model"` only on explic
 
 - `needs_decision`: Present `question` and `options[].label` verbatim without choosing; restart with chosen `booking`/`product` per `pass_back` keeping other args unchanged.
 - `stopped`: Report `reason` verbatim and keep the recorded results.
-- `done`: Send `reply` verbatim (counts, Excel path, one line per failure, report path, booking result) without extra tables or per-case repeats; if judge isn't Plumb, include `reviewed` notes. Empty `delivery` means no case reached execution and `reply` states why; the own words of the tool, the Hub or the model that stopped a case are in `excluded[].said` (with a delivery, also in `stopped` of the case in `delivery.json`).
+- `done`: Send `reply` verbatim (counts, Excel path, one sentence of root cause per case that did not pass, report path, booking result) without extra tables or per-case repeats; if judge isn't Plumb, include `reviewed` notes. Empty `delivery` means no case reached execution and `reply` states why; the own words of the tool, the Hub or the model that stopped a case are in `excluded[].said` (with a delivery, also in `stopped` of the case in `delivery.json`).
 
 Outside `needs_decision`, don't call `question`; subagents don't ask either—they look up what they can, decide the rest, and record decisions.
 
@@ -62,5 +62,5 @@ Outside `needs_decision`, don't call `question`; subagents don't ask either—th
 - Separate two per-case limits: (1) execution rework rounds (at most 3, code-enforced); (2) delivery verification distinct-plan budget (at most 3 distinct plan contents; re-runs don't count). Put stop reasons and untried hypotheses in report (`还没查清` if undetermined). Record unresolvable conflicts with the manual or a bound specification as `author_conflict` per `tools/delivery.md`. When runner contract lacks specs, report Hub's named missing facts (don't call unrecorded notes "Hub-named"). Hub acceptance doesn't prove full correctness.
 
 <reply_template>
-给用户看的文字：逐条一句，带测试用例 ID、标题和结论。结论只用“通过”、“未通过”、“没有得出结论”；模型自己的判断写明是模型的判断、未经确认，没有得出结论不写成通过或未通过；未通过或没有得出结论才写原因和下一步。原因只用本包 `functions/generated/vocabulary.ts` 中 `attribution` 轴经 `labelOf` 生成的中文标签，不另列词表或自造标签。证据放最后。内部引用、工具参数只进机读部分。
+给用户看的文字：没有通过的用例，每条只写编号、标题和一句根本原因，用 `reply` 里的原句，不补次数、步骤、引文和下一步。通过的只写条数。原因是模型的判断，这句话对全部用例只说一次。内部引用、工具参数只进机读部分。
 </reply_template>

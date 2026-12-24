@@ -286,7 +286,7 @@ export function summarize(index: Schedule, receipts: ReadonlyMap<number, readonl
   for (const row of index.scopes) {
     if (row.delivery === undefined) continue;
     if (row.delivery === null) {
-      results.push(...row.cases.map((autoid, n) => ({ autoid, title: null, status: 'unrun' as const, label: STATUS.unrun, cause: row.reasons?.[n] })));
+      results.push(...row.cases.map((autoid, n) => ({ autoid, title: null, status: 'unrun' as const, label: STATUS.unrun, cause: row.excluded?.find((one) => one.autoid === autoid)?.cause ?? row.reasons?.[n] })));
       continue;
     }
     const listed = receipts.get(row.slot);
@@ -300,7 +300,7 @@ export function summarize(index: Schedule, receipts: ReadonlyMap<number, readonl
   const reply = [
     `共 ${totals.cases} 条测试用例，分成 ${index.scopes.length} 个编译范围，做完 ${index.scopes.length - left.length} 个${counts ? '：' + counts : ''}${pending ? `；另有 ${pending} 条在还没有做完的编译范围里` : ''}。`,
     ...index.scopes.flatMap((row) => row.delivery === undefined ? [] : [`第 ${row.slot + 1} 个编译范围：${row.cases.length} 条测试用例，${row.delivery === null ? '没有生成自动化用例 Excel' : `交付目录 ${row.delivery}`}`]),
-    ...results.filter((one) => one.status !== 'accepted').map((one) => `- 测试用例 ${one.autoid}${one.title ? ' ' + one.title : ''}：${one.label}${one.cause ? '，' + one.cause : ''}`),
+    ...results.filter((one) => one.status !== 'accepted').map((one) => `- ${one.autoid}${one.title ? ' ' + one.title : ''}：${one.cause ?? `${one.label}。`}`),
     `各编译范围的交付记录：${INDEX}`,
   ].join('\n');
   return { totals, reply, delivery: SCOPES, files: ['index.json'], cases: results.map(({ autoid, title, status, label }) => ({ autoid, title, status, label })),

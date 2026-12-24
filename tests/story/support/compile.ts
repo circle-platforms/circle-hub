@@ -577,23 +577,10 @@ export interface CompileBed {
   close(): Promise<void>;
 }
 
-/** The part of a delivery report that is about one original case (its heading to the next heading). */
-export function caseSection(report: string, autoid: string): string {
-  const at = report.indexOf('### 测试用例 ' + autoid);
-  if (at < 0) return '';
-  const next = report.slice(at + 4).search(/\n#{2,3} /);
-  return report.slice(at, next < 0 ? report.length : at + 4 + next);
-}
-
-/** The part of a delivery report that speaks about the whole batch: what comes before the first section of a single case. */
-export function batchPart(report: string): string {
-  const at = report.indexOf('\n## ');
-  return at < 0 ? report : report.slice(0, at);
-}
-
-/** The sections of a delivery report (each from its heading to the next heading) that hold all of these texts. */
-export function sectionsHolding(report: string, texts: readonly string[]): string[] {
-  return report.split(/\n(?=#{1,3} )/).filter((section) => texts.every((text) => section.includes(text)));
+/** The sentence a delivery report has for a case that did not pass: the last cell of its row. Empty where the report has no row for it. */
+export function caseCause(report: string, autoid: string): string {
+  const row = report.split('\n').find((line) => line.startsWith(`| ${autoid} | `));
+  return row === undefined ? '' : row.slice(0, -2).split(' | ').at(-1)!;
 }
 
 /** The last line of a printout that is a JSON object, read; null when there is none. */

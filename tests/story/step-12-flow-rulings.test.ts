@@ -33,13 +33,13 @@ test('S12 a case that waits for a ruling through new manuals comes back after th
   assert.equal(caseIn(third).prior.length, 1, 'its writer has the last plan, the returns and the analysis');
 });
 
-test('S12 a compile whose only case waits for a ruling opens nothing when the manuals are published again, and says what it waits for', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
+test('S12 a compile whose only case waits for a ruling opens nothing when the manuals are published again, and says why the case fails', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
   const cases = standardCases(autoids(1)), first = await runCompileFlow(bed, { cases, fail: [{ batch: 1, at: 0, rounds: 1 }], conflict: true });
   assert.deepEqual([first.result.status, accepted(first)], ['done', 0], JSON.stringify(first.result));
   await bed.newerKnowledge();
   const plan = json(join(first.folder, 'pipeline.json')).plan_run, second = await runCompileFlow(bed, { cases, folder: first.folder });
   assert.equal(second.result.status, 'done', JSON.stringify(second.result));
-  assert.ok(String(second.result.reply).includes('测试用例与手册冲突'), String(second.result.reply));
+  assert.ok(String(second.result.reply).includes('：合成的手册不允许这个取值。'), String(second.result.reply));
   assert.equal(json(join(first.folder, 'pipeline.json')).plan_run, plan);
   assert.deepEqual(second.agents, []);
 });

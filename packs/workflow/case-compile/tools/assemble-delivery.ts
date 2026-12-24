@@ -13,9 +13,10 @@ import { isManaged } from '../functions/scope-delivery.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { deliveryEvidence, lastExecuted, type ExecutedWorkbook, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type Defects, type DeliveryGround, type Dispatch, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { deliveryEvidence, lastExecuted, type ExecutedWorkbook, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, CAUSE_BY_MODEL, caseRecord, causeLines, modelCauses, toReview, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type Defects, type DeliveryGround, type Dispatch, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
 import { stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
+import { readableSentence, RECORDED_CAUSE, stopCause } from '../functions/root-cause.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { quotesSpecification } from '../functions/generated/skills/failure-attribution/attribution/index.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -79,18 +80,29 @@ function noOutputNote(c: CaseView, sent: number, over: boolean): CaseNote {
   if (sent > 0) return {
     judged: `没有得出结论：这条测试用例写好了并交付测试执行 ${sent} 次，都没有交回设备输出。最后停下的原因（取自编译流水线的记录）：${reason}`,
     cause: `测试执行 ${sent} 次，都没有交回设备输出：${reason}`,
+    root_cause: RECORDED_CAUSE.no_output,
     remedy: '由测试环境管理员检查执行器为什么没有交回设备输出，处理后重新测试执行这一条。',
   };
   if (WAITS.has(c.stop_kind)) return {
     judged: `没有得出结论：${reason}。没有测试执行。`,
     cause: `没有测试执行：${reason}`,
+    root_cause: stopCause(c.stop_kind, c.stopped),
     remedy: over ? '这次编译的交付用测试执行次数已经用完，再启动也不会接着做这一条。还需要它时，请换一个工作目录单独编译这一条。' : '做完的内容都留着：原因消除后，在同一个工作目录里再启动一次编译，这一条从停下的地方接着做。',
   };
   return {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${reason}`,
     cause: `没有写成，没有测试执行：${reason}`,
+    root_cause: stopCause(c.stop_kind, c.stopped),
     remedy: `由用户决定：重新编译这一条，或这次不再编译它。${c.stopped === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
   };
+}
+/**
+ * Why a case that ran ends without a pass, where a check or a missing answer kept its next plan from running: what the analysis of its last run found, and where that settled nothing
+ * or is of a version without the sentence, what stopped it. Nothing for a case that no stop has ended.
+ */
+function causeAtEnd(c: CaseView, last: CaseNote | null): { root_cause?: string } {
+  const root_cause = last?.attribution === 'unattributed' ? undefined : last?.root_cause;
+  return root_cause !== undefined ? { root_cause } : c.stop_kind !== undefined || c.stopped !== undefined ? { root_cause: stopCause(c.stop_kind, c.stopped) } : {};
 }
 /** A case that has not run since the compile went on under a newer pack: its runs before that, and what the last analysis of them said. */
 function ranBeforeNote(c: CaseView, ran: number, last: CaseNote | null): CaseNote {
@@ -98,6 +110,7 @@ function ranBeforeNote(c: CaseView, ran: number, last: CaseNote | null): CaseNot
   return {
     judged: clipText(`没有得出结论：这条测试用例在换编译包以前测试执行过 ${ran} 次，换包以后没有再测试执行。停下的原因（取自编译流水线的记录）：${reason}${last ? `。当时模型的失败分析：${last.judged}` : ''}`, NOTE_CHARS),
     cause: `换编译包以后没有再测试执行：${reason}`,
+    ...causeAtEnd(c, last),
     remedy: last?.remedy ?? '由用户决定：处理停下的原因后重新编译这一条，或这次不再编译它。',
     ...(last?.attribution ? { attribution: last.attribution } : {}),
   };
@@ -163,6 +176,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     const note: CaseNote | null = latest === null && earlier === null ? null : earlier === null ? latest! : {
       judged: clipText(`${latest?.judged ?? '没有得出结论：最近一次测试执行没有得到可用的结果。'}${earlierWords(earlier.round, earlier.judged)}`, NOTE_CHARS),
       cause: latest?.cause ?? `最近一次测试执行没有得到可用的结果；${earlier.cause ?? '较早一轮未通过'}`,
+      ...(latest?.root_cause ?? earlier.root_cause ? { root_cause: latest?.root_cause ?? earlier.root_cause } : {}),
       remedy: latest?.remedy ?? earlier.remedy,
       ...(latest?.evidence === undefined ? {} : { evidence: latest.evidence }),
       ...(latest?.attribution ?? earlier.attribution ? { attribution: latest?.attribution ?? earlier.attribution } : {}),
@@ -179,10 +193,10 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     if (note) {
       // A case that has not run since the renewal: the round, the quotes and what they were to prove belong to runs this delivery does not hold, and a round without a run holds the delivery back.
       const { evidence: _quote, round: _round, author_conflict: _conflict, defect_candidate: _defect, ...words } = note, told = earlierRuns ? words : note;
-      candidates.push({ autoid, source: 'analysis', analysis: note, note: halted === null ? told : { ...told, judged: clipText(`${halted}。模型对上一轮测试执行的失败分析：${note.judged}`, NOTE_CHARS), cause: `${WAITS.has(c!.stop_kind) ? '返工后没有再次测试执行' : '返工的自动化用例没有写成'}：${stopReason(c!)}` } });
+      candidates.push({ autoid, source: 'analysis', analysis: note, note: halted === null ? told : { ...told, judged: clipText(`${halted}。模型对上一轮测试执行的失败分析：${note.judged}`, NOTE_CHARS), cause: `${WAITS.has(c!.stop_kind) ? '返工后没有再次测试执行' : '返工的自动化用例没有写成'}：${stopReason(c!)}`, ...causeAtEnd(c!, note) } });
       continue;
     }
-    if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '没有得出结论：用户要求这次先不编译这条测试用例，没有测试执行。', remedy: '由用户决定什么时候补编。' } }); continue; }
+    if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '没有得出结论：用户要求这次先不编译这条测试用例，没有测试执行。', root_cause: RECORDED_CAUSE.left_out, remedy: '由用户决定什么时候补编。' } }); continue; }
     let texts: string[] = [], sent = 0, last: Record<string, unknown> | undefined;
     for (const round of rounds) {
       const ran = (await rowsInRound(round)).get(autoid);
@@ -199,11 +213,14 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
       note: {
         judged: halted !== null ? halted : leftOut !== undefined ? `没有得出结论：这条在最近一次测试执行里通过，之后没有放进交付。原因（取自编译流水线的记录）：${leftOut}` : passed ? '没有得出结论：这条在最近一次测试执行里通过，但交付用的自动化用例 Excel 没有整份测试执行正确，尚不能交付。' : '没有得出结论：这条在最近一次测试执行里没有通过，失败分析没有交回可采用的结论。',
         cause: leftOut !== undefined ? `最近一次测试执行通过，之后没有放进交付：${leftOut}` : passed ? '最近一次测试执行通过，但交付用的自动化用例 Excel 没有整份测试执行正确，没有检查正确的交付用自动化用例 Excel。' : '最近一次测试执行没有通过，失败分析没有交回可采用的结论。',
+        ...(halted !== null || leftOut !== undefined ? causeAtEnd(c, null) : passed ? { root_cause: RECORDED_CAUSE.together } : {}),
         remedy: '由用户检查设备输出后决定下一步。',
         ...(evidence === undefined ? {} : { evidence }),
       },
     });
   }
+  // What a writer said of a case it left out is a model's word, although the program wrote it into the note.
+  const writersOwn = (autoid: string, { root_cause }: CaseNote): boolean => { const c = state.cases.find((row) => row.autoid === autoid); return c?.stop_kind === 'writer_skipped' && root_cause !== undefined && root_cause === readableSentence(c.stopped); };
   // A case that is delivered although an earlier round laid its failure on the device: the way round it is the author's to know. A round under an earlier pack counts too.
   const suspected: NonNullable<ReportInput['suspected']> = {};
   for (const c of state.cases) {
@@ -213,7 +230,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
       if (note && (note.defect_candidate || note.attribution === 'target_side')) (suspected[c.autoid] ??= []).push({ ...(note.round === undefined ? {} : { round: note.round }), judged: note.judged });
     }
   }
-  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })), suspected, defects: Object.fromEntries(state.cases.flatMap((c) => (c.excluded === CLOSING.device_defect && c.defect ? [[c.autoid, c.defect]] : []))), ran_before: ranBefore, claims_by_program: Object.fromEntries(candidates.map((row) => [row.autoid, programTexts(row.note, row.analysis)] as const).filter(([, texts]) => texts.length)), stopped: Object.fromEntries(state.cases.filter((c) => c.stopped !== undefined && wanted.includes(c.autoid)).map((c) => [c.autoid, { ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped! }])) };
+  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })), suspected, defects: Object.fromEntries(state.cases.flatMap((c) => (c.excluded === CLOSING.device_defect && c.defect ? [[c.autoid, c.defect]] : []))), ran_before: ranBefore, claims_by_program: Object.fromEntries(candidates.map((row) => [row.autoid, programTexts(row.note, row.analysis).filter((text) => text !== 'root_cause' || !writersOwn(row.autoid, row.note))] as const).filter(([, texts]) => texts.length)), stopped: Object.fromEntries(state.cases.filter((c) => c.stopped !== undefined && wanted.includes(c.autoid)).map((c) => [c.autoid, { ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped! }])) };
 }
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 export function hubDocument(bytes: Uint8Array): unknown {
@@ -261,22 +278,20 @@ export function lineageKeyOf(sources: unknown): string | null {
   return bound('recomposition_run') ?? bound('recomposition_result') ?? bound('subject') ?? null;
 }
 const lineageKey = (run: Record<string, unknown>) => lineageKeyOf(run.sources);
+/** Said of a case.xlsx that is put together from workbooks that ran apart. */
+const COMPOSED_REPLY = '这份 Excel 由几份分别执行通过的 Excel 合成，合成后没有再执行。';
 export function replyText(out: string, files: string[], cases: CaseOutcome[], input: ReportInput): string {
   const at = (name: string): string => join(out, name);
-  const others = cases.filter((outcome) => outcome.status !== 'accepted');
-  const drafted = cases.filter((outcome) => outcome.status === 'accepted').map((outcome) => input.checkpoints?.[outcome.autoid]?.length ?? 0).filter((count) => count > 0);
-  const rewritten = rewriteCounts(input);
+  const failures = causeLines(input, cases), review = toReview(input).all.length;
   return [
     resultLine(input),
-    ...(input.judge ? [judgeLine(input.judge, input.fidelityJudges)] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
-    ...(files.includes('case.xlsx') ? [...files.filter(name => /^case(?:-[0-9]+)?\.xlsx$/.test(name)).map(name => `自动化用例 Excel：${at(name)}`), ...(input.composedHead ? [input.composedHead[0]] : [])] : ['没有生成成功的用例，没有自动化用例 Excel。']),
-    ...(others.length ? ['', `失败的 ${others.length} 条：`, ...others.map((outcome) => `- ${caseConclusion(input, outcome, 'cause')}`), ''] : []),
-    ...(drafted.length ? [`生成成功的用例里有 ${drafted.length} 条含模型拟定的检查点（共 ${drafted.reduce((sum, count) => sum + count, 0)} 处），建议复核，逐项见交付报告。`] : []),
-    ...(rewritten.cases ? [`有 ${rewritten.cases} 条用例含模型改写的步骤（共 ${rewritten.steps} 处），未经作者确认，建议复核，逐项见交付报告。`] : []),
-    ...(others.length && files.includes(REPORT_FILES.unsuccessful) ? [`失败用例的详细说明：${at(REPORT_FILES.unsuccessful)}`] : []),
-    ...(files.includes('unsuccessful_cases.xlsx') ? [`失败用例的 Excel（未经测试执行）：${at('unsuccessful_cases.xlsx')}`] : []),
-    ...files.filter((name) => /^unsuccessful-[0-9]+\.xlsx$/.test(name)).map((name) => `失败用例的 Excel（最后一次测试执行用的）：${at(name)}`),
+    ...(files.includes('case.xlsx') ? files.filter((name) => /^case(?:-[0-9]+)?\.xlsx$/.test(name)).map((name) => `自动化用例 Excel：${at(name)}`) : ['没有用例通过，所以没有自动化用例 Excel。']),
+    ...(input.composedHead && files.includes('case.xlsx') ? [COMPOSED_REPLY] : []),
+    ...(failures.length ? ['', `没有通过的 ${failures.length} 条：`, ...failures, '', ...(modelCauses(input) ? [CAUSE_BY_MODEL] : [])] : []),
+    ...(review ? [`通过的用例里有 ${review} 条请您复核，理由在交付报告里。`] : []),
+    ...(files.includes('unsuccessful_cases.xlsx') ? [`没有通过的用例的 Excel（没有执行过）：${at('unsuccessful_cases.xlsx')}`] : []),
+    ...files.filter((name) => /^unsuccessful-[0-9]+\.xlsx$/.test(name)).map((name) => `没有通过的用例最后一次执行用的 Excel：${at(name)}`),
     `交付报告：${at(REPORT_FILES.report)}`,
   ].join('\n');
 }
@@ -608,7 +623,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     }
     const audited = auditPasses(dispatches, hits).map(d => ({ ...d, rows: d.rows.map(row => missingOutputs.has(auditKey(d.run, row.item)) ? {
       ...row, reported_verdict: row.verdict, verdict: 'inconc',
-      missing_fact: '原始期望或设备输出尚未核实，未计入交付',
+      missing_fact: '设备输出没有核实，不能算通过',
     } : row) }));
     dispatches.splice(0, dispatches.length, ...audited);
     const reached = (row: JobRow) => Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0;
@@ -710,7 +725,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       const last = outcome.history.at(-1); const found = last?.log ? /^src:([0-9a-f]{64})$/.exec(last.log) : null;
       if (!last || !found) continue;
       try { const bytes = await getRetrying(`${origin}/run-export/${last.run}/sources/${found[1]}`, bearer, sourceRetry); if (sha256(bytes) !== found[1]) failCall('temporarily_unavailable', '设备输出与保存的原件不一致', '请维护者恢复与原摘要一致的设备输出原件后重试'); logs[outcome.autoid] = { reference: last.log!, job: last.job, text: new TextDecoder('utf-8').decode(bytes) }; }
-      catch (error) { if (error instanceof CallFailure) throw error; logs[outcome.autoid] = { reference: last.log!, job: last.job, text: null, withheld: error instanceof HubReplyError && error.status === 403 ? '没有读取这份设备输出的权限' : '没有取得已核验的设备输出原件，缺少来源读取结果' }; }
+      catch (error) { if (error instanceof CallFailure) throw error; logs[outcome.autoid] = { reference: last.log!, job: last.job, text: null, withheld: error instanceof HubReplyError && error.status === 403 ? '没有读取这份设备输出的权限' : '没有取得设备输出的原件' }; }
     }
     const deviceTexts: Record<string, string[]> = {}, syntaxRejected = new Map<string, boolean>();
     for (const outcome of assembly.cases.filter((c) => c.status !== 'accepted')) {
@@ -888,7 +903,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       incomplete: hints.length > 0,
       closings: Object.fromEntries((Object.keys(CLOSING) as Array<keyof typeof CLOSING>).map((closing) => [closing, assembly.cases.filter((c) => c.closing === closing).length])),
       artifacts: input.artifacts,
-      cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], verdict: caseVerdict(c), disposition: caseDisposition(c), anomaly_classification: caseAnomalyClassification(c, notes), ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing], rounds: c.rounds, audit_rounds: c.audit_rounds, unwritten_rounds: c.unwritten_rounds } : {}), ...(c.missing ? { missing: c.missing } : {}), ...(c.basis ? { basis: c.basis } : {}), ...(notes.cases[c.autoid] ? { model_claims: { ...notes.cases[c.autoid], ...(!c.history.length ? { round: undefined } : {}) } } : {}), ...(c.claims_by_program ? { claims_by_program: c.claims_by_program } : {}), ...(made?.stopped[c.autoid] ? { stopped: made.stopped[c.autoid] } : {}), ...(c.pending?.length ? { pending: c.pending, reenter: true } : {}), ...(c.not_executed?.length ? { not_executed: c.not_executed } : {}), ...(c.conflict ? { conflict: c.conflict } : {}), ...(c.defect ? { defect: c.defect } : {}), ...(c.unsupported ? { unsupported: c.unsupported } : {}), ...(userRulings[c.autoid]?.length?{user_rulings:userRulings[c.autoid]}:{}),...(checkpoints[c.autoid]?.length?{model_checkpoints:checkpoints[c.autoid]}:{}), ...(rewrites[c.autoid]?.length ? { model_rewrites: rewrites[c.autoid] } : {}), ...(replaced[c.autoid]?.length ? { address_replacements: replaced[c.autoid] } : {}), ...(claimed[c.autoid]?.length ? { address_claims: claimed[c.autoid] } : {}), ...(unmet[c.autoid]?.length ? { unmet_preconditions: unmet[c.autoid] } : {}), dispatches: c.history.map((h) => ({ run: h.run, job: h.job, verdict: h.verdict, reported_verdict: h.reported_verdict ?? h.verdict, label: terminalLabel(h.verdict), ...(h.report_check ? { report_check: h.report_check } : {}), ...(h.audit ? { audit: h.audit } : {}), ...(h.qualifier ? { qualifier: h.qualifier } : {}), ...(h.accepted_as_fact === undefined ? {} : { accepted_as_fact: h.accepted_as_fact }), ...(h.missing_facts ? { missing_facts: h.missing_facts } : {}), ...(h.missing_fact ? { missing_fact: h.missing_fact } : {}), ...(h.next_action ? { next_action: h.next_action } : {}) })) })),
+      cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], verdict: caseVerdict(c), disposition: caseDisposition(c), anomaly_classification: caseAnomalyClassification(c, notes), ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing], rounds: c.rounds, audit_rounds: c.audit_rounds, unwritten_rounds: c.unwritten_rounds } : {}), ...(c.missing ? { missing: c.missing } : {}), ...(c.basis ? { basis: c.basis } : {}), ...caseRecord(input, c), ...(notes.cases[c.autoid] ? { model_claims: { ...notes.cases[c.autoid], ...(!c.history.length ? { round: undefined } : {}) } } : {}), ...(c.claims_by_program ? { claims_by_program: c.claims_by_program } : {}), ...(made?.stopped[c.autoid] ? { stopped: made.stopped[c.autoid] } : {}), ...(c.pending?.length ? { pending: c.pending, reenter: true } : {}), ...(c.not_executed?.length ? { not_executed: c.not_executed } : {}), ...(c.conflict ? { conflict: c.conflict } : {}), ...(c.defect ? { defect: c.defect } : {}), ...(c.unsupported ? { unsupported: c.unsupported } : {}), ...(userRulings[c.autoid]?.length?{user_rulings:userRulings[c.autoid]}:{}),...(checkpoints[c.autoid]?.length?{model_checkpoints:checkpoints[c.autoid]}:{}), ...(rewrites[c.autoid]?.length ? { model_rewrites: rewrites[c.autoid] } : {}), ...(replaced[c.autoid]?.length ? { address_replacements: replaced[c.autoid] } : {}), ...(claimed[c.autoid]?.length ? { address_claims: claimed[c.autoid] } : {}), ...(logins[c.autoid]?.length ? { accounts_of_environment: logins[c.autoid] } : {}), ...(unmet[c.autoid]?.length ? { unmet_preconditions: unmet[c.autoid] } : {}), dispatches: c.history.map((h) => ({ run: h.run, job: h.job, verdict: h.verdict, reported_verdict: h.reported_verdict ?? h.verdict, label: terminalLabel(h.verdict), ...(h.log ? { log: h.log } : {}), ...(h.execution_contexts ? { execution_contexts: h.execution_contexts } : {}), ...(h.report_check ? { report_check: h.report_check } : {}), ...(h.audit ? { audit: h.audit } : {}), ...(h.qualifier ? { qualifier: h.qualifier } : {}), ...(h.accepted_as_fact === undefined ? {} : { accepted_as_fact: h.accepted_as_fact }), ...(h.missing_facts ? { missing_facts: h.missing_facts } : {}), ...(h.missing_fact ? { missing_fact: h.missing_fact } : {}), ...(h.next_action ? { next_action: h.next_action } : {}) })) })),
     };
     outputs.push({ name: REPORT_FILES.summary, bytes: json(summary) });
     if (keptInput !== null) outputs.push({ name: REPORT_FILES.input, bytes: keptInput });

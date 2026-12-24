@@ -248,7 +248,7 @@ test('the inputs of the scopes become one: the cases in the order of the selecti
   assert.deepEqual(cases.map((c) => [c.autoid, c.status]), [[A, 'accepted'], [B, 'failed'], [C, 'accepted'], [D, 'failed'], [E, 'unrun']]);
   assert.deepEqual(cases.map((c) => c.history.map((row) => row.ordinal)), [[1], [2], [3], [4], []], 'the second scope numbers its test executions after the two of the first');
   assert.deepEqual(cases[3].not_executed?.map((row) => row.ordinal), [3]);
-  assert.deepEqual(cases[4], { autoid: E, status: 'unrun', history: [], unwritten: true, claims_by_program: ['judged', 'cause', 'remedy'] });
+  assert.deepEqual(cases[4], { autoid: E, status: 'unrun', history: [], unwritten: true, claims_by_program: ['judged', 'cause', 'root_cause', 'remedy'] });
   assert.deepEqual(merged.assembly.totals, { cases: 5, accepted: 2, failed: 2, unsettled: 0, unrun: 1 });
   assert.deepEqual(merged.assembly.unsuccessful, { items: [B, D], sources: { [B]: { plan_run: RUN(21), run: RUN(1) }, [D]: { plan_run: RUN(22), run: RUN(2) } } });
   assert.equal(merged.assembly.pass, PASS_C);
@@ -282,7 +282,7 @@ test('the reports are made from the one input like from any other: every case is
   assert.equal((junitXmlReport(merged).match(/<testcase /g) ?? []).length, 5);
   const failures = unsuccessfulReport(merged), report = deliveryReport(merged);
   for (const id of [B, D, E]) { assert.ok(failures.includes(id), id); assert.ok(report.includes(id), id); }
-  assert.ok(report.includes('。原因（程序检查）：没有写成，没有测试执行：流水线停下：') && report.includes('。原因（模型的分析）：c。'), report);
+  for (const text of [failures, report]) assert.ok(text.includes(`| ${E} | ${titles[E]} | 没有写出能通过检查的自动化用例。 |\n\n`) || text.endsWith(`| ${E} | ${titles[E]} | 没有写出能通过检查的自动化用例。 |\n`), text);
 });
 
 test('what the scopes say per case is joined, what is counted is added, and what belongs to one delivery directory is dropped', () => {
@@ -332,7 +332,7 @@ test('scopes that do not add up to the selection are refused with the case', () 
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 const PARTS = [{ scope: 1, items: [A, B], path: 'delivery-4/case-1.xlsx' }, { scope: 2, items: [C, D, E], path: 'compile-scopes/2/delivery-1/case.xlsx' }, { scope: 3, items: [X, '99', '98', '97'], path: 'compile-scopes/3/delivery-2/case.xlsx' }];
-test('the head says how case.xlsx was made: one line for each executed workbook with the path where it stays, and no run number or digest', () => {
+test('the list of files says how case.xlsx was made: one line for each executed workbook with the path where it stays, and no run number or digest', () => {
   const lines = compositionLines({ parts: PARTS });
   for (const part of PARTS) {
     const named = lines.filter((line) => line.includes(part.path));
@@ -407,12 +407,13 @@ test('a case of a scope without a delivery keeps in delivery.json what the one w
   const [one, two] = finalCases(input, [], row.excluded) as Array<{ stopped?: unknown; model_claims: { remedy: string }; claims_by_program?: string[] }>;
   assert.deepEqual([one!.stopped, two!.stopped], [{ kind: 'no_session', said: 'no managed session for segment-b' }, undefined]);
   assert.deepEqual([one, two].map((made) => made!.model_claims.remedy.includes('delivery.json')), [true, false]);
-  assert.deepEqual([one, two].map((made) => made!.claims_by_program), Array(2).fill(['judged', 'cause', 'remedy']));
+  assert.deepEqual([one, two].map((made) => made!.claims_by_program), Array(2).fill(['judged', 'cause', 'root_cause', 'remedy']));
+  assert.equal((one as { root_cause?: string }).root_cause, '测试环境没有这条用例需要的分区或账号。');
 });
 
 test('the note of a case that was never written carries the reason the pipeline recorded, without a record number', () => {
   const note = unwrittenNote(`停下了，见 ${RUN(7)} 和 src:${HEX('1')}\n第二行`);
-  assert.deepEqual(Object.keys(note).sort(), ['cause', 'judged', 'remedy']);
+  assert.deepEqual(Object.keys(note).sort(), ['cause', 'judged', 'remedy', 'root_cause']);
   for (const text of Object.values(note)) assert.ok(typeof text === 'string' && !/run_[a-z0-9]{26}|src:[0-9a-f]{64}|\n/.test(text));
   assert.notDeepEqual(unwrittenNote(''), unwrittenNote('另一个原因'), 'a reason that was not recorded is not another reason');
 });
@@ -426,7 +427,7 @@ test('the receipt names the report input the scope kept and its digest, or says 
   for (const bad of [{ file: 'delivery_report.md', sha256: HEX('a') }, { file: 'delivery-input.json', sha256: 'abc' }, 'delivery-input.json', null]) assert.throws(() => readScopeReceipt(receiptOf([d], { input: bad }), REF), refused(RECEIPT_PATH));
 });
 
-test('the head of a merged case.xlsx stands in place of the line of a workbook that ran as a whole', () => {
+test('the lines of a merged case.xlsx stand in place of the line of a workbook that ran as a whole', () => {
   const { args } = scenario();
   const merged = mergeReportInputs(args), plain = { ...merged, composedHead: undefined };
   const said = deliveryReport(merged), unsaid = deliveryReport(plain);
