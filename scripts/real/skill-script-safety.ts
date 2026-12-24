@@ -46,9 +46,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/assemble-scopes.ts',
   operation: 'rename', call: 'rename(temp, out)',
-  snippetSha256: 'fe15760ca81f81d80e9f550a22e25f76651bae5c750ee1831ef2befe25250889',
+  snippetSha256: '7d1204758f7d3a6123052b64c10c71dc140199ae2fdc346d688e85d7a23f8c75',
   reviewer: 'Claude', date: '2026-12-23',
-  reason: '最终交付先写入 compile-scopes/final-reads/output.tmp 的新目录并记录全部文件摘要，再将该目录改名为固定相对路径 delivery-final。已有交付先走恢复分支，不删除它，也不创建链接。2026-12-23 复核：同一函数里把没有写成的用例停下时的原话一起带进最后的 delivery.json；rename 调用本身没有变。',
+  reason: '最终交付先写入 compile-scopes/final-reads/output.tmp 的新目录并记录全部文件摘要，再将该目录改名为固定相对路径 delivery-final。已有交付先走恢复分支，不删除它，也不创建链接。2026-12-23 复核：同一函数里把没有写成的用例停下时的原话一起带进最后的 delivery.json；rename 调用本身没有变。2026-12-24 复核（决定 403）：同一函数里不再合成一份 Excel，执行通过的各份原样写入同一个临时目录，文件名固定为 case.xlsx、case-1.xlsx 等；rename 调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/check-plan.ts',
   operation: 'node:child_process.spawnSync', call: "spawnSync('python3', ['-I', '-c', PYTHON_CHECK, ...(module !== undefined && /^[A-Za-z_]\\w*$/.test(module) ? [module] : [])], { input: program, encoding: 'utf8', timeout: 10_000 })",
