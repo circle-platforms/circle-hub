@@ -100,6 +100,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   // dealt with when its batch has its turn. The same plan runs three times at most without a conclusion.
   const judgedWrong = new Set<string>(), noVerdict = new Map<string, number>(), asksOfRun = new Map<string, number>(), lostNow = new Set<string>(), readBefore = new Set<string>(), planIn = new Map<string, string>();
   const planOf = (k: string, plan: string): string => `${version} ${k} ${writerOf(plan)}`;
+  /** What the last run of each plan said of it, by the case and its writer. */
+  const saidOf = new Map<string, string>();
 
   const w = await makeWorld({
     cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true, pack: () => `x@${version}`, quoted: { author: AUTHOR, root: ROOT, entries: [entryOf(NOT_SUPPORTED), entryOf(RANGE)], specification: SPECIFIED },
@@ -133,7 +135,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       const again = readBefore.has(run); readBefore.add(run);
       for (const row of rows) {
         const k = caseOf(row.item), plan = planIn.get(row.item)!;
-        last.set(k, row.verdict);
+        last.set(k, row.verdict); saidOf.set(plan.slice(plan.indexOf(' ') + 1), row.verdict);
         if (row.verdict !== 'none' || kept().volume) { noVerdict.delete(plan); continue; }
         if (again) continue;
         const times = (noVerdict.get(plan) ?? 0) + 1; noVerdict.set(plan, times); met.add('a run without a conclusion');
@@ -158,6 +160,13 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     },
     gate: (tool, args) => {
       const done = (value: object) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
+      if (tool === 'task-brief.ts' && flagOf(args, '--role') === 'write') {
+        const k = caseOf(flagOf(args, '--case')), returns = args.includes('--prior-returns') ? flagOf(args, '--prior-returns').split(',') : [], file = flagOf(args, '--out'), verdict = existsSync(file) ? saidOf.get(`${k} ${writerOf(readFileSync(file, 'utf8'))}`) : undefined;
+        const held = args.includes('--held') ? flagOf(args, '--held') : undefined, is = verdict === undefined ? 'new' : verdict === 'pass' ? 'passed' : verdict === 'none' ? 'silent' : 'ran';
+        if (new Set(returns).size !== returns.length) wrong.push(`the writer of ${k} is given one run as two rounds: ${returns.join(', ')}`);
+        if (held !== undefined && held !== is) wrong.push(`the writer of ${k} is told that the plan it has is ${held}, and by its runs it is ${is}`);
+        if (held !== undefined) met.add(`a writer has a plan that is ${held}`);
+      }
       if (tool === 'fidelity-plumb.ts') { const plans = flagOf(args, '--plans'); for (const name of readdirSync(plans)) if (name.endsWith('.json') && !readJson(join(plans, name))?.fidelity) writeFileSync(join(flagOf(args, '--briefs'), name.replace('.json', '.12345678.brief.json')), '{}'); return done({ ok: true }); }
       if (tool === 'fidelity-apply.ts') {
         const plans = flagOf(args, '--plans'), briefs = flagOf(args, '--briefs'), verdict = readdirSync(briefs).find((name) => name.endsWith('.verdict.json')), name = verdict?.replace(/\..*$/, '.json');
@@ -263,5 +272,5 @@ test('whatever the user writes in scope.md of the failure of a case, and wheneve
   }
   assert.deepEqual(wrong, []);
   // Of numbers that someone asks for nothing is asked but that nothing is wrong.
-  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a request', 'a case is out although the user has decided on it']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
+  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a request', 'a writer has a plan that is silent', 'a case is out although the user has decided on it']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
 });

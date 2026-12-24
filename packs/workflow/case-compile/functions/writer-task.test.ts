@@ -136,7 +136,7 @@ test('a rework says what its file holds and what the last run showed, and when a
 
 test('a plan that passed in the last run is said to have passed: the failures stand as earlier rounds, and a plan no device has run is not called that of a round', () => {
   const failed = (n: number) => ({ round: n, planSource: `r${n}/01.json`, plan: null, deviceEvidence: { round: n, verdict: 'fail', syntaxRejected: [], executionRefused: [], stepExcerpts: [], anomalyLines: [], sessionFiles: {}, logFile: null }, gateRefusals: [], errorSignatures: [], attribution: { round: n, sourceFile: `n${n}`, confidence: 'hypothesis', judged: '未通过', remedy: '换一个写法', label: 'producer_error', evidenceQuotes: [] } }) as unknown as PriorRoundRecord;
-  const text = (was: 'passed' | 'ran' | 'new', passed?: string[]) => writerTask({ round: 3, rounds: [failed(1), failed(2)], held: { form: 'draft', beside: [], was }, note: '审核退回：合成', ...(passed ? { passed } : {}) });
+  const text = (was: 'passed' | 'ran' | 'silent' | 'new', passed?: string[]) => writerTask({ round: 3, rounds: [failed(1), failed(2)], held: { form: 'draft', beside: [], was }, note: '审核退回：合成', ...(passed ? { passed } : {}) });
   const back = text('passed', ['## The last run: pass', '- log deliver-1/log.txt, plan deliver-1/01.json']);
   assert.ok(back.includes('It holds the plan that passed in the last run, as its writer left it, for you to change.'), back);
   assert.deepEqual(sections(back).slice(0, 4), ['What this case has to show', 'Why it comes to you', 'The last run: pass', 'Earlier rounds of this case']);
@@ -146,6 +146,9 @@ test('a plan that passed in the last run is said to have passed: the failures st
   const other = text('new');
   assert.ok(other.includes('## The last run (round 2): fail') && !other.includes('A plan that is left unchanged is not run again.'), 'what becomes of the plan that ran says nothing of the one in the file');
   assert.ok(text('ran').includes('It holds the plan of round 2, as its writer left it'));
+  // The plan in the file has run since, and that run says nothing of it. The one before is of another plan.
+  const silent = text('silent');
+  assert.ok(silent.includes('It holds a plan whose last run came to no conclusion, as its writer left it') && silent.includes('## The last run that came to a conclusion (round 2): fail') && !silent.includes('is not run again'), silent);
 });
 
 // The second writer after such an audit read "The last run: pass ... Every check of the plan held", and nothing of what the audit had found: the plan that was written in between had not run.

@@ -154,8 +154,8 @@ export const CELL_RULE = `How a cell is taken: ${(['blocks[].table', 'blocks[].c
 export const OWN_LINES = /Fail Num|check point num|^(?:syntax_rejected|execution_refused)\[/;
 export const passLine = (evidence: DeviceReturnEvidence): string | null => (evidence.passReview ? `${evidence.passReview.where}: ${evidence.passReview.line}`.trim() : null);
 
-/** sessions: what was returned of each session, by its name. another: the writer's file holds another plan than the one that ran, so the numbers of its steps are not those of the run. asSent: it holds that plan as it was sent, with the steps that the program added. */
-export interface LastRun { record: PriorRoundRecord; log: string | null; sessions?: Readonly<Record<string, string>>; another?: boolean; asSent?: boolean }
+/** sessions: what was returned of each session, by its name. another: the writer's file holds another plan than the one that ran, so the numbers of its steps are not those of the run. silent: that other plan has run since, and came to no conclusion. asSent: it holds that plan as it was sent, with the steps that the program added. */
+export interface LastRun { record: PriorRoundRecord; log: string | null; sessions?: Readonly<Record<string, string>>; another?: boolean; silent?: boolean; asSent?: boolean }
 
 /**
  * What the seconds count from. A long log comes back without its beginning, and the first step it has is then in the middle of the plan: told that the seconds count from the first step, writers took
@@ -167,10 +167,10 @@ function clockWords(steps: readonly RunStep[], times: ReadonlyMap<number, number
 }
 
 /** The last run of the case as a section of its next writer's task. */
-export function lastRoundLines({ record, log, sessions = {}, another = false, asSent = false }: LastRun): string[] {
+export function lastRoundLines({ record, log, sessions = {}, another = false, silent: since = false, asSent = false }: LastRun): string[] {
   const evidence = record.deviceEvidence, plan = record.plan, out: string[] = [];
   if (evidence) {
-    out.push(`## The last run (round ${record.round}): ${evidence.verdict}`);
+    out.push(`## The last run${since ? ' that came to a conclusion' : ''} (round ${record.round}): ${evidence.verdict}`);
     if (evidence.notExecuted) out.push(`It was not carried out: ${oneLine(evidence.notExecuted.reason)}`);
     // In a file with the sent plan a step has its place there: counted without the program's own, the first query of one was step 23 here and 24 in the file.
     const steps = (plan ? stepsOf(plan) : []).map((step) => (asSent && !plan!.isBlocks && step.own !== null ? { ...step, own: String(step.at) } : step)), numbers = numbered(log ?? '', steps), failures = failuresOf(log, steps, numbers), failed = new Set(failures.flatMap((one) => one.check ?? []));

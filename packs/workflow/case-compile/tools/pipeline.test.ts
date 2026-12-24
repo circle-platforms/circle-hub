@@ -3612,6 +3612,63 @@ test('a ruling on a case that is out for another reason is taken in at the next 
   assert.equal((await at()).ruled_since, undefined);
 });
 
+// On 2026-12-24 the history of such a case had its last run twice, once as the round of a plan that no device had run, and its writer was not told what the audit had found.
+test('a case that has ended without a run, or without a conclusion, since its last failure comes back with its history as it is: a decision of the user, or a renewal, does not give it that run a second time', async () => {
+  const FOUND = 'An independent audit sent the plan of this case back: change what it names and keep the rest.\n- synthetic finding';
+  const ended = async () => {
+    const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'fail' }]), [a, b, c] = state.cases as [CaseState, CaseState, CaseState];
+    await writeFile('open-compile.json', JSON.stringify(OPENED));
+    await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+    for (const row of [b, c]) { await writeFile(join('cases', row.k, 'plan', `${row.k}.json`), `{"plan":"${row.k} round 2"}`); await next(state, `编写 ${row.k}`, gates(t.run)); }
+    // The audits of the second end its round. The plan of the third runs three times, and no run comes to a conclusion.
+    Object.assign(b, { stage: 'excluded', excluded: STOPS.audit_refused, carry: FOUND, audit_rounds: 1 }); delete b.ready_sha256;
+    for (let n = 1; n <= MAX_ROUNDS; n++) {
+      const dir = join(dirname(state.plan_dir), 'returns-1');
+      await returned(dir, [{ item: c.autoid, verdict: 'none' }]); await rework(state, writtenOpen(state), dir, undefined, gates(t.run));
+    }
+    assert.match(c.excluded!, /^同一份自动化用例 3 次测试执行都没有得出结论/);
+    assert.deepEqual([b, c].map((row) => row.prior!.map((one) => one.returns)), [['returns-1'], ['returns-1']]);
+    if (state.volume) { const dir = join(dirname(state.plan_dir), 'returns-1'); await returned(dir, [{ item: a.autoid, verdict: 'pass' }]); await rework(state, writtenOpen(state), dir, undefined, gates(t.run)); }
+    const task = (row: CaseState, name: string) => { const call = t.calls.findLast((one) => one.tool === 'case-compile/task-brief.ts' && one.args.includes('write') && one.args.includes(row.autoid)); return call && flagOf(call.args, name); };
+    return { state, t, b, c, task };
+  };
+  const decided = await ended(), DECIDED = 'The user has decided on this case since it was left out, and it is worked on again with new rounds. The decision is in the task file';
+  await writeFile('scope.md', `# 使用者原话，由主会话记录\n${[decided.b, decided.c].map((row) => `\n## 用例 ${row.autoid}\n\n用户决定：按用例原句测试。\n`).join('')}`);
+  const planOfCase = (row: CaseState) => readFileSync(join('cases', row.k, 'plan', `${row.k}.json`), 'utf8'), before = [decided.b, decided.c].map(planOfCase);
+  await takeUp(decided.state, writtenOpen(decided.state), {}, gates(decided.t.run));
+  assert.deepEqual([decided.b, decided.c].map(planOfCase), before, 'each writer goes on from the plan its case has');
+  for (const [row, held, note] of [[decided.b, 'new', `${DECIDED}. ${FOUND}`], [decided.c, 'silent', DECIDED]] as const) {
+    assert.deepEqual([row.stage, row.prior!.map((one) => one.returns), decided.task(row, '--prior-returns'), decided.task(row, '--held'), decided.task(row, '--note')], ['writing', ['returns-1'], 'returns-1', held, note]);
+  }
+  // What its writer leaves is another plan, which has not run.
+  await writeFile(join('cases', '02', 'plan', '02.json'), '{"plan":"02 round 3"}'); await next(decided.state, '编写 02', gates(decided.t.run));
+  assert.equal(decided.c.unsettled_rounds, undefined);
+
+  // Nobody has found anything against a plan that came to no conclusion: a newer version of the pack takes it along as it is.
+  const renewed = await ended(), writers = renewed.t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes(renewed.c.autoid)).length;
+  await renew(renewed.state, { ...writtenOpen(renewed.state), plan_run: renewed.state.plan_run }, {}, gates(renewed.t.run));
+  assert.deepEqual([renewed.c.stage, renewed.c.gave_up, renewed.c.prior!.length, renewed.t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes(renewed.c.autoid)).length - writers], ['ready', undefined, 1, 0]);
+  assert.equal(renewed.b.prior!.length, 1);
+});
+
+test('a case whose ruling came while its writer was at work, and is withdrawn before a renewal, is written again from the draft it has and with what its writer was told', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), [, b] = state.cases as [CaseState, CaseState, CaseState];
+  await writeFile('open-compile.json', JSON.stringify(OPENED));
+  await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+  const told = b.carry; assert.ok(told);
+  await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"01 begun"}');
+  ruledOn(b); await resume(state, gates(t.run));
+  await reopen(state, writtenOpen(state), undefined, gates(t.run));
+  assert.deepEqual([b.stage, b.excluded], ['excluded', CLOSING.ruled_defect]);
+  await writeFile('scope.md', '');
+  await renew(state, { ...writtenOpen(state), plan_run: state.plan_run }, {}, gates(t.run));
+  const task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write') && call.args.includes(b.autoid))!.args;
+  assert.deepEqual([b.stage, b.prior!.map((one) => one.returns), flagOf(task, '--held')], ['writing', ['returns-1'], 'new']);
+  assert.match(flagOf(task, '--note')!, /^The user had ruled that the failure of this case is a defect of the device, and has withdrawn that\./);
+  assert.ok(flagOf(task, '--note')!.endsWith(told), flagOf(task, '--note'));
+  assert.equal(readFileSync(join('cases', '01', 'plan', '01.json'), 'utf8').trim(), '{"plan":"01 begun"}');
+});
+
 test('a renewal before the rework of the round that is back leaves a conflict with a specification that two analyses have named to a ruling too, and writes the case again where scope.md holds one; any other conflict waits when no round is left', async (t) => {
   const { createServer } = await import('node:http'), { RETURNS_FORMAT } = await import('../functions/returns-format.ts');
   const MERGE = `run_01${'b'.repeat(24)}`, plan = `run_01${'a'.repeat(24)}`, root = 'c'.repeat(64), workbook = 'e'.repeat(64), author = '配置合成间隔 61', stated = '间隔只可取 1 到 60', reference = `tree:${root}/manual/interval@${'1'.repeat(64)}`;
