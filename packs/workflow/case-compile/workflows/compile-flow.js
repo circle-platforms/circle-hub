@@ -770,7 +770,7 @@ async function compile() {
       if (at === before) return
       before = at
       if (s.merge.run === null) {
-        if (!out) log(s.merge.unwritten ? '设备空着，第 ' + batch + ' 批先上机，不等还在写的 ' + s.merge.unwritten.join('、') + '：写好以后单独跑' : '第 ' + batch + ' 批的用例都写好了：先上机，其余的接着编写')
+        if (!out) log(s.merge.unwritten ? '设备空着，第 ' + batch + ' 批先上机，不等还在写的 ' + s.merge.unwritten.join('、') + '：写好以后单独跑' : '第 ' + batch + ' 批没有还在写的用例了：先上机，其余的接着编写')
         if (await mergeSegmented(h, s, await plansFor(h, s, true), s.merge.dir, batch) !== null) return
       } else if (pendingResidueChecks(h, s).length) await nodes.residue_check(h)
       else await nodes[returnsStep(h, s)](h)
@@ -886,7 +886,7 @@ async function compile() {
     async write_cases(g) {
       const writing = { settled: [], partly: [], over: false, halted: false }, tell = () => { const go = writing.go; writing.news = new Promise((resolve) => { writing.go = resolve }); if (go) go() }
       tell()
-      const sending = sendSettled(g, writing).catch((error) => log('有一批没有上完机，编写结束后接着做：' + clip(String(error?.message ?? error), 300)))
+      const sending = sendSettled(g, writing).catch((error) => log('有一批没有上完机，编写结束后接着做：' + clip(String(error?.message ?? error).split('。')[0], 300)))
       let stop
       try { await writeLoop(g, (step) => { writing.settled = step.settled ?? []; writing.partly = step.partly ?? []; tell() }) }
       catch (error) { stop = error; writing.halted = true }
