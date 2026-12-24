@@ -238,7 +238,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     },
     {
       argv: ['reopen', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.reopen, subcommand: 'reopen', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的计划可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('hub_refused') }] }), stderr: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的自动化用例可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('hub_refused') }] }), stderr: '' },
       empty: { status: 78, stdout: '' },
     },
     {

@@ -543,7 +543,7 @@ test('a writer hand-back is judged against the actual plan, including a blocked 
   assert.equal((await world.run(startArgs())).status, 'done');
   const state = readJson('pipeline.json');
   assert.deepEqual(state.cases.map((one: { stage: string }) => one.stage), ['excluded', 'excluded', 'ready']);
-  assert.deepEqual([0, 1].map((n) => state.cases[n].stopped), ['没有写出 cases/00/plan/00.json', '编写模型交回“没有写成”，没有写出计划文件']);
+  assert.deepEqual([0, 1].map((n) => state.cases[n].stopped), ['没有写出 cases/00/plan/00.json', '编写模型交回“没有写成”，没有写出自动化用例文件']);
   assert.deepEqual([0, 1, 2].map((n) => world.started.filter(label => label.startsWith('编写 0' + n)).length), [2 * MAX_ROUNDS, 2 * MAX_ROUNDS, 1], 'a writer that left nothing is followed by one more, in each round of the case');
   assert.ok(world.commands.every(command => !command.includes(SECRETS[0])));
   assert.ok(world.logs.every(line => !line.includes(SECRETS[0])));
@@ -1454,7 +1454,7 @@ test('a case whose plan the audit sends back twice is not in the workbook of the
   assert.doesNotMatch(note, /--round /, 'no run on the device is behind it');
   const { stage, stopped, stop_kind, excluded, next_round, device_rounds, audit_rounds, review } = caseOf(1);
   assert.deepEqual([stage, stopped, stop_kind, excluded, next_round, device_rounds, audit_rounds], ['ready', undefined, undefined, undefined, undefined, undefined, 1], 'nothing says any more that it stopped');
-  assert.deepEqual(review, ['第一位审核认为第 1 版计划查不出设备的错误，再请一位审核，两位都这样认为才退回', '第 1 版计划被独立审核退回，带着退回原因重写一次', '第一位审核认为第 2 版计划查不出设备的错误，再请一位审核，两位都这样认为才退回', '上一轮的计划没有通过独立审核，这一轮带着退回原因重新编写'].map((line, n) => `场景保真：${line}（测试步骤 a1 有反例，设备做错了计划也会通过：合成理由 ${n + 1}）`));
+  assert.deepEqual(review, ['第一位审核认为第 1 版自动化用例查不出设备的错误，再请一位审核，两位都这样认为才退回', '第 1 版自动化用例被独立审核退回，带着退回原因重写一次', '第一位审核认为第 2 版自动化用例查不出设备的错误，再请一位审核，两位都这样认为才退回', '上一轮的自动化用例没有通过独立审核，这一轮带着退回原因重新编写'].map((line, n) => `场景保真：${line}（测试步骤 a1 有反例，设备做错了自动化用例也会通过：合成理由 ${n + 1}）`));
   assertMatchesWorkflowCommands(w.commands);
 });
 
@@ -1468,7 +1468,7 @@ test('a case whose plan the audit sends back in every round is left out when its
   const w = await makeWorld({ cases: 2, ...twoAuditors((k) => k === '01'), assemble: () => assembled(2, 1) }), done = await w.run(startArgs());
   assert.equal(done.status, 'done', String(done.reason));
   assert.deepEqual([workbooks(w), writersOf(w, 1).length, [0, 1].map((n) => labelsOf(w, '审计 0' + n)), w.deviceRuns.n, caseOf(1).audit_rounds], [['0'], 2 * MAX_ROUNDS, [1, 4 * MAX_ROUNDS], 1, MAX_ROUNDS]);
-  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '独立审核没有放行写好的自动化用例', kind: 'audit_refused', said: '场景保真审计没有通过：测试步骤 a1 有反例，设备做错了计划也会通过：合成理由 12' }]);
+  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '独立审核没有放行写好的自动化用例', kind: 'audit_refused', said: '场景保真审计没有通过：测试步骤 a1 有反例，设备做错了自动化用例也会通过：合成理由 12' }]);
   assert.match((w.delivered[0]!.notes.cases as Record<string, { cause: string }>)[autoidOf(1)]!.cause, /^没有写成，没有测试执行：独立审核没有放行写好的自动化用例$/);
 });
 
@@ -1593,7 +1593,7 @@ test('a case for which no writer of a round leaves anything new does not run in 
   assert.equal((await w.run(startArgs())).status, 'done');
   assert.deepEqual([workbooks(w), [0, 1, 2].map((n) => writersOf(w, n).length)], [['012', '2', '1', '012'], [1, 4, 2]]);
   const { stage, stopped, excluded, device_rounds, unwritten_rounds, audit_rounds, review } = caseOf(1);
-  assert.deepEqual([stage, stopped, excluded, device_rounds, unwritten_rounds, audit_rounds, review.at(-1)], ['ready', undefined, undefined, 1, 1, undefined, '编写：上一轮没有写出新的计划，这一轮重新编写']);
+  assert.deepEqual([stage, stopped, excluded, device_rounds, unwritten_rounds, audit_rounds, review.at(-1)], ['ready', undefined, undefined, 1, 1, undefined, '编写：上一轮没有写出新的自动化用例，这一轮重新编写']);
   const last = writersOf(w, 1)[3]!;
   assert.match(last, /The writer before you handed back that it was blocked/);
   assert.match(last, / --round 2 --round-limit 2 .*Device test execution round 1 did not pass .*may be handed in as it is/);
@@ -1624,7 +1624,7 @@ test('a case whose round ends with a plan that the checks refuse is written agai
     assert.equal((await w.run(startArgs())).status, 'done');
     assert.deepEqual([workbooks(w), writersOf(w, 1).length], [['01', '1', '01'], 4]);
     const { stage, stop_kind, excluded, unwritten_rounds, review } = caseOf(1);
-    assert.deepEqual([stage, stop_kind, excluded, unwritten_rounds, review.at(-1)], ['ready', undefined, undefined, 1, '编写：上一轮写好的计划没有通过检查，这一轮重新编写']);
+    assert.deepEqual([stage, stop_kind, excluded, unwritten_rounds, review.at(-1)], ['ready', undefined, undefined, 1, '编写：上一轮写好的自动化用例没有通过检查，这一轮重新编写']);
     assert.match(writersOf(w, 1)[3]!, / --round 2 --round-limit 2 .*The checks sent back the plan that is in the plan file: change what they name and keep the rest\. .*a synthetic fault of the plan/);
   }
   const never = await world(/written again/, true, { assemble: () => assembled(2, 1) }), done = await never.run(startArgs());
