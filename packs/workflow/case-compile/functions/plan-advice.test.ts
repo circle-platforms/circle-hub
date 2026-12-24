@@ -31,7 +31,7 @@ test('an address the host has itself reaches nothing of the device; from another
 test('an address no device command of the case configured is named, and the plan is not refused for it', () => {
   const advice = planAdvice({ device: ['alpha on', 'alpha listen 192.0.2.71'], other: ['probe name @192.0.2.70', 'probe @2001:db8::70 name'] });
   assert.equal(advice.length, 2);
-  assert.match(advice[0], /192\.0\.2\.70, which does not appear in any device command/);
+  assert.match(advice[0], /^192\.0\.2\.70 stands in a host command, a file or a script of this plan and in none of its device commands;/);
   for (const line of advice) assert.doesNotMatch(line, /\bmust\b|\bnever\b|\bdo not\b|\bforbid/i);
   assert.match(advice[1], /2001:db8::70/);
 });
@@ -45,8 +45,8 @@ test('an address no device command of the plan holds is said together with the r
   ];
   const advice = planAdvice({ device: ['alpha sub key "k" 1024'], other: ['probe @192.0.2.70 name', 'probe @192.0.2.99 name'], siblings });
   assert.equal(advice.length, 2);
-  assert.equal(advice[0], 'Host command accesses 192.0.2.70, which does not appear in any device command of this plan; devices are reset before each case. Ready plans in this compile containing 192.0.2.70: cases/01/ready/01.json, cases/03/ready/03.json.');
-  assert.equal(advice[1], 'Host command accesses 192.0.2.99, which does not appear in any device command of this plan; devices are reset before each case.', 'no ready plan holds this one, so nothing is added');
+  assert.equal(advice[0], '192.0.2.70 stands in a host command, a file or a script of this plan and in none of its device commands; devices are reset before each case. Ready plans in this compile containing 192.0.2.70: cases/01/ready/01.json, cases/03/ready/03.json.');
+  assert.equal(advice[1], '192.0.2.99 stands in a host command, a file or a script of this plan and in none of its device commands; devices are reset before each case.', 'no ready plan holds this one, so nothing is added');
   for (const line of advice) assert.doesNotMatch(line, /\bmust\b|\bnever\b|\bdo not\b|\bforbid/i);
 });
 
