@@ -16,7 +16,7 @@
 | `foundation/circle` | Circle **1.0.4** 源基线，冻结 | `references/README.md` 的来源记录 | 只是源码参考，不装、不跑它的安装器；不是 hub 的运行依赖 |
 | circle-packs | 见其 CHANGELOG | circle-packs 仓库 | 存放已退役服务器用的包（`modules.json`、`product-line/1`、`hub-*/1`），重建后的 Hub 不读取它们；第一个里程碑不改这个仓库 |
 | 执行器网关 | **0.6.12**，已发布 | compile-excel-server 的发布记录、绑定的执行器规则与文档 | 设备编号维持原值，主机编号随设备数量，网关支持主机名查询，并按明确的只读选项检查主机命令。测试环境中实际运行的程序版本由登记与预检确认，本轮目标环境在 Excel 交付后再升级（决定 368） |
-| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.41.0、`command-tools` 1.6.0、`case-fidelity` 1.5.0、`runner-workbook` 1.2.1、`failure-attribution` 1.4.0、`run-tools` 1.0.8、`judge-tools` 1.0.5、`jev-judge` 1.0.5、`plumb` 1.0.9、`recompose` 1.5.11、`recompose-authority` 与 `recompose-adjudication` 1.2.8、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
+| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.42.0、`command-tools` 1.7.0、`case-fidelity` 1.6.0、`runner-workbook` 1.2.1、`failure-attribution` 1.4.0、`run-tools` 1.0.8、`judge-tools` 1.0.5、`jev-judge` 1.0.5、`plumb` 1.0.9、`recompose` 1.5.11、`recompose-authority` 与 `recompose-adjudication` 1.2.8、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
 | 会话回放 | Circle Harness **1.17.0、1.22.0、1.25.0、1.26.0、1.26.1、1.26.2** | `scripts/real/replay`、冻结的历史资料及回放报告 | 匹配记录版本及候选版本的回放结果分别记录。真实设备结果仍用测试执行记录验证（决定 387） |
 
 ## 包函数的隔离
@@ -57,6 +57,7 @@
 
 ## 历史
 
+- 2026-12-24 编译包 3.42.0 与命令工具 1.7.0、场景保真 1.6.0：审核员多知道四件事实（预期的理解、环境里登记的服务、作者的地址在这里是哪个、要求没有的文字别处出现过几次）；脚本用到的名字在测试主机的包里没有时，自检会指出（决定 400）。3.39.0 起开始的编译可以换到这一版接着做；3.41.0 的审核放行过的计划不再重审。执行器和 Hub 都不用升级。
 - 2026-12-24 编译包 3.41.0 与命令工具 1.6.0、场景保真 1.5.0、失败归因 1.4.0、运行工具 1.0.8（同时发布 `judge-tools` 1.0.6、`jev-judge` 1.0.6、`plumb` 1.0.10、`mindmap-format` 1.0.32 和判据复核包 1.0.5）：审核只问一个问题，两位审核都不放行才退回；写手的说明减到原来的两成；计划可以检查一个数是否在两个整数之间（决定 399）。3.39.0 起开始的编译可以换到这一版接着做；审核材料换了写法，沿用的计划会重新审核一次，换版以前测试执行正确、计划没有改的用例不再单独执行一轮。执行器和 Hub 都不用升级。
 - 2026-12-24 编译包 3.40.1（3.40.0 发布后几分钟内由它接替，只改正自检对照以往输出时的几句说明）与命令工具 1.5.0、场景保真 1.4.0、失败归因 1.3.0、`runner-workbook` 1.2.1 把一份编译里已经有的事实交给写手和分析员，并且不再因为停下、换包或没有做成的检查丢掉已完成的用例（决定 398）。3.39.0 开始的编译可以换到这一版接着做；审核材料的写法有变，沿用的计划会重新审核一次；换版以前测试执行正确、计划没有改的用例不再单独执行一轮，交付时整份验证。
 - 2026-12-23 编译包 3.39.0 与命令工具 1.4.0、场景保真 1.3.0、失败归因 1.2.0、`runner-workbook` 1.2.0 让计划带 Python 脚本，由执行器在测试主机上运行（决定 397）。需要规则里声明了这类方法的执行器，其他执行器照旧使用，生成的 Excel 不变。规则多一项 `interface`，写明还接受哪些旧版本的 Excel。编译包 3.38 及更早版本把这一项算进接口身份，所以装上新规则之前要先升级编译包。
