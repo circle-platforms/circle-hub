@@ -88,11 +88,32 @@ export async function openBatchRuns(
   return { ...runs, batch, opened: true };
 }
 
-export async function openBatchRunsToFile(input: { hub: string; bearer: string; openFile: string; batch: number; also?: readonly string[] }, connect: (origin: string, bearer: string) => CallTool = hubTools, retry?: RetryControl): Promise<BatchRuns & { batch: number; opened: boolean }> {
-  const origin = parseHubOrigin(input.hub), openFile = resolve(input.openFile);
+/**
+ * One recomposition run for all cases of the compile, for the run in which they stand in one workbook: no plan run can read the records of several. It is opened as the first one was, on the knowledge that the compile reads
+ * (knowledge_of), and the pipeline hands the accepted records of every batch in to it at once.
+ */
+export async function openForAllCases(call: CallTool, open: Record<string, unknown>, retry?: RetryControl): Promise<Pick<BatchRuns, 'recompose_run' | 'recompose_record'>> {
+  const planRun = String(open.plan_run ?? ''), compile = String(open.recompose_run ?? ''), spec = Array.isArray(open.spec) ? open.spec.filter((file): file is string => typeof file === 'string' && file !== '') : [], subject = subjectOf(open);
+  if (!RUN_ID.test(planRun) || !RUN_ID.test(compile) || typeof open.subject !== 'string' || typeof open.product !== 'string' || typeof open.build !== 'string') throw refused('--open 不是 open-compile.ts 写的文件（缺 plan_run、recompose_run、subject、product 或 build）', '传入这次编译的创建运行记录');
+  const begun = await startRunKeyed(call, retry?.timing)(keyed(compile, 0, {
+    pack: 'recompose', product: open.product, build: open.build, knowledge_of: planRun, ...(typeof open.version === 'string' && open.version ? { version: open.version } : {}),
+    inputs: { subject: subject.startsWith('src:') ? { reference: subject } : { external: subject }, ...(spec.length ? { evidence: spec.map((file) => ({ external: file })) } : {}) },
+    ...(isRecord(open.scope) ? { parameters: { scope: open.scope } } : {}),
+  }));
+  const run = runOf(begun), record = typeof begun.envelope?.record === 'string' ? begun.envelope.record : null;
+  if (begun.failed || run === null || record === null) throw notOpened('全部用例的用例重组运行', begun);
+  return { recompose_run: run, recompose_record: record };
+}
+
+async function openRecord(path: string): Promise<Record<string, unknown>> {
   let open: unknown;
-  try { open = JSON.parse(await readFile(openFile, 'utf8')); } catch { throw refused(`--open ${input.openFile} 读不出 JSON`, '传入这次编译的创建运行记录'); }
-  if (!isRecord(open)) throw refused(`--open ${input.openFile} 不是 open-compile.ts 写的文件`, '传入这次编译的创建运行记录');
+  try { open = JSON.parse(await readFile(path, 'utf8')); } catch { throw refused(`--open ${path} 读不出 JSON`, '传入这次编译的创建运行记录'); }
+  if (!isRecord(open)) throw refused(`--open ${path} 不是 open-compile.ts 写的文件`, '传入这次编译的创建运行记录');
+  return open;
+}
+export const openForAllCasesOf = async (input: { hub: string; bearer: string; openFile: string }): Promise<Awaited<ReturnType<typeof openForAllCases>>> => openForAllCases(hubTools(parseHubOrigin(input.hub), input.bearer), await openRecord(input.openFile));
+export async function openBatchRunsToFile(input: { hub: string; bearer: string; openFile: string; batch: number; also?: readonly string[] }, connect: (origin: string, bearer: string) => CallTool = hubTools, retry?: RetryControl): Promise<BatchRuns & { batch: number; opened: boolean }> {
+  const origin = parseHubOrigin(input.hub), openFile = resolve(input.openFile), open = await openRecord(input.openFile);
   if (!Number.isInteger(input.batch)) throw refused('--batch 不是整数批号', '传入要创建运行的批号');
   return openBatchRuns(connect(origin, input.bearer), { origin, token: input.bearer, open, openFile, batch: input.batch, ...(input.also?.length ? { also: input.also } : {}) }, retry);
 }

@@ -17,6 +17,7 @@ import { withParts, writeBatchRuns } from '../functions/batch-runs.ts';
 import { INTERNAL, pausedClock, scriptedHub } from '../testing/scripted-hub.ts';
 import { hubTools, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { MERGE_STATE_SCHEMA, SUBMIT_SECONDS, main, openMerge, openMergeStep, unsatisfied, envelopeRefusal, MergeRefused, type OpenMergeDeps } from './open-merge.ts';
+import { CallFailure } from '../functions/text.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', RECOMPOSE = 'run_01recomposerecompose00', MERGE = 'run_01mergemergemergemerge0';
 const WORKBOOK = Buffer.from(generateWorkbook(generationFixture())), DIGEST = createHash('sha256').update(WORKBOOK).digest('hex');
@@ -307,6 +308,31 @@ test('a merge the Hub gave no judgement of is no refusal: the same plans go in o
   const asked = d.calls.length, again = await go();
   assert.deepEqual([again.code, again.json.error.unjudged, d.calls.length], [69, join('merge', 'unjudged.json'), asked], 'the plans do not go in a third time');
   assert.equal((await go('--after-sec', '301')).code, 64);
+});
+
+test('a hand-in that the Hub has not judged to its end when the wait is over is asked for again with the same plans, twice at the most, and each step has waits of its own', async () => {
+  const dir = await world(), d = makeDeps({ plan: answerOf(ROWS('pending')), merge: answerOf(ROWS('satisfied')) }), h = hub({ upload_file: UPLOADED, start_run: STARTED }), go = () => step(dir, h.connect, d.deps);
+  // The client gives up waiting so often before it gets an answer.
+  const late = new Map([[PLAN, 2], [MERGE, 2]]), answer = d.deps.submitPlans!;
+  d.deps.submitPlans = async (input, retry) => {
+    const left = late.get(input.run)!;
+    if (left === 0) return answer(input, retry);
+    late.set(input.run, left - 1);
+    throw Object.assign(new CallFailure('temporarily_unavailable', '合成：Hub 480 秒内没有答复', '合成'), { cause: new DOMException('synthetic', 'TimeoutError') });
+  };
+  const steps: unknown[] = [];
+  for (let n = 0; n < 8; n++) { const made = await go(); assert.equal(made.code, 0, made.err); steps.push([made.json.metadata.step, made.json.metadata.still_judging ?? false]); if (made.json.done) break; }
+  assert.deepEqual(steps, [['submit_plan', true], ['submit_plan', true], ['submit_plan', false], ['build_and_upload_workbook', false], ['start_merge_run', false], ['submit_merge', true], ['submit_merge', true], ['done', false]]);
+  assert.equal(inMerge(dir, 'merge-state.json').waited, undefined);
+  // The third time it ends as something that passes, and says what happened. Any other failure ends it at once.
+  const again = await world();
+  late.set(PLAN, 3);
+  const end = async () => step(again, h.connect, d.deps);
+  assert.deepEqual([(await end()).code, (await end()).code], [0, 0]);
+  const over = await end();
+  assert.deepEqual([over.code, over.err.includes('合成：Hub 480 秒内没有答复')], [69, true]);
+  d.deps.submitPlans = async () => { throw new CallFailure('temporarily_unavailable', '合成：Hub 不可达', '合成'); };
+  assert.equal((await step(await world(), h.connect, d.deps)).code, 69);
 });
 
 test('what the Hub judges the second time stands, and each step of a merge has a second time of its own', async () => {

@@ -20,6 +20,7 @@ export const meta = {
     'node */tools/pipeline.ts resume-judge *',
     'node */tools/pipeline.ts rework *',
     'node */tools/pipeline.ts apart *',
+    'node */tools/pipeline.ts whole *',
     'node */tools/pipeline.ts reopen *',
     'node */tools/pipeline.ts renew *',
     'node */tools/pipeline.ts note *',
@@ -53,9 +54,11 @@ export const meta = {
 // line of it as a command of its own; Windows uses the corresponding three echo forms for stdin), and the file tools of the subagents. Nothing is declared that the flow does not run.
 
 const EX = { OK: 0, USAGE: 64, DATAERR: 65, UNAVAILABLE: 69, SOFTWARE: 70, TEMPFAIL: 75, NOPERM: 77, CONFIG: 78 }
-const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12, OPEN_WAITS = 8, UNSENT_TRIES = 3, UNSENT_WAIT = 180
+const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 12, WAIT_SLICE = 420, OPEN_WAITS = 8, UNSENT_TRIES = 3, UNSENT_WAIT = 180
 // How long the devices stand idle before a batch goes to them without its last cases, in pauses of a minute: about what the run costs that these cases then have to themselves.
 const IDLE_SLICE = 60, IDLE_SLICES = 6
+// A test execution is waited for as long as a job may run on the executor (job_seconds of the position), and 44 minutes more for what comes before and after it.
+const waitSlices = (s) => Math.ceil((s.job_seconds + 2640) / WAIT_SLICE)
 const GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR = 'recompose-run', PLAN_DIR = 'plan-run'
 // The pause before a merge the Hub gave no judgement of is handed in once more.
 const UNJUDGED_WAIT = 120
@@ -427,6 +430,7 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
         g.cp.idempotency[idemKey(s.plan_run, 'open_merge', outDir + ':' + stepName)] = String(meta.merge_run ?? stepName)
         // The Hub took the plans and judged none of these cases against: nothing is known of them yet.
         if (meta.unjudged) { after = UNJUDGED_WAIT; log('Hub 没有给出 ' + meta.unjudged + ' 条自动化用例的检查结论（' + clip(String(meta.said ?? ''), 300) + '）：' + UNJUDGED_WAIT / 60 + ' 分钟后原样再交一次') }
+        else if (meta.still_judging) log('Hub 还没有检查完这一份的自动化用例，接着等')
         else log('合并进度：' + stepName + (meta.next_step ? ' → ' + meta.next_step : ''))
         g.dirty = true; continue
       }
@@ -440,7 +444,8 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
     // Twice without a judgement: no case is refused by that. The position names what the Hub said, and the batch is taken apart (take_apart).
     if (typeof errObj?.unjudged === 'string') return { line, cases: [], unjudged: errObj.unjudged }
     if (Array.isArray(cases) && cases.length) return { line: String(errObj?.message ?? line), cases }
-    throw toolStop(ran, 'open-merge.ts', again)
+    // One that was turned down is turned down at every launch.
+    throw Object.assign(toolStop(ran, 'open-merge.ts', again), ran.code === EX.DATAERR ? { turnedDown: line } : {})
   }
   throw failure(WORD.unavailable, '脚本合并超过 ' + MERGE_STEPS_MAX + ' 步仍未完成', again)
 }
@@ -450,8 +455,9 @@ const UNKNOWN_OUTCOME = '测试执行的结果未知，Hub 没有查清它在设
 /** `halted`: whether the launch is ending. It then waits for no further slice (null), and the next launch fetches the returns. */
 async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted = () => false) {
   phase('测试执行')
+  const slices = waitSlices(s)
   let seen = false
-  for (let slice = 1; slice <= WAIT_SLICES; slice++) {
+  for (let slice = 1; slice <= slices; slice++) {
     const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(run) + ' --out ' + q(outDir) + ' --wait ' + WAIT_SLICE + (s.returns.last === undefined ? '' : ' --beside ' + q(s.returns.last)) + ' ' + ONE(), '等测试执行结果（第 ' + slice + ' 段）')
     const op = lastJson(ran.output)
     if (ran.code === EX.OK && op) return op.done === true && op.response && typeof op.response === 'object' ? op.response : op
@@ -476,7 +482,7 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted 
     seen = true
     log('测试执行还没有结束，接着等（第 ' + slice + ' 段）')
   }
-  const fact = '测试执行等了 ' + Math.round((WAIT_SLICES * WAIT_SLICE) / 60) + ' 分钟还没有结束', stop = failure(WORD.unavailable, fact + '，设备输出尚未保存', again + '，接着等这一轮')
+  const fact = '测试执行等了 ' + Math.round((slices * WAIT_SLICE) / 60) + ' 分钟还没有结束', stop = failure(WORD.unavailable, fact + '，设备输出尚未保存', again + '，接着等这一轮')
   stop.usedUp = true; stop.over = fact
   throw stop
 }
@@ -552,7 +558,9 @@ async function analyze(g, s, rows, meanwhile = false) {
   let noting = Promise.resolve()
   const analyseOne = async ({ row: r, prompt }) => {
     const label = '失败分析 ' + r.k
-    const passed = r.passed_log === undefined ? '' : 'The same plan passed in another run of this compile. The log of that run: ' + r.passed_log + '\n\n'
+    const before = r.whole?.before, passed = r.whole !== undefined
+      ? r.whole.cases + ' cases of this compile stood in one workbook in this run.' + (before ? ' The same plan passed before in a workbook of ' + before + (before === 1 ? ' case' : ' cases') + (r.passed_log === undefined ? '' : '. The log of that run: ' + r.passed_log) + '.' : '') + '\n\n'
+      : r.passed_log === undefined ? '' : 'The same plan passed in another run of this compile. The log of that run: ' + r.passed_log + '\n\n'
     const result = await invokeAgent(prompt + '\n\n' + passed + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) })
     const note = (answer) => sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
     let words
@@ -621,6 +629,8 @@ const REBOOK_NEXT = '处理这一行说的问题后，先重新预订测试环�
 
 // A case can be left out of the later runs and still be delivered: a round ran it in a workbook of its own that passed as a whole, and no later run says otherwise.
 const leftOut = (excluded, cases) => { const delivered = new Set((cases ?? []).filter((c) => c.status === 'accepted').map((c) => c.autoid)); return excluded.filter((r) => !delivered.has(r.autoid)) }
+
+const endWhole = async (s, how, end = 'refused') => log((await pipeline('whole --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --end ' + end + how, '结束整份执行', s.judge)).message)
 
 async function deliver(pos) {
   phase('交付')
@@ -737,8 +747,8 @@ const EDGES = {
   load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round', inputs_changed: 'set_aside', pack_changed: 'renew' },
   set_aside: NEXT_SELF, renew: NEXT_SELF,
   open_compile: { opened: 'load_position' }, download_and_init: { initialized: 'load_position' },
-  route_round: { write_cases: 'write_cases', resume_judge: 'resume_judge', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', take_apart: 'take_apart', reopen_waiting: 'reopen_waiting', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
-  write_cases: NEXT_SELF, resume_judge: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, take_apart: NEXT_SELF, reopen_waiting: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: NEXT_SELF,
+  route_round: { write_cases: 'write_cases', resume_judge: 'resume_judge', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', take_apart: 'take_apart', reopen_waiting: 'reopen_waiting', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', run_whole: 'run_whole', deliver: 'deliver' },
+  write_cases: NEXT_SELF, resume_judge: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, take_apart: NEXT_SELF, reopen_waiting: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, run_whole: NEXT_SELF, deliver: NEXT_SELF,
 }
 
 const setAsideWords = () => 'set-aside --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR)
@@ -748,7 +758,7 @@ const setAsideWords = () => 'set-aside --state ' + q(root.state) + ' --open ' + 
 // pack, the manuals or the command tree are other ones, the compile goes on and is judged again case by case (renew); where the mind map, the specification, the build or the scope is
 // another, it is set aside whole and this launch compiles from the start. What the Hub cannot tell now is not taken for changed: the compile goes on. The bed's documents are not
 // asked about: a compile keeps the revisions it was opened with.
-const INPUT_WORDS = { pack: '工作流包', knowledge: '手册和命令树', subject: '脑图', build: '构建', scope: '用例范围', devices: '设备上的构建', evidence: '规格书' }
+const INPUT_WORDS = { pack: '编译工作流', knowledge: '手册和命令树', subject: '脑图', build: '构建', scope: '用例范围', devices: '设备上的构建', evidence: '规格书' }
 // One build is written with dots or with underscores, in either case: the Hub takes them for the same name.
 const sameBuild = (a, b) => String(a).toLowerCase().replace(/_/g, '.') === String(b).toLowerCase().replace(/_/g, '.')
 const changedWords = (g) => [...new Set(g.changed.map((c) => inputWord(c.what)))].join('、')
@@ -856,7 +866,7 @@ async function compile() {
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
       if (first) g.resumeJudge = s.stopped.filter(r => r.kind === 'judge_refused' && r.resume_judge === true).map(r => r.k)
-      const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, s.unjudged, s.waiting, g.cp.relaunch_resubmits, g.cp.stopped_unsent, g.cp.unsent_tries, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
+      const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.whole, s.notes, s.stopped, s.unjudged, s.waiting, g.cp.relaunch_resubmits, g.cp.stopped_unsent, g.cp.unsent_tries, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
       if (mark === g.lastMark) throw failure(WORD.unavailable, '上一步没有让状态往前走', '请维护者看一眼状态文件（' + ctx.state + '）；' + again)
       g.lastMark = mark; return { event: 'route' }
     },
@@ -890,7 +900,7 @@ async function compile() {
       // The failures of the round that is back, whole or in part, are analysed first, as a rework would have done: their writers are given what the analysis kept.
       const todo = [...s.returns.rows, ...(s.returns.so_far ?? [])].filter((r) => r.failed && r.output && !s.notes.have.includes(r.index))
       if (todo.length) await analyze(g, s, todo)
-      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), '--opened ' + q(ctx.open), ...(recompose ? ['--recompose yes'] : []), ...launchBooking(recorded)].join(' '), recompose ? '手册或用例重组包有了新版本，带着没受影响的接着做' : '工作流包有了新版本，带着已写好的接着做', s.judge, opening)
+      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), '--opened ' + q(ctx.open), ...(recompose ? ['--recompose yes'] : []), ...launchBooking(recorded)].join(' '), recompose ? '手册或用例重组工作流有了新版本，带着没受影响的接着做' : '编译工作流有了新版本，带着已写好的接着做', s.judge, opening)
       if (typeof renewed.message === 'string') log(renewed.message)
       if (renewed.kept) return { event: 'next' }
       g.cp = emptyCheckpoint()
@@ -922,13 +932,14 @@ async function compile() {
       if (!out && (s.stopped.length || s.counts.passed_already || s.counts.left_over)) return { event: 'reopen_stopped' }
       // The others have ended: what waits for an answer or a judgement is taken up again first, and so is a ruling of the user on a case that is out for another reason, once in a launch.
       // Where nobody answered, those that wait are left for the next launch, but not what the user has decided since the last one.
-      const decided = s.ruled_since?.length || s.waiting?.some((c) => c.decided), over = { event: !g.takenUp && (decided || s.waiting?.length && !g.waitingAsked) ? 'reopen_waiting' : 'deliver' }
+      const decided = s.ruled_since?.length || s.waiting?.some((c) => c.decided), over = { event: !g.takenUp && (decided || s.waiting?.length && !g.waitingAsked) ? 'reopen_waiting' : s.whole?.due ? 'run_whole' : 'deliver' }, together = s.whole?.under_way === true
       // Nothing left to deliver, or every workbook of what is left has passed as a whole.
       if (s.counts.ready === 0 || s.counts.in_run === 0) return over
-      if (s.unjudged) return { event: 'take_apart' }
-      if (!s.merge.run && !s.returns.done) return { event: s.merge.refused ? 'reopen_refused' : 'merge_step' }
+      if (s.unjudged) return { event: together ? 'run_whole' : 'take_apart' }
+      if (!s.merge.run && !s.returns.done) return { event: s.merge.refused ? (together ? 'run_whole' : 'reopen_refused') : 'merge_step' }
       if (pendingResidueChecks(g, s).length) return { event: 'residue_check' }
       if (!s.returns.done) return { event: returnsStep(g, s) }
+      if (s.whole?.cut) return { event: 'run_whole' }
       return s.returns.all_passed || s.volume?.result ? over : { event: 'analyze_and_rework' }
     },
     async write_cases(g) {
@@ -984,8 +995,14 @@ async function compile() {
       }
       // A compile of more cases than one batch holds is merged and verified a batch at a time: the position names the batch the round is at, and the
       // merge tool opens that batch's own plan run and merge run. The next batch is made ready meanwhile (mergeAhead) and handed in when the device returns of this one are here.
-      const refused = await mergeSegmented(g, s, plansDir, s.merge.dir, s.merge.batch)
+      // The batches have passed: where the Hub does not take the workbook of all cases, that ends the whole run and not the compile. A refusal that is kept in a file is met again at the next step (run_whole).
+      const notTaken = async (said) => { await endWhole(s, ' --said ' + q(safe(said, 600))); return { event: 'next' } }
+      let refused
+      try { refused = await mergeSegmented(g, s, plansDir, s.merge.dir, s.merge.batch) }
+      catch (error) { if (!s.whole?.under_way || error?.turnedDown === undefined) throw error; return notTaken(error.turnedDown) }
       if (refused === null || refused.unjudged) return { event: 'next' }
+      // Only a plan that was written since the first whole run can be at fault itself: every other one has been judged and has passed.
+      if (s.whole?.under_way && !refused.cases.every((r) => s.whole.written?.includes(String(r.item)))) return (await readPosition()).state.merge.refused ? { event: 'next' } : notTaken(refused.line)
       return handleRefused(refused)
     },
     async wait_returns(g) {
@@ -1061,7 +1078,15 @@ async function compile() {
     async analyze_and_rework(g) {
       const s = g.pos.state, todo = s.returns.rows.filter((r) => r.output && !s.notes.have.includes(r.index)), written = todo.length ? await analyze(g, s, todo) : 0
       if (g.dirty) { await saveCheckpoint(g.cp); g.dirty = false }
-      await pipeline('rework --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --returns ' + q(s.returns.done) + (s.notes.have.length + written > 0 ? ' --notes ' + q(s.notes.dir) : ''), '准备重新编写', s.judge)
+      const made = await pipeline('rework --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --returns ' + q(s.returns.done) + (s.notes.have.length + written > 0 ? ' --notes ' + q(s.notes.dir) : ''), '准备重新编写', s.judge)
+      if (s.whole?.under_way) log(made.message)
+      return { event: 'next' }
+    },
+    // Every batch has passed as a whole: all cases go into one workbook, which runs from its beginning to its end and is then delivered. Or a run of it is over without one that every case passes (functions/whole-run.ts).
+    async run_whole(g) {
+      const s = g.pos.state
+      if (!s.whole.due) await endWhole(s, s.whole.cut ? '' : (s.merge.refused ? ' --refused ' + q(s.merge.refused) : '') + (s.unjudged ? ' --unjudged ' + q(s.unjudged) : ''), s.whole.cut ? 'cut' : 'refused')
+      else log((await pipeline('whole --state ' + q(ctx.state) + ' --open ' + q(s.open), '把全部用例合成一份，准备整份执行', s.judge, opening)).message)
       return { event: 'next' }
     },
     async deliver(g) {

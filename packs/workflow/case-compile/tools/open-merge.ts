@@ -22,6 +22,11 @@ import { failedHandIn, submitPlansDir } from './submit-plans.ts';
 const USAGE = "open-merge.ts --hub <MCP地址> --open <open-compile.json> --plans <收拢的自动化用例目录> --model <模型> --out <工作目录> [--batch <批号> [--without <autoid,...>]] [--after-sec <秒>]";
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export const SUBMIT_SECONDS = 480;
+/**
+ * How often a step asks for the answer again that it has waited for in vain. The Hub judges on when its client has gone, takes the hand-ins of a run one after the other, and answers the same plans from the result of the first. The
+ * plans of 24 real cases took 60 to 92 seconds on 2026-12-24, so those of a workbook of all cases can take longer than one command may.
+ */
+const MAX_WAITS = 2;
 /** What a client gives one command, less what the tool needs beside the hand-in: a pause before the hand-in takes its time from it. */
 const COMMAND_SECONDS = 570;
 export const MERGE_STATE_SCHEMA = 'open-merge-state@1';
@@ -53,7 +58,7 @@ export class MergeUnjudged extends ExitFailure {
 
 export interface Merged { planRun: string; mergeRun: string; workbook: string; xlsx: string; items: number }
 export type MergeStep = 'start_plan_run' | 'submit_plan' | 'build_and_upload_workbook' | 'start_merge_run' | 'submit_merge' | 'done';
-export interface OpenMergeState { schema: typeof MERGE_STATE_SCHEMA; plan_run: string; recompose_run: string; product: string; build: string; batch?: number; /** The cases of the batch that do not run with it. */ without?: readonly string[]; /** The plan run of this batch alone: the plans of the batch are judged there, and the merge run follows it. */ batch_plan_run?: string; step: MergeStep; /** The plans of this step went to the Hub once already and it gave no judgement of them. */ asked?: true; plan_submitted?: boolean; client_key?: string; xlsx?: string; workbook?: string; merge_run?: string; items?: number; refused?: string }
+export interface OpenMergeState { schema: typeof MERGE_STATE_SCHEMA; plan_run: string; recompose_run: string; product: string; build: string; batch?: number; /** The cases of the batch that do not run with it. */ without?: readonly string[]; /** The plan run of this batch alone: the plans of the batch are judged there, and the merge run follows it. */ batch_plan_run?: string; step: MergeStep; /** The plans of this step went to the Hub once already and it gave no judgement of them. */ asked?: true; /** How often this step has waited for the answer to its hand-in in vain (MAX_WAITS). */ waited?: number; plan_submitted?: boolean; client_key?: string; xlsx?: string; workbook?: string; merge_run?: string; items?: number; refused?: string }
 export interface OpenMergeOperation { name: string; done: boolean; metadata: Record<string, unknown>; response?: Record<string, unknown>; error?: Record<string, unknown> }
 export interface OpenMergeDeps { submitPlans?: typeof submitPlansDir; fetchRun?: typeof fetchRunToDir; readRun?: typeof getRunExport; generateWorkbook?: typeof generateWorkbookFile; retry?: RetryControl }
 
@@ -295,14 +300,25 @@ export async function openMergeStep(
     await writeJson(unjudgedPath, { schema: 'merge-unjudged@1', plan_run: planRun, run, ...(resolvedBatch.batch === undefined ? {} : { batch: resolvedBatch.batch }), cases: answer.unjudged, said: words });
     throw new MergeUnjudged(`${count} 条自动化用例交给 Hub 检查了两次，都没有得到结论：${words}`, unjudgedPath);
   };
-  const settledStep = ({ asked: _once, ...at }: OpenMergeState): OpenMergeState => at;
+  const settledStep = ({ asked: _once, waited: _times, ...at }: OpenMergeState): OpenMergeState => at;
+  /** Hands the plans in. An operation in the place of the answer: it is not here yet, and the same step asks for it again. */
+  const handIn = async (at: OpenMergeState, run: string): Promise<Awaited<ReturnType<typeof submitPlans>> | OpenMergeOperation> => {
+    try { return await submitPlans({ hub: options.hub, bearer: options.token, run, model: options.model, plans: options.plans, timeoutSec }, deps.retry); }
+    catch (error) {
+      const waited = (at.waited ?? 0) + 1;
+      if (!(error instanceof Error) || !(error.cause instanceof Error) || error.cause.name !== 'TimeoutError' || waited > MAX_WAITS) throw error;
+      await mkdir(options.out, { recursive: true, mode: 0o700 });
+      return saveOp({ ...at, waited }, at.step, at.step, { still_judging: true });
+    }
+  };
 
   if (!state || state.step === 'submit_plan') {
     // The directory holds the plans of every batch of the round. A case that waits for a judgement has left the round and its run has it still, so a batch is told by its own cases.
     const held = (await readdir(options.plans)).filter((name) => name.endsWith('.json')).length, needed = resolvedBatch.cases?.filter((one) => !state?.without?.includes(one)).length;
     if (needed === undefined ? typeof open.items === 'number' && held !== open.items : held < needed) throw new MergeRefused(`${options.plans} 里有 ${held} 份自动化用例，${needed === undefined ? `这次编译有 ${String(open.items)} 条` : `第 ${resolvedBatch.batch} 批有 ${needed} 条`}，没有提交`, '按缺失条目的编写状态补齐自动化用例并重新收拢后重试');
     const at: OpenMergeState = state ?? { ...started, step: 'submit_plan' };
-    const sent = await submitPlans({ hub: options.hub, bearer: options.token, run: judged, model: options.model, plans: options.plans, timeoutSec }, deps.retry);
+    const sent = await handIn(at, judged);
+    if ('done' in sent) return sent;
     const planned = judgedOf(sent.text, '自动化用例', true);
     if (planned.refused.length) throw new MergeRefused(`Hub 没有判正确的自动化用例有 ${casesIn(planned.refused)} 条，不能合并`, '按返回的 cases 修正自动化用例并重新收拢后重试', await inEnglish(planned.refused, options, judged, deps));
     if (planned.unjudged.length || planned.said !== undefined) return notJudged(at, judged, sent.itemsCount, planned);
@@ -350,7 +366,8 @@ export async function openMergeStep(
 
   if (!state.merge_run || !state.workbook || !state.xlsx) throw new MergeRefused('合并状态不完整，缺少 merge_run 或工作簿路径', '另给一个新的输出目录重做脚本合并', [], SYSEXITS.EX_TEMPFAIL);
   const mergeRun = state.merge_run;
-  const sent = await submitPlans({ hub: options.hub, bearer: options.token, run: mergeRun, model: options.model, plans: options.plans, timeoutSec }, deps.retry);
+  const sent = await handIn(state, mergeRun);
+  if ('done' in sent) return sent;
   const merged = judgedOf(sent.text, `脚本合并运行 ${mergeRun} 的自动化用例`, false);
   if (merged.refused.length) {
     const refused = await inEnglish(merged.refused, options, mergeRun, deps);

@@ -18,6 +18,8 @@ import { isRecord, isScopeFile } from './text.ts';
 import { ANSWERS_DIRECTORY } from './answer.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { checkReturnsFormat } from './returns-format.ts';
+import { jobSeconds } from './profile.ts';
+import { endedAtLimit, MAX_WHOLE_RUNS, type WholeRun } from './whole-run.ts';
 
 /** The names the artifacts of a plan run carry inside its directory ('.' for the first run, rework-<n>, reopen-<n>, renew-<n>, deliver-<n> after it). */
 export const PLANS_PREFIX = 'plans-';
@@ -27,11 +29,13 @@ export const ANALYSIS_DIRECTORY = 'analysis';
 export const MERGE_PREFIX = 'merge-';
 export const RETURNS_PREFIX = 'returns-';
 export const DELIVERY_PREFIX = 'delivery-';
+/** The plans as they passed in the workbooks before the whole run, by the number of the case (tools/pipeline.ts, openWhole): those are delivered where no whole run passes. */
+export const WHOLE_PLANS_DIRECTORY = 'whole-plans';
 /**
  * What a compile keeps in its work folder beside its open record, its state with the checkpoint and its two downloaded runs: the directories of the
  * pipeline by name, and those of its rounds by prefix. A delivery is not among them: it is what the member was handed, and it stays where it was made.
  */
-export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, ANALYSIS_DIRECTORY, READS_DIRECTORY, HOST_READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY];
+export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, ANALYSIS_DIRECTORY, READS_DIRECTORY, HOST_READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY, WHOLE_PLANS_DIRECTORY];
 export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, 'rework-', 'reopen-', 'renew-', 'deliver-'];
 /** What the Hub said of a merge it judged none of the cases of against, nor all of them, when their plans had gone in twice (tools/open-merge.ts writes it into the directory of the merge). */
 export const UNJUDGED_FILE = 'unjudged.json';
@@ -70,7 +74,7 @@ export interface CaseView {
 }
 export interface StateView {
   schema: string; width?: number; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
-  volume?: { n: number; result?: 'passed' | 'failed' }; rounds?: number; plan_history?: Array<{ run: string; dir: string }>; renewed?: number; cases: CaseView[];
+  volume?: { n: number; result?: 'passed' | 'failed' }; whole?: WholeRun; whole_aside?: string[]; recomposed_together?: { run: string; record: string; before: string[] }; rounds?: number; plan_history?: Array<{ run: string; dir: string }>; renewed?: number; cases: CaseView[];
 }
 
 export interface ReturnRow {
@@ -83,6 +87,7 @@ export interface ReturnRow {
   /** The item file of the case in the plan run these returns belong to: it names the item the case's plans are filed under. */ item_file: string;
   /** The directory of that plan run, where it is not the one the compile is at. */ plan_dir?: string;
   prior: Array<{ plans: string; returns: string; notes?: string }>;
+  /** Of the run of all cases in one workbook: how many ran in it, and how many stood in the workbook in which this plan passed before, unless it was written since. */ whole?: { cases: number; before?: number };
   /** Of a failed run without an analysis (tools/pipeline.ts, forAnalysts): the log of the case in another run of the compile, in which the same plan passed. */ passed_log?: string;
 }
 export interface ResidueCheck { device: string; line: string; out: string }
@@ -101,6 +106,13 @@ export interface Position {
     /** How many subagents the pipeline has at work at a time (its recomposers, writers and auditors); the workflow has no more failure analyses at work than that. */
     width: number;
     volume: { n: number; result?: 'passed' | 'failed' } | null;
+    /**
+     * The run of all cases in one workbook (functions/whole-run.ts). `due`: there are several workbooks to deliver and it has not begun; `gathered`: one recomposition run has the records of all cases for it. `under_way`: it has begun and has no
+     * result; where every case passes it is over. `cut`: the executor ended the run that is back at its time limit.
+     */
+    whole: { n: number; of: number; result?: 'failed' | 'none'; due?: true; gathered?: true; under_way?: true; cut?: true; /** The items of the cases that were written again since the first of these runs. */ written?: string[] } | null;
+    /** How long one job may run on the executor, in seconds. */
+    job_seconds: number;
     counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back, no writer left one that the checks take, or a call brought no answer: the next round has them again. */ next_round?: number; unfinished: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number };
     device_rounds: number;
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; resume_judge?: boolean }>;
@@ -316,6 +328,11 @@ export async function judgedPlanRun(round: string, planRun: string, mergeRun: st
   return null;
 }
 
+/** The merge runs of the runs of all cases in one workbook: those of the plan runs since the first of them. */
+export async function wholeMerges(state: Pick<StateView, 'plan_run' | 'plan_dir' | 'plan_history' | 'whole'>): Promise<Set<string>> {
+  const rounds = state.whole?.n ? [...(state.plan_history ?? []), { run: state.plan_run, dir: state.plan_dir }].slice(state.whole.from) : [];
+  return new Set((await Promise.all(rounds.map(({ run, dir }) => mergesOf(roundDirectory(dir), run)))).flat().flatMap((merge) => (merge.run === null ? [] : [merge.run])));
+}
 /** Where the work folder keeps the workbooks that went to the devices, by the run of the merge, which is that of their test execution. */
 export async function sentWorkbooks(state: Pick<StateView, 'plan_dir' | 'plan_history'>): Promise<Map<string, string>> {
   const kept = new Map<string, string>();
@@ -554,8 +571,8 @@ export async function position(input: { state: string; open: string; recomposeDi
   // still ended as not_dispatched is settled as unsent for this round so the remaining batches can proceed instead of deadlocking the compile.
   const relaunchResubmits = isRecord(checkpoint) && isRecord(checkpoint.relaunch_resubmits) ? checkpoint.relaunch_resubmits : {};
   const settledUnsent = new Map<number, { batch: number; dir: string; index: Record<string, unknown> }>();
-  // So is one that is alone in its round while cases that passed in earlier rounds wait for the delivery.
-  const waiting = inPlay.some((c) => !inRun(c));
+  // So is one that is alone in its round while cases that passed in earlier rounds wait for the delivery, or whose cases have all passed in the workbooks before the run of all of them.
+  const underWay = state.whole !== undefined && state.whole.result === undefined ? state.whole : undefined, waiting = underWay !== undefined || inPlay.some((c) => !inRun(c));
   if (batched && (batchNumbers.length > 1 || waiting)) {
     for (const batch of batchNumbers) {
       if (returned.some((r) => r.batch === batch)) continue;
@@ -614,10 +631,15 @@ export async function position(input: { state: string; open: string; recomposeDi
   let passed = 0;
   const rows: ReturnRow[] = [];
   const byCase = roundRows(returned), blamed = culprits([...byCase.values()].map((found) => found.row));
+  const standing = (c: CaseView, dir: string): Pick<ReturnRow, 'whole'> => {
+    if (underWay?.apart[c.k] === undefined) return {};
+    const before = underWay.written.includes(c.k) ? 0 : Object.values(underWay.apart).filter((one) => one.passed_in === underWay.apart[c.k]!.passed_in).length;
+    return { whole: { cases: [...byCase.values()].filter((found) => found.dir === dir).length, ...(before ? { before } : {}) } };
+  };
   const rowOf = (c: CaseView, row: Record<string, unknown>, dir: string, of?: { plan_dir: string; item_file: string }): ReturnRow => ({
     k: c.k, autoid: c.autoid, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row),
     output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
-    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(state.plan_dir, c), ...of, round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })),
+    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(state.plan_dir, c), ...of, round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })), ...standing(c, dir),
   });
   const earlier = (await Promise.all(failedBefore.map(async (c) => {
     const found = (await rowsOfRound(c.failed_in!))?.get(c.autoid), planDir = (state.plan_history ?? []).findLast((one) => roundDirectory(one.dir) === dirname(c.failed_in!))?.dir;
@@ -653,6 +675,8 @@ export async function position(input: { state: string; open: string; recomposeDi
   const before = state.cases.filter((c) => c.stage === 'ready' && c.passed_in !== undefined), ranPassed = done !== null && rows.length === 0 && before.every((c) => c.whole === true);
   // A round in which everything that ran has passed is not the last one while a case has its next round to come.
   const toCome = state.cases.filter((c) => c.next_round === true).length, allPassed = ranPassed && !toCome;
+  const limit = jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json'))), books = new Set(state.cases.filter((c) => c.stage === 'ready').map((c) => c.passed_in ?? byCase.get(c.autoid)?.dir ?? ''));
+  const cut = underWay !== undefined && done !== null && rows.length > 0 && (await Promise.all(returned.map(({ dir }) => endedAtLimit(dir, limit)))).includes(true);
   const everyJob = returned.flatMap((r) => (r.index.jobs as unknown[]).filter(isRecord));
   const residueChecks = await deterministicResidueChecks({ round, planDir: state.plan_dir, openRecord: isRecord(record) ? record : null, done: done ? { dir: done.dir, index: { ...done.index, jobs: everyJob } } : null, unsent, unsentFacts, allPassed: ranPassed });
   const notesDir = join(round, NOTES_DIRECTORY);
@@ -671,6 +695,8 @@ export async function position(input: { state: string; open: string; recomposeDi
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
       width: typeof state.width === 'number' && state.width >= 1 ? Math.floor(state.width) : 1,
       volume: state.volume ? { ...state.volume } : null,
+      whole: state.whole ? { n: state.whole.n, of: MAX_WHOLE_RUNS, ...(state.whole.result ? { result: state.whole.result } : {}), ...(underWay ? { under_way: true as const, written: state.cases.filter((c) => underWay.written.includes(c.k)).map((c) => c.plan.item) } : {}), ...(cut ? { cut: true as const } : {}) } : books.size > 1 ? { n: 0, of: MAX_WHOLE_RUNS, due: true, ...(state.recomposed_together === undefined ? {} : { gathered: true as const }) } : null,
+      job_seconds: limit,
       counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(leftOver ? { left_over: leftOver } : {}) },
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, resume_judge: c.judge_gate !== undefined } : {}) })),

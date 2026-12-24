@@ -4,7 +4,7 @@ import { entry, runtimeDocument, profileDocument, signRuntime } from '../testing
 import { documents, session } from '../testing/managed.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { parseRuntimeContract, runtimeDigest } from './runtime-contract.ts';
-import { parseProfile } from './profile.ts';
+import { jobSeconds, parseProfile } from './profile.ts';
 import { bedsOf, contractOf, LEGACY_CONTRACT_DOC, PROFILE_DOC } from './test-support.ts';
 import { saidToBoth } from '../testing/both-readers.ts';
 const read = parseRuntimeContract(runtimeDocument()); if (!read.ok) throw new Error('fixture');
@@ -164,6 +164,9 @@ const BROKEN: Record<string, [(p: any) => unknown, Array<[string, string]>]> = {
   assertions: [(p) => { p.allowed = p.allowed.filter((row: any) => row.object !== 'widget-check'); }, [
     ['/allowed', '必须配置唯一的字面断言组合，供生成器从 expects 产生断言'],
   ]],
+  'the time of a job': [(p) => { p.job_seconds = 1.5; }, [
+    ['/job_seconds', '执行器一次作业的时限必须是正整数秒数；不写时按 2400 秒'],
+  ]],
   closing: [(p) => { p.workbook.closing_row = ['E', '', '1', '', '', '', '', '', '']; }, [
     ['/workbook/closing_row', '结束行的 C 只能为空或不等于 1 的安全非负整数'],
   ]],
@@ -185,6 +188,10 @@ for (const [name, [change, problems]] of Object.entries(BROKEN)) test(`what is w
   const result = parseProfile(profile, contractOf(), bedsOf()); assert.equal(result.ok, false); if (result.ok) return;
   assert.deepEqual(result.problems.map((p) => p.pointer), problems.map(([pointer]) => pointer));
   saidToBoth(result.problems, problems.map(([, chinese]) => chinese));
+});
+test('how long a job may run on the executor is what the profile says, and 2,400 seconds where it does not', () => {
+  const read = (given: object): number => { const result = parseProfile({ ...PROFILE_DOC, ...given }, contractOf(), bedsOf()); assert.ok(result.ok, JSON.stringify(result)); return jobSeconds(result.ok ? result.profile : null); };
+  assert.deepEqual([read({}), read({ job_seconds: 10_800 }), jobSeconds({ ...PROFILE_DOC, job_seconds: 10_800 }), jobSeconds(null)], [2_400, 10_800, 10_800, 2_400]);
 });
 test('what a contract does not let a profile open is said to both readers', () => {
   const said = (contractDoc: object, profile: unknown, wanted: Array<[string, string]>): void => {

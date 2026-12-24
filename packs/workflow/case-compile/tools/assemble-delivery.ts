@@ -13,9 +13,10 @@ import { isManaged } from '../functions/scope-delivery.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { deliveryEvidence, lastExecuted, type ExecutedWorkbook, leftAsUnsupported, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, CAUSE_BY_MODEL, caseRecord, causeLists, neverSent, toReview, neverReachedBed, parseSuccessors, unsentOf, type Unsent, type DefectRuling, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type DeliveryGround, type Dispatch, type Ended, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { deliveryEvidence, lastExecuted, passedTogether, type ExecutedWorkbook, leftAsUnsupported, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, CAUSE_BY_MODEL, caseRecord, causeLists, neverSent, toReview, neverReachedBed, parseSuccessors, unsentOf, type Unsent, type DefectRuling, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type DeliveryGround, type Dispatch, type Ended, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, rulingGone, sentWorkbooks, type CaseView, type StateView } from '../functions/round-position.ts';
-import { asTheyRan, composedFiles, passVolumeOf, putTogether, putTogetherLine } from '../functions/put-together.ts';
+import { asTheyRan, passVolumeOf } from '../functions/put-together.ts';
+import { whyDelivered } from '../functions/whole-run.ts';
 import { COMPILE_FAULTS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { RECORDED_CAUSE, stopCause, stopJudged } from '../functions/root-cause.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
@@ -312,7 +313,7 @@ export function replyText(out: string, files: string[], cases: CaseOutcome[], in
     resultLine(input),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     ...(passed.length ? passed.map((name) => `自动化用例 Excel：${at(name)}`) : ['没有用例通过，所以没有自动化用例 Excel。']),
-    ...(passed.length && input.composed?.length ? [`${passed.length === 1 ? '这份 Excel ' : `${input.composed.join('、')} `}由几份分别执行通过的 Excel 合成，合成后没有再执行。`] : []),
+    ...(passed.length ? [`${passedTogether(input.assembly.totals.accepted, passed.length)}。${input.whole ?? ''}`] : []),
     ...causeLists(input, cases).flatMap(({ said, rows, judged }) => ['', `${said}：`, ...rows.map(({ autoid, title, sentence }) => `- ${autoid} ${title}：${sentence}`), '', ...(judged ? [CAUSE_BY_MODEL] : [])]),
     ...(review ? [`通过的用例里有 ${review} 条请您复核，理由在交付报告里。`] : []),
     ...(files.includes('unsuccessful_cases.xlsx') ? [`没有通过的用例的 Excel：${at('unsuccessful_cases.xlsx')}`] : []),
@@ -451,9 +452,10 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         .filter((m) => m.key === primaryKey)
         .flatMap((m) => ((Array.isArray(m.run.items) ? m.run.items : []).map(autoidOf).filter((id): id is string => id !== null))),
     );
+    const pipelineState = args.state ? await readJsonOrNull(args.state) : null, state = isRecord(pipelineState) ? pipelineState as unknown as StateView : null;
     // From its second batch on a compile has a recomposition run for each batch (functions/batch-runs.ts): the plan runs of such a
-    // batch carry that run's record where the others carry the record of the run the compile was opened with.
-    const compileKeys = new Set<string>([...readBatchRuns(resolve(args.open)).values()].map((runs) => runs.recompose_record));
+    // batch carry that run's record where the others carry the record of the run the compile was opened with. A run of all batches together carries that of the one run that has their records, and the state keeps the ones before it.
+    const compileKeys = new Set<string>([...readBatchRuns(resolve(args.open)).values()].map((runs) => runs.recompose_record).concat(state?.recomposed_together?.before ?? []));
     if (compileKeys.size > 0 && isRecord(openRecord) && typeof openRecord.recompose_record === 'string') compileKeys.add(openRecord.recompose_record);
     for (const m of planMetas) {
       if (!m.key) continue;
@@ -472,7 +474,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       keys.add(m.key);
     }
     if (!keys.size) failCall('invalid_parameters', '--runs 中的自动化用例不是来自同一份重组后的用例或测试用例，请只选择这份测试用例的测试执行', '请检查运行、范围、产物身份和原始输入，修正后重试');
-    const pipelineState = args.state ? await readJsonOrNull(args.state) : null;
     const preRenewPlanRuns = new Set<string>(
       isRecord(pipelineState) && typeof pipelineState.renewed === 'number' && Array.isArray(pipelineState.plan_history)
         ? pipelineState.plan_history.slice(0, pipelineState.renewed).flatMap((row) => (isRecord(row) && typeof row.run === 'string' ? [row.run] : []))
@@ -674,7 +675,9 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     // workbook they passed in as a whole: one that waited for a judgement ran after the others, alone.
     const ownWorkbooks = isRecord(pipelineState) && Array.isArray(pipelineState.cases) && pipelineState.cases.some((c) => isRecord(c) && c.whole === true);
     const combineDisjointPasses = dispatches.length > 1 && (ownWorkbooks || planMetas.some((m) => m.key !== primaryKey || (isRecord(m.run.parameters) && (typeof m.run.parameters.autoid === 'string' || typeof m.run.parameters.batch === 'number'))));
-    const assembly = assemble(inScope, dispatches, { combineDisjointPasses });
+    // Where no run of all cases in one workbook passed, the workbooks that had passed before are delivered: what failed when their cases ran together says nothing against them.
+    const setAside = dispatches.filter((d) => state?.whole_aside?.includes(d.run));
+    const assembly = assemble(inScope, dispatches.filter((d) => !setAside.includes(d)), { combineDisjointPasses });
     const undelivered = assembly.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const deliveredIds = assembly.cases.filter((c) => c.status === 'accepted').map((c) => c.autoid);
     const made = notesValue ? null : await finalNotes({
@@ -726,10 +729,10 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       if (sha256(bytes) !== dispatch.sha256) failCall('invalid_parameters', '重新生成的工作簿与测试执行使用的文件不一致', '检查原作业与自动化用例的绑定');
       return { dispatch, bytes, recipes };
     });
-    // A delivery that keeps its input is one scope of several, and the final step puts the workbooks of all of them together.
-    const delivered = args['keep-input'] === undefined ? putTogether(passedWorkbooks, inScope) : asTheyRan(passedWorkbooks), composed = composedFiles(delivered), filesLine = putTogetherLine(delivered);
-    for (const { file, bytes, moved } of delivered.workbooks) { outputs.push({ name: file, bytes }); passLast.push(...moved); }
-    if (delivered.workbooks.length) passFile = { sha256: delivered.workbooks[0]!.sha256 };
+    const delivered = asTheyRan(passedWorkbooks), autoidOfCase = new Map((state?.cases ?? []).map((c) => [c.k, c.autoid] as const));
+    const whole = state?.whole === undefined ? undefined : whyDelivered(state.whole, delivered.length, (k) => { const autoid = autoidOfCase.get(k) ?? k; return `${autoid} ${originals[autoid]?.title || '标题未知'}`; });
+    for (const { file, bytes, moved } of delivered) { outputs.push({ name: file, bytes }); passLast.push(...moved); }
+    if (delivered.length) passFile = { sha256: delivered[0]!.dispatch.sha256 };
     const progress = deliveryEvidence(assembly, [...workbookBindings.values()].flatMap(binding => binding.autoids), volumes);
     if (assembly.unsuccessful && asItRan.size) {
       executed = lastExecuted(assembly.unsuccessful.items, dispatches);
@@ -915,7 +918,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ? { schema: 'clarification-batch@1', count: clarificationQuestions.length, questions: clarificationQuestions }
       : undefined;
     const repeats = await repeatedDelivery(args.out, dispatches, started);
-    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(filesLine === undefined ? {} : { composedHead: [filesLine] }), ...(composed.length ? { composed } : {}) };
+    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(whole === undefined ? {} : { whole }) };
     // delivery-input.json is the report input as it is now, with the artifacts it will be listed with: a final step over several scopes reads it back (assemble-scopes.ts).
     input.artifacts = [...outputs.map(output => output.name), ...WRITTEN_REPORT_FILES, ...(args['keep-input'] === undefined ? [] : [REPORT_FILES.input])];
     const keptInput = args['keep-input'] === undefined ? null : keptInputBytes(input);
@@ -940,7 +943,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ...(repeats ? { repeats: { delivery: repeats.delivery, device_run_started_at: repeats.startedAt } } : {}),
       unsent_runs: unsent,
       pass_audit: { markers: markerCount, read, downgraded: [...hits.entries()].map(([key, hit]) => { const [run, item] = key.split('\u0000'); return { run, item, where: hit.where, line: hit.line }; }), wordless },
-      pass_volume: passVolumeOf(delivered, acceptedItems, composed.length && isRecord(pipelineState) ? await sentWorkbooks(pipelineState as unknown as StateView) : new Map()),
+      pass_volume: passVolumeOf(delivered, acceptedItems),
+      ...(state?.whole === undefined ? {} : { whole_run: { runs: state.whole.n, ...(state.whole.result === undefined ? {} : { result: state.whole.result }), ...(state.whole.why ? { why: state.whole.why } : {}), ...(state.whole.split ? { split: state.whole.split } : {}), missed: state.whole.missed.map((k) => autoidOfCase.get(k) ?? k), set_aside: setAside.map((d) => d.run) } }),
       unsuccessful_volume: assembly.unsuccessful || executed.length ? { ...(unsuccessfulFile ? {file:'unsuccessful_cases.xlsx',sha256:unsuccessfulFile.sha256} : {}), ...(executed.length ? { workbooks: executed } : {}), items: (assembly.unsuccessful?.items ?? []).map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: unsuccessfulFile === null && executed.length > 0, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
       ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
       ...(keptInput === null ? {} : { input: { file: REPORT_FILES.input, sha256: sha256(keptInput) } }),
