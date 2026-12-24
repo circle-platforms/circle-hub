@@ -68,7 +68,7 @@ import { ownWordsOf } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, CONFLICT_CLOSINGS_BEFORE, culprits, deviceOutputs, failed as failedRow, leftAsUnsupported, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
-import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, inRun, judgedPlanRun, latestReturns, mergedBatches, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY } from '../functions/round-position.ts';
+import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, inRun, judgedPlanRun, latestReturns, mergedBatches, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
 import { DEFAULT_TIMING, getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
@@ -207,6 +207,8 @@ export interface PipelineState {
   volume?: { n: number; result?: 'passed' | 'failed' };
   /** The run of all cases in one workbook, once every batch has passed as a whole (openWhole). While it is under way each delivery run is one of it. */
   whole?: WholeRun;
+  /** The merge runs of whole runs that were given up (leaveWhole): what failed in them is not held against the workbooks that had passed before. */
+  whole_aside?: string[];
   /** The recomposition run that has the records of every batch, and its record at the Hub: opened for the whole run (recomposeTogether). From then on no batch has a recomposition run of its own. `before`: the records of the runs it took the place of. */
   recomposed_together?: { run: string; record: string; before: string[] };
   /** Rounds that came back from the devices with a verdict, under the version of the pack the compile is at. Absent in a state of 3.38: the rounds of its cases say it there. */
@@ -2375,7 +2377,7 @@ async function openVolume(state: PipelineState, open: Record<string, unknown>, i
   if (together) together.n++;
   for (const c of out) exclude(c, why(c));
   settle();
-  await backToWriters(state, anew.cases, { ran, plans, notesDir: anew.notesDir, noticed, ...(anew.misread ? { misread: anew.misread } : {}), said: (c) => anew.said(c, together ? 'This case passed in a workbook of fewer cases, and failed in the run in which all cases of the compile stood in one workbook' : 'The plan of this case passed in an earlier run, and failed twice in the whole workbook') });
+  await backToWriters(state, anew.cases, { ran, plans, notesDir: anew.notesDir, noticed, ...(anew.misread ? { misread: anew.misread } : {}), said: (c) => anew.said(c, together ? 'This case passed in the workbook of its batch, and failed in the run in which the cases of several batches stood in one workbook' : 'The plan of this case passed in an earlier run, and failed twice in the whole workbook') });
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members.filter((c) => !anew.cases.includes(c)), carriedBy, g, actions);
   if (anew.cases.length) await fill(state, g, actions, (c, error) => stop(c, `交付用的测试执行的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
@@ -2422,6 +2424,8 @@ async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['re
     c.stage = 'ready'; c.ready_sha256 = digestOf(plan); c.passed_in = was.passed_in; c.whole = true; c.device_passed = true;
     if (was.part_before !== undefined) c.part = was.part_before;
   }
+  const stays = new Set(await Promise.all([...new Set(whole.values())].map(async (dir) => { const index = await readJson(join(dir, 'index.json')); return isRecord(index) ? String(index.run) : ''; })));
+  state.whole_aside = [...new Set([...(state.whole_aside ?? []), ...[...await wholeMerges(state)].filter((merge) => !stays.has(merge))])];
   run.result = result;
   if (why) run.why = why;
   state.volume = { n: state.volume?.n ?? 0, result: 'passed' };
@@ -2442,7 +2446,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   // A workbook that never passed as a whole is not delivered, and the others run together without its cases.
   const members = ready.filter((c) => whole.has(c)), dirs = [...new Set(whole.values())];
   if (dirs.length < 2) return none({ kind: 'batches' });
-  const sent = await sentWorkbooks(state), merges = await Promise.all(dirs.map(async (dir) => { const index = await readJson(join(dir, 'index.json')), xlsx = isRecord(index) ? sent.get(String(index.run)) : undefined; return xlsx === undefined ? '' : dirname(xlsx); }));
+  const sent = await sentWorkbooks(state), merges = await Promise.all(dirs.map(async (dir) => { const index = await readJson(join(dir, 'index.json')), xlsx = isRecord(index) ? sent.get(String(index.run)) : undefined; if (xlsx === undefined) throw new CallFailure('not_found', `没有找到 ${dir} 这次测试执行的合并目录`, '请维护者检查工作目录'); return dirname(xlsx); }));
   const made = await g.run('case-compile', 'whole-workbooks.ts', ['--returns', dirs.join(','), '--merges', merges.join(','), '--order', members.map((c) => c.autoid).join(',')]);
   if (made.code !== 0) throw stepFailure('算不出全部用例合成几份自动化用例 Excel', made);
   const { workbooks, apart, refused } = JSON.parse(made.stdout.trim().split(/\r?\n/).pop()!) as WholePlan, limit = jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null));
@@ -3328,7 +3332,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (c.stage !== 'excluded') delete c.defect_ruled;
     if (passed.has(c) && c.stage === 'ready') c.device_passed = true; else delete c.device_passed;
   }
-  delete state.volume; delete state.rounds; delete state.whole;
+  delete state.volume; delete state.rounds; delete state.whole; delete state.whole_aside;
   const members = state.cases.filter((c) => c.stage === 'ready');
   // The plan run a ready plan was written in: the newest of the compile's plan runs that has the case. Its record of the case is what the
   // carry compares with the new run's.

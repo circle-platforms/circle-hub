@@ -1833,14 +1833,12 @@ test('where no run of all cases in one workbook passed, the workbooks that had p
   const OTHER = 'run_01otherplan000000000000000', OTHER_VER = 'run_01otherver0000000000000000', other = planRunFixture({ run: OTHER, autoids: [CASES[1]], exclude: [], contract, profile, inventory, predecessor: BOOKING, recomposed: 'rec:' + '9'.repeat(64) });
   const h = await hub(undefined, undefined, { [OTHER_VER]: [job('z', OTHER_VER, OTHER, [CASES[1]], other.workbook, ['pass'])] }, { [OTHER]: other }, [FINAL, OTHER_VER, WHOLE], false, [], 'none', 'served', { run: RECOMPOSE, items: recomposed.items.slice(0, 3) });
   t.after(h.close);
-  const dir = await mkdtemp(join(tmpdir(), 'cc-whole-')), merge = join(dir, 'deliver-1', 'merge-1');
-  await mkdir(merge, { recursive: true });
-  await writeFile(join(merge, 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN1, merge_run: WHOLE, workbook: 'src:' + sha256(plan1.workbook), xlsx: join(merge, 'case.xlsx'), items: 3 }));
+  const dir = await mkdtemp(join(tmpdir(), 'cc-whole-'));
   const deliver = async (name: string, told: Parameters<typeof notes>[0], result?: 'failed') => {
     const state = join(dir, name + '.json'), out = join(dir, name);
     await writeFile(state, JSON.stringify({
       schema: 'compile-pipeline@1', plan_run: PLAN1, plan_dir: join(dir, 'deliver-1', 'plan-run'), plan_history: [{ run: PLAN2, dir: join(dir, 'plan-run') }], recompose_run: RECOMPOSE,
-      whole: { n: 3, from: 1, ...(result ? { result } : {}), apart: {}, missed: ['01'], written: [] }, cases: CASES.slice(0, 3).map((autoid, n) => ({ k: '0' + n, autoid, stage: 'ready', whole: true, plan: { item: autoid, index: '0' + n } })),
+      whole: { n: 3, from: 1, ...(result ? { result } : {}), apart: {}, missed: ['01'], written: [] }, ...(result ? { whole_aside: [WHOLE] } : {}), cases: CASES.slice(0, 3).map((autoid, n) => ({ k: '0' + n, autoid, stage: 'ready', whole: true, plan: { item: autoid, index: '0' + n } })),
     }));
     const done = await run(h, await notes(told), out, `${FINAL},${OTHER_VER},${WHOLE}`, undefined, ['--state', state]);
     assert.equal(done.code, 0, done.stderr);
