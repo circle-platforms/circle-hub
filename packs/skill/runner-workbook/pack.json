@@ -23,8 +23,8 @@
     },
     {
       "path": "functions/modules/workbook-writer/workbook-rows.ts",
-      "sha256": "3dee607995c432e9e1758f8a01f0ec82953dbbe2c156bca8fd8d356e9884a940",
-      "size": 8124
+      "sha256": "3d52405e1106f54f478a39d377e24d117aa17d5340d88bba196b7880f554ee80",
+      "size": 8130
     },
     {
       "path": "functions/modules/workbook-writer/workbook-template.ts",

@@ -614,8 +614,8 @@
     },
     {
       "path": "functions/generated/skills/runner-workbook/workbook-writer/workbook-rows.ts",
-      "sha256": "3dee607995c432e9e1758f8a01f0ec82953dbbe2c156bca8fd8d356e9884a940",
-      "size": 8124
+      "sha256": "3d52405e1106f54f478a39d377e24d117aa17d5340d88bba196b7880f554ee80",
+      "size": 8130
     },
     {
       "path": "functions/generated/skills/runner-workbook/workbook-writer/workbook-template.ts",
@@ -1159,8 +1159,8 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "d03820cd4c198d89858056d01572d9bdb99f28066d8876dacc1da46564108dea",
-      "size": 31071
+      "sha256": "6ea28a8d5764cd6dcb58917451903227f52d0adc7c7d34d7b18ae019b5dda32e",
+      "size": 31079
     },
     {
       "path": "samples/negative/typed-expected_sources.json",
@@ -1199,8 +1199,8 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "8493779622e009ca305e0adbec1e40bda46d8d9b2de6d2710a7a056d967f98c0",
-      "size": 196523
+      "sha256": "5d9921fd1730a663847ad2038712fcebc3386511ab6d3fc063c95fb28f344f77",
+      "size": 196529
     },
     {
       "path": "samples/positive/quote.json",
@@ -1289,8 +1289,8 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "ae339da27e7a73626b754416608830728b7445fd98b214c8bc82ce2f3213d104",
-      "size": 31024
+      "sha256": "a762aab006f830ae0b90e1a0268433906e90ddc6a99a0182d1dfb9655ff98e36",
+      "size": 31032
     },
     {
       "path": "samples/positive/typed-effect-budget.json",
@@ -1334,8 +1334,8 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "ba2cdefc868c31202e16cbd1ddae3e0a939a7339e4598d303c5f4882bf293a4a",
-      "size": 196476
+      "sha256": "7c45477e818c453bab2c2dfde8fc71b6837d5d76c6a05ad9fa85997e66b1801f",
+      "size": 196482
     },
     {
       "path": "slots.schema.json",
