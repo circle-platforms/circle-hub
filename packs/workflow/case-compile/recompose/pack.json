@@ -175,8 +175,8 @@
     },
     {
       "path": "functions/source-materials.ts",
-      "sha256": "7230108e37e197dae5fee17c9ae26ef2d04d1a9fda47db082ad97637fa79a744",
-      "size": 10648
+      "sha256": "56fb4e4e20a144a1af88275c17eadab7bf60dd4ca407feb7e675a059c01acc3a",
+      "size": 11496
     },
     {
       "path": "functions/specification-quote.ts",
