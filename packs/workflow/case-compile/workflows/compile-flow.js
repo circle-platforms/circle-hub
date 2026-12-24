@@ -64,6 +64,12 @@ const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限
 const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
 // For Circle's display: the subagents sent so far by stage, and the total last said for each stage.
 const SENT = { 重组: 0, 编写: 0, 审计: 0, 失败分析: 0 }, SAID = {}
+// The cases of those of them that handed back no result, by the same stages, for the last reply.
+const LOST = { 重组: [], 编写: [], 审计: [], 失败分析: [] }
+// How many of them brought an answer, and how many calls in a row have brought none since: several tell of the model service, one does not.
+let answered = 0, inARow = 0
+// Circle rejects the call of a subagent with a schema that has used up its model requests, with a message and no code. The message names the field of the role that sets their number, and by that name it is known here.
+const REQUESTS_USED_UP = '(maxTurns)'
 // What people see of a stage: the title of its phase, what a subagent of it does with a case, and what is then done with the result. The name of every step, of a command and of a subagent, says what is being
 // done and begins with 正在. Circle takes that word off a step that is over, so the rest has to read well alone. The stage and the task keep the pipeline's own names in commands and in the state.
 const SHOWN = {
@@ -72,12 +78,6 @@ const SHOWN = {
   审计: { title: '审核', doing: (k) => '正在审核 ' + k + ' 号', ended: (k) => '正在记录 ' + k + ' 号的审核结果' },
   失败分析: { title: '失败分析', doing: (k) => '正在分析 ' + k + ' 号为什么没有通过' },
 }
-// The cases of those of them that handed back no result, by the same stages, for the last reply.
-const LOST = { 重组: [], 编写: [], 审计: [], 失败分析: [] }
-// How many of them brought an answer, and how many calls in a row have brought none since: several tell of the model service, one does not.
-let answered = 0, inARow = 0
-// Circle rejects the call of a subagent with a schema that has used up its model requests, with a message and no code. The message names the field of the role that sets their number, and by that name it is known here.
-const REQUESTS_USED_UP = '(maxTurns)'
 // A subagent is named with the mind map's id of its case.
 const named = (name, autoid) => (autoid ? name + ' · ' + autoid : name)
 const shown = (label, autoid) => { const [stage, k] = label.split(' '); return named(SHOWN[stage].doing(k), autoid) }
