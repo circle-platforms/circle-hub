@@ -865,7 +865,7 @@ test('a batch whose cases are all written goes to the devices while a case of an
     intercept: (tool, argv) => { if (tool === 'pipeline.ts' && argv[0] === 'note') setTimeout(slow.open, 5); return undefined; } });
   const result = await w.run(startArgs());
   assert.equal(result.status, 'done', String(result.reason ?? ''));
-  assert.ok(w.logs.some((line) => line.startsWith('第 1 批的用例都写好了')), w.logs.join('\n').slice(0, 1500));
+  assert.ok(w.logs.some((line) => line.startsWith('第 1 批没有还在写的用例了')), w.logs.join('\n').slice(0, 1500));
   const reads = w.commands.map((c) => (toolOf(c) === 'download-returns.ts' ? 'returns' : toolOf(c) === 'pipeline.ts' ? commandLine(c).split("'").at(2)!.trim().split(' ')[0]! : toolOf(c)));
   assert.ok(reads.indexOf('returns') < reads.indexOf('note') && reads.indexOf('note') < w.commands.findIndex((c) => c.includes('--finished ' + quote('编写 03'))), reads.join(' '));
   assert.ok(calledFor(w, 'open-merge.ts', 1) < calledFor(w, 'open-merge.ts', 2));
