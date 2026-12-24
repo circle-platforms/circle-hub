@@ -151,9 +151,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     unsent: (asked) => { if (drawn('turned down', asked) >= turnedDown) return undefined; met.add('a workbook is turned down'); return { outcome: of(['target_rejected', 'proven_not_executed'] as const, 'how', asked) }; },
     says: (autoid) => (askedOf(caseOf(autoid)) === 'refused' ? REFUSED : undefined),
     handedIn: (cases, run) => { look(); plansOf.set(run, handed); casesOf.set(run, [...cases]); if (kept().whole && kept().whole!.result === undefined) wholes.add(run); for (const c of kept().cases ?? []) if (cases.includes(c.autoid) && c.stage !== 'ready') wrong.push(`${c.k} is ${c.stage}${c.excluded ? ` (${c.excluded})` : ''} and goes to the devices`);
-      // Until a run of all cases was given up, a case that has passed goes to the devices with all of them only. One batch has no run beside it.
+      // Until a run of all cases was given up, a case that has passed goes to the devices with all of them only. That of a compile of one batch is a run for the delivery (volume), and the Hub may give no judgement of it: then its parts run.
       const before = kept(), books = new Set(before.cases?.filter((c) => c.stage === 'ready').map((c) => c.part ?? c.batch ?? 1));
-      if (books.size > 1 && !before.whole && cases.every((autoid) => saidOf.get(`${caseOf(autoid)} ${writerOf(handed[autoid]!)}`) === 'pass')) wrong.push(`${cases.map(caseOf).join(', ')} have passed, and run once more before the run of all cases`);
+      if (books.size > 1 && !before.whole && !before.volume && cases.every((autoid) => saidOf.get(`${caseOf(autoid)} ${writerOf(handed[autoid]!)}`) === 'pass')) wrong.push(`${cases.map(caseOf).join(', ')} have passed, and run once more before the run of all cases`);
     },
     ran: (rows, run) => {
       // Read again after a cut it is no other run.
@@ -236,8 +236,10 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (book.rows.find((row) => row.item === autoid)?.verdict !== 'pass') wrong.push(`launch ${launch}: ${c.k} is delivered from a run in which it did not pass`);
       if (c.stage !== 'ready' || now !== then) wrong.push(`launch ${launch}: ${c.k} is ${c.stage} with the plan of writer ${now} and is delivered with that of writer ${then}`);
     }
-    // What had passed before the run of all cases is not lost by it: where that is given up each such case is delivered, and else a run of its workbook passed, with the cases that are left of it.
-    for (const c of state.cases!) if (whole?.apart[c.k] !== undefined && !accepted.includes(c.autoid) && (whole.result !== undefined || !books.some((book) => wholes.has(book.run) && book.items.some((autoid) => whole.apart[caseAt(autoid).k]?.part === whole.apart[c.k]!.part)))) wrong.push(`launch ${launch}: ${c.k} had passed before the run of all cases (${whole.result}), and is not delivered: ${c.stage} ${c.excluded ?? ''}`);
+    // What had passed before the run of all cases is not lost by it: where that is given up each such case is delivered, unless it did not pass when its batch ran as a whole after that, or waits for the Hub to judge that batch, and else a run of its workbook passed, with the cases
+    // that are left of it.
+    const failedSince = (k: string): boolean => { const all = runsOf.get(k) ?? []; return all.slice(all.findLastIndex(({ run }) => wholes.has(run)) + 1).some(({ verdict }) => verdict !== 'pass'); };
+    for (const c of state.cases!) if (whole?.apart[c.k] !== undefined && !accepted.includes(c.autoid) && (whole.result !== undefined ? !failedSince(c.k) && !WAITS.has(c.stop_kind as StopKind) : !books.some((book) => wholes.has(book.run) && book.items.some((autoid) => whole.apart[caseAt(autoid).k]?.part === whole.apart[c.k]!.part)))) wrong.push(`launch ${launch}: ${c.k} had passed before the run of all cases (${whole.result}), and is not delivered: ${c.stage} ${c.excluded ?? ''}`);
     for (const c of state.cases!) {
       const ruling = made.rulings[c.autoid], ruled = c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect && lineFor(c.k);
       if (c.stage === 'ready' && state.volume?.result !== 'failed' && !accepted.includes(c.autoid)) wrong.push(`${c.k} is ready and not delivered`);

@@ -28,7 +28,7 @@ test('S12 整条流程：九条第一轮没有通过，同时在做的失败分�
   assert.ok(fail.length > width, '第一轮没有通过的条数多于流水线的并发数');
   assert.equal(ran.analysing, width, '同时在做的失败分析，最多是流水线的并发数');
   assert.deepEqual(ran.result.totals, { cases: count, accepted: count - 3, failed: 3, unsettled: 0, unrun: 0 });
-  // The three that never pass run in three rounds and are set down. What is left of each batch then runs as a whole, and all of it together.
+  // The three that never pass run in three rounds and are set down. All that is left then runs together.
   const batches = batchesOf(ran.folder), down = fail.filter((one) => one.rounds === never).map((one) => batches[one.batch - 1]![one.at]!);
   assertRuns(ran.runs, { batches, delivered: ids.filter((id) => !down.includes(id)) });
   assert.deepEqual(down.map((id) => ran.runs.filter((run) => run.ids.includes(id)).length), [3, 3, 3]);

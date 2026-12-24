@@ -22,7 +22,7 @@ test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没�
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, all(count));
-  // The second round runs only the two that failed. Then each batch runs as a whole, and all cases together.
+  // The second round runs only the two that failed. Then all cases run together.
   assert.equal(ran.failed.length, 2);
   assertRuns(ran.runs, { batches: batchesOf(ran.folder), delivered: ids });
   assertLastIsDelivered(ran);

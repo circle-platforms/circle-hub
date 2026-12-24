@@ -1,5 +1,5 @@
-// Story step 12, the whole flow (support/flow-bed.ts says what these stories run and why): more than one batch. Every batch passes as a whole, and then all cases run once more in one workbook (functions/whole-run.ts). A case that
-// had passed in its batch fails there: it is analysed and written again, the whole runs again, and the delivered workbook is the one of that run.
+// Story step 12, the whole flow (support/flow-bed.ts says what these stories run and why): more than one batch. As soon as every case has passed all of them run in one workbook (functions/whole-run.ts). A case that had passed in
+// its batch fails there: it is analysed and written again, the whole runs again, and the delivered workbook is the one of that run.
 //
 // Run: TZ=UTC node --test tests/story/step-12-flow-whole.test.ts
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts'
 
 const skip = COMPILE_SKIP;
 
-test('S12 整条流程：两批都整份通过以后，全部用例合成一份再执行；一条在这一份里没有通过，分析、重新编写以后再执行一次，交付的就是最后这一次执行的文件', { skip, timeout: 1_500_000 }, async () => {
+test('S12 整条流程：两批的用例都通过以后，全部用例合成一份执行；一条在这一份里没有通过，分析、重新编写以后再执行一次，交付的就是最后这一次执行的文件', { skip, timeout: 1_500_000 }, async () => {
   const size = DISPATCH.batch_items, count = size + 2, ids = autoids(count);
   const ran = await runCompileFlow(bed, { cases: standardCases(ids), width: 12, fail: [{ batch: 2, at: 0, rounds: 1, passes: 1 }] });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
