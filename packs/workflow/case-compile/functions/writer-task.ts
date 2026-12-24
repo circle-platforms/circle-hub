@@ -4,7 +4,7 @@
 import { dirname, join } from 'node:path';
 import { conditionKind, hostsAway, isSegmentScoped, managedCallLines, renderPriorDeviceHistoryLines, responderServiceLines, captureLines, serviceLines, type BriefKnowledge, type BriefNode, type CarriedOver, type CompileBriefV1 } from './authoring-brief.ts';
 import { hostFactLines, type HostReads } from './host-facts.ts';
-import { earlierRoundLines, lastRoundLines } from './last-round.ts';
+import { earlierRoundLines, lastRoundLines, type RefusedPass } from './last-round.ts';
 import { addressKey } from './manifest.ts';
 import { implicitAccessRefused } from './plan-commands.ts';
 import { shortReference } from './plan-defaults.ts';
@@ -41,7 +41,7 @@ export interface WriterTaskInput {
   /** The runs of the case, oldest first, the log of each, and the sessions of the last one as they were returned. */
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>; sessions: Readonly<Record<string, string>>; unrecorded: PriorAttributionItem | null;
   /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed, each by how many rounds came before it. */
-  passed?: readonly string[]; passes?: Parameters<typeof earlierRoundLines>[2];
+  passed?: readonly string[]; passes?: Parameters<typeof earlierRoundLines>[2]; refusedPass?: RefusedPass;
   specifications: readonly Specification[]; reads: HostReads;
   calls: readonly AllowedCall[]; checks: RunChecks | null; references: readonly string[]; tools: ToolLines; workDir: string; scope: string;
   /** Command lines beside those of the recomposition whose signature the writer may need: those of the last plan, and those an analysis asked to be looked at. */
@@ -278,7 +278,7 @@ export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 
 
 export function renderWriterTask(input: WriterTaskInput, commandOf: (line: string) => string | null): string {
   const authored = (input.brief?.materials.original_case.recomposition.adaptation_parts ?? []).flatMap((part) => part.commands).flatMap((line) => commandOf(line) ?? []), named = input.brief?.materials.commands_and_manual.named_commands.map((one) => one.path) ?? [], history = input.brief?.prior_device_history;
-  const sections = [goal(input), lastRun(input), earlierRoundLines(passedLast(input) ? input.rounds : input.rounds.slice(0, -1), input.logs, (input.passes ?? []).filter((one) => one.after < input.rounds.length)),
+  const sections = [goal(input), lastRun(input), earlierRoundLines(passedLast(input) ? input.rounds : input.rounds.slice(0, -1), input.logs, (input.passes ?? []).filter((one) => one.after < input.rounds.length), input.refusedPass),
     history?.status === 'available' ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)] : [],
     conditions(input), specificationPart(input, authored.length ? authored : named), environment(input), callLines(input), commandLines(input, commandOf), candidates(input), example(input), lookUpLines(input),
   ].map((lines) => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)));

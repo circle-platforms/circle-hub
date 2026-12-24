@@ -44,6 +44,7 @@ import {
 } from './authoring-brief.ts';
 import { checksOfRun } from '../functions/plan-ir.ts';
 import { shortReference } from '../functions/plan-defaults.ts';
+import type { RefusedPass } from '../functions/last-round.ts';
 import { hostShellOf } from '../functions/profile.ts';
 import { renderWriterTask, writerTools } from '../functions/writer-task.ts';
 import { loadCasePriorRounds } from './rework-inputs.ts';
@@ -84,6 +85,7 @@ export const TASK_OPTIONS: Record<string, boolean> = {
   bed: false,
   given: false,
   held: false,
+  'refused-pass': false,
 };
 const USAGE =
   "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] [--given '<lines of reference>'] [--held <passed|ran|new>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
@@ -118,6 +120,8 @@ export interface BuildTaskBriefOptions {
   given?: string;
   /** What became of the plan in the output file (HeldPlan.was): passed, ran or new. */
   held?: string;
+  /** Why a plan that had passed came back to a writer (RefusedPass), as JSON. */
+  refusedPass?: string;
   cwd?: string;
   packRoot?: string;
 }
@@ -693,7 +697,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     const sent = passed ? passed.sent : latest?.plan ? [...latest.plan.steps, ...latest.plan.blocks].filter((step) => Object.values(calls.find((call) => call.object === step.object && call.method === step.method)?.parameters ?? {}).includes('device_cli')).map((step) => step.commandText ?? '') : [];
     brief = renderWriterTask({
       autoid: compileBrief?.identity.autoid || caseRef, item: itemId, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem), round, out: outPath,
-      held: await heldPlan(cwd.canonical, outPath, options.held), passes, ...(passed ? { passed: passed.section } : {}), ...(options.note?.trim() ? { note: options.note.trim() } : {}), rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling),
+      held: await heldPlan(cwd.canonical, outPath, options.held), passes, ...(passed ? { passed: passed.section } : {}), ...(options.refusedPass ? { refusedPass: JSON.parse(options.refusedPass) as RefusedPass } : {}), ...(options.note?.trim() ? { note: options.note.trim() } : {}), rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling),
       brief: compileBrief ?? null, knowledge, carried: carriedOver(recompositionRecordOf(siblingItem, runCtx?.late ?? null)), rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), sessions: await sessionsOf(cwd.canonical, latest?.deviceEvidence), unrecorded: unrecordedAttribution,
       specifications: runCtx ? await specificationsOf(cwd.canonical, runCtx.directory) : [], reads: await hostReads(cwd.canonical, hostShellOf({ allowed: calls })), calls, checks: runCtx ? await checksOfRun(runCtx.directory) : null, references: (options.given ?? '').split('\n').map((line) => line.trim()).filter(Boolean),
       tools: writerTools({ skillDir: packReal, run: runArg ?? '<run dir>', out: outPath, host: hostRead }),
@@ -1124,6 +1128,7 @@ export function taskOptions(argv: readonly string[] | Record<string, string | un
     ...(args.bed !== undefined ? { bed: args.bed } : {}),
     ...(args.given !== undefined ? { given: args.given } : {}),
     ...(args.held !== undefined ? { held: args.held } : {}),
+    ...(args['refused-pass'] !== undefined ? { refusedPass: args['refused-pass'] } : {}),
   };
 }
 

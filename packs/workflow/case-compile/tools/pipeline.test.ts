@@ -3040,6 +3040,26 @@ test('the draft an audit sent back is not audited again unless its writer change
   }
 });
 
+// One case had passed twice when an audit sent its plan back. The plan that was written then failed, and its next writer saw two passes and no word on why their plan had been given up.
+test('what an audit found in a plan that had passed on the device stays with that run when the case has another plan', async () => {
+  const draft = (text: string) => JSON.stringify({ schema: 'plan-ir@1', item: 'doc:01', text }), found = `步骤 a1：${'保留。'.repeat(300)}反例：设备少列一行也会通过`;
+  for (const passed of [true, false]) {
+    const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })), { judge: 'model', more: (tool) => (tool === 'fidelity-apply.ts' ? ok(JSON.stringify({ ready: false, attention: [{ file: '01.json', state: '未确认', message: '合成：退回', english: found }], rows: [] })) : undefined) });
+    const c = state.cases[1]!, audits = join('cases', '01', 'audit');
+    Object.assign(c, { stage: 'auditing', audits: 1, ...(passed ? { device_passed: true, passed_before: 'returns-1' } : {}) });
+    await mkdir(audits, { recursive: true }); await writeFile(join(audits, '01.x.brief.json'), '{}'); await writeFile(join('cases', '01', 'plan', '01.json'), draft('as it passed'));
+    for (let n = 0; n < 2; n++) { await writeFile(join(audits, '01.x.verdict.json'), '{}'); await next(state, '审计 01', gates(t.run)); }
+    assert.equal(c.stage, 'writing');
+    const told = flagOf(t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).at(-1)!.args, '--refused-pass');
+    assert.deepEqual([told === undefined, c.refused_pass?.in], [!passed, passed ? 'returns-1' : undefined]);
+    if (!passed) continue;
+    const { in: run, why } = JSON.parse(told!) as { in: string; why: string };
+    assert.ok(run === 'returns-1' && why.length < 800 && why.startsWith('…') && why.endsWith('反例：设备少列一行也会通过'), 'an auditor says at the end what does not hold');
+    await writeFile(join('cases', '01', 'plan', '01.json'), draft('written anew')); await next(state, '编写 01', gates(t.run));
+    assert.deepEqual([c.stage === 'writing', JSON.stringify(c.refused_pass)], [false, told], 'what an audit finds in the new plan, which has not run, is nothing of that run');
+  }
+});
+
 /** How a case can stand whose plan an audit sent back, and whether its writer has changed the plan file since. */
 const SENT_BACK_WAYS: Array<[way: string, set: Record<string, unknown>, changed?: true]> = [
   ['its writer had changed nothing', { stage: 'writing' }],

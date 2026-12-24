@@ -35,7 +35,7 @@ import { compileRuns, keptRuns, newestVerdicts, printedNothing } from '../functi
 import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { gather, isAmong, ownFile, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, parsePriorPlanSnapshot, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
-import { asWritten } from '../functions/last-round.ts';
+import { asWritten, type RefusedPass } from '../functions/last-round.ts';
 import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
 import { canonicalPath, commandPath, policyOf } from '../functions/authoring-brief.ts';
 import { readBriefCommands, readKnowledge } from './authoring-brief.ts';
@@ -154,6 +154,8 @@ export interface CaseState {
   audit_note?: string;
   /** What an audit found before the compile went on under another pack (renew), in the words for a writer. A writer is told it as that, until one has left another plan or an audit of this pack has judged the plan. */
   audit_before?: string;
+  /** The run in which a plan of the case passed that an audit sent back later, and what it found: whoever writes the plan after the next one reads of that run, and why its plan was given up. */
+  refused_pass?: RefusedPass;
   /** Rounds in which an audit sent the plan back twice, so that the case did not run. They use up its rounds as its device rounds do. */
   audit_rounds?: number;
   /** The case is left out (stage 'excluded') of the round the compile is at and not of the compile: the next round has it written again. */
@@ -219,7 +221,7 @@ export interface ToolRun { code: number; stdout: string; stderr: string; english
 export type RunTool = (skill: string, tool: string, args: string[], stdin?: string) => Promise<ToolRun>;
 
 const RECOMPOSER = 'case-compile:compile-recomposer', WRITER = 'case-compile:compile-writer', AUDITOR = 'case-fidelity:fidelity-auditor';
-const NOTE_CHARS = 1500;
+const NOTE_CHARS = 1500, FOUND_CHARS = 700;
 const label = (stage: 'recompose' | 'write' | 'audit', k: string) => `${stage === 'recompose' ? '重组' : stage === 'write' ? '编写' : '审计'} ${k}`;
 const taskFor = (c: CaseState, stage: 'recompose' | 'write' | 'audit', subagent_type: string, description: string): Action => ({ label: label(stage, c.k), subagent_type, description, ...(c.autoid ? { autoid: c.autoid } : {}) });
 const RUNNING: Stage[] = ['recomposing', 'writing', 'auditing'];
@@ -584,7 +586,10 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const history = prior.length ? ['--round', String(prior.length + 1), ...(roundLimit(c) !== MAX_ROUNDS ? ['--round-limit', String(roundLimit(c))] : []), '--prior-plans', prior.map((p) => p.plans).join(','), '--prior-returns', prior.map((p) => p.returns).join(','), ...(prior.some((p) => p.notes) ? ['--prior-notes', prior.map((p) => p.notes ?? '-').join(',')] : [])] : [];
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${attempt}.md` : `${c.k}-${attempt}.md`);
   const found = await writerBytes(file), held = heldWas(c, found);
-  const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : []), ...(given ? ['--given', given] : []), ...(held ? ['--held', held] : [])]);
+  // The plan of the run that passed ends here. What an audit found in it is said beside that run from now on.
+  const passedIn = c.passed_before ?? c.passed_in, against = /^- (.+)$/m.exec(c.audit_note ?? c.audit_before ?? '')?.[1];
+  if (held === 'passed' && passedIn !== undefined && against !== undefined) c.refused_pass = { in: passedIn, why: itsEnd(against, FOUND_CHARS) };
+  const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : []), ...(given ? ['--given', given] : []), ...(held ? ['--held', held] : []), ...(c.refused_pass ? ['--refused-pass', JSON.stringify(c.refused_pass)] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
   c.draft_sha256 = found ? digestOf(found) : '';
   if (held === 'passed') c.passed_sha256 = c.draft_sha256;
