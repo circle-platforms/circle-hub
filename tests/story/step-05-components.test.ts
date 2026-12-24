@@ -56,7 +56,7 @@ test('S05-8 更新了编译用到的组件，却忘了更新派生文件：发�
   const change = (path: string, from: string, to: string) => { const file = join(repo, path), text = readFileSync(file, 'utf8'); assert.ok(text.includes(from), `${path} has no ${from}`); writeFileSync(file, text.replace(from, () => to)); };
 
   // One change in each place that another file is made from.
-  change('packs/skill/failure-attribution/functions/modules/attribution/agent.ts', 'You are an independent failure-attribution analyst.', 'You are the independent failure-attribution analyst of this round.');
+  change('packs/skill/failure-attribution/functions/modules/attribution/agent.ts', 'You are failure-attributor.', 'You are the failure-attributor of this round.');
   change('packs/skill/case-fidelity/functions/modules/fidelity-audit/core.ts', "export const BRIEF_SCHEMA = ", "// a synthetic change\nexport const BRIEF_SCHEMA = ");
   change(`${COMPILE}/functions/subagent-roles.ts`, 'You are compile-writer,', 'You are the compile-writer,');
   change(`${COMPILE}/tables/plan-ir-notes.json`, '"address_bindings.*.family": "Address family"', '"address_bindings.*.family": "Address family of the binding"');
