@@ -1638,7 +1638,7 @@ test('the analysis of a plan that the program has sent once more is told which r
     return undefined;
   } });
   assert.equal((await w.run(startArgs())).status, 'done');
-  assert.deepEqual(w.commands.filter((command) => toolOf(command) === 'task-brief.ts').map((command) => word(command, '--note').includes('. The program ran the plan of round 1 once more as it was')), [false, true]);
+  assert.deepEqual(w.commands.filter((command) => toolOf(command) === 'task-brief.ts').map((command) => command.includes('The program ran the plan of round 1 once more as it was.')), [false, true]);
   assertMatchesWorkflowCommands(w.commands);
 });
 

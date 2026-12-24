@@ -127,12 +127,29 @@ export function specificationLines(specifications: readonly Specification[], com
     places.set(command, [...(places.get(command) ?? []), `${file} ${said}${passages.length > PLACES ? ` and ${passages.length - PLACES} more` : ''}`]);
   }
   const headings = headingLines(specifications.map((one) => one.text), headingsChars);
-  return ['## Specifications bound to this compile', ...specifications.flatMap(({ path, bytes, document, reference }, at) => [`- ${path} (${[...(document === null ? [] : [document]), sizeWords(bytes)].join(', ')}), cited as ${reference}`, ...(headings[at] === null ? [] : [`  ${headings[at]}`])]),
+  return ['## Specifications bound to this compile', ...specifications.flatMap(({ path, bytes, document, reference }, at) => [`- ${path} (${[...(document === null ? [] : [`the file of ${document}`]), sizeWords(bytes)].join(', ')}), cited as ${reference}`, ...(headings[at] === null ? [] : [`  ${headings[at]}`])]),
     ...(places.size ? ['Where they describe the commands of this case:', ...[...places].map(([command, at]) => `- ${decodeURIComponent(command.split('/').slice(2).join(' '))}: ${at.join('; ')}`)] : [])];
 }
 
-/** The same for a task that holds the material of a whole run, and has the room to name one level more. */
-export const specificationSection = async (task: { root: string; planRun: string; commands: readonly string[]; knowledge: BriefKnowledge }): Promise<string[]> => specificationLines(await specificationsOf(task.root, task.planRun), task.commands, task.knowledge, 2 * HEADINGS_CHARS);
+/** What the specifications say of these commands, each in the first passage that describes it, as far as `room` characters go, for the first `count` of them. */
+export function commandWords(specifications: readonly Specification[], commands: readonly string[], knowledge: BriefKnowledge, count: number, room: number): string[] {
+  const quotes = specifications.flatMap(({ path, text }) => {
+    const passages = text === null ? null : commandPassages(text, knowledge), lines = text?.split(LINE_END) ?? [];
+    return [...new Set(commands)].flatMap((command) => (passages?.get(command) ?? []).slice(0, 1).map((passage) => ({ command, path, ...passage, rows: lines.slice(passage.from - 1, passage.to) })));
+  });
+  return quotes.slice(0, count).flatMap(({ command, path, from, to, rows }) => {
+    let size = 0;
+    const said = rows.map((line) => line.replace(/\s+/g, ' ').trimEnd()).filter((line) => /[\p{L}\p{N}]/u.test(line)), kept = said.filter((line) => (size += line.length) <= room);
+    return [`On \`${decodeURIComponent(command.split('/').slice(2).join(' '))}\`, ${path} lines ${from}-${to}${kept.length < said.length ? ', the first of them' : ''}:`, ...kept.map((line) => `  ${line}`)];
+  });
+}
+
+const ASKED = 2, ASKED_CHARS = 900;
+/** The same for an analysis, which looks for what no command of the case names too: one level of headings more, and the words on the commands in question (`asked`), which every analyst read. */
+export async function specificationSection(task: { root: string; planRun: string; commands: readonly string[]; asked: readonly string[]; knowledge: BriefKnowledge }): Promise<string[]> {
+  const specifications = await specificationsOf(task.root, task.planRun), asked = [...new Set(task.asked)].slice(0, ASKED);
+  return [...specificationLines(specifications, task.commands.filter((one) => !asked.includes(one)), task.knowledge, 2 * HEADINGS_CHARS), ...commandWords(specifications, asked, task.knowledge, ASKED, ASKED_CHARS)];
+}
 
 /** The commands that a specification describes where a passage of it begins; null where it describes none there. */
 export function commandsDescribedAt(text: string, passage: string, knowledge: BriefKnowledge): string[] | null {

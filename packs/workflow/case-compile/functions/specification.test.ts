@@ -34,7 +34,7 @@ test('the specifications are named with their files and the places of the comman
   const text = ['**widget on**', '', '开启。', '', '# 说明', ...Array.from({ length: 6 }, (_, n) => ['', `第 ${n} 处用 widget name。`]).flat()].join('\n');
   const both = [{ reference: 'src:1', document: 'spec-1.md', path: 'recompose-run/sources/evidence', bytes: 2048, text }, { reference: 'src:2', document: null, path: 'recompose-run/sources/evidence.2', bytes: 10, text: null }];
   assert.deepEqual(specificationLines(both, ['/commands/widget/name', '/commands/widget/on', '/commands/widget/off'], KNOWLEDGE), ['## Specifications bound to this compile',
-    '- recompose-run/sources/evidence (spec-1.md, 2.0 KB), cited as src:1', '- recompose-run/sources/evidence.2 (10 B), cited as src:2', 'Where they describe the commands of this case:',
+    '- recompose-run/sources/evidence (the file of spec-1.md, 2.0 KB), cited as src:1', '- recompose-run/sources/evidence.2 (10 B), cited as src:2', 'Where they describe the commands of this case:',
     '- widget on: recompose-run/sources/evidence lines 1-3', '- widget name: recompose-run/sources/evidence line 7, line 9, line 11, line 13 and 2 more']);
   assert.deepEqual(specificationLines(both, ['/commands/widget/off'], KNOWLEDGE).length, 3, 'a command the specifications do not name has no place');
   assert.deepEqual(specificationLines([], ['/commands/widget/on'], KNOWLEDGE), []);

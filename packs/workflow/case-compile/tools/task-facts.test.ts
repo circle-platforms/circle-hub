@@ -16,7 +16,7 @@ const SPEC = ['# 合成规格', '', '**show widget stats**', '', '查看统计�
 const run = (end: string): string => 'run_01' + 'a'.repeat(23) + end;
 const stamped = (...lines: string[]): string => lines.map((line) => `2026-01-02 08:00:00 ${line}`).join('\n');
 const LOG = stamped('***   case discription    ***', '#######   step2: 开启', '192.0.2.1 - sends command in config: widget on "w1"', '#######   step3: 查看', '192.0.2.1 - sends command in enable: show widget stats', '#### Fail Num 1: fail to find hits 3 in : ', 'show widget stats', 'hits 0', 'DUT#', '################# The failed check point num:   1   ####');
-const PLAN = { item: ITEM, handling: 'handled', slots: { plan: [{ text: '合成计划', quotes: [], data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [{ object: 'dut0', method: 'cmd_config', args: ['widget on "w1"'], description: '开启' }, { object: 'dut0', method: 'cmd_enable', args: ['show widget stats'], description: '查看' }], expects: [{ text: 'hits 3', after: 2, quote: { reference: `src:${'1'.repeat(64)}/kityminder@1/n/e1`, text: '合成期望' } }] } }] } };
+const PLAN = { item: ITEM, handling: 'handled', slots: { plan: [{ text: '合成计划', quotes: [], data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [{ object: 'dut0', method: 'cmd_config', args: ['widget on "w1"'], keywords: {}, description: '开启' }, { object: 'dut0', method: 'cmd_enable', args: ['show widget stats'], keywords: {}, description: '查看' }], expects: [{ text: 'hits 3', after: 2, quote: { reference: `src:${'1'.repeat(64)}/kityminder@1/n/e1`, text: '合成期望' } }] } }] } };
 
 let root = '', work = '', packRoot = '';
 const put = async (file: string, value: unknown): Promise<void> => { await mkdir(dirname(join(work, file)), { recursive: true }); await writeFile(join(work, file), typeof value === 'string' ? value : JSON.stringify(value)); };
@@ -35,9 +35,9 @@ before(async () => {
   await put('plan-run/sources.json', [{ slot: 'recomposition_run', reference: REC, file: null }]);
   await put('plan-run/items/00.json', item);
   await put('plan-run/briefs/00.md', '# 合成简报\n');
-  await put('plan-run/knowledge/nodes.jsonl', [JSON.stringify({ schema: 'run-knowledge@1', root: ROOT, composition: null, nodes: 6, entries: 2 }), node('/commands', ['show', 'widget']), node('/commands/show', ['widget']), node('/commands/show/widget', ['stats']), node('/commands/show/widget/stats', [], 'show widget stats'), node('/commands/widget', ['on']), node('/commands/widget/on', [], 'widget on <name>')].join('\n') + '\n');
-  await put('plan-run/knowledge/commands.txt', 'show widget stats\nwidget on <name>\n');
-  await put('plan-run/knowledge/manual.txt', '合成手册\n');
+  await put('plan-run/knowledge/nodes.jsonl', [JSON.stringify({ schema: 'run-knowledge@1', root: ROOT, composition: null, nodes: 7, entries: 3 }), node('/commands', ['show', 'widget']), node('/commands/show', ['widget']), node('/commands/show/widget', ['stats']), node('/commands/show/widget/stats', [], 'show widget stats'), node('/commands/widget', ['on']), node('/commands/widget/on', [], 'widget on <name>'), node('/manual/part', [], '用“**show widget stats**”查看统计。')].join('\n') + '\n');
+  await put('plan-run/knowledge/commands.txt', '# /commands/show/widget/stats\nshow widget stats\n\n# /commands/widget/on\nwidget on <name>\n');
+  await put('plan-run/knowledge/manual.txt', '合成手册\n# /manual/part\n用“**show widget stats**”查看统计。\n');
   await put('cases/00/ready/00.json', PLAN);
   await put('returns-1/index.json', { schema: 'device-returns@1', format: 3, run: run('c'), jobs: [{ job: 'j', outcome: 'effective', plan_run: run('b'), rows: [{ item: CASE, verdict: 'fail', log: 'j/00/log.txt', sessions: {}, syntax_rejected: [], execution_refused: [] }] }] });
   await put('returns-1/j/00/log.txt', LOG);
@@ -49,17 +49,19 @@ const analysis = (): Promise<string> => task('attribution', { briefPath: 'return
 const times = (text: string, part: string): number => text.split(part).length - 1;
 
 test('a writer and an analyst are given the file of every specification, and the lines where it describes the commands of the case', async () => {
-  for (const text of [await task('write'), await analysis()]) assert.ok(text.includes('## Specifications bound to this compile\n- recompose-run/sources/evidence.md (spec-1.md, '), text.slice(-1500));
-  assert.match(await analysis(), /Where they describe the commands of this case:\n- show widget stats: recompose-run\/sources\/evidence\.md lines 3-6\n- widget on: recompose-run\/sources\/evidence\.md lines 8-10/);
+  for (const text of [await task('write'), await analysis()]) assert.ok(text.includes('## Specifications bound to this compile\n- recompose-run/sources/evidence.md (the file of spec-1.md, '), text.slice(-1500));
+  assert.match(await analysis(), /Where they describe the commands of this case:\n- widget on: recompose-run\/sources\/evidence\.md lines 8-10\n/);
 });
 
-test('an analyst is given the files of the manual and of the command tree, and its sources without a digest that stands in their reference', async () => {
+test('an analyst is given the files of the manual and of the command tree to search, and no advice for a writer', async () => {
   const text = await analysis();
-  assert.match(text, /Its manual plan-run\/knowledge\/manual\.txt \([^)]+\) and its command tree plan-run\/knowledge\/commands\.txt \([^)]+\): search them with grep\./);
-  assert.match(text, /\{"slot":"recomposition_run","reference":"rec:/);
-  assert.doesNotMatch(text, /"sha256":/);
-  // No advice for a writer: it names a tool that the analyst has not, and forbids the search of these files.
-  assert.match(text, /- Prerequisite check status \(none_declared_or_found_in_recompose\): The recomposition and the product catalog declare none that could be read, which does not prove that there is none\./);
+  assert.match(text, /- Its manual, with examples: plan-run\/knowledge\/manual\.txt \([^)]+\)\./);
+  assert.match(text, /- Its command tree, [^\n]*: plan-run\/knowledge\/commands\.txt \([^)]+\)\./);
+  assert.ok(text.includes('that have them: `widget on` tree 4-5; `show widget stats` tree 1-2, manual 2-3.'), text.slice(-1500));
+  // The command whose output the failed check read has its entry in the task, and the words of the specification on it.
+  assert.match(text, /## The commands whose output a failed check read, and those the device did not take\n- `show widget stats`:\n {2}· Ref tree:\S+\n {2}show widget stats\n/);
+  assert.match(text, /On `show widget stats`, recompose-run\/sources\/evidence\.md lines 3-6:\n {2}\*\*show widget stats\*\*\n {2}查看统计。\n {2}输出 hits 与 pool 两列。\n/);
+  // It has grep and no look-up tool.
   assert.doesNotMatch(text, /cmd-lookup|before authoring|don't read or search/);
 });
 
@@ -80,11 +82,10 @@ test('the folder history/ is explained to whoever may look into it, and not to t
 
 test('an analyst, who hands a conclusion back and has no tool to write with, is told of no file to write, also where its material could not be made', async () => {
   const text = await analysis();
-  assert.doesNotMatch(text, /output file path|file written so far|assigned output path/);
-  assert.match(text, /^- Model turn cap: 60 turns\.$/m);
+  assert.doesNotMatch(text, /output file path|file written so far|assigned output path|analysis\/00\.json/i);
   assert.match(await task('write'), /(?:Output file path: |Write the plan to )cases\/00\/plan\/00\.json/, 'a role that writes a file is told which');
   const written = await writeTaskBrief({ role: 'attribution', caseRef: CASE, briefPath: 'plan-run/briefs/00.md', outPath: 'analysis/00.json', taskFilePath: 'tasks/00.md', runDir: 'plan-run', itemPath: 'plan-run/items/00.json', cwd: work, packRoot });
-  assert.match(written.brief, /## Material of this failure\nNot attached: /);
+  assert.match(written.brief, /## The run\nNot attached: no index\.json of device returns at or above plan-run\/briefs\/00\.md\. The task was asked for plan-run\/briefs\/00\.md\. In the index\.json /);
   assert.match(written.dispatchPrompt, /hand back the structured conclusion\. Write no file\.$/);
   assert.doesNotMatch(written.dispatchPrompt, /Output file/);
 });

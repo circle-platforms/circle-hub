@@ -137,7 +137,7 @@ test('a plan that passed in the last run is said to have passed: the failures st
 test('what a specification says of the commands the recomposition names stands in the task with its file and lines, and of other commands nothing', () => {
   const text = ['# 命令', '**show widget** *\\[widget\\_name\\]*', '', '该命令用于显示部件。', '-----', '列名称含义：', 'ST：状态。', '', '**widget on**', '', '启用。'].join('\n');
   const task = writerTask({ brief: briefOf(), knowledge, specifications: [{ reference: `src:${hash('c')}`, document: 'spec.md', path: 'recompose-run/sources/evidence', bytes: 200, text }] });
-  assert.ok(task.includes(['## Specifications bound to this compile', `- recompose-run/sources/evidence (spec.md, 200 B), cited as src:${'c'.repeat(12)}`,
+  assert.ok(task.includes(['## Specifications bound to this compile', `- recompose-run/sources/evidence (the file of spec.md, 200 B), cited as src:${'c'.repeat(12)}`,
     'On `show widget`, recompose-run/sources/evidence lines 2-7:', '  **show widget** *\\[widget\\_name\\]*', '  该命令用于显示部件。', '  列名称含义：', '  ST：状态。', '', '## The test environment'].join('\n')), task);
 });
 
