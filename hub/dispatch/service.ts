@@ -68,6 +68,8 @@ export interface DispatchOptions {
   workflows: Pick<WorkflowStore, 'byDigest'>; close?: () => Promise<void>; now?: () => Date; sleep?: (ms: number) => Promise<void>;
   /** Test seam: called before a later round is opened. Production leaves it unset. */
   beforeRound?: (round: number) => Promise<void>;
+  /** Test seam: how long an unfinished report is asked for again. Production leaves it unset (REPORT_READ_WINDOW_MS). */
+  reportWindowMs?: number;
 }
 interface BookingDiagnosis {
   target:string;
@@ -1761,9 +1763,12 @@ export class DispatchService {
       }
       await this.sleep(d.poll_ms);
     }
-    const reportStart=performance.now(),reportDeadline=this.now().getTime()+REPORT_READ_WINDOW_MS;
-    const remaining=()=>REPORT_READ_WINDOW_MS-(performance.now()-reportStart);
-    let response=await this.retryRead(binding,client,'result',context,reportDeadline,remaining);
+    // The first read of a result waits as long as its call declares. The target puts the logs of all cases together before it answers, and for 72 cases in one workbook that took four minutes (2026-12-25).
+    // The window bounds how long a report that is not finished yet is asked for again.
+    const window=this.options.reportWindowMs??REPORT_READ_WINDOW_MS;
+    let response=await this.retryRead(binding,client,'result',context,Math.max(deadline,this.now().getTime()+window));
+    const reportStart=performance.now(),reportDeadline=this.now().getTime()+window;
+    const remaining=()=>window-(performance.now()-reportStart);
     let pending=false;
     for(let attempt=1;attempt<=REPORT_READ_ATTEMPTS;attempt++){
       // A wrong identity is never a missing report and must take the existing reconciliation exit.
@@ -1796,7 +1801,9 @@ export class DispatchService {
     const bed = options?.seal === false && !pending ? null : await this.finishBed(binding, d, client, context);
     await stopHeartbeat();
     if (!options?.execution && await this.effectivelyComplete(binding.job)) return this.status(by, binding.job);
-    const leaseInterrupted=options?.execution?(options.execution.lease_interrupted??false):(await this.journal.events(binding.job)).some(e=>e.body.detail.lease_interrupted===true);
+    // The lease has to hold while the run is on the devices, which is until the target reports its end. A read that fails after that breaks the lease as well (pendingRead), and says nothing of what ran.
+    const written=await this.journal.events(binding.job),begun=written.findLastIndex(e=>e.body.detail.phase==='intent'),ended=written.findIndex((e,index)=>index>begun&&e.body.detail.phase==='terminal');
+    const leaseInterrupted=options?.execution?(options.execution.lease_interrupted??false):written.slice(0,ended<0?undefined:ended).some(e=>e.body.detail.lease_interrupted===true);
     const contextsCertified = !!input.execution_contexts && await this.certified(binding,d,client,'execution_contexts');
     const certifiedRuntime = certifiedRuntimeOf(d);
     const ownershipCertified = await this.certified(binding,d,client,'result_ownership');
