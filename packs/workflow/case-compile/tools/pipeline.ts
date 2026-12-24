@@ -1373,7 +1373,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   // the writer's reason and is left out of the next plan run; the other cases go on.
   const declared = await readJson(plan).catch(() => null);
   if (isPlanIr(declared)) { await mkdir(dirname(draftFile(c)), { recursive: true }); await replaceFile(draftFile(c), await readFile(plan)); }
-  if (isRecord(declared) && declared.handling === 'skipped') { stop(c, `编写模型声明跳过：${String(declared.reason ?? '')}`, 'writer_skipped'); return null; }
+  if (isRecord(declared) && declared.handling === 'skipped') { stop(c, String(declared.reason ?? ''), 'writer_skipped'); return null; }
   if (carried && await stillReleased(state, c, g)) return setReady(c);
   return checkJudgment(state, c, g, 'commands', digestOf(carried ? await writerBytes(writerFile(c)) ?? left.bytes : left.bytes), carried);
 }

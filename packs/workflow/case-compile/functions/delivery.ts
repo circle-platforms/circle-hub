@@ -2,12 +2,11 @@ import { confirmedAddresses, executableParameterTexts, parameterConfirms, positi
 import { isRecord, failCall, inEnglish, localMinute } from './text.ts';
 import { confirmedUnsupported, shownUnsupported, statedUnsupported } from './unsupported.ts';
 import type { MovedCase } from './channels.ts';
-import { ownWordsIn } from './own-words.ts';
 import type { PassedToo } from './same-plan.ts';
 import { STOPS } from './stop-words.ts';
 import { placeIn, type QuotePlace } from './specification-quote.ts';
 import { numberCheck, type NumberCheck } from './number-check.ts';
-import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, readableSentence, RECORDED_CAUSE, UNKNOWN_CAUSE } from './root-cause.ts';
+import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, plainSentence, readableSentence, RECORDED_CAUSE, UNKNOWN_CAUSE } from './root-cause.ts';
 import type { DeliveryDisposition, EffectOutcome } from '../../../../contracts/generated/vocabulary.ts';
 import { labelOf, isAttribution, isVerdict, type Attribution, type Verdict } from './generated/vocabulary.ts';
 import { FIDELITY_MAX_EST_TOKENS } from './generated/skills/case-fidelity/fidelity-audit/render.ts';
@@ -624,9 +623,11 @@ export function rootCause(input: Pick<ReportInput, 'notes' | 'unsent'>, outcome:
     if (outcome.not_executed?.length) return program(RECORDED_CAUSE.cut_short);
   }
   const said = (text: string | undefined): string | undefined => { const sentence = readableSentence(text); return sentence !== undefined && reportableProse(sentence) ? sentence : undefined; };
+  // Whoever wrote the cause of an analysis without the sentence wrote it for the next plan.
+  const earlier = byProgram(outcome, 'cause') ? undefined : said(plainSentence(note?.cause));
   // The user has said where the cause lies: a sentence of an analysis that lays it elsewhere is not repeated.
   if (outcome.closing === 'ruled_defect') {
-    const own = note?.attribution === undefined || note.attribution === 'target_side' ? said(note?.root_cause) ?? said(note?.cause) : undefined;
+    const own = note?.attribution === undefined || note.attribution === 'target_side' ? said(note?.root_cause) ?? earlier : undefined;
     return own === undefined ? program(CLOSED_CAUSE.device_defect) : model(own);
   }
   const root = said(note?.root_cause), { ended } = outcome;
@@ -640,9 +641,8 @@ export function rootCause(input: Pick<ReportInput, 'notes' | 'unsent'>, outcome:
   if (outcome.closing === 'author_conflict') return model(outcome.conflict !== undefined && quotesSpecification(outcome.conflict.reference) ? CLOSED_CAUSE.conflict_specification : CLOSED_CAUSE.conflict_manual);
   if (outcome.closing === 'unsupported') return outcome.conflict ? program(CLOSED_CAUSE.unsupported) : model(CLOSED_CAUSE.unsupported);
   if (outcome.closing === 'device_defect') return model(CLOSED_CAUSE.device_defect);
-  // Whoever wrote the cause of an analysis without the sentence wrote it for the next plan.
-  const earlier = byProgram(outcome, 'cause') ? undefined : said(note?.cause), cause = earlier === undefined || ownWordsIn([earlier]).length ? undefined : earlier, code = note?.attribution ?? outcome.basis?.attributions[0];
-  if (cause !== undefined) return model(cause);
+  if (earlier !== undefined) return model(earlier);
+  const code = note?.attribution ?? outcome.basis?.attributions[0];
   if (code !== undefined) return code === 'unattributed' ? program(UNKNOWN_CAUSE) : model(ATTRIBUTION_CAUSE[code]);
   if (outcome.unwritten) return program(RECORDED_CAUSE.unfit);
   if (last?.audit) return program(RECORDED_CAUSE.overlooked);

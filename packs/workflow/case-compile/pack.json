@@ -344,8 +344,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "dd4aee5ba9a86ee5be517a74b800b60e3c85ac94390bc3aebc2f33d2795331d7",
-      "size": 86231
+      "sha256": "157d39db511307dbcfc03b9d2c291510c654a016a7cd10e1e8bdb8ef075eabca",
+      "size": 86133
     },
     {
       "path": "functions/device-history.ts",
@@ -894,8 +894,8 @@
     },
     {
       "path": "functions/root-cause.ts",
-      "sha256": "50ed188571b318e4ba02801ef37192b1e47e34de22b8100336c2d291b9097d5b",
-      "size": 6146
+      "sha256": "92495b99ddec9e1cbacccf8a18a541c9f6ceaa21b3609681c4952b3b8b81a7e2",
+      "size": 7022
     },
     {
       "path": "functions/round-position.ts",
@@ -1454,8 +1454,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "39d4f2e86d69a7a0c6cbb096ae4a839e64f2b9fd24aa413a1394c0779ed713d4",
-      "size": 94963
+      "sha256": "c516945574f1bca51511eaac6b22ad406742f681be26c8e91ec73789baf32a89",
+      "size": 94641
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1619,8 +1619,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "055b7d6bf48cca3f11be21530c4f91af6d88c07db8fda1442e4c04302b6b747a",
-      "size": 356931
+      "sha256": "e5b310ff46bf5edb6147fb8fc7c34751f33b7c1e90db3a3ec6283cc322b864fa",
+      "size": 356899
     },
     {
       "path": "tools/plan-fields.md",

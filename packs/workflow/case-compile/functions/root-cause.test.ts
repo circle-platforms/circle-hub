@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ATTRIBUTION } from './generated/vocabulary.ts';
 import { caseRecord, deliveryReport, junitXmlReport, readNotes, rootCause, unsuccessfulReport, type CaseNote, type CaseOutcome, type ReportInput } from './delivery.ts';
 import CHECKS from '../tables/blocks-format.json' with { type: 'json' };
-import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, LACKING_CHECK, lackingCause, readableSentence, RECORDED_CAUSE, stopCause, UNKNOWN_CAUSE } from './root-cause.ts';
+import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, LACKING_CHECK, lackingCause, readableSentence, RECORDED_CAUSE, stopCause, stopJudged, UNKNOWN_CAUSE } from './root-cause.ts';
 import { STOPS, type StopKind } from './stop-words.ts';
 import { replyText } from '../tools/assemble-delivery.ts';
 
@@ -72,6 +72,7 @@ test('an analysis that has not settled the cause gives none, and one without the
   for (const code of ATTRIBUTION) assert.deepEqual(said(failed(), note({ attribution: code, cause: long })), [ATTRIBUTION_CAUSE[code], code === 'unattributed' ? 'program' : 'model'], code);
   assert.deepEqual(said(failed(), note({ attribution: 'target_side', cause: '设备拒绝了合成命令。后面还有很多经过' })), ['设备拒绝了合成命令。', 'model'], 'the first sentence of an earlier analysis, where it can be read');
   assert.deepEqual(said(failed(), note({ attribution: 'target_side', cause: '第 2 轮的合成断言没有通过。' })), [ATTRIBUTION_CAUSE.target_side, 'model'], 'an earlier analysis wrote for the next plan');
+  assert.deepEqual(['第 2 轮的合成断言没有通过。', '设备拒绝了合成命令。'].map((cause) => said(failed({ closing: 'ruled_defect', ruling: { words: ['合成的决定'] } }), note({ attribution: 'target_side', cause }))), [[CLOSED_CAUSE.device_defect, 'program'], ['设备拒绝了合成命令。', 'model']], 'and so it did of a case whose failure the user has ruled a defect');
   assert.deepEqual(said(failed({ closing: 'unsupported' }), note({ cause: long })), [CLOSED_CAUSE.unsupported, 'model']);
   assert.deepEqual([said(failed()), said(failed(), note({ absent: true }))], [[UNKNOWN_CAUSE, 'program'], [UNKNOWN_CAUSE, 'program']]);
 });
@@ -83,8 +84,10 @@ test('a sentence is one sentence on one line, and a table cell holds it whatever
   assert.equal(readNotes({ cases: { a: { judged: 'j', remedy: 'r', root_cause: '第一行\n第二行' } } }, ['a']).cases.a!.root_cause, '第一行 第二行');
 });
 
-test('a writer that leaves a case out says why itself, where that can be read at a glance', () => {
-  assert.deepEqual([stopCause('writer_skipped', '测试环境里没有第二台设备'), stopCause('writer_skipped', '合成的经过，'.repeat(20)), stopCause('writer_skipped'), stopCause('plan_missing', '合成：工具的原话')], ['测试环境里没有第二台设备。', ...Array(3).fill('没有写出自动化用例。')]);
+test('a writer that leaves a case out says why itself, where that can be read at a glance and has no word of the workings of the compile, and then the sentence is a model\'s', () => {
+  const ways: Array<[StopKind, string?]> = [['writer_skipped', '测试环境里没有第二台设备'], ['writer_skipped', '合成的经过，'.repeat(20)], ['writer_skipped', '脚本里的断言读不到这个数'], ['writer_skipped'], ['plan_missing', '合成：工具的原话']];
+  assert.deepEqual(ways.map(([kind, said]) => [stopCause(kind, said), stopJudged(kind, said)]), [['测试环境里没有第二台设备。', true], ...Array(4).fill(['没有写出自动化用例。', false])]);
+  assert.deepEqual((Object.keys(STOPS) as StopKind[]).filter((kind) => stopJudged(kind)).sort(), ['audit_refused', 'check_lacking']);
 });
 
 test('a case that needs a check the executor does not have says which, by the kind of the check, and a kind without a sentence of its own has the general one', () => {
