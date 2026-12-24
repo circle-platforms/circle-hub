@@ -89,7 +89,8 @@ const ENTRY_HOLDS: Readonly<Record<string, string>> = {
 };
 /**
  * What release 1.5.0 asked, where it differs. The sentence on a value without a place is new: 34 plans of 56 with a known verdict were asked twice, and the ones that read an announced value were sent back in half
- * of the audits for not reading it in one more place. The texts of today only let more plans go, so what 1.5.0 released needs no new audit (staysReleased). A text that finds more must not say so.
+ * of the audits for not reading it in one more place. The texts of today also find a few more faulty plans: of the same 19, two auditors sent back 14 with the texts of 1.5.0 and 17 with these. What 1.5.0 released
+ * is not audited anew all the same (staysReleased).
  */
 interface Asked { question: readonly string[]; readings: string; holds: Readonly<Record<string, string>> }
 const ASKED: Asked = { question: AUDIT_QUESTION, readings: AUDIT_READINGS, holds: ENTRY_HOLDS };
@@ -677,8 +678,8 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
 }
 
 /**
- * Whether a judgment that came with a plan was a release under the texts of 1.5.0, which let go no plan that those of today send back. Such a plan is not audited anew when a compile goes on under this release:
- * the 67 plans of one compile that had passed took an hour of its auditors on 2026-12-24.
+ * Whether a judgment that came with a plan was a release under the texts of 1.5.0. Such a plan is not audited anew when a compile goes on under this release, which saves about an hour: so long the auditors of
+ * one compile took for its 67 plans that had passed, on 2026-12-24. A few of these releases may be of plans that check nothing.
  */
 export function staysReleased(brief: FidelityBrief, fidelity: unknown): boolean {
   return isRecord(fidelity) && fidelity.brief_sha256 === BEFORE.get(brief)?.() && Array.isArray(fidelity.steps) && fidelity.steps.every((row) => isRecord(row) && row.verdict === 'preserved');

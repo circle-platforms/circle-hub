@@ -249,8 +249,8 @@
     },
     {
       "path": "functions/carry-plans.ts",
-      "sha256": "899f1de914b2020f4a3428093bfb4f3fea3f833194e24392771b398fdf88008f",
-      "size": 23542
+      "sha256": "f661480b9d5491197278d3d04804799c1a86626968f8ffb96eb4c3602de3575e",
+      "size": 23747
     },
     {
       "path": "functions/cell-commands.ts",
@@ -459,8 +459,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "b0503cce7929e29725ff8c161253841175844ef4f8b3646c51619abbec2109c9",
-      "size": 94943
+      "sha256": "d29015f324577f007c9725476ef0a73b1f1c0f22a3e0ccae6c40d9eafec57711",
+      "size": 95050
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -1584,8 +1584,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "7c5f53f456994b7ce2c91e041fd0842a402848a43293a8558c91c1270f3c70f0",
-      "size": 323695
+      "sha256": "2339f54a45a7208af47ca4d186af15683df9f6fdd44a9a946819ea1653c0117a",
+      "size": 327244
     },
     {
       "path": "tools/plan-fields.md",

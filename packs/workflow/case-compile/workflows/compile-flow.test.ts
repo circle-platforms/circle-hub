@@ -1438,16 +1438,27 @@ test('a delivery run waits for a case the audit sent back in it: the case is wri
   assert.deepEqual([workbooks(spent).at(-1), caseOf(1).stage, caseOf(1).stop_kind], ['02', 'excluded', 'audit_refused']);
 });
 
-test('a pack published anew while a case waits for its next round takes it in with new rounds, and its writer is not told what the audit of the old pack said', async () => {
+test('a pack published anew while a case waits for its next round takes it in with new rounds: the plan that the audit of the old pack sent back is audited by the new one first, and a writer gets it only with what that one finds', async () => {
+  for (const [refusals, writers] of [[2, 2], [3, 3]] as const) {
+    let updated = false;
+    const w = await makeWorld({ cases: 2, inputs: () => (updated ? { changed: ['pack'] } : undefined), intercept: (tool) => (tool === 'open-merge.ts' && !updated ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成' } : undefined), gate: auditor((k, n) => k === '01' && n <= refusals) });
+    assert.equal((await w.run(startArgs())).status, 'stopped');
+    assert.deepEqual([caseOf(1).stage, caseOf(1).next_round, writersOf(w, 1).length], ['excluded', true, 2]);
+    updated = true;
+    const done = await w.run(startArgs());
+    assert.deepEqual([done.status, workbooks(w), readJson('pipeline.json').renewed], ['done', ['01'], 2], String(done.reason));
+    assert.deepEqual([caseOf(1).stage, caseOf(1).next_round, caseOf(1).audit_rounds, writersOf(w, 1).length], ['ready', undefined, undefined, writers]);
+    if (writers === 3) assert.deepEqual(writersOf(w, 1)[2]!.match(/synthetic finding \d/g), ['synthetic finding 3'], 'not what the old pack found');
+  }
+  // What the self-check of the old pack refused names a rule that may not be there any more: the writer under the new one is not told it.
   let updated = false;
-  const w = await makeWorld({ cases: 2, inputs: () => (updated ? { changed: ['pack'] } : undefined), intercept: (tool) => (tool === 'open-merge.ts' && !updated ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成' } : undefined), gate: auditor((k, n) => k === '01' && n <= 2) });
+  const w = await makeWorld({ cases: 2, inputs: () => (updated ? { changed: ['pack'] } : undefined), intercept: (tool) => (tool === 'open-merge.ts' && !updated ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成' } : undefined),
+    gate: (tool, args) => (tool === 'check-plan.ts' && !updated && word(args.join(' '), '--file').includes('/01/') ? { code: 65, stdout: JSON.stringify({ mode: 'plan', ok: false, problems: [{ pointer: '/steps/0', message: 'a synthetic rule of the old pack' }] }), stderr: '' } : undefined) });
   assert.equal((await w.run(startArgs())).status, 'stopped');
-  assert.deepEqual([caseOf(1).stage, caseOf(1).next_round], ['excluded', true]);
+  assert.deepEqual([caseOf(1).stage, caseOf(1).next_round, caseOf(1).stop_kind], ['excluded', true, 'plan_refused']);
   updated = true;
-  const done = await w.run(startArgs());
-  assert.deepEqual([done.status, workbooks(w), readJson('pipeline.json').renewed], ['done', ['01'], 2], String(done.reason));
-  assert.deepEqual([caseOf(1).stage, caseOf(1).next_round, caseOf(1).audit_rounds], ['ready', undefined, undefined]);
-  assert.equal(writersOf(w, 1).length, 3); assert.doesNotMatch(writersOf(w, 1)[2]!, /synthetic finding/);
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual(writersOf(w, 1).map((call) => call.includes('a synthetic rule of the old pack')), [false, true, false]);
 });
 
 test('a launch that ends at any command after the audit sent a plan back twice is followed by one that goes on from there: the same workbooks, and no further task for a writer', async () => {

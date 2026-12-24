@@ -463,6 +463,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
       }
 
       const embeddedFidelity = isRecord(data) ? data.fidelity : undefined;
+      // What 3.41.0 released is not audited anew, to save about an hour. The texts of today find a few more plans that check nothing (17 of 19 where those found 14), so a few may be among these releases.
       let fidelityOk =
         isRecord(embeddedFidelity) &&
         (embeddedFidelity.brief_sha256 === brief.brief_sha256 || staysReleased(brief, embeddedFidelity)) &&
