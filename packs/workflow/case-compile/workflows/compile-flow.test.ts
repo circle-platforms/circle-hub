@@ -1796,31 +1796,31 @@ test('a case that the manual and the device both call unsupported ends with that
   assert.deepEqual(await launch(), ['done', CLOSING.unsupported, 2]);
 });
 
-test('where every case of a compile waits for a decision each launch stops, keeps the booking, and says of which cases and under which heading of scope.md to write it', async (t) => {
-  let changed: string[] = [];
-  const w = await conflicting(t, [0, 1], { cases: 2, verdict: (run) => (run === 1 ? 'fail' : 'pass'), assemble: () => assembled(2, 1), inputs: () => ({ changed }) }), stopped = await w.run(startArgs());
-  const asks = (n: number): string => `- ${autoidOf(n)} 合成用例 0${n}：${WHY}`, how = (n: number): string => `这些原因没有经过人工确认。\n请在工作目录的 scope.md 里给每条用例单独写一节：标题写“## 用例 ${autoidOf(n)}”，编号换成那条用例的；下面另起一行，写“用户决定：”和您的决定。写好后再启动 compile-flow（参数不变），它照您的决定重新编写。测试环境的预订还留着，不再编译时请要求释放。`;
-  assert.deepEqual([stopped.status, stopped.reason], ['stopped', `没有别的用例可以接着编译，2 条测试用例都要您决定：\n${asks(0)}\n${asks(1)}\n${how(0)}`]);
-  const mark = w.commands.length, again = await w.run(startArgs());
-  assert.deepEqual([again.status, again.reason, w.deviceRuns.n, w.delivered.length], ['stopped', stopped.reason, 1, 0]);
-  assert.deepEqual(shape(w.commands.slice(mark)).filter((command) => !/position|inputs|checkpoint/.test(command)), [], 'the next launch does nothing but say it again, and releases nothing');
-  // Under a newer version of the pack the cases wait for the same.
+// Until 2026-12-24 such a launch ended with a stop: nobody had a report of these cases, and the stop named one of the two forms.
+test('where every case of a compile waits for a decision the launch delivers what there is, and its reply says under which heading of scope.md a decision stands, in which two forms, and what comes of each', async (t) => {
+  let changed: string[] = [], booking: object | undefined;
+  const assemble: Options['assemble'] = (call) => { const made = delivers.assemble!(call); return { ...made, out: JSON.stringify({ ...JSON.parse(made.out), ...(booking === undefined ? {} : { booking }) }) }; };
+  const w = await conflicting(t, [0, 1], { cases: 2, verdict: (run) => (run < 3 ? 'fail' : 'pass'), assemble, inputs: () => ({ changed }) }), first = await w.run(startArgs());
+  const asks = (last: string): string => `合成回复\n\n没有别的用例可以接着编译，2 条测试用例都要您决定。请在工作目录的 scope.md 里给每条用例单独写一节：标题写“## 用例 ${autoidOf(0)}”，编号换成那条用例的；下面另起一行，写其中一种：\n- “用户决定：”加上您的决定。这条用例照您的决定重新编写，再做测试执行。\n- “用户决定（设备缺陷）：”加上您的说明。这条用例没有通过算作设备的缺陷，不再重新编写。\n${last}`;
+  assert.deepEqual([first.status, stages(), w.deviceRuns.n, w.delivered.length, first.reply], ['done', ['excluded', 'excluded'], 2, 1, asks('写好后再启动一次编译。')], String(first.reason));
+  // The next launch has nothing to compile either, under this version of the pack or a newer one.
+  booking = { run: BOOKING, state: 'released' };
+  assert.deepEqual([(await w.run(startArgs())).reply, w.deviceRuns.n], [asks('写好后先重新预订测试环境，再启动一次编译。'), 2]);
   changed = ['pack'];
-  const renewed = await w.run(startArgs());
-  assert.deepEqual([renewed.reason, w.deviceRuns.n, inPipeline(w.commands, 'renew').length], [stopped.reason, 1, 1]);
+  assert.deepEqual([(await w.run(startArgs())).reply, w.deviceRuns.n, inPipeline(w.commands, 'renew').length], [asks('写好后先重新预订测试环境，再启动一次编译。'), 2, 1]);
   assert.ok(w.logs.includes('没有要编译的用例，编译照原样留着：2 条等用户决定'), w.logs.join('\n'));
-  changed = [];
+  changed = []; booking = undefined;
 
-  // What is written as the stop says is what the next launch finds. The case it decides is written again; the other one stays with the user.
-  decide({ 0: DECISION });
-  const done = await w.run(startArgs());
+  // What is written as the reply says is what the next launch finds: the case with a decision is written again, and the one whose failure is a defect of the device is over.
+  decide({ 0: DECISION, 1: '用户决定（设备缺陷）：合成说明。' });
+  const mark = w.started.length, done = await w.run(startArgs());
   assertMatchesWorkflowCommands(w.commands);
-  assert.deepEqual([done.status, stages(), workbooks(w), (done.excluded as Array<{ autoid: string; reason: string }>).map((row) => [row.autoid, row.reason])], ['done', ['ready', 'excluded'], ['01', '0'], [[autoidOf(1), CLOSING.author_conflict]]], String(done.reason));
+  assert.deepEqual([done.status, done.reply, stages(), caseOf(1).excluded, w.started.slice(mark).filter((label) => label.startsWith('编写')).length], ['done', '合成回复', ['ready', 'excluded'], CLOSING.ruled_defect, 1], String(done.reason));
 
   // The booking cannot be used for it any more: the stop says that, and not that the case still waits for the user.
   let over = false;
   const late = await conflicting(t, [0], { verdict: () => 'fail', gate: (tool) => (tool === 'open-compile.ts' && over ? { code: SYSEXITS.EX_TEMPFAIL, stdout: '', stderr: '暂时不可用：合成：预订已经到期。请重新预订。' } : undefined) });
-  assert.match(String((await late.run(startArgs())).reason), /^没有别的用例可以接着编译，1 条测试用例都要您决定：/);
+  assert.match(String((await late.run(startArgs())).reply), /\n没有别的用例可以接着编译，1 条测试用例都要您决定。/);
   decide({ 0: DECISION }); over = true;
   const told = await late.run(startArgs());
   assert.equal(told.status, 'stopped'); assert.match(String(told.reason), /新的脚本编写运行没有开成：.*合成：预订已经到期。/);

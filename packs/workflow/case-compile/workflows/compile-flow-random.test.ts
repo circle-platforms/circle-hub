@@ -214,20 +214,23 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     const said: Record<string, unknown> = await w.run(startArgs()).catch((error: Error) => ({ status: 'threw', reason: String(error.stack) }));
     const cut = power.off;
     power.off = false;
+    let answered = false;
     if (cut) { met.add('a launch is cut'); await wait(30); }
     else if (said.status === 'done') {
       look(); ended = 'done';
       if (said.delivery !== null) await delivered();
+      const request = /没有别的用例可以接着编译，(\d+) 条测试用例都要您决定。.*?“## 用例 (\d+)”/s.exec(String(said.reply));
+      if (request) {
+        // Every case waits, and of those the reply speaks of the user had decided on none. Sooner or later the user does what it says, with the heading and the line it asks for.
+        const state = kept(), open = state.cases!.filter((c) => !decidedAtStart.get(c.k)?.length);
+        met.add('every case waits for a decision');
+        for (const c of state.cases!) if (!leftForConflict(c.stage === 'excluded' ? c.excluded : undefined)) wrong.push(`launch ${launch} asks for a decision, and ${c.k} is ${c.stage} (${c.excluded})`);
+        if (Number(request[1]) > open.length || !open.some((c) => c.autoid === request[2])) wrong.push(`launch ${launch} asks for ${request[1]} decisions, of ${request[2]} first, and only ${open.map((c) => c.k).join(', ')} had none`);
+        if (drawn('answers', launch) < 0.5) { answered = true; for (const { k } of open) card.push({ k, words: `合成答复 ${launch}`, plain: true }); writeCard(); met.add('the user answers a request'); }
+      }
     } else {
       look(); ended = `${said.status}: ${String(said.reason)}`;
-      if (!/子代理|没有得到回答|没有可以交付的用例|测试执行的结果未知|没有发到设备|没有别的用例可以接着编译/.test(ended)) wrong.push(`launch ${launch} ${ended}`);
-      if (ended.includes('没有别的用例可以接着编译')) {
-        // Each case the stop names waits, and the user has decided on none of them. Sooner or later the user does what the stop says, with the heading and the line it asks for.
-        const asked = [...ended.matchAll(/^- (\d+) /gm)].map((found) => caseOf(found[1]!)), state = kept();
-        met.add('every case waits for a decision');
-        for (const c of state.cases!) if (!leftForConflict(c.stage === 'excluded' ? c.excluded : undefined) || asked.includes(c.k) && decidedAtStart.get(c.k)?.length) wrong.push(`launch ${launch} asks for a decision, and ${c.k} is ${c.stage} (${c.excluded}), decided: ${decidedAtStart.get(c.k)?.join('; ')}`);
-        if (launch > 6 || drawn('answers', launch) < 0.5) { for (const k of asked) card.push({ k, words: `合成答复 ${launch}`, plain: true }); writeCard(); met.add('the user answers a stop'); }
-      }
+      if (!/子代理|没有得到回答|没有可以交付的用例|测试执行的结果未知|没有发到设备/.test(ended)) wrong.push(`launch ${launch} ${ended}`);
     }
     const goneOn = version <= renewals && launch > version && kept().cases !== undefined;
     if (goneOn) {
@@ -236,7 +239,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (older && version === 1) for (const c of state.cases as Case[]) if (c.stage === 'excluded' && (c.excluded === CLOSING.unsupported || leftForConflict(c.excluded))) { c.excluded = of([CLOSING.author_conflict, ...CONFLICT_CLOSINGS_BEFORE, ...(c.excluded === CLOSING.unsupported ? [UNSUPPORTED_CLOSING_BEFORE] : [])], 'older', c.k); met.add('a closing of an older version'); }
       writeFileSync('pipeline.json', JSON.stringify(state));
       version++; met.add('the pack is published anew');
-    } else if (!cut && ended === 'done' && more-- <= 0) break;
+    } else if (!cut && ended === 'done' && !answered && more-- <= 0) break;
   }
   for (const c of kept().cases ?? []) {
     if (c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect && !lineFor(c.k) && kept().volume?.result !== 'failed') { if (launch < 40) continue; wrong.push(`${c.k} is still out for a ruling whose line is gone`); }
@@ -260,5 +263,5 @@ test('whatever the user writes in scope.md of the failure of a case, and wheneve
   }
   assert.deepEqual(wrong, []);
   // Of numbers that someone asks for nothing is asked but that nothing is wrong.
-  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a stop', 'a case is out although the user has decided on it']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
+  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a request', 'a case is out although the user has decided on it']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
 });
