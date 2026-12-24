@@ -225,10 +225,14 @@ async function opening(command, label) {
   }
   return ran
 }
+// What a tool tells people beside its answer, a line each. The same line is said once in a launch.
+const NOTED = new Set()
+const tellNotes = (value) => { for (const line of Array.isArray(value.notes) ? value.notes : []) if (!NOTED.has(line)) { NOTED.add(line); log(String(line)) } }
 async function pipeline(words, label, judge, run = sh) {
   const ran = await run(nodeCmd('pipeline.ts') + ' ' + words + (judge === undefined ? '' : ' ' + services(judge)), label)
   const value = await whole(ran, label)
   if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts ' + words.split(' ')[0], again)
+  tellNotes(value)
   return value
 }
 /** `batch`: the one batch that is asked about, where the round is at several. */
@@ -423,7 +427,7 @@ async function openCompile() {
   const command = nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE()
   const ran = await opening(command, '正在创建运行')
   const line = firstLine(ran.output), dec = lastJson(ran.output)
-  if (ran.code === EX.OK && dec?.schema === 'open-compile-ready@1') { log(line); return }
+  if (ran.code === EX.OK && dec?.schema === 'open-compile-ready@1') { log(line); tellNotes(dec); return }
   if (ran.code !== EX.OK && dec?.schema === 'open-compile-decision@1') {
     throw new Stop({ status: 'needs_decision', question: dec.question, options: dec.options, pass_back: dec.pass_back })
   }
@@ -797,7 +801,7 @@ const inputWord = (what) => INPUT_WORDS[what] ?? (String(what).startsWith('sourc
 async function inputsNow() {
   const ran = await sh(nodeCmd('pipeline.ts') + ' inputs --state ' + q(root.state) + ' ' + HUB + ' --open ' + q(root.open) + ' ' + ONE(), '正在检查脑图、手册和工作流有没有更新'), value = lastJson(ran.output)
   if (ctx.part && ran.code !== EX.OK) throw toolStop(ran, 'pipeline.ts inputs', again)
-  if (ran.code === EX.OK && value !== null && Array.isArray(value.changed) && Array.isArray(value.unknown)) return value
+  if (ran.code === EX.OK && value !== null && Array.isArray(value.changed) && Array.isArray(value.unknown)) { tellNotes(value); return value }
   return { changed: [], unknown: [{ what: 'hub', reason: clip(firstLine(ran.output) || '检查工具没有给出结果（退出码 ' + ran.code + '）', 200) }] }
 }
 

@@ -1624,6 +1624,21 @@ const writersOf = (w: World, n: number): string[] => writersBriefs(w.pipelineCal
 const labelsOf = (w: World, name: string): number => w.started.filter((label) => label.startsWith(name)).length;
 const caseOf = (n: number) => readJson('pipeline.json').cases[n] as { stage: string; excluded?: string; stopped?: string; stop_kind?: string; next_round?: true; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; review: string[] };
 
+test('which test hosts were not read is told where a launch opens its first run and where it renews the compile, once for each thing the Hub says, and nothing where all were', async () => {
+  let unread: string | undefined = 'bed-a/client0 这次没能连上设备（原因在管理员记录里）', changed: string[] = [], refusing = true;
+  const w = await makeWorld({ cases: 2, unread: () => unread, inputs: () => (changed.length ? { changed } : undefined), verdict: (run) => (run === 1 ? 'fail' : 'pass'),
+    intercept: (tool) => (tool === 'open-merge.ts' && refusing ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成。' } : undefined) });
+  const told = async (): Promise<string[]> => { const mark = w.logs.length; await w.run(startArgs()); return w.logs.slice(mark).filter((line) => line.startsWith('测试主机没有都读到')); };
+  assert.deepEqual(await told(), ['测试主机没有都读到：' + unread]);
+  // The renewal opens a run, and the rework of the round after it another one.
+  changed = ['pack']; refusing = false;
+  assert.deepEqual(await told(), ['测试主机没有都读到：' + unread], w.logs.join('\n'));
+  assert.equal(inPipeline(w.commands, 'rework').length > 0, true);
+  const all = await makeWorld({ cases: 1 });
+  await all.run(startArgs());
+  assert.deepEqual(all.logs.filter((line) => line.includes('没有都读到')), []);
+});
+
 // On 2026-12-24 a renewal under new manuals handed 18 records in one after the other, each in 25 seconds: two commands of five minutes that said nothing of how far they were, and no audit began before both were over.
 test('what a renewal took along goes on in short commands that say how far it is, and the audits that come due begin beside them', async () => {
   let changed: string[] = [], refusing = true;

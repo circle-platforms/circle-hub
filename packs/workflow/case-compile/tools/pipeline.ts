@@ -47,7 +47,8 @@ import { formatUnmatchedClaim, unmatchedClaimDetail, type UnmatchedClaimDetail }
 import { readLateFile, recompositionRecordOf, overlayOf } from '../functions/late.ts';
 import { recordSha256 } from '../functions/recomposition.ts';
 import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
-import { envelopeOf, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, OpenWait, releaseBooking, plumbProblems, type GivenBooking, type Settled } from './open-compile.ts';
+import { unreadOf } from '../functions/install-readiness.ts';
+import { envelopeOf, givenBookingOf, hostsUnread, hubTools, NotReady, openCompileToFile, openedBooking, OpenWait, releaseBooking, plumbProblems, type GivenBooking, type Settled } from './open-compile.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
@@ -417,26 +418,30 @@ async function deviceReadsOf(planDir: string, open: Record<string, unknown>): Pr
     return { booking: open.booking, inventory: open.inventory, device: seat.device, ...(typeof profile.bed === 'string' && profile.bed ? { bed: profile.bed } : {}), lines: {}, asked: {} };
   } catch { return undefined; }
 }
-async function hostReadsOf(planDir: string, open: Record<string, unknown>): Promise<PipelineState['host_reads']> {
-  if (typeof open.booking !== 'string' || !open.booking || typeof open.inventory !== 'string' || !open.inventory) return undefined;
+/** The environment that a plan run was opened for, out of the inventory it is bound to: its name, and its devices by their types. Null where the folder of the run does not say which one it is. */
+async function bedOf(planDir: string): Promise<{ name?: string; devices: Array<{ name: string; type: string }> } | null> {
+  const source = async (name: string): Promise<unknown> => JSON.parse(await readFile(join(planDir, 'sources', name), 'utf8')) as unknown;
   try {
-    const rawInventory: unknown = JSON.parse(await readFile(join(planDir, 'sources', 'inventory.json'), 'utf8'));
-    if (!isRecord(rawInventory) || !Array.isArray(rawInventory.beds)) return undefined;
-    const rawProfile: unknown = await readFile(join(planDir, 'sources', 'profile.json'), 'utf8').then((text) => JSON.parse(text)).catch(() => null);
+    const rawInventory = await source('inventory.json');
+    if (!isRecord(rawInventory) || !Array.isArray(rawInventory.beds)) return null;
+    const rawProfile = await source('profile.json').catch(() => null);
     const bedName = isRecord(rawProfile) && typeof rawProfile.bed === 'string' && rawProfile.bed ? rawProfile.bed : undefined;
     const beds = rawInventory.beds.filter(isRecord);
     const selected = bedName ? beds.find((row) => row.name === bedName) : (beds.length === 1 ? beds[0] : undefined);
-    if (!selected || !Array.isArray(selected.devices)) return undefined;
-    const devices = selected.devices.filter((row): row is Record<string, unknown> => isRecord(row) && typeof row.name === 'string' && row.name.length > 0 && typeof row.type === 'string');
-    const hosts = [...new Set(devices.filter((row) => ['client', 'server', 'router'].includes(row.type as string)).map((row) => row.name as string))];
-    if (hosts.length === 0) return undefined;
-    const effectiveBed = typeof selected.name === 'string' && selected.name ? selected.name : bedName;
-    return { booking: open.booking, inventory: open.inventory, ...(effectiveBed ? { bed: effectiveBed } : {}), hosts, files: {}, asked: {} };
-  } catch { return undefined; }
+    if (!selected || !Array.isArray(selected.devices)) return null;
+    const devices = selected.devices.flatMap((row) => (isRecord(row) && typeof row.name === 'string' && row.name.length > 0 && typeof row.type === 'string' ? [{ name: row.name, type: row.type }] : []));
+    const name = typeof selected.name === 'string' && selected.name ? selected.name : bedName;
+    return { ...(name ? { name } : {}), devices };
+  } catch { return null; }
+}
+async function hostReadsOf(planDir: string, open: Record<string, unknown>): Promise<PipelineState['host_reads']> {
+  if (typeof open.booking !== 'string' || !open.booking || typeof open.inventory !== 'string' || !open.inventory) return undefined;
+  const bed = await bedOf(planDir), hosts = [...new Set(bed?.devices.filter((row) => ['client', 'server', 'router'].includes(row.type)).map((row) => row.name))];
+  return hosts.length ? { booking: open.booking, inventory: open.inventory, ...(bed!.name ? { bed: bed!.name } : {}), hosts, files: {}, asked: {} } : undefined;
 }
 
 export type StartTool = (skill: string, tool: string, args: string[], stdin?: string) => void;
-export interface Gates { run: RunTool; hub: string; plumb: string; token: string; plumbKey: string; jevKey: string; start?: StartTool; /** Writes the state file now, so that a restart sees the hand-in that is about to be made (set by the command line only). */ save?: () => Promise<void>; /** The pipeline's clock, in milliseconds (Date.now unless a test gives its own). */ now?: () => number; /** When this command leaves the work that needs no subagent to the next one: the workflow ends a command that takes too long (set by the command line only). */ until?: number }
+export interface Gates { run: RunTool; hub: string; plumb: string; token: string; plumbKey: string; jevKey: string; start?: StartTool; /** Writes the state file now, so that a restart sees the hand-in that is about to be made (set by the command line only). */ save?: () => Promise<void>; /** The pipeline's clock, in milliseconds (Date.now unless a test gives its own). */ now?: () => number; /** When this command leaves the work that needs no subagent to the next one: the workflow ends a command that takes too long (set by the command line only). */ until?: number; /** What people are told beside the answer of this command, a line each (set by the command line only). */ notes?: string[] }
 /** The workflow gives a command ten minutes. Records are handed in and finished plans are judged for five of them, and the state says what is left. */
 const WORK_MS = 300_000;
 /** What a renewal took along is gone through in commands of about this length, so that the name of each can say how far that is. On 2026-12-24 two commands of five minutes each said nothing. */
@@ -1970,6 +1975,7 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
   const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', subjectOf(open), '--product', String(open.product), '--build', String(open.build), ...(anew?.booking !== undefined ? ['--booking', anew.booking, ...(anew.bookingAcquired ? ['--booking-acquired', 'yes'] : [])] : ['--booking', String(open.booking), ...(typeof open.install_run === 'string' ? ['--install-run', open.install_run] : []), ...recordedBooking(open), ...(anew ? ['--booking-fallback', 'yes'] : [])]), ...names, ...(autoid ? ['--autoid', autoid] : [...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : [])]), ...(anew?.recompose ? await recordedSpec(anew.opened ?? join(workRoot(state), 'open-compile.json')) : ['--recompose-run', recomposed.run, '--recompose-record', recomposed.record]), ...(previousPlan === undefined ? [] : ['--previous-plan', previousPlan]), ...(!anew && wholeUnderWay(state) ? ['--whole', state.plan_run] : []), '--out', openFile], standardInput(state, g));
   if (opened.code !== 0 || !existsSync(openFile)) throw stillReading(opened) ?? stepFailure(`${what}没有开成`, opened);
   const newOpen = (await readJson(openFile)) as Record<string, unknown>;
+  if (typeof newOpen.builds_unread === 'string') g.notes?.push(hostsUnread(newOpen.builds_unread));
   // A batch whose runs are not open yet takes the specification from this record (open-batch.ts), and one of a plan run alone names none.
   const first = newOpen.spec === undefined && open.spec === undefined && anew?.opened !== undefined ? await readJson(anew.opened).catch(() => null) : open, spec = isRecord(first) ? first.spec : undefined;
   if (newOpen.spec === undefined && Array.isArray(spec) && spec.length) { newOpen.spec = spec; await replaceFile(openFile, JSON.stringify(newOpen, null, 2) + '\n'); }
@@ -3550,7 +3556,7 @@ export async function setAside(input: { state: string; open: string; recomposeDi
 
 /** The slots that hold the documents of the bed: a compile keeps the revisions it was opened with, so these are not asked about. */
 const KEPT_REVISIONS = new Set(['contract', 'inventory', 'profile']);
-export interface CompileInputs { schema: 'compile-inputs@1'; changed: Array<{ run: string; what: string }>; unknown: Array<{ run: string; what: string; reason?: string }> }
+export interface CompileInputs { schema: 'compile-inputs@1'; changed: Array<{ run: string; what: string }>; unknown: Array<{ run: string; what: string; reason?: string }>; /** What people are told beside this, a line each. */ notes?: string[] }
 /**
  * Which runs a launch asks the Hub about, and what of each counts. A compile's own runs are the recomposition run and the plan run its state is at: all that
  * they sealed counts. A compile cut into scopes passes the runs of the scope that is next the same way, and asks about those of its first scope when that is
@@ -3588,6 +3594,7 @@ export async function compileInputs(input: { statePath: string; openPath: string
   const open = await readJson(here.open).catch(() => null), state = await readJson(here.state).catch(() => null);
   const { asked, delivered } = inputRuns({ open, state, ...(index === null ? {} : { index }) });
   const origin = parseHubOrigin(input.hub), out: CompileInputs = { schema: 'compile-inputs@1', changed: [], unknown: [] };
+  const bed = isRecord(state) && typeof state.plan_dir === 'string' ? await bedOf(state.plan_dir) : null, underTest = bed?.name === undefined ? [] : bed.devices.filter((row) => row.type === 'load-balancer').map((row) => `${bed.name}/${row.name}`);
   for (const { run, pack } of asked) {
     let answer: unknown;
     try { answer = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${encodeURIComponent(run)}/inputs`, input.token, retry))); }
@@ -3599,7 +3606,12 @@ export async function compileInputs(input: { statePath: string; openPath: string
       else if (row.changed !== false) out.unknown.push({ run, what, ...(typeof row.reason === 'string' ? { reason: row.reason.slice(0, 200) } : {}) });
     };
     if (pack) tell('pack', answer.pack);
-    tell('knowledge', answer.knowledge); tell('devices', answer.devices);
+    tell('knowledge', answer.knowledge);
+    // A compile is written for the build of the devices under test. A test host names none, so of a booking with hosts the Hub can never say that its devices are the same as they were: where it has read every device under test and none
+    // has another build, they are.
+    const { devices } = answer, now = isRecord(devices) && Array.isArray(devices.now) ? devices.now.filter(isRecord) : [], said = unreadOf(answer);
+    if (isRecord(devices) && devices.changed === null && underTest.length && underTest.every((label) => now.some((row) => row.label === label && typeof row.build === 'string' && row.build.trim()))) { if (said !== undefined) out.notes = [hostsUnread(said)]; }
+    else tell('devices', devices);
     for (const source of Array.isArray(answer.sources) ? answer.sources : []) if (isRecord(source) && typeof source.slot === 'string' && !KEPT_REVISIONS.has(source.slot)) tell(`source:${source.slot}`, source);
   }
   // Whatever of this fails is the Hub's own error, said as it is: the compile cannot be assembled without these runs.
@@ -3971,20 +3983,20 @@ export async function readStdinLines(): Promise<string[]> {
 const NOTE_USAGE = 'pipeline.ts note --dir <dir> --autoid <autoid> --index <index> --round <round> --result <base64> [--returns <returns_dir>] [--item <item_file>] [--run <plan_run_dir>]';
 
 export async function main(argv: string[], readStdin = readStdinLines, run?: RunTool, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), now: () => number = Date.now): Promise<number> {
-  const [command, ...rest] = argv, tools = run ?? defaultRunner(skillsRoot), starts = run ? undefined : startTool(skillsRoot);
+  const [command, ...rest] = argv, tools = run ?? defaultRunner(skillsRoot), starts = run ? undefined : startTool(skillsRoot), notes: string[] = [];
   const serviceState = async (a: Record<string, string>) => {
     const [token, plumbKey, jevKey] = await readStdin();
     if (!token) throw new ExitFailure('permission_denied', MISSING_HUB_TOKEN, '配置客户端密钥 HUB_TOKEN 后重试', { exitCode: SYSEXITS.EX_CONFIG });
     const state = withWidth((await readJson(a.state!)) as PipelineState);
     needJudge(state, a.plumb, plumbKey, jevKey);
-    return { state, gates: { run: tools, hub: a.hub!, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, save: () => saveState(a.state!, state), now, until: now() + (command === 'renew' || state.cases.some((c) => c.after_record?.taken) ? ALONG_MS : WORK_MS) } };
+    return { state, gates: { run: tools, hub: a.hub!, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, save: () => saveState(a.state!, state), now, notes, until: now() + (command === 'renew' || state.cases.some((c) => c.after_record?.taken) ? ALONG_MS : WORK_MS) } };
   };
   const decodeJson = (raw: string, what: string) => {
     try { return JSON.parse(Buffer.from(raw, 'base64').toString('utf8')) as unknown; }
     catch { throw new ExitFailure('invalid_parameters', `--result 不是 base64 编码的 JSON`, `把${what}编成 JSON 再取 base64 交给 --result`, { exitCode: SYSEXITS.EX_USAGE }); }
   };
   // Every answer that grows with the number of cases goes through answerLine: longer than a client hands back, it is kept in parts (functions/answer.ts).
-  const reply = async (path: string, state: PipelineState, out: unknown) => { await saveState(path, state); process.stdout.write(await answerLine(out, command) + '\n'); return SYSEXITS.EX_OK; };
+  const reply = async (path: string, state: PipelineState, out: object) => { await saveState(path, state); process.stdout.write(await answerLine(notes.length ? { ...out, notes } : out, command) + '\n'); return SYSEXITS.EX_OK; };
   try {
     if (command === 'init') {
       const a = parseCliOptions(rest, { 'recompose-run': true, 'plan-run': true, open: true, model: true, state: true }, 'pipeline.ts init --recompose-run <目录> --plan-run <目录> --open open-compile.json --model <模型> --state <新文件>') as Record<string, string>;
