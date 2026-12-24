@@ -46,9 +46,9 @@ test('S12 a compile whose only case waits for a ruling opens nothing when the ma
 });
 
 test('S12 a case whose failure the user has ruled a defect of the device is not written again, under the next pack and on new manuals neither; the report has the ruling, the analysis and the output, and once the ruling is gone the case is written again', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
-  const cases = standardCases(autoids(3)), id = cases[1]!.autoid!, words = 'User decision (device defect): the device keeps the interval it had';
+  const cases = standardCases(autoids(3)), id = cases[1]!.autoid!, words = 'the device keeps the interval it had', line = `User decision (device defect): ${words}\n`;
   const folder = mkdtempSync(join(bed.scratch, 'flow-')), card = join(folder, 'scope.md');
-  writeFileSync(card, `# User verbatim scope (recorded by main session)\n\n## Case ${id}\n${words}\n\n## Global\n`);
+  writeFileSync(card, `# User verbatim scope (recorded by main session)\n\n## Case ${id}\n${line}\n## Global\n`);
   const caseIn = (run: Run) => json(join(run.folder, 'pipeline.json')).cases.find((one: { autoid: string }) => one.autoid === id);
   const delivery = (run: Run): string => resolve(run.folder, String(run.result.delivery)), told = (run: Run) => json(join(delivery(run), 'delivery.json')).cases.find((one: { autoid: string }) => one.autoid === id);
   const given = (run: Run): string[] => run.agents.filter((label) => /^(重组|编写)/.test(label));
@@ -70,7 +70,7 @@ test('S12 a case whose failure the user has ruled a defect of the device is not 
   }
 
   // Nothing else has changed since: the case alone is taken up again, with its record, its last plan, the returns and the analysis.
-  writeFileSync(card, readFileSync(card, 'utf8').replace(words + '\n', ''));
+  writeFileSync(card, readFileSync(card, 'utf8').replace(line, ''));
   const last = await runCompileFlow(bed, { cases, folder });
   assert.deepEqual([last.result.status, accepted(last), given(last).map((label) => label.slice(0, 2)), last.submissions], ['done', 3, ['编写'], [1]], JSON.stringify(last.result));
   assert.deepEqual([caseIn(last).prior.length, caseIn(last).defect_ruled], [1, undefined]);

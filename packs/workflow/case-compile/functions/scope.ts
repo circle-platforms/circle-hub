@@ -69,10 +69,10 @@ export function extractScopeUserRulings(scopeText: string, caseIds: ReadonlySet<
 }
 
 /** A user decision with the registered word of what it says: the failure of the case is a defect of the device. The words after it are the user's, for people to read. */
-const DEVICE_DEFECT = /^ {0,3}(?:[-*+] +)?((?:User decision \(device defect\): |(?:用户决定|使用者决定)[（(]设备缺陷[）)][：:]).*\S)\s*$/;
+const DEVICE_DEFECT = /^ {0,3}(?:[-*+] +)?(?:User decision \(device defect\):|(?:用户决定|使用者决定)[（(]设备缺陷[）)][：:])\s*(\S.*?)\s*$/;
 /**
- * The lines by which the user has ruled that the failure of a case is a defect of the device, as they stand in scope.md. Only the case's own section holds one: what is said of the whole mind map is
- * no word on the failure of a case. The ruling lasts as long as its line stands there.
+ * The user's own words by which the failure of a case is a defect of the device, from the lines of scope.md with the registered one. Only the case's own section holds such a line: what is said of the whole mind map is no word
+ * on the failure of a case. The ruling lasts as long as its line stands there.
  */
 export function deviceDefectRulings(scopeText: string, caseIds: ReadonlySet<string>): string[] {
   return [...new Set([...linesOfCases(scopeText, caseIds, '')].flatMap(({target, line}) => (target === '' ? [] : DEVICE_DEFECT.exec(line)?.[1] ?? [])))];

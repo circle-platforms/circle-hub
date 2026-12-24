@@ -414,8 +414,6 @@ export function closeUnrun(cases: CaseOutcome[], facts: Record<string, MissingFa
 }
 
 const MISSING_SHOWN = 240;
-/** The runs of a case whose last one failed, also where all of them were before the compile went on under a newer pack. */
-const ranWords = (outcome: CaseOutcome): string => (outcome.history.length ? `测试执行 ${outcome.history.length} 次，最后一次没有通过` : `换编译包以前测试执行过 ${outcome.ran_before ?? 0} 次，最后一次没有通过，换包以后没有再测试执行`);
 export function closingLine(outcome: CaseOutcome): string | null {
   if (outcome.closing === 'authoring_failure' && outcome.missing?.kind === 'repair_exhausted') {
     const readable = publicWords(outcome.missing.missing);
@@ -426,7 +424,6 @@ export function closingLine(outcome: CaseOutcome): string | null {
     const dropped = outcome.history.filter((h) => h.audit).length;
     return `${CLOSING.authoring_failure}：已验证 ${outcome.rounds} 份不同内容，所记录的验证均未通过${dropped ? `（其中 ${dropped} 次测试执行执行器报通过，通过复核改记无判定，按规则算未通过）` : ''}，未取得已验证的缺陷候选；结论仅限这些尝试，原因仍待归属；下面“怎么判断的”是模型自述，不是定下结论的依据。`;
   }
-  if (outcome.closing === 'ruled_defect') return `${CLOSING.ruled_defect}：这是用户的决定，原话见下。${ranWords(outcome)}。裁定以后不再为它编写和测试执行。程序没有检查设备是否真有这个缺陷；下面“怎么判断的”是模型的失败分析，不是裁定。`;
   if (outcome.closing === 'device_defect' && outcome.defect) return `${CLOSING.device_defect}：同一份自动化用例测试执行两次得到同样的回答，和有出处的预期不符。预期的出处和设备的回答已逐字检查（见下），是不是产品缺陷由用户裁定，裁定前不再为它测试执行。`;
   if (outcome.closing === 'device_defect') return `${CLOSING.device_defect}：作者预期结果原文和设备原话已逐字检查，只形成待仲裁的缺陷候选，不是已确认的产品缺陷。`;
   if (outcome.closing === 'author_conflict') {
@@ -716,12 +713,15 @@ function whyOf(input: ReportInput, outcome: CaseOutcome, missing: string[]): str
   const said = !note || note.absent ? null : note.cause ? clip(publicWords(note.cause), CAUSE_SHOWN) : reportableProse(note.judged) ? clip(reportStatement(note.judged), CAUSE_SHOWN) : null;
   // The sentence is closed by what follows it: a full stop the model ended its analysis with is not kept, or two would stand there.
   const reason = said?.replace(/[。\s]+$/u, ''), by = note && byProgram(outcome, note.cause ? 'cause' : 'judged') ? PROGRAM_CHECK : MODEL_ANALYSIS;
-  if (outcome.ruling) return `原因：${outcome.ruling.words.map((words) => `“${clip(publicWords(words), QUOTE_SHOWN)}”`).join('、')}${reason ? `。${by}：${reason}` : ''}`;
+  if (outcome.ruling) {
+    const output = outcome.ruling.output ?? (outcome.evidence_unverified ? undefined : note?.evidence), quote = (text: string): string => `“${clip(publicWords(text), QUOTE_SHOWN)}”`;
+    return [`原因：${reason ?? label}`, ...(output ? [`设备输出${quote(output)}`] : []), `没有再重新编写，是照您说的：${outcome.ruling.words.map(quote).join('、')}`].join('。');
+  }
   if (!reason) return `原因：${label}${lacking ? `，缺少：${lacking}` : ''}`;
   return named ? `原因：${label}${lacking ? `，缺少：${lacking}` : ''}。${by}：${reason}` : `原因（${by}）：${reason}${lacking ? `。缺少：${lacking}` : ''}`;
 }
 function caseParts(input: ReportInput, outcome: CaseOutcome): { what: string; why?: string; next?: string } {
-  if (outcome.closing === 'ruled_defect') return { what: `${ranWords(outcome)}，${CLOSING.ruled_defect}`, why: whyOf(input, outcome, []) };
+  if (outcome.closing === 'ruled_defect') return { what: '没有通过', why: whyOf(input, outcome, []) };
   const exits = recordedNext(outcome);
   const observed = outcome.history.at(-1);
   const unsentFacts = (input.unsent ?? []).filter(u => u.items.includes(outcome.autoid)).flatMap(u => reportFacts(u));
@@ -808,7 +808,7 @@ function section(input: ReportInput, outcome: CaseOutcome, level = '##'): string
   const unexecuted = source?.run ? outcome.not_executed?.find(n => n.run === source.run) : undefined;
   const candidate = note.defect_candidate;
   const conflict = outcome.conflict ?? note.author_conflict;
-  const rulings=outcome.closing==='author_conflict'?input.userRulings?.[outcome.autoid]??[]:(outcome.ruling?.words??[]).map(ruling=>({ruling}));
+  const rulings=outcome.closing==='author_conflict'?input.userRulings?.[outcome.autoid]??[]:[];
   return [
     `${level} 测试用例 ${outcome.autoid} ${title(input, outcome.autoid)}`,
     caseConclusion(input, outcome),

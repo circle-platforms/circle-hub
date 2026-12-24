@@ -25,7 +25,7 @@ export const STOPS = {
   audit_unanswered: '写好的自动化用例没有得到独立审核的回答',
   hub_unjudged: '写好的自动化用例交给 Hub 检查，没有得到结论',
   // The words of the closing of such a case (CLOSING.ruled_defect of delivery.ts), which it is left out with.
-  defect_ruled: '用户裁定为设备缺陷',
+  defect_ruled: '设备的缺陷，没有再重新编写',
 } as const;
 export type StopKind = keyof typeof STOPS;
 /**

@@ -2477,7 +2477,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   await fill(state, g, actions, (c, error) => stop(c, `第 ${round} 轮的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions), names = (cases: readonly CaseState[]) => cases.map((c) => c.k).join('、');
   const left = (why: string): CaseState[] => [...waits].flatMap(([c, one]) => (one.why === why ? [c] : [])), conflicts = left(CLOSING.author_conflict), defects = left(CLOSING.device_defect), unsupported = left(CLOSING.unsupported), ruled = left(CLOSING.ruled_defect);
-  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}）${rewrite.length ? `，${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写` : ''}${again ? `，${again}重新派编写` : ''}${waiting.length ? `，${waiting.length} 条已经通过的这一轮不再执行，留到最后整份验证` : ''}${asTheyAre ? `，${asTheyAre} 条没有得出结论的原样再执行` : ''}${repeated.length ? `，${repeated.length} 条的失败分析归为设备的问题，原样再执行一次来确认（${names(repeated)}）` : ''}${ruled.length ? `，${ruled.length} 条的失败由用户裁定为设备缺陷，不再返工（${names(ruled)}）` : ''}${conflicts.length ? `，${conflicts.length} 条因测试用例与手册或规格书冲突移出返工（待作者或用户裁定）` : ''}${defects.length ? `，${defects.length} 条两次测试执行得到同样的回答，和有出处的预期结果不符，不再返工（${names(defects)}，待用户裁定）` : ''}${unsupported.length ? `，${unsupported.length} 条规格书写明不支持、设备输出与此一致，不再返工（待用户裁定）` : ''}${gaveUp.length ? `，${gaveUp.length} 条用完 ${MAX_ROUNDS} 轮（${gaveUp.map((c) => c.k).join('、')}），不再返工` : ''}。${step.message}`;
+  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}）${rewrite.length ? `，${rewrite.length} 条没通过的带着上一轮计划和设备回传重新派编写` : ''}${again ? `，${again}重新派编写` : ''}${waiting.length ? `，${waiting.length} 条已经通过的这一轮不再执行，留到最后整份验证` : ''}${asTheyAre ? `，${asTheyAre} 条没有得出结论的原样再执行` : ''}${repeated.length ? `，${repeated.length} 条的失败分析归为设备的问题，原样再执行一次来确认（${names(repeated)}）` : ''}${ruled.length ? `，${ruled.length} 条用户已认定是设备的缺陷，不再重新编写（${names(ruled)}）` : ''}${conflicts.length ? `，${conflicts.length} 条因测试用例与手册或规格书冲突移出返工（待作者或用户裁定）` : ''}${defects.length ? `，${defects.length} 条两次测试执行得到同样的回答，和有出处的预期结果不符，不再返工（${names(defects)}，待用户裁定）` : ''}${unsupported.length ? `，${unsupported.length} 条规格书写明不支持、设备输出与此一致，不再返工（待用户裁定）` : ''}${gaveUp.length ? `，${gaveUp.length} 条用完 ${MAX_ROUNDS} 轮（${gaveUp.map((c) => c.k).join('、')}），不再返工` : ''}。${step.message}`;
   return { ...step, message, round, carried, reworked: [...rewrite, ...sentBack].map((c) => c.k), gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
 
@@ -2563,7 +2563,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions);
   const list = (rows: readonly CaseState[]) => rows.map((c) => c.k).join('、'), waits = out.filter((c) => WAITS.has(c.stop_kind)), ruled = out.filter((c) => c.excluded === CLOSING.ruled_defect), ended = out.filter((c) => !waits.includes(c) && !ruled.includes(c));
-  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size > before ? `；这一轮已经测试执行正确的 ${passedNow.size - before} 条不再执行` : ''}${before ? `；续编以前测试执行正确、计划没有改的 ${before} 条这一轮不执行，交付时整份验证` : ''}${failedNow.length ? `；这一轮已经执行过、没有通过的 ${failedNow.length} 条不再执行，这一轮结束后返工` : ''}${again ? `；${again}重新派编写` : later.length ? `；${withoutRun(later)}不放进这一轮，下一轮重新编写` : ''}${ended.length ? `；停下的 ${ended.length} 条不进这次编译（${list(ended)}）` : ''}${ruled.length ? `；${ruled.length} 条的失败由用户裁定为设备缺陷，不再编写（${list(ruled)}）` : ''}${waits.length ? `；没有得到回答或判断的 ${waits.length} 条先不放进这一轮，其余的结束后接着做（${list(waits)}）` : ''}。${step.message}`;
+  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${passedNow.size > before ? `；这一轮已经测试执行正确的 ${passedNow.size - before} 条不再执行` : ''}${before ? `；续编以前测试执行正确、计划没有改的 ${before} 条这一轮不执行，交付时整份验证` : ''}${failedNow.length ? `；这一轮已经执行过、没有通过的 ${failedNow.length} 条不再执行，这一轮结束后返工` : ''}${again ? `；${again}重新派编写` : later.length ? `；${withoutRun(later)}不放进这一轮，下一轮重新编写` : ''}${ended.length ? `；停下的 ${ended.length} 条不进这次编译（${list(ended)}）` : ''}${ruled.length ? `；${ruled.length} 条用户已认定是设备的缺陷，不再重新编写（${list(ruled)}）` : ''}${waits.length ? `；没有得到回答或判断的 ${waits.length} 条先不放进这一轮，其余的结束后接着做（${list(waits)}）` : ''}。${step.message}`;
   return { ...step, message };
 }
 
@@ -2667,7 +2667,7 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   const { carried, regated } = await takeCarried(state, plans, carriedBy, g, actions, undefined, handedIn);
   await fill(state, g, actions, (c, error) => stop(c, `重新创建运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'task_not_made'));
   const step = summary(state, actions), waited = due.filter((c) => !withdrawn.includes(c)), list = (cases: readonly CaseState[]): string => cases.map((c) => c.k).join('、');
-  return { ...step, message: `其余的用例都已结束${waited.length ? `，没有得到回答或判断的 ${waited.length} 条（${list(waited)}）从停下的地方接着做` : ''}${withdrawn.length ? `，设备缺陷的裁定已经撤回的 ${withdrawn.length} 条（${list(withdrawn)}）重新编写` : ''}：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}。${step.message}` };
+  return { ...step, message: `其余的用例都已结束${waited.length ? `，没有得到回答或判断的 ${waited.length} 条（${list(waited)}）从停下的地方接着做` : ''}${withdrawn.length ? `，用户不再认定是设备缺陷的 ${withdrawn.length} 条（${list(withdrawn)}）重新编写` : ''}：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}。${step.message}` };
 }
 
 /** What the next writer of a case is told whose ruling is gone from scope.md. */
@@ -2916,7 +2916,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   };
   const nobodyLeft = (): boolean => state.cases.every((c) => staysOut.has(c));
   const asItIs = (message: string): Step => { stayOut(); return { ...summary(state, []), message, kept: true }; };
-  const allWait = ruledOff.size ? `没有要编译的用例，编译照原样留着：${ruledOff.size} 条的失败由用户裁定为设备缺陷${ruledOff.size < state.cases.length ? `，${state.cases.length - ruledOff.size} 条在等作者或用户裁定` : ''}`
+  const allWait = ruledOff.size ? `没有要编译的用例，编译照原样留着：${ruledOff.size} 条用户已认定是设备的缺陷${ruledOff.size < state.cases.length ? `，${state.cases.length - ruledOff.size} 条在等作者或用户裁定` : ''}`
     : `${state.cases.length} 条都在等作者或用户裁定，没有要编译的用例，编译照原样留着。在 scope.md 里写上裁定后再启动`;
   if (nobodyLeft() && !launch.recompose) return asItIs(allWait);
   let base = '', opened: Awaited<ReturnType<typeof newPlanRun>>, tree: TreeTexts | null = null;
@@ -3091,7 +3091,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     ? `手册、命令树或用例重组包有了新版本：新开用例重组运行 ${opened.recompose.run} 和脚本编写运行 ${opened.target}（${opened.openFile}），${taken.length} 条用例引用的手册原文没有变，重组记录沿用、由 Hub 重新受理，其中 ${plansTaken} 条的计划也沿用、重新过关口${anew ? `；${anew} 条要重新重组` : ''}`
     : `工作流包有了新版本：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条写好的计划原样结转、由 Hub 重新检查${regated ? `，${regated} 条重新过关口` : ''}`;
   const resting = state.cases.filter((c) => c.passed_before !== undefined).length;
-  const message = `${what}${toAudit ? `（${toAudit} 条在等审核）` : ''}${resting ? `；${resting} 条以前测试执行正确、计划没有改，审核通过后这一轮不执行，交付时整份验证` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${corrected.length ? `，其中 ${corrected.map((c) => c.k).join('、')} 引用的手册原文已经改了，不再等裁定` : ''}${withdrawn.size ? `，其中 ${[...withdrawn].map((c) => c.k).join('、')} 的设备缺陷裁定已经撤回` : ''}${toRule.length ? `；${toRule.length} 条等作者或用户裁定，不再编写（${toRule.map((c) => c.k).join('、')}）` : ''}${ruledOff.size ? `；${ruledOff.size} 条的失败由用户裁定为设备缺陷，不再编写（${[...ruledOff.keys()].map((c) => c.k).join('、')}）` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的回传和分析重写` : ''}` : ''}。${step.message}`;
+  const message = `${what}${toAudit ? `（${toAudit} 条在等审核）` : ''}${resting ? `；${resting} 条以前测试执行正确、计划没有改，审核通过后这一轮不执行，交付时整份验证` : ''}${back.length ? `；此前停下或没有放进编译的 ${back.length} 条重新放进来` : ''}${corrected.length ? `，其中 ${corrected.map((c) => c.k).join('、')} 引用的手册原文已经改了，不再等裁定` : ''}${withdrawn.size ? `，其中 ${[...withdrawn].map((c) => c.k).join('、')} 用户不再认定是设备的缺陷` : ''}${toRule.length ? `；${toRule.length} 条等作者或用户裁定，不再编写（${toRule.map((c) => c.k).join('、')}）` : ''}${ruledOff.size ? `；${ruledOff.size} 条用户已认定是设备的缺陷，不再重新编写（${[...ruledOff.keys()].map((c) => c.k).join('、')}）` : ''}${toWrite ? `；${toWrite} 条要编写${again.size ? `，其中 ${again.size} 条带着最后一轮的回传和分析重写` : ''}` : ''}。${step.message}`;
   return { ...step, message };
 }
 
