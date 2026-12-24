@@ -9,12 +9,13 @@ import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' 
 import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
 import { bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
+import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts';
 
 const skip = COMPILE_SKIP;
 
 test('S12 整条流程：两批的编译交付以后（一条每一轮都没有通过、被放下），工作流包发布了新版本之后再启动，不收起：就绪的计划原样带进新开的运行，放下的那条带着上次的结果重写一次、单独执行，以前通过的等到交付，两批各自整份再执行、合成一份再执行，全部交付', { skip, timeout: 2_400_000 }, async () => {
   const size = DISPATCH.batch_items, count = size + 2, never = 9;
-  const cases = standardCases(autoids(count));
+  const ids = autoids(count), cases = standardCases(ids);
   const first = await runCompileFlow(bed, { cases, width: count, fail: [{ batch: 1, at: 0, rounds: never }, { batch: 2, at: 0, rounds: 1 }] });
   assert.deepEqual([first.result.status, first.result.totals], ['done', { cases: count, accepted: count - 1, failed: 1, unsettled: 0, unrun: 0 }], '第一次启动交付，一条放下：' + JSON.stringify(first.result.reason ?? first.result.totals).slice(0, 1500));
   assert.deepEqual(await bed.held(), [], '交付以后测试环境已释放');
@@ -24,7 +25,12 @@ test('S12 整条流程：两批的编译交付以后（一条每一轮都没有�
   const second = await runCompileFlow(bed, { cases, width: count, folder: first.folder, fail: [{ batch: 1, at: 1, rounds: 1 }] });
   const failedCommands = second.commands.filter((one) => one.code !== 0);
   assert.deepEqual([second.result.status, failedCommands], ['done', []], '接着做完：' + JSON.stringify([second.result.reason ?? second.result.totals, failedCommands]).slice(0, 2000));
-  assert.deepEqual([second.result.totals, second.submissions], [{ cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, [1, size, 2, size, count]], '每条用例都交付：第一轮只执行重新编写的那一条；交付时两批各整份执行，第一批有一条偶然没有通过，整份再执行一次；最后合成一份执行一次');
+  // Only the case that is written anew runs in the round. For the delivery each batch runs as a whole, the first of them twice, for one of its cases fails there once by chance, and then all cases run in one workbook.
+  const batches = batchesOf(first.folder), again = batches[0]![0]!;
+  assert.deepEqual(second.result.totals, { cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 });
+  assertRuns(second.runs, { batches, delivered: ids, passed: ids.filter((id) => id !== again) });
+  assert.deepEqual([second.runs[0]!.ids, second.submissions.length], [[again], 5]);
+  assertLastIsDelivered(second);
   assert.equal(existsSync(join(first.folder, 'previous-compile-1')), false, '没有收起');
   assert.equal(existsSync(join(first.folder, 'reopen-1', 'open-compile.json')), true, '以前通过的用例审核以后移出这一轮');
   const after = json(join(first.folder, 'pipeline.json')) as { plan_run: string; plan_dir: string; renewed: number };
