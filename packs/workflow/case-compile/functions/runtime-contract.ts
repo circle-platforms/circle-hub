@@ -146,8 +146,22 @@ export function interfaceForm(original: Record<string, unknown>): Record<string,
 export function interfaceDigest(original: Record<string, unknown>): string {
   return createHash('sha256').update(contractCanonical(interfaceForm(original)), 'utf8').digest('hex');
 }
-/** Whole-document refusal: no unknown format value can silently remove an unsafe entry from the integrity check. */
+const readContracts = new WeakMap<object, ParsedRuntimeContract>();
+/**
+ * A frozen document stays as it is (`boundDocument` of source-materials.ts), so its reading is kept with it: taking its digests is the dearest thing in the check of a plan. Each reader gets entries of
+ * its own, because `parseProfile` narrows the authority of a method whose parameters the profile never supplies.
+ */
 export function parseRuntimeContract(value: unknown, expected?: { runtimeVersion: string; digest: string }): ParsedRuntimeContract {
+  if (expected !== undefined || !isRecord(value) || !Object.isFrozen(value)) return readRuntimeContract(value, expected);
+  const kept = readContracts.get(value) ?? readRuntimeContract(value);
+  readContracts.set(value, kept);
+  if (!kept.ok) return kept;
+  const contract = { ...kept.contract, enabled: kept.contract.enabled.map((entry) => ({ ...entry })) };
+  sourceDocuments.set(contract, value);
+  return { ok: true, contract };
+}
+/** Whole-document refusal: no unknown format value can silently remove an unsafe entry from the integrity check. */
+function readRuntimeContract(value: unknown, expected?: { runtimeVersion: string; digest: string }): ParsedRuntimeContract {
   const problems: DocumentProblem[] = [];
   const issue = (at: string, message: string, english: string) => problems.push({ pointer: at, message, english, fix: '按执行器原始函数规则格式改正并重算身份；管理员重新发布执行器规则和匹配的测试环境配置' });
   if (!isRecord(value)) return { ok: false, problems: [{ pointer: '', message: '执行器规则不是对象', english: 'the contract of the executor is not an object', fix: '绑定发布的原格式执行器规则' }] };

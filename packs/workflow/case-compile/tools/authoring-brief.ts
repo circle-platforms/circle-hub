@@ -22,6 +22,8 @@ import { bedFacts, triggerTypesOf, type BedFacts } from '../functions/bed.ts';
 import { scriptGuide, type ScriptGuide } from '../functions/script-method.ts';
 import { HISTORY_FILE, olderHistoryFile, parseDeviceHistory, priorDeviceHistory, sessionCommandCount, stepCommands, unavailableHistory, type DeviceHistoryFile, type LocalCaseReturn, type PriorDeviceHistory } from '../functions/device-history.ts';
 import { parseManifest } from '../functions/manifest.ts';
+import { keptWhileUnchanged } from '../functions/kept-knowledge.ts';
+import { boundDocument } from '../functions/source-materials.ts';
 import { createFile } from '../functions/whole-file.ts';
 import type { Certification } from '../functions/runner-version.ts';
 import type { ManagedSession } from '../functions/managed-sessions.ts';
@@ -50,7 +52,10 @@ const parameterOf = (entry: Record<string, unknown>): { parameter?: { commands: 
   return { parameter: { commands: commands as string[], name: stated.name } };
 };
 
-export async function readKnowledge(directory: string): Promise<BriefKnowledge | null> {
+const knowledgeOf = keptWhileUnchanged<BriefKnowledge | null>();
+/** The command tree of a run directory as the briefs and the checks read it; shared between the calls of one process. */
+export const readKnowledge = (directory: string): Promise<BriefKnowledge | null> => knowledgeOf(directory, '', () => readKnowledgeFiles(directory));
+async function readKnowledgeFiles(directory: string): Promise<BriefKnowledge | null> {
   let raw: string;
   try { raw = await readFile(join(directory, 'knowledge', 'nodes.jsonl'), 'utf8'); } catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null; throw error; }
   const [head, ...rows] = raw.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.length > 0).map((line) => parsed('knowledge/nodes.jsonl', line));
@@ -302,7 +307,7 @@ async function loadOptionalBoundSources(
       const digest=sha256(bytes);
       if (row.reference !== undefined && row.reference !== 'src:' + digest) return null;
       if (row.sha256 !== undefined && row.sha256 !== digest) return null;
-      return parsed(row.file, bytes.toString('utf8'));
+      return boundDocument(bytes, digest);
     } catch {
       return null;
     }

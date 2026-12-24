@@ -309,8 +309,8 @@
     },
     {
       "path": "functions/cmd-verify-plumb.ts",
-      "sha256": "6e86bee28ab7ac2ae54118c5179aab5dd6b73563127001ad74fa723cdd20daae",
-      "size": 42191
+      "sha256": "88ca9fac1bc0fdd9d26c0a35ba4a5ed320172f313c29866ec6aad971b588180f",
+      "size": 42429
     },
     {
       "path": "functions/command-domain-precheck.ts",
@@ -693,6 +693,11 @@
       "size": 7780
     },
     {
+      "path": "functions/kept-knowledge.ts",
+      "sha256": "1c70022269de98cbfa145ed4a6794241b0caf176fadc7b9101ab7f822b8c8a39",
+      "size": 1500
+    },
+    {
       "path": "functions/last-round.ts",
       "sha256": "cf4a509872ae62a6bc7e3946ff0c3d288ef08fd956fb2977dcdf2fe054ab162c",
       "size": 30335
@@ -934,8 +939,8 @@
     },
     {
       "path": "functions/runtime-contract.ts",
-      "sha256": "7f97c413209141daa389231805332f9bb794a12568ee5243c69a4c5adb8c1ead",
-      "size": 39332
+      "sha256": "23507106e24e27b1ab0d082edc9101cc4c9c85ed97f76dd3ebb394737b99baf4",
+      "size": 40284
     },
     {
       "path": "functions/same-plan.ts",
@@ -1004,8 +1009,8 @@
     },
     {
       "path": "functions/source-materials.ts",
-      "sha256": "7230108e37e197dae5fee17c9ae26ef2d04d1a9fda47db082ad97637fa79a744",
-      "size": 10648
+      "sha256": "56fb4e4e20a144a1af88275c17eadab7bf60dd4ca407feb7e675a059c01acc3a",
+      "size": 11496
     },
     {
       "path": "functions/specification-quote.ts",
@@ -1499,8 +1504,8 @@
     },
     {
       "path": "tools/authoring-brief.ts",
-      "sha256": "3394c82d7e6d2b46ab245bc21346a40b83fc13fa504d92327b5cd3f3d3cd69ec",
-      "size": 32515
+      "sha256": "d57e944cd3d1bebff7743dcc914cadc06ba712f83ad709041dcd8f37dc26365d",
+      "size": 32972
     },
     {
       "path": "tools/case-writers/extension.json",
@@ -1519,8 +1524,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "f1472fbea37f04eb6e5c07cda63d871ed9924b66a02dae454600f43116b5e115",
-      "size": 69433
+      "sha256": "cf716fbabde2a03c2419725148300c8777d09c6d3e7474f321056c4a73942abf",
+      "size": 69870
     },
     {
       "path": "tools/contract-lookup.cli.json",

@@ -113,6 +113,25 @@ export async function assertEmptySourceOutput(directory: string): Promise<void> 
   if (names.length > 0) failCall('occupied', `输出位置不是空的普通目录：目录内已有 ${names.slice(0, 20).join('、')}${names.length > 20 ? ` 等 ${names.length} 项` : ''}，不覆盖`, '另选新的空目录下载，不覆盖已有资料', { path: directory, legal_form: '--out <新的空目录>' });
 }
 
+const KEPT = 16;
+const documents = new Map<string, unknown>();
+/**
+ * The JSON of a document that a run is bound to: one object for the same bytes, frozen through and through, so that what a reader makes of it can be kept with it. Each check of a plan had read the
+ * contract of the executor anew, and a renewal checks every plan that is taken along.
+ */
+export function boundDocument(bytes: Uint8Array, digest: string): unknown {
+  if (!documents.has(digest)) {
+    const value = frozen(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown);
+    if (documents.size >= KEPT) documents.delete([...documents.keys()][0]!);
+    documents.set(digest, value);
+  }
+  return documents.get(digest);
+}
+function frozen<T>(value: T): T {
+  if (typeof value === 'object' && value !== null) { Object.values(value).forEach(frozen); Object.freeze(value); }
+  return value;
+}
+
 export async function loadRunObjects(runDirectory: string, run: unknown): Promise<Record<string, unknown>> {
   if (!isRecord(run)) return {};
   const sourceRefs = new Set((Array.isArray(run.sources) ? run.sources : []).filter(isRecord).map((s) => String(s.reference ?? '')));
@@ -137,7 +156,7 @@ export async function loadRunObjects(runDirectory: string, run: unknown): Promis
     if (!file) continue;
     const raw = await materialBytes(runDirectory, file);
     if (sha256(raw) !== digest) continue;
-    try { objects[digest] = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)); } catch { }
+    try { objects[digest] = boundDocument(raw, digest); } catch { }
   }
   return objects;
 }

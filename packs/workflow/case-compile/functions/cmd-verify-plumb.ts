@@ -43,6 +43,8 @@ import { CallFailure, englishCallError, englishFact, inEnglish, isRecord, type B
 import { readCommandPolicy, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { loadRunStructuredContext, readKnowledge } from '../tools/authoring-brief.ts';
 import { downloadedTree, loadRunObjects, writerTerms } from '../tools/check-plan.ts';
+import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
+import { boundDocument } from './source-materials.ts';
 import { resolveRunDirectory } from '../tools/workspace-path.ts';
 import type { LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 
@@ -116,17 +118,18 @@ async function loadOptionalRuntimeCheckers(runDir: string, rawPolicy: unknown): 
     };
     const [contractFile, profileFile, invFile] = [findFile('contract'), findFile('profile'), findFile('inventory')];
     if (!contractFile || !profileFile) return null;
-    const contractRes = parseRuntimeContract(await readJsonSafe(join(runDir, contractFile)));
+    const document = async (name: string): Promise<unknown> => { const bytes = await readFile(join(runDir, name)); return boundDocument(bytes, sha256(bytes)); };
+    const contractRes = parseRuntimeContract(await document(contractFile));
     if (!contractRes.ok) return null;
     const beds = invFile
       ? (() => {
-          return readJsonSafe(join(runDir, invFile)).then((v) => {
+          return document(invFile).then((v) => {
             const parsedInv = parseManifest(v);
             return parsedInv.ok ? parsedInv.beds : [];
           });
         })()
       : Promise.resolve([]);
-    const profileRes = parseProfile(await readJsonSafe(join(runDir, profileFile)), contractRes.contract, await beds);
+    const profileRes = parseProfile(await document(profileFile), contractRes.contract, await beds);
     if (!profileRes.ok) return null;
     return {
       contract: contractRes.contract,

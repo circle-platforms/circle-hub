@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { writeOwnedRegularFile } from '../functions/source-cache.ts';
 import { loadRunObjects } from '../functions/source-materials.ts';
+import { keptWhileUnchanged } from '../functions/kept-knowledge.ts';
 export { loadRunObjects };
 import { expandValue, expansionsInEnglish } from '../functions/length-literals.ts';
 import { isItemHandling, ITEM_HANDLING, type ItemHandling } from '../functions/generated/vocabulary.ts';
@@ -555,10 +556,16 @@ async function triedOnPast(res: PlanCheckResult, key: string, root: string, dire
   return { ...(facts.length ? { past_outputs: facts } : {}), ...(seen.length ? { absent_seen: seen } : {}) };
 }
 
+const treeOf=keptWhileUnchanged<LockedTree|undefined>();
+/** The locked command tree of a run directory; shared between the calls of one process. */
 export async function downloadedTree(runDirectory:string,run:unknown):Promise<LockedTree|undefined>{
  if(!isRecord(run)||typeof run.root!=='string')return undefined;
+ const root=run.root;
+ return treeOf(runDirectory,JSON.stringify([run.run??null,root]),()=>readTree(runDirectory,{run:run.run,root}));
+}
+async function readTree(runDirectory:string,run:{run:unknown;root:string}):Promise<LockedTree|undefined>{
  let bytes:string;try{bytes=await readFile(join(runDirectory,'knowledge','nodes.jsonl'),'utf8');}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw error;}
- const tree=lockedTree(bytes.replace(/^\uFEFF/,'').split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line) as unknown),{run:run.run,root:run.root});
+ const tree=lockedTree(bytes.replace(/^\uFEFF/,'').split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line) as unknown),run);
  if(typeof tree==='string')throw new CallFailure('invalid_parameters',tree,'Re-download knowledge/nodes.jsonl for this run without mixing command trees across runs');
  let positions:ReadonlyMap<string,BlockPosition>|undefined;
  return {...tree,blocks:()=>positions??=textFilePositions(join(runDirectory,'knowledge'))};
