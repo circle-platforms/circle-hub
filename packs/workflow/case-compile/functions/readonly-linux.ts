@@ -655,11 +655,13 @@ function segmentOptionsProblem(bin: string, args: string[]): BothTexts | null {
 }
 
 /** The refusal of a program names what may be run, and how to learn a tool's presence without running it: two rounds lost 226 calls to guessing. */
-const ALLOWED_PROGRAMS = `Allowed programs: ${[...Object.keys(READ_OPTIONS), ...SPECIAL_READONLY].sort().join(', ')}. curl, nghttp and h2load only with --version. Programs may be joined with | ; && or ||. To see whether a tool is there, use which <tool>. host-reads/python-<host>.txt lists the packages of python3 on a host. A program is never run for that.`;
+const ALLOWED_PROGRAMS = `Allowed programs: ${[...Object.keys(READ_OPTIONS), ...SPECIAL_READONLY].sort().join(', ')}. curl, nghttp and h2load only with --version. Programs may be joined with | ; && or ||. To see whether a tool is there, use which <tool>. A program is never run for that.`;
 
-const notListed = (bin: string): BothTexts => refuse(`${bin} is not on the read-only list of host commands. ${ALLOWED_PROGRAMS}`);
+/** program: the one that is not on the list. */
+export interface LinuxRefusal extends BothTexts { program?: string }
+const notListed = (bin: string): LinuxRefusal => ({ ...refuse(`${bin} is not on the read-only list of host commands. ${ALLOWED_PROGRAMS}`), program: bin });
 
-function segmentProblem(segment: string[]): BothTexts | null {
+function segmentProblem(segment: string[]): LinuxRefusal | null {
   const [bin, ...args] = segment;
   if (!bin) return refuse('只读 Linux 命令段缺少可执行程序名', 'a part of the read-only Linux command names no program');
   if (bin.includes('=')) return refuse(`只读 Linux 命令禁止环境变量赋值前缀 ${bin}`, `a read-only Linux command takes no variable in front of the program; got ${bin}`);
@@ -706,7 +708,7 @@ export const readonlyLinuxProblem = (cmd: string): string | null => readonlyLinu
  * Deterministic read-only Linux shell validator shared by `device_readonly_shell` plan checks and `tools/host-read.ts`.
  * Returns null when the command is an allowed single-line balanced read-only command/pipeline, or a refusal reason.
  */
-export function readonlyLinuxRefusal(cmd: string): BothTexts | null {
+export function readonlyLinuxRefusal(cmd: string): LinuxRefusal | null {
   if (typeof cmd !== 'string') return refuse('只读 Linux 命令必须是字符串', 'a read-only Linux command must be a string');
   const trimmed = cmd.trim();
   if (!trimmed) return refuse('只读 Linux 命令不能为空', 'the read-only Linux command is empty');

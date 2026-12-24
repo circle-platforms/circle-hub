@@ -829,8 +829,8 @@
     },
     {
       "path": "functions/readonly-linux.ts",
-      "sha256": "f6b669def7100e398a317ece8e66c60cca8a917f0d966b7817be20d626ac7144",
-      "size": 29501
+      "sha256": "2696c009579f0dc4781781d806c38eb35dfb1c7ec10edb0b6aba329e599866fb",
+      "size": 29581
     },
     {
       "path": "functions/recompose-authority.ts",
@@ -1574,8 +1574,8 @@
     },
     {
       "path": "tools/host-read.ts",
-      "sha256": "ff472065a405f294ff2793b54b85bbd5acf30d9bbf73f41fdb3a26d3bc698dc3",
-      "size": 5560
+      "sha256": "4c42fd5ce4dedecd9364db6402643db3215ee5c97825a77af511606c6511fc64",
+      "size": 5938
     },
     {
       "path": "tools/install-build.md",
