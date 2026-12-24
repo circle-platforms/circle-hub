@@ -154,7 +154,7 @@ test('S12 batches: the tool that opens a compile takes the batches from the Hub\
   assert.deepEqual(record.batches, (await bed.runRecord(record.plan_run) as { groups: Array<{ batches: Batch[] }> }).groups[0].batches);
 });
 
-test('S12 batches: a mind map of more cases than a batch holds is judged and verified a batch at a time, each in runs of its own, and delivered as one file that names the workbook of each batch, which ran', { skip, timeout: 900_000 }, async () => {
+test('S12 batches: a mind map of more cases than a batch holds is judged and verified a batch at a time, each in runs of its own, and each batch is delivered in the workbook that ran', { skip, timeout: 900_000 }, async () => {
   const booked = await bed.book();
   const compile = await bed.startCompile({ cases: standardCases(autoids(CASES)), booking: booked.run });
   assert.ok(compile.recomposition, 'the recomposition of the whole mind map was accepted');
@@ -173,16 +173,17 @@ test('S12 batches: a mind map of more cases than a batch holds is judged and ver
   const delivery = await bed.deliver(compile, merged.map((one) => one.mergeRun));
   assert.equal(delivery.code, 0, delivery.stderr + JSON.stringify(delivery.out));
   assert.deepEqual(delivery.summary?.totals, { cases: CASES, accepted: CASES, failed: 0, unsettled: 0, unrun: 0 });
-  assert.deepEqual(delivery.files.filter((name) => name.endsWith('.xlsx')), ['case.xlsx']);
-  const volume = delivery.summary?.pass_volume as { sha256: string; items: string[]; executed_as_whole: boolean; composed_of: Array<{ run: string; sha256: string; items: string[] }> };
+  assert.deepEqual(delivery.files.filter((name) => name.endsWith('.xlsx')).sort(), ['case-1.xlsx', 'case.xlsx']);
+  const volume = delivery.summary?.pass_volume as { items: string[]; workbooks: Array<{ file: string; run: string; sha256: string; items: string[] }> };
   const digest = async (file: string): Promise<string> => createHash('sha256').update(await readFile(file)).digest('hex');
-  assert.deepEqual([volume.sha256, volume.executed_as_whole, volume.items.length, volume.composed_of.length], [await digest(join(delivery.dir, 'case.xlsx')), false, CASES, merged.length]);
+  assert.deepEqual([volume.items.length, volume.workbooks.map((one) => one.file)], [CASES, ['case.xlsx', 'case-1.xlsx']]);
   for (const one of merged) {
-    const ran = volume.composed_of.find((v) => v.run === one.mergeRun)!;
+    const ran = volume.workbooks.find((v) => v.run === one.mergeRun)!;
     assert.deepEqual([...ran.items].sort(), [...batches[one.batch - 1].cases].sort());
     assert.equal(ran.sha256, await digest(join(folder, one.batch === 1 ? 'merge-1' : 'merge-1-b' + one.batch, 'case.xlsx')), 'the bytes that ran');
+    assert.equal(ran.sha256, await digest(join(delivery.dir, ran.file)), 'and are delivered');
   }
-  assert.ok(delivery.report?.includes(`case.xlsx：通过的 ${CASES} 条用例，由 ${merged.length} 份分别执行通过的 Excel 合成，合成后没有再执行。`), String(delivery.report));
+  assert.ok(delivery.report?.includes(`case.xlsx、case-1.xlsx：通过的 ${CASES} 条用例分在 ${merged.length} 份里，每一份各执行一次，就是执行通过的文件。`), String(delivery.report));
 });
 
 test('S12 batches: a batch whose Excel did not pass as a whole delivers none of its cases, and the batch that passed is delivered as it ran', { skip, timeout: 900_000 }, async () => {
@@ -209,7 +210,7 @@ test('S12 batches: a batch whose Excel did not pass as a whole delivers none of 
   assert.deepEqual(delivery.summary?.totals, { cases: CASES, accepted: DISPATCH.batch_items, failed: 1, unsettled: 1, unrun: 0 }, delivery.stderr + JSON.stringify(delivery.out).slice(0, 600));
   assert.ok(delivery.files.includes('case.xlsx') && delivery.files.includes('unsuccessful_cases.xlsx'), delivery.files.join(' '));
   // The Excel delivered is the first batch's own, the bytes that ran on the devices.
-  assert.match(delivery.report ?? '', new RegExp('case\\.xlsx：通过的 ' + DISPATCH.batch_items + ' 条用例，就是执行通过的文件'));
+  assert.match(delivery.report ?? '', new RegExp('case\\.xlsx：' + DISPATCH.batch_items + ' 条在同一次测试执行里全部通过，就是执行通过的文件'));
   const statusOf = (autoid: string) => delivery.summary?.cases.find((one) => one.autoid === autoid)?.status;
   assert.deepEqual([statusOf(batches[0].cases[0]), statusOf(failing), statusOf(beside)], ['accepted', 'failed', 'unsettled']);
 });

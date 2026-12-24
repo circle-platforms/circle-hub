@@ -237,6 +237,11 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
       complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00', '01'], stopped: [], queued: 0, all_done: true, message: '第 1 批交给 Hub 检查，两次都没有得到结论，拆开分别检查：第 2 批 1 条（00）、第 3 批 1 条（01）。别的批次不受影响', pending: { recompose: 0, write: 0, audit: 0 } }), stderr: '' },
     },
     {
+      argv: ['whole', '--state', 'pipeline.json', '--open', 'open-compile.json', '--end', 'cut', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.apart, subcommand: 'whole', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
+      complete: { status: 65, stdout: '' },
+      empty: { status: 78, stdout: '' },
+    },
+    {
       argv: ['reopen', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.reopen, subcommand: 'reopen', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
       complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的自动化用例可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('no_session') }] }), stderr: '' },
       empty: { status: 78, stdout: '' },

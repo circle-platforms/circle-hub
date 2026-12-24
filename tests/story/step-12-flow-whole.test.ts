@@ -23,7 +23,7 @@ test('S12 整条流程：两批都整份通过以后，全部用例合成一份�
   assert.deepEqual([labels('失败分析'), labels('编写')], [1, count + 1], '没有通过的一条做了失败分析，多写了一次');
 
   // One recomposition run has the records of every batch, and the plan run of all cases was opened on it; each of the two runs of the whole is one batch of the Hub.
-  const state = json(join(ran.folder, 'pipeline.json')), opened = json(join(ran.folder, 'open-compile.json')), together = json(state.open);
+  const state = json(join(ran.folder, 'pipeline.json')), opened = json(join(ran.folder, 'open-compile.json')), together = json(join(ran.folder, state.open));
   assert.deepEqual([state.whole.n, state.whole.result, state.whole.missed.length, state.recompose_run === opened.recompose_run, together.recompose_run], [2, undefined, 1, false, state.recompose_run]);
   const record = await bed.runRecord(state.plan_run) as { parameters: { whole?: boolean }; items: unknown[] };
   assert.deepEqual([record.parameters.whole, record.items.length], [true, count]);

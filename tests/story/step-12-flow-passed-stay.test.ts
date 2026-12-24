@@ -16,31 +16,29 @@ import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
 
-test('S12 whole flow: one case of each batch fails in round one and only those two run in round two; a case that had passed fails once by chance in the delivery run, only its workbook runs again, and the one file delivered is made of the workbooks that passed as a whole', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
+test('S12 whole flow: one case of each batch fails in round one and only those two run in round two; a case that had passed fails once by chance in the delivery run, only its workbook runs again, and then all cases run once in one workbook, which is delivered', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
   const size = DISPATCH.batch_items, count = size + 2, ids = autoids(count);
   const ran = await runCompileFlow(bed, { cases: standardCases(ids), width: 12, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }, { batch: 1, at: 5, passes: 1, rounds: 1 }] });
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], 'one launch reaches the delivery and no command fails: ' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
-  assert.deepEqual([ran.result.totals, ran.submissions], [all(count), [size, 2, 1, 1, size, 2, size]], 'two rounds, then each batch once as a whole, then the first batch once more');
+  assert.deepEqual([ran.result.totals, ran.submissions], [all(count), [size, 2, 1, 1, size, 2, size, count]], 'two rounds, then each batch once as a whole, then the first batch once more, then all cases together');
 
   const state = json(join(ran.folder, 'pipeline.json')), [first, second] = json(join(ran.folder, 'open-compile.json')).batches.map((one: { cases: string[] }) => one.cases) as [string[], string[]];
   const wrote = [first[3]!, second[0]!], byChance = first[5]!, row = (id: string) => state.cases.find((one: any) => one.autoid === id);
-  assert.equal(state.volume.n, 2);
+  assert.deepEqual([state.volume.n, state.whole.n], [3, 1]);
   assert.deepEqual(state.cases.filter((one: any) => one.device_rounds).map((one: any) => one.autoid).sort(), [...wrote].sort(), 'only the cases that did not pass have used a round');
   assert.deepEqual([row(byChance).stage, row(byChance).volume_fails], ['ready', 1], 'the case that failed once by chance stays in the delivery');
   const writers = ran.agents.filter((label) => label.startsWith('编写 '));
   assert.deepEqual([writers.length, writers.filter((label) => label.endsWith(byChance)).length], [count + 2, 1], 'its plan is not written again');
 
-  // The delivered file is put together from the workbooks that passed as a whole: the first batch's third, the second batch's second. The record gives the digest of each and where it is kept.
+  // The delivered file is the last that went to the devices. The state keeps where each case had passed before in the workbook of its batch: the first batch's third, the second batch's second.
   const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
-  const volume = json(join(delivery, 'delivery.json')).pass_volume as { file: string; executed_as_whole: boolean; composed_of: Array<{ sha256: string; items: string[]; executed: string }> };
+  assert.ok(readFileSync(join(delivery, 'case.xlsx')).equals(ran.sent.at(-1)!.payload));
   const same = (one: string[], other: string[]) => JSON.stringify([...one].sort()) === JSON.stringify([...other].sort());
-  assert.deepEqual([volume.file, volume.executed_as_whole, volume.composed_of.length], ['case.xlsx', false, 2]);
   for (const [cases, at] of [[first, 6], [second, 5]] as const) {
-    const book = volume.composed_of.find((one) => same(one.items, cases));
-    assert.ok(book, 'the delivery names a workbook of this batch: ' + JSON.stringify(volume.composed_of.map((one) => one.items.length)));
-    const sent = Buffer.from(ran.sent[at]!.payload);
-    assert.deepEqual([same(ran.sent[at]!.ids, cases), createHash('sha256').update(sent).digest('hex'), readFileSync(join(ran.folder, book.executed)).equals(sent)], [true, book.sha256, true]);
+    const passedIn = [...new Set(cases.map((id) => state.whole.apart[row(id).k].passed_in as string))];
+    assert.equal(passedIn.length, 1, 'one run in which the whole batch passed: ' + passedIn.join(', '));
+    assert.deepEqual([same(ran.sent[at]!.ids, cases), json(join(ran.folder, passedIn[0]!, 'index.json')).jobs[0].workbook_sha256], [true, createHash('sha256').update(ran.sent[at]!.payload).digest('hex')]);
   }
   assert.deepEqual(await bed.held(), [], 'the test bed is released');
 });

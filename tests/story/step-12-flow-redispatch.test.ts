@@ -96,7 +96,7 @@ test('S12 the failure analyses of two batches: an analyst that brings no answer 
   const run = await runCompileFlow(bed, { cases, width: count, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 1, at: 5, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }],
     slip: { batch: 1, at: 3, times: 1 }, ends: [{ batch: 1, at: 5, stage: 'analysis', kind: 'none', times: 9 }] });
   noPackRestart(run);
-  assert.deepEqual([run.result.totals, run.submissions], [all(count), [size, 2, 2, 1, size, 2]]);
+  assert.deepEqual([run.result.totals, run.submissions], [all(count), [size, 2, 2, 1, size, 2, count]]);
   const asked = run.agents.filter(shown => shown.startsWith('失败分析 ')).map(label);
   assert.deepEqual(asked, ['失败分析 03', '失败分析 05', '失败分析 ' + size]);
   assert.equal(run.commands.filter(one => one.label.startsWith('记下失败分析 ') && one.code === 0).length, 1);

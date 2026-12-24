@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
 import { AUTOIDS, recipe } from '../testing/channels.ts';
 import { fixture, other } from '../testing/managed.ts';
 import { generateWorkbookSet, type GenerationInput } from './generate.ts';
@@ -35,11 +34,8 @@ test('cases that need another partition stay apart', () => {
   assert.deepEqual(joined([inPartition(1, A), inPartition(2, B, true), inPartition(3, C)], [A, B, C]), { runs: [[1, 3], [2]], apart: { identity: true } });
 });
 
-test('what one workbook cannot hold goes into the next, a workbook that passed at a time: by its rows, and by the cases that one run takes', () => {
+test('what one workbook cannot hold goes into the next, a workbook that passed at a time', () => {
   assert.deepEqual(joined([ran(1, [[A, 30]]), ran(2, [[B, 30]]), ran(3, [[C, 30], [D, 1]]), ran(4, [[E, 1]])], [A, B, C, D, E]), { runs: [[1, 2], [3, 4]], apart: { rows: true } });
-  const half = DISPATCH.max_items / 2, ids = Array.from({ length: DISPATCH.max_items + 1 }, (_, n) => String(990000000000001000n + BigInt(n)));
-  const books = [ran(1, ids.slice(0, half).map((id) => [id, 1])), ran(2, ids.slice(half, 2 * half).map((id) => [id, 1])), ran(3, [[ids.at(-1)!, 1]])];
-  assert.deepEqual(joined(books, ids).runs, [[1, 2], [3]]);
 });
 
 test('workbooks that the generator does not put together for another reason stay apart, with what it said', () => {

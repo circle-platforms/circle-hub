@@ -18,9 +18,9 @@ test('S12 整条流程：用例重组的结果有几十 MB、脚本编写运行�
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, all(count));
-  assert.deepEqual(ran.submissions, [size, 2], '两批都上了机');
+  assert.deepEqual(ran.submissions, [size, 2, count], '两批都执行了，再合成一份执行');
   // the sizes were reached: what the plan run hands its cases of the recomposition, and the recomposition result every plan names
-  const state = json(join(ran.folder, 'pipeline.json')), late = join(ran.folder, state.plan_dir, 'late.json');
+  const late = join(ran.folder, 'plan-run', 'late.json');
   const result = await bed.world.hub.records.store.get(String(json(late).late.inputs[0].reference).slice('rec:'.length));
   assert.ok(result !== null, '重组结果的记录在 Hub 里');
   const MIB = 1024 * 1024, handed = statSync(late).size, stored = Buffer.byteLength(JSON.stringify(result.body));

@@ -18,7 +18,7 @@ test('S12 整条流程：编到第二批时产品资料有了新修订、这个�
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, all(count));
-  assert.deepEqual([ran.submissions, ran.failed.length], [[size, 2, 1, 1, size, 2], 2], '第一轮分两批发到设备上，有两条没有通过；第二轮只发这两条；都通过以后两批各整份执行一次');
+  assert.deepEqual([ran.submissions, ran.failed.length], [[size, 2, 1, 1, size, 2, count], 2], '第一轮分两批发到设备上，有两条没有通过；第二轮只发这两条；都通过以后两批各整份执行一次，再合成一份执行一次');
   const roots = ran.roots;
   assert.ok(roots !== undefined && roots.before !== roots.after, '编到第二批时这个构建换了知识根');
 

@@ -72,13 +72,12 @@ test('S12 final delivery binds the two previously delivered scopes to their exec
     assert.equal(answer.booking.state, 'kept');
     assert.deepEqual((await readdir(final)).sort(), Object.keys(answer.files).sort());
     const receipt = JSON.parse(await readFile(join(final, 'delivery.json'), 'utf8'));
-    assert.deepEqual(receipt.pass_volume.composed_of.map((row: { run: string; sha256: string }) => ({ run: row.run, digest: row.sha256 })), submitted);
-    assert.equal(receipt.pass_volume.executed_as_whole, false);
-    for (const part of receipt.pass_volume.composed_of) {
-      assert.equal(part.delivery, schedule!.scopes[part.scope - 1].delivery);
-      assert.equal(sha256Hex(await readFile(join(folder, part.delivery, part.file))), part.sha256);
+    const books = receipt.pass_volume.workbooks as Array<{ file: string; run: string; sha256: string; source: { scope: number; delivery: string; file: string } }>;
+    assert.deepEqual(books.map((row) => ({ run: row.run, digest: row.sha256 })), submitted);
+    for (const { file, sha256, source } of books) {
+      assert.equal(source.delivery, schedule!.scopes[source.scope - 1].delivery);
+      for (const path of [join(folder, source.delivery, source.file), join(final, file)]) assert.equal(sha256Hex(await readFile(path)), sha256);
     }
-    assert.equal(receipt.pass_volume.sha256, sha256Hex(await readFile(join(final, 'case.xlsx'))));
     const again = await deliver();
     assert.equal(again.code, 0, again.stderr);
     assert.deepEqual(lastJsonLine(again.stdout), answer);
