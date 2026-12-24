@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
 import { searchPattern } from './block-runtime.ts';
-import { earlierRoundLines, lastRoundLines } from './last-round.ts';
+import { asWritten, earlierRoundLines, lastRoundLines } from './last-round.ts';
 import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 import { parsePriorPlanSnapshot, type PriorRoundRecord } from './rework-history.ts';
 
@@ -22,7 +22,7 @@ test('the last run stands step by step under the numbers of the writer\'s own fi
   const lines = lastRoundLines({ log, record: record({ steps, expects: [{ index: 1, text: 'pool up', after: 4, summary: '' }, { index: 2, text: 'hits 9', after: 6, summary: '' }] }, { stepExcerpts: [reply(4, 'show widget', TABLE), reply(6, 'show widget', TABLE.replace('w1     3', 'w1     4'))] }) });
   assert.equal(lines.join('\n'), [
     '## The last run (round 2): fail', 'Checks that failed:', '- step 4, "hits 9"', '',
-    'What was sent and what came back. A step has the number it has in your file; the steps that the program added are left out. The seconds count from the first step.',
+    'What was sent, and what came back without the echo of the command. A step has the number it has in your file; the steps that the program added are left out. The seconds count from the first step.',
     '1  1 s  host1.cmd: file /tmp/a.py', '2  1 s  SEAT_0.cmd_enable: show widget', '    | name   hits', '    | -----------', '    | w1     3', '    | pool   up', '    check "pool up": held', '3  2 s  wait',
     '4  11 s  SEAT_0.cmd_enable: show widget', '    | as at step 2, but for', '    | w1     4', '    check "hits 9": FAILED', 'At the end the program undid the configuration: no widget', 'Whole files: returns-1/j/cases/c1/log.txt.'].join('\n'));
 });
@@ -94,6 +94,15 @@ test('of a session whose beginning was not returned the first lines are shown, w
   const rows = [step(1, 'SEAT_0', 'cmd_config', 'widget on w1'), step(2, 'SEAT_0', 'cmd_enable', 'show widget'), step(3, 'SEAT_0', 'cmd_enable', 'show version')];
   const lines = lastRoundLines({ log: null, sessions: { 'seat.txt': `\nw7  1\nw8  1\nw9  1\nw10 1\nw11 1\nDEMO# show version\n9.9` }, record: record({ steps: rows, expects: [{ index: 1, text: 'w99', after: 2, summary: '' }] }, { stepExcerpts: [gone(1, 'widget on w1'), gone(2, 'show widget'), reply(3, 'show version', '9.9')] }) });
   assert.deepEqual(lines.slice(-7, -1), [`No output is here for 1, 2: ${notice}. A check reads the whole output of its step; the returns keep the end of a long session.`, 'The returned part of seat.txt begins within the output of 2:', '    | w7  1', '    | w8  1', '    | w9  1', '    | w10 1']);
+  // Where the session says how much it lacks, what the device printed in all is told.
+  const text = '(9000 characters before this line are left out)\nw8  1\nw9  1', sized = lastRoundLines({ log: null, sessions: { 'seat.txt': text }, record: record({ steps: rows, expects: [] }, { stepExcerpts: [gone(1, 'widget on w1'), gone(2, 'show widget'), reply(3, 'show version', '9.9')] }) });
+  assert.deepEqual(sized.slice(-4, -1), [`seat.txt holds the last ${text.length} of about ${9000 + text.length} characters that this session printed. It begins within the output of 2:`, '    | w8  1', '    | w9  1']);
+});
+
+test('an analysis of an earlier round that is cut names its file, and one that is hardly longer is not cut', () => {
+  const said = (cause: string) => earlierRoundLines([record({ steps: steps.slice(3, 4), expects: [] }, {}, { attribution: { round: 1, sourceFile: 'rework-2/notes/01.json', confidence: 'hypothesis', judged: '', remedy: '', cause, evidenceQuotes: [] } })]).at(-1)!;
+  assert.match(said('a'.repeat(230)), /The analysis then: a{230} \[plan rework-2\/prior-plans\/01\.json, log returns-1\/j\/cases\/c1\/log\.txt\]$/);
+  assert.match(said('a'.repeat(300)), /The analysis then: a{220}\.\.\. \(80 more characters\) \[plan .*, log .*, analysis rework-2\/notes\/01\.json\]$/);
 });
 
 test('where the runner counts its steps in another way no second is given, and a block is named by its id', () => {
@@ -119,4 +128,47 @@ test('the analysis is given as a judgement, and an earlier round has one line wi
   assert.deepEqual(earlierRoundLines([record({}, { logFile: 'returns-1/log.txt', syntaxRejected: [{ command: 'show wdget', prompt: 'DEMO#' }] }, { round: 1, attribution, errorSignatures: ['runner_fail:<ts> #### Fail Num <n>: fail to find hits[ \\t]+9 in:', 'runner_fail:<ts> #### Fail Num <n>: fail to find: hits[ \\t]+9'] })]), [
     '## Earlier rounds of this case\nThe steps of a plan named here stand under slots.plan[0].data of its file.', '- Round 1: fail; not found: "hits 9". The device rejected as a syntax error: DEMO# show wdget. The analysis then: 部件没有启用 [plan rework-2/prior-plans/01.json, log returns-1/log.txt]']);
   assert.deepEqual(earlierRoundLines([]), []);
+});
+
+test('of a log without its beginning it is said where the seconds count from, and a plan that is not the one in the writer\'s file is said to be another', () => {
+  const rows = ['widget on w1', 'show widget', 'show version'].map((line, i) => step(i + 1, 'SEAT_0', 'cmd_enable', line)), run = record({ steps: rows, expects: [] }, {});
+  const said = (more: Partial<Parameters<typeof lastRoundLines>[0]>): string => lastRoundLines({ record: run, log: [at(1, 2), at(2, 3), at(4, 4)].join('\n'), ...more }).find((line) => line.startsWith('What was sent'))!;
+  assert.match(said({}), /\. The seconds count from the first step\.$/);
+  assert.match(said({ log: [at(2, 3), at(4, 4)].join('\n') }), /\. The log came back without what is before step 2, and the seconds count from where it begins\.$/);
+  assert.match(said({ another: true }), /It is not the plan in your file\. A step has the number it has in the file of the plan that ran;/);
+});
+
+test('the lines an excerpt left out are counted as lines, a second line that widens a terminal is the writer\'s, and what the executor clears behind the undo is told with it', () => {
+  const rows = [step(1, 'host1', 'cmd', HOST_WIDTH_LINE), step(2, 'host1', 'cmd', HOST_WIDTH_LINE), step(3, 'SEAT_0', 'cmd_enable', 'show widget'), step(4, 'SEAT_0', 'cmd_config', 'widget off w1', { cleanup: true })];
+  const many = [...Array.from({ length: 28 }, (_, i) => `w${i}`), '... (168 lines, 5000 characters left out) ...', 'w197', 'w198', 'w199'].join('\n');
+  const log = ['10.0.0.1 - sends command in enable: show widget', '10.0.0.1 - sends command in config: widget off w1', '10.0.0.1 - sends command in config: clear widgets', '10.0.0.1 - sends command in config: clear widgets'].map((line) => `2026-01-02 10:00:01 ${line}`).join('\n');
+  const lines = lastRoundLines({ log, record: record({ steps: rows, expects: [] }, { stepExcerpts: [reply(3, 'show widget', many)] }) });
+  assert.ok(lines.includes('1  host1.cmd: stty cols 4000 2>/dev/null || true') && lines.includes('2  SEAT_0.cmd_enable: show widget'), lines.join('\n'));
+  assert.ok(lines.includes('    | ... (2 more lines)'), 'behind the first thirty stand two');
+  assert.ok(lines.includes('At the end the program undid the configuration: widget off w1. Then the executor sent: clear widgets'));
+  const early = lastRoundLines({ log, record: record({ steps: rows, expects: [] }, { stepExcerpts: [reply(3, 'show widget', [...Array.from({ length: 30 }, (_, i) => `w${i}`), '... (168 lines, 5000 characters left out) ...', 'w199'].join('\n'))] }) });
+  assert.ok(early.some((line) => line.endsWith('... (169 more lines)')), early.join('\n'));
+});
+
+test('what an analysis proposes is told where it lays the failure on the plan, and not where the plan may run again as it is', () => {
+  const said = (label: string): string => lastRoundLines({ log: null, record: record({}, {}, { attribution: { round: 2, sourceFile: 'n', confidence: 'hypothesis', judged: '未通过', cause: '原因', remedy: '换一个端口再看一次', label, evidenceQuotes: [] } }) }).join('\n');
+  assert.ok(said('producer_error').includes('- Proposed for the next plan: 换一个端口再看一次'));
+  for (const label of ['target_side', 'transient']) assert.ok(said(label).includes('- Cause: 原因') && !said(label).includes('换一个端口'), label);
+});
+
+test('the numbers an audit gives to steps of the sent plan are told by the numbers or the ids that the writer\'s file has', () => {
+  const plan = (more: Rows) => ({ isBlocks: false, steps: [], blocks: [], expects: [], ...more }) as unknown as Parameters<typeof asWritten>[0];
+  const flat = plan({ steps });
+  // The sent plan begins with the width of the terminal and the first part of a file: its step 6 is the fourth of the file.
+  assert.equal(asWritten(flat, ['块 6 的断言照样成立', 'block 4 and 6 still pass']), 'Its numbers are those of the plan as it was sent: 4 is step 2 of your file, 6 is step 4 of your file.');
+  assert.equal(asWritten(flat, ['计划没有把 60K 带出，65535 是另一个值']), null, 'a value is no step');
+  assert.equal(asWritten(plan({ steps: steps.slice(3) }), ['块 2 照样通过']), null, 'where nothing was added the numbers are the same');
+  const block = (id: string, commandText: string) => ({ id, kind: 'STEP', object: 'host1', method: 'cmd', commandText, summary: '' });
+  assert.equal(asWritten(plan({ isBlocks: true, blocks: [block('wide1', HOST_WIDTH_LINE), block('look', 'cat a')] }), ['块 2（cat a）只查名称']), 'Its numbers are those of the plan as it was sent: 2 is the block look of your file.');
+});
+
+test('a run that passed between two rounds stands between them, and rounds that no pass interrupts are told as before', () => {
+  const round = (n: number) => ({ ...record({}, {}), round: n }) as PriorRoundRecord, passes = [{ after: 1, plan: 'reopen-1/plans-2/01.json', log: 'reopen-1/log.txt' }, { after: 1, plan: '', log: 'deliver-1/log.txt' }, { after: 2, plan: 'deliver-2/plans-1/01.json', log: 'deliver-2/log.txt' }];
+  assert.deepEqual(earlierRoundLines([round(1), round(2)], [], passes).slice(1).map((line) => line.replace(/ \[.*?\](?=$)/, '')).map((line) => line.slice(0, 60)), ['- Round 1: fail', '- Then 2 runs passed on the device:', '- Round 2: fail', '- Then a run passed on the device:']);
+  assert.deepEqual(earlierRoundLines([], [], []), []);
 });

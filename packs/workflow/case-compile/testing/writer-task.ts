@@ -14,7 +14,7 @@ export function writerTask(more: Partial<WriterTaskInput> & { brief?: CompileBri
   const brief = more.brief ?? null, knowledge = more.knowledge ?? null;
   return renderWriterTask({
     autoid: '990000000000000401', item: 'doc:01', path: ['文档', '部件', '查看状态'], atoms: brief?.materials.original_case.atoms ?? [{ atom_id: 'a1', kind: 'action', text: '查看部件' }, { atom_id: 'a2', kind: 'expectation', text: '状态为启用' }],
-    round: 1, limit: 3, out: 'cases/01/plan/01.json', held: null, rulings: [], brief, knowledge, carried: brief?.materials.original_case.recomposition.adaptation_parts ?? [], rounds: [], logs: [], sessions: {}, unrecorded: null, specifications: [], reads: { python: [], environment: [] },
+    round: 1, out: 'cases/01/plan/01.json', held: null, rulings: [], brief, knowledge, carried: brief?.materials.original_case.recomposition.adaptation_parts ?? [], rounds: [], logs: [], sessions: {}, unrecorded: null, specifications: [], reads: { python: [], environment: [] },
     calls: CALLS, checks: null, references: [], tools: { check: 'node check-plan.ts --file 01.json', command: 'node cmd-lookup.ts --run run', contract: 'node contract-lookup.ts --run run' }, workDir: '/work', scope: '全部用例。', lines: [], ...more,
   }, (line) => (knowledge === null ? null : commandPath(knowledge, line)));
 }

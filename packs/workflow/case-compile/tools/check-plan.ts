@@ -569,7 +569,7 @@ function looksLikeVerdict(filePath: string, parsed: unknown): boolean {
 }
 
 const concernsRun = (problem: CheckProblem): boolean => problem.pointer === '/run' || problem.pointer.startsWith('/run/');
-const PLAN_NEXT_STEP = 'Fix the plan at the pointers and allowed values in problems (see slots.schema.json for structure issues) without editing frozen inputs';
+const PLAN_NEXT_STEP = 'Change the plan at the places that problems names';
 export function planNextStep(problems: readonly CheckProblem[]): string {
   return problems.some(concernsRun) ? `Provide valid frozen --run inputs first; ${PLAN_NEXT_STEP}` : PLAN_NEXT_STEP;
 }

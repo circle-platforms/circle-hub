@@ -5,6 +5,7 @@ import { CALLS, writerTask } from '../testing/writer-task.ts';
 import { buildCompileBrief, type BriefKnowledge, type CompileBriefV1 } from './authoring-brief.ts';
 import { draftProblems } from './draft-shape.ts';
 import { withDefaults } from './plan-defaults.ts';
+import type { RunChecks } from './plan-ir.ts';
 import type { PriorRoundRecord } from './rework-history.ts';
 import { exampleDraft, statedSignature } from './writer-task.ts';
 
@@ -78,10 +79,12 @@ test('the calls of a step stand by what they send; those of a partition only for
 });
 
 test('what a check can ask stands with the calls, and by itself what only blocks can', () => {
-  const said = (checks: { steps: string[]; blocks: string[]; relations: string[] }): string => /^- a check: .*$/m.exec(writerTask({ brief: briefOf(), knowledge, checks }))![0];
-  assert.equal(said({ steps: ['not_found', 'found_times'], blocks: ['found', 'not_found', 'abs_found', 'found_times'], relations: [] }), '- a check: that a text stands in the output of its step; with op not_found, that it does not; with op found_times, that it stands there exactly `count` times');
-  assert.equal(said({ steps: ['number_before', 'number_after'], blocks: ['found', 'number_before', 'number_after'], relations: [] }), '- a check: that a text stands in the output of its step; with op number_before or number_after, that a number from `min` to `max` stands directly before or after it');
-  assert.equal(said({ steps: ['not_found'], blocks: ['found', 'not_found', 'found_times'], relations: ['same', 'differs'] }), '- a check: that a text stands in the output of its step; with op not_found, that it does not. In blocks also: with op found_times, that it stands there exactly `count` times; whether two kept outputs are the same or different');
+  const said = (checks: RunChecks): string => /^- a check, .*$/m.exec(writerTask({ brief: briefOf(), knowledge, checks }))![0];
+  assert.equal(said({ steps: ['not_found', 'found_times'], blocks: ['found', 'not_found', 'abs_found', 'found_times'], relations: [] }), '- a check, of the output of one step, and every one has to hold: that a text stands in it; with op not_found, that it does not; with op found_times, that it stands there exactly `count` times');
+  assert.equal(said({ steps: ['number_before', 'number_after'], blocks: ['found', 'number_before', 'number_after'], relations: [] }), '- a check, of the output of one step, and every one has to hold: that a text stands in it; with op number_before or number_after, that the number directly before or after it, read whole, lies from `min` to `max`');
+  assert.equal(said({ steps: ['not_found'], blocks: ['found', 'not_found', 'found_times'], relations: ['same', 'differs'] }), '- a check, of the output of one step, and every one has to hold: that a text stands in it; with op not_found, that it does not. In blocks also: with op found_times, that it stands there exactly `count` times; whether two kept outputs are the same or different');
+  const cell = (cells: boolean): boolean => writerTask({ brief: briefOf(), knowledge, checks: { steps: ['not_found'], blocks: ['found'], relations: [], cells } }).includes('\n- a value of an output, in blocks: CAPTURE keeps the output of a command, SELECT_CELL takes one cell out of it where a sign and not only blanks divides the columns, and the cell stands for {} ');
+  assert.deepEqual([cell(true), cell(false)], [true, false]);
 });
 
 test('a first plan is shown the form of a draft, which is one: the schema knows its fields and the program can fill in the rest', () => {
@@ -109,12 +112,26 @@ test('a rework says what its file holds and what the last run showed, and when a
   const round = (n: number, label: string) => ({ round: n, planSource: `r${n}/01.json`, plan: null, deviceEvidence: { round: n, verdict: 'fail', syntaxRejected: [], executionRefused: [], stepExcerpts: [], anomalyLines: [], sessionFiles: {}, logFile: null }, gateRefusals: [], errorSignatures: [], attribution: { round: n, sourceFile: `n${n}`, confidence: 'hypothesis', judged: '未通过', remedy: '', label, evidenceQuotes: [] } }) as unknown as PriorRoundRecord;
   const text = (label: string, held: { form: 'draft' | 'sent'; beside: string[] }) => writerTask({ round: 3, rounds: [round(1, 'unattributed'), round(2, label)], held });
   const own = text('unattributed', { form: 'draft', beside: ['a.py'] });
-  assert.match(own, /^# The plan of test case 990000000000000401, round 3 of at most 3, the last one\n/);
-  assert.ok(own.includes('It holds the plan of round 2 as its writer left it, for you to change. The file it names, a.py, stands beside it.'));
+  assert.match(own, /^# The plan of test case 990000000000000401, round 3\n/, 'how many rounds are left is no reason for a check');
+  assert.ok(own.includes('It holds the plan of round 2, as its writer left it, for you to change. The file it names, a.py, stands beside it.'));
   assert.ok(own.includes('A plan that is left unchanged is not run again.'));
   assert.deepEqual(sections(own).slice(0, 3), ['What this case has to show', 'The last run (round 2): fail', 'Earlier rounds of this case']);
   const device = text('target_side', { form: 'sent', beside: [] });
   assert.ok(device.includes('It puts the cause on the device: the plan is run again as it is when you leave it unchanged.') && device.includes('in the form it was sent in (slots.plan)'));
+});
+
+test('a plan that passed in the last run is said to have passed: the failures stand as earlier rounds, and a plan no device has run is not called that of a round', () => {
+  const failed = (n: number) => ({ round: n, planSource: `r${n}/01.json`, plan: null, deviceEvidence: { round: n, verdict: 'fail', syntaxRejected: [], executionRefused: [], stepExcerpts: [], anomalyLines: [], sessionFiles: {}, logFile: null }, gateRefusals: [], errorSignatures: [], attribution: { round: n, sourceFile: `n${n}`, confidence: 'hypothesis', judged: '未通过', remedy: '换一个写法', label: 'producer_error', evidenceQuotes: [] } }) as unknown as PriorRoundRecord;
+  const text = (was: 'passed' | 'ran' | 'new', passed?: string[]) => writerTask({ round: 3, rounds: [failed(1), failed(2)], held: { form: 'draft', beside: [], was }, note: '审核退回：合成', ...(passed ? { passed } : {}) });
+  const back = text('passed', ['## The last run: pass', '- log deliver-1/log.txt, plan deliver-1/01.json']);
+  assert.ok(back.includes('It holds the plan that passed in the last run, as its writer left it, for you to change.'), back);
+  assert.deepEqual(sections(back).slice(0, 4), ['What this case has to show', 'Why it comes to you', 'The last run: pass', 'Earlier rounds of this case']);
+  assert.ok(back.includes('- Round 1: fail') && back.includes('- Round 2: fail') && !/换一个写法|not run again|The last run \(round/.test(back), back);
+  // Rewritten once and sent back again: the run that passed was that of the plan before.
+  assert.ok(text('new', ['## The last run: pass']).includes('It holds a plan that no device has run yet, as its writer left it'));
+  const other = text('new');
+  assert.ok(other.includes('## The last run (round 2): fail') && !other.includes('A plan that is left unchanged is not run again.'), 'what becomes of the plan that ran says nothing of the one in the file');
+  assert.ok(text('ran').includes('It holds the plan of round 2, as its writer left it'));
 });
 
 test('what a specification says of the commands the recomposition names stands in the task with its file and lines, and of other commands nothing', () => {

@@ -451,7 +451,7 @@ test('CLI checks declared inverse before runner clear using only the matching do
 });
 
 const RUN_FIRST = 'Provide valid frozen --run inputs first; ';
-const PLAN_NEXT = 'Fix the plan at the pointers and allowed values in problems (see slots.schema.json for structure issues) without editing frozen inputs';
+const PLAN_NEXT = 'Change the plan at the places that problems names';
 const endsWithNext = (stderr: string, next: string): boolean => /\. Path: [^\n]*\.\n$/.test(stderr) && stderr.includes(`. ${next}. Path: `);
 test('the next step on stderr names --run only for a problem that is about the frozen run', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'plan-next-step-'));

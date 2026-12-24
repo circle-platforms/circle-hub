@@ -14,7 +14,7 @@ test('the packages that were put on every host stand once, and what one host has
 
 test('a host of which only the packages were read is not passed over: the others would seem to be the only ones with a tool', () => {
   const read = (host: string) => ({ host, text: '# read 2026-01-03T10:00:00.000Z\n/usr/bin/curl' }), packages = [python('host1', '3.8', []), python('host2', '3.8', []), python('host3', '3.8', [])];
-  assert.deepEqual(hostFactLines({ python: packages, environment: [read('host1')] }).slice(-2), ['- curl is on host1.', '- The tools and the ports of host2 and host3 were not read.']);
+  assert.deepEqual(hostFactLines({ python: packages, environment: [read('host1')] }).slice(-2), ['- curl is on host1.', '- Of host2 and host3 this list has neither the tools nor the ports.']);
   assert.equal(hostFactLines({ python: packages, environment: [] }).length, 1);
 });
 

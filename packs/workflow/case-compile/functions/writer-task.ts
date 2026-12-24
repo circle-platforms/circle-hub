@@ -23,20 +23,25 @@ const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const quoted = (text: string): string => JSON.stringify(text);
 const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
-/** What the output file holds when the writer starts. */
-export interface HeldPlan { form: 'draft' | 'sent'; beside: string[] }
+/**
+ * What the output file holds when the writer starts. `was`: what became of that plan, where it is known: it `passed` in the last run of the case, it `ran` there and did not pass, or it is `new` and no
+ * device has run it.
+ */
+export interface HeldPlan { form: 'draft' | 'sent'; beside: string[]; was?: 'passed' | 'ran' | 'new' }
 /** The command of a tool, ready to be run. */
 export interface ToolLines { check: string; command: string; contract: string; host?: string }
 
 type Atom = Pick<CompileBriefV1['materials']['original_case']['atoms'][number], 'atom_id' | 'kind' | 'text'>;
 export interface WriterTaskInput {
-  autoid: string; item: string; path: readonly string[]; atoms: readonly Atom[]; round: number; limit: number; out: string;
+  autoid: string; item: string; path: readonly string[]; atoms: readonly Atom[]; round: number; out: string;
   /** What the author wrote for the branches the case is in (branchNoteLines). */
   branchNotes?: readonly string[];
   held: HeldPlan | null; note?: string; rulings: readonly string[];
   brief: CompileBriefV1 | null; knowledge: BriefKnowledge | null; carried: readonly CarriedOver[];
   /** The runs of the case, oldest first, the log of each, and the sessions of the last one as they were returned. */
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>; sessions: Readonly<Record<string, string>>; unrecorded: PriorAttributionItem | null;
+  /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed, each by how many rounds came before it. */
+  passed?: readonly string[]; passes?: Parameters<typeof earlierRoundLines>[2];
   specifications: readonly Specification[]; reads: { python: readonly HostRead[]; environment: readonly HostRead[] };
   calls: readonly AllowedCall[]; checks: RunChecks | null; references: readonly string[]; tools: ToolLines; workDir: string; scope: string;
   /** Command lines beside those of the recomposition whose signature the writer may need: those of the last plan, and those an analysis asked to be looked at. */
@@ -46,7 +51,7 @@ export interface WriterTaskInput {
 
 function goal(input: WriterTaskInput): string[] {
   const says = (atom: Atom): string => (atom.kind === 'expectation' ? 'expected result' : 'step');
-  return [`# The plan of test case ${input.autoid}${input.round > 1 ? `, round ${input.round}${input.limit ? ` of at most ${input.limit}` : ''}${input.limit === input.round ? ', the last one' : ''}` : ''}`, '', '## What this case has to show',
+  return [`# The plan of test case ${input.autoid}${input.round > 1 ? `, round ${input.round}` : ''}`, '', '## What this case has to show',
     ...(input.path.length ? [`Path: ${input.path.join(' > ')}`] : []),
     ...(input.branchNotes ?? []),
     ...input.atoms.map((atom) => `- ${atom.atom_id}, ${says(atom)}: ${atom.text}`),
@@ -56,7 +61,7 @@ function goal(input: WriterTaskInput): string[] {
       ? ['- The author works inside a partition. The methods cmd_seg_config and cmd_seg_enable of one device send a line there: the executor makes the partition before the first of them and removes it at the end.'] : []),
     ...foreignAddresses(input),
     '', `Write the plan to ${input.out} (item ${input.item}).${heldWords(input)}`,
-    ...(input.note ? [`Why it comes to you: ${input.note}`] : [])];
+    ...(input.note ? ['', '## Why it comes to you', input.note] : [])];
 }
 /** Addresses in the author's words that this environment does not have. Where one of its own took their place without a word, the audit saw a value of the author changed. */
 function foreignAddresses(input: WriterTaskInput): string[] {
@@ -65,19 +70,25 @@ function foreignAddresses(input: WriterTaskInput): string[] {
   const foreign = [...new Set(written)].filter((run) => { const key = addressKey(run); return key !== null && !here.has(key); });
   return foreign.length ? [`- ${list(foreign)} ${foreign.length > 1 ? 'are addresses' : 'is an address'} of the author, not of this environment. Where one of this environment takes its place, the binding of that one names it in author_case_literal.`] : [];
 }
-function heldWords({ held, rounds }: WriterTaskInput): string {
+function heldWords(input: WriterTaskInput): string {
+  const { held, rounds } = input;
   if (held === null) return '';
-  const beside = held.beside.length ? ` The file${held.beside.length > 1 ? 's' : ''} it names, ${list(held.beside)}, stand${held.beside.length > 1 ? '' : 's'} beside it.` : '', of = rounds.length ? ` of round ${rounds.at(-1)!.round}` : '';
-  return held.form === 'draft' ? ` It holds the plan${of} as its writer left it, for you to change.${beside}`
-    : ` It holds the plan${of} in the form it was sent in (slots.plan), because its draft was not kept. check-plan.ts takes this form too; its fields are in tools/plan-fields.md of the skill.`;
+  const beside = held.beside.length ? ` The file${held.beside.length > 1 ? 's' : ''} it names, ${list(held.beside)}, stand${held.beside.length > 1 ? '' : 's'} beside it.` : '';
+  const plan = held.was === 'passed' ? 'the plan that passed in the last run' : held.was === 'new' ? 'a plan that no device has run yet' : rounds.length && !passedLast(input) ? `the plan of round ${rounds.at(-1)!.round}` : 'the plan';
+  return held.form === 'draft' ? ` It holds ${plan}, as its writer left it, for you to change.${beside}`
+    : ` It holds ${plan}, in the form it was sent in (slots.plan), because its draft was not kept. check-plan.ts takes this form too; its fields are in tools/plan-fields.md of the skill.`;
 }
 
+/** Whether the case passed in its last run: the rounds in its history, which failed, all came before. */
+const passedLast = ({ held, passed }: WriterTaskInput): boolean => held?.was === 'passed' || Boolean(passed?.length);
 function lastRun(input: WriterTaskInput): string[] {
-  const last = input.rounds.at(-1), loose = input.unrecorded, label = last?.attribution?.label;
+  if (passedLast(input)) return [...input.passed ?? []];
+  const last = input.rounds.at(-1), loose = input.unrecorded, label = last?.attribution?.label, another = input.held?.was === 'new';
   const other = loose === null || last?.attribution?.sourceFile === loose.sourceFile ? [] : [`An analysis that names no round says, unconfirmed as well: ${[loose.judged, loose.cause, loose.remedy].filter((text) => text).map((text) => oneLine(text!)).join(' / ')}`];
   if (!last) return other.length ? ['## An analysis of an earlier run', ...other] : [];
-  return [...lastRoundLines({ record: last, log: input.logs[input.rounds.length - 1] ?? null, sessions: input.sessions }), ...other,
-    ...(label === 'target_side' || label === 'transient' ? [`It puts the cause ${label === 'transient' ? 'on something that passes' : 'on the device'}: the plan is run again as it is when you leave it unchanged.`] : last.attribution ? ['A plan that is left unchanged is not run again.'] : [])];
+  return [...lastRoundLines({ record: last, log: input.logs[input.rounds.length - 1] ?? null, sessions: input.sessions, another }), ...other,
+    // Both sentences are about the plan that ran.
+    ...(another ? [] : label === 'target_side' || label === 'transient' ? [`It puts the cause ${label === 'transient' ? 'on something that passes' : 'on the device'}: the plan is run again as it is when you leave it unchanged.`] : last.attribution ? ['A plan that is left unchanged is not run again.'] : [])];
 }
 
 /** What the recomposition says has to be in place, how it carries the author's words over, and what it left open. The prose is a model's; the manual's words stand under their references. */
@@ -156,7 +167,7 @@ function commandLines(input: WriterTaskInput, commandOf: (line: string) => strin
   }
   const missing = input.brief?.materials.commands_and_manual.missing_paths ?? [];
   if (!levels.size && !missing.length) return [];
-  return ['## Commands', 'From the command tree this run is held to: those the recomposition or a passage above names, and those of the last plan. A look-up gives the meaning of the parameters, the manual\'s text and any other command.',
+  return ['## Commands', 'Of the command tree, those nearest to this case. The plan can send any other command of the tree as well. A look-up finds it, and gives the meaning of the parameters and the manual\'s text.',
     ...[...levels].flatMap(([level, lines]) => [`${level}${sentWith(input, level)}:`, ...lines.map((line) => `- ${line}`)]), ...(missing.length ? [`Named by the recomposition, but not in this tree: ${missing.map((path) => decodeURIComponent(path)).join(', ')}`] : [])];
 }
 
@@ -190,13 +201,17 @@ function environment(input: WriterTaskInput): string[] {
 }
 
 /** What each op asks. An executor that finds the number before a text finds the one after it too. */
-const ASKS: Readonly<Record<string, string>> = { not_found: 'not_found, that it does not', found_times: 'found_times, that it stands there exactly `count` times', number_before: 'number_before or number_after, that a number from `min` to `max` stands directly before or after it', equals: 'equals, that it is the whole output' };
-/** What a check can ask in this run. A writer that had to count 20,000 rows looked for a way to do it through 13 calls before it read that a check counts. */
+const ASKS: Readonly<Record<string, string>> = { not_found: 'not_found, that it does not', found_times: 'found_times, that it stands there exactly `count` times', number_before: 'number_before or number_after, that the number directly before or after it, read whole, lies from `min` to `max`', equals: 'equals, that it is the whole output' };
+/**
+ * What a check can ask in this run, and what can be done with a value of an output. A writer that had to count 20,000 rows looked for a way to do it through 13 calls before it read that a check counts. Two
+ * writers whose audits asked for a counter to have grown searched for 100 requests each on 2026-12-24, and read of the cell in the 58th.
+ */
 function checkLines(checks: RunChecks | null): string[] {
   if (!checks) return [];
   const asks = (ops: readonly string[]): string[] => ops.flatMap((op) => (ASKS[op] ? [`with op ${ASKS[op]}`] : []));
   const more = [...asks(checks.blocks.filter((op) => !checks.steps.includes(op))), ...(checks.relations.length ? [`whether two kept outputs are ${checks.relations.map((relation) => (relation === 'same' ? 'the same' : 'different')).join(' or ')}`] : [])];
-  return [`- a check: ${['that a text stands in the output of its step', ...asks(checks.steps)].join('; ')}${more.length ? `. In blocks also: ${more.join('; ')}` : ''}`];
+  return [`- a check, of the output of one step, and every one has to hold: ${['that a text stands in it', ...asks(checks.steps)].join('; ')}${more.length ? `. In blocks also: ${more.join('; ')}` : ''}`,
+    ...(checks.cells ? ['- a value of an output, in blocks: CAPTURE keeps the output of a command, SELECT_CELL takes one cell out of it where a sign and not only blanks divides the columns, and the cell stands for {} in the first argument of a later CONFIG or STEP, also in a line for the shell of a test host'] : [])];
 }
 
 const has = (role: string) => (call: AllowedCall): boolean => Object.values(call.parameters).includes(role);
@@ -256,7 +271,7 @@ export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 
 
 export function renderWriterTask(input: WriterTaskInput, commandOf: (line: string) => string | null): string {
   const authored = (input.brief?.materials.original_case.recomposition.adaptation_parts ?? []).flatMap((part) => part.commands).flatMap((line) => commandOf(line) ?? []), named = input.brief?.materials.commands_and_manual.named_commands.map((one) => one.path) ?? [], history = input.brief?.prior_device_history;
-  const sections = [goal(input), lastRun(input), earlierRoundLines(input.rounds.slice(0, -1), input.logs),
+  const sections = [goal(input), lastRun(input), earlierRoundLines(passedLast(input) ? input.rounds : input.rounds.slice(0, -1), input.logs, (input.passes ?? []).filter((one) => one.after < input.rounds.length)),
     history?.status === 'available' ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)] : [],
     conditions(input), specificationPart(input, authored.length ? authored : named), environment(input), callLines(input), commandLines(input, commandOf), candidates(input), example(input), lookUpLines(input),
   ].map((lines) => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)));

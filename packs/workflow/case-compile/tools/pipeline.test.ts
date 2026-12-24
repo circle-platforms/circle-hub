@@ -687,7 +687,7 @@ test('the note of a rewrite after an audit, in this round or the next, has the w
     for (const row of verdicts.flatMap((rows) => rows.slice(0, 3))) assert.ok(note.includes(JSON.stringify(row.rationale)), `${which}: the whole reason ${row.rationale.slice(0, 10)}`);
     assert.doesNotMatch(note, /\ba5\b/, 'what the verdict itself lacks is nothing the writer can mend');
     // What is left without the quoted reasons and the sentences about one step holds for all of them.
-    const general = note.replace(/"(?:[^"\\]|\\.)*"/g, '""').split(/(?<=[.;]) /).filter((one) => !/\ba\d\b|reason of the audit/i.test(one));
+    const general = note.replace(/"(?:[^"\\]|\\.)*"/g, '""').split(/(?<=[.;]) |\n/).filter((one) => !/\ba\d\b|reason of the audit/i.test(one));
     assert.deepEqual(general, [...new Set(general)], which);
     assert.ok(general.length > 1 && general.some((one) => one.startsWith('Add a step')), JSON.stringify(general));
   }
@@ -933,7 +933,8 @@ test('a device round is reworked by code: a new plan run, what passed carried, w
   assert.deepEqual([opened.args.slice(opened.args.indexOf('--subject')), opened.stdin], [['--subject', 'agile:mindmap:900001', '--product', 'widget', '--build', 'Fixture_Build_A', '--booking', 'run_01bookingbookingbooking0', '--contract', OTHER_BED_DOCS.contract, '--inventory', OTHER_BED_DOCS.inventory, '--profile', OTHER_BED_DOCS.profile, '--exclude', state.cases[0]!.autoid, '--recompose-run', OPEN.recompose_run, '--recompose-record', OPENED.recompose_record, '--out', join('rework-2', 'open-compile.json')], 'synthetic-token-1234\nsynthetic-plumb-key\n%JEV_API_KEY%\n'], 'the same mind map, build, booking and recompose run, and the three stdin lines: the Plumb key of a Plumb compile, the placeholder where a Jev key would be');
   const task = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args, at = (name: string) => task[task.indexOf(name) + 1];
   assert.deepEqual([at('--round'), at('--prior-plans'), at('--prior-returns'), at('--prior-notes'), at('--run'), at('--brief'), at('--task-file')], ['2', join('rework-2', 'prior-plans'), 'returns-1', 'notes', join('rework-2', 'plan-run'), join('rework-2', 'plan-run', 'briefs', '01.md'), join('tasks', 'write', '01-r2-1.md')]);
-  assert.match(at('--note')!, /^Prior stop note: Device test execution round 1 did not pass \(verdict: inconc\)/);
+  assert.match(at('--note')!, /^Device test execution round 1 did not pass \(verdict: inconc\)/);
+  assert.equal(at('--held'), 'ran');
   assert.deepEqual([readFileSync(join('cases', '00', 'ready', '00.json'), 'utf8'), state.cases.map((c) => [c.device_rounds ?? 0, c.passed_in])], ['{"plan":"00 round 1"}', [[0, 'returns-1'], [1, undefined], [0, undefined]]], 'a round is used by a case that did not pass in it');
   assert.deepEqual(JSON.parse(readFileSync(join('rework-2', 'prior-plans', '01.json'), 'utf8')), { plan: '01 round 1', plan_run: OPEN.plan_run });
   await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"01 round 2"}');
@@ -1039,7 +1040,7 @@ test('what the local check noticed about a plan that did not pass goes into its 
   assert.deepEqual(seen, [`--file ${join('cases', '01', 'plan', '01.json')} --run plan-run`], 'only the plan that did not pass is looked at, against the run it was written for');
   const task = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args;
   const note = task[task.indexOf('--note') + 1]!;
-  assert.match(note, /Device test execution round 1 did not pass \(verdict: fail\); see the task file for this round's plan, device returns, and failure analysis\. Plan check observations: 主机命令访问 192\.0\.2\.70；本条的设备命令里没有出现这个地址/);
+  assert.match(note, /Device test execution round 1 did not pass \(verdict: fail\)\. Plan check observations: 主机命令访问 192\.0\.2\.70；本条的设备命令里没有出现这个地址/);
 });
 
 test('a rework round whose carry refuses leaves nothing behind, and the saved state opens it again', async () => {
@@ -1225,6 +1226,7 @@ test('a plan that an audit sent back is audited again when its writer changed a 
     await audit();
     assert.deepEqual([c.stage, c.audit_rewrite, inPlan('wire.py'), readdirSync(CASE1).length], ['writing', 1, 'x = 2\n', 4], 'given back as it was handed in');
     assert.match(task(), /An independent audit sent the plan of this case back/);
+    assert.equal(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--held'), 'new', 'what its writer changed has not run');
     await writeFile(join(CASE1, 'hold.py'), hold); await next(state, '编写 01', g);
     if ((c.stage as string) === 'auditing') await audit();
     assert.deepEqual([c.stage, audits.length], [stage, left], c.stopped);
@@ -1310,10 +1312,10 @@ test('a run in which the runner sent the device nothing of a case takes none of 
   const once = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   assert.deepEqual([once.reworked, state.cases.map((row) => [row.device_rounds ?? 0, row.unsent_rounds ?? 0])], [['01'], [[0, 0], [0, 1], [0, 0]]]);
   const note = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.ok(note[note.indexOf('--note') + 1]!.includes(`The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said};`), note[note.indexOf('--note') + 1]);
+  assert.ok(note[note.indexOf('--note') + 1]!.includes(`The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said}`), note[note.indexOf('--note') + 1]);
   // A writer whose call ended has made no use of that reason, which stands nowhere else in its task: the next one is given it as well.
   await next(state, '编写 01', gates(t.run), false, '合成：没有交回');
-  assert.ok(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!.includes(`ended without a hand-back, and it left the plan file as it was. The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said};`));
+  assert.ok(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!.includes(`ended without a hand-back, and it left the plan file as it was. The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said}`));
   Object.assign(state.cases[1]!, { stage: 'ready', unsent_rounds: 2 });
   await returned('returns-2', [unsent(state.cases[1]!.autoid)]);
   const last = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
@@ -1332,10 +1334,10 @@ test('a rework whose writer left the plan of the last round as it was sends noth
     assert.equal(note().includes('may be handed in as it is'), stage === 'auditing', 'the writer is told what is done with the same plan');
     // A writer that says it is blocked hands in no plan, whatever the last run came to. The next one is told that and what that writer had been told.
     if (stage === 'auditing') {
-      const told = note().slice(0, note().indexOf('; see the task file')).replace(/^Prior stop note: /, '');
+      const told = note();
       await next(state, '编写 01', gates(t.run), false, undefined, true);
       assert.deepEqual([state.cases[1]!.stage, state.cases[1]!.attempts.write], ['writing', 2]);
-      assert.ok(note().startsWith(`Prior stop note: The writer before you handed back that it was blocked, and left the plan file as it was. ${told}`), note());
+      assert.ok(note().startsWith(`The writer before you handed back that it was blocked, and left the plan file as it was. ${told}`), note());
     }
     await next(state, '编写 01', gates(t.run));
     if (stage === 'stopped') {
@@ -1555,7 +1557,7 @@ test('a case that fails twice with its workbook is written again while it has a 
   const c = state.cases[1]!, task = t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write'))!.args;
   assert.deepEqual([c.stage, c.device_rounds, c.volume_fails, c.prior], ['writing', 2, 1, [{ plans: join('deliver-3', 'prior-plans'), returns: 'returns-1', notes: 'notes', attribution: 'producer_error' }]], 'the new plan has one run with the workbook');
   assert.equal(JSON.parse(readFileSync(join('deliver-3', 'prior-plans', '01.json'), 'utf8')).plan_run, OPENED.plan_run, 'stamped with the run it was judged in');
-  assert.match(flagOf(task, '--note')!, /failed twice in the whole workbook; see the task file/);
+  assert.match(flagOf(task, '--note')!, /failed twice in the whole workbook/);
 });
 
 test('late delivery runs close down: no case is written again after the fourth, and from the seventh on one failure is enough to leave', async () => {
@@ -3049,7 +3051,7 @@ test('a compile that goes on under a new pack sends no plan to the device that i
     { name: 'used its device rounds', row: { verdict: 'fail' }, set: { gave_up: 'x', excluded: 'x', device_rounds: 3 }, told: /used its device rounds under an earlier version/, unchanged: same },
     { name: 'never sent', row: { verdict: 'inconc', sessions: { 'diag-34.txt': 'd.txt' }, report_check: { resolved: false } }, set: { gave_up: 'x', excluded: 'x', unsent_rounds: 3 }, told: /The runner sent the device nothing of the last plan\. Its reason: row=34 not_sent/, unchanged: same },
     { name: 'read other commands', row: { verdict: 'fail', log: 'm.txt' }, set: { gave_up: 'x', excluded: 'x', misread_rounds: 3 }, told: /were given the replies of other host commands \(ls \/tmp\/first\).*may be handed in as it is/, unchanged: '' },
-    { name: 'a writer was at work, the cause at the device', row: { verdict: 'fail' }, set: { ...atWork, prior: [{ ...stopped.prior[0], attribution: 'target_side' }] }, stale: true, told: /^Prior stop note: The failure analysis puts the cause at the device\. The plan may be handed in as it is/, unchanged: '' },
+    { name: 'a writer was at work, the cause at the device', row: { verdict: 'fail' }, set: { ...atWork, prior: [{ ...stopped.prior[0], attribution: 'target_side' }] }, stale: true, told: /^The failure analysis puts the cause at the device\. The plan may be handed in as it is/, unchanged: '' },
     { name: 'a writer was at work, the cause at the plan', row: { verdict: 'fail' }, set: { ...atWork, prior: [{ ...stopped.prior[0], attribution: 'producer_error' }] }, stale: true, unchanged: same },
     { name: 'came to no verdict', row: { verdict: 'none' }, set: { gave_up: 'x', excluded: 'x', unsettled_rounds: 3 }, unchanged: null },
     { name: 'came to no verdict in the round that is back', row: { verdict: 'none' }, set: { stage: 'ready' }, unchanged: null },

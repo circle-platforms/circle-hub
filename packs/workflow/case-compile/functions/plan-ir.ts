@@ -326,17 +326,18 @@ export async function resolvePlanWithRunDir(parsed: unknown, runDirectory: strin
   return lowered.ok ? { ok: true, value: lowered.value as unknown as Record<string, unknown>, wasIr: true, review_flags: lowered.review_flags } : lowered;
 }
 
-/** The checks the executor of a run carries out, by the op that a draft gives them, and the relations it tells between two kept outputs. Without an op the text is found. */
-export interface RunChecks { steps: string[]; blocks: string[]; relations: string[] }
+/** The checks the executor of a run carries out, by the op that a draft gives them, and the relations it tells between two kept outputs. Without an op the text is found. cells: it takes a cell out of a kept output, and a later command can have it. */
+export interface RunChecks { steps: string[]; blocks: string[]; relations: string[]; cells?: boolean }
 export async function checksOfRun(runDirectory: string): Promise<RunChecks | null> {
   try {
     const run: unknown = JSON.parse(await readFile(join(runDirectory, 'run.json'), 'utf8'));
     if (!isRecord(run)) return null;
     const inputs = resolveGroupInputs(run, await loadRunLoweringInputs(runDirectory, run));
     if (!inputs) return null;
-    const able = blockChecks((inputs.profile.block_model === true && runtimeBlocks(inputs.contract)) || {}, foundTimes(inputs.contract), inputs.profile.allowed);
+    const model = (inputs.profile.block_model === true && runtimeBlocks(inputs.contract)) || {}, able = blockChecks(model, foundTimes(inputs.contract), inputs.profile.allowed);
+    const cells = model.capture_registers === true && model.cell_inputs === true && (Array.isArray(model.cell_methods) ? model.cell_methods : []).some((row: unknown) => isRecord(row) && inputs.profile.allowed.some((call) => call.object === row.object && call.method === row.method));
     // A run that an earlier version of the pack opened froze a schema of the plan that has no place for a count, or for a range, in expects.
     const frozen = ['slots', 'schema', 'properties', 'plan', 'items', 'properties', 'data', 'properties', 'expects', 'items', 'properties'].reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), run), has = (field: string): boolean => isRecord(frozen) && field in frozen, taken = (op: string): boolean => !isNumberOp(op) || has('min');
-    return { steps: stepOps(inputs.contract, inputs.profile).filter((op) => taken(op) && (op !== 'found_times' || has('count'))), blocks: able.literal.map((row) => row.op).filter(taken), relations: able.relations };
+    return { steps: stepOps(inputs.contract, inputs.profile).filter((op) => taken(op) && (op !== 'found_times' || has('count'))), blocks: able.literal.map((row) => row.op).filter(taken), relations: able.relations, cells };
   } catch { return null; }
 }

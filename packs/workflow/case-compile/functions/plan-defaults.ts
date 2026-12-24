@@ -58,7 +58,9 @@ export function withDefaults(draft: Row, item: unknown, record: unknown): { plan
   if (!isDraft(draft) || !expected.length || draft.execution_requirements !== undefined) return { plan: draft, problems };
   const only = expected.length === 1 ? expected[0] : undefined, served = new Map<string, string[]>(), plan: Row = { ...draft };
   const serves = (node: Expected | undefined, id: string): void => { if (node) served.set(node.reference, [...(served.get(node.reference) ?? []), id]); };
-  const unnamed = (pointer: string): void => { problems.push({ code: 'invalid_ir', pointer: `${pointer}/locator`, message: `this check does not say which expected result it serves. The case has ${expected.map(nameOf).join(', ')}: write locator {"atom_id": "<id>"} with one of these ids` }); };
+  // Without this the id of a step went on to the form of the record, which then missed a field that the writer is told to leave out.
+  const unnamed = (pointer: string, given?: unknown): void => { problems.push({ code: 'invalid_ir', pointer: `${pointer}/locator`, message: `${given === undefined ? 'this check does not say which expected result it serves' : `${JSON.stringify(given)} is no expected result of the case`}. The case has ${expected.map(nameOf).join(', ')}: write locator {"atom_id": "<id>"} with ${expected.length > 1 ? 'one of these ids' : 'this id, or leave it out'}` }); };
+  const isStep = (locator: unknown, node: Expected | undefined): boolean => node === undefined && isRecord(locator) && word(locator.atom_id);
   const reason = (pointer: string, text: unknown, { min, max }: Row): void => { problems.push({ code: 'invalid_ir', pointer: `${pointer}/rationale`, message: `the text ${JSON.stringify(text)}${min === undefined ? '' : ` with a number from ${String(min)} to ${String(max)}`} does not stand in the expected result, so the check needs a rationale: one Chinese sentence that says why this text shows the expected result` }); };
   if (hasBlocks(draft)) {
     const criteria = rows(draft.criteria), ids = new Set(criteria.map((one) => String(one.id)));
@@ -67,6 +69,7 @@ export function withDefaults(draft: Row, item: unknown, record: unknown): { plan
       const fill = (row: Row, pointer: string): { row: Row; node?: Expected } => {
         const locator = row.locator ?? (word(row.expectation) ? { reference: row.expectation } : only && { reference: only.reference }), node = nodeOf(locator, expected);
         if (locator === undefined) { unnamed(pointer); return { row }; }
+        if (isStep(locator, node)) { unnamed(pointer, locator); return { row }; }
         return { row: { ...row, locator, ...(row.expectation === undefined && node ? { expectation: node.reference } : {}) }, ...(node ? { node } : {}) };
       };
       if (block.kind === 'EXPECT_FROM' || block.kind === 'CAPTURE_COMPARE') { const { row, node } = fill(block, `/blocks/${at}`); serves(node, String(block.id)); return row; }
@@ -100,6 +103,7 @@ export function withDefaults(draft: Row, item: unknown, record: unknown): { plan
       const locator = given.locator ?? (only && { reference: only.reference }), node = nodeOf(locator, expected);
       serves(node, word(given.id) ? given.id : String(at + 1));
       if (locator === undefined) { unnamed(`/expects/${at}`); return given; }
+      if (isStep(locator, node)) { unnamed(`/expects/${at}`, locator); return given; }
       const own = given.op !== 'not_found' && node !== undefined && (word(given.text) && !node.text.includes(asSaid(given.text)) || !rangeStandsIn(node.text, given)), basis = given.basis ?? (own ? 'model_judgment' : undefined);
       if (basis === undefined) return { ...given, locator };
       const said = given.rationale ?? steps[Number(given.after) - 1]?.description;

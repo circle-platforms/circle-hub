@@ -13,14 +13,14 @@ const text = (path: string): Promise<string | null> => readFile(path, 'utf8').ca
 const json = async (path: string): Promise<unknown> => { try { return JSON.parse((await text(path)) ?? 'null'); } catch { return null; } };
 const rows = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter(isRecord) : []);
 
-/** What the output file holds: a draft with the files it names, or the plan in the form it was sent in. */
-export async function heldPlan(cwd: string, out: string): Promise<HeldPlan | null> {
-  const plan = await json(join(cwd, out));
+/** What the output file holds: a draft with the files it names, or the plan in the form it was sent in. `became` is what the pipeline knows of it (HeldPlan.was). */
+export async function heldPlan(cwd: string, out: string, became?: string): Promise<HeldPlan | null> {
+  const plan = await json(join(cwd, out)), was = (['passed', 'ran', 'new'] as const).find((one) => one === became), known = was === undefined ? {} : { was };
   if (!isRecord(plan)) return null;
-  if (plan.schema !== PLAN_IR_SCHEMA_VERSION) return isRecord(plan.slots) || Array.isArray(plan.steps) || Array.isArray(plan.blocks) ? { form: 'sent', beside: [] } : null;
+  if (plan.schema !== PLAN_IR_SCHEMA_VERSION) return isRecord(plan.slots) || Array.isArray(plan.steps) || Array.isArray(plan.blocks) ? { form: 'sent', beside: [], ...known } : null;
   const calls = [...rows(plan.steps), ...rows(plan.blocks).map((block) => block.call).filter(isRecord)];
   const names = [...rows(plan.scripts).filter((script) => script.program === undefined).map((script) => script.name), ...calls.map((call) => (isRecord(call.file) ? call.file.from : undefined))];
-  return { form: 'draft', beside: [...new Set(names.filter((name): name is string => typeof name === 'string' && basename(name) === name && existsSync(join(cwd, dirname(out), name))))] };
+  return { form: 'draft', beside: [...new Set(names.filter((name): name is string => typeof name === 'string' && basename(name) === name && existsSync(join(cwd, dirname(out), name))))], ...known };
 }
 
 export async function hostReads(cwd: string): Promise<{ python: HostRead[]; environment: HostRead[] }> {

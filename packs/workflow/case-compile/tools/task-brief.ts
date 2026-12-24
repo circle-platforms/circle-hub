@@ -1,9 +1,9 @@
-import { beforeThisCompile, deviceSaid } from '../functions/device-said.ts';
+import { beforeThisCompile, deviceSaid, runsOfCase } from '../functions/device-said.ts';
 import { HOST_READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HOSTS_LEFT_FILE, keptLeft, leftForModels } from '../functions/host-left.ts';
 import { codeDigest } from './check-plan.ts';
 import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
-import { HOW_A_ROUND_RUNS } from '../functions/failure-packet.ts';
+import { HOW_A_ROUND_RUNS, WHAT_STAYS_ON_A_HOST } from '../functions/failure-packet.ts';
 import { specificationSection, specificationsOf } from '../functions/specification.ts';
 import { fidelityScope } from '../functions/fidelity.ts';
 import { branchNoteLines } from '../functions/branch-notes.ts';
@@ -82,9 +82,10 @@ export const TASK_OPTIONS: Record<string, boolean> = {
   inventory: false,
   bed: false,
   given: false,
+  held: false,
 };
 const USAGE =
-  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] [--given '<lines of reference>'] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
+  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] [--given '<lines of reference>'] [--held <passed|ran|new>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
 const DEFAULT_SCOPE = 'scope.md';
 const MAX_SCOPE_BYTES = 16_384;
 export const VERBATIM_LINE_DISCLOSURE_THRESHOLD = 1_800;
@@ -114,6 +115,8 @@ export interface BuildTaskBriefOptions {
   bed?: string;
   /** What else the writer of a plan can read, a line each: plans that passed, reads of the device. */
   given?: string;
+  /** What became of the plan in the output file (HeldPlan.was): passed, ran or new. */
+  held?: string;
   cwd?: string;
   packRoot?: string;
 }
@@ -679,15 +682,17 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const siblingFields = isRecord(siblingItem) && isRecord(siblingItem.fields) ? siblingItem.fields : {};
   const caseTitle = [compileBrief?.identity.title, siblingFields.title, isRecord(siblingItem) ? siblingItem.label : undefined].find((value): value is string => typeof value === 'string' && value.trim().length > 0);
   const scope = role.key === 'fidelity' ? undefined : fidelityScope(siblingFields);
-  let brief: string;
+  let brief: string, passedLast = false;
   if (role.key === 'plan') {
     const itemId = compileBrief?.identity.item_id ?? (isRecord(siblingItem) && typeof siblingItem.id === 'string' ? siblingItem.id : caseRef), latest = priorRounds?.at(-1);
     const runArg = options.runDir === undefined ? runCtx?.directory : resolveRunDirectory(options.runDir, cwd).relative;
     const hostRead = await resolveHostReadConfig(cwd, options, options.runDir === undefined ? runCtx?.directory : resolveRunDirectory(options.runDir, cwd).canonical, compileBrief), calls = runCtx?.allowedCalls ?? [], knowledge = runCtx?.knowledge ?? null;
-    const sent = latest?.plan ? [...latest.plan.steps, ...latest.plan.blocks].filter((step) => Object.values(calls.find((call) => call.object === step.object && call.method === step.method)?.parameters ?? {}).includes('device_cli')).map((step) => step.commandText ?? '') : [];
+    // A case whose plan passed after the last round of its history has no failure to mend.
+    const { last: passed, passes } = runCtx ? await runsOfCase({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge, code: codeDigest(new URL('../', import.meta.url)), failed: (priorRounds ?? []).map((one) => one.deviceEvidence?.logFile ?? null) }) : { last: null, passes: [] }; passedLast = passed !== null;
+    const sent = passed ? passed.sent : latest?.plan ? [...latest.plan.steps, ...latest.plan.blocks].filter((step) => Object.values(calls.find((call) => call.object === step.object && call.method === step.method)?.parameters ?? {}).includes('device_cli')).map((step) => step.commandText ?? '') : [];
     brief = renderWriterTask({
-      autoid: compileBrief?.identity.autoid || caseRef, item: itemId, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem), round, limit: compileBrief?.identity.attempt_limit ?? streak?.attemptLimit ?? 0, out: outPath,
-      held: await heldPlan(cwd.canonical, outPath), ...(options.note?.trim() ? { note: options.note.trim() } : {}), rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling),
+      autoid: compileBrief?.identity.autoid || caseRef, item: itemId, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem), round, out: outPath,
+      held: await heldPlan(cwd.canonical, outPath, options.held), passes, ...(passed ? { passed: passed.section } : {}), ...(options.note?.trim() ? { note: options.note.trim() } : {}), rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling),
       brief: compileBrief ?? null, knowledge, carried: carriedOver(recompositionRecordOf(siblingItem, runCtx?.late ?? null)), rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), sessions: await sessionsOf(cwd.canonical, latest?.deviceEvidence), unrecorded: unrecordedAttribution,
       specifications: runCtx ? await specificationsOf(cwd.canonical, runCtx.directory) : [], reads: await hostReads(cwd.canonical), calls, checks: runCtx ? await checksOfRun(runCtx.directory) : null, references: (options.given ?? '').split('\n').map((line) => line.trim()).filter(Boolean),
       tools: writerTools({ skillDir: packReal, run: runArg ?? '<run dir>', out: outPath, host: hostRead }),
@@ -756,8 +761,8 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     const commands = [...(compileBrief?.materials.commands_and_manual.named_commands ?? []), ...(packet?.packet.commands ?? [])].map((command) => command.path);
     // The task of a writer has them in their place, with the words themselves.
     if (role.key !== 'plan') add(await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, knowledge: runCtx.knowledge }));
-    const said = await deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge, authored: [caseTitle ?? '', ...atoms.map((atom) => String(atom.text))], code: codeDigest(new URL('../', import.meta.url)) });
-    if (said.length && packet === null) add(['## How a test execution runs', ...HOW_A_ROUND_RUNS]);
+    const said = await deviceSaid({ root: cwd.canonical, run: runCtx.directory, caseIds, knowledge: runCtx.knowledge, authored: [caseTitle ?? '', ...atoms.map((atom) => String(atom.text))], code: codeDigest(new URL('../', import.meta.url)), ...(passedLast ? { passed: false as const } : {}) });
+    if (said.length && packet === null) add(['## How a test execution runs', ...(role.key === 'plan' ? WHAT_STAYS_ON_A_HOST : HOW_A_ROUND_RUNS)]);
     add(said);
   }
   if (role.key === 'attribute' && runCtx) add(leftForModels(keptLeft(await readFile(join(cwd.canonical, HOST_READS_DIRECTORY, HOSTS_LEFT_FILE), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null), runCtx.runMeta.run)));
@@ -1117,6 +1122,7 @@ export function taskOptions(argv: readonly string[] | Record<string, string | un
     ...(args.inventory !== undefined ? { inventory: args.inventory } : {}),
     ...(args.bed !== undefined ? { bed: args.bed } : {}),
     ...(args.given !== undefined ? { given: args.given } : {}),
+    ...(args.held !== undefined ? { held: args.held } : {}),
   };
 }
 

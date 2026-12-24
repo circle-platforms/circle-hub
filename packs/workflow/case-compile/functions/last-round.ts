@@ -12,27 +12,40 @@ import { numberCheck, numberSaidEnglish } from './number-check.ts';
 import { MISSING_STEP_TRUNCATION_MSG, type DeviceReturnEvidence, type PlanExpectSummary, type PriorAttributionItem, type PriorPlanSnapshot, type PriorRoundRecord, type StepDeviceExcerpt } from './rework-history.ts';
 
 const COMMAND_CHARS = 220, REPLY_LINES = 30, REPLY_CHARS = 2_600, LINE_CHARS = 260, SECTION_CHARS = 9_000, CAUSE_CHARS = 220, CUT_LINES = 4;
-const clip = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars)}... (${text.length - chars} more characters)` : text);
+/** Not cut for less than the note on the cut takes: "1 more characters" stood where one character was left out. */
+const clip = (text: string, chars: number): string => (text.length > chars + 40 ? `${text.slice(0, chars)}... (${text.length - chars} more characters)` : text);
 const clipMiddle = (text: string, chars: number): string => (text.length > chars + 40 ? `${text.slice(0, Math.floor(chars * 0.65))} ... ${text.slice(-Math.floor(chars * 0.35))}` : text);
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 /** A command as it was sent, a name of an exact length by the placeholder it was made from: one that is copied by hand goes wrong unnoticed. */
 const commandText = (line: string): string => clipMiddle(collapseText(oneLine(withoutPacked(line))).text, COMMAND_CHARS);
 
 /** A step of the plan that ran, as its writer counts it. own is null for a step the program added. */
-interface RunStep { at: number; name: string; own: string | null; call: string; line: string; wait: boolean; file: string | null; cleanup: boolean; cell: string | null; checks: PlanExpectSummary[] }
+export interface RunStep { at: number; name: string; own: string | null; call: string; line: string; wait: boolean; file: string | null; cleanup: boolean; cell: string | null; checks: PlanExpectSummary[] }
 
-function stepsOf(plan: PriorPlanSnapshot): RunStep[] {
-  const rows = plan.isBlocks ? plan.blocks : plan.steps;
+export function stepsOf(plan: PriorPlanSnapshot): RunStep[] {
+  const rows = plan.isBlocks ? plan.blocks : plan.steps, widened = new Set<string>();
   let written = 0;
   return rows.map((row, i): RunStep => {
     const id = 'id' in row ? row.id : null, cleanup = 'index' in row ? row.cleanup === true : row.isCleanup === true, line = row.commandText ?? '';
-    // The program widens the terminal of a host before its first command, sends a long file in parts and undoes at the end what the plan configured.
-    const added = cleanup || line === HOST_WIDTH_LINE || row.sends?.part === true;
-    if (!added) written++;
     const call = [row.object, row.method].filter(Boolean).join('.') + (row.host ? ` on ${row.host}` : '');
+    // The program widens the terminal of a host before its first command, sends a long file in parts and undoes at the end what the plan configured. A second such line is the writer's own.
+    const added = cleanup || line === HOST_WIDTH_LINE && !widened.has(call) || row.sends?.part === true;
+    if (line === HOST_WIDTH_LINE) widened.add(call);
+    if (!added) written++;
     return { at: i + 1, name: id ?? String(i + 1), own: added ? null : id ?? String(written), call, line, wait: line === '' && !row.sends, file: row.sends?.path ?? null, cleanup, cell: 'kind' in row && row.kind === 'SELECT_CELL' ? row.summary.slice(Math.max(0, row.summary.search(/\b(?:from|table)=/))) : null,
       checks: plan.expects.filter((one) => (id === null ? one.after === i + 1 : one.output === id)) };
   });
+}
+
+const COUNTED = /(?:块|步骤|\bblocks?|\bsteps?|\bind(?:ex(?:es)?|ices))\s*#?(\d{1,4}(?:\s*(?:[、,，/]|和|与|及|and)\s*\d{1,4})*)/gi;
+/**
+ * The steps that an audit names by their number in the plan as it was sent, by the names they have in the writer's file, and nothing where the two are the same. An audit reads the sent plan, which holds
+ * what the program added: told of "block 38", the writer of a file with 23 steps took it for a step of another plan.
+ */
+export function asWritten(plan: PriorPlanSnapshot, findings: readonly string[]): string | null {
+  const steps = stepsOf(plan), told = [...new Set(findings.flatMap((text) => [...text.matchAll(COUNTED)].flatMap((hit) => (hit[1]!.match(/\d+/g) ?? []).map(Number))))].sort((a, b) => a - b);
+  const other = told.flatMap((at) => { const own = steps[at - 1]?.own; return own === undefined || own === null || own === String(at) ? [] : [`${at} is ${plan.isBlocks ? 'the block' : 'step'} ${own} of your file`]; });
+  return other.length ? `Its numbers are those of the plan as it was sent: ${other.join(', ')}.` : null;
 }
 
 const STEP_LINE = /^(\d{4}-\d\d-\d\d) (\d\d):(\d\d):(\d\d)\S* #{3,}\s+step(\d+):/;
@@ -96,24 +109,39 @@ const excerptOf = (step: RunStep, excerpts: readonly StepDeviceExcerpt[], blocks
 /** What came back, without the echo of the command and without empty lines. */
 const replyOf = (excerpt: StepDeviceExcerpt): string[] => (excerpt.excerpt ?? '').split('\n').slice(excerpt.commandText.startsWith('write ') ? 0 : 1).map((line) => line.trimEnd()).filter((line) => line.trim() !== '');
 
+/** The line an excerpt has in the place of its middle, with the number of lines it stands for: counted as one line, an answer of 248 lines was said to have 89 more behind the first 30. */
+const LEFT_OUT = /^\.\.\. \((\d+) lines, \d+ characters left out\) \.\.\.$/;
+/** The first line of a session of which only the end was returned. How much the device printed in all is what tells whether a long table came whole: one writer worked at that in 36 requests. */
+const BEFORE_LEFT_OUT = /^\((\d+) characters before this line are left out\)/;
 function shown(reply: readonly string[]): string[] {
   const out: string[] = [];
   let left = REPLY_CHARS;
   for (const [i, line] of reply.entries()) {
     const whole = withoutPacked(line), text = whole.length > LINE_CHARS ? `${whole.slice(0, LINE_CHARS)}... (the line goes on)` : whole;
-    if (i >= REPLY_LINES || text.length > left) { out.push(`... (${reply.length - i} more lines)`); break; }
+    if (i >= REPLY_LINES || text.length > left) { out.push(`... (${reply.slice(i).reduce((sum, line) => sum + Number(LEFT_OUT.exec(line)?.[1] ?? 1), 0)} more lines)`); break; }
     out.push(text); left -= text.length;
   }
   return out;
 }
 
-/** What an analysis said of a run, as far as the next plan depends on it. The words are a model's: the writer is told so once. */
+/**
+ * What an analysis said of a run, as far as the next plan depends on it. The words are a model's: the writer is told so once. Where it lays the failure on the device or on something that passes, the plan
+ * may run again as it is, and what the analysis proposes beside that is more observation: four writers took it for their task and spent 36,000 to 220,000 characters each on other ports, captures and
+ * timestamps that no check reads.
+ */
 function analysisLines(item: PriorAttributionItem): string[] {
-  return [`- ${oneLine(item.judged)}`, ...(item.cause ? [`- Cause: ${oneLine(item.cause)}`] : []), ...(item.remedy ? [`- Proposed for the next plan: ${oneLine(item.remedy)}`] : []),
+  const plan = item.label !== 'target_side' && item.label !== 'transient';
+  return [`- ${oneLine(item.judged)}`, ...(item.cause ? [`- Cause: ${oneLine(item.cause)}`] : []), ...(item.remedy && plan ? [`- Proposed for the next plan: ${oneLine(item.remedy)}`] : []),
     ...(item.defectCandidate ? [`- It takes this for a defect of the product: expected ${oneLine(item.defectCandidate.expected)}; seen ${clip(oneLine(item.defectCandidate.actual), CAUSE_CHARS)}`] : []),
     ...(item.authorConflict ? [`- It sees a conflict between the author (${oneLine(item.authorConflict.author)}) and the ${quotesSpecification(item.authorConflict.reference) ? 'specification' : 'manual'} (${oneLine(item.authorConflict.manual)})`] : [])];
 }
 
+const SENT_TO_DEVICE = / - sends command in \w+\s*:\s*(.*)$/;
+/** What the executor sent the devices of itself behind the undo of the plan, from the log. Told of the undo alone, a writer took a setting without one for a leak into the cases after it. */
+function clearedBehind(log: string, undo: readonly RunStep[]): string[] {
+  const sent = log.split('\n').flatMap((line) => SENT_TO_DEVICE.exec(line)?.[1] ?? []).map(oneLine), own = new Set(undo.map((step) => oneLine(step.line))), last = sent.findLastIndex((line) => own.has(line));
+  return last < 0 ? [] : [...new Set(sent.slice(last + 1))];
+}
 /** The commands the device did not take, those the executor sends of itself left out: at which prompt, and what it said. */
 const notTaken = (evidence: DeviceReturnEvidence): string[] => [
   ...evidence.syntaxRejected.filter((one) => !one.runner_own).map((one) => `The device rejected as a syntax error: ${[one.prompt, commandText(one.command)].filter(Boolean).join(' ')}${one.token ? ` (it stopped at ${one.token})` : ''}`),
@@ -124,11 +152,20 @@ const CELL_RULES = ['blocks[].table', 'blocks[].column', 'blocks[].select'] as c
 const OWN_LINES = /Fail Num|check point num|^(?:syntax_rejected|execution_refused)\[/;
 const passLine = (evidence: DeviceReturnEvidence): string | null => (evidence.passReview ? `${evidence.passReview.where}: ${evidence.passReview.line}`.trim() : null);
 
-/** sessions: what was returned of each session, by its name. */
-export interface LastRun { record: PriorRoundRecord; log: string | null; sessions?: Readonly<Record<string, string>> }
+/** sessions: what was returned of each session, by its name. another: the writer's file holds another plan than the one that ran, so the numbers of its steps are not those of the run. */
+export interface LastRun { record: PriorRoundRecord; log: string | null; sessions?: Readonly<Record<string, string>>; another?: boolean }
+
+/**
+ * What the seconds count from. A long log comes back without its beginning, and the first step it has is then in the middle of the plan: told that the seconds count from the first step, writers took
+ * "0 s" beside the 27th of them for the start of the run.
+ */
+function clockWords(steps: readonly RunStep[], times: ReadonlyMap<number, number>): string {
+  const own = steps.filter((step) => step.own !== null), first = own.findIndex((step) => times.has(step.at));
+  return first < 0 ? '' : first === 0 ? ' The seconds count from the first step.' : ` The log came back without what is before step ${own[first]!.own}, and the seconds count from where it begins.`;
+}
 
 /** The last run of the case as a section of its next writer's task. */
-export function lastRoundLines({ record, log, sessions = {} }: LastRun): string[] {
+export function lastRoundLines({ record, log, sessions = {}, another = false }: LastRun): string[] {
   const evidence = record.deviceEvidence, plan = record.plan, out: string[] = [];
   if (evidence) {
     out.push(`## The last run (round ${record.round}): ${evidence.verdict}`);
@@ -148,7 +185,7 @@ export function lastRoundLines({ record, log, sessions = {} }: LastRun): string[
     for (const line of evidence.criteria ?? []) out.push(`- ${line}`);
     if (steps.length) {
       const times = new Map([...numbers.values()].map(({ step, began }) => [step.at, began])), before: Array<{ step: RunStep; key: string; reply: string[] }> = [];
-      out.push('', `What was sent and what came back. ${plan!.isBlocks ? 'A step has the id of its block' : 'A step has the number it has in your file; the steps that the program added are left out'}.${times.size ? ' The seconds count from the first step.' : ''}`);
+      out.push('', `What was sent, and what came back without the echo of the command. ${another ? 'It is not the plan in your file. ' : ''}${plan!.isBlocks ? 'A step has the id of its block' : `A step has the number it has in ${another ? 'the file of the plan that ran' : 'your file'}; the steps that the program added are left out`}.${clockWords(steps, times)}`);
       let room = SECTION_CHARS;
       const told = log !== null && allTold(log, steps, failures);
       const undo = steps.filter((step) => step.cleanup), silent = new Map<string, string[]>(), cut = new Map<string, string>();
@@ -173,10 +210,11 @@ export function lastRoundLines({ record, log, sessions = {} }: LastRun): string[
         if (size > room) { out.push(rows[0]!, `    (${size - rows[0]!.length} characters of output stand in the session files)`); room -= rows[0]!.length; continue; }
         out.push(...rows); room -= size;
       }
-      if (undo.length) out.push(`At the end the program undid the configuration: ${undo.map((step) => commandText(step.line)).filter(Boolean).join('; ')}`);
+      const cleared = clearedBehind(log ?? '', undo);
+      if (undo.length) out.push(`At the end the program undid the configuration: ${undo.map((step) => commandText(step.line)).filter(Boolean).join('; ')}${cleared.length ? `. Then the executor sent: ${cleared.map(commandText).join('; ')}` : ''}`);
       for (const [why, names] of silent) out.push(`No output is here for ${names.join(', ')}: ${why}. A check reads the whole output of its step; the returns keep the end of a long session.`);
       // The last of the steps that are not there is the one whose output the returned part begins in: often the very output that a check failed on.
-      for (const [name, own] of cut) { const part = (sessions[name] ?? '').split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== ''); if (part.length) out.push(`The returned part of ${name} begins within the output of ${own}:`, ...part.slice(0, CUT_LINES).map((line) => `    | ${line.slice(0, LINE_CHARS)}`)); }
+      for (const [name, own] of cut) { const text = sessions[name] ?? '', left = Number(BEFORE_LEFT_OUT.exec(text)?.[1] ?? 0), part = text.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '').slice(left ? 1 : 0); if (part.length) out.push(`${left ? `${name} holds the last ${text.length} of about ${left + text.length} characters that this session printed. It` : `The returned part of ${name}`} begins within the output of ${own}:`, ...part.slice(0, CUT_LINES).map((line) => `    | ${line.slice(0, LINE_CHARS)}`)); }
     }
     // Where the runner broke off before a step, its own words are all there is of the run.
     if (log && !failures.length && !evidence.stepExcerpts.some((one) => one.found)) out.push(`No step can be told apart in ${evidence.logFile ?? 'the log'}. It ends with:`, ...shown(log.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() !== '').slice(-REPLY_LINES)).map((line) => `    | ${line}`));
@@ -202,12 +240,14 @@ function missedBy(record: PriorRoundRecord, log: string | null): string {
   return [...by].map(([what, texts]) => `; ${what}: ${[...new Set(texts)].join(', ')}`).join('');
 }
 
-/** A line for each run before the last: its verdict, what it missed, what was made of it and where it stands. */
-export function earlierRoundLines(rounds: readonly PriorRoundRecord[], logs: ReadonlyArray<string | null> = []): string[] {
-  if (!rounds.length) return [];
-  return [`## Earlier rounds of this case${rounds.some((record) => record.planSource) ? '\nThe steps of a plan named here stand under slots.plan[0].data of its file.' : ''}`, ...rounds.map((record, i) => {
+/** A line for each run before the last: its verdict, what it missed, what was made of it and where it stands. passes: the runs that passed, each in its place among them, `after` so many of the rounds. */
+export function earlierRoundLines(rounds: readonly PriorRoundRecord[], logs: ReadonlyArray<string | null> = [], passes: ReadonlyArray<{ after: number; plan: string; log: string }> = []): string[] {
+  const passed = (after: number): string[] => { const rows = passes.filter((one) => one.after === after); return rows.length ? [`- Then ${rows.length > 1 ? `${rows.length} runs` : 'a run'} passed on the device: ${rows.map((one) => `[${one.plan ? `plan ${one.plan}, ` : ''}log ${one.log}]`).join(', ')}`] : []; };
+  const lines = rounds.map((record, i) => {
     const evidence = record.deviceEvidence;
     const cause = record.attribution?.cause ?? record.attribution?.judged, refused = [...(evidence ? notTaken(evidence).slice(0, 3) : []), ...record.gateRefusals.slice(0, 2).map((row) => `The Hub refused: [${row.code}] ${row.path}: ${clip(oneLine(row.message), 160)}`)];
-    return `- Round ${record.round}: ${evidence?.verdict ?? (record.gateRefusals.length ? 'refused by the Hub' : 'no run')}${missedBy(record, logs[i] ?? null)}${refused.map((text) => `. ${text}`).join('')}${cause ? `. The analysis then: ${clip(oneLine(cause), CAUSE_CHARS)}` : ''} [${[record.planSource && `plan ${record.planSource}`, evidence?.logFile && `log ${evidence.logFile}`].filter(Boolean).join(', ')}]`;
-  })];
+    return `- Round ${record.round}: ${evidence?.verdict ?? (record.gateRefusals.length ? 'refused by the Hub' : 'no run')}${missedBy(record, logs[i] ?? null)}${refused.map((text) => `. ${text}`).join('')}${cause ? `. The analysis then: ${clip(oneLine(cause), CAUSE_CHARS)}` : ''} [${[record.planSource && `plan ${record.planSource}`, evidence?.logFile && `log ${evidence.logFile}`, cause && oneLine(cause).length > CAUSE_CHARS + 40 && record.attribution?.sourceFile && `analysis ${record.attribution.sourceFile}`].filter(Boolean).join(', ')}]`;
+  }).flatMap((line, i) => [line, ...passed(i + 1)]);
+  const all = [...passed(0).map((line) => line.replace('Then', 'First')), ...lines];
+  return all.length ? [`## Earlier rounds of this case${rounds.some((record) => record.planSource) ? '\nThe steps of a plan named here stand under slots.plan[0].data of its file.' : ''}`, ...all] : [];
 }
