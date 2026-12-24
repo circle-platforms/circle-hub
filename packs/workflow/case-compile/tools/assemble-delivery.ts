@@ -609,11 +609,20 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ? { words: activeScope.words, cases: activeScope.cases, outOfScope: outOfScopeCases, totalCases: population.length }
       : undefined;
 
+    // Nothing is left to compile, and no run was opened under the version of the pack that is installed now (renew of pipeline.ts): the runs are those another version checked, whose workbooks this generator does not write.
+    // What did not pass there is delivered as it ran, from the work folder and by its digest. A pass is read against its plan again, which only that version can do.
+    const lockedPack = ({ result }: RunInputs): unknown => { const locks = isRecord(result.result) ? result.result.locks : result.locks; return isRecord(locks) ? locks.pack : undefined; };
+    const asItRan = new Map<string, Uint8Array>();
+    if (isRecord(pipelineState) && dispatches.length && !unsent.length && dispatches.every((d) => lockedPack(plans.get(d.plan_run)!) !== GENERATOR && d.rows.every((row) => row.verdict !== 'pass'))) {
+      const sentAs = await sentWorkbooks(pipelineState as unknown as StateView), kept = await Promise.all(dispatches.map(async (d) => [d, await readFile(sentAs.get(d.run) ?? '').catch(() => null)] as const));
+      if (kept.every(([d, bytes]) => bytes !== null && sha256(bytes) === d.sha256)) for (const [d, bytes] of kept) asItRan.set(d.run, bytes!);
+    }
     const inputsOf = (plan: RunInputs) => ({ run: plan.run, result: plan.result, submission: plan.submission, contract: plan.originals.contract, profile: plan.originals.profile, inventory: plan.originals.inventory });
     const recipesOf = (plan: RunInputs) => satisfiedRecipes(inputsOf(plan));
     const workbookBindings = new Map<string, { sha256: string; autoids: string[] }>();
     for (const dispatch of [...dispatches, ...unsent]) {
       let binding = workbookBindings.get(dispatch.plan_run);
+      if (!binding && asItRan.has(dispatch.run)) workbookBindings.set(dispatch.plan_run, binding = { sha256: dispatch.sha256, autoids: [...dispatch.items].sort() });
       if (!binding) {
         const recipes = recipesOf(plans.get(dispatch.plan_run)!);
         binding = { sha256: sha256(generateWorkbookSet(recipes)), autoids: recipes.map(recipe => String(recipe.fields.autoid)).sort() };
@@ -631,6 +640,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     };
     const hits = new Map<string, RowAudit>(), missingOutputs = new Set<string>(); let markerCount: number | null = null, read = 0, wordless = 0;
     for (const d of dispatches) {
+      if (asItRan.has(d.run)) continue;
       const { markers, assertions: assertionsOf, unverified, blocks, absences } = passReviewInputs(inputsOf(plans.get(d.plan_run)!));
       if (markers.length) markerCount = Math.max(markerCount ?? 0, markers.length);
       for (const row of d.rows) {
@@ -723,7 +733,10 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     for (const { file, bytes, moved } of delivered.workbooks) { outputs.push({ name: file, bytes }); passLast.push(...moved); }
     if (delivered.workbooks.length) passFile = { sha256: delivered.workbooks[0]!.sha256 };
     const progress = deliveryEvidence(assembly, [...workbookBindings.values()].flatMap(binding => binding.autoids), volumes);
-    if (assembly.unsuccessful) {
+    if (assembly.unsuccessful && asItRan.size) {
+      executed = lastExecuted(assembly.unsuccessful.items, dispatches);
+      for (const book of executed) outputs.push({ name: book.file, bytes: asItRan.get(book.run)! });
+    } else if (assembly.unsuccessful) {
       const { items, sources } = assembly.unsuccessful;
       const recipes = new Map<string, ReturnType<typeof recipesOf>>();
       const selected = items.map((autoid) => {

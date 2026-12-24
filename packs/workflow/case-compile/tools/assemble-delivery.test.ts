@@ -1963,6 +1963,31 @@ test('what is said of compiling a case after all is what a launch does: it takes
   assert.deepEqual(await remedies({ n: 3, result: 'failed' }), ['还需要它时，请换一个工作目录单独编译这一条。停下时的原话在 delivery.json 里。', newer]);
 });
 
+// Where every case of a compile is out, no launch opens a run under the version that is installed now, and until 2026-12-24 each ended without a report.
+test('runs that another version of the generator checked and in which nothing passed are delivered with the workbooks they ran, as the work folder has them; without one, or with a pass, the delivery is refused as before', async (t) => {
+  const ran = (...verdicts: string[]) => ({ [WHOLE]: [job('a', WHOLE, PLAN1, CASES.slice(0, 3), plan1.workbook, verdicts)] }), older = { [PLAN1]: checkedBy(plan1, 'case-compile@3.0.1') };
+  const h = await hub(undefined, undefined, ran('fail', 'fail', 'fail'), older, [WHOLE]), passed = await hub(undefined, undefined, ran('fail', 'pass', 'fail'), older, [WHOLE]); t.after(h.close); t.after(passed.close);
+  const folder = await mkdtemp(join(tmpdir(), 'cc-delivery-')), workbook = join(folder, 'merge-1', 'case.xlsx'), state = join(folder, 'pipeline.json'), path = await notes(Object.fromEntries(CASES.map((autoid) => [autoid, { judged: '合成判断', remedy: '合成修法' }])));
+  await mkdir(join(folder, 'merge-1'), { recursive: true }); await writeFile(join(folder, 'merge-1', 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN1, merge_run: WHOLE, xlsx: workbook }));
+  await writeFile(state, JSON.stringify({ plan_run: PLAN1, plan_dir: join(folder, 'plan-run'), cases: CASES.map((autoid, n) => ({ k: `0${n}`, autoid, title: `合成用例 ${n}`, plan: { index: `0${n}`, item: `doc:0${n}` }, stage: 'excluded', excluded: CLOSING.author_conflict })) }));
+  const deliver = (from: typeof h, out: string) => run(from, path, join(folder, out), WHOLE, undefined, ['--state', state]), refused = /自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符/;
+  for (const bytes of [null, Buffer.from('another workbook')]) {
+    if (bytes) await writeFile(workbook, bytes);
+    const without = await deliver(h, 'delivery-1');
+    assert.equal(without.code, 65); assert.match(without.stderr, refused);
+  }
+  await writeFile(workbook, plan1.workbook);
+  const half = await deliver(passed, 'delivery-1');
+  assert.equal(half.code, 65); assert.match(half.stderr, refused);
+  const done = await deliver(h, 'delivery-1');
+  assert.equal(done.code, 0, done.stderr);
+  const summary = JSON.parse(await readFile(join(folder, 'delivery-1', 'delivery.json'), 'utf8'));
+  assert.deepEqual([summary.totals, summary.incomplete], [{ cases: 4, accepted: 0, failed: 3, unsettled: 0, unrun: 1 }, false]);
+  assert.deepEqual((await readdir(join(folder, 'delivery-1'))).filter((name) => name.endsWith('.xlsx')), ['unsuccessful-1.xlsx']);
+  assert.deepEqual(await readFile(join(folder, 'delivery-1', 'unsuccessful-1.xlsx')), Buffer.from(plan1.workbook));
+  assert.ok((await readFile(join(folder, 'delivery-1', 'delivery_report.md'), 'utf8')).includes('unsuccessful-1.xlsx'));
+});
+
 test('assemble-delivery skips pre-renew successors under the same booking instead of failing on the earlier pack version', async (t) => {
   const OLD_PLAN = 'run_01oldplan00000000000000000', OLD_MERGE = 'run_01oldmerge0000000000000000';
   const oldPlan = checkedBy(planRun(OLD_PLAN, CASES.slice(0, 3), [CASES[3]]), 'case-compile@3.0.1');
