@@ -111,15 +111,14 @@ test('specializePlanIrSchema narrows call oneOf and closed enums per run', () =>
   assert.deepEqual((s.properties as any).blocks.items.properties.relation.enum, ['same', 'differs']);
 });
 
-test('assertNoLoweredLiterals rejects RFC 3849 literals, bed IPs, runtime fields, quote.text, and rule-derivable manual cleanup', () => {
+test('assertNoLoweredLiterals rejects RFC 3849 literals, bed IPs, runtime fields, quote.text, and a cleanup field of a step', () => {
   const c = ctx();
   const base = { schema: 'plan-ir@1', item: 'i1', handling: 'handled', text: 'plan', steps: [{ object: 'seat0', method: 'command', args: ['widget vip 2001:0DB8::1'], keywords: {} }], expects: [] };
-  assert.deepEqual(assertNoLoweredLiterals({ ...base, bucket: 'bed-a', scope_root: ROOT, steps: [{ object: 'seat0', method: 'command', args: ['widget vip 192.0.2.10'], keywords: {} }], expects: [{ after: 1, quote: { reference: QUOTE_REF, text: 'x' }, locator: { atom_id: 'a4' } }] }, { bed: c.bed, policy: c.policy }).map((p) => p.code).sort(),
+  assert.deepEqual(assertNoLoweredLiterals({ ...base, bucket: 'bed-a', scope_root: ROOT, steps: [{ object: 'seat0', method: 'command', args: ['widget vip 192.0.2.10'], keywords: {} }], expects: [{ after: 1, quote: { reference: QUOTE_REF, text: 'x' }, locator: { atom_id: 'a4' } }] }, { bed: c.bed }).map((p) => p.code).sort(),
     ['forbidden_bed_literal', 'forbidden_quote_literal', 'forbidden_runtime_metadata', 'forbidden_runtime_metadata']);
   assert.ok(assertNoLoweredLiterals(base, { bed: c.bed }).some((p) => p.code === 'forbidden_rfc3849_literal'));
   const manualCleanupProblems = assertNoLoweredLiterals({ schema: 'plan-ir@1', item: 'i1', handling: 'handled', text: 'm', cleanup_mode: 'auto', steps: [{ object: 'seat0', method: 'command', args: ['widget health pool1 5'], keywords: {}, cleanup: true }], expects: [] });
   assert.deepEqual(manualCleanupProblems.map((p) => [p.code, p.message]), [['forbidden_manual_cleanup', 'cleanup_mode is auto/none; omit per-step cleanup fields']]);
-  assert.ok(assertNoLoweredLiterals({ schema: 'plan-ir@1', item: 'i1', handling: 'handled', text: 'm', cleanup_mode: 'manual', steps: [{ id: 's1', object: 'seat0', method: 'command', args: ['widget health pool1 5'], keywords: {} }], expects: [], manual_cleanup_blocks: [{ step_or_block_id: 's1', call: { object: 'seat0', method: 'command', args: ['no widget health pool1'], keywords: {} }, reason: 'x', rationale: 'y' }] }, { policy: c.policy }).some((p) => p.code === 'manual_cleanup_not_allowed'));
 });
 
 test('a slot names an expectation by its place or by its id; numbers that are all places are places, though the ids are numbers that no longer agree with them', () => {
@@ -1281,6 +1280,15 @@ test('an address that did not resolve is refused once; a line outside the comman
   assert.deepEqual(open.ok ? [] : open.problems.map((p) => [p.code, p.message]), [['command_not_settled', 'set (widget add pool1): /commands/widget/add reads its arguments in 2 ways: a | b. So nothing can be said of its undo command']]);
 });
 
+test('the undo that the lowering asks for is taken from the writer, also where a rule of the product names one', () => {
+  const policy = { ...ctx().policy!, inverse_rules: [{ source_prefix: '/commands/widget', inverse_prefix: '/commands/no/widget' }, { source_prefix: '/commands/no/widget', inverse_prefix: '/commands/widget' }] };
+  const requiredInverses = (operations: readonly { ptr: string }[]) => new Map(operations.map((operation) => [operation.ptr, { no_undo: 'x', forms: ['widget add pool1', 'widget add pool1 80'] }]));
+  const run = (over: Record<string, unknown>) => lowerPlanIr(readPlan({ steps: [{ id: 'gone', object: 'seat0', method: 'command', args: ['no widget add pool1'], keywords: {} }], ...over }), ctx({ policy, requiredInverses }));
+  const asked = run({ cleanup_mode: 'auto' }), given = run({ cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: 'gone', call: { object: 'seat0', method: 'command', args: ['widget add pool1 80'], keywords: {} }, reason: 'x', rationale: 'x' }] });
+  assert.deepEqual(asked.ok ? [] : asked.problems.map((p) => [p.code, p.message.includes('manual_cleanup_blocks')]), [['cleanup_inverse_unknown', true]]);
+  assert.deepEqual(given.ok ? (given.payload.slots!.plan[0]!.data as { steps: Array<{ args: string[] }> }).steps.map((step) => step.args[0]) : given.problems, ['no widget add pool1', 'widget add pool1 80']);
+});
+
 test('a binding that shares a subnet with one that has no address says so, and one that names no binding says that', () => {
   const steps = [{ object: 'seat0', method: 'command', args: ['show widget ${addr:vip}'], keywords: {} }], problems = (address_bindings: Record<string, unknown>) => { const lowered = lowerPlanIr(readPlan({ address_bindings, steps }), ctx()); return lowered.ok ? [] : lowered.problems.filter((p) => p.pointer.endsWith('/same_subnet_as')).map((p) => p.message); };
   const vip = { role: 'dut_interface', family: 'ipv4', same_subnet_as: 'gone' };
@@ -1321,14 +1329,12 @@ test('the first call of a case to each shell of a test host is preceded by one t
   assert.deepEqual([rows.blocks[0]!.id, rows.blocks[0]!.call.args[0], rows.blocks.at(-1)!.call.args[0], rows.blocks.filter((b) => b.call.args[0] === HOST_WIDTH_LINE).length], ['w_width', HOST_WIDTH_LINE, 'b', 1], JSON.stringify(blocks));
 });
 
-test('a command the product declares without undo needs no cleanup, automatic or by hand, and its neighbour still does', () => {
+test('a command the product declares without undo needs no cleanup, and its neighbour still does', () => {
   const policy = { ...ctx().policy!, no_undo: [{ command_prefix: '/commands/reset/counters' }] };
   const run = (line: string, over: Record<string, unknown> = {}) => lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ id: 's', object: 'seat0', method: 'command', args: [line], keywords: {} }], ...over }), ctx({ policy }));
   const free = run('reset counters widget');
   assert.ok(free.ok && (free.payload.slots!.plan[0]!.data as { steps: unknown[] }).steps.length === 1, JSON.stringify(free));
   assert.deepEqual(((owed) => (owed.ok ? [] : owed.problems.map((p) => p.code)))(run('reset widgets')), ['cleanup_inverse_unknown']);
-  const manual = run('reset counters widget', { cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: 's', call: { object: 'seat0', method: 'command', args: ['no widget'], keywords: {} }, reason: 'x', rationale: 'x' }] });
-  assert.ok(!manual.ok && manual.problems.some((p) => p.code === 'manual_cleanup_not_allowed'));
 });
 
 test('a file has its text and a name under /tmp, and a plan of an earlier pack that carries a compressed tool still reads as that', () => {

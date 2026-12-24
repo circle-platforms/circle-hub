@@ -221,3 +221,11 @@ test('an op that the executor of the run does not carry out is refused at its pl
   // The number beside a text needs a method that searches with a pattern, and the contract says that of its op found.
   for (const change of [without('found'), (contract: Record<string, any>) => { contract.runtime.block_model.operators.find((row: { op: string }) => row.op === 'found').matching = 'literal'; }]) assert.match(said(world(change), { op: 'number_after', min: 1, max: 9 }), /"number_after"; the executor of this run carries out in expects: not_found, found_times, no op/);
 });
+
+test('an undo that the writer gives is compared with the one of the command tree: the right one is taken, and another is refused with the right one named', () => {
+  const w = world(), by = (undo: string, line = 'demo set 5') => w.check(draft({ cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: 'step_1', call: { ...device, args: [undo] }, reason: '合成', rationale: '合成' }], steps: [{ ...device, args: [line] }, device], expects: [{ after: 2, locator: LOCATOR }] }));
+  assert.deepEqual(refusals(by('no demo set')), []);
+  const other = by('demo set 6'), needless = by('no demo set', 'demo show');
+  assert.deepEqual([other.ok, other.problems.map((row) => [row.pointer, row.message.includes('/commands/no/demo/set')])], [false, [['/steps/0/args/0', true]]], JSON.stringify(other.problems));
+  assert.deepEqual([needless.ok, needless.problems.map((row) => row.pointer)], [false, ['/manual_cleanup_blocks/0/call/args/0']], JSON.stringify(needless.problems));
+});

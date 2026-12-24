@@ -21,7 +21,7 @@ address_bindings: object — The addresses of the test environment that the plan
       name: string (non-empty) — Its name in the inventory, where several share a protocol and port
       application: string (non-empty) — Its application protocol in the inventory, such as ftp, where several share a protocol and port
 cleanup_mode: "auto" | "none" | "manual" — Who writes the undo of the device commands. auto, also when it is left out: the program, at the end of the plan and in reverse order; what the executor clears by itself needs none. manual: the same, and manual_cleanup_blocks gives the undo of a command for which check-plan.ts asks. none: the plan changes nothing that needs an undo
-manual_cleanup_blocks: array — With cleanup_mode manual: the undo of each command whose undo has more than one form in the command tree, which check-plan.ts names. Any other is refused here, items:
+manual_cleanup_blocks: array — With cleanup_mode manual: the undo of each command whose undo has more than one form in the command tree, which check-plan.ts names, items:
   step_or_block_id*: string (non-empty) — The id of the step or block that is undone; a step without an id is step_<its number>
   call*: object — The call that undoes it:
     object*: string (non-empty)

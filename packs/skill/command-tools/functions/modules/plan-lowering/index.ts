@@ -195,8 +195,12 @@ export function specializePlanIrSchema(baseSchema: Record<string, unknown>, prof
 
 const PROSE_FIELDS: ReadonlySet<string> = new Set(['description', 'reason', 'rationale', 'purpose']);
 
-/** Fail closed if model IR leaks RFC 3849 literals, bed IP literals, runtime metadata, quote.text, or rule-derivable manual cleanup. */
-export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string; policy?: LoweringPolicy | null; runnerCleanup?: LoweringRunnerCleanup | null; catalogPaths?: ReadonlySet<string> } = {}): PlanLoweringProblem[] {
+/**
+ * Fail closed if model IR leaks RFC 3849 literals, bed IP literals, runtime metadata or quote.text. Whether an undo in manual_cleanup_blocks is the right one is not judged here: the check of the commands compares it
+ * with the undo that the locked tree gives. A second judgment by the prefix rules alone stood here. In one tree it refused the undo of all 57 commands with no in front for which the lowering asks the writer, and in 296
+ * kept sessions of writers it refused two plans, both with the right undo.
+ */
+export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string } = {}): PlanLoweringProblem[] {
   const problems: PlanLoweringProblem[] = [], push = (code: string, pointer: string, message: string) => problems.push({ code, pointer, message });
   if (!isRecord(ir) || ir.schema !== PLAN_IR_SCHEMA_VERSION) { push('invalid_ir', '', 'Plan IR requires schema: "plan-ir@1"'); return problems; }
   for (const key of FORBIDDEN_ROOT_KEYS) if (Object.hasOwn(ir, key)) push('forbidden_runtime_metadata', `/${key}`, `Runtime field ${key} is populated by lowering; omit it from model IR`);
@@ -222,18 +226,6 @@ export function assertNoLoweredLiterals(ir: unknown, options: { bed?: LoweringBe
   };
   for (const [k, checkBed] of [['address_bindings', true], ['steps', true], ['expects', true], ['blocks', true], ['criteria', false], ['manual_cleanup_blocks', true], ['block_context', false], ['scripts', true]] as const) {
     if (ir[k] !== undefined) scan(ir[k], `/${k}`, checkBed);
-  }
-  if (ir.cleanup_mode === 'manual' && Array.isArray(ir.manual_cleanup_blocks)) {
-    const targets = new Map<string, { object: string; line: string }>();
-    (Array.isArray(ir.steps) ? ir.steps : []).forEach((s, i) => { if (isRecord(s) && Array.isArray(s.args)) targets.set(typeof s.id === 'string' ? s.id : `step_${i + 1}`, { object: String(s.object ?? ''), line: typeof s.args[0] === 'string' ? s.args[0] : '' }); });
-    for (const b of Array.isArray(ir.blocks) ? ir.blocks : []) if (isRecord(b) && typeof b.id === 'string' && isRecord(b.call) && Array.isArray(b.call.args)) targets.set(b.id, { object: String(b.call.object ?? ''), line: typeof b.call.args[0] === 'string' ? b.call.args[0] : '' });
-    ir.manual_cleanup_blocks.forEach((m, idx) => {
-      const t = isRecord(m) && typeof m.step_or_block_id === 'string' ? targets.get(m.step_or_block_id) : undefined;
-      if (!t?.line) return;
-      if (isReadOnlyCommand(t.line, options.policy) || deriveInverseCommand(t.line, options.policy, options.catalogPaths) !== null || isRunnerCovered(options.runnerCleanup, t.object, t.line)) {
-        push('manual_cleanup_not_allowed', `/manual_cleanup_blocks/${idx}`, `${m.step_or_block_id} already has a rule-derived undo command or executor cleanup; manual cleanup does not apply`);
-      }
-    });
   }
   return problems;
 }
@@ -836,7 +828,7 @@ export const writtenPlaces = (payload: object): ((pointer: string) => WrittenPla
 
 /** Deterministically lower a validated ModelPlanIr into Hub slots.schema.json shape + review_flags. */
 export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; review_flags: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] } {
-  const guardProblems = assertNoLoweredLiterals(rawIr, { bed: ctx.bed, leases: ctx.leases, now: ctx.now, policy: ctx.policy, runnerCleanup: ctx.runnerCleanup, catalogPaths: ctx.catalogPaths });
+  const guardProblems = assertNoLoweredLiterals(rawIr, { bed: ctx.bed, leases: ctx.leases, now: ctx.now });
   if (guardProblems.length) return { ok: false, problems: guardProblems };
   const ir = rawIr as ModelPlanIr;
   if (ir.handling === 'skipped') return { ok: true, payload: { item: ir.item, handling: 'skipped', ...(ir.reason ? { reason: ir.reason } : {}) }, review_flags: [] };
