@@ -1,6 +1,7 @@
-// Random compiles in which the user adds and takes back, at any moment, the line of scope.md by which the failure of a case is a defect of the device. Several steps read it, each at a time of its own, and the
-// stories that are written out hold only a few of the orders these can come in. The devices fail, audits send plans back, subagents bring no answer, writes are cut, and the pack is published anew under a compile.
-// Each compile is drawn from its number: RANDOM_COMPILES=<first>-<last> runs others than those that stand here.
+// Random compiles in which the user adds and takes back, at any moment, a line of scope.md: that the failure of a case is a defect of the device, or a decision on the case in any other words. Several steps read them, each
+// at a time of its own, and the stories that are written out hold only a few of the orders these can come in. The devices fail or come to no conclusion, the Hub judges plans wrong and loses sight of a run, the executor
+// turns a workbook down, audits send plans back, subagents bring no answer, writes are cut, and the pack is published anew under a compile.
+// Each compile is drawn from its number: RANDOM_COMPILES="<number or first-last> ..." runs others than those that stand here.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,10 +9,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { cutAt, power } from '../testing/power.ts';
 import { autoidOf, makeWorld, startArgs } from '../testing/flow-bench.ts';
-import { assemble, CLOSING, CONFLICT_CLOSINGS_BEFORE, leftForConflict, parseRunJobs, settledDispatch, UNSUPPORTED_CLOSING_BEFORE } from '../functions/delivery.ts';
+import { assemble, CLOSING, CONFLICT_CLOSINGS_BEFORE, leftAsUnsupported, leftForConflict, MAX_ROUNDS, neverReachedBed, parseRunJobs, settledDispatch, UNSUPPORTED_CLOSING_BEFORE } from '../functions/delivery.ts';
+import { WAITS, type StopKind } from '../functions/stop-words.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 
-interface Case { k: string; autoid: string; stage: string; excluded?: string; defect_ruled?: string[]; plan: { index: string } }
+interface Case { k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; plan: { index: string } }
 interface Kept { cases?: Case[]; plan_run?: string; plan_dir?: string; volume?: { n: number; result?: string } }
 const readJson = (path: string): any => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const kept = (): Kept => readJson('pipeline.json') ?? {};
@@ -31,16 +33,27 @@ type Asked = 'refused' | 'only the manual says so' | 'conflict' | null;
 async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string> }> {
   const drawn = (...what: unknown[]): number => parseInt(sha256(JSON.stringify([seed, ...what])).slice(0, 8), 16) / 0xffffffff;
   const of = <T,>(list: readonly T[], ...what: unknown[]): T => list[Math.floor(drawn('of', ...what) * list.length)]!, int = (from: number, to: number, what: string): number => from + Math.floor(drawn(what) * (to - from + 1));
-  const n = int(2, 6, 'cases'), fails = of([0.2, 0.5, 0.7], 'fails'), sentBack = of([0, 0.3], 'sent back'), silent = of([0, 0.2], 'silent'), quotes = of([0, 0.4, 0.7], 'quotes'), often = of([0.1, 0.25, 0.4], 'often');
+  // In some compiles every test case says what the manual does not allow, and there may be none left that does not wait for the user.
+  const every = drawn('all in conflict') < 0.15, n = int(2, every ? 3 : 6, 'cases'), fails = of([0.2, 0.5, 0.7], 'fails'), sentBack = of([0, 0.3], 'sent back'), silent = of([0, 0.2], 'silent'), quotes = of([0, 0.4, 0.7], 'quotes'), often = of([0.1, 0.25, 0.4], 'often');
   const older = seed % 3 === 0, renewals = int(older ? 1 : 0, 2, 'renewals'), cuts = [1, 2, 3].map((launch) => (drawn('cut', launch) < 0.3 ? int(1, 40 + 20 * n, 'cut at ' + launch) : 0));
+  // Of the plans of a compile the Hub judges some wrong, some runs judge nothing of a case, and some workbooks come to nothing on the devices.
+  const refused = of([0, 0, 0.2, 0.4], 'refused by the Hub'), silentRuns = of([0, 0, 0.15, 0.4], 'no conclusion'), lost = of([0, 0, 0.2], 'lost'), turnedDown = of([0, 0, 0.15], 'turned down'), leaves = of([0, 0, 0.3], 'left as it was');
   const wrong: string[] = [], met = new Set<string>(), all = Array.from({ length: n }, (_, at) => labelOf(at)), last = new Map<string, string>(), counted = new Map<string, number>();
   let version = 1, launch = 0;
-  const askedOf = (k: string): Asked => (drawn('quotes', k) >= quotes ? null : of(['refused', 'refused', 'only the manual says so', 'conflict'] as const, 'asked', k));
-  const causeOf = (k: string): string => of(['author_input', 'author_input', 'target_side', 'producer_error'], 'cause', k);
+  const askedOf = (k: string): Asked => (every ? 'conflict' : drawn('quotes', k) >= quotes ? null : of(['refused', 'refused', 'only the manual says so', 'conflict'] as const, 'asked', k));
+  const causeOf = (k: string): string => every ? 'author_input' : of(['author_input', 'author_input', 'target_side', 'producer_error'], 'cause', k);
 
-  // The user's lines, by the case each stands under, and since when a case has had none.
-  let card: Array<{ k: string; words: string }> = [];
-  const without = new Set(all), stoodAtStart = new Set<string>(), lineFor = (k: string): boolean => card.some((line) => line.k === k);
+  // The user's lines, by the case each stands under, and since when a case has had none. `plain`: a decision that calls nothing a defect of the device.
+  let card: Array<{ k: string; words: string; plain?: true }> = [];
+  const without = new Set(all), stoodAtStart = new Set<string>(), decidedAtStart = new Map<string, string[]>(), lineFor = (k: string): boolean => card.some((line) => line.k === k && !line.plain);
+  /** The decisions on a case that have stood since the command before last: whatever that command did, it could read them. */
+  let standing = new Map<string, string[]>();
+  const decisionsOn = (k: string): string[] => card.flatMap((line) => (line.k === k && line.plain ? [`用户决定：${line.words}`] : []));
+  const writeCard = (): void => {
+    for (const k of all) if (!lineFor(k)) { without.add(k); stoodAtStart.delete(k); }
+    for (const kept of [standing, decidedAtStart]) for (const [k, words] of kept) { const now = decisionsOn(k); kept.set(k, words.filter((one) => now.includes(one))); }
+    writeFileSync('scope.md', '# 使用者原话，由主会话记录\n\n整份脑图。\n' + [...Map.groupBy(card, (line) => line.k)].map(([k, lines]) => `\n${headingOf(k)}\n\n${lines.map((line, i) => (line.plain ? `用户决定：${line.words}` : i % 2 ? `- User decision (device defect): ${line.words}` : `用户决定（设备缺陷）：${line.words}`)).join('\n')}\n`).join(''));
+  };
   const headingOf = (k: string): string => { const autoid = k === '?' ? '99000000000009999' : autoidOf(Number(k)); return of([`## 用例 ${autoid}`, `## ${autoid}（合成用例）`, `## Case ${autoid}`, `## doc:${k}`], 'heading', k); };
   /** At this moment the user may write a line for a case, whatever became of it, or take one back. */
   function user(moment: string, p = often): void {
@@ -51,29 +64,79 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     else {
       const failed = all.filter((k) => last.get(k) === 'fail'), k = of(failed.length && drawn('failed', at) < 0.6 ? failed : [...all, '?'], 'case', at);
       met.add(`a line for a case that ${lineFor(k) ? 'has one' : k === '?' ? 'is not there' : last.get(k) === undefined ? 'has not run' : last.get(k) === 'fail' ? 'failed' : 'passed'}`);
-      card.push({ k, words: `合成决定 ${at}` });
+      card.push({ k, words: `合成决定 ${at}`, ...(drawn('plain', at) < 0.4 ? { plain: true } : {}) });
     }
-    for (const k of all) if (!lineFor(k)) { without.add(k); stoodAtStart.delete(k); }
-    writeFileSync('scope.md', '# 使用者原话，由主会话记录\n\n整份脑图。\n' + [...Map.groupBy(card, (line) => line.k)].map(([k, lines]) => `\n${headingOf(k)}\n\n${lines.map((line, i) => (i % 2 ? `- User decision (device defect): ${line.words}` : `用户决定（设备缺陷）：${line.words}`)).join('\n')}\n`).join(''));
+    writeCard();
   }
 
-  // The cases that are out for a ruling, as the state has had them before each command.
-  const out = new Set<string>();
+  // The cases that are out for a ruling, or because they wait for a decision, as the state has had them before each command.
+  const out = new Set<string>(), away = new Set<string>(), waitsFor = new Map<string, string>();
   function look(): void {
     for (const c of kept().cases ?? []) {
+      // One that comes back begins its rounds anew, and its runs without a conclusion.
+      if (c.stage === 'excluded') away.add(c.k); else if (away.delete(c.k)) for (const plan of [...noVerdict.keys()]) if (plan.split(' ')[1] === c.k) noVerdict.delete(plan);
+      const why = c.stage === 'excluded' && (leftForConflict(c.excluded) || leftAsUnsupported(c.excluded)) ? c.excluded! : undefined, stood = standing.get(c.k) ?? [];
+      if (why === undefined) { if (waitsFor.delete(c.k) && c.stage !== 'excluded') met.add('a case comes back by a decision or a new version'); }
+      else if (waitsFor.get(c.k) !== why) {
+        waitsFor.set(c.k, why);
+        // A closing that an older version left behind is judged by the renewal, not here.
+        if (leftForConflict(why) ? stood.length : stood.some((words) => !c.told?.includes(words))) wrong.push(`${c.k} left for “${why}”, and the user had decided on it: ${stood.join('; ')}`);
+      }
+      if (stood.length && c.stage !== 'excluded') met.add('a case with a decision goes on');
+      if (c.hub_refused && planIn.has(c.autoid)) judgedWrong.add(planIn.get(c.autoid)!);
+      const rounds = (c.device_rounds ?? 0) + (c.audit_rounds ?? 0) + (c.unwritten_rounds ?? 0);
+      if (rounds > MAX_ROUNDS) wrong.push(`${c.k} has used ${rounds} rounds`);
       const ruled = c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect;
       if (ruled && !out.has(c.k)) { out.add(c.k); met.add('a case leaves for a ruling'); if (lineFor(c.k)) without.delete(c.k); if (last.get(c.k) !== 'fail') wrong.push(`${c.k} left for a ruling, and its last run says ${last.get(c.k) ?? 'nothing: it has not run'}`); }
       if (!ruled && out.delete(c.k)) { if (c.stage !== 'excluded') met.add('a case goes on when its line is gone'); if (!without.has(c.k)) wrong.push(`${c.k} was out for a ruling whose line stood all the time, and it is ${c.stage}`); }
     }
+    standing = new Map(all.map((k) => [k, decisionsOn(k)]));
   }
+
+  // The Hub and the devices. The Hub judges a plan alike each time, and one whose refusal the state holds is not handed in again under the same version of the pack: a refusal that comes while others are still written is
+  // dealt with when its batch has its turn. The same plan runs three times at most without a conclusion.
+  const judgedWrong = new Set<string>(), noVerdict = new Map<string, number>(), asksOfRun = new Map<string, number>(), lostNow = new Set<string>(), readBefore = new Set<string>(), planIn = new Map<string, string>();
+  const planOf = (k: string, plan: string): string => `${version} ${k} ${writerOf(plan)}`;
 
   const w = await makeWorld({
     cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true, pack: () => `x@${version}`, quoted: { author: AUTHOR, root: ROOT, entries: [entryOf(NOT_SUPPORTED), entryOf(RANGE)] },
     // From the fifth writer of a case on every plan holds, so that each compile comes to its end.
-    verdict: (_run, autoid, plan) => { const k = caseOf(autoid), writer = writerOf(plan); return writer < 5 && drawn('fails', k, writer) < (askedOf(k) ? 0.85 : fails) ? 'fail' : 'pass'; },
+    verdict: (_run, autoid, plan, merge) => { const k = caseOf(autoid), writer = writerOf(plan); return writer < 5 && drawn('no conclusion', merge, k) < silentRuns ? 'none' : writer < 5 && drawn('fails', k, writer) < (every ? 1 : askedOf(k) ? 0.85 : fails) ? 'fail' : 'pass'; },
+    refuse: (_n, { cases, stage, plans }) => {
+      const found = cases.filter((autoid) => {
+        const k = caseOf(autoid), plan = plans[autoid]!, writer = writerOf(plan), id = planOf(k, plan);
+        planIn.set(autoid, id);
+        if (judgedWrong.has(id)) wrong.push(`${k} is handed in again with the plan that the Hub had judged wrong (${id})`);
+        return writer < 5 && drawn('refused', k, writer) < refused && of(['plan', 'merge'] as const, 'refused at', k, writer) === stage;
+      });
+      if (!found.length) return undefined;
+      met.add('the Hub judges a plan wrong');
+      return { kind: stage, cases: found.map((autoid) => ({ item: 'doc:' + caseOf(autoid).padStart(2, '0'), requirement: 'x', words: `合成：第 ${1 + writerOf(plans[autoid]!)} 行不对` })) };
+    },
+    // An administrator settles such a run between two launches, or the Hub finds out by itself. Until then nobody knows whether it was on the devices, and its plans are not handed in again.
+    lost: (run) => {
+      if (drawn('lost', run) >= lost) return undefined;
+      const asked = (asksOfRun.get(run) ?? 0) + 1, found = drawn('found out', run) < 0.4; asksOfRun.set(run, asked);
+      if (asked <= int(1, 2, 'lost for ' + run)) { met.add('the Hub loses sight of a run'); lostNow.add(run); return 'unknown'; }
+      lostNow.delete(run); if (!found) met.add('an administrator settles a run');
+      return found ? undefined : 'settled';
+    },
+    submitPlans: ({ run }) => { if (lostNow.has(run)) wrong.push(`the plans of ${run} are handed in again, and nobody knows what came of it`); return undefined; },
+    unsent: (asked) => { if (drawn('turned down', asked) >= turnedDown) return undefined; met.add('a workbook is turned down'); return { outcome: of(['target_rejected', 'proven_not_executed'] as const, 'how', asked) }; },
     says: (autoid) => (askedOf(caseOf(autoid)) === 'refused' ? REFUSED : undefined),
     handedIn: (cases) => { look(); for (const c of kept().cases ?? []) if (cases.includes(c.autoid) && c.stage !== 'ready') wrong.push(`${c.k} is ${c.stage}${c.excluded ? ` (${c.excluded})` : ''} and goes to the devices`); },
-    ran: (rows) => { for (const row of rows) last.set(caseOf(row.item), row.verdict); },
+    ran: (rows, run) => {
+      // Read again after a cut it is no other run.
+      const again = readBefore.has(run); readBefore.add(run);
+      for (const row of rows) {
+        const k = caseOf(row.item), plan = planIn.get(row.item)!;
+        last.set(k, row.verdict);
+        if (row.verdict !== 'none' || kept().volume) { noVerdict.delete(plan); continue; }
+        if (again) continue;
+        const times = (noVerdict.get(plan) ?? 0) + 1; noVerdict.set(plan, times); met.add('a run without a conclusion');
+        if (times > 3) wrong.push(`${k} runs a ${times}th time with one plan of which no run came to a conclusion`);
+      }
+    },
     ends: async (label, start) => {
       const mine = launch, [kind, k] = label.split(' ') as [string, string];
       user(kind, often / 2); await wait(drawn('slow', label, start) < 0.2 ? 15 : 1);
@@ -83,6 +146,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (brief) { const writer = writerOf(readFileSync(join('cases', k, 'plan', brief.split('.')[0]! + '.json'), 'utf8')); writeFileSync(join(at, brief.replace('.brief.', '.verdict.')), JSON.stringify({ back: writer < 5 && drawn('sent back', k, writer) < sentBack })); }
       return true;
     },
+    // Now and then a writer says that it has written the plan, and the file is as it was.
+    writes: (label, start) => !(start > 1 && start < 5 && drawn('left as it was', label, start) < leaves), writerResult: () => ({ outcome: 'written', reason: '' }),
     attributor: ({ autoid }) => {
       const k = caseOf(autoid), asked = askedOf(k), statement = asked === 'conflict' ? RANGE : NOT_SUPPORTED;
       user('analysis', often / 2);
@@ -116,7 +181,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
 
   /** What a delivery holds of the cases, against what the state says of them. */
   async function delivered(): Promise<void> {
-    const words = w.delivered.at(-1)!.words, state = kept(), dispatches = flagOf(words, '--runs').split(',').map((run) => settledDispatch(run, parseRunJobs(JSON.parse(w.exported(`/run-export/${run}/jobs`)!), run)));
+    const words = w.delivered.at(-1)!.words, state = kept(), dispatches = flagOf(words, '--runs').split(',').flatMap((run) => { const jobs = parseRunJobs(JSON.parse(w.exported(`/run-export/${run}/jobs`)!), run); return neverReachedBed(run, jobs) ? [] : [settledDispatch(run, jobs)]; });
     const assembly = assemble(all.map((k) => autoidOf(Number(k))), dispatches, { combineDisjointPasses: dispatches.length > 1 }), accepted = assembly.cases.filter((one) => one.status === 'accepted').map((one) => one.autoid), others = assembly.cases.filter((one) => one.status !== 'accepted').map((one) => one.autoid);
     const made = await finalNotes({ state: 'pipeline.json', ...(words.includes('--returns') ? { returns: flagOf(words, '--returns') } : {}), add: others, drop: accepted }), parts = [...accepted, ...made.undelivered.map((row) => row.autoid)];
     if (parts.length !== n || new Set(parts).size !== n || assembly.totals.accepted !== accepted.length || assembly.totals.cases !== n) wrong.push(`launch ${launch} delivers ${accepted.length} cases and accounts for ${made.undelivered.length} others, of ${n}`);
@@ -125,6 +190,13 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (c.stage === 'ready' && state.volume?.result !== 'failed' && !accepted.includes(c.autoid)) wrong.push(`${c.k} is ready and not delivered`);
       if (c.stage !== 'ready' && !c.excluded) wrong.push(`${c.k} is ${c.stage}, and nothing says why it is not delivered`);
       if (ruled !== (ruling !== undefined) || ruled && ruling!.words.join() !== c.defect_ruled!.join()) wrong.push(`${c.k} is ${c.stage} (${c.excluded}), and the report has the ruling ${JSON.stringify(ruling)}`);
+      const rounds = (c.device_rounds ?? 0) + (c.audit_rounds ?? 0) + (c.unwritten_rounds ?? 0), tries = /^同一份自动化用例 (\d+) 次/.exec(c.excluded ?? '')?.[1];
+      if (c.stage === 'excluded' && c.stop_kind === 'hub_refused' && rounds < MAX_ROUNDS) wrong.push(`${c.k} is out for a plan the Hub judged wrong, and has used ${rounds} rounds`);
+      if (tries !== undefined && tries !== '3' || c.excluded?.startsWith('测试执行第')) wrong.push(`${c.k} is out for “${c.excluded}”`);
+      // A decision that stood when the launch began: a case it is on waits for no decision, and is not out without having been worked on with it, unless nothing can be opened for it any more.
+      const decided = c.stage !== 'excluded' || ruled || WAITS.has(c.stop_kind as StopKind) || state.volume?.result === 'failed' ? [] : decidedAtStart.get(c.k) ?? [];
+      if (decided.length) met.add('a case is out although the user has decided on it');
+      if (decided.length && (leftForConflict(c.excluded) || decided.some((words) => !c.told?.includes(words)))) wrong.push(`${c.k} is out for “${c.excluded}”, and nobody was sent for it with what the user had decided before the launch began: ${decided.join('; ')}`);
       // A line that stood when the launch began: only where a step that opens a run, or the end of the compile, came after it can it have been read.
       if (c.stage === 'excluded' && stoodAtStart.has(c.k) && last.get(c.k) === 'fail' && !ruling) wrong.push(`${c.k} is out for “${c.excluded}”, and the report does not have the ruling that stood since the launch began`);
     }
@@ -132,9 +204,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
 
   const folder = process.cwd();
   let ended = '';
-  for (let more = int(0, 2, 'launches after the end'); launch < 24;) {
+  for (let more = int(0, 2, 'launches after the end'); launch < 40;) {
     if (launch) user('between', 0.5);
-    launch++; stoodAtStart.clear(); for (const { k } of card) stoodAtStart.add(k);
+    launch++; stoodAtStart.clear(); decidedAtStart.clear(); for (const { k, plain } of card) if (plain) decidedAtStart.set(k, decisionsOn(k)); else stoodAtStart.add(k);
     cutAt(cuts[launch - 1] ?? 0);
     const said: Record<string, unknown> = await w.run(startArgs()).catch((error: Error) => ({ status: 'threw', reason: String(error.stack) }));
     const cut = power.off;
@@ -143,7 +215,17 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     else if (said.status === 'done') {
       look(); ended = 'done';
       if (said.delivery !== null) await delivered();
-    } else { ended = `${said.status}: ${String(said.reason)}`; if (!/子代理|没有得到回答|没有可以交付的用例/.test(ended)) wrong.push(`launch ${launch} ${ended}`); }
+    } else {
+      look(); ended = `${said.status}: ${String(said.reason)}`;
+      if (!/子代理|没有得到回答|没有可以交付的用例|测试执行的结果未知|没有发到设备|没有别的用例可以接着编译/.test(ended)) wrong.push(`launch ${launch} ${ended}`);
+      if (ended.includes('没有别的用例可以接着编译')) {
+        // Each case the stop names waits, and the user has decided on none of them. Sooner or later the user does what the stop says, with the heading and the line it asks for.
+        const asked = [...ended.matchAll(/^- (\d+) /gm)].map((found) => caseOf(found[1]!)), state = kept();
+        met.add('every case waits for a decision');
+        for (const c of state.cases!) if (!leftForConflict(c.stage === 'excluded' ? c.excluded : undefined) || asked.includes(c.k) && decidedAtStart.get(c.k)?.length) wrong.push(`launch ${launch} asks for a decision, and ${c.k} is ${c.stage} (${c.excluded}), decided: ${decidedAtStart.get(c.k)?.join('; ')}`);
+        if (launch > 6 || drawn('answers', launch) < 0.5) { for (const k of asked) card.push({ k, words: `合成答复 ${launch}`, plain: true }); writeCard(); met.add('the user answers a stop'); }
+      }
+    }
     const goneOn = version <= renewals && launch > version && kept().cases !== undefined;
     if (goneOn) {
       // An older version had other words for these closings, and left to a ruling what is not supported.
@@ -154,7 +236,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     } else if (!cut && ended === 'done' && more-- <= 0) break;
   }
   for (const c of kept().cases ?? []) {
-    if (c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect && !lineFor(c.k) && kept().volume?.result !== 'failed') { if (launch < 24) continue; wrong.push(`${c.k} is still out for a ruling whose line is gone`); }
+    if (c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect && !lineFor(c.k) && kept().volume?.result !== 'failed') { if (launch < 40) continue; wrong.push(`${c.k} is still out for a ruling whose line is gone`); }
     if (c.stage === 'excluded' && leftForConflict(c.excluded) && askedOf(c.k) === 'refused' && version > 1) wrong.push(`${c.k} waits for a ruling, and the manual and the device both say that it is not supported`);
     if (c.excluded) met.add(`out: ${c.excluded}`);
   }
@@ -164,14 +246,16 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   return { wrong, met };
 }
 
-const [first, end] = (process.env.RANDOM_COMPILES ?? '1-24').split('-').map(Number) as [number, number];
-test('whatever the user writes in scope.md of the failure of a case, and whenever, a compile ends with every case delivered or left out for a reason, and no case that is out goes to the devices', { timeout: 60_000 * Math.max(5, (end - first) / 10) }, async () => {
+// The last ones meet what the first seldom do: a compile in which every case waits, and a user who answers.
+const numbers = (process.env.RANDOM_COMPILES ?? '1-24 37 74 90 95 117').split(' ').flatMap((range) => { const [from, to = from] = range.split('-').map(Number) as [number, number?]; return Array.from({ length: to! - from + 1 }, (_, n) => from + n); });
+test('whatever the user writes in scope.md of the failure of a case, and whenever, a compile ends with every case delivered or left out for a reason, and no case that is out goes to the devices', { timeout: 60_000 * Math.max(5, numbers.length / 10) }, async () => {
   const wrong: string[] = [], met = new Set<string>();
-  for (let seed = first; seed <= end; seed++) {
+  for (const seed of numbers) {
     const one = await compile(seed);
     for (const what of one.met) met.add(what);
     wrong.push(...one.wrong.map((what) => `${seed}: ${what}`));
   }
   assert.deepEqual(wrong, []);
-  for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`]) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
+  // Of numbers that someone asks for nothing is asked but that nothing is wrong.
+  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a stop', 'a case is out although the user has decided on it']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
 });

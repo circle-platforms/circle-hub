@@ -1,6 +1,6 @@
 // A case that waits for a ruling while the pack and the manuals are published again: it stays out, the report goes on saying what it waits for, and once the user has
 // ruled it comes back with its record, its last plan, its device returns and its analysis. The first test is the order in which a compile of 75 cases goes: renewed on
-// new manuals, ruled on later, renewed again for the next pack. The last test is of the other ruling: the failure of a case is a defect of the device, and the case is not written again for as
+// new manuals, ruled on later, renewed again for the next pack. In the second no other case is left: the compile stops and asks for the ruling. The last test is of the other ruling: the failure of a case is a defect of the device, and the case is not written again for as
 // long as the user says so.
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -34,15 +34,23 @@ test('S12 a case that waits for a ruling through new manuals comes back after th
   assert.equal(caseIn(third).prior.length, 1, 'its writer has the last plan, the returns and the analysis');
 });
 
-test('S12 a compile whose only case waits for a ruling opens nothing when the manuals are published again, and says why the case fails', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
-  const cases = standardCases(autoids(1)), first = await runCompileFlow(bed, { cases, fail: [{ batch: 1, at: 0, rounds: 1 }], conflict: true });
-  assert.deepEqual([first.result.status, accepted(first)], ['done', 0], JSON.stringify(first.result));
+test('S12 a compile whose only case waits for a ruling stops and asks for it, when the manuals are published again too, and goes on by what the user writes where the stop says', { skip: COMPILE_SKIP, timeout: 1_200_000 }, async () => {
+  const cases = standardCases(autoids(1)), id = cases[0]!.autoid!, planRun = (run: Run) => json(join(run.folder, 'pipeline.json')).plan_run;
+  const asks = (run: Run): void => {
+    const reason = String(run.result.reason);
+    assert.deepEqual([run.result.status, reason.startsWith(`没有别的用例可以接着编译，1 条测试用例都要您决定：\n- ${id} `)], ['stopped', true], JSON.stringify(run.result));
+    for (const words of ['：合成的手册不允许这个取值。', 'scope.md', `“## 用例 ${id}”`, '“用户决定：”']) assert.ok(reason.includes(words), reason);
+  };
+  const first = await runCompileFlow(bed, { cases, fail: [{ batch: 1, at: 0, rounds: 1 }], conflict: true });
+  asks(first);
   await bed.newerKnowledge();
-  const plan = json(join(first.folder, 'pipeline.json')).plan_run, second = await runCompileFlow(bed, { cases, folder: first.folder });
-  assert.equal(second.result.status, 'done', JSON.stringify(second.result));
-  assert.ok(String(second.result.reply).includes('：合成的手册不允许这个取值。'), String(second.result.reply));
-  assert.equal(json(join(first.folder, 'pipeline.json')).plan_run, plan);
-  assert.deepEqual(second.agents, []);
+  const plan = planRun(first), second = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
+  asks(second);
+  assert.deepEqual([planRun(second), second.agents], [plan, []]);
+
+  appendFileSync(join(first.folder, 'scope.md'), `\n## 用例 ${id}\n\n用户决定：按用例原句测试。\n`);
+  const third = await runCompileFlow(bed, { cases, folder: first.folder, booking: first.booking });
+  assert.deepEqual([third.result.status, accepted(third), third.agents.filter((label) => label.startsWith('编写')).length], ['done', 1, 1], JSON.stringify(third.result));
 });
 
 test('S12 a case whose failure the user has ruled a defect of the device is not written again, under the next pack and on new manuals neither; the report has the ruling, the analysis and the output, and once the ruling is gone the case is written again', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {

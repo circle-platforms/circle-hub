@@ -344,8 +344,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "ddd8c79268688658bfd5eed85dc7c00d5bc76d8e2b3e56d9fdf1199fdf0484cd",
-      "size": 80578
+      "sha256": "8165575dc1ecebfa03b67365748588cc2f0e7dba5c697a57865acf979a49e858",
+      "size": 83005
     },
     {
       "path": "functions/device-history.ts",
@@ -874,13 +874,13 @@
     },
     {
       "path": "functions/root-cause.ts",
-      "sha256": "5e7d6909dbc4d7807f9ef37c663afd1b23281370513796138b5c5190707d6f16",
-      "size": 4621
+      "sha256": "838b16cfe844b44e3d8f9468160ad82ecfdfdd0945bd36548715e726735da3c1",
+      "size": 4691
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "ac93c1ddea5d6193d5510b805ba07d1f3e53fee12a7c890adb6cafc015894db3",
-      "size": 57074
+      "sha256": "c244a7668126b48f779ff2d5d5bd1501ba75a2cbaf18344974caed752e32715b",
+      "size": 60941
     },
     {
       "path": "functions/runner-version.ts",
@@ -1469,8 +1469,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "76b506e6cdf2ae4d80a0d1bea885408a40947703bf2c71d4dce7ad38ed966672",
-      "size": 17654
+      "sha256": "67cce71efb553171128086d922898190f6ccebb48d8ce1dde820deb0de6dbef6",
+      "size": 17956
     },
     {
       "path": "tools/device-read.cli.json",
@@ -1489,8 +1489,8 @@
     },
     {
       "path": "tools/download-returns.ts",
-      "sha256": "c6c878a2376f1e45ad0c33c2cba1f607d6fe08480a8d35e1995b09cddb3b5161",
-      "size": 29185
+      "sha256": "33ed29b8c468477c11bbd664ffdf46d270509c9a2605fe60fcca9276b1179d36",
+      "size": 29908
     },
     {
       "path": "tools/download-run.cli.json",
@@ -1584,8 +1584,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "44e853e0ddf4e0e5c93cf3cae35cbcb8a54232a024e22db4ab96169d5e532d2d",
-      "size": 338464
+      "sha256": "036b00330214b82d2cc35a6a6f9cbbb5d517c3425e3c8f42666744df8c7854e7",
+      "size": 343896
     },
     {
       "path": "tools/plan-fields.md",
@@ -1604,8 +1604,8 @@
     },
     {
       "path": "tools/restart.md",
-      "sha256": "9e25c68e29049c96642ae568fb99f40bf890fb673ac9a418a762176893d4c674",
-      "size": 3032
+      "sha256": "e6be341412ac8c0086c2ad35516d660975966633c6a2089ac512a0aa9b3555a2",
+      "size": 3372
     },
     {
       "path": "tools/rework-inputs.ts",
@@ -1659,8 +1659,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "a8185d87998265c88c54010d0a348c9d47605a720586122429377822f060e054",
-      "size": 93506
+      "sha256": "616e9d29f1c63f9931bed98ea33cee8e77478ff239d2a70d4888d855ef30ca48",
+      "size": 96516
     }
   ]
 }

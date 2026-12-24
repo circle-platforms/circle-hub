@@ -308,7 +308,13 @@ test('--wait gives up at its limit, and sooner when the run shows no job at all,
   const frozen = await hub(pending, []); t.after(frozen.close);
   const unresolved = await run(frozen.url, join(dir, 'frozen'), ['--wait', '50'], clock());
   assert.equal(unresolved.code, 75);
-  assert.deepEqual(JSON.parse(unresolved.stdout).metadata.ended, ['unknown']);
+  assert.deepEqual([JSON.parse(unresolved.stdout).metadata.ended, JSON.parse(unresolved.stdout).metadata.outcome_unknown], [['unknown'], [pending.jobs[0]!.job]]);
+  assert.match(unresolved.stderr, /暂时不可用：测试执行的结果未知，设备输出没有取回。请管理员在 Hub 上处置这次测试执行，处置后用同一命令读取。/, 'waiting on is of no use for a run that waits for the administrator');
+  // A job is held as well between its dispatch and the first word of the executor. That one is on its way.
+  const held = running(); Object.assign(held.jobs[0]!, { frozen: true });
+  const sent = await hub(held, []); t.after(sent.close);
+  const way = await run(sent.url, join(dir, 'held'), ['--wait', '50'], clock());
+  assert.deepEqual([way.code, JSON.parse(way.stdout).metadata.ended, 'outcome_unknown' in JSON.parse(way.stdout).metadata], [75, ['running'], false]);
   await assert.rejects(readFile(join(dir, 'frozen', 'index.json')), { code: 'ENOENT' });
   const none = await hub(undispatched, []); t.after(none.close);
   const idle = clock(), absent = await run(none.url, join(dir, 'b'), ['--wait', '3600'], idle);
@@ -378,6 +384,27 @@ test('run31 not-dispatched downloads expose the outcome, reason and next action 
   assert.deepEqual(summary.outcomes, { not_dispatched: 1 });
   assert.match(summary.message, /^有 1 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写：按 missing_facts 的原因和下一步处理/);
   assert.equal(summary.missing_facts[0].next_action, '由测试环境管理员恢复后重开');
+});
+
+test('a workbook that the executor turned down is no run on the devices, and one that an administrator settled without a result is one that came to no conclusion for each of its cases', async (t) => {
+  const read = async (change: object) => {
+    const answer = jobs(); Object.assign(answer.jobs[0]!, { rows: null, device_return: null, ...change });
+    const h = await hub(answer, []); t.after(h.close);
+    const out = join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'), result = await run(h.url, out, ['--wait', '50'], clock());
+    assert.equal(result.code, 0, result.stderr);
+    return { index: JSON.parse(await readFile(join(out, 'index.json'), 'utf8')).jobs[0], said: JSON.parse(result.stdout).response };
+  };
+  // The Hub gives no fact of its own for these two: who mends what is said here.
+  for (const [outcome, fact] of [['target_rejected', { fact: '执行器没有接收这份自动化用例 Excel', next_action: '请管理员在 Hub 上查看执行器拒绝的原因，并处理执行器' }], ['proven_not_executed', { fact: '执行器没有执行这份自动化用例 Excel', next_action: '请管理员在 Hub 上查看执行器没有执行的原因，并处理执行器' }]] as const) {
+    const { index, said } = await read({ outcome });
+    assert.deepEqual([index.outcome, index.missing_facts, said.unsent, said.missing_facts, said.verdicts], [outcome, [fact], 1, [fact], {}]);
+    assert.match(said.message, /^有 1 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写：按 missing_facts 的原因和下一步处理/);
+    // What the Hub says of it itself comes first.
+    assert.deepEqual((await read({ outcome, missing_facts: [{ fact: '合成：Hub 自己的原因', next_action: '合成：下一步' }] })).said.missing_facts, [{ fact: '合成：Hub 自己的原因', next_action: '合成：下一步' }]);
+  }
+  const { index, said } = await read({ outcome: 'unknown', frozen: false });
+  assert.deepEqual([said.verdicts, 'unsent' in said, index.rows.map((row: { item: string; verdict: string; log: string | null }) => [row.item, row.verdict, row.log])], [{ none: 2 }, false, [['990000000000000301', 'none', null], ['990000000000000302', 'none', null]]]);
+  assert.equal(said.message, '这一轮测试执行 2 条里 2 条的报告不完整、没有得出结论');
 });
 
 test('the answer names the outcome: all passed, failed rows, incomplete reports, nothing while a job runs', async (t) => {

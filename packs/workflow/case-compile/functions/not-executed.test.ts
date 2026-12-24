@@ -161,3 +161,20 @@ test('a case the pipeline left out before a plan of it was accepted is delivered
   assert.equal(delivery.caseDisposition(settled), 'quarantined');
   assert.deepEqual(delivery.rootCause(input, { ...settled, claims_by_program: delivery.programTexts(input.notes.cases[B]!) }), { sentence: '没有写出能通过检查的自动化用例。', by: 'program' });
 });
+
+test('a job that put nothing on a device is told apart from one whose outcome is unknown, and one that an administrator settled has a row without a verdict for each of its cases', () => {
+  const run = 'run_01' + 'a'.repeat(24), exported = (over: object) => delivery.parseRunJobs({ schema: 'run-jobs@1', run, jobs: [{ job: 'j'.repeat(64), verification_run: run, plan_run: 'run_01' + 'b'.repeat(24), items: [A, B], sha256: 'd'.repeat(64), ended: 'done', outcome: 'effective', frozen: false, result: null, device_return: null, rows: null, ...over }] }, run);
+  for (const outcome of ['not_dispatched', 'target_rejected', 'proven_not_executed']) {
+    const jobs = exported({ outcome });
+    assert.deepEqual([delivery.neverReachedBed(run, jobs), delivery.unsentOf(run, jobs).by_executor, delivery.unsentOf(run, jobs).missing_facts.length], outcome === 'not_dispatched' ? [true, undefined, 0] : [true, true, 1], outcome);
+  }
+  const UNKNOWN = { fact: '测试执行的结果未知', next_action: '请管理员在 Hub 上处置这次测试执行，处置后再生成交付报告' };
+  // Between its dispatch and the first word of the executor a job is held too: it has not ended.
+  for (const [over, told] of [[{ ended: null, frozen: true }, { fact: '测试执行还没有结束，请等结束后生成交付报告' }], [{ ended: 'unknown', frozen: true, outcome: 'unknown' }, UNKNOWN], [{ frozen: true, outcome: 'unknown' }, UNKNOWN]] as const) {
+    assert.equal(delivery.neverReachedBed(run, exported(over)), false);
+    assert.throws(() => delivery.settledDispatch(run, exported(over)), told, JSON.stringify(over));
+  }
+  const settled = delivery.settledDispatch(run, exported({ outcome: 'unknown' }));
+  assert.deepEqual(settled.rows, [A, B].map((item) => ({ item, verdict: 'none', missing_fact: '测试执行的结果未知，管理员已经处置，没有逐条结果' })));
+  assert.deepEqual(delivery.assemble([A, B], [settled], { combineDisjointPasses: false }).cases.map((one) => [one.autoid, one.status]), [[A, 'unsettled'], [B, 'unsettled']]);
+});

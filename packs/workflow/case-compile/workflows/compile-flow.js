@@ -438,6 +438,8 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
   throw failure(WORD.unavailable, '脚本合并超过 ' + MERGE_STEPS_MAX + ' 步仍未完成', again)
 }
 
+// A device run of which the Hub does not know what came of it. It holds the test environment until an administrator settles it: no other run of the compile is sent before that, in whichever launch.
+const UNKNOWN_OUTCOME = '测试执行的结果未知，Hub 没有查清它在设备上做到了哪一步', SETTLE = '请管理员在 Hub 上处置这次测试执行', HELD = '处置以前这套测试环境不能再执行测试'
 /** `halted`: whether the launch is ending. It then waits for no further slice (null), and the next launch fetches the returns. */
 async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted = () => false) {
   phase('测试执行')
@@ -453,11 +455,13 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted 
       op.error?.code === EX.TEMPFAIL && metadata?.schema === 'device-returns-operation@1' &&
       metadata.run === run && Array.isArray(metadata.ended) && metadata.ended.includes('running')
     if (ran.rejected || ran.timedOut || ran.code !== EX.TEMPFAIL || !running) {
-      const stop = toolStop(ran, 'download-returns.ts', again)
+      const lost = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.outcome_unknown) ? metadata.outcome_unknown : []
+      const stop = lost.length ? failure(WORD.unavailable, UNKNOWN_OUTCOME + '，作业编号 ' + lost.join('、'), SETTLE + '，处置后' + again + '。' + HELD) : toolStop(ran, 'download-returns.ts', again)
+      stop.lost = lost.length > 0
       stop.noJob = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.ended) && metadata.ended.length === 0
       // What the tool said where no job is known to be at work: it came to nothing, never was, or cannot be read. A command the client did not run says nothing of it, and neither does one read
       // that failed after this launch has seen the job at work: the next launch asks again.
-      if (!ran.rejected && !seen && !(Array.isArray(metadata?.ended) && metadata.ended.includes('running'))) stop.over = String(op?.error?.message || firstLine(ran.output) || '退出码 ' + ran.code)
+      if (!ran.rejected && !seen && !(Array.isArray(metadata?.ended) && metadata.ended.includes('running'))) stop.over = lost.length ? UNKNOWN_OUTCOME + '；' + SETTLE + '，' + HELD : String(op?.error?.message || firstLine(ran.output) || '退出码 ' + ran.code)
       throw stop
     }
     if (halted()) return null
@@ -671,6 +675,17 @@ async function nothingDelivered(pos) {
   }
 }
 
+// Every case of the compile is out until the user decides on it. The compile is not over, and no delivery says why each did not pass: the stop does, and where the workflow reads a decision.
+const DECIDED_NEXT = '再启动 compile-flow（参数不变），它照您的决定重新编写', DECISIONS_ASKED = 20
+function askForDecisions(all) {
+  const cases = all.filter((c) => !c.decided), lines = cases.slice(0, DECISIONS_ASKED).map((c) => '- ' + c.autoid + ' ' + c.title + '：' + c.cause)
+  if (!cases.length) return new Stop({ status: 'stopped', reason: sentence('没有别的用例可以接着编译，' + all.length + ' 条测试用例的决定您都写好了') + sentence(DECIDED_NEXT) })
+  return new Stop({ status: 'stopped', reason: [
+    '没有别的用例可以接着编译，' + cases.length + ' 条测试用例都要您决定：', ...lines, ...(cases.length > lines.length ? ['另有 ' + (cases.length - lines.length) + ' 条。'] : []), '这些原因没有经过人工确认。',
+    '请在工作目录的 scope.md 里给每条用例单独写一节：标题写“## 用例 ' + cases[0].autoid + '”，编号换成那条用例的；下面另起一行，写“用户决定：”和您的决定。写好后' + DECIDED_NEXT + '。测试环境的预订还留着，不再编译时请要求释放。',
+  ].join('\n') })
+}
+
 const pendingResidueChecks = (g, s) => (s.residue_checks?.checks ?? []).filter((c) => !g.cp.idempotency[idemKey(s.merge.run ?? s.plan_run, 'residue_check', c.device + ':' + c.line)])
 const residueSummary = (g, s) => { const k = (s.merge.run ?? s.plan_run) + ':residue_check:', d = Object.entries(g.cp.idempotency).filter(([x]) => x.startsWith(k)).map(([, v]) => String(v)); return d.length ? '；已只读检查设备残留：' + d.join('，') : '' }
 // The step the returns of the batch the round is at are waiting for.
@@ -681,12 +696,13 @@ function returnsStep(g, s) {
   // The plans went in again for this returns directory, by a start again or by the flow itself: what comes of it is read first.
   return s.returns.unsent && g.cp.stopped_unsent[s.merge.run] !== s.returns.dir && g.cp.unsent_tries[s.merge.run]?.dir !== s.returns.dir ? 'handle_unsent' : 'wait_returns'
 }
-/** The merge runs that the Hub has made no job of, as this launch has read. */
-const NO_JOB = new Set()
+/** The merge runs that the Hub has made no job of, and those whose job it has lost sight of, as this launch has read. */
+const NO_JOB = new Set(), LOST_JOB = new Set()
 /** What people are told of a batch that has gone to the devices and whose returns are not here, where the launch ends beside it. Null where there is none, or where the files cannot be read any more. */
 async function batchOut(g) {
   const s = (await readPosition().catch(() => null))?.state, sent = s?.merge.run ?? s?.merge.started
-  return sent && !NO_JOB.has(sent) && !s.returns.done && returnsStep(g, s) === 'wait_returns' ? '第 ' + (s.merge.batch ?? 1) + ' 批已经提交测试执行，结果还没有取回，可能还在设备上执行；下次启动会取回结果' : null
+  if (!sent || NO_JOB.has(sent) || s.returns.done || returnsStep(g, s) !== 'wait_returns') return null
+  return '第 ' + (s.merge.batch ?? 1) + ' 批' + (LOST_JOB.has(sent) ? UNKNOWN_OUTCOME + '；' + SETTLE + '，' + HELD : '已经提交测试执行，结果还没有取回，可能还在设备上执行；下次启动会取回结果')
 }
 const NEXT_SELF = { next: 'load_position' }
 const EDGES = {
@@ -719,7 +735,7 @@ async function inputsNow() {
 async function compile() {
   if (ctx.stop) return stopCompile()
   phase('创建运行')
-  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [], resumeJudge: [], waitingAsked: false, unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 } }
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [], resumeJudge: [], waitingAsked: false, takenUp: false, unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 } }
   /** The folder of the plans of a merge: the one it was begun with, or a new one with the plans that are ready now. `meanwhile`: others are still written. */
   async function plansFor(g, s, meanwhile = false) {
     const resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
@@ -833,8 +849,9 @@ async function compile() {
         log('这份编译用的资料已经更新（' + changedWords(g) + '）。有一批用例的测试执行结果还没有取回：先取回，再接着做')
         try { await waitReturns(at, sent) }
         catch (error) {
-          // The Hub shows a job it has lost sight of as running until an administrator takes it up. A launch that has used up its wait stops, as in any round, but only once: no batch measured took more than 34 minutes.
-          const waited = idemKey(sent, 'renewal_wait', at.returns.dir), stops = error?.usedUp && !Object.hasOwn(g.cp.idempotency, waited)
+          // The Hub shows a job it has lost sight of as running, or as one whose outcome it does not know, until an administrator takes it up. A launch that has used up its wait, or is told so, stops as in any round, but only
+          // once: no batch measured took more than 34 minutes.
+          const waited = idemKey(sent, 'renewal_wait', at.returns.dir), stops = (error?.usedUp || error?.lost) && !Object.hasOwn(g.cp.idempotency, waited)
           if (stops) { g.cp.idempotency[waited] = error.over; await saveCheckpoint(g.cp); g.dirty = false }
           if (stops || !error?.over) throw error
           log('这一批没有结果可取，不再等，接着做：' + clip(error.over, 300))
@@ -876,7 +893,8 @@ async function compile() {
       // What passed before a renewal does not run in this round. The run for delivery has it in its workbook, and verifies it there.
       if (!out && (s.stopped.length || s.counts.passed_already || s.counts.left_over)) return { event: 'reopen_stopped' }
       // The others have ended: what waits for an answer or a judgement is taken up again first, and so is a ruling of the user on a case that is out for another reason, once in a launch.
-      const over = { event: (s.waiting?.length || s.ruled_since?.length) && !g.waitingAsked ? 'reopen_waiting' : 'deliver' }
+      // Where nobody answered, those that wait are left for the next launch, but not what the user has decided since the last one.
+      const decided = s.ruled_since?.length || s.waiting?.some((c) => c.decided), over = { event: !g.takenUp && (decided || s.waiting?.length && !g.waitingAsked) ? 'reopen_waiting' : 'deliver' }
       // Nothing left to deliver, or every workbook of what is left has passed as a whole.
       if (s.counts.ready === 0 || s.counts.in_run === 0) return over
       if (s.unjudged) return { event: 'take_apart' }
@@ -918,11 +936,11 @@ async function compile() {
     // A run that cannot be opened now (the booking is over, the Hub does not answer) holds back nothing: the others are delivered, and the next launch takes these up again.
     async reopen_waiting(g) {
       const s = g.pos.state, waiting = s.waiting ?? [], recorded = (g.pos.opened.record ?? {}).booking
-      g.waitingAsked = true; g.lastMark = ''
+      g.waitingAsked = g.takenUp = true; g.lastMark = ''
       // Those that brought no answer in this launch when they had been taken up already are for the next one.
       if (!s.ruled_since?.length && waiting.every((c) => g.unanswered[c.k] > 1)) return { event: 'next' }
       try { log((await pipeline(['reopen --state ' + q(ctx.state), '--open ' + q(s.open), '--waiting yes', ...launchBooking(recorded)].join(' '), '接着做先前留下的用例', s.judge, opening)).message) }
-      catch (error) { if (!(error instanceof Stop)) throw error; log('先前留下的 ' + waiting.length + ' 条这次没有接着做：' + clip(error.message.split('。')[0], 300)) }
+      catch (error) { if (!(error instanceof Stop)) throw error; g.notTakenUp = error; log('先前留下的 ' + waiting.length + ' 条这次没有接着做：' + clip(error.message.split('。')[0], 300)) }
       return { event: 'next' }
     },
     async merge_step(g) {
@@ -932,7 +950,7 @@ async function compile() {
         if (refusedFile) return { event: 'next' }
         for (const item of new Set(refused.cases.map((r) => String(r.item)))) {
           const words = refused.cases.filter((r) => String(r.item) === item).map((r) => r.words).join('；')
-          await pipeline('stop-case --state ' + q(ctx.state) + ' --case ' + q(item) + ' --reason ' + q(safe('Hub 脚本合并拒绝：' + words)), '记录脚本合并拒绝 ' + item)
+          await pipeline('stop-case --state ' + q(ctx.state) + ' --case ' + q(item) + ' --reason ' + q(safe(words)), '记录脚本合并拒绝 ' + item)
         }
         return { event: 'next' }
       }
@@ -948,13 +966,14 @@ async function compile() {
       try { waited = await waitReturns(s, undefined, undefined, g.halted) }
       catch (error) {
         if (error?.noJob) NO_JOB.add(s.merge.run)
+        if (error?.lost) LOST_JOB.add(s.merge.run)
         // The Hub refused the dispatch before it made a job of it: the next launch hands the plans in again, as after a refused job.
         if (error?.noJob && !g.meanwhile) { g.cp.stopped_unsent[s.merge.run] = s.returns.dir; delete g.cp.relaunch_resubmits[s.merge.run]; g.dirty = false; await saveCheckpoint(g.cp) }
         throw error
       }
       finally { await ahead }
       if (waited === null) return { event: 'next' }
-      const unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
+      const unsentOnly = Number(waited?.unsent ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
       g.lastUnsent = unsentOnly ? waited : null
       if (!unsentOnly) {
         g.cp.idempotency[idemKey(s.merge.run, 'returns', s.returns.dir)] = 'effective'; g.dirty = true
@@ -1020,6 +1039,9 @@ async function compile() {
     async deliver(g) {
       const s = g.pos.state
       const empty = s.counts.ready === 0 && s.merge_runs.length === 0
+      // Nothing can be delivered. What the user has decided on has been taken up before this step, unless no run could be opened for it: then the user is told why.
+      if ((empty || s.undecided) && !ctx.part && g.notTakenUp && s.waiting?.some((c) => c.decided)) throw g.notTakenUp
+      if (s.undecided && !ctx.part) throw askForDecisions(s.undecided)
       // Nothing can be delivered, and some cases wait for a judgement: the compile is not over, and it keeps its booking for the launch that takes them up. A scope gives way to the next one.
       const refusedCall = (s.waiting ?? []).map((c) => g.refusedCalls[c.k]).find(Boolean)
       if (empty && s.waiting?.length && !ctx.part) throw failure(WORD.unavailable, '没有可以交付的用例，其中 ' + s.waiting.length + ' 条还没有得到回答或判断（' + clip(s.waiting[0].reason, 400) + (refusedCall ? '；' + clip(refusedCall, 300) : '') + '）', '原因消除后' + again)
@@ -1030,7 +1052,7 @@ async function compile() {
       }
       if (!ctx.part) return { terminal: result }
       await pipeline('finish-scope --state ' + q(ctx.state) + ' --open ' + q(root.open) + (empty ? '' : ' --out ' + q(s.delivery.dir) + ' --result ' + q(result.receipt)), '登记编译范围的交付')
-      g.cpSynced = false; g.dirty = false; g.lastMark = ''; g.lastUnsent = null; g.waitingAsked = false
+      g.cpSynced = false; g.dirty = false; g.lastMark = ''; g.lastUnsent = null; g.waitingAsked = g.takenUp = false
       return { event: 'next' }
     },
   }

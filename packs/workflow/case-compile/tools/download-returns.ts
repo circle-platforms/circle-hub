@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, settledDispatch, neverReachedBed, unexecutedRows, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
+import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, reachedNoDevice, settledDispatch, neverReachedBed, unexecutedRows, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import {
   DEFAULT_TIMING,
@@ -125,11 +125,14 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       let unhinted = 0;
       let pollAttempts = 1;
       let lastPollFailure: { reason: string; status?: number; code?: string } | null = null;
+      // Jobs of which the Hub does not know what they came to on the devices. It asks the executor for a while, and what it cannot find out waits for an administrator, however long this tool waits.
+      const outcomeUnknown = (): string[] => (jobs.some((job) => job.ended === null) ? [] : jobs.filter((job) => job.ended === 'unknown' || job.frozen).map((job) => job.job));
       const inProgressMeta = (elapsedMs: number) => ({
         schema: 'device-returns-operation@1',
         run: args.run,
         waited_seconds: Math.round(elapsedMs / 1000),
         ended: jobs.map((job) => job.ended ?? 'running'),
+        ...(outcomeUnknown().length ? { outcome_unknown: outcomeUnknown() } : {}),
         ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
       });
       // Marked as waiting, as open-compile.ts marks its lines: the client puts it before the answer, and without the mark every stop at a failed wait gave it as the reason.
@@ -138,7 +141,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       while (
         none() ||
         jobs.some((job) => job.ended !== 'done' || job.frozen) ||
-        (pendingRetryAfterMs !== null && jobs.every((job) => job.outcome === 'not_dispatched'))
+        (pendingRetryAfterMs !== null && jobs.every((job) => reachedNoDevice(job.outcome)))
       ) {
         const now = timing.now();
         if (jobs.length && none() && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) break;
@@ -155,8 +158,8 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
               name: opName, done: false, metadata: inProgressMeta(now - started), error: { code: SYSEXITS.EX_UNAVAILABLE, message: fact },
             }, SYSEXITS.EX_UNAVAILABLE);
           }
-          const fact = `等了 ${wait} 秒，测试执行还没有结束，设备输出尚未保存`;
-          throw new OperationTimeoutError(fact, '用同一命令继续等待', {
+          const unknown = outcomeUnknown().length > 0, fact = unknown ? '测试执行的结果未知，设备输出没有取回' : `等了 ${wait} 秒，测试执行还没有结束，设备输出尚未保存`;
+          throw new OperationTimeoutError(fact, unknown ? '请管理员在 Hub 上处置这次测试执行，处置后用同一命令读取' : '用同一命令继续等待', {
             name: opName, done: false, metadata: inProgressMeta(now - started), error: { code: SYSEXITS.EX_TEMPFAIL, message: fact },
           }, SYSEXITS.EX_TEMPFAIL);
         }
@@ -344,7 +347,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
     const ended = jobs.map((job) => job.ended ?? 'running');
     const outcomes: Record<string, number> = {};
     for (const job of jobs) outcomes[job.outcome] = (outcomes[job.outcome] ?? 0) + 1;
-    const unsent = jobs.filter(job => job.outcome === 'not_dispatched');
+    const unsent = jobs.filter(job => reachedNoDevice(job.outcome));
     const missing = unsent.flatMap(job => job.missing_facts ?? []);
     const ran = ranJob(index);
     const next = roundStatus({ unsent: unsent.length, ended: jobs.every((job) => job.ended === 'done'), rows: (ran?.rows ?? []) as Array<Record<string, unknown>> });
@@ -361,7 +364,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
       },
       response: {
-        outcomes, missing_facts: missing, ...(next ? { message: next } : {}), run: args.run, out: resolve(args.out),
+        outcomes, ...(unsent.length ? { unsent: unsent.length } : {}), missing_facts: missing, ...(next ? { message: next } : {}), run: args.run, out: resolve(args.out),
         jobs: jobs.length, ended, verdicts, files: outputs.length, withheld, syntax_rejected: refused, execution_refused: unexecuted,
         ...(unreached ? { not_executed: unreached } : {}), ...(aborted ? { aborted } : {}), pass_review: passReview,
       },
