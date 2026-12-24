@@ -347,7 +347,7 @@ function commandPlaces(source: LookupSource, index: Index, head: string, longer:
   return out;
 }
 
-/** Of 222 commands that the briefs of one compile named, 44 had no undo in the tree, and seven writers thought 53,000 characters on whether they had to write one. */
+/** At 44 of the 222 places where the briefs of one compile told the undo of a command there was none in the tree, for four commands in all, and seven writers thought 53,000 characters on whether they had to write one. */
 const CLEARED = 'the executor clears it by itself';
 const isCleared = (source: Pick<LookupSource, 'cleared'>, line: string): boolean => source.cleared?.some((start) => line.startsWith(start)) === true;
 
