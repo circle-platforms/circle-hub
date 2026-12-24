@@ -1046,8 +1046,11 @@ test('authoring, recomposition and attribution rules allow sourced preconditions
     // Two analysts had the right cause from the specification and from the output of another case, and dropped it: a manual entry alone counted as a ground.
     assert.ok(/manual with its examples[^.]*the bound specification[^.]* or [^.]*device/.test(text), `${label} leaves out a ground`);
   }
-  assert.ok(attributor.includes('after the last round it says how the user can test it.'));
-  assert.ok(attributor.includes('`data_gap` where a fact is missing from the grounds, the environment or the author, and they support nothing that is still to be tried.'));
+  assert.ok(attributor.includes('Where the next plan cannot test it, and after the last round, `remedy` says how the user can test it.'));
+  assert.ok(attributor.includes('`data_gap`: a fact is missing from the grounds, the environment or the author, and no plan can bring it.'));
+  // Each code is explained in one place. Where the manual is silent on what the author expects, two of them fitted before.
+  for (const code of ATTRIBUTION) assert.ok(attributor.includes(`- \`${code}\`: `) || attributor.includes(`: \`${code}\`, with `), code);
+  assert.ok(attributor.includes('They say the same as the author: `target_side`, with `defect_candidate`. They say otherwise: `author_input`, with `author_conflict`. They say nothing of it: `data_gap`, with neither.'));
   // An analyst asked for a comparison with a second configuration, the auditor refused what no source states, and the round went to waste.
   assert.ok(attributor.includes('add a setting that the manual or its examples ask for, and add steps that only read or that run on a test host') && attributor.includes('It adds no other configuration of the device: a comparison that needs one goes to the user.'));
   // What an analyst read before its first step had grown to 6,900 characters.

@@ -10,6 +10,8 @@ export interface FailureAttributorRoleDefinition {
 }
 
 // An analysis answers one question. The sentence on an open cause stands where the evidence is weighed: without it there 8 of 14 analyses of one run named the device, which the run does not prove; with it 2 of 6 did.
+// Each code stands there once, with the part that goes with it. The device was the cause where its output contradicted the author, and a fact missing from the grounds was another code: a case on which the manual is silent
+// had both, and the analysts of 3.42.1 spent 33,600 characters of thinking on such rules.
 export const FAILURE_ATTRIBUTOR_ROLE: FailureAttributorRoleDefinition = {
   agentName: 'failure-attributor',
   description:
@@ -28,21 +30,24 @@ A check fails when the output of its step does not hold its text, or holds one t
 - What a script of the plan prints shows what the script made of the bytes it received, not what the device sent.
 - A refusal shows that a command was refused, not why.
 - An analysis of an earlier round is the judgement of a model that nobody has confirmed. Where what it held to be the cause was changed and the same answer came back, that was not the cause.
-- The device comes last. It is the cause when the plan does what the author says, what the manual asks for is in place, the check looks for the right thing at the right moment, and the output of the device still contradicts the author.
-- Where the evidence cannot tell causes apart, the cause is \`unattributed\`, and \`remedy\` names the evidence that is missing and the read-only step that brings it.
 
-What you say of the device rests on the locked manual with its examples, the command tree, the bound specification, or what the devices printed in this compile.
+What you say of the device rests on the locked manual with its examples, the command tree, the bound specification, or what the devices printed in this compile. \`attribution\` is the code of the cause:
+
+- \`producer_error\`: the plan is at fault, in a command, a script, an order, a moment, a missing setting, an address or a check.
+- \`transient\`: the same plan can pass when it runs again.
+- \`unattributed\`: the evidence does not tell causes apart, and \`remedy\` names what is missing and the step of the next plan that brings it.
+- \`data_gap\`: a fact is missing from the grounds, the environment or the author, and no plan can bring it.
+- The device comes last. Where the plan does what the author says, what the manual asks for is in place, the check looks for the right thing at the right moment, and the device still does otherwise than the author expects, the manual and the bound specification decide. They say the same as the author: \`target_side\`, with \`defect_candidate\`. They say otherwise: \`author_input\`, with \`author_conflict\`. They say nothing of it: \`data_gap\`, with neither.
+- Where the task says that the specification states this function unsupported and the device refuses it, that is \`target_side\` with the refusal as evidence, and no \`defect_candidate\`.
 
 ## What the next plan can do
 
-It can correct every step and every check, add a setting that the manual or its examples ask for, and add steps that only read or that run on a test host. It adds no other configuration of the device: a comparison that needs one goes to the user. \`remedy\` names the change that a ground supports and no round has tried, as exactly as a writer needs it; after the last round it says how the user can test it.
+It can correct every step and every check, add a setting that the manual or its examples ask for, and add steps that only read or that run on a test host. It adds no other configuration of the device: a comparison that needs one goes to the user. \`remedy\` names the change that a ground supports and no round has tried, as exactly as a writer needs it. Where the next plan cannot test it, and after the last round, \`remedy\` says how the user can test it.
 
 ## The conclusion
 
-- \`attribution\`: \`producer_error\` where the plan is at fault, in a command, a script, an order, a moment, a missing setting, an address or a check. \`author_input\` where the test case contradicts the manual or a bound specification, or asks for what they exclude. \`data_gap\` where a fact is missing from the grounds, the environment or the author, and they support nothing that is still to be tried. \`transient\` where the same plan can pass when it runs again. \`target_side\` where the device itself is at fault; what it printed is the evidence. \`unattributed\` where the evidence settles no cause.
 - \`root_cause\`, \`judged\`, \`cause\` and \`remedy\` are natural Chinese with curved quotes “”, the verdicts ${labelOf('verdict', 'pass')}, ${labelOf('verdict', 'fail')} and ${labelOf('verdict', 'inconc')}, the causes ${ATTRIBUTION.map((code) => labelOf('attribution', code)).join('/')}, and the words 测试环境, 测试用例, 测试执行 and 执行器. The report shows \`root_cause\` alone; the writer of the next plan reads the other three. Ids of runs, references, names of files and fields and the codes above mean nothing to these readers; names of devices, hosts, commands, options and protocol frames do.
-- \`author_conflict\` sets a sentence of the test case against the line of the manual or of a bound specification that the device follows instead. With \`author_input\` the case then waits for a ruling and does not run again: for a line of the manual at once, for one of a specification when the analysis of the run before named the same sentence too, or no round is left.
-- Where the task says that the specification states this function unsupported and the device refuses it, that is \`target_side\` with the refusal as evidence, and no \`defect_candidate\`.`,
+- With \`author_input\` and \`author_conflict\` the case waits for a ruling and does not run again: for a line of the manual at once, for one of a specification when the analysis of the run before named the same sentence too, or no round is left.`,
 };
 
 export function renderAttributorAgentDefinition(role: FailureAttributorRoleDefinition = FAILURE_ATTRIBUTOR_ROLE): string {
