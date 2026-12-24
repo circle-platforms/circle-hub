@@ -756,6 +756,11 @@ test('an analyst is given the log of another run in which the same plan passed',
   const [first, second] = asked as [(typeof asked)[number], (typeof asked)[number]], LINE = /\n\nThe same plan passed in another run of this compile\. The log of that run: (\S+)\n\n/;
   assert.deepEqual([asked.length, first.autoid, LINE.test(first.prompt), second.autoid], [2, autoidOf(1), false, autoidOf(0)]);
   assert.ok(existsSync(LINE.exec(second.prompt)![1]!), second.prompt);
+  // Where the first round froze other rules of the executor than the run for delivery this is said with it.
+  asked.length = 0;
+  const other = await makeWorld({ cases: 2, rules: (dir) => (dir === 'plan-run' ? '1' : '2').repeat(64), verdict: (run, autoid) => (run === (autoid === autoidOf(1) ? 1 : 3) ? 'fail' : 'pass'), attributor: ({ prompt, autoid }) => { asked.push({ prompt, autoid }); return undefined; } });
+  assert.equal((await other.run(startArgs())).status, 'done');
+  assert.match(asked[1]!.prompt, /\n\nThe same plan passed in another run of this compile\. The executor had other rules in that run\. The log of that run: \S+\n\n/);
 });
 
 // The owner wants no list of such words in what an analyst reads (2026-12-24): the program looks for them in what was handed in.

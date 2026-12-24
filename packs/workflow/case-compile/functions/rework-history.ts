@@ -95,7 +95,7 @@ export interface DeviceReturnEvidence {
 }
 export interface HubAnswerNotices { acceptanceParsed: boolean; acceptance: Acceptance | null; refusals: GateRefusalItem[]; acceptedNotices: GateRefusalItem[] }
 export interface PriorRoundRecord {
-  round: number; planSource?: string; plan?: PriorPlanSnapshot | null; deviceEvidence?: DeviceReturnEvidence | null;
+  round: number; planSource?: string; plan?: PriorPlanSnapshot | null; deviceEvidence?: DeviceReturnEvidence | null; /** The executor has published other rules since the run of this round (executor-rules.ts). */ otherRules?: true;
   gateRefusals: GateRefusalItem[]; acceptedNotices?: GateRefusalItem[]; attribution?: PriorAttributionItem | null; errorSignatures: string[];
 }
 export interface StreakAnalysis {

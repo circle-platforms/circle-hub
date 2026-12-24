@@ -182,6 +182,20 @@ test('a run that passed between two rounds stands between them, and rounds that 
   assert.deepEqual(earlierRoundLines([], [], []), []);
 });
 
+test('the last run says that the executor has published other rules since, and the earlier ones once, behind the last of them that it holds for', () => {
+  const SINCE = '- Since then the executor has published other rules.', round = (n: number, otherRules?: true) => ({ ...record({}, {}), round: n, ...(otherRules ? { otherRules } : {}) }) as PriorRoundRecord;
+  assert.deepEqual([lastRoundLines({ record: round(2, true), log: null })[1], lastRoundLines({ record: round(2), log: null }).some((line) => line.includes('rules'))], ['The executor has published other rules since this run.', false]);
+  const told = (...of: Parameters<typeof earlierRoundLines>): string[] => earlierRoundLines(...of).slice(1).map((line) => /^- (?:Round \d|First a run|Then (?:a run|\d runs))/.exec(line)?.[0] ?? line);
+  assert.deepEqual(told([round(1, true), round(2, true), round(3)]), ['- Round 1', '- Round 2', SINCE, '- Round 3']);
+  assert.deepEqual(told([round(1, true), round(2, true)]), ['- Round 1', '- Round 2', SINCE]);
+  // Of a round whose rules cannot be read nothing is said, and what came before a run that it holds for came before the other rules too.
+  assert.deepEqual([told([round(1), round(2, true), round(3)]), told([round(1), round(2)])], [['- Round 1', '- Round 2', SINCE, '- Round 3'], ['- Round 1', '- Round 2']]);
+  // Of three runs that passed between two rounds the first two were made before.
+  const pass = (after: number, log: string, other_rules?: true) => ({ after, plan: '', log, ...(other_rules ? { other_rules } : {}) });
+  assert.deepEqual(told([round(1, true), round(2)], [], [pass(0, 'a', true), pass(1, 'b', true), pass(1, 'c', true), pass(1, 'd')]), ['- First a run', '- Round 1', '- Then 2 runs', SINCE, '- Then a run', '- Round 2']);
+  assert.deepEqual(told([], [], [pass(0, 'a', true), pass(0, 'b')]), ['- First a run', SINCE, '- Then a run']);
+});
+
 test('beside a run that passed stands what an audit found in its plan later, for a writer that would go back to it', () => {
   const failed = record({}, { logFile: 'r2/log.txt' }), passes = [{ after: 0, plan: 'r0/01.json', log: 'r0/returns-1/j/log.txt' }, { after: 1, plan: 'r3/01.json', log: 'r3/returns-1/j/log.txt' }, { after: 1, plan: 'r4/01.json', log: 'r4/returns-1/j/log.txt' }];
   const lines = (refused?: { in: string; why: string }): string[] => earlierRoundLines([failed], [], passes, refused).filter((line) => line.includes('passed on the device'));

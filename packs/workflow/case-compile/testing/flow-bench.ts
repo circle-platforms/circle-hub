@@ -109,6 +109,8 @@ export interface Options {
   stripped?: (autoid: string) => boolean;
   /** What the Hub says of the test hosts of the booking that it did not read when a run is opened. */
   unread?: () => string | undefined;
+  /** The digest of the contract of the executor that a plan run freezes, by the directory it is downloaded into. */
+  rules?: (dir: string) => string;
   /** The version of the pack that runs are opened under now, as the Hub writes it into run.json. */
   pack?: () => string;
   /** The group of a plan run, with the contract, the profile and the inventory it is bound to now: what the executor carries out is read from it. */
@@ -187,7 +189,7 @@ export async function makeWorld(options: Options = {}) {
     if (specification !== undefined && kind === 'recompose') {
       await mkdir(join(out, 'sources'), { recursive: true }); await writeFile(join(out, 'sources', 'evidence'), specification);
       await writeJson(join(out, 'references.json'), { run_reference: REFERENCE }); await writeJson(join(out, 'sources.json'), [{ slot: 'evidence', reference: specificationOf(specification), file: 'sources/evidence', media_type: 'text/markdown' }]);
-    } else if (specification !== undefined) await writeJson(join(out, 'sources.json'), [{ slot: 'recomposition_run', reference: REFERENCE, file: null }]);
+    } else if (kind === 'plan' && (specification !== undefined || options.rules)) await writeJson(join(out, 'sources.json'), [...(specification === undefined ? [] : [{ slot: 'recomposition_run', reference: REFERENCE, file: null }]), ...(options.rules ? [{ slot: 'contract', reference: 'src:' + options.rules(out), file: null, sha256: options.rules(out) }] : [])]);
     await writeJson(join(out, 'run.json'), { run, ...(options.pack ? { pack: options.pack() } : {}), ...(options.bound && kind === 'plan' ? { groups: [options.bound()] } : {}), ...(options.quoted ? { root: options.quoted.root } : {}), sources: Object.entries(DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] })) });
   };
 

@@ -33,6 +33,7 @@ import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-kno
 import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
 import { passesOfFailedPlans } from '../functions/same-plan.ts';
 import { compileRuns, newestVerdicts, printedNothing } from '../functions/device-runs.ts';
+import { otherRulesThan } from '../functions/executor-rules.ts';
 import { absentNote } from '../functions/output-trial.ts';
 import { checksOfRun, isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { gather, isAmong, isPlan, ownFile, planDigest, planText, spread, wholeBytes } from '../functions/plan-files.ts';
@@ -3936,14 +3937,16 @@ function batchNumber(value: string): number {
   return Number(value);
 }
 
-/** What the flow gives an analyst of a failed run beside its task: the log of another run of the compile in which the same plan passed. */
+/** What the flow gives an analyst of a failed run beside its task: the log of another run of the compile in which the same plan passed, and whether the executor had other rules in it. */
 async function forAnalysts<T extends LaunchPosition>(at: T, stateFile: string): Promise<T> {
   const rows = at.state === null ? [] : [...at.state.returns.rows, ...(at.state.returns.so_far ?? [])].filter((row) => row.failed && row.output && !at.state!.notes.have.includes(row.index));
   if (!rows.length) return at;
   const state = await readJson(stateFile) as PipelineState, passed = passesOfFailedPlans(state);
   for (const row of rows) {
-    const log = (await passed(state.cases.find((one) => one.autoid === row.autoid)!, row.returns))?.log;
-    if (log !== undefined) row.passed_log = log;
+    const found = await passed(state.cases.find((one) => one.autoid === row.autoid)!, row.returns);
+    if (found?.log === undefined) continue;
+    row.passed_log = found.log;
+    if (await (await otherRulesThan(row.plan_dir ?? state.plan_dir))(dirname(found.passed))) row.passed_other_rules = true;
   }
   return at;
 }

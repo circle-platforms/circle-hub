@@ -591,9 +591,9 @@ async function analyze(g, s, rows, meanwhile = false) {
   let noting = Promise.resolve()
   const analyseOne = async ({ row: r, prompt }) => {
     const label = '失败分析 ' + r.k
-    const before = r.whole?.before, passed = r.whole !== undefined
-      ? r.whole.cases + ' cases of this compile stood in one workbook in this run.' + (before ? ' The same plan passed before in a workbook of ' + before + (before === 1 ? ' case' : ' cases') + (r.passed_log === undefined ? '' : '. The log of that run: ' + r.passed_log) + '.' : '') + '\n\n'
-      : r.passed_log === undefined ? '' : 'The same plan passed in another run of this compile. The log of that run: ' + r.passed_log + '\n\n'
+    const before = r.whole?.before, rules = r.passed_other_rules ? ' The executor had other rules in that run.' : '', passed = r.whole !== undefined
+      ? r.whole.cases + ' cases of this compile stood in one workbook in this run.' + (before ? ' The same plan passed before in a workbook of ' + before + (before === 1 ? ' case.' : ' cases.') + rules + (r.passed_log === undefined ? '' : ' The log of that run: ' + r.passed_log + '.') : '') + '\n\n'
+      : r.passed_log === undefined ? '' : 'The same plan passed in another run of this compile.' + rules + ' The log of that run: ' + r.passed_log + '\n\n'
     const result = await invokeAgent(prompt + '\n\n' + passed + HAND_BACK, { agentType: ASK, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) })
     const note = (answer) => sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '正在保存 ' + r.k + ' 号的失败分析')
     let words

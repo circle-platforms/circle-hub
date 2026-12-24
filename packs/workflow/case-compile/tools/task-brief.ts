@@ -683,6 +683,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       priorNotesArg: options.priorNotes,
       ...(options.roundLimit === undefined ? {} : { roundLimit: parseRoundNumber(options.roundLimit) }),
       markers,
+      ...(runCtx ? { planRun: runCtx.directory } : {}),
     });
     priorRounds = loaded.rounds;
     streak = loaded.streak;
