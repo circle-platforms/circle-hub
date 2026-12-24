@@ -19,7 +19,7 @@ export function commandEchoIsolated(contract:RuntimeContract,object:string,metho
  return outputs.some((row:unknown)=>isRecord(row)&&row.object===object&&row.method===method&&row.command_echo===false);
 }
 const ECHOED_ROLES=['device_cli','host_shell','device_readonly_shell'];
-type Searched=Pick<PlanExpect,'text'|'op'|'operator'|'min'|'max'>;
+type Searched=Pick<PlanExpect,'text'|'operator'|'min'|'max'>&{op?:string};
 /** What the executor searches for where it searches with a pattern: the text of a check with its signs escaped, and beside it the number that the check asks for. */
 export function searchPattern(expect:Searched):string{const text=escapedLiteral(expect.text),number=numberCheck(expect);return number?numberPattern(number,text):text;}
 /** How often a pattern stands in a text as the executor counts it, with re.findall over the whole output: one behind the other, none over another. */

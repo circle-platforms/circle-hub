@@ -174,8 +174,9 @@ function scopeInput(number: number, cases: CaseOutcome[], pass: Dispatch | null,
 }
 const FAILED_NOT_RUN = { ordinal: 1, run: RUN(3), job: HEX('3'), plan_run: RUN(13), by: { item: C, step: 1 }, reason: 'r', next_action: 'n' };
 function scenario() {
-  const one = scopeInput(1, [outcomeOf(A, 'accepted', [history(1, 'pass', 1)]), outcomeOf(B, 'failed', [history(2, 'fail', 2)])], PASS, [C, D, E, X], { placedLast: { pass: [{ autoid: A, channels: [] }], unsuccessful: [] } });
+  const one = scopeInput(1, [outcomeOf(A, 'accepted', [history(1, 'pass', 1)]), outcomeOf(B, 'failed', [history(2, 'fail', 2)])], PASS, [C, D, E, X], { placedLast: { pass: [{ autoid: A, channels: [] }], unsuccessful: [] }, later_reads: { [A]: [{ step: 2, read: 3, of: 10, texts: 1 }] } });
   const two = scopeInput(2, [outcomeOf(C, 'accepted', [history(1, 'pass', 3)]), outcomeOf(D, 'failed', [history(2, 'fail', 4)], { not_executed: [FAILED_NOT_RUN] })], PASS_C, [A, B, E, X], {
+    later_reads: { [C]: [{ read: 4 }] },
     passAudit: { markers: null, read: 3, downgraded: 1, wordless: 2 }, placedLast: { pass: [], unsuccessful: [{ autoid: D, channels: [] }] }, repeats: { delivery: 'delivery-1', startedAt: null },
     unsent: [{ run: RUN(5), job: HEX('5'), plan_run: RUN(15), sha256: HEX('5'), items: [D], missing_facts: [] }],
   });
@@ -203,6 +204,7 @@ test('the inputs of the scopes become one: the cases in the order of the selecti
   assert.deepEqual(merged.assembly.unsuccessful, { items: [B, D], sources: { [B]: { plan_run: RUN(21), run: RUN(1) }, [D]: { plan_run: RUN(22), run: RUN(2) } } });
   assert.equal(merged.assembly.pass, PASS_C);
   assert.deepEqual(merged.assembly.passRuns, [PASS, PASS_C]);
+  assert.deepEqual(merged.later_reads, { [A]: [{ step: 2, read: 3, of: 10, texts: 1 }], [C]: [{ read: 4 }] });
   assert.deepEqual(merged.scope, { words: 'the scope words', cases: [A, B, C, D, E], outOfScope: [{ autoid: X, title: titles[X] }], totalCases: 6 });
   assert.deepEqual(Object.keys(merged.originals).sort(), [A, B, C, D, E, X].sort(), 'the titles of the cases outside the selection are kept as one delivery keeps them');
   assert.deepEqual(merged.originals[E], { title: titles[E], lines: [] }, 'the title of a case that was never written is the one the other scopes list for it');

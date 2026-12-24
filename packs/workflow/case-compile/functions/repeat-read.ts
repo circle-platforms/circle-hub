@@ -40,7 +40,7 @@ function timeoutOf(contract: RuntimeContract, step: PlanStep, given: unknown): n
 }
 /** A text that stands in an output so many times or more. No text is passed over, so an output with fewer of them is searched once and not in every way they can be counted. */
 const atLeast = (pattern: string, times: number): string => `^(?:(?:(?!${pattern}).)*${pattern}){${times}}`;
-type Wanted = Pick<PlanExpect, 'text' | 'op' | 'operator' | 'count' | 'min' | 'max'>;
+type Wanted = Pick<PlanExpect, 'text' | 'operator' | 'count' | 'min' | 'max'> & { op?: string };
 /** The pattern that is waited for, for the method searches with patterns alone. exact: the check compares blank for blank. */
 function waitedFor(expect: Wanted, exact: boolean): string {
   const text = exact ? literally(expect.text) : searchPattern(expect), pattern = expect.count === undefined ? text : atLeast(text, expect.count);
