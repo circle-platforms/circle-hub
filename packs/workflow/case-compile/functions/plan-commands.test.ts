@@ -61,12 +61,12 @@ test('each command that a plan cannot send is refused in the words of both reade
  const problemsOf=(line:string,catalog:unknown=COMMAND_CATALOG,more:Partial<ReturnType<typeof goodData>>={})=>{const data=goodData();data.steps[0]!.args=[line];return planCommands(contract,read.profile,{...data,...more},catalog).problems;};
  const line='widget health interval 60',open={...structuredClone(COMMAND_CATALOG),complete:true};delete open.entries[0].signatures[0].params[0].type;
  saidToBoth(problemsOf(line,null),['缺 Hub 按锁定根提供的 commands 目录；不能用用例身份或模型自报身份代替完整解析']);
- saidToBoth(problemsOf(line,{...COMMAND_CATALOG,covered_lines:[]}),['目录回执未覆盖这条完整计划命令；重新核验计划以取得锁定目录依据']);
+ saidToBoth(problemsOf(line,{...COMMAND_CATALOG,covered_lines:[]}),['目录回执未覆盖这条完整命令；重新检查自动化用例以取得锁定目录依据']);
  saidToBoth(problemsOf('widget health'),['不是锁定 /commands 完整语法可解析的命令；逐词、参数类型和完整消费均须满足']);
  saidToBoth(problemsOf(line,open),[`命令树中该参数的结构化类型或唯一完整签名尚未声明，涉及路径：${COMMAND_IDENTITIES[0]!.path}`]);
  const untyped=structuredClone(COMMAND_CATALOG);delete untyped.entries[0].signatures[0].params[0].native_type;
  saidToBoth(problemsOf(line,untyped),['完整签名缺类型、原始声明或唯一身份；下一步由目录生产器补结构声明后重核']);
- for(const [command_identities,chinese] of [['x','模型提交的可选命令身份声明不是列表'],[[{}],'模型提交的命令身份结构或类型化值不一致'],[[],'模型提交的命令身份不等于锁定目录对计划命令的完整解析']] as const)saidToBoth(problemsOf(line,COMMAND_CATALOG,{command_identities}),[chinese]);
+ for(const [command_identities,chinese] of [['x','模型提交的可选命令身份声明不是列表'],[[{}],'模型提交的命令身份结构或类型化值不一致'],[[],'模型提交的命令身份不等于锁定目录对自动化用例命令的完整解析']] as const)saidToBoth(problemsOf(line,COMMAND_CATALOG,{command_identities}),[chinese]);
  const lost=problemsOf(line,{...COMMAND_CATALOG,missing:'目录读取失败'});assert.deepEqual([lost[0]!.message,lost[0]!.english],['目录读取失败','目录读取失败'],'the reason why the catalog is missing is passed on in the words it came in');
 });
 
@@ -75,9 +75,9 @@ test('a command that its method, its session or the manual does not allow is ref
  const refused=(access:string[],level:string,method:string,allowed:string[])=>accessRefusal({refusedAccess:{rows:[{object:'D',method,access}]}} as any,{allowed:allowed.map(name=>({object:'D',method:name,parameters:{line:'device_cli'}}))} as any,catalog(level),identity,'D',method)!;
  const head=(level:string,method:string,basis:string)=>`命令“demo set”在锁定命令树里的级别是 ${level}，方法 ${method} 下发时所在的提示符不接受这一级别的命令（${basis}），设备会以语法错误拒绝；`;
  saidToBoth([refused(['CLI_LEVEL_CONFIG'],'CLI_LEVEL_CONFIG','cmd_enable',['cmd_enable','cmd_eng','cmd_config']),refused([],'CLI_LEVEL_ENGINEER','cmd_config',['cmd_config']),refused(['CLI_LEVEL_USER'],'CLI_LEVEL_USER','cmd_config',['cmd_config'])],[
-  head('CLI_LEVEL_CONFIG','cmd_enable','运行器合约 refused_access')+'这台设备上可以下发它的方法：cmd_config、cmd_eng',
-  head('CLI_LEVEL_ENGINEER','cmd_config','命令级别默认约束（CLI_LEVEL_ENGINEER 须走 cmd_eng）')+'这台设备的 profile.allowed 当前未开放 D.cmd_eng，不能下发 CLI_LEVEL_ENGINEER 级别命令；由合约或环境配置维护者开放 cmd_eng 后重新创建运行',
-  head('CLI_LEVEL_USER','cmd_config','运行器合约 refused_access')+'这台设备上没有声明可以下发它的方法，缺的是运行器合约的方法声明，由合约维护者补',
+  head('CLI_LEVEL_CONFIG','cmd_enable','执行器规则 refused_access')+'这台设备上可以下发它的方法：cmd_config、cmd_eng',
+  head('CLI_LEVEL_ENGINEER','cmd_config','命令级别默认约束（CLI_LEVEL_ENGINEER 须走 cmd_eng）')+'这台设备的 profile.allowed 当前未开放 D.cmd_eng，不能下发 CLI_LEVEL_ENGINEER 级别命令；由执行器规则或环境配置的维护者开放 cmd_eng 后重新创建运行',
+  head('CLI_LEVEL_USER','cmd_config','执行器规则 refused_access')+'这台设备上没有声明可以下发它的方法，缺的是执行器规则的方法声明，由执行器规则的维护者补',
  ]);
  const scoped=(policy:object,segment:any)=>globalOnlyRefusal({read_only:[],inverse_rules:[],...policy} as any,{entries:[{words:['demo','set'],section_paths:[['系统管理','授权']]}]} as any,identity,'demo set 5',segment)!;
  saidToBoth([scoped({global_only_prefixes:['/commands/demo']},'blue'),scoped({global_only_sections:[['系统管理']]},{named:false})],[

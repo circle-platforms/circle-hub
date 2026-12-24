@@ -8,7 +8,7 @@ export function planStateOf(value: unknown, excluded: ReadonlySet<string> = new 
   const autoid = typeof fields.autoid === 'string' ? fields.autoid : null;
   const frozen = Array.isArray(params.exclude) ? params.exclude : [];
   if (excluded.has(value.item) || autoid !== null && excluded.has(autoid) || frozen.includes(value.item) || autoid !== null && frozen.includes(autoid)) return { process: false, excluded: true, skipped: false, reason: '已在本次范围中明确排除' };
-  if (value.handling === 'skipped') return { process: false, excluded: false, skipped: true, reason: '模型声明跳过，理由尚未因此核验为真' };
+  if (value.handling === 'skipped') return { process: false, excluded: false, skipped: true, reason: '模型声明跳过，理由没有经过检查' };
   if (value.handling !== 'handled') return { process: false, excluded: false, skipped: false, reason: '未声明有效的处理方式' };
   return { process: true, excluded: false, skipped: false, reason: null };
 }

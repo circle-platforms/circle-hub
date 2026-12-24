@@ -98,7 +98,7 @@ export function unboundOriginals(plan: PlanSlots, profile: RuntimeProfile, nodes
   const frozen = Array.isArray(nodes) ? nodes.filter(isRecord).filter((node) => typeof node.reference === 'string' && typeof node.text === 'string' && node.text) : [], references = frozen.map((node) => String(node.reference));
   if (!frozen.length || frozen.length !== (nodes as unknown[]).length || new Set(references).size !== references.length) return unbound(at, '这条用例没有逐条冻结的原始预期', 'this case has no expectations frozen one by one: delete it and write an assertion for every expectation');
   const own = plan.obligations?.length ? 'obligations' : plan.criteria?.length ? 'criteria' : undefined;
-  if (own) return unbound(`/${own}`, `计划里另外写了 ${own}：预期由登记的判据核对时，不再写断言和它们的依据`, `the plan has ${own} as well. A plan whose expectations are bound to registered criteria has no assertions of its own and no ${own}: delete those, or delete execution_requirements and write an assertion for every expectation`);
+  if (own) return unbound(`/${own}`, `自动化用例里另外写了 ${own}：预期由登记的判据检查时，不再写断言和它们的依据`, `the plan has ${own} as well. A plan whose expectations are bound to registered criteria has no assertions of its own and no ${own}: delete those, or delete execution_requirements and write an assertion for every expectation`);
   // A register can check a configuration read-back before the author's observation.
   // That extra check cannot replace, assert or discharge any of the structured criteria.
   for (const [i, check] of plan.expects.entries()) {
@@ -108,7 +108,7 @@ export function unboundOriginals(plan: PlanSlots, profile: RuntimeProfile, nodes
       rules.some(rule => rule.expectation === check.expectation && rule.after > check.after) &&
       selected >= 0 && plan.steps.slice(selected + 1, check.after - 1).some(s => !s.cleanup && s.block_kind === 'CONFIG' &&
         s.object === step.object && s.input_register === check.register);
-    if (!readBack) return unbound(check.origin ?? `/expects/${i}`, '计划里另外写了断言：预期由登记的判据核对时，只能再写一种断言，就是在这次观察之前，用 EXPECT_FROM 读回配置进去的单格', 'the plan has an assertion as well. A plan whose expectations are bound to registered criteria has none, except an EXPECT_FROM that reads back a configured cell before the observation. Delete the assertion, or delete execution_requirements and write an assertion for every expectation');
+    if (!readBack) return unbound(check.origin ?? `/expects/${i}`, '自动化用例里另外写了断言：预期由登记的判据检查时，只能再写一种断言，就是在这次观察之前，用 EXPECT_FROM 读回配置进去的单格', 'the plan has an assertion as well. A plan whose expectations are bound to registered criteria has none, except an EXPECT_FROM that reads back a configured cell before the observation. Delete the assertion, or delete execution_requirements and write an assertion for every expectation');
   }
   const listed = references.join(', '), again = rules.findIndex((rule, i) => rules.findIndex((one) => one.expectation === rule.expectation) !== i), unknown = rules.findIndex((rule) => !references.includes(rule.expectation));
   if (again >= 0) return unbound(`${at}/${again}/expectation`, `同一条预期绑了两次：${rules[again]!.expectation}`, `${rules[again]!.expectation} is bound twice; each expectation takes one entry`);
@@ -117,9 +117,9 @@ export function unboundOriginals(plan: PlanSlots, profile: RuntimeProfile, nodes
   if (left) return unbound(at, `这条预期没有绑定：${String(left.reference)}（${String(left.text)}）。判据和断言不能各管一部分`, `${String(left.reference)} (${String(left.text)}) is not bound. Bind every expectation, or delete execution_requirements and write an assertion for every one`);
   for (const [i, row] of rules.entries()) {
     const step = plan.steps[row.after - 1], node = frozen.find((one) => one.reference === row.expectation)!;
-    if (!step) return unbound(`${at}/${i}/after`, `收到第 ${row.after} 步，计划只有 ${plan.steps.length} 步`, `got step ${row.after}; the plan has ${plan.steps.length}`);
+    if (!step) return unbound(`${at}/${i}/after`, `收到第 ${row.after} 步，自动化用例只有 ${plan.steps.length} 步`, `got step ${row.after}; the plan has ${plan.steps.length}`);
     const place = step.origin ?? `/steps/${row.after - 1}`, call = `${step.object}.${step.method}`;
-    if (node.declaration !== undefined) return unbound(`${at}/${i}/expectation`, `作者给这条预期写明了核对方式，要写成断言：${String(node.text)}`, `the author says how this expectation is checked, so it takes an assertion: ${String(node.text)}`);
+    if (node.declaration !== undefined) return unbound(`${at}/${i}/expectation`, `作者给这条预期写明了检查方式，要写成断言：${String(node.text)}`, `the author says how this expectation is checked, so it takes an assertion: ${String(node.text)}`);
     if (step.cleanup) return unbound(`${at}/${i}/after`, `第 ${row.after} 步是清理，判据要绑在观察预期的那一步`, `step ${row.after} is an undo; bind the step whose result shows the expectation`);
     const rule = observationFor(profile, step, row.criterion), known = profile.certification.methods.find((one) => one.object === step.object && one.method === step.method)?.observations.map((one) => one.id).join(', ');
     if (!rule) return unbound(`${at}/${i}/criterion`, `收到 ${row.criterion}，${call} 登记的判据是：${known || '没有'}`, `got ${row.criterion}; the criteria registered for ${call}: ${known || 'none'}`);

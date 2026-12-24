@@ -14,7 +14,7 @@ function recordInput(value:unknown,kind:string):Record<string,any>|null{
  return {reference:'rec:'+value.meta.record,body:value.model.body};
 }
 const reviewBound=(evidence:unknown):boolean=>evidence!=null&&!(isRecord(evidence)&&evidence.result==null&&evidence.run==null);
-const OR_NO_REVIEW='或都不绑定复核（criteria_review 与 criteria_review_run，未显式绑定时不启动独立复核），让模型自写的判据作为模型判断（状态未确认）由测试执行裁定';
+const OR_NO_REVIEW='或都不绑定复核（criteria_review 与 criteria_review_run，未显式绑定时不启动独立复核），让模型自写的判据作为模型判断（状态未确认）由测试执行决定';
 const OR_NO_REVIEW_ENGLISH='or bind no review at all (criteria_review and criteria_review_run; no independent review starts unless they are bound), and the test execution decides on the criterion the model wrote, a model judgment with the status unconfirmed';
 /** missing is for the people who read the check on the Hub, english for the model that writes the plan. */
 export function criterionReviewed(declaration:Record<string,any>,evidence:unknown):{ok:true;data:Record<string,unknown>}|{ok:false;missing:string;english:string}{
@@ -69,7 +69,7 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
   const authorLiteral=author&&author.op===expect.operator&&author.literal===expect.text&&author.count===expect.count&&author.min===expect.min&&author.max===expect.max&&!expect.register;
   if(node.declaration!==undefined){
    if(!author||!TABLE.assertion_ops.some(row=>row.op===author.op)||typeof author.literal!=='string'||!author.literal||author.op==='found_times'&&(!Number.isSafeInteger(author.count)||author.count<1)||rangeProblems(author).length){out.push(unknown('作者字面声明格式未检查；下一步：维护者修正原声明，不由模型猜补','the literal declaration of the author has a form that was not checked. Next: the maintainer corrects the declaration. Do not guess it',at));continue;}
-   if(!authorLiteral)out.push(bad('计划不能更换作者已明确声明的算子、字面、次数或范围；保留原声明','a plan may not change the op, the literal, the count or the range that the author declared: keep the declaration',at));
+   if(!authorLiteral)out.push(bad('自动化用例不能更换作者已明确声明的算子、字面、次数或范围；保留原声明','a plan may not change the op, the literal, the count or the range that the author declared: keep the declaration',at));
    continue;
   }
   const negative=expect.operator==='not_found';
@@ -103,6 +103,6 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
  if(!slots.expects.length)out.push(unknown('缺可执行断言；下一步：模型为作者预期结果写明确观察和断言，只有观察或捕获不构成通过','the plan has no assertion that can be executed. Next: write an observation and an assertion for the expected result of the author. An observation or a capture alone is no pass'));
  if(out.length)return alone.length?[{...out[0]!,data:{...(isRecord(out[0]!.data)?out[0]!.data:{}),absent_only:alone}},...out.slice(1)]:out;
  const held=labelOf('qualifier_mark','conditional_on_judgment')+'，不证明设备结果';
- const statement=judged.length?`作者预期结果全集已逐条履约；字面声明与显式输出关系已检查；其中 ${judged.length} 条类型化判据是模型自写的检查点（${labelOf('expectation_basis',MODEL_BASIS)}），未显式绑定 criteria_review、未启动独立复核，状态未确认，由测试执行的设备输出裁定；${held}`:reviews.length?`作者预期结果全集已逐条履约；字面声明、已绑定类型化判据复核与显式输出关系已检查；${held}`:`作者预期结果全集已逐条履约；字面声明与显式输出关系已检查；${held}`,only=alone.length?`；有 ${alone.length} 处观察只检查了输出里没有某段文字，输出为空也算通过`:'';
+ const statement=judged.length?`作者预期结果全集已逐条履约；字面声明与显式输出关系已检查；其中 ${judged.length} 条类型化判据是模型自写的检查点（${labelOf('expectation_basis',MODEL_BASIS)}），未显式绑定 criteria_review、未启动独立复核，状态未确认，由测试执行的设备输出决定；${held}`:reviews.length?`作者预期结果全集已逐条履约；字面声明、已绑定类型化判据复核与显式输出关系已检查；${held}`:`作者预期结果全集已逐条履约；字面声明与显式输出关系已检查；${held}`,only=alone.length?`；有 ${alone.length} 处观察只检查了输出里没有某段文字，输出为空也算通过`:'';
  return [{verdict:'pass',statement:statement+only,grounds:nodes.map(node=>node.reference),tier:'blocking',item,data:{typed_criteria:reviews,...(judged.length?{model_criteria:judged}:{}),obligations:slots.obligations,...(alone.length?{absent_only:alone}:{})},judgment_sources:['/plan/0']}];
 }

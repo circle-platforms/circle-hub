@@ -22,20 +22,20 @@ test('a declared confirmation without its prompt, without its answer or with ano
 });
 
 test('a runner prompt on an undeclared command and an answer without its command are refused', () => {
-  refused(fixture([{ line: 'demo pool add p1 5', prompt: 'abort:' }, cleanup('no demo pool add p1')]), '运行器提示符参数只用于产品声明需要设备确认的命令');
+  refused(fixture([{ line: 'demo pool add p1 5', prompt: 'abort:' }, cleanup('no demo pool add p1')]), '执行器提示符参数只用于产品声明需要设备确认的命令');
   const result = checkCommandsKnown(fixture(['YES']));
   assert.ok(result.some(row => row.verdict !== 'pass'), JSON.stringify(result));
 });
 
 test('a confirmation that is missing or not needed is refused in the words of both readers', () => {
   const gapsOf = (value: unknown) => checkCommandsKnown(value).flatMap((row) => (row.data as { problems: Array<{ message: string; english?: string }> }).problems).filter((gap) => /确认/.test(gap.message));
-  saidToBoth(gapsOf(fixture(['demo host virtual h1 vs1', cleanup('clear demo host h1'), cleanup('YES')])), ['该命令需要设备确认：运行器提示符参数写 abort:，紧接着下一步在同一对象用同一方法只写应答 YES']);
-  saidToBoth(gapsOf(fixture([{ line: 'demo pool add p1 5', prompt: 'abort:' }, cleanup('no demo pool add p1')])), ['运行器提示符参数只用于产品声明需要设备确认的命令；去掉该参数']);
+  saidToBoth(gapsOf(fixture(['demo host virtual h1 vs1', cleanup('clear demo host h1'), cleanup('YES')])), ['该命令需要设备确认：执行器提示符参数写 abort:，紧接着下一步在同一对象用同一方法只写应答 YES']);
+  saidToBoth(gapsOf(fixture([{ line: 'demo pool add p1 5', prompt: 'abort:' }, cleanup('no demo pool add p1')])), ['执行器提示符参数只用于产品声明需要设备确认的命令；去掉该参数']);
 });
 
 test('without declared confirmations a runner prompt on a device command is refused', () => {
   const { confirmations: _none, ...plain } = { ...(fixture([]).subject.command_catalog as any).policy };
-  refused(fixture([{ line: 'demo pool add p1 5', prompt: 'abort:' }, cleanup('no demo pool add p1')], plain), '运行器提示符参数只用于产品声明需要设备确认的命令');
+  refused(fixture([{ line: 'demo pool add p1 5', prompt: 'abort:' }, cleanup('no demo pool add p1')], plain), '执行器提示符参数只用于产品声明需要设备确认的命令');
 });
 
 test('net effect: an execution step that is the declared inverse of a live earlier one undoes it, so only the last state is cleaned', () => {

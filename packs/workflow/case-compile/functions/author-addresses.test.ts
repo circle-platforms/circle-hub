@@ -28,7 +28,7 @@ const MASK = [255, 255, 255, 0].join('.'), HOST_MASK = [255, 255, 255, 255].join
 test('an off-environment address the author wrote is kept and disclosed; the same address made up by the plan is refused', () => {
   const rows = checkAddresses(peer(OFF, OFF));
   assert.equal(rows[0]?.verdict, 'pass', JSON.stringify(rows));
-  assert.match(rows[0]!.statement, new RegExp(`作者在步骤或预期结果里写的 1 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写入披露），测试执行时可能连不通：${OFF.replaceAll('.', '\\.')}`));
+  assert.match(rows[0]!.statement, new RegExp(`作者在步骤或预期结果里写的 1 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒自动化用例自己编的地址，作者写的写入披露），测试执行时可能连不通：${OFF.replaceAll('.', '\\.')}`));
   const refused = checkAddresses(peer(OFF, '203.0.113.9'));
   assert.ok(refused.some((row) => row.code === 'case-compile.address_off_bed' && /也不是作者在步骤或预期结果里写的地址/.test(row.statement)), JSON.stringify(refused));
 });

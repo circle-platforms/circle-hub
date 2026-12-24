@@ -87,11 +87,11 @@ function awaitingRecomposition(s: CheckSubject): Outcome | null {
     : { message: `${accepted}里这一条的 record 要求 status 为 ${state ?? '（未知）'}`, english: `a record requirement of this item with status ${state ?? '(unknown)'} in ${acceptedEnglish}` };
   const autoid = text(waiting?.autoid) ?? s.item;
   const statement = refusalText({
-    what: `用例 ${autoid} 的重组记录还没有被 Hub 受理，这一条的计划先不检查`,
+    what: `用例 ${autoid} 的重组记录还没有被 Hub 受理，这一条的自动化用例先不检查`,
     place: `inputs.recomposition_result → 重组运行 ${run} 的条目 ${item ?? '（这条用例在重组运行里的条目）'}（要求 record）`,
     seen: seen.message,
     allowed: ['record 要求已满足', '记录 status 为 pass'],
-    next: `等这一条在重组运行 ${run} 单条提交并被受理后，原样重新提交本计划，不用新建计划运行；${run} 已被别的重组运行取代或已放弃时，用 open-compile 重建计划运行`,
+    next: `等这一条在重组运行 ${run} 单条提交并被受理后，原样重新提交这份自动化用例，不用新建脚本编写运行；${run} 已被别的重组运行取代或已放弃时，用 open-compile 重建脚本编写运行`,
   });
   const english = refusalEnglish({
     what: `the Hub has not accepted the recomposition record of case ${autoid} yet, so this plan is not checked for now`,
@@ -109,8 +109,8 @@ function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerC
   const recomposition=recompositionGaps(slots,s.recomposition,{item:s.item});
   // The projection froze its own words, and the reason why a record cannot be taken is the Hub's: both are quoted.
   const gaps0:Told[]=[...(s.projection_unknowns??[]).map(unread=>({message:unread,english:`the projection of the original left this undecided: "${unread}"`})),
-    ...(s.recomposition_requested&&!s.recomposition?[s.recomposition_problem?{message:`重组记录不可受理：${s.recomposition_problem}；改正绑定后新建计划运行`,english:`the recomposition record cannot be taken: "${s.recomposition_problem}"; correct the binding, then start a new plan run`}
-      :{message:'缺可受理的重组记录：绑定的重组运行与结果没有通过检查；recomposition_run 绑重组运行记录，recomposition_result 绑重组运行号，新建计划运行',english:'there is no recomposition record to take: the bound recomposition run and its result did not pass the check; bind the record of the recomposition run to recomposition_run and its run number to recomposition_result, then start a new plan run'}]:[]),
+    ...(s.recomposition_requested&&!s.recomposition?[s.recomposition_problem?{message:`重组记录不可受理：${s.recomposition_problem}；改正绑定后新建脚本编写运行`,english:`the recomposition record cannot be taken: "${s.recomposition_problem}"; correct the binding, then start a new plan run`}
+      :{message:'缺可受理的重组记录：绑定的重组运行与结果没有通过检查；recomposition_run 绑重组运行记录，recomposition_result 绑重组运行号，新建脚本编写运行',english:'there is no recomposition record to take: the bound recomposition run and its result did not pass the check; bind the record of the recomposition run to recomposition_run and its run number to recomposition_result, then start a new plan run'}]:[]),
     ...recomposition.filter(i=>i.verdict==='inconc').map(i=>({message:i.message,english:i.english}))];
   const invalidRecomposition=recomposition.filter(i=>i.verdict==='fail');
   if(invalidRecomposition.length)return [refute(s,'slots_invalid',invalidRecomposition.map(i=>i.message).join('；'),invalidRecomposition.map(i=>i.english).join('; '),'/data/recomposition')];
@@ -149,9 +149,9 @@ function runnerCleanupText(contract: RuntimeContract, covered: readonly RunnerCo
   if (!c || covered.length === 0) return '';
   const listed = covered.slice(0, 5).map((row) => `${row.object} 的“${row.line}”（规则 ${row.rule + 1}${row.source_line !== null ? `，${c.source} 第 ${row.source_line} 行` : ''}，前缀“${row.prefix}”${row.clears?.length ? `，触发 ${row.clears.map((cmd) => `“${cmd}”`).join('、')}` : ''}）`).join('、');
   const pinned = c.pinned ? '原执行器规则的源文件摘要表记了同一摘要' : '原执行器规则的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未检查';
-  const tailText = c.order?.tail.length ? `；${c.order.tail.map((t) => `“${t}”`).join('、')} 放在收尾末尾` : '';
+  const tailText = c.order?.tail.length ? `；${c.order.tail.map((t) => `“${t}”`).join('、')} 放在清理末尾` : '';
   const beforeText = c.order?.before.length ? `；顺序约束：${c.order.before.map(([a, b]) => `“${a}”先于“${b}”`).join('、')}` : '';
-  return `；其中 ${covered.length} 条配置命令由执行器自己的清理收尾，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
+  return `；其中 ${covered.length} 条配置命令由执行器自己清理，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
 }
 /** How device commands are authorised (decision 114): by the locked command tree except the declared destructive commands. */
 function destructiveText(contract: RuntimeContract): string {
@@ -240,7 +240,7 @@ function plannedAddresses(s: CheckSubject): Outcome[] {
     if(!source||!target||source.split(':')[0]!==target.split(':')[0]){out.push(refute(s,'replacement_invalid','替换必须是同一声明地址族的一一对应数值映射',ONE_TO_ONE,at));return;}
     if(!sourceValues.has(source)){const told=replacementSourceRefusal({replacement:{case:fromText,bed:toText},index:0,allowed:allowedSources(),record,catalog:s.command_catalog,place});out.push(refute(s,'replacement_invalid',told.message,told.english,at));}
     if(readAddress(bed,s.leases,s.now,toText).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会执行测试。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',`${UNREACHABLE} ${OFF_BED}. Next: use an interface address on a segment that has a trigger device, or take a lease in this lineage first and compile then`,at));
-    else if(inBlindSegment(bed,toText,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段。下一步：把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',`${UNREACHABLE} ${BLIND}. Next: move the address of the plan to a segment that has a trigger device, or add a trigger device to this segment, freeze the inventory again and compile then`,at));
+    else if(inBlindSegment(bed,toText,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段。下一步：把自动化用例的地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',`${UNREACHABLE} ${BLIND}. Next: move the address of the plan to a segment that has a trigger device, or add a trigger device to this segment, freeze the inventory again and compile then`,at));
   };
   const checked=new Set<string>();
   for(const [i,replacement]of slots.replacements.entries()){
@@ -276,8 +276,8 @@ function plannedAddresses(s: CheckSubject): Outcome[] {
     if(!off&&!blind)continue;
     // As the reference implementation does: an address the author wrote is kept and disclosed; only one the plan made up is refused.
     if(authorWrote(value)){if(!kept.includes(value))kept.push(value);continue;}
-    if(off)out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会执行测试。该地址不在任何设备接口所在网段，也不是本血缘租约地址，也不是作者在步骤或预期结果里写的地址（作者写的地址照原值保留并披露，只拒计划自己改出来的）。下一步：换用有触发设备的网段里的接口地址，或用作者在步骤或预期结果里写的地址，或先取得本血缘租约后再编译',`${UNREACHABLE} ${OFF_BED}, and the author did not write it in the steps or the expected results (an address that the author wrote is kept as it is and disclosed; only one that the plan made is refused). Next: use an interface address on a segment that has a trigger device, or an address that the author wrote in the steps or the expected results, or take a lease in this lineage first and compile then`,use.pointer));
-    else out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段，也不是作者在步骤或预期结果里写的地址。下一步：把计划地址改到有触发设备的网段，或用作者在步骤或预期结果里写的地址，或在该网段补一台触发设备后重新冻结清单再编译',`${UNREACHABLE} ${BLIND}, and the author did not write it in the steps or the expected results. Next: move the address of the plan to a segment that has a trigger device, or use an address that the author wrote in the steps or the expected results, or add a trigger device to this segment, freeze the inventory again and compile then`,use.pointer));
+    if(off)out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会执行测试。该地址不在任何设备接口所在网段，也不是本血缘租约地址，也不是作者在步骤或预期结果里写的地址（作者写的地址照原值保留并披露，只拒自动化用例自己改出来的）。下一步：换用有触发设备的网段里的接口地址，或用作者在步骤或预期结果里写的地址，或先取得本血缘租约后再编译',`${UNREACHABLE} ${OFF_BED}, and the author did not write it in the steps or the expected results (an address that the author wrote is kept as it is and disclosed; only one that the plan made is refused). Next: use an interface address on a segment that has a trigger device, or an address that the author wrote in the steps or the expected results, or take a lease in this lineage first and compile then`,use.pointer));
+    else out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段，也不是作者在步骤或预期结果里写的地址。下一步：把自动化用例的地址改到有触发设备的网段，或用作者在步骤或预期结果里写的地址，或在该网段补一台触发设备后重新冻结清单再编译',`${UNREACHABLE} ${BLIND}, and the author did not write it in the steps or the expected results. Next: move the address of the plan to a segment that has a trigger device, or use an address that the author wrote in the steps or the expected results, or add a trigger device to this segment, freeze the inventory again and compile then`,use.pointer));
   }
   for(const [index,step]of slots.steps.entries()){
     const host=s.profile!.hosts.find(h=>h.object===step.object&&h.method===step.method);
@@ -357,7 +357,7 @@ function plannedAddresses(s: CheckSubject): Outcome[] {
       }
     }
   }
-  const disclosed=kept.length?`；作者在步骤或预期结果里写的 ${kept.length} 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写入披露），测试执行时可能连不通：${kept.join('、')}`:'';
+  const disclosed=kept.length?`；作者在步骤或预期结果里写的 ${kept.length} 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒自动化用例自己编的地址，作者写的写入披露），测试执行时可能连不通：${kept.join('、')}`:'';
   return out.length?out:[support(s,uses.length+' 个声明地址/掩码/前缀位置已按类型、用途和冻结范围检查；普通文字不扫描'+disclosed+(slots.steps.some(cellInput)?'；单格回填位置的实际值在测试执行时取得':''),{typed_positions:uses,replacements:slots.replacements,author_kept:kept})];
 }
 function assertionsInCommand(s: CheckSubject, slots: PlanSlots): Outcome[] {
@@ -405,7 +405,7 @@ function expectedSources(s: CheckSubject): Outcome[] {
   if (slots.execution_requirements) {
     const unbound = unboundOriginals(slots, s.profile!, s.expected_nodes, s.bed_services);
     if (unbound) return [refute(s, 'expect_without_source', `执行要求没有把每条原始预期绑到登记的判据：${unbound.message}`, `execution_requirements does not bind every original expectation to a registered criterion: ${unbound.english}`, `/data${unbound.path}`)];
-    return [support(s, '原始期望与已登记的观察判据逐项对应，执行结果尚未核对', { execution_requirements: slots.execution_requirements })];
+    return [support(s, '原始期望与已登记的观察判据逐项对应，执行结果尚未检查', { execution_requirements: slots.execution_requirements })];
   }
   if (blockMeta(slots)) {
     const echoed = assertionsInCommand(s, slots);
@@ -476,7 +476,7 @@ function expectedSources(s: CheckSubject): Outcome[] {
   if (out.length) return out;
   const accepted = [...new Map(byCriterion.map((row) => [row.criterion.declaration, { declaration: row.criterion.declaration, review: row.criterion.review, reviewer: row.criterion.reviewer, expects: byCriterion.filter((other) => other.criterion.declaration === row.criterion.declaration).map((row) => row.at) }])).values()];
   const told = configured.length
-    ? `${slots.expects.length} 个预期结果的来源与步骤已检查，其中 ${configured.length} 条不存在检查使用本条计划中配置后按声明撤销命令撤销的完整文字参数`
+    ? `${slots.expects.length} 个预期结果的来源与步骤已检查，其中 ${configured.length} 条不存在检查使用本条自动化用例中配置后按声明撤销命令撤销的完整文字参数`
     : accepted.length === 0
     ? `${slots.expects.length} 个预期结果都有逐字来源，文字出自替换后引文且判断的步骤合式`
     : `${slots.expects.length} 个预期结果都有逐字来源：${slots.expects.length - byCriterion.length} 条出自替换后引文，${byCriterion.length} 条逐字取自冻结的已受理判据声明（${accepted.map((row) => `声明 ${row.declaration}，复核 ${row.review}，复核人 ${row.reviewer}，预期结果 ${row.expects.map((at) => at + 1).join('/')} 条`).join('；')}）；新判据的引文在本次运行边界上另行逐字检查`;
@@ -510,7 +510,7 @@ export function checkAuthorStepCoverage(input: unknown): Outcome[] {
   if (!brief) return [support(s, '这条用例没有重组记录里的测试步骤原句，没有要覆盖的测试步骤')];
   const coverage = authorStepCoverage(brief, given[2]);
   if (coverage.uncovered.length) return coverage.uncovered.map((step) => { const told = uncoveredAuthorStep(brief, coverage, step); return refute(s, 'author_step_unreferenced', told.message, told.english, '/data' + coverage.list, { author_step: step.n }); });
-  return [support(s, `作者 ${brief.author_steps.length} 条动作原句都有计划${coverage.noun}在 author_step_refs 写了它的编号；这一项只核编号，计划${coverage.noun}是否真的实现了它由场景保真审计判断`, { author_steps: brief.author_steps.map((step) => ({ n: step.n, carriers: coverage.carriers.filter((row) => row.refs.includes(step.n)).map((row) => row.index) })) })];
+  return [support(s, `作者 ${brief.author_steps.length} 条动作原句都有自动化用例的${coverage.noun}在 author_step_refs 写了它的编号；这一项只检查编号，${coverage.noun}是否真的实现了它由场景保真审计判断`, { author_steps: brief.author_steps.map((step) => ({ n: step.n, carriers: coverage.carriers.filter((row) => row.refs.includes(step.n)).map((row) => row.index) })) })];
 }
 export function checkScenarioFidelity(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
@@ -520,5 +520,5 @@ export function checkScenarioFidelity(input: unknown): Outcome[] {
   if (!brief) return [support(s, '这条用例没有重组记录里的作者动作原句，场景保真不适用')];
   const judged = fidelityProblems(brief, fidelity);
   if (judged.problems.length) return judged.problems.map((p) => refute(s, p.code, p.message, null, p.pointer));
-  return [support(s, `测试步骤 ${judged.rows.length} 条原句逐条判为保留，判断针对这份计划的简报 ${brief.brief_sha256.slice(0, 12)}…；审计由客户端新开的会话做出，Hub 只检查格式和简报摘要`, { brief_sha256: brief.brief_sha256, steps: judged.rows, disclosure: (fidelity as { disclosure: string }).disclosure })];
+  return [support(s, `测试步骤 ${judged.rows.length} 条原句逐条判为保留，判断针对这份自动化用例的简报 ${brief.brief_sha256.slice(0, 12)}…；审计由客户端新开的会话做出，Hub 只检查格式和简报摘要`, { brief_sha256: brief.brief_sha256, steps: judged.rows, disclosure: (fidelity as { disclosure: string }).disclosure })];
 }

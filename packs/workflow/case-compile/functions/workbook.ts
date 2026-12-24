@@ -86,9 +86,9 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     parts.push(SCRIPTS_PART);
     relations.push({ source: 'xl/workbook.xml', id: SCRIPTS_ID, type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet', target: 'worksheets/sheet3.xml' });
     const at = certification ? 2 : 1;
-    if (!plainSheet(model.sheets[at], scriptSheet.sheet, SCRIPTS_PART, [scriptSheet.header, ...scripts])) issue('scripts', `/sheets/${at}`, '脚本工作表与计划里的脚本不一致');
+    if (!plainSheet(model.sheets[at], scriptSheet.sheet, SCRIPTS_PART, [scriptSheet.header, ...scripts])) issue('scripts', `/sheets/${at}`, '脚本工作表与自动化用例里的脚本不一致');
   }
-  if (JSON.stringify(model.members.map((v) => v.name).sort()) !== JSON.stringify(parts.sort())) issue('members', '/members', '成员必须恰好是执行器模板的部件');
+  if (JSON.stringify(model.members.map((v) => v.name).sort()) !== JSON.stringify(parts.sort())) issue('members', '/members', '工作簿里的部件必须恰好是执行器模板的部件');
   if(model.nulRemoved>0)issue('subset','/nulRemoved','解析移除了 NUL，不属于生成器原字节子集');
   const relation='http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
   const relationKey = (value: { source: string; id: string; type: string; target: string }) => JSON.stringify([value.source, value.id, value.type, value.target]);
@@ -131,8 +131,8 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   const expectedLast = headerRow + 2 + preparation.length + plans.reduce((sum, value) => sum + value.steps.length + value.expects.length + 1, 0);
   const starts: number[] = []; { let at = headerRow + 2; for (const [k, value] of plans.entries()) { starts.push(at); at += (k === 0 ? preparation.length : 0) + value.steps.length + value.expects.length + 1; } }
   const planAt = (number: number): PlanSlots => { let k = 0; while (k + 1 < starts.length && number >= starts[k + 1]) k++; return plans[k]; };
-  if (sheet.lastRow !== template.lastRow || [...values].some(([number, cells]) => number > expectedLast && cells.some(Boolean))) issue('closing', '/sheets/0', '收尾行之后不能再有内容，模板的行数不能变');
-  if (JSON.stringify(grid(expectedLast)) !== JSON.stringify(book.closing_row)) issue('closing', '/sheets/0', '收尾行与配置不符');
+  if (sheet.lastRow !== template.lastRow || [...values].some(([number, cells]) => number > expectedLast && cells.some(Boolean))) issue('closing', '/sheets/0', '结束行之后不能再有内容，模板的行数不能变');
+  if (JSON.stringify(grid(expectedLast)) !== JSON.stringify(book.closing_row)) issue('closing', '/sheets/0', '结束行与配置不符');
   const description = headerRow + 1;
   if (grid(expectedLast - 1).some(Boolean) || grid(description)[2] !== '0' || grid(description)[3] !== describedRun(recipe.plan_run, recipe.build) || grid(description).some((v, i) => i !== 2 && i !== 3 && v !== '')) issue('description', '/sheets/0', '自动化用例 Excel 的说明与脚本编写或构建号不符，说明行的执行内容必须为空');
   // Scan every post-header E–I row, including description, blank and closing rows. Registers live within one case, as in
@@ -361,7 +361,7 @@ export default function check(input: unknown): Outcome[] {
     // receipt; this item's resubmitted plan must be exactly its frozen one, and the workbook is regenerated from all of them.
     const frozen = Array.isArray(plan_set) ? plan_set : null;
     const mine = frozen?.filter((entry) => isRecord(entry) && entry.item === item) ?? [];
-    if (!frozen || !frozen.length || mine.length !== 1 || !isRecord(mine[0]) || canonicalJson(mine[0].plan ?? null) !== canonicalJson(s.data ?? null)) return fail(`自动化用例与本次脚本合并检查的脚本编写运行 ${generation.plan_run} 中已受理版本不一致；若修改或返工了自动化用例，不要往已锁定的 ${generation.plan_run} 或当前脚本合并运行重新提交，必须先用 start_run 新建一次脚本编写运行（predecessor 填 test-bed 预订号）提交并检查、重新生成自动化用例 Excel 再新建脚本合并运行；只有内容完全未改时才按 ${generation.plan_run} 原样再交一次`, '/data');
+    if (!frozen || !frozen.length || mine.length !== 1 || !isRecord(mine[0]) || canonicalJson(mine[0].plan ?? null) !== canonicalJson(s.data ?? null)) return fail(`自动化用例与本次脚本合并检查的脚本编写运行 ${generation.plan_run} 中已受理版本不一致；若修改或重新编写了自动化用例，不要往已锁定的 ${generation.plan_run} 或当前脚本合并运行重新提交，必须先用 start_run 新建一次脚本编写运行（predecessor 填 test-bed 预订号）提交并检查、重新生成自动化用例 Excel 再新建脚本合并运行；只有内容完全未改时才按 ${generation.plan_run} 原样再交一次`, '/data');
     shared.recipes ??= frozenRecipes(frozen, common, facts);
     if (!shared.recipes) return unknown('check_error', '自动化用例不完整，无法重新生成自动化用例 Excel；请重新下载已检查正确的自动化用例，再做脚本合并。');
     recipes = shared.recipes; judged = shared.judged ??= judgeWorkbook(model, recipes);
