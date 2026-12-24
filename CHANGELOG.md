@@ -4,6 +4,13 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- `case-compile` 3.42.1, `case-fidelity` 1.6.1 and `failure-attribution` 1.4.2 say in one sentence why a case did not pass, and stop writing where nothing is left to write (decision 401). `command-tools` stays at 1.7.0.
+  - Reports: a case that did not pass has one plain sentence with its root cause, a fact that holds beyond the run. The analyst hands it in as a field of its own, and where the program knows the cause it says it. What stood around it (the rounds, the quotes, the device output, the analysis) is in `delivery.json`. The report names the cases, the files and what a reader should look at again, and `junit.xml` and the last reply use the same sentence.
+  - Device defects: a line of the user under the case in `scope.md` (`用户决定（设备缺陷）：` or `User decision (device defect):`) ends the rewriting of a case whose last run failed. It is read at every round and launch; without the line the case goes on. Nothing ends a case as a defect without the user's words.
+  - Functions the manual says are not supported: where the analysis quotes the sentence of the manual or of a bound specification that says so, and the device's own output says so too, both word for word, the case is not written again after that run. Only a specification counted before.
+  - Differences of two readings: a plan can take one cell of a table whose columns stand apart by blanks, and compare the numbers of two outputs. It needs an executor whose contract declares it; with others a writer is told nothing of it.
+  - Audits: the log says which judgement and which case a refusal belongs to.
+  - The words that a running compile shows its user are those of the glossary (decision 262b).
 - `case-compile` 3.42.0, `command-tools` 1.7.0, `case-fidelity` 1.6.0 and `failure-attribution` 1.4.1 tell the auditor and the writer of a plan facts they had to guess, and take less time between two rounds (decision 400).
   - Audits: the auditor has the reading of each expected result that the writer has (`read_as`), the services of the test environment that the commands go to, what stands in the plan for an address or a network of the author, and how often a text that must be absent stood in the answers other cases got. A value that the author names without a place may be read wherever the device sends it. On 2026-12-24 these gaps sent back plans that had passed on the device and were right.
   - What the audit of 3.41.0 let go is not audited anew when a compile goes on under this version.
