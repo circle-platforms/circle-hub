@@ -42,11 +42,9 @@ test('the checkpoints of a flat model_judgment expectation are read the same way
  assert.deepEqual(aged[0],aged[1]);
 });
 
-test('passed cases whose checks a model chose are counted once in the report and in the reply, and a case that did not pass is not among them',()=>{
- const checkpoints={a:modelCheckpointsOf(recordedResult('item-1'),'item-1')},given=input({checkpoints}),report=deliveryReport(given);
- assert.ok(report.includes('- 1 条通过的用例，作者没有写明预期的具体值，检查什么由模型决定。\n- 上面说到的用例请您复核，编号和内容在 delivery.json 里。\n'),report);
+test('that a model chose what the plans check is said once for all of them, and no case is counted for it',()=>{
+ const checkpoints={a:modelCheckpointsOf(recordedResult('item-1'),'item-1')},given=input({checkpoints,judge:'model'}),report=deliveryReport(given);
+ assert.ok(report.includes('- 自动化用例检查什么、有没有测到作者要测的内容，由模型决定，没有经过人工确认。\n')&&!report.includes('复核'),report);
  assert.ok(!report.includes(LITERAL)&&!report.includes(RATIONALE),'the check and its reason stand in delivery.json');
- assert.ok(replyText('/out',['case.xlsx'],given.assembly.cases,given).split('\n').includes('通过的用例里有 1 条请您复核，理由在交付报告里。'));
- const failed:CaseOutcome={autoid:'a',status:'failed',history:[{ordinal:1,run:'first',job:'first',verdict:'fail'}]};
- for(const other of [input(),input({checkpoints,assembly:{...given.assembly,cases:[failed]}})])for(const text of [deliveryReport(other),replyText('/out',['case.xlsx'],other.assembly.cases,other)])assert.doesNotMatch(text,/复核|由模型决定/);
+ assert.doesNotMatch(replyText('/out',['case.xlsx'],given.assembly.cases,given),/复核/);
 });

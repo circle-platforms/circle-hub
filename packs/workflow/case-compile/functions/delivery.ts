@@ -629,33 +629,35 @@ export function rootCause(input: Pick<ReportInput, 'notes' | 'unsent'>, outcome:
 }
 const unpassed = ({ assembly: { cases } }: Pick<ReportInput, 'assembly'>): CaseOutcome[] => cases.filter((outcome) => outcome.status !== 'accepted');
 /** Said once for all the sentences of a table or a list, where one of them is a model's. */
-export const CAUSE_BY_MODEL = '原因是模型的判断，没有经过人工确认。';
+export const CAUSE_BY_MODEL = '这些原因没有经过人工确认。';
 export const modelCauses = (input: ReportInput): boolean => unpassed(input).some((outcome) => rootCause(input, outcome).by === 'model');
 /** One line for each case that did not pass: its number, its title and why. */
 export const causeLines = (input: ReportInput, cases: readonly CaseOutcome[]): string[] => cases.filter((outcome) => outcome.status !== 'accepted').map((outcome) => `- ${outcome.autoid} ${title(input, outcome.autoid)}：${rootCause(input, outcome).sentence}`);
 const cell = (text: string): string => text.replace(/\s+/gu, ' ').trim().replace(/[\\|<]/gu, '\\$&');
 const causeTable = (input: ReportInput): string[] => ['| 编号 | 标题 | 原因 |', '| --- | --- | --- |', ...unpassed(input).map((outcome) => `| ${outcome.autoid} | ${cell(title(input, outcome.autoid))} | ${cell(rootCause(input, outcome).sentence)} |`)];
 
+/** How many cases no run of this delivery has executed. */
+const notRun = (input: ReportInput): number => input.assembly.totals?.unrun ?? input.assembly.cases.filter((outcome) => outcome.status === 'unrun').length;
+/** What the cases that did not pass are called above their table and in the reply. */
+export const failuresWord = (input: ReportInput): string => (notRun(input) ? '没有通过和没有执行的' : '没有通过的');
 export function resultLine(input: ReportInput): string {
   const cases = input.assembly.totals?.cases ?? input.assembly.cases.length, passed = input.assembly.totals?.accepted ?? 0;
-  const whole = input.scope?.totalCases ?? cases, counts = `通过 ${passed} 条，没有通过 ${cases - passed} 条。`;
+  const whole = input.scope?.totalCases ?? cases, idle = notRun(input), counts = `通过 ${passed} 条，没有通过 ${cases - passed - idle} 条${idle ? `，这次没有执行 ${idle} 条` : ''}。`;
   return whole === cases ? `测试脑图共 ${cases} 条测试用例：${counts}` : `测试脑图共 ${whole} 条测试用例，这次编译了其中 ${cases} 条：${counts}`;
 }
 /** The cases that passed and that a person should look at again, by what the reason is. The lists behind the counts are in delivery.json. */
-export function toReview(input: ReportInput): { drafted: string[]; rewritten: string[]; suspected: string[]; unmet: string[]; all: string[] } {
+export function toReview(input: ReportInput): { rewritten: string[]; unmet: string[]; all: string[] } {
   const passed = input.assembly.cases.filter((outcome) => outcome.status === 'accepted').map((outcome) => outcome.autoid), having = (...lists: Array<Record<string, readonly unknown[]> | undefined>): string[] => passed.filter((id) => lists.some((list) => list?.[id]?.length));
-  const drafted = having(input.checkpoints), rewritten = having(input.rewrites, input.replacements, input.logins), suspected = having(input.suspected), unmet = having(input.unmet);
-  return { drafted, rewritten, suspected, unmet, all: passed.filter((id) => [drafted, rewritten, suspected, unmet].some((list) => list.includes(id))) };
+  const rewritten = having(input.rewrites, input.replacements, input.logins), unmet = having(input.unmet);
+  return { rewritten, unmet, all: passed.filter((id) => rewritten.includes(id) || unmet.includes(id)) };
 }
 /** What a reader has to know before relying on the result, one sentence for each thing that is so in this delivery. */
 function trustLines(input: ReportInput): string[] {
-  const { drafted, rewritten, suspected, unmet, all } = toReview(input);
+  const { rewritten, unmet, all } = toReview(input);
   return [
-    ...(input.judge === 'jev' ? ['自动化用例有没有测到作者要测的内容，由外部的 TypeSafe 服务（Jev）判断，没有经过人工确认；测试用例的步骤、写出的命令和手册片段发给了它。'] : input.judge ? ['自动化用例有没有测到作者要测的内容，由模型判断，没有经过人工确认。'] : []),
+    ...(input.judge === 'jev' ? ['自动化用例有没有测到作者要测的内容，由外部的 TypeSafe 服务（Jev）判断，没有经过人工确认；测试用例的步骤、写出的命令和手册片段发给了它。'] : input.judge ? ['自动化用例检查什么、有没有测到作者要测的内容，由模型决定，没有经过人工确认。'] : []),
     ...(input.passAudit?.markers === null && input.assembly.cases.some((outcome) => outcome.history.length) ? ['没有检查设备输出里有没有执行失败的提示，因为执行器规则没有写明是哪些提示。'] : []),
-    ...(drafted.length ? [`${drafted.length} 条通过的用例，作者没有写明预期的具体值，检查什么由模型决定。`] : []),
     ...(rewritten.length ? [`${rewritten.length} 条通过的用例，步骤和作者写的不完全一样：模型改了写法或取值，或者换成了测试环境的地址和账号。`] : []),
-    ...(suspected.length ? [`${suspected.length} 条通过的用例，前面没有通过时模型怀疑过设备有问题。`] : []),
     ...(unmet.length ? [`${unmet.length} 条通过的用例，有前提条件没有在测试环境里核实。`] : []),
     ...(all.length ? ['上面说到的用例请您复核，编号和内容在 delivery.json 里。'] : []),
   ];
@@ -664,14 +666,12 @@ function trustLines(input: ReportInput): string[] {
 function fileLines(input: ReportInput): string[] {
   const names = input.artifacts ?? [...(input.files.pass ? ['case.xlsx'] : []), ...(input.files.unsuccessful ? ['unsuccessful_cases.xlsx'] : []), ...WRITTEN_REPORT_FILES];
   const passed = names.filter((name) => /^case(?:-[0-9]+)?\.xlsx$/.test(name)), executed = names.filter((name) => /^unsuccessful-[0-9]+\.xlsx$/.test(name));
-  const about: Record<string, string> = {
-    'unsuccessful_cases.xlsx': `${input.assembly.unsuccessful?.items.length ?? 0} 条没有通过的用例，用的是最后写好的内容。这份 Excel 没有执行过。`,
-    [REPORT_FILES.unsuccessful]: '没有通过的用例和原因。', [REPORT_FILES.junit]: '供测试平台读取的结果。', [REPORT_FILES.summary]: '每条用例的分析、设备输出和执行记录，供检查。', [REPORT_FILES.input]: '合并几个编译范围的交付时用的数据。',
-  };
+  const held = input.assembly.unsuccessful?.items.length ?? 0, left = unpassed(input).length - held;
   return [
-    ...(passed.length ? input.composedHead ?? [`- ${passed.join('、')}：通过的 ${input.assembly.totals?.accepted ?? 0} 条用例，和在测试环境上执行的文件完全相同。`] : []),
+    ...(passed.length ? input.composedHead ?? [`- ${passed.join('、')}：通过的 ${input.assembly.totals?.accepted ?? 0} 条用例${passed.length > 1 ? `分在这 ${passed.length} 份里` : ''}，就是执行通过的文件。`] : []),
     ...(executed.length ? [`- ${executed.join('、')}：没有通过的用例最后一次执行用的文件。`] : []),
-    ...names.flatMap((name) => (about[name] === undefined ? [] : [`- ${name}：${about[name]}`])),
+    ...(names.includes('unsuccessful_cases.xlsx') ? [`- unsuccessful_cases.xlsx：没有通过的 ${held} 条用例。${left > 0 ? `另外 ${left} 条没有放进 Excel。` : ''}`] : []),
+    `- ${REPORT_FILES.summary}、${REPORT_FILES.junit}：给程序读的结果和证据。`,
   ];
 }
 export const reportableProse = (text: string): boolean => !/(?:run|usr|exe)_[a-z0-9]{26}\b|(?:src|rec):[a-f0-9]{64}|tree:[a-f0-9]{64}/u.test(text);
@@ -703,7 +703,7 @@ export function deliveryReport(input: ReportInput): string {
   const failures = unpassed(input), trust = trustLines(input);
   return [
     `# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}${input.build ? `，构建 ${input.build}` : ''}`, '', resultLine(input), ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
-    ...(failures.length ? ['', '## 没有通过的用例', '', ...causeTable(input), ...(modelCauses(input) ? ['', CAUSE_BY_MODEL] : [])] : []),
+    ...(failures.length ? ['', `## ${failuresWord(input)}用例`, '', ...causeTable(input), ...(modelCauses(input) ? ['', CAUSE_BY_MODEL] : [])] : []),
     '', '## 交付的文件', '', ...fileLines(input),
     ...(trust.length ? ['', '## 使用结果前请注意', '', ...trust.map((line) => `- ${line}`)] : []),
   ].join('\n') + '\n';
@@ -712,7 +712,7 @@ export function deliveryReport(input: ReportInput): string {
 export function unsuccessfulReport(input: ReportInput): string {
   const failures = unpassed(input);
   return [
-    `# 没有通过的用例 — ${input.name}`, `> 生成 ${input.generatedAt}`, '',
+    `# ${failuresWord(input)}用例 — ${input.name}`, `> 生成 ${input.generatedAt}`, '',
     ...(failures.length ? [...(modelCauses(input) ? [CAUSE_BY_MODEL, ''] : []), ...causeTable(input)] : ['这次交付的用例全部通过。']),
   ].join('\n') + '\n';
 }

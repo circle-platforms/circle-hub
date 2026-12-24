@@ -282,7 +282,7 @@ test('the reports are made from the one input like from any other: every case is
   assert.equal((junitXmlReport(merged).match(/<testcase /g) ?? []).length, 5);
   const failures = unsuccessfulReport(merged), report = deliveryReport(merged);
   for (const id of [B, D, E]) { assert.ok(failures.includes(id), id); assert.ok(report.includes(id), id); }
-  for (const text of [failures, report]) assert.ok(text.includes(`| ${E} | ${titles[E]} | 没有写出能通过检查的自动化用例。 |\n\n`) || text.endsWith(`| ${E} | ${titles[E]} | 没有写出能通过检查的自动化用例。 |\n`), text);
+  for (const text of [failures, report]) assert.ok(text.includes(`| ${E} | ${titles[E]} | 这条用例的检查没有做完。 |\n\n`) || text.endsWith(`| ${E} | ${titles[E]} | 这条用例的检查没有做完。 |\n`), text);
 });
 
 test('what the scopes say per case is joined, what is counted is added, and what belongs to one delivery directory is dropped', () => {

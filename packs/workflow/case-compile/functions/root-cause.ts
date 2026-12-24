@@ -5,7 +5,7 @@
 import type { StopKind } from './stop-words.ts';
 import type { Attribution } from './generated/vocabulary.ts';
 
-const UNFIT = '没有写出能通过检查的自动化用例。', UNWRITTEN = '没有写出自动化用例。', UNCHECKED = '用例的检查没有得出结论。', MODEL_SILENT = '模型服务没有给出答复。', DIFFERS = '设备的表现和预期不一致。';
+const UNFIT = '没有写出能通过检查的自动化用例。', UNWRITTEN = '没有写出自动化用例。', UNCHECKED = '这条用例的检查没有做完。', MODEL_SILENT = '模型服务没有给出答复。', DIFFERS = '设备的表现和预期不一致。';
 export const UNKNOWN_CAUSE = '原因还没有查明。';
 
 /** What the program knows of a case from its own records, whatever a model said of it. */
@@ -17,7 +17,7 @@ export const RECORDED_CAUSE = {
   no_output: '执行器没有交回设备输出。',
   part_output: '设备输出不完整，无法判断。',
   overlooked: '设备输出里有执行失败的提示，自动化用例没有检查到。',
-  together: '这条用例通过了，但所在的 Excel 不能整份交付。',
+  together: '同一份 Excel 里有别的用例没有通过，这条没有单独交付。',
   unclear: '测试用例写得不明确，需要作者澄清。',
   lacking: '缺少编写自动化用例所需的资料。',
 } as const;
@@ -26,7 +26,7 @@ const STOP_CAUSE = {
   judge_refused: UNCHECKED, record_unanswered: UNCHECKED, record_unjudged: UNCHECKED, audit_unfinished: UNCHECKED, hub_unjudged: UNCHECKED,
   recompose_unanswered: MODEL_SILENT, write_unanswered: MODEL_SILENT, audit_unanswered: MODEL_SILENT,
   record_missing: UNWRITTEN, task_not_made: UNWRITTEN, plan_missing: UNWRITTEN, writer_skipped: UNWRITTEN,
-  record_refused: UNFIT, record_unverified: UNFIT, plan_refused: UNFIT, command_repeated: UNFIT, audit_refused: UNFIT, hub_refused: UNFIT,
+  record_refused: '重组后的用例没有通过检查。', record_unverified: '保存下来的用例重组结果前后不一致，没有接着编写。', plan_refused: UNFIT, command_repeated: UNFIT, audit_refused: UNFIT, hub_refused: UNFIT,
   no_session: '测试环境没有这条用例需要的分区或账号。',
   defect_ruled: DIFFERS,
 } as const satisfies Record<StopKind, string>;
@@ -60,4 +60,4 @@ export function readableSentence(text: string | undefined): string | undefined {
   return said === '' || said.length > READABLE ? undefined : `${said}。`;
 }
 /** Why a case stopped before it ran. A state written before the kinds were recorded has none. `said`: a writer that leaves a case out knows why, and says it for people. */
-export const stopCause = (kind: StopKind | undefined, said?: string): string => (kind === undefined ? UNFIT : (kind === 'writer_skipped' ? readableSentence(said) : undefined) ?? STOP_CAUSE[kind]);
+export const stopCause = (kind: StopKind | undefined, said?: string): string => (kind === undefined ? UNCHECKED : (kind === 'writer_skipped' ? readableSentence(said) : undefined) ?? STOP_CAUSE[kind]);

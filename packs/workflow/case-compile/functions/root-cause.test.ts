@@ -21,7 +21,7 @@ test('one sentence stands in both reports, the last reply, junit.xml and deliver
   for (const text of [report, list]) assert.ok(text.includes(`| 编号 | 标题 | 原因 |\n| --- | --- | --- |\n| a | 合成标题 | ${ROOT} |\n`), text);
   assert.ok(reply.includes(`\n- a 合成标题：${ROOT}\n`), reply);
   for (const text of [report, list, reply]) {
-    assert.equal(text.split('原因是模型的判断，没有经过人工确认。').length, 2, 'said once, for the whole table');
+    assert.equal(text.split('这些原因没有经过人工确认。').length, 2, 'said once, for the whole table');
     for (const detail of ['第 3 轮', '合成的回答', '合成设备原话', '合成下一步', '合成步骤']) assert.ok(!text.includes(detail), detail);
   }
   assert.ok(junitXmlReport(made).includes(`message="${ROOT}"><![CDATA[${ROOT}\n\n`));

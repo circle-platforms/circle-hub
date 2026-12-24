@@ -32,8 +32,8 @@ test('a case that did not pass has one line, its number, its title and the root 
     '没有通过的 1 条：',
     '- b 合成乙：设备不支持合成协议。',
     '',
-    '原因是模型的判断，没有经过人工确认。',
-    `没有通过的用例的 Excel（没有执行过）：${join('/out', 'unsuccessful_cases.xlsx')}`,
+    '这些原因没有经过人工确认。',
+    `没有通过的用例的 Excel：${join('/out', 'unsuccessful_cases.xlsx')}`,
     `交付报告：${join('/out', 'delivery_report.md')}`,
   ]);
   const open = reply([passed('a'), thrice], { b: { judged: '尚未提供模型说明', remedy: '尚未提供模型建议', absent: true } });

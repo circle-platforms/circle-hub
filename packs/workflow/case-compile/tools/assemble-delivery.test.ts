@@ -169,7 +169,7 @@ test('the pass volume is the dispatched final workbook, the unsuccessful volume 
   assert.equal(summary.unsuccessful_volume.dispatched, false);
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
   assert.match(report, /^# 交付报告 — 合成批\n> 生成 2026-11-08 /);
-  assert.ok(report.includes('- case.xlsx：通过的 2 条用例，和在测试环境上执行的文件完全相同。'), report);
+  assert.ok(report.includes('- case.xlsx：通过的 2 条用例，就是执行通过的文件。'), report);
   const table = '| 990000000000000102 | 合成用例 102 | 设备的表现和预期不一致。 |\n| 990000000000000104 | 合成意图 4 | 缺少编写自动化用例所需的资料。 |\n';
   assert.ok(report.includes(table), 'a case never compiled takes its title from the recomposition');
   assert.ok((await readFile(join(out, 'unsuccessful_cases.md'), 'utf8')).endsWith(table));
@@ -288,7 +288,7 @@ test('cases that last failed in different dispatches go into the unsuccessful vo
   const recipe = (inputs: ReturnType<typeof planRun>, plan: string, autoid: string) => satisfiedRecipes({ run: inputs.record, result: inputs.result, submission: inputs.submission, contract, profile, inventory }).find((r) => r.fields.autoid === autoid && r.plan_run === plan)!;
   assert.deepEqual(await readFile(join(out, 'unsuccessful_cases.xlsx')), Buffer.from(generateWorkbookSet([recipe(plan1, PLAN1, CASES[1]), recipe(plan3, PLAN3, CASES[2])], { merged: true })));
   assert.deepEqual(await readFile(join(out, 'case.xlsx')), Buffer.from(plan4.workbook));
-  assert.ok((await readFile(join(out, 'delivery_report.md'), 'utf8')).includes('- unsuccessful_cases.xlsx：2 条没有通过的用例，用的是最后写好的内容。这份 Excel 没有执行过。'));
+  assert.ok((await readFile(join(out, 'delivery_report.md'), 'utf8')).includes('- unsuccessful_cases.xlsx：没有通过的 2 条用例。'));
 });
 
 test('a merged workbook names every plan run and refuses cases of another contract; the default stays one plan run', () => {
@@ -336,7 +336,7 @@ test('the verification runs the model left out are found in the Hub lineage, and
   assert.deepEqual(printed.runs, [WHOLE, FINAL]);
   assert.deepEqual(printed.added_runs, [WHOLE]);
   const replyLines = printed.reply.split('\n');
-  assert.deepEqual(replyLines, ['测试脑图共 4 条测试用例：通过 2 条，没有通过 2 条。', `自动化用例 Excel：${join(out,'case.xlsx')}`, '', '没有通过的 2 条：', '- 990000000000000102 合成用例 102：设备的表现和预期不一致。', '- 990000000000000104 合成意图 4：缺少编写自动化用例所需的资料。', '', '原因是模型的判断，没有经过人工确认。', `没有通过的用例的 Excel（没有执行过）：${join(out,'unsuccessful_cases.xlsx')}`, `交付报告：${join(out,'delivery_report.md')}`]);
+  assert.deepEqual(replyLines, ['测试脑图共 4 条测试用例：通过 2 条，没有通过 1 条，这次没有执行 1 条。', `自动化用例 Excel：${join(out,'case.xlsx')}`, '', '没有通过和没有执行的 2 条：', '- 990000000000000102 合成用例 102：设备的表现和预期不一致。', '- 990000000000000104 合成意图 4：缺少编写自动化用例所需的资料。', '', '这些原因没有经过人工确认。', `没有通过的用例的 Excel：${join(out,'unsuccessful_cases.xlsx')}`, `交付报告：${join(out,'delivery_report.md')}`]);
   assert.deepEqual([printed.hints, printed.message], [[], '交付目录已组好'], 'the answer names the next step: the reply is the closing answer');
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
   assert.deepEqual(summary.added_runs, [WHOLE]);
@@ -592,7 +592,7 @@ test("an author's step against the manual closes a failed case at its first roun
   assert.deepEqual([summary.cases[3].rounds ?? null, summary.cases[3].conflict], [null, { ...CONFLICT, author: '合成动作' }]);
   assert.deepEqual(summary.closings, { authoring_failure: 0, device_defect: 0, missing_fact: 0, author_conflict: 2, unsupported: 0, ruled_defect: 0 });
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
-  assert.ok(report.includes('| 990000000000000102 | 合成用例 102 | 测试用例的要求和手册不一致。 |\n| 990000000000000104 | 合成意图 4 | 测试用例的要求和手册不一致。 |\n\n原因是模型的判断'), report);
+  assert.ok(report.includes('| 990000000000000102 | 合成用例 102 | 测试用例的要求和手册不一致。 |\n| 990000000000000104 | 合成意图 4 | 测试用例的要求和手册不一致。 |\n\n这些原因没有经过人工确认。'), report);
   assert.doesNotMatch(report, /裁定|合成步骤|特殊字符/, 'the two sentences stand in delivery.json');
 });
 
@@ -1131,10 +1131,10 @@ test('a delivered case whose plan stands on a checkpoint the model wrote itself 
   const { code, stdout, stderr } = await run(h, await notes(NOTES), out);
   assert.equal(code, 0, stderr);
   const reply = String(JSON.parse(stdout).reply).split('\n');
-  assert.ok(reply.includes('通过的用例里有 1 条请您复核，理由在交付报告里。'), reply.join('\n'));
+  assert.doesNotMatch(reply.join('\n'), /复核/, 'a check that a model chose is said once for all, in the report');
   assert.ok(!reply.some((line) => line.includes(CASES[0]!) || line.includes(CASES[2]!)));
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
-  assert.ok(report.includes('- 1 条通过的用例，作者没有写明预期的具体值，检查什么由模型决定。'), report);
+  assert.doesNotMatch(report, /SYNTH-SIG|合成理由/, report);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
   assert.deepEqual(summary.cases[0].model_checkpoints, [{ expectation: '合成应答带有签名记录', literal: 'SYNTH-SIG', rationale: '合成理由：选应答里的签名记录名' }]);
   assert.equal(summary.cases[2].model_checkpoints, undefined);
@@ -1208,7 +1208,7 @@ test('--open says who judged: the report says it plainly in all three modes, and
     const res = await run(h, await notes(NOTES), out, `${WHOLE},${FINAL}`, undefined, ['--open', await opened(mode, record)]);
     assert.equal(res.code, 0, res.stderr);
     const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
-    assert.deepEqual([report.includes('由模型判断，没有经过人工确认。'), report.includes('测试用例的步骤、写出的命令和手册片段发给了它。')], [mode !== 'jev', mode === 'jev'], report);
+    assert.deepEqual([report.includes('由模型决定，没有经过人工确认。'), report.includes('测试用例的步骤、写出的命令和手册片段发给了它。')], [mode !== 'jev', mode === 'jev'], report);
     const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
     assert.deepEqual([summary.judge, summary.judge_line], [mode, lines[mode]]);
   }
