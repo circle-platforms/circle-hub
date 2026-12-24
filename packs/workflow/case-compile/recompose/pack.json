@@ -125,8 +125,8 @@
     },
     {
       "path": "functions/local-checks.ts",
-      "sha256": "28a0ece1354fe9190c4921e59b84a0dea7cceb36cfcc08a7cd00bd548d6b3ee2",
-      "size": 21570
+      "sha256": "c178eb3ad3aaf20d417b3260c2fe9670bd1382b42b6619aa0cd8fa8001fd6bd5",
+      "size": 21740
     },
     {
       "path": "functions/project.ts",
@@ -135,8 +135,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "6992a7891be8ca2f0947b49e67386ad9c7c77a2b44284e12af9d1b95ce1bc6e4",
-      "size": 73680
+      "sha256": "448212eb2e3745d5bd67eaabc938c8ffbb938bed022c1e1a9efeb2681ec46c2b",
+      "size": 74585
     },
     {
       "path": "functions/recompose-evidence.ts",

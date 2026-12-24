@@ -574,6 +574,16 @@ test('a condition quotes a source word for word: the specification, an entry of 
     assert.deepEqual(nowhere.problems.map((problem: Row) => [problem.at, problem.verdict]), [['preconditions[0].source_refs[0]', 'inconc']]);
     assert.ok(nowhere.problems[0].message.includes(`"src:${'0'.repeat(64)}", whose text could not be read`), nowhere.problems[0].message);
     assert.deepEqual((await check({ quote: '列一：剩余的' })).problems.map((problem: Row) => problem.at), ['preconditions[0].source_refs']);
+    // The Hub refuses the whole hand-in for a place that its tree does not have, and the self-check took such a row where the quote stands in another place of it.
+    const wrong = entry.reference.replace(/.{3}$/, (end: string) => (end === '000' ? '111' : '000')), away = `tree:${frozen.root}/commands/synthetic/nowhere`;
+    for (const [refs, places] of [[[entry.reference, wrong], [1]], [[wrong, away, entry.reference], [0, 1]], [[wrong], [0]]] as const) {
+      const { problems } = await check({ quote: entry.statement, source_refs: refs });
+      assert.deepEqual(problems.map((problem: Row) => [problem.at, problem.verdict]), places.map((n) => [`preconditions[0].source_refs[${n}]`, 'fail']));
+      for (const [n, place] of places.entries()) assert.ok(problems[n].message.includes(`${JSON.stringify(refs[place])}, and the locked tree of this run has no such place`), problems[n].message);
+    }
+    // Under another root the Hub reads the same place of the locked tree, and what it finds there is not known here.
+    const elsewhere = entry.reference.replace(/^tree:.{64}/, `tree:${'9'.repeat(64)}`);
+    assert.deepEqual((await check({ quote: entry.statement, source_refs: [elsewhere] })).problems.map((problem: Row) => [problem.at, problem.verdict]), [['preconditions[0].source_refs[0]', 'inconc']]);
 
     // Without a quote the row is taken, as in the records of earlier packs, and the recomposer is told whose words the writer will take it for.
     const own = await check({ summary: '合成：剩余的就是可用的', source_refs: [reference] });

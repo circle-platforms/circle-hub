@@ -117,10 +117,11 @@ export async function readFrozenEvidence(directory: string, bindings: ReadonlyMa
   return evidence;
 }
 
-/** The text behind a reference of the locked tree, as the Hub reads it: the statement of an entry, or those of a node. */
-function treeText(nodes: KnowledgeNodes | undefined, reference: string): string | undefined {
+/** The text behind a reference of the locked tree, as the Hub reads it: the statement of an entry, or those of a node. Null where the tree, which was read whole, has no such place. */
+function treeText(nodes: KnowledgeNodes | undefined, reference: string): string | null | undefined {
   const path = /^tree:[a-f0-9]{64}(\/[^@]*)/.exec(reference)?.[1], node = path === undefined ? undefined : nodes?.get(path);
   const entries: Row[] = node === undefined || !Array.isArray(node.entries) ? [] : node.reference === reference ? node.entries : node.entries.filter((entry: Row) => entry.reference === reference);
+  if (nodes !== undefined && node?.reference !== reference && !entries.length) return null;
   const statements = entries.flatMap((entry) => (typeof entry.statement === 'string' ? [entry.statement] : []));
   return statements.length ? statements.join('\n\n') : undefined;
 }
@@ -142,7 +143,7 @@ export function frozenEvidence(item: Row, slots: Row, boundEvidence?: ReadonlyMa
     }
     for (const reference of Array.isArray(claim?.grounds) ? claim.grounds : []) {
       const text = typeof reference === 'string' && reference.startsWith('tree:') ? treeText(nodes, reference) : undefined;
-      const source = text === undefined ? boundEvidence?.get(reference) : { reference, resolved: true, source: null, role: 'expected', text };
+      const source = text === undefined ? boundEvidence?.get(reference) : { reference, resolved: text !== null, source: null, role: 'expected', text };
       if (source && !seen.has(reference)) {
         seen.add(reference);
         rows.push(source);

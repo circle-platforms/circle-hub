@@ -319,8 +319,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "d8127564c5effba3f27d9c424fe6350e6c3ebb72800198797e2aa6f81b51ff1e",
-      "size": 40514
+      "sha256": "804f6f04b614bcc1b3a7842b6706dbabff98f9649b486a3f0334b611a2c59a41",
+      "size": 40771
     },
     {
       "path": "functions/command-tree-verdict.ts",
@@ -784,8 +784,8 @@
     },
     {
       "path": "functions/plan-ir.ts",
-      "sha256": "29cd9e7028d776546677a51dc43af521bb844e12c838854008be633819da2aa9",
-      "size": 28904
+      "sha256": "60571c3fc343816aad9cf23b2d21949765710ee2d0770ae2ab68f06676008b1e",
+      "size": 29291
     },
     {
       "path": "functions/plan-state.ts",
@@ -814,8 +814,8 @@
     },
     {
       "path": "functions/quote-sources.ts",
-      "sha256": "0d6b8902b1ba059d018c99e3540cbc611d24b850514f7c0cbe543a46fa722f25",
-      "size": 12727
+      "sha256": "87cf5a9a2afd66ca03388ff6dbaf082b555976f526fbb34ab0f6b6f13f8375aa",
+      "size": 12760
     },
     {
       "path": "functions/quote-width.ts",
@@ -839,8 +839,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "6992a7891be8ca2f0947b49e67386ad9c7c77a2b44284e12af9d1b95ce1bc6e4",
-      "size": 73680
+      "sha256": "448212eb2e3745d5bd67eaabc938c8ffbb938bed022c1e1a9efeb2681ec46c2b",
+      "size": 74585
     },
     {
       "path": "functions/recompose-evidence.ts",
