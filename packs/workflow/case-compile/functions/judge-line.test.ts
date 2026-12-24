@@ -10,8 +10,8 @@ test('who judged the scenario fidelity is read from each plan, and the report co
   assert.deepEqual(['one', 'two', 'three', 'four', 'five', 'absent'].map((id) => fidelityJudgeOf(submission, id)), ['judge', 'blind', 'blind', null, null, null]);
   assert.equal(judgeLine('plumb'), '判断方式：Plumb');
   assert.equal(judgeLine('plumb', { a: 'judge' }), '判断方式：Plumb');
-  assert.equal(judgeLine('plumb', { a: 'judge', b: 'blind', c: 'blind' }), '判断方式：命令验证由 Plumb 判断。场景保真（自动化用例测的是不是作者要测的）：1 条由 Plumb 判断，2 条由独立盲审（通用大模型）判断。Plumb 只收题面不超过 2400 token 的用例，超过的和它拿不准的都交盲审');
-  assert.match(judgeLine('plumb', { b: 'blind' }), /：1 条全部由独立盲审（通用大模型）判断/);
-  assert.match(judgeLine('jev', { a: 'judge', b: 'blind' }), /^判断方式：Jev（.*）。场景保真.*：1 条由 Jev 判断，1 条由独立盲审（通用大模型）判断$/);
+  assert.equal(judgeLine('plumb', { a: 'judge', b: 'blind', c: 'blind' }), '判断方式：命令验证由 Plumb 判断。场景保真（自动化用例测的是不是作者要测的）：1 条由 Plumb 判断，2 条由独立审核（通用大模型）判断。Plumb 只收题面不超过 2400 token 的用例，超过的和它拿不准的都交独立审核');
+  assert.match(judgeLine('plumb', { b: 'blind' }), /：1 条全部由独立审核（通用大模型）判断/);
+  assert.match(judgeLine('jev', { a: 'judge', b: 'blind' }), /^判断方式：Jev（.*）。场景保真.*：1 条由 Jev 判断，1 条由独立审核（通用大模型）判断$/);
   assert.equal(judgeLine('model', { a: 'blind' }), judgeLine('model'));
 });

@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { labelOf } from './generated/vocabulary.ts';
-import { caseAnomalyClassification, caseConclusion, caseDisposition, CLOSING, closeFailed, closeUnrun, closingLine, deliveryReport, junitXmlReport, unsuccessfulReport, type CaseOutcome, type Notes, type ReportInput } from './delivery.ts';
+import { caseAnomalyClassification, caseDisposition, CLOSING, closeFailed, closeUnrun, deliveryReport, junitXmlReport, rootCause, type CaseOutcome, type Notes, type ReportInput } from './delivery.ts';
 
 // A case the specification says is unsupported, and the device confirmed it (the owner's answer of 2026-12-20, item 8): the case closes with its
-// fact kept, and the report states the fact with the device's own words as evidence. What decides it is in unsupported.ts; here is what the closing
-// and the report do with it.
+// fact kept, and the report states the fact. What decides it is in unsupported.ts; here is what the closing and the report do with it.
 
 const STATEMENT = '合成规格书：这个组件不支持健康检查间隔';
 const SAID = 'synthetic device says the interval is not available here';
@@ -46,14 +44,10 @@ test('the delivery uses the session classification and retains the failed verdic
   assert.equal(rejected(true).closing, undefined);
 });
 
-test('the report states the fact with the device words and the recorded statement, as a model judgment', () => {
-  const closed = close(outcome(), notes()).cases[0], given = notes(), input = reportOf(closed, given);
-  const text = caseConclusion(input, closed);
-  assert.ok(text.includes('未经确认') && text.includes(SAID) && text.includes('测试执行 1 次'), text);
-  assert.ok(!text.includes(labelOf('attribution', 'target_side')), 'the label of a defect is not what the case is closed as');
-  const report = deliveryReport(input);
-  assert.ok(report.includes(SAID) && report.includes(STATEMENT), report);
-  assert.ok((closingLine(closed) ?? '').startsWith(CLOSING.unsupported));
+test('the report says in one sentence that the device does not have the function: the analyst\'s, which names it, or else the program\'s', () => {
+  const row = (given: Notes): string => deliveryReport(reportOf(close(outcome(), given).cases[0], given)).split('\n').find((line) => line.startsWith('| c1 |'))!;
+  assert.equal(row(notes()), '| c1 | 合成标题 | 设备不支持这项功能。 |');
+  assert.equal(row(notes({ root_cause: '设备不支持合成的健康检查间隔。' })), '| c1 | 合成标题 | 设备不支持合成的健康检查间隔。 |');
 });
 
 test('the case stays a failed case in the verdict, and is classified as the model judgment it is, by the registered cause the analysis gave', () => {
@@ -63,15 +57,14 @@ test('the case stays a failed case in the verdict, and is classified as the mode
   assert.ok(junitXmlReport(reportOf(closed, notes())).includes('name="epistemic_status" value="model_judgment"'));
 });
 
-test('where the analysis quotes the manual and the device and both say so, the case closes as unsupported without a mark of its record, and the report has both quotes and asks for no decision', () => {
+test('where the analysis quotes the manual and the device and both say so, the case closes as unsupported without a mark of its record, and the report says so as the program that compared both quotes', () => {
   const author = '配置合成间隔 61', manual = '目前，该命令不支持大于 60 的间隔。', said = 'Intervals over 60 are not supported.', reference = `tree:${'a'.repeat(64)}/commands/widget@${'b'.repeat(64)}`;
   const ground = { authored: { c1: [author] }, statements: new Map([[reference, manual]]), unavailable: new Map<string, string>() }, given = (over: Partial<Notes['cases'][string]> = {}) => notes({ remedy: '合成的下一步', evidence: said, author_conflict: { author, manual, reference }, ...over });
   const closedWith = (by: Notes, texts = ['APV(config)#widget interval 61\n' + said]) => closeFailed([outcome()], by, { c1: 1 }, {}, { c1: texts }, ground).cases[0]!;
   for (const attribution of ['author_input', 'target_side'] as const) {
-    const by = given({ attribution }), closed = closedWith(by), input = reportOf(closed, by), report = unsuccessfulReport(input);
+    const by = given({ attribution }), closed = closedWith(by);
     assert.deepEqual([closed.closing, closed.unsupported, closed.conflict?.manual, closed.pending], ['unsupported', { statement: manual }, manual, undefined], attribution);
-    assert.equal(caseConclusion(input, closed), `测试用例 c1 合成标题：没有通过。原因：设备不支持。手册写“${manual}”。设备输出“${said}”。`);
-    assert.ok([author, manual, said].every((text) => report.includes(text)) && !/裁定|未取得完整的逐字检查依据|重组时记下/.test(report), report);
+    assert.deepEqual(rootCause(reportOf(closed, by), closed), { sentence: '设备不支持这项功能。', by: 'program' });
   }
   // Laid on the plan, or with a quote that is not there, it is none of these.
   assert.notEqual(closedWith(given({ attribution: 'producer_error' })).closing, 'unsupported');
@@ -79,5 +72,5 @@ test('where the analysis quotes the manual and the device and both say so, the c
   // A case that has not run since the compile went on under a newer pack: its state says why it is out, and the delivery has what the device said then.
   const before = given({ attribution: 'target_side', evidence: undefined }), [out] = closeUnrun([{ ...outcome('unrun'), history: [], ran_before: 2, said_before: said }], {}, before, ground, new Set(['c1']), {}, {}, new Set(['c1'])).cases;
   assert.equal(out!.closing, 'unsupported');
-  assert.equal(caseConclusion(reportOf(out!, before), out!), `测试用例 c1 合成标题：没有通过。原因：设备不支持。手册写“${manual}”。设备输出“${said}”。`);
+  assert.deepEqual([rootCause(reportOf(out!, before), out!).sentence, out!.said_before], ['设备不支持这项功能。', said]);
 });

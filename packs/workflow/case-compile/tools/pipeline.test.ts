@@ -30,7 +30,7 @@ import { shortReference } from '../functions/plan-defaults.ts';
 import { HOST_PACKAGES_LINE } from '../functions/device-read-lines.ts';
 import { packageLines } from '../functions/package-names.ts';
 import { planText } from '../functions/plan-files.ts';
-import { CLOSING, CONFLICT_CLOSING_BEFORE, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN } from '../functions/delivery.ts';
+import { CLOSING, CONFLICT_CLOSINGS_BEFORE, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN } from '../functions/delivery.ts';
 
 // Owner, 2026-12-21: Circle runs agent retries. The former pack-controlled reassignment, attempt-budget,
 // automatic stopped-case retry and repeated judge-tool tests were removed. The compile stories exercise the failure paths.
@@ -3346,8 +3346,8 @@ test('under a new pack a case that left for a conflict with the manual stays out
   assert.deepEqual([waits.left.stage, waits.left.excluded, waits.left.device_rounds], ['excluded', CLOSING.author_conflict, undefined]);
   assert.equal(waits.excluded, waits.left.autoid);
   assert.match(waits.step.message, /2 条写好的自动化用例原样沿用/);
-  assert.equal((await left('## Global\nUser decision: compile all cases', 'author_input', CONFLICT_CLOSING_BEFORE)).left.stage, 'excluded', 'as a folder of an earlier pack has it');
-  const refused = await left('## Global\nUser decision: compile all cases', 'author_input', CONFLICT_CLOSING_BEFORE, 'tree:x', { manual: '目前不支持这个取值', evidence: 'This value is not supported.' });
+  assert.equal((await left('## Global\nUser decision: compile all cases', 'author_input', CONFLICT_CLOSINGS_BEFORE[1])).left.stage, 'excluded', 'as a folder of an earlier pack has it');
+  const refused = await left('## Global\nUser decision: compile all cases', 'author_input', CONFLICT_CLOSINGS_BEFORE[0], 'tree:x', { manual: '目前不支持这个取值', evidence: 'This value is not supported.' });
   assert.deepEqual([refused.left.stage, refused.left.excluded, refused.excluded], ['excluded', CLOSING.unsupported, refused.left.autoid], 'what the manual and the device both say is not supported waits for nobody');
   const ruled = await left('## Case <case>\nUser decision: test it as the author wrote it');
   assert.deepEqual([ruled.left.stage, ruled.left.excluded, ruled.excluded], ['writing', undefined, undefined]);

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { caseAnomalyClassification, caseConclusion, caseDisposition, CLOSING, closeFailed, closeUnrun, deliveryReport, unsuccessfulReport, type CaseOutcome, type DefectRuling, type Notes, type ReportInput } from './delivery.ts';
+import { caseAnomalyClassification, caseDisposition, CLOSING, closeFailed, closeUnrun, deliveryReport, unsuccessfulReport, type CaseOutcome, type DefectRuling, type Notes, type ReportInput } from './delivery.ts';
 import { STOPS } from './stop-words.ts';
 
-// The user has ruled that the failure of a case is a defect of the device. The case closes with that whatever its analysis says; the report has the cause, what the device said and the user's words.
+// The user has ruled that the failure of a case is a defect of the device. The case closes with that whatever its analysis says, and the report has the cause in one sentence.
 const WORDS = '按 A 处理，整理原文报研发', SAID = 'synthetic device answers with 61', RULING: DefectRuling = { words: [WORDS] };
 const outcome = (over: Partial<CaseOutcome> = {}): CaseOutcome => ({ autoid: 'c1', status: 'failed', history: [{ ordinal: 1, run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', job: 'j'.repeat(64), verdict: 'fail' }], ...over });
 const notes = (over: Partial<Notes['cases'][string]> = {}): Notes => ({ cases: { c1: { judged: '设备回的是 61，不是写进去的 60', remedy: '合成的下一步', attribution: 'target_side', evidence: SAID, ...over } } });
@@ -22,17 +22,23 @@ test('a case that failed closes with the ruling of the user before anything its 
   assert.equal(STOPS.defect_ruled, CLOSING.ruled_defect);
 });
 
-test('the report has the cause, the output of the device and the words of the user, and asks for nothing more', () => {
-  const [closed] = closeFailed([outcome()], notes(), { c1: 1 }, {}, { c1: [SAID] }, undefined, undefined, undefined, new Map(), {}, { c1: RULING }).cases, input = reportOf(closed!, notes());
-  assert.equal(caseConclusion(input, closed!), `测试用例 c1 合成标题：没有通过。原因：设备回的是 61，不是写进去的 60。设备输出“${SAID}”。没有再重新编写，是照您说的：“${WORDS}”。`);
-  for (const report of [deliveryReport(input), unsuccessfulReport(input)]) assert.ok([WORDS, SAID, '设备回的是 61，不是写进去的 60'].every((text) => report.includes(text)), report);
-  assert.deepEqual([caseDisposition(closed!), caseAnomalyClassification(closed!, notes()).map((row) => row.attribution)], ['rejected', ['target_side']]);
+const causeOf = (report: string): string => report.split('\n').find((line) => line.startsWith('| c1 |'))!.slice(0, -2).split(' | ').at(-1)!;
+
+test('the reports have one sentence for it: that of the analysis, unless it lays the failure elsewhere than the user, and nothing of the ruling', () => {
+  const said = (given: Notes): string => {
+    const [closed] = closeFailed([outcome()], given, { c1: 1 }, {}, { c1: [SAID] }, undefined, undefined, undefined, new Map(), {}, { c1: RULING }).cases, input = reportOf(closed!, given);
+    assert.deepEqual([caseDisposition(closed!), caseAnomalyClassification(closed!, notes()).map((row) => row.attribution)], ['rejected', ['target_side']]);
+    for (const report of [deliveryReport(input), unsuccessfulReport(input)]) assert.ok(!report.includes(WORDS), report);
+    assert.equal(causeOf(unsuccessfulReport(input)), causeOf(deliveryReport(input)));
+    return causeOf(deliveryReport(input));
+  };
+  assert.equal(said(notes({ root_cause: '设备回的间隔比写进去的大 1。' })), '设备回的间隔比写进去的大 1。');
+  assert.equal(said(notes({ attribution: 'producer_error', root_cause: '自动化用例读错了位置。' })), '设备的表现和预期不一致。');
+  assert.equal(said(notes()), '设备的表现和预期不一致。', 'an analysis of an earlier version has no such sentence');
 });
 
-test('a case whose runs were all before the compile went on under a newer pack has what the device said then', () => {
-  const without = notes({ evidence: undefined }), [closed] = closeUnrun([outcome({ status: 'unrun', history: [], ran_before: 3, said_before: SAID })], {}, without, undefined, new Set(['c1']), {}, { c1: RULING }).cases, input = reportOf(closed!, without);
-  assert.deepEqual([closed!.closing, closed!.unwritten, caseDisposition(closed!)], ['ruled_defect', undefined, 'quarantined']);
-  assert.equal(caseConclusion(input, closed!), `测试用例 c1 合成标题：没有通过。原因：设备回的是 61，不是写进去的 60。设备输出“${SAID}”。没有再重新编写，是照您说的：“${WORDS}”。`);
-  const report = unsuccessfulReport(input);
-  assert.ok(report.includes('**证据，设备输出**，取自工作流更新以前最后一次测试执行的记录。') && report.includes(SAID) && report.includes(WORDS), report);
+test('a case whose runs were all before the compile went on under a newer pack closes the same way', () => {
+  const without = notes({ evidence: undefined, root_cause: '设备回的间隔比写进去的大 1。' }), [closed] = closeUnrun([outcome({ status: 'unrun', history: [], ran_before: 3, said_before: SAID })], {}, without, undefined, new Set(['c1']), {}, { c1: RULING }).cases;
+  assert.deepEqual([closed!.closing, closed!.unwritten, closed!.said_before, caseDisposition(closed!)], ['ruled_defect', undefined, SAID, 'quarantined']);
+  assert.equal(causeOf(deliveryReport(reportOf(closed!, without))), '设备回的间隔比写进去的大 1。');
 });

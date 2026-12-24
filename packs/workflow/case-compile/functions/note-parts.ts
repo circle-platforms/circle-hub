@@ -8,7 +8,7 @@ import { quotedIn } from './specification-quote.ts';
 import { saysUnsupported } from './unsupported.ts';
 import { isRecord } from './text.ts';
 
-const OPTIONAL = ['cause', 'evidence', 'attribution', 'defect_candidate', 'author_conflict'] as const;
+const OPTIONAL = ['cause', 'root_cause', 'evidence', 'attribution', 'defect_candidate', 'author_conflict'] as const;
 const LINE_MIN = 4;
 
 /** The words of a source a quote stands for: the quote as it is where a line holds it, otherwise the longest line the quote holds whole. A line joined to the next one, or given a remark, is still that line. */

@@ -1,3 +1,5 @@
+import { stopCause } from './root-cause.ts';
+
 /**
  * Why a case stopped before it ran, as the people who read a delivery are told it. What a tool, the Hub or a model said itself stands beside it, in the state, in the
  * result of the launch and in delivery.json: it is written for whoever changes the plan, in part in English, and names places in files that a reader of the report does
@@ -43,7 +45,10 @@ export const auditOpen = (kind: StopKind | undefined): boolean => kind === 'audi
 export const stopWords = (kind: StopKind | undefined, said?: string): string =>
   (kind === undefined ? '编写或检查没有做完' : kind === 'writer_skipped' && said ? said : (kind === 'record_unjudged' || kind === 'hub_unjudged') && said ? `${STOPS[kind]}（Hub 的答复：${said}）` : STOPS[kind]);
 
-/** A case that is left out, as a position, the result of a launch and the index of the scopes hold it: the reason people are told, and what the tool, the Hub or the model said where one stopped the case. */
-export interface LeftOut { autoid: string; title: string; reason: string; kind?: StopKind; said?: string }
+/**
+ * A case that is left out, as a position, the result of a launch and the index of the scopes hold it: the reason people are told, and what the tool, the Hub or the model said where one stopped the case.
+ * `cause`: the sentence a last reply gives for it where nothing is delivered.
+ */
+export interface LeftOut { autoid: string; title: string; reason: string; cause?: string; kind?: StopKind; said?: string }
 export const leftOut = (c: { autoid: string; title?: string; excluded?: string; stopped?: string; stop_kind?: StopKind }): LeftOut =>
-  ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '', ...(c.stopped === undefined ? {} : { ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped }) });
+  ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '', ...(c.stopped === undefined ? {} : { cause: stopCause(c.stop_kind, c.stopped), ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped }) });

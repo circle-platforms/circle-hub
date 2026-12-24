@@ -60,7 +60,7 @@ import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported, shownUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { deviceDefectRulings, extractScopeUserRulings } from '../functions/scope.ts';
-import { AttributionCallError, CLOSING, CONFLICT_CLOSING_BEFORE, culprits, deviceOutputs, failed as failedRow, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
+import { AttributionCallError, CLOSING, CONFLICT_CLOSINGS_BEFORE, culprits, deviceOutputs, failed as failedRow, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, inRun, itemFileIn, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, mergedBatches, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
@@ -2866,7 +2866,7 @@ function ofRecord(plan: unknown, proof: unknown): unknown {
 }
 
 /** The closings after which a case is not run again before someone rules on it, as the delivery report says. A new pack is no ruling. */
-const AWAITS_RULING: ReadonlySet<string> = new Set([CLOSING.author_conflict, CONFLICT_CLOSING_BEFORE, CLOSING.unsupported, UNSUPPORTED_CLOSING_BEFORE, CLOSING.device_defect]);
+const AWAITS_RULING: ReadonlySet<string> = new Set([CLOSING.author_conflict, ...CONFLICT_CLOSINGS_BEFORE, CLOSING.unsupported, UNSUPPORTED_CLOSING_BEFORE, CLOSING.device_defect]);
 /** Those with which a case can stay out through a renewal: its accepted record goes along to the runs that are opened then, for the day it comes back. */
 const staysOutWith = (closing: string | undefined): boolean => closing !== undefined && (AWAITS_RULING.has(closing) || closing === CLOSING.ruled_defect);
 
@@ -2930,7 +2930,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   };
   const nobodyLeft = (): boolean => state.cases.every((c) => staysOut.has(c));
   const asItIs = (message: string): Step => { stayOut(); return { ...summary(state, []), message, kept: true }; };
-  const allWait = ruledOff.size ? `没有要编译的用例，编译照原样留着：${ruledOff.size} 条用户已认定是设备的缺陷${ruledOff.size < state.cases.length ? `，${state.cases.length - ruledOff.size} 条在等作者或用户裁定` : ''}`
+  const allWait = ruledOff.size ? `没有要编译的用例，编译照原样留着：${ruledOff.size} 条用户已认定是设备的缺陷${ruledOff.size < state.cases.length ? `，${state.cases.length - ruledOff.size} 条在等作者或用户决定` : ''}`
     : `${state.cases.length} 条都在等作者或用户决定，没有要编译的用例，编译照原样留着。在 scope.md 里写上决定后再启动`;
   if (nobodyLeft() && !launch.recompose) return asItIs(allWait);
   let base = '', opened: Awaited<ReturnType<typeof newPlanRun>>, tree: TreeTexts | null = null;
@@ -3280,7 +3280,7 @@ async function noteSources(input: { autoid: string; item?: string; run?: string 
 export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string; item?: string; run?: string }): Promise<{ file: string; note: CaseNote; left: string[] }> {
   if (!/^[0-9]{1,4}$/.test(input.index)) throw new NoteValidationError(`Invalid --index "${String(input.index).slice(0, 40)}": expected a 1-4 digit plan index.`, 'Pass the plan index from pipeline state (e.g. 00).', SYSEXITS.EX_USAGE);
   if (!Number.isInteger(input.round) || input.round < 1) throw new NoteValidationError(`Invalid --round "${String(input.round)}": expected an integer >= 1.`, 'Pass the 1-based test execution round.', SYSEXITS.EX_USAGE);
-  if (!isRecord(input.result)) throw new NoteValidationError('Conclusion must be a JSON object.', 'Return judged, remedy, and optional cause, evidence, attribution, defect_candidate, author_conflict.');
+  if (!isRecord(input.result)) throw new NoteValidationError('Conclusion must be a JSON object.', 'Return judged, remedy, and optional cause, root_cause, evidence, attribution, defect_candidate, author_conflict.');
   // Decision 263. The conclusion names its evidence (lines of an excerpt of the task file, or of a device output file of the case) and the program
   // takes the text from the material packet of this analysis, so what is kept is the device's own words. Two fields are not part of the note:
   // the commands the next writing round should be given, and what was read besides the task file; they are kept beside the packet.

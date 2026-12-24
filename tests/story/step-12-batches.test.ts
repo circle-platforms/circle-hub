@@ -208,7 +208,7 @@ test('S12 batches: a batch whose Excel did not pass as a whole delivers none of 
   assert.deepEqual(delivery.summary?.totals, { cases: CASES, accepted: DISPATCH.max_items, failed: 1, unsettled: 1, unrun: 0 }, delivery.stderr + JSON.stringify(delivery.out).slice(0, 600));
   assert.ok(delivery.files.includes('case.xlsx') && delivery.files.includes('unsuccessful_cases.xlsx'), delivery.files.join(' '));
   // The Excel delivered is the first batch's own, the bytes that ran on the devices.
-  assert.match(delivery.report ?? '', new RegExp(DISPATCH.max_items + ' 条测试用例，这份 Excel 已测试执行，全部通过'));
+  assert.match(delivery.report ?? '', new RegExp('case\\.xlsx：通过的 ' + DISPATCH.max_items + ' 条用例，和在测试环境上执行的文件完全相同'));
   const statusOf = (autoid: string) => delivery.summary?.cases.find((one) => one.autoid === autoid)?.status;
   assert.deepEqual([statusOf(batches[0].cases[0]), statusOf(failing), statusOf(beside)], ['accepted', 'failed', 'unsettled']);
 });

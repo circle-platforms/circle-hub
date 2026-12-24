@@ -46,7 +46,8 @@ export interface SyntaxRejection { command: string; token?: string; prompt?: str
 export interface ExecutionRefusal { command: string; prompt: string; reply: string[]; echo_cut?: true; names?: LongName[] }
 export interface DefectCandidate { repro: string; expected: string; actual: string }
 export interface AuthorConflict { author: string; manual: string; reference: string }
-export interface CaseNote { attribution?: Attribution; absent?: true; judged: string; remedy: string; cause?: string; round?: number; evidence?: string; defect_candidate?: DefectCandidate; author_conflict?: AuthorConflict }
+/** `root_cause`: the one sentence the reports show of the case. `cause`: how the device answered, for whoever writes the next plan. */
+export interface CaseNote { attribution?: Attribution; absent?: true; judged: string; remedy: string; cause?: string; root_cause?: string; round?: number; evidence?: string; defect_candidate?: DefectCandidate; author_conflict?: AuthorConflict }
 export interface Notes { round?: number; batch?: string; cases: Record<string, CaseNote> }
 export interface ConflictGround { authored: Readonly<Record<string, readonly string[]>>; statements: ReadonlyMap<string, string>; unavailable?: ReadonlyMap<string, string> }
 export type AttributionAudience = 'model' | 'user';
@@ -285,7 +286,7 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
     }
     return said.trim();
   };
-  // The cause is shown on one line: a line break in it is written as a space. It is not held to 200 characters and one line any more:
+  // Either cause is kept on one line: a line break in it is written as a space. It is not held to 200 characters and one line any more:
   // a conclusion was refused for a longer sentence, and the whole analysis was made again for it (2026-12-16: seven of the first 21).
   // The length every field of a note may have applies to it as to the others.
   const oneLine = (v: unknown, where: string): string => readText(v, where).replace(/\s*\n\s*/g, ' ');
@@ -303,10 +304,10 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
   for (const autoid of undelivered) {
     const note = rawCases[autoid];
     if (note === undefined) { cases[autoid] = { judged: '尚未提供模型说明', remedy: '尚未提供模型建议', absent: true }; continue; }
-    if (!isRecord(note) || Object.keys(note).some((k) => !['judged', 'remedy', 'cause', 'round', 'evidence', 'defect_candidate', 'author_conflict', 'attribution'].includes(k))) {
+    if (!isRecord(note) || Object.keys(note).some((k) => !['judged', 'remedy', 'cause', 'root_cause', 'round', 'evidence', 'defect_candidate', 'author_conflict', 'attribution'].includes(k))) {
       fail(
         'invalid_parameters',
-        model ? `cases.${autoid} only allows keys: judged, remedy, cause, round, evidence, defect_candidate, author_conflict, attribution` : `用例 ${autoid} 的说明请只写结论、下一步、可选的一句话原因 cause、可选轮次 round、设备输出，以及判断设备问题或测试用例问题所需的原文`,
+        model ? `cases.${autoid} only allows keys: judged, remedy, cause, root_cause, round, evidence, defect_candidate, author_conflict, attribution` : `用例 ${autoid} 的说明请只写结论、下一步、可选的一句话原因 cause、可选的根本原因 root_cause、可选轮次 round、设备输出，以及判断设备问题或测试用例问题所需的原文`,
         nextHint,
       );
     }
@@ -347,6 +348,7 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
       remedy: readText(note.remedy, model ? `cases.${autoid}.remedy` : `用例 ${autoid} 的下一步`),
       ...(isAttribution(note.attribution) ? { attribution: note.attribution } : {}),
       ...(note.cause === undefined ? {} : { cause: oneLine(note.cause, model ? `cases.${autoid}.cause` : `用例 ${autoid} 的一句话原因`) }),
+      ...(note.root_cause === undefined ? {} : { root_cause: oneLine(note.root_cause, model ? `cases.${autoid}.root_cause` : `用例 ${autoid} 的根本原因`) }),
       ...(note.round === undefined ? {} : { round: parseRound(note.round, model ? `cases.${autoid}` : `用例 ${autoid}`) }),
       ...(note.evidence === undefined ? {} : { evidence: readText(note.evidence, model ? `cases.${autoid}.evidence` : `用例 ${autoid} 的设备输出`, true) }),
       ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, model ? `cases.${autoid}.defect_candidate.repro` : `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, model ? `cases.${autoid}.defect_candidate.expected` : `用例 ${autoid} 的预期结果原句`), actual: readText(candidate.actual, model ? `cases.${autoid}.defect_candidate.actual` : `用例 ${autoid} 的设备输出`, true) } } : {}),

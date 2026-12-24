@@ -188,7 +188,7 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
   }
 });
 
-const assembled = (cases: number, accepted: number) => ({ code: 0, out: JSON.stringify({ out: 'delivery-1', totals: { cases, accepted, failed: cases - accepted, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'a'.repeat(64) }, runs: [], added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + cases + ' 条用例：生成成功 ' + accepted + ' 条，失败 ' + (cases - accepted) + ' 条。', message: '交付目录已组好', cases: [] }) });
+const assembled = (cases: number, accepted: number) => ({ code: 0, out: JSON.stringify({ out: 'delivery-1', totals: { cases, accepted, failed: cases - accepted, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'a'.repeat(64) }, runs: [], added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '测试脑图共 ' + cases + ' 条测试用例：通过 ' + accepted + ' 条，没有通过 ' + (cases - accepted) + ' 条。', message: '交付目录已组好', cases: [] }) });
 
 test('decision 264: the places go stage by stage: with eight cases and six places every case is given its recomposer before any case is given a writer, and six are at work at most', async () => {
   const world = await makeWorld({ cases: 8 }), result = await world.run(startArgs());
@@ -476,8 +476,8 @@ test('a compile that delivers nothing tells why each case stopped, with the word
   for (const [kind, options, right] of ways) {
     const w = await makeWorld({ cases: 1, ...options }), done = await w.run(startArgs());
     assert.deepEqual([done.status, done.delivery], ['done', null], kind);
-    const [row] = done.excluded as Array<{ kind?: string; reason: string; said?: string }>, told = String(done.reply).split('\n').find((line) => line.includes(autoidOf(0)))!;
-    assert.deepEqual([row!.kind, told.endsWith(row!.reason), right(told, row!.said ?? '')], [kind, true, true], JSON.stringify([told, row]));
+    const [row] = done.excluded as Array<{ kind?: string; cause: string; said?: string }>, told = String(done.reply).split('\n').find((line) => line.includes(autoidOf(0)))!;
+    assert.deepEqual([row!.kind, told.endsWith('：' + row!.cause), right(told, row!.said ?? '')], [kind, true, true], JSON.stringify([told, row]));
     // The notes of a case go into the answer too, and are for people: no output of a tool.
     assert.ok(!JSON.stringify(readJson('pipeline.json').cases[0].review ?? []).includes('"pointer"'), kind);
   }
@@ -1468,7 +1468,7 @@ test('a case whose plan the audit sends back in every round is left out when its
   const w = await makeWorld({ cases: 2, ...twoAuditors((k) => k === '01'), assemble: () => assembled(2, 1) }), done = await w.run(startArgs());
   assert.equal(done.status, 'done', String(done.reason));
   assert.deepEqual([workbooks(w), writersOf(w, 1).length, [0, 1].map((n) => labelsOf(w, '审计 0' + n)), w.deviceRuns.n, caseOf(1).audit_rounds], [['0'], 2 * MAX_ROUNDS, [1, 4 * MAX_ROUNDS], 1, MAX_ROUNDS]);
-  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '独立审核没有放行写好的自动化用例', kind: 'audit_refused', said: '场景保真审计没有通过：测试步骤 a1 有反例，设备做错了自动化用例也会通过：合成理由 12' }]);
+  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '独立审核没有放行写好的自动化用例', cause: '没有写出能通过检查的自动化用例。', kind: 'audit_refused', said: '场景保真审计没有通过：测试步骤 a1 有反例，设备做错了自动化用例也会通过：合成理由 12' }]);
   assert.match((w.delivered[0]!.notes.cases as Record<string, { cause: string }>)[autoidOf(1)]!.cause, /^没有写成，没有测试执行：独立审核没有放行写好的自动化用例$/);
 });
 
@@ -1607,7 +1607,7 @@ test('a case for which no writer of a round leaves anything new does not run in 
   const never = await world({ writes: (label, start) => !(of1(label) && start > 1), assemble: () => assembled(3, 2) }), done = await never.run(startArgs());
   assert.deepEqual([done.status, workbooks(never), writersOf(never, 1).length], ['done', ['012', '2', '02'], 1 + 2 * (MAX_ROUNDS - 1)]);
   assert.deepEqual([caseOf(1).device_rounds, caseOf(1).unwritten_rounds], [1, MAX_ROUNDS - 1], 'the round that no other follows counts too');
-  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '编写没有交出新的自动化用例', kind: 'plan_missing', said: '编写模型交回“没有写成”，自动化用例文件没有改动' }]);
+  assert.deepEqual(done.excluded, [{ autoid: autoidOf(1), title: '合成用例 01', reason: '编写没有交出新的自动化用例', cause: '没有写出自动化用例。', kind: 'plan_missing', said: '编写模型交回“没有写成”，自动化用例文件没有改动' }]);
   // Written after all, and failed again: people are told what became of each of its rounds.
   const failed = await world({ verdict: (run, autoid) => (autoid === autoidOf(1) || run === 1 && autoid === autoidOf(2) ? 'fail' : 'pass'), writes: (label, start) => !(of1(label) && (start === 2 || start === 3)), assemble: () => assembled(3, 2) });
   assert.equal((await failed.run(startArgs())).status, 'done');

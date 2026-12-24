@@ -1,7 +1,6 @@
-import {labelOf} from './generated/vocabulary.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { authorConflictProblems, CLOSING, closeFailed, closeUnrun, closingCounts, closingLine, lockedStatements, readNotes, type AuthorConflict, type CaseOutcome, type ConflictGround, type MissingFact, type Notes } from './delivery.ts';
+import { authorConflictProblems, closeFailed, closeUnrun, lockedStatements, readNotes, type AuthorConflict, type CaseOutcome, type ConflictGround, type MissingFact, type Notes } from './delivery.ts';
 
 const ROOT = 'a'.repeat(64);
 const ENTRY = `tree:${ROOT}/manual/guide/names@${'1'.repeat(64)}`, OTHER = `tree:${ROOT}/manual/guide/modes@${'2'.repeat(64)}`;
@@ -36,7 +35,7 @@ test('without the claim the three older closings keep their rules: the cap at th
   assert.equal(close(failed('c1'), plain, 3).cases[0].closing, 'authoring_failure');
   const early = close(failed('c1'), plain, 1);
   assert.equal(early.cases[0].closing, undefined);
-  assert.match(early.cases[0].pending![0], /已记录 1 份不同内容的验证尚未通过，缺少可验证的原因归属.*既有预算内继续编写/);
+  assert.match(early.cases[0].pending![0], /^执行过 1 版自动化用例，都没有通过，原因还没有查明；一条用例最多写 3 版，还可以再写$/);
   const candidate = { repro: '合成复现', expected: '对端名显示成功', actual: 'Widget name format error.' };
   const defect = closeFailed([failed('c1')], { cases: { c1: note({ defect_candidate: candidate }) } }, { c1: 1 }, { c1: ['对端名显示成功'] }, { c1: [SEEN] }, GROUND);
   assert.deepEqual([defect.cases[0].closing, defect.problems], ['device_defect', []]);
@@ -78,7 +77,7 @@ test('a case never sent to the bed closes on the claim too, after the Hub’s ow
   const left = closeUnrun([unrun], {}, { cases: { c3: note({ author_conflict: { ...CONFLICT, manual: '手册没写过这一句' } }) } }, GROUND, new Set(['c3'])).cases[0];
   assert.deepEqual([left.closing, left.pending, left.unwritten], [undefined, undefined, true]);
   const none = closeUnrun([unrun], {}, { cases: { c3: note() } }, GROUND);
-  assert.match(none.cases[0].pending![0], /^没有取得可核验的计划结论或具名缺失事实出口$/);
+  assert.match(none.cases[0].pending![0], /^没有这条用例的编写结果，也没有记下原因$/);
   assert.equal(closeUnrun([unrun], {}).cases[0].pending!.length, 1, 'the callers that pass no notes keep working');
   const manyUnrun = Array.from({ length: 13 }, (_, i) => failed(`c${i + 1}`, 'unrun'));
   const aggregated = closeUnrun(manyUnrun, {});
@@ -102,23 +101,6 @@ test('the notes carry the claim as exactly three plain texts, never beside a def
   assert.equal(withoutRound.cases.c1.round, undefined);
   assert.throws(() => read({ judged: 'j', remedy: 'r', round: 0 }), /轮次（round）须是大于等于 1 的整数/);
   assert.throws(() => read({ judged: 'j', remedy: 'r', round: 1.5 }), /轮次（round）须是大于等于 1 的整数/);
-});
-
-test('the report names the closing and what was and was not checked, in plain words', () => {
-  const at = (n: number): CaseOutcome => ({ ...failed('c1'), rounds: n, closing: 'author_conflict', conflict: CONFLICT });
-  assert.equal(CLOSING.author_conflict, '测试用例与手册或规格书冲突（待作者或用户裁定）');
-  const ran = closingLine(at(1))!;
-  assert.ok(ran.startsWith('测试用例与手册或规格书冲突（待作者或用户裁定）：模型判断作者的步骤要的取值或写法，在产品自己的手册说明里被排除了。'), ran);
-  assert.match(ran, /作者原句和手册原句已逐字检查（见下），工具只检查了这两段原文确实存在，没有检查它们是否真的对不上，也没有判谁对：是按手册改作者的步骤，还是作者就要照原样测，由作者或用户裁定。它已测试执行 1 次（已验证 1 份不同内容），裁定前不再为它测试执行，也不为凑满 3 轮再测试执行一次。下面“怎么判断的”是模型自述，不是裁定。$/);
-  assert.match(closingLine({ ...failed('c3', 'unrun'), closing: 'author_conflict', conflict: CONFLICT })!, /。它未执行测试，裁定前不再为它测试执行/);
-  assert.match(closingLine({ ...failed('c1', 'unsettled'), closing: 'author_conflict', conflict: CONFLICT })!, /。它已测试执行 1 次，裁定前不再为它测试执行/, 'no authored rounds are counted for a case with no verdict, so none is claimed');
-  assert.equal(closingLine({ ...failed('c1'), closing: 'authoring_failure', rounds: 3 })!.startsWith('所记录的验证尚未通过：已验证 3 份不同内容'), true, 'recorded failures do not claim a model cause');
-  const exhaustedLine = closingLine({ autoid: 'c4', rounds: 0, status: 'unrun', closing: 'authoring_failure', missing: { kind: 'repair_exhausted', plan_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', requirement: 'plan', missing: '合成拒绝原话' }, history: [] })!;
-  assert.doesNotMatch(exhaustedLine, /收口|受理|计划运行/);
-  assert.match(exhaustedLine, /计划已交给 Hub.*也没有被脚本合并接受.*不能据此确认原因在编写模型/);
-  const auditedLine = closingLine({ ...failed('c5'), rounds: 2, closing: 'authoring_failure', history: [{ ordinal: 1, run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', job: 'job_1', verdict: 'pass', audit: { where: 'stdout', line: 'ERROR: bad' } }] })!;
-  assert.doesNotMatch(auditedLine, /收口|受理|计划运行/);
-  assert.equal(closingCounts([at(1), { ...failed('c2'), rounds: 3, closing: 'authoring_failure' }, { ...failed('c3', 'unrun'), closing: 'author_conflict', conflict: CONFLICT }]), `测试用例 c1，原因${labelOf('attribution','author_input')}。测试用例 c2，原因${labelOf('attribution','unattributed')}。测试用例 c3，原因${labelOf('attribution','author_input')}。`);
 });
 
 test('the statements of the cited entries come from the Hub’s batch of the locked root and from nothing else', () => {

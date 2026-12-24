@@ -1,0 +1,63 @@
+// Why a test case did not pass, in the one sentence that the reports of a delivery, the last reply and junit.xml show of it. The owner asked for it on 2026-12-24: a report had
+// paragraphs of counts, steps and quotes for each case and did not say why the case failed. What the sentence rests on stands in delivery.json.
+//
+// It comes from the one who knows the cause: the program, which has a fixed sentence for each thing it records itself, or the failure analysis, which hands one in (root_cause).
+import type { StopKind } from './stop-words.ts';
+import type { Attribution } from './generated/vocabulary.ts';
+
+const UNFIT = '没有写出能通过检查的自动化用例。', UNWRITTEN = '没有写出自动化用例。', UNCHECKED = '用例的检查没有得出结论。', MODEL_SILENT = '模型服务没有给出答复。', DIFFERS = '设备的表现和预期不一致。';
+export const UNKNOWN_CAUSE = '原因还没有查明。';
+
+/** What the program knows of a case from its own records, whatever a model said of it. */
+export const RECORDED_CAUSE = {
+  unfit: UNFIT,
+  left_out: '用户要求这次不编译这条用例。',
+  no_environment: '测试环境没有准备好，用例没有执行。',
+  cut_short: '前面的用例出错，执行器提前停止了。',
+  no_output: '执行器没有交回设备输出。',
+  part_output: '设备输出不完整，无法判断。',
+  overlooked: '设备输出里有执行失败的提示，自动化用例没有检查到。',
+  together: '这条用例通过了，但所在的 Excel 不能整份交付。',
+  unclear: '测试用例写得不明确，需要作者澄清。',
+  lacking: '缺少编写自动化用例所需的资料。',
+} as const;
+
+const STOP_CAUSE = {
+  judge_refused: UNCHECKED, record_unanswered: UNCHECKED, record_unjudged: UNCHECKED, audit_unfinished: UNCHECKED, hub_unjudged: UNCHECKED,
+  recompose_unanswered: MODEL_SILENT, write_unanswered: MODEL_SILENT, audit_unanswered: MODEL_SILENT,
+  record_missing: UNWRITTEN, task_not_made: UNWRITTEN, plan_missing: UNWRITTEN, writer_skipped: UNWRITTEN,
+  record_refused: UNFIT, record_unverified: UNFIT, plan_refused: UNFIT, command_repeated: UNFIT, audit_refused: UNFIT, hub_refused: UNFIT,
+  no_session: '测试环境没有这条用例需要的分区或账号。',
+  defect_ruled: DIFFERS,
+} as const satisfies Record<StopKind, string>;
+
+/** Where the cause of a case that was closed is named by its closing and no sentence was handed in. */
+export const CLOSED_CAUSE = { device_defect: DIFFERS, unsupported: '设备不支持这项功能。', conflict_manual: '测试用例的要求和手册不一致。', conflict_specification: '测试用例的要求和规格书不一致。' } as const;
+
+/** What an analysis without the sentence, one of an earlier version, says by its registered code alone. */
+export const ATTRIBUTION_CAUSE = {
+  data_gap: '缺少判断所需的资料。',
+  author_input: '测试用例的要求和手册或规格书不一致。',
+  producer_error: '自动化用例写得不对。',
+  transient: '执行时出现了临时故障。',
+  target_side: DIFFERS,
+  unattributed: UNKNOWN_CAUSE,
+} as const satisfies Record<Attribution, string>;
+
+/** What still reads as one sentence in a table. The form asks for about 30 characters. Of 225 causes recorded without that demand the shortest first sentence has 107. */
+const READABLE = 80;
+/** The first sentence of a text, on one line and closed by one full stop. A full stop within quotation marks does not end it. Undefined where there is none that can be read at a glance. */
+export function readableSentence(text: string | undefined): string | undefined {
+  const flat = (text ?? '').replace(/\s+/gu, ' ').trim();
+  let depth = 0, end = flat.length;
+  for (let at = 0; at < flat.length; at++) {
+    const sign = flat[at]!;
+    if (sign === '“') depth++;
+    else if (sign === '”') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && '。！？'.includes(sign)) { end = at; break; }
+  }
+  const said = flat.slice(0, end).replace(/[\s.；，;,]+$/u, '');
+  return said === '' || said.length > READABLE ? undefined : `${said}。`;
+}
+/** Why a case stopped before it ran. A state written before the kinds were recorded has none. `said`: a writer that leaves a case out knows why, and says it for people. */
+export const stopCause = (kind: StopKind | undefined, said?: string): string => (kind === undefined ? UNFIT : (kind === 'writer_skipped' ? readableSentence(said) : undefined) ?? STOP_CAUSE[kind]);

@@ -478,17 +478,18 @@ async function resubmitPlans(s, label, after = 0) {
 const ANALYSIS = {
   type: 'object', additionalProperties: false,
   properties: {
-    judged: { type: 'string', description: 'What the device run of the case came to and why, in one or two Chinese sentences for the user\'s report. The verdict is that of the run, also where its cause is not settled.' },
-    cause: { type: 'string', description: 'How the device answered and where that differs from the expectation, in one Chinese sentence for the user\'s report.' },
-    remedy: { type: 'string', description: 'What happens next and who does it, in Chinese for the user\'s report.' },
+    judged: { type: 'string', description: 'What the device run came to and why, in one or two sentences. The verdict is that of the run, also where its cause is not settled.' },
+    cause: { type: 'string', description: 'How the device answered and where that differs from the expectation.' },
+    root_cause: { type: 'string', description: 'The root cause, shown to users: one plain Chinese sentence of about 30 characters, a fact that holds beyond this run.' },
+    remedy: { type: 'string', description: 'What happens next and who does it.' },
     evidence: { type: 'object', additionalProperties: false, description: 'The passage that shows the failure, named and not copied: an excerpt of the task file by its id, or one device output file of this case by its path, with the first and the last line by the numbers printed at the left of the excerpt. The program takes whole lines from the first one on, up to 4,000 characters.', properties: { excerpt: { type: 'string', description: 'The id of an excerpt of the task file, such as E1 or S2.' }, file: { type: 'string', description: 'Instead of excerpt: the path of a device output file the task file lists.' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] },
     commands_to_check: { type: 'array', items: { type: 'string' }, description: 'Optional. Commands the next writing round should have the manual entry of, each as it is typed, without its values.' },
-    read_beyond_packet: { type: 'array', items: { type: 'string' }, description: 'Optional. The files read besides the task file, when its material was not enough.' },
+    read_beyond_packet: { type: 'array', items: { type: 'string' }, description: 'Optional. The files read besides the task file.' },
     attribution: { type: 'string', description: 'The registered code of the cause, as your instructions explain them.' },
-    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, and only with attribution target_side: the device itself is at fault.', properties: { repro: { type: 'string', description: 'User-facing Chinese reproduction steps using canonical terms.' }, expected: { type: 'string', description: 'One expected result, copied verbatim from the test case.' }, actual: { type: 'object', additionalProperties: false, description: 'What the device answered, named and not copied, as evidence is.', properties: { excerpt: { type: 'string' }, file: { type: 'string' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] } }, required: ['repro', 'expected', 'actual'] },
+    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, and only with attribution target_side: the device itself is at fault.', properties: { repro: { type: 'string', description: 'How to reproduce it, in Chinese.' }, expected: { type: 'string', description: 'One expected result, copied verbatim from the test case.' }, actual: { type: 'object', additionalProperties: false, description: 'What the device answered, named and not copied, as evidence is.', properties: { excerpt: { type: 'string' }, file: { type: 'string' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] } }, required: ['repro', 'expected', 'actual'] },
     author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, when the device follows a line of the manual of the same build, or of a specification bound to this compile, that the test case contradicts.', properties: { author: { type: 'string', description: 'One line, copied verbatim from the test case.' }, manual: { type: 'string', description: 'That line, copied verbatim from the manual entry or the specification.' }, reference: { type: 'string', description: 'The reference alone, without the file name, line number or source printed beside it: tree:…@… of the manual entry, or src:… of the specification.' } }, required: ['author', 'manual', 'reference'] },
   },
-  required: ['judged', 'cause', 'remedy', 'evidence', 'attribution'],
+  required: ['judged', 'cause', 'root_cause', 'remedy', 'evidence', 'attribution'],
 }
 // The codes come from the position (pipeline.ts reads them from the generated vocabulary): the hand-back takes one of them and nothing else, so
 // a cause written in other words is refused where the model writes it and not after the analysis is done.
@@ -496,7 +497,7 @@ const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
   ? { ...ANALYSIS, properties: { ...ANALYSIS.properties, attribution: { ...ANALYSIS.properties.attribution, enum: codes.map((c) => c.code) } } }
   : ANALYSIS)
 // What people call the parts of a conclusion that a check can leave out. The tool names the part in front of each reason.
-const PARTS = { cause: '原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', author_conflict: '测试用例与手册或规格书的冲突' }
+const PARTS = { cause: '原因', root_cause: '根本原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', author_conflict: '测试用例与手册或规格书的冲突' }
 const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
 
 /** `meanwhile`: others are still written. Whether the model service answers nobody is then left for the end of the round, which stops the launch. */
@@ -660,10 +661,10 @@ async function stopCompile() {
 // Nothing was delivered and the compile is over: its bookings are settled as a delivery settles them, and the reply says what became of each. There is no delivery.json then:
 // what the tool, the Hub or the model said of a case that stopped is in `excluded` alone.
 async function nothingDelivered(pos) {
-  const s = pos.state, n = s.excluded.length, lines = s.excluded.map((r) => '- 测试用例 ' + r.autoid + ' ' + r.title + '：' + r.reason)
+  const s = pos.state, n = s.excluded.length, lines = s.excluded.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + (r.cause ?? r.reason))
   const closed = await settleBookings('nothing_delivered')
   return {
-    status: 'done', delivery: null, reply: ['测试脑图共 ' + n + ' 条测试用例：生成成功 0 条，失败 ' + n + ' 条。', '没有生成成功的用例，没有自动化用例 Excel。', '', '失败的 ' + n + ' 条：', ...lines, ...(closed.lines.length ? ['', ...closed.lines] : [])].join('\n'),
+    status: 'done', delivery: null, reply: ['测试脑图共 ' + n + ' 条测试用例：通过 0 条，没有通过 ' + n + ' 条。', '没有用例通过，所以没有自动化用例 Excel。', '', '没有通过的 ' + n + ' 条：', ...lines, ...(closed.lines.length ? ['', ...closed.lines] : [])].join('\n'),
     totals: { cases: n, accepted: 0, failed: 0, unsettled: 0, unrun: n }, files: [], judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
     ...(closed.booking ? { booking: closed.booking, bookings: closed.bookings } : {}),
   }

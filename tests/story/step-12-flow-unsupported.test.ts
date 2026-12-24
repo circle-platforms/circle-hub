@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
 import { CLOSING } from '../../packs/workflow/case-compile/functions/delivery.ts';
-import { COMPILE_SKIP, autoids, caseSection, standardCases } from './support/compile.ts';
+import { COMPILE_SKIP, autoids, caseCause, standardCases } from './support/compile.ts';
 import { bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
 
@@ -36,14 +36,15 @@ test('S12 整条流程：规格书写明不支持的用例照常写好、测试�
   const marked = json(join(ran.folder, 'records-accepted', kept.recompose.index + '.json'));
   assert.equal(marked.open_issues[0].specification_unsupported, true, 'Hub 受理的重组记录里有登记的标记');
 
-  // the delivery: the others in one workbook, and the fact of this case with the device's words
+  // the delivery: the others in one workbook, and why this case did not pass
   const delivery = isAbsolute(String(ran.result.delivery)) ? String(ran.result.delivery) : join(ran.folder, String(ran.result.delivery));
   assert.ok(existsSync(join(delivery, 'case.xlsx')), '其余用例在 case.xlsx 里');
   const summary = json(join(delivery, 'delivery.json')), row = summary.cases.find((one: any) => one.autoid === stopped);
   assert.deepEqual([row.closing, row.closing_label, row.unsupported, summary.closings.unsupported, summary.incomplete], ['unsupported', CLOSING.unsupported, { statement: '合成规格书写明：这个组件不支持健康检查间隔' }, 1, false]);
-  const section = caseSection(readFileSync(join(delivery, 'delivery_report.md'), 'utf8'), stopped);
-  // the facts of the case: what the recomposition recorded of the specification, what the device said, and that it is the model's judgment
-  for (const fact of ['合成规格书写明：这个组件不支持健康检查间隔', 'synthetic interval was not applied on pool-a ' + stopped, '未经确认']) assert.ok(section.includes(fact), fact + '\n' + section);
+  // one sentence in the report, that of the analysis; what it rests on is in delivery.json: what the recomposition recorded of the specification and what the device said
+  assert.equal(caseCause(readFileSync(join(delivery, 'delivery_report.md'), 'utf8'), stopped), '设备不支持合成的健康检查间隔。');
+  assert.deepEqual([row.root_cause, row.root_cause_by], ['设备不支持合成的健康检查间隔。', 'model']);
+  assert.ok(row.model_claims.evidence.includes('synthetic interval was not applied on pool-a ' + stopped), JSON.stringify(row.model_claims));
   assert.deepEqual(await bed.held(), [], '测试环境已释放');
 });
 

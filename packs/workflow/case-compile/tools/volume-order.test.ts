@@ -60,15 +60,13 @@ test('the client generator writes the cases that leave state behind last and nam
   assert.deepEqual(Object.keys(plain.printed).sort(), ['bytes', 'generator', 'sha256']);
 });
 
-test('the delivery report declares the cases placed last in each volume', () => {
+test('the delivery report says nothing of the order of the cases, which delivery.json has', () => {
   const dispatch = { run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', job: 'a'.repeat(64), plan_run: PLAN_RUN, sha256: 'c'.repeat(64), items: [A, B], rows: [{ item: A, verdict: 'pass' }, { item: B, verdict: 'pass' }] };
   const assembly = assemble([A, B], [dispatch]);
   const input: ReportInput = { name: '合成交付', generatedAt: '2026-11-11 12:00', build: 'Fixture_Build_A', assembly, notes: { cases: {} }, originals: { [A]: { title: '合成用例一', lines: [] }, [B]: { title: '合成用例二', lines: [] } }, excluded: [], files: { pass: { sha256: 'c'.repeat(64) }, unsuccessful: null }, logs: {} };
-  assert.ok(!deliveryReport(input).includes('排到最后'), 'nothing is said when no case was placed last');
   const moved = [{ autoid: A, channels: [{ id: 'disk', source: 'x', commands: [STORE] }] }];
   const report = deliveryReport({ ...input, placedLast: { pass: moved, unsuccessful: [] } });
-  assert.ok(report.includes(`测试用例 ${A} 合成用例一 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。`), report);
-  assert.ok(!report.includes('未通过卷'));
+  assert.equal(report, deliveryReport(input));
 });
 
 test('the generator isolates skipped cases while keeping current submission identity mandatory', async () => {
