@@ -69,13 +69,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "4ccea4dafb2bdb0942a98c85dcaa4c6e27123a4633323020d869b4ac65f5eb67",
-      "size": 9515
+      "sha256": "5caf4f40f77a541bf4cd9538f2fe958f3e281e2d7a668b01e7154f4bc6a02b31",
+      "size": 9530
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "84314f00bf19bb5750522cc48e89b73cb3c2604dbce816f45f9d2849dc226539",
-      "size": 11904
+      "sha256": "f9e1e3a524bf1088c12fdd0522a88650e1a4d06c0af8340286e090afeba1f47b",
+      "size": 1958
     },
     {
       "path": "agents/compile-writer.md",
@@ -824,13 +824,18 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "312968f3a34c7b4117fc3a610ce642a0d580cbb55320aa553dbbb032e1ea7cd8",
-      "size": 66251
+      "sha256": "79cd0c8a36a0af25d58b1106cc816935b76357bd6d9f2fbb15ef3beffd7f609c",
+      "size": 70135
     },
     {
       "path": "functions/recompose-evidence.ts",
       "sha256": "c8f6b16dca97ff0ec0cd34ab992dd3f7daf7f5f9980924e133dee127852c716a",
       "size": 5738
+    },
+    {
+      "path": "functions/recompose-task.ts",
+      "sha256": "4bea78c42197768f9e60c35371b7cc3ebb7f618d3385ca0259a524e566edb93e",
+      "size": 5607
     },
     {
       "path": "functions/recomposition.ts",
@@ -969,8 +974,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "edc204cb51624b436afe667a7f791607301443191e04c75a87bfeae08dd80c10",
-      "size": 37374
+      "sha256": "f53fc2f243286b81a9c5e15158cb037d1fb1add9b7bb3dc508fb9f6aeca95174",
+      "size": 26075
     },
     {
       "path": "functions/subject.ts",
@@ -1369,8 +1374,8 @@
     },
     {
       "path": "tables/recompose-format.json",
-      "sha256": "49e57345b9711231af8596da024c3ce22af33af4965e1b6742d6e7a95c9f7511",
-      "size": 1730
+      "sha256": "befbfbfa46cb8457d8cfa0c0132bf443373b9d643c4fcd8b8baaf9581c0bb5db",
+      "size": 2017
     },
     {
       "path": "tables/recompose-product.schema.json",
@@ -1379,8 +1384,8 @@
     },
     {
       "path": "tables/recompose-record.schema.json",
-      "sha256": "79fa1ec1146b656bd60b3799ed68ec0662e7689345d9acd2cb0b85beff711994",
-      "size": 34511
+      "sha256": "3a2935f5b241c6635765ecf1de10c51128a755a12a5d41a6919c787eeeb5e4c1",
+      "size": 34971
     },
     {
       "path": "tables/recompose-sources.schema.json",
@@ -1594,8 +1599,8 @@
     },
     {
       "path": "tools/record-file.md",
-      "sha256": "4997ae52da9f056fc80e065b513db3224937c4bb879c31c6498b2090455f7a09",
-      "size": 5710
+      "sha256": "9b0a2aca66637f8b2c596b369c62dcc01dc628a771f9827020f453edf7306244",
+      "size": 6509
     },
     {
       "path": "tools/restart.md",
@@ -1629,8 +1634,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "c19b9095002c1444db09bf678403a1b43e70302216572de78df5c73ede7ca564",
-      "size": 60994
+      "sha256": "57abb0366fb52634c65d126a1383b8d0f19241c699b332e3a04b9faf0aa078b9",
+      "size": 61197
     },
     {
       "path": "tools/workspace-path.ts",

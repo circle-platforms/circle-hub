@@ -26,7 +26,8 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
   const scalar = { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }] };
   const exit = obj({ action: { type: 'string' }, object: { type: 'string' }, owner: { type: 'string' }, due: { type: 'string' } }, []);
   // specification_unsupported: the row records that the specification states the function the case tests unsupported (the owner's answer of 2026-12-20, item 8); the pipeline decides on it, never on the words of the row.
-  const openIssue = obj({ atom: str, missing: { type: 'string' }, next_action: { type: 'string' }, audience: { type: 'string' }, due: { type: 'string' }, specification_unsupported: { const: true } }, []);
+  // quote is a sentence of source_ref, and contradicting_sentences are two of the author's: recompose-check.ts compares them with the sources. conclusion is what the model takes where no source says anything.
+  const openIssue = obj({ atom: str, missing: { type: 'string' }, conclusion: str, next_action: { type: 'string' }, audience: { type: 'string' }, due: { type: 'string' }, specification_unsupported: { const: true }, source_ref: str, quote: str, contradicting_sentences: { type: 'array', items: str, minItems: 2, maxItems: 2 } }, []);
   const gov = obj({ kind: choice(T.governing_kinds), ref: str, path: str, version: str, authority: { const: 'product-declared' } }, ['kind', 'ref', 'version', 'authority']);
   const authorAtom = obj({ id: str, kind: choice(T.atom_kinds), text: str, quote_ref: str, span, meaning: str }, ['id', 'kind', 'text', 'quote_ref', 'span']);
   // Optional non-recursive parts preserve the complete inputs. Single rows keep their old shape.
@@ -39,7 +40,7 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
   const location = { type: 'integer', minimum: 0 };
   const claim = {
     segment: { anyOf: [str, { type: 'null' }, obj({ named: { const: false } })], description: 'Use null for global, a verbatim name for a named segment, or {named:false} for an explicitly cited segment without a name.' },
-    identity: { anyOf: [str, obj({ from_plan: { const: true } })], description: 'Use the exact identity in the path. Use {from_plan:true} only if the source leaves the choice of identity to the script. Omit if uncertain.' },
+    identity: { anyOf: [str, obj({ from_plan: { const: true } })], description: 'The word for the identity as the quoted level of the path has it, or {from_plan:true} where no level names one.' },
     depth: { ...location, description: 'Zero-based depth of the scope quote, starting at the root.' },
     quote: { ...str, description: 'Entire original path component at depth.' },
     identity_depth: location,
@@ -144,6 +145,8 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
   }
   copy('authority', ['functions/recompose-authority.ts', 'tables/recompose-product.schema.json']);
   copy('recompose', ['functions/execution-context.ts']);
+  // The page on the record goes with the check of the record: a recomposition on its own reads it from this pack.
+  copy('recompose', ['tools/record-file.md']);
   copy('recompose', ['functions/branch-notes.ts']);
   copy('recompose', [
     'functions/client-cli.ts',

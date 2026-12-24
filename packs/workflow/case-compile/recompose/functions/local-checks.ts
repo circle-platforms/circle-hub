@@ -266,7 +266,7 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
           const field = LITE_FIELD.find(([prefix]) => issue.pointer === prefix || issue.pointer.startsWith(prefix + '/'));
           const where = field ? `${field[1]} (${issue.pointer})` : issue.pointer === '' ? 'record' : issue.pointer;
           const statement = `${where}: ${issue.found}; expected ${issue.expected}. Fix and re-check`;
-          result.outcomes.push({ check: 'slots', item: entry.item, outcome: { verdict: 'fail', code: 'SUBMISSION_SCHEMA_VIOLATION', statement, grounds: [], tier: 'blocking', pointer: `/slots/${key}/${index}/data${issue.pointer}` } });
+          result.outcomes.push({ check: 'slots', item: entry.item, outcome: { verdict: 'fail', code: 'SUBMISSION_SCHEMA_VIOLATION', statement, grounds: [], tier: 'blocking', pointer: `/slots/${key}/${index}/data${issue.pointer}`, data: { found: issue.found, expected_shape: issue.expected } } });
         }
       }
     }

@@ -10,6 +10,7 @@ import { branchNoteLines } from '../functions/branch-notes.ts';
 import { withScopeUserRulings } from '../functions/authoring-brief.ts';
 import { formatClientCallError } from '../functions/client-cli.ts';
 import { readSourceManifest } from '../functions/source-materials.ts';
+import { documentsOf } from '../functions/recompose-task.ts';
 import { CallFailure } from '../functions/text.ts';
 import { realpathSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
@@ -718,6 +719,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       ...(compileBrief ? { compileBrief } : {}),
       ...(priorRounds && streak ? { priorRounds, streak } : {}),
       ...(unrecordedAttribution ? { unrecordedAttribution } : {}),
+      ...(role.key === 'recompose' && options.runDir !== undefined ? await documentsOf(resolveRunDirectory(options.runDir, cwd)) : {}),
     });
   }
   if (role.key === 'attribute') {
@@ -731,7 +733,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     for (const [what, name] of [['manual', 'manual.txt'], ['command tree', 'commands.txt']] as const) { const file = join(runCtx.directory, 'knowledge', name), st = await lstat(file).catch(() => null); if (st?.isFile()) texts.push(`${what} ${relative(cwd.canonical, file)} (${sizeWords(st.size)})`); }
     brief += `\n\n## Locked build for this run\n\`${runCtx.runMeta.build}\`${product ? ` (${product})` : ''}: this is the \`build\` recorded in run.json—compare device-reported versions against it.${texts.length ? `\nIts ${texts.join(' and its ')}: search them with grep.` : ''}`;
   }
-  if (options.runDir !== undefined && role.key !== 'plan') {
+  if (options.runDir !== undefined && role.key === 'attribute') {
     const sourceDir = resolveRunDirectory(options.runDir, cwd);
     const manifestStat = await lstat(join(sourceDir.canonical, 'sources.json')).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
     if (manifestStat) {

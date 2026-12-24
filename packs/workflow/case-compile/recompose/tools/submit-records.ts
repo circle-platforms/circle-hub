@@ -1,6 +1,7 @@
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { realpathSync } from 'node:fs';
 import { open, rm, stat, writeFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -158,6 +159,11 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   const atom = (id: unknown) => atoms.find((a) => a.id === id);
   const quote = (a: Row | undefined) => a === undefined ? undefined : { text: a.text, quote_ref: a.reference, verbatim: true };
   const expectations = atoms.filter((a) => a.kind === 'expectation');
+  /** A row of the file names an atom that cannot stand there. */
+  const foreign = (list: string, index: number, id: unknown, what: string, among: readonly Row[]): CallFailure => {
+    const path = `/${list}/${index}/atom_id`;
+    return new CallFailure('invalid_parameters', `Test case ${named}: ${path} is ${JSON.stringify(id) ?? 'absent'}, which is no ${what} of this test case`, `Allowed: ${among.map((a) => a.id).join(', ') || 'none, it has no such atom'}`, { path });
+  };
   const given = new Map<string, Row>();
   for (const [index, slot] of list(file.slots).entries()) {
     const aid = slot.atom_id ?? slot.atom;
@@ -167,7 +173,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
     }
     given.set(aid, slot);
   }
-  for (const id of given.keys()) if (!expectations.some((a) => a.id === id)) throw new CallFailure("invalid_parameters", `Test case ${named}: slots atom_id is not an expectation atom of this test case`, "Set slots[].atom_id to an expectation atom id from this test case");
+  for (const [index, id] of [...given.keys()].entries()) if (!expectations.some((a) => a.id === id)) throw foreign('slots', index, id, 'expectation', expectations);
   const slots = expectations.map((a, index) => {
     const raw = given.get(a.id);
     const evidence = Array.isArray(raw?.evidence_refs) ? raw.evidence_refs : Array.isArray(raw?.evidence) ? raw.evidence : [];
@@ -188,10 +194,10 @@ export function recordFor(item: Row, file: Row, model: string): Row {
     if (targets.length) mapped[a.id] = targets.map((slot) => slot.slot_id); else unmapped.push(a.id);
   }
   const preByAtom = new Map<string, Row[]>(), extraPre: Row[] = [];
-  for (const pre of list(file.preconditions)) {
+  for (const [index, pre] of list(file.preconditions).entries()) {
     const aid = pre.atom_id ?? pre.atom;
     if (aid !== undefined) {
-      if (atom(aid) === undefined) throw new CallFailure("invalid_parameters", `Test case ${named}: preconditions atom_id does not exist in this test case`, "Set preconditions[].atom_id to an atom id from this test case");
+      if (atom(aid) === undefined) throw foreign('preconditions', index, aid, 'atom', atoms);
       const rows = preByAtom.get(aid);
       if (rows) rows.push(pre); else preByAtom.set(aid, [pre]);
     } else extraPre.push(pre);
@@ -207,7 +213,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   const adaptedByAtom = new Map<string, AdaptedEntry[]>();
   for (const [index, row] of list(file.adapted).entries()) {
     const aid = row.atom_id ?? row.atom;
-    if (!actionAtoms.some((a) => a.id === aid)) throw new CallFailure("invalid_parameters", `Test case ${named}: adapted atom is not an action atom of this test case`, "Set adapted[].atom to an action atom id from this test case");
+    if (!actionAtoms.some((a) => a.id === aid)) throw foreign('adapted', index, aid, 'action', actionAtoms);
     const { atom: _a, atom_id: _aid, text: adText, ...rest } = row;
     const part = { commands: [], equivalence_refs: [], load_bearing: false, conditions: [], source_of_value: atom(aid)?.reference, ...(adText !== undefined ? { adapted_text: adText } : {}), ...rest };
     const entries = adaptedByAtom.get(aid);
@@ -215,13 +221,20 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   }
   const bindingsByAtom = new Map<string, Row[]>();
   const defaultActionId = actionAtoms[0]?.id ?? atoms[0]?.id;
-  for (const row of list(file.parameter_bindings)) {
+  for (const [index, row] of list(file.parameter_bindings).entries()) {
     const aid = row.atom_id ?? row.atom ?? defaultActionId;
-    if (atom(aid) === undefined) throw new CallFailure("invalid_parameters", `Test case ${named}: parameter_bindings atom_id does not exist in this test case`, "Set parameter_bindings[].atom_id to an atom id from this test case");
-    const { atom: _a, atom_id: _aid, ...rest } = row;
-    const kind = rest.kind ?? (rest.seat ? 'seat_address' : 'catalog_value');
+    if (atom(aid) === undefined) throw foreign('parameter_bindings', index, aid, 'atom', atoms);
+    const { atom: _a, atom_id: _aid, ...rest } = row, literal: unknown = rest.original_literal;
+    const kind = rest.kind ?? (rest.seat || literal !== undefined ? 'seat_address' : 'catalog_value');
+    // An address of the author is told by itself: no program reads the name of its seat, and the family is seen in the address.
+    const version = typeof literal === 'string' ? isIP(literal.trim()) : 0, told = version ? { slot: `address_${index + 1}`, seat: 'author_host', address_family: `ipv${version}` } : {};
+    if (literal !== undefined && !version && rest.address_family === undefined && kind === 'seat_address') {
+      const path = `/parameter_bindings/${index}/original_literal`;
+      throw new CallFailure('invalid_parameters', `Test case ${named}: ${path} is ${JSON.stringify(literal)}, which is no IP address`, 'Allowed: an address as the author wrote it, without a mask or a port', { path });
+    }
+    const seat = rest.seat ?? told.seat, family = rest.address_family ?? told.address_family;
     const binding = kind === 'seat_address'
-      ? { slot: rest.slot, kind, ...(rest.seat !== undefined ? { seat: rest.seat } : {}), ...(rest.address_family !== undefined ? { address_family: rest.address_family } : {}), ...(rest.original_literal !== undefined ? { original_literal: rest.original_literal } : {}), ...(rest.description !== undefined ? { description: rest.description } : {}) }
+      ? { slot: rest.slot ?? told.slot, kind, ...(seat !== undefined ? { seat } : {}), ...(family !== undefined ? { address_family: family } : {}), ...(literal !== undefined ? { original_literal: literal } : {}), ...(rest.description !== undefined ? { description: rest.description } : {}) }
       : { decided_by: model, ...(rest.value_ref !== undefined ? { source_of_value: rest.value_ref } : {}), ...rest, kind };
     bindingsByAtom.set(aid, [...(bindingsByAtom.get(aid) ?? []), binding]);
   }
@@ -265,7 +278,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
     },
     expected_results: {
       statement: quote(atom(file.expectation) ?? expectations[0]),
-      method: file.method,
+      method: file.method?.kind === 'missing' ? { text: null, sources: [], basis: null, ...file.method } : file.method,
       slots,
     },
     postconditions: actionAtoms.map((a) => ({
@@ -274,8 +287,21 @@ export function recordFor(item: Row, file: Row, model: string): Row {
       source_refs: Array.isArray(postByAtom.get(a.id)?.source_refs) ? postByAtom.get(a.id)?.source_refs ?? [] : [],
     })),
     status: 'pass',
-    open_issues: list(file.open_issues),
+    open_issues: list(file.open_issues).map((row, index) => {
+      if (isRecord(row) && row.atom_id !== undefined && atom(row.atom_id) === undefined) throw foreign('open_issues', index, row.atom_id, 'atom', atoms);
+      return openIssue(row);
+    }),
   };
+}
+
+/**
+ * A row of open_issues as the record holds it. The file names its atom as every other row does, and who settles it is known from the row: the writer of the plan,
+ * or the author where he is contradicted by himself or by the specification (tables/recompose-format.json). What the file says itself stays.
+ */
+function openIssue(row: Row): Row {
+  if (!isRecord(row)) return row;
+  const { atom_id, ...issue } = row, contradicted = issue.contradicting_sentences !== undefined || issue.quote !== undefined && issue.specification_unsupported === undefined;
+  return { ...(atom_id === undefined ? {} : { atom: atom_id }), ...RECOMPOSE_FORMAT.open_issue[contradicted ? 'author' : 'writer'], ...issue };
 }
 
 /** Whole textual evidence sources explicitly frozen into this run. The model's citations alone grant no access. */

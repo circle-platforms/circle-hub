@@ -1,38 +1,48 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import SLOTS from '../recompose/slots.schema.json' with { type: 'json' };
-import { shapeIssues } from '../recompose/functions/record-shape.ts';
-import { assertValidRecomposeShape, recordFor } from '../recompose/tools/submit-records.ts';
-import { fixture } from '../testing/recompose.ts';
+import FORMAT from '../tables/recompose-format.json' with { type: 'json' };
+import { runLocalChecks } from '../recompose/functions/local-checks.ts';
+import { recordNotes } from '../recompose/functions/record-notes.ts';
+import { assertValidRecomposeShape, itemSubmission } from '../recompose/tools/submit-records.ts';
+import { ROOT, fixture } from '../testing/recompose.ts';
+import { knowledgeNodes } from '../testing/recompose-frozen.ts';
 import { checkRecomposition } from './recompose-check.ts';
 
 const page = readFileSync(new URL('../tools/record-file.md', import.meta.url), 'utf8');
-const example = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(page)![1]!);
+const example = /```json\n([\s\S]*?)\n```/.exec(page)![1]!;
 
-test('the example of the record file page is a file the tools take: its shape is the compact one and the record built from it has the declared shape', () => {
-  const src = 'src:dcffbbfc0d99ef1e2a930c10a2eea81cbbc272aadd2c892440c528578df3f45a', atom = (id: string, kind: string, text: string, node: string, after: string[] = []) => ({ id, kind, text, content: text, reference: `${src}/kityminder@1/n/${node}`, start: 0, end: [...text].length, after });
-  const item = { id: 'n/case-1', fields: { case_id: 'case-0001', source_ref: src, node: 'n/case-1', atoms: [atom('a1', 'action', 'widget health interval pool1 5', 'case-1'), atom('a2', 'expectation', 'show health 显示 pool1 的探测间隔为 5 秒', 'expected-1', ['a1'])] } };
-  assert.equal(assertValidRecomposeShape(example, 'the example', true).item, item.id);
-  const record = recordFor(item, example, 'model');
-  assert.deepEqual(shapeIssues((SLOTS as any).item.record.data, record), []);
-  assert.equal(record.preconditions.find((row: any) => row.atom_id === 'a1').parts.length, 2);
+test('the example of the page is a record that the whole check takes, with nothing to say of it', async () => {
+  const map = 'a'.repeat(64), specification = 'c'.repeat(64), run = 'run_synthetic_page', digest = 'd'.repeat(64);
+  const file = JSON.parse(example.replace('src:<64 hex>/', `src:${map}/`).replaceAll('src:<64 hex>', `src:${specification}`).replaceAll('<root>', ROOT).replaceAll('<digest>', digest).replaceAll('<chapter>', 'widget'));
+  const atom = (id: string, kind: string, text: string, node: string, after: string[] = []) => ({ id, kind, text, content: text, reference: `src:${map}/kityminder@1/n/${node}`, start: 0, end: [...text].length, after });
+  const path = ['合成脑图', '全局下的健康检查', '探测间隔'], atoms = [atom('a1', 'action', 'widget health probe pool 1 192.0.2.10 5', 'case-1'), atom('a2', 'expectation', 'show health 里 pool 1 的 interval 是 5', 'expected-1', ['a1'])];
+  const item = { id: 'n/case-1', label: 'case-0001', fields: { case_id: 'case-0001', source_ref: `src:${map}`, node: 'n/case-1', path, path_nodes: path.map((text, i) => ({ selector: `n/${i}`, text })), atoms, missing: [] } };
+  const param = (name: string, type: string) => ({ name, type, native_type: { name: `synthetic-${type}`, declaration: `src:${ROOT}/xml@1/x/arg`, grammar: 'synthetic-tree@1' } });
+  const entry = { words: ['widget', 'health', 'probe'], signatures: [{ id: 'widget/health/probe', reference: `src:${ROOT}/xml@1/x/probe`, params: [param('pool', 'string'), param('address', 'ipv4'), param('seconds', 'int')] }] };
+  const nodes = new Map(knowledgeNodes(ROOT, run, [entry]).trim().split('\n').slice(1).map((line) => JSON.parse(line)).map((node) => [node.path, node]));
+  const frozen = { run, predecessor: null, root: ROOT, items: [item], sources: [{ slot: 'evidence', role: 'expected', reference: `src:${specification}`, media_type: 'text/markdown' }], groups: [{ kind: 'recompose-scope@1', items: [item.id], inputs: [{ slot: 'evidence', parser: 'markdown@1', sha256: specification }] }] };
+  const boundEvidence = new Map([[`src:${specification}`, { reference: `src:${specification}`, resolved: true as const, source: specification, role: 'expected' as const, text: 'interval：两次探测之间的秒数' }]]);
+  assert.equal(assertValidRecomposeShape(file, 'the example', true).item, item.id);
+  const result = await runLocalChecks({ run: frozen, nodes, boundEvidence, items: [{ item: item.id, slots: itemSubmission(item, file, 'model', frozen).slots }], complete: 'one record' });
+  assert.deepEqual(result.outcomes.map(({ check, outcome }) => [check, outcome.verdict, outcome.data?.english]), [['record', 'pass', undefined]]);
+  assert.deepEqual(recordNotes(file, item), []);
 });
 
-test('the page names every field the compact file may have, and every value a field of it is chosen from', () => {
-  const format = JSON.parse(readFileSync(new URL('../tables/recompose-format.json', import.meta.url), 'utf8'));
-  for (const field of ['item', 'method', 'slots', 'preconditions', 'adapted', 'parameter_bindings', 'open_issues', 'postconditions', 'execution_context', 'execution_parts']) assert.ok(page.includes(`- \`${field}\``) || page.includes(`, \`${field}\``), field);
-  for (const value of [...format.method_kinds, ...format.knowledge_locations, ...format.states, ...format.actions]) assert.ok(page.includes(`\`${value}\``), value);
+test('every value that the page gives for a field is one that the check takes, and the kinds of a method are all told apart', () => {
+  const told = (field: string): string => { const from = page.indexOf(`\n- \`${field}\``); assert.ok(from > 0, field); return page.slice(from + 1, page.indexOf('\n- `', from + 2)); };
+  const values = (field: string): string[] => [...told(field).matchAll(/^ {2}- `([a-z_]+)`:/gm)].map((found) => found[1]!);
+  for (const [field, taken] of [['preconditions', FORMAT.states], ['adapted', FORMAT.actions]] as const) { assert.ok(values(field).length > 1, field); for (const value of values(field)) assert.ok((taken as string[]).includes(value), `${field}: ${value}`); }
+  for (const kind of FORMAT.method_kinds) assert.ok(told('method').includes(`\`${kind}\``), kind);
 });
 
-test('of the whole documents a record may cite a specification that is bound to the run, and not the mind map, as the page says', () => {
-  const refused = (reference: string): number => {
+test('a record may cite what the page says: a bound specification anywhere, another node of the mind map only as a condition, the mind map as a whole for no method', () => {
+  const refused = (field: 'sources' | 'source_refs', reference: string): number => {
     const f = fixture();
-    f.record.expected_results.method.sources.push(reference);
+    (field === 'sources' ? f.record.expected_results.method.sources : f.record.preconditions[0].source_refs).push(reference);
     f.subject.evidence.push({ reference, resolved: true, text: '合成规格书' } as any);
     return checkRecomposition({ subject: f.subject }).filter((row) => row.reason === 'missing_input' && row.data?.value === reference).length;
   };
-  assert.equal(refused('src:' + 'e'.repeat(64)), 0);
-  assert.equal(refused(String(fixture().subject.fields.source_ref)), 1);
-  assert.ok(page.includes('- the reference of a whole specification that is bound to the run, `src:<64 hex>`') && page.includes('or of the whole mind map (its `src:<64 hex>` alone), is refused'));
+  const map = String(fixture().subject.fields.source_ref), specification = 'src:' + 'e'.repeat(64), neighbour = map + '/kityminder@1/n/another';
+  assert.deepEqual([refused('sources', specification), refused('source_refs', specification), refused('sources', map), refused('sources', neighbour), refused('source_refs', neighbour)], [0, 0, 1, 1, 0]);
 });

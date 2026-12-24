@@ -4,6 +4,8 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSubmittedJson, readSubmittedFileBytes } from '../functions/hub-retry.ts';
 import { readFrozenEvidence, readKnowledgeNodes, runLocalChecks, type CheckedOutcome, type KnowledgeNodes } from '../functions/local-checks.ts';
+import { recordNotes } from '../functions/record-notes.ts';
+import { placeInFile } from '../functions/record-place.ts';
 import { CallFailure, englishCallError, englishFact, isRecord, parseCliOptions } from '../functions/text.ts';
 import type { CallErrorCategory } from '../functions/generated/vocabulary.ts';
 import { assertValidRecomposeShape, boundEvidenceSources, itemSubmission, submissionFor } from './submit-records.ts';
@@ -25,6 +27,8 @@ export interface RecordProblem {
   item?: string;
   check?: string;
   verdict?: Extract<Verdict, 'fail' | 'inconc'>;
+  /** The place in the file that was checked. pointer is the one in the full record built from it. */
+  at?: string;
   pointer?: string;
   message: string;
   data?: Record<string, unknown>;
@@ -57,6 +61,8 @@ export interface CheckRecordReport {
   failed: number;
   items: CheckedRecordEntry[];
   problems: RecordProblem[];
+  /** What the checks take and what has no effect all the same, or cannot go into a plan (functions/record-notes.ts). */
+  notes?: Array<{ file: string; at: string; message: string }>;
   hub_checks: HubChecks;
 }
 
@@ -103,33 +109,43 @@ function writeProblemStderr(
   process.stderr.write(englishCallError(new CallFailure(category, `${summary} (${detail}${suffix})`, nextStep)) + '\n');
 }
 
-/** What a check says to people beside its statement. The recomposer gets the statement in English, which says the same. */
-const FOR_PEOPLE = new Set(['english', 'missing_fact', 'next_action', 'owner', 'due', 'expected_types']);
-function problemOf(file: string | undefined, { check, item, outcome }: CheckedOutcome): RecordProblem {
-  const data = isRecord(outcome.data) ? outcome.data : {}, facts = Object.entries(data).filter(([key]) => !FOR_PEOPLE.has(key));
+/** What a check says to people beside its statement, and what the message says already. The recomposer gets the statement in English, which says the same. */
+const NOT_REPEATED = new Set(['english', 'missing_fact', 'next_action', 'owner', 'due', 'expected_types', 'found', 'expected_shape']);
+function problemOf({ entry, row, submitted }: Partial<CheckedFile>, { check, item, outcome }: CheckedOutcome): RecordProblem {
+  const data = isRecord(outcome.data) ? outcome.data : {}, facts = Object.entries(data).filter(([key]) => !NOT_REPEATED.has(key));
+  const at = row && submitted ? placeInFile(outcome.pointer, row, submitted.slots.record[0].data) : null;
+  const said = at !== null && typeof data.found === 'string' ? `${data.found}; expected ${String(data.expected_shape)}` : typeof data.english === 'string' ? data.english : outcome.missing ?? outcome.statement;
   return {
     code: outcome.code ?? outcome.reason,
-    ...(file !== undefined ? { file } : {}),
+    ...(entry !== undefined ? { file: entry.file } : {}),
     ...(item !== null ? { item } : {}),
     check,
     verdict: outcome.verdict,
+    ...(at !== null ? { at } : {}),
     ...(typeof outcome.pointer === 'string' ? { pointer: outcome.pointer } : {}),
-    message: typeof data.english === 'string' ? data.english : outcome.missing ?? outcome.statement,
+    message: at === null || said.includes(at) ? said : `${at}: ${said}`,
     ...(facts.length ? { data: Object.fromEntries(facts) } : {}),
   };
+}
+/** What the builder of the record refused: the fact, what it takes, and the place in the file. */
+function refusedFile(file: string, error: unknown): RecordProblem {
+  if (!(error instanceof CallFailure)) return { file, message: englishFact(error) };
+  const { fact, next_action } = error.for_model ?? error;
+  return { file, ...(error.path !== undefined ? { pointer: error.path } : {}), message: `${fact.replace(/[.。]+$/u, '')}. ${next_action}` };
 }
 
 interface CheckedFile {
   entry: CheckedRecordEntry;
   row?: RunRow;
   submitted?: { item: string; slots: RunRow };
+  notes?: ReturnType<typeof recordNotes>;
 }
 
 async function checkFile(name: string, path: string, label: string, frozen: FrozenRun | null, seen: Map<string, string> | null): Promise<CheckedFile> {
   const problems: RecordProblem[] = [];
   let itemId: string | null = null;
   let methodKind: string | null = null;
-  let submitted: CheckedFile['submitted'];
+  let submitted: CheckedFile['submitted'], notes: CheckedFile['notes'];
   let row: RunRow | undefined;
   try {
     const bytes = await readSubmittedFileBytes(path, 'file');
@@ -143,20 +159,22 @@ async function checkFile(name: string, path: string, label: string, frozen: Froz
     } else {
       seen?.set(itemId, name);
       if (frozen !== null) {
-        const matched = (frozen.run.items as RunRow[]).find((it) => it.id === itemId);
+        const items = frozen.run.items as RunRow[], matched = items.find((it) => it.id === itemId);
         if (!matched) {
-          problems.push({ file: name, message: `Item ${itemId} is not in --run ${frozen.run.run ?? ''}` });
+          const meant = items.find((it) => it.label === itemId || it.fields?.case_id === itemId);
+          problems.push({ file: name, at: 'item', pointer: '/item', message: `item is ${JSON.stringify(itemId)}, which is no item of this run. Allowed: the \`id\` of the item file${meant ? `, for this test case ${JSON.stringify(meant.id)}` : items.length ? `, such as ${JSON.stringify(items[0]!.id)}` : ''}` });
         } else {
           const built = itemSubmission(matched, validated, 'check-record', frozen.run);
           row = validated;
           submitted = { item: itemId, slots: built.slots };
+          notes = recordNotes(validated, matched);
         }
       }
     }
   } catch (error) {
-    problems.push({ file: name, message: englishFact(error) });
+    problems.push(refusedFile(name, error));
   }
-  return { entry: { file: name, ok: problems.length === 0, item: itemId, method_kind: methodKind, problems }, ...(problems.length === 0 && submitted !== undefined ? { row, submitted } : {}) };
+  return { entry: { file: name, ok: problems.length === 0, item: itemId, method_kind: methodKind, problems }, ...(problems.length === 0 && submitted !== undefined ? { row, submitted } : {}), ...(notes?.length ? { notes } : {}) };
 }
 
 export async function checkRecordTarget(options: { file: string; run?: string }): Promise<CheckRecordReport> {
@@ -206,16 +224,16 @@ export async function checkRecordTarget(options: { file: string; run?: string })
       if (checked.outcome.verdict === 'pass') continue;
       const owner = checked.item === null ? undefined : files.find((file) => file.entry.item === checked.item && file.submitted !== undefined);
       if (owner !== undefined) {
-        owner.entry.problems.push(problemOf(owner.entry.file, checked));
+        owner.entry.problems.push(problemOf(owner, checked));
         owner.entry.ok = false;
       } else {
-        dirProblems.push(problemOf(undefined, checked));
+        dirProblems.push(problemOf({}, checked));
       }
     }
     hub = { ran: true, run: String(frozen.run.run), structure: result.structure, checks: result.checks, not_run: result.not_run, assumed: ASSUMED };
   }
 
-  const items = files.map((file) => file.entry);
+  const items = files.map((file) => file.entry), notes = files.flatMap((file) => (file.notes ?? []).map((row) => ({ file: file.entry.file, ...row })));
   const failedItems = items.filter((entry) => !entry.ok);
   const allProblems: RecordProblem[] = [...dirProblems, ...failedItems.flatMap((entry) => entry.problems)];
   return {
@@ -227,6 +245,7 @@ export async function checkRecordTarget(options: { file: string; run?: string })
     failed: failedItems.length,
     items,
     problems: allProblems,
+    ...(notes.length ? { notes } : {}),
     hub_checks: hub,
   };
 }

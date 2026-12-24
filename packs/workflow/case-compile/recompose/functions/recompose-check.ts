@@ -15,6 +15,9 @@ const text = (v: any) => typeof v === 'string' && v.length > 0;
 const exitOk = (v: any) => object(v) && ['action', 'object', 'owner', 'due'].every(k => text(v[k]));
 const issueOk = (v: any) => object(v) && ['missing', 'next_action', 'audience', 'due'].every(k => text(v[k]));
 const isRfc3849 = (v: unknown): boolean => typeof v === 'string' && /(?:^|[\s"'\[])2001:0{0,3}db8(?::|\/|\]|\s|$)/i.test(v.trim());
+/** A documentation address that the author did not write: one of his own stays in his command as he wrote it. */
+const placeholderAddress = (line: string, atoms: readonly AuthorAtom[]): boolean => isRfc3849(line) &&
+    (line.match(/2001:0{0,3}db8[0-9a-f:]*/gi) ?? []).some(address => !atoms.some(atom => atom.text.toLowerCase().includes(address.toLowerCase())));
 type CommandToken = { value: string; quoted: boolean; raw: string };
 type AdaptedCommandDiagnosis =
     | { kind: 'ok' }
@@ -305,11 +308,11 @@ function readScopedCommand(grammar: CommandGrammar, line: string, lexer: Command
 /** What to do about each code, for the recomposer; people read it in tables/recompose-codes.json. */
 const FIX_IN_ENGLISH: Readonly<Record<string, string>> = {
     quote_not_verbatim: 'Quote the original as it stands, with its reference; the text of the author is not changed',
-    missing_without_exit: 'Write which fact is missing, who supplies it and when',
+    missing_without_exit: 'Say in a row of open_issues which fact is missing',
     candidate_signed: 'Name a normative source that the product pack declares, or record the point as underdetermined',
     prerequisite_as_conflict: 'Record it as missing_prerequisite; the writer of the plan supplies it',
     unmarked_load_bearing: 'Mark it as load_bearing and give the condition under which it is equivalent; an adaptation that is not marked has no effect',
-    bound_to_bed: 'Leave it to the writing of the plan: a seat_address binding names the seat',
+    bound_to_bed: 'What belongs to a test environment comes in when the plan is written',
     atom_dropped: 'Put back what is missing, or cite where the author agreed to leave it out',
     command_syntax: 'Write a complete command of the locked command tree, or a {{slot:...}} placeholder',
 };
@@ -354,6 +357,15 @@ function matchesAdaptation(ad: any): boolean {
     return true;
 }
 
+/** Whether words stand in a text. A sentence of a document may be broken over lines, so blanks and line breaks count as one blank. */
+const standsIn = (whole: string, words: string): boolean => {
+    const plain = (value: string): string => value.replace(/\s+/gu, ' ').trim();
+    return plain(words) !== '' && plain(whole).includes(plain(words));
+};
+/** The specifications of a run are the documents bound to its slot evidence. A mind map is the text of the author wherever it is bound. */
+const specificationsOf = (ctx: any): string[] => (Array.isArray(ctx.groups) ? ctx.groups : []).flatMap((group: any) => group?.kind === 'recompose-scope@1' && Array.isArray(group.inputs) ? group.inputs : [])
+    .filter((bound: any) => bound?.slot === 'evidence' && bound.parser !== 'kityminder@1' && typeof bound.sha256 === 'string').map((bound: any) => 'src:' + bound.sha256);
+
 export function checkRecomposition(input: any): any[] {
     const s = input.subject ?? {}, fields = s.fields ?? {}, record = s.data, ctx = s.context ?? {}, atoms: AuthorAtom[] = fields.atoms ?? [], out: any[] = [];
     // Each statement has two readers: the Hub shows the Chinese one to people, and data.english says the same to the recomposer, whose self-check runs this too.
@@ -381,9 +393,27 @@ export function checkRecomposition(input: any): any[] {
         bad('', '重组产物不符合声明的完整形状', 'the record does not have the shape of recompose-record@2');
         return out;
     }
-    for (const u of record.open_issues ?? [])
-        if (!issueOk(u))
-            bad('missing_without_exit', '未决项缺 missing/next_action/audience/due', 'an entry of open_issues lacks missing, next_action, audience or due');
+    const specifications = specificationsOf(ctx), written: string[] = [...atoms.map(a => a.text), ...(Array.isArray(fields.path) ? fields.path : []), ...branchNotesOf(fields).map(n => n.text)];
+    for (const [i, u] of (record.open_issues ?? []).entries()) {
+        const row = `未决项第 ${i + 1} 行`, at = (key: string) => `/record/open_issues/${i}/${key}`, is = (key: string, value: unknown = u[key]) => `open_issues[${i}].${key} is ${JSON.stringify(value) ?? 'absent'}`;
+        for (const key of ['missing', 'next_action', 'audience', 'due'])
+            if (!text(u[key])) bad('missing_without_exit', `${row}没有写 ${key}`, `${is(key)}; it takes a text`, at(key));
+        if (u.source_ref !== undefined || u.quote !== undefined) {
+            const source = (s.evidence ?? []).find((e: any) => e.reference === u.source_ref && e.resolved === true && e.role === 'expected' && typeof e.text === 'string');
+            const absent = ['source_ref', 'quote'].find(key => !text(u[key]));
+            if (absent)
+                bad('quote_not_verbatim', `${row}引用规格书时缺 ${absent}`, `${is(absent)}; source_ref and quote stand together: the reference of a specification and a sentence of it`, at(absent));
+            else if (!specifications.includes(u.source_ref))
+                bad('quote_not_verbatim', `${row}的 source_ref 不是绑定到本次运行的规格书`, `${is('source_ref')}; allowed: ${specifications.length ? specifications.join(', ') : 'a specification that is bound to this run, and it has none: leave out source_ref, quote and specification_unsupported'}. The mind map, its title included, is the text of the author and no specification`, at('source_ref'));
+            else if (!source)
+                inconc(`没有读到${row}引用的规格书`, `the text of ${u.source_ref} could not be read, so open_issues[${i}].quote is not compared with it`, '来源维护者', at('source_ref'));
+            else if (!standsIn(source.text, u.quote))
+                bad('quote_not_verbatim', `${row}的 quote 不在它引用的规格书里`, `${is('quote')}, and these words do not stand in ${u.source_ref}`, at('quote'));
+        }
+        for (const [k, words] of (u.contradicting_sentences ?? []).entries())
+            if (!written.some(sentence => standsIn(sentence, words)) || u.contradicting_sentences.indexOf(words) !== k)
+                bad('quote_not_verbatim', `${row}的 contradicting_sentences 要写作者的两句原话`, `${is(`contradicting_sentences[${k}]`, words)}; allowed: two different sentences of the author, each word for word as fields.atoms[].text, fields.branch_notes[].text or a level of fields.path has it`, at(`contradicting_sentences/${k}`));
+    }
     const caseId = record.test_case_identifier;
     if (record.schema !== T.record || caseId?.source_ref !== fields.source_ref || caseId?.node !== fields.node || caseId?.id !== fields.case_id)
         bad('quote_not_verbatim', '产物没有绑定实际作者用例身份', 'test_case_identifier is not the identity of this case (source_ref, node, id)');
@@ -395,7 +425,7 @@ export function checkRecomposition(input: any): any[] {
         : `stands beside ${fields.execution_context === null ? 'declarations of the test case that conflict or cannot be read' : `the declaration of the test case, ${shown(fields.execution_context)}`}, and cannot replace what the author declared`;
     if (record.execution_context !== undefined) {
         const claim = record.execution_context;
-        if (claim.identity === undefined) inconc('执行范围有原句，没有执行身份', 'execution_context has a quote and no identity');
+        if (claim.identity === undefined) inconc('执行范围有原句，没有执行身份', 'execution_context.identity is absent; allowed: the word for the identity as a level of the path has it, or {"from_plan":true} where no level names one', undefined, '/record/execution_context/identity');
         const claimed = claimFault(fields.path, claim);
         const fault = declaredScope !== null ? `execution_context ${declaredScope}`
             : record.execution_parts !== undefined ? 'execution_context and execution_parts are both given; a record has at most one of them'
@@ -657,7 +687,7 @@ export function checkRecomposition(input: any): any[] {
                     bad('command_syntax', `改写 ${action.atom_id} 的第 ${cmdIdx + 1} 条命令项不是字符串`, `the command ${cmdIdx + 1} of the adaptation of ${action.atom_id} is no string`, cmdPointer, { owner: '重组模型', determination: 'error', atom: action.atom_id, adapted_index: actionIdx, command_index: cmdIdx, command: line, reason_kind: 'lexical_error', matched_path: null });
                     continue;
                 }
-                if (isRfc3849(line)) {
+                if (placeholderAddress(line, atoms)) {
                     bad('bound_to_bed', `改写 ${action.atom_id} 的第 ${cmdIdx + 1} 条命令禁止填写 RFC 3849 占位地址 ${line}`, `the command ${cmdIdx + 1} of the adaptation of ${action.atom_id} has a documentation address (RFC 3849): ${JSON.stringify(line)}`, cmdPointer);
                     continue;
                 }

@@ -57,6 +57,18 @@
     "source_conflict",
     "missing_prerequisite"
   ],
+  "open_issue": {
+    "writer": {
+      "next_action": "编写时确定",
+      "audience": "编写模型",
+      "due": "脚本编写之前"
+    },
+    "author": {
+      "next_action": "确认以哪一句为准",
+      "audience": "用例作者",
+      "due": "交付之后"
+    }
+  },
   "critical_roles": [
     "asserted_value",
     "trigger_direction",

@@ -338,8 +338,8 @@ test('a field outside the closed set the pack declares is refused before the Hub
     assert.equal(refused[0].code, 'SUBMISSION_SCHEMA_VIOLATION');
     assert.equal(refused[0].item, first.id);
     assert.equal(refused[0].pointer, '/slots/record/0/data/expected_results/slots/0/knowledge_location');
-    assert.ok(refused[0].message.includes('slots (/expected_results/slots/0/knowledge_location): got "has_knowledge"'), refused[0].message);
-    assert.ok(refused[0].message.includes('"has_verification_knowledge" | "recomposable_from_elsewhere" | "genuinely_missing"'), refused[0].message);
+    assert.equal(refused[0].at, 'slots[0].knowledge_location', 'the place is the one in the file of the recomposer');
+    assert.equal(refused[0].message, 'slots[0].knowledge_location: got "has_knowledge"; expected "has_verification_knowledge" | "recomposable_from_elsewhere" | "genuinely_missing"');
     assert.ok(report.problems.some((problem: Row) => problem.check === 'record' && problem.item === second.id));
     // The recomposer reads the report, so what the check says to the people of the Hub beside each statement is not in it.
     for (const problem of report.problems) { assertEnglish(problem.message, problem.check); assert.deepEqual(['english', 'missing_fact', 'next_action', 'owner', 'due', 'expected_types'].filter((key) => key in (problem.data ?? {})), []); }
@@ -454,4 +454,122 @@ test('--run is the run directory: its run.json file, a missing directory, a link
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('a refusal of the self-check names the row and the field of the file, what stands there and what is taken', async () => {
+  await withFrozenRun(async ({ runDir, recDir, frozen }) => {
+    const [first] = frozen.items, own = first.fields.atoms[0].reference, file = join(recDir, '01.json');
+    const [act] = first.fields.atoms.filter((atom: Row) => atom.kind === 'action');
+    const refusals = async (extra: Record<string, unknown>, method: Record<string, unknown> = {}): Promise<Row[]> => {
+      await writeFile(file, JSON.stringify({ ...lite(first, method), ...extra }));
+      const result = await runCli(['--file', file, '--run', runDir]), report = JSON.parse(result.out);
+      assert.deepEqual([result.code, report.ok], [1, false], result.out);
+      for (const problem of report.problems) { assertEnglish(problem.message); assert.ok(result.err.includes(problem.message), result.err); }
+      return report.problems;
+    };
+    const one = async (extra: Record<string, unknown>, method?: Record<string, unknown>): Promise<Row> => { const problems = await refusals(extra, method); assert.equal(problems.length, 1, JSON.stringify(problems)); return problems[0]!; };
+
+    // the number of the test case in the place of the id of its item: the check knows which item is meant
+    const byNumber = await one({ item: first.fields.case_id });
+    assert.deepEqual([byNumber.at, byNumber.pointer], ['item', '/item']);
+    assert.ok(byNumber.message.includes(JSON.stringify(first.fields.case_id)) && byNumber.message.endsWith(`for this test case ${JSON.stringify(first.id)}`), byNumber.message);
+    const unknown = await one({ item: 'n/other' });
+    assert.ok(unknown.message.endsWith(`such as ${JSON.stringify(first.id)}`), unknown.message);
+
+    // the second of two rows, and a field of it that is not written
+    const issue = await one({ open_issues: [{ missing: '合成缺口' }, { atom_id: 'a1', next_action: '编写时确定' }] });
+    assert.deepEqual([issue.at, issue.pointer], ['open_issues[1].missing', '/record/open_issues/1/missing']);
+    assert.ok(issue.message.startsWith('open_issues[1].missing is absent; it takes a text'), issue.message);
+
+    // what the builder of the record refuses comes with what it takes, which the file of the check used to drop
+    const slot = await one({ slots: [{ atom_id: act.id, knowledge_location: 'has_verification_knowledge' }] });
+    assert.equal(slot.pointer, '/slots/0/atom_id');
+    assert.match(slot.message, /\/slots\/0\/atom_id is "a\d+", which is no expectation of this test case\. Allowed: a\d+/);
+
+    // rows of one atom stand together in the record: the place is the one in the file
+    const state = await one({ preconditions: [{ atom_id: act.id, summary: '甲', adjudication_state: 'settled' }, { atom_id: act.id, summary: '乙', adjudication_state: 'open' }] });
+    assert.equal(state.at, 'preconditions[1].adjudication_state');
+    const adapted = (commands: string[]) => ({ atom_id: act.id, action: 'equivalent_form', commands, equivalence_reason: '合成理由' });
+    const command = await one({ adapted: [adapted(['widget health interval pool1 5']), adapted(['widget pool add pool1', 'widget health interval pool1 x'])] });
+    assert.equal(command.at, 'adapted[1].commands[1]', JSON.stringify(command));
+    assert.ok(command.message.startsWith('adapted[1].commands[1]: ') && command.message.includes('"x"'), command.message);
+    const source = await one({}, { sources: [own, '合成文字'] });
+    assert.equal(source.at, 'method.sources[1]');
+    const scope = await one({ execution_context: { segment: null, depth: 0, quote: first.fields.path[0] } });
+    assert.equal(scope.at, 'execution_context.identity');
+    assert.ok(scope.message.includes('{"from_plan":true}'), scope.message);
+  });
+});
+
+test('the mark that the specification excludes a function is compared with the place it cites: the mind map is no specification, and words that do not stand there are refused', async () => {
+  await withFrozenRun(async ({ runDir, recDir, frozen }) => {
+    const text = '# 合成规格书\n\n1. 这个组件不支持\n   健康检查间隔。\n', reference = 'src:' + createHash('sha256').update(text).digest('hex');
+    const [first] = frozen.items, file = join(recDir, '01.json'), media = 'text/markdown; charset=utf-8';
+    const bound = { slot: 'evidence', role: 'expected', reference, media_type: media };
+    const withSpecification = { ...frozen.run, sources: [...frozen.run.sources, bound], groups: frozen.run.groups.map((group: Row) => ({ ...group, inputs: [{ slot: 'evidence', parser: 'markdown@1', media_type: media, sha256: reference.slice(4) }] })) };
+    await mkdir(join(runDir, 'sources'));
+    await writeFile(join(runDir, 'sources/evidence'), text);
+    await writeFile(join(runDir, 'sources.json'), JSON.stringify([{ ...bound, file: 'sources/evidence', sha256: reference.slice(4) }]));
+    const check = async (run: Row, issue: Record<string, unknown>): Promise<Row> => {
+      await writeFile(join(runDir, 'run.json'), JSON.stringify(run));
+      await writeFile(file, JSON.stringify(lite(first, {}, { open_issues: [{ missing: '规格书写明不支持', specification_unsupported: true, ...issue }] })));
+      return JSON.parse((await runCli(['--file', file, '--run', runDir])).out);
+    };
+    // a sentence that the document breaks over two lines is the same sentence
+    const cited = await check(withSpecification, { source_ref: reference, quote: '不支持 健康检查间隔。' });
+    assert.deepEqual([cited.ok, cited.notes], [true, undefined], JSON.stringify(cited.problems));
+
+    const title = await check(withSpecification, { source_ref: first.fields.source_ref, quote: first.fields.path[0] });
+    assert.equal(title.problems.length, 1, JSON.stringify(title.problems));
+    assert.equal(title.problems[0].at, 'open_issues[0].source_ref');
+    for (const part of [JSON.stringify(first.fields.source_ref), `allowed: ${reference}`, 'The mind map, its title included, is the text of the author and no specification']) assert.ok(title.problems[0].message.includes(part), title.problems[0].message);
+    const invented = await check(withSpecification, { source_ref: reference, quote: '这个组件不支持任何间隔' });
+    assert.deepEqual(invented.problems.map((problem: Row) => [problem.at, problem.code]), [['open_issues[0].quote', 'recompose.quote_not_verbatim']]);
+    const half = await check(withSpecification, { source_ref: reference });
+    assert.deepEqual(half.problems.map((problem: Row) => problem.at), ['open_issues[0].quote']);
+    const none = await check(frozen.run, { source_ref: reference, quote: '这个组件不支持' });
+    assert.ok(none.problems[0].message.includes('it has none: leave out source_ref, quote and specification_unsupported'), none.problems[0].message);
+
+    // A record accepted before names no place. It stays accepted, and its recomposer is told that the mark does not count.
+    const bare = await check(withSpecification, {});
+    assert.equal(bare.ok, true);
+    assert.deepEqual(bare.notes.map((note: Row) => [note.file, note.at]), [['01.json', 'open_issues[0]']]);
+    assert.match(bare.notes[0].message, /The mark counts only with the reference of the specification/);
+  });
+});
+
+test('two sentences of the author that exclude each other are his own words, and the record with them is accepted', async () => {
+  await withFrozenRun(async ({ runDir, recDir, frozen }) => {
+    const [first] = frozen.items, file = join(recDir, '01.json'), words = first.fields.atoms.map((atom: { text: string }) => atom.text);
+    const check = async (sentences: string[]): Promise<Row> => {
+      await writeFile(file, JSON.stringify(lite(first, {}, { open_issues: [{ missing: '两句互相排斥', contradicting_sentences: sentences }] })));
+      return JSON.parse((await runCli(['--file', file, '--run', runDir])).out);
+    };
+    assert.equal((await check([words[0], first.fields.path[0]])).ok, true, 'a level of the path is written by the author too');
+    const foreign = await check([words[0], '作者没有写过这一句']);
+    assert.deepEqual(foreign.problems.map((problem: Row) => problem.at), ['open_issues[0].contradicting_sentences[1]']);
+    assert.ok(foreign.problems[0].message.includes('"作者没有写过这一句"'), foreign.problems[0].message);
+    assert.deepEqual((await check([words[0], words[0]])).problems.map((problem: Row) => problem.at), ['open_issues[0].contradicting_sentences[1]'], 'one sentence does not exclude itself');
+    assert.match((await check([words[0]])).problems[0].message, /^open_issues\[0\]\.contradicting_sentences: 1 item\(s\); expected at least 2/);
+  });
+});
+
+test('an address that the author did not write is named in the self-check, and his own stays in his command', async () => {
+  await withFrozenRun(async ({ runDir, recDir, frozen }) => {
+    const file = join(recDir, '01.json'), [first] = structuredClone(frozen.items), action = first.fields.atoms.find((atom: Row) => atom.kind === 'action')!;
+    action.text = `${action.text}，再访问 192.0.2.10:8080 和 2001:db8::9`;
+    await writeFile(join(runDir, 'run.json'), JSON.stringify({ ...frozen.run, items: [first, ...frozen.items.slice(1)] }));
+    const check = async (commands: string[]): Promise<Row> => {
+      await writeFile(file, JSON.stringify(lite(first, {}, { adapted: [{ atom_id: action.id, action: 'equivalent_form', commands: ['widget health interval pool1 5', ...commands], equivalence_reason: '合成理由' }] })));
+      return JSON.parse((await runCli(['--file', file, '--run', runDir])).out);
+    };
+    const own = await check(['widget pool add "192.0.2.10/24"', 'widget pool add "2001:db8::9"', 'widget pool add "127.0.0.1"', 'widget pool add "::"']);
+    assert.deepEqual([own.ok, own.notes], [true, undefined], JSON.stringify(own));
+    const foreign = await check(['widget pool add "http://192.0.2.77:80/a"']);
+    assert.equal(foreign.ok, true, 'records with such an address were accepted before');
+    assert.deepEqual(foreign.notes.map((note: Row) => [note.file, note.at]), [['01.json', 'adapted[0].commands[1]']]);
+    assert.ok(foreign.notes[0].message.includes('has 192.0.2.77, which the author did not write'), foreign.notes[0].message);
+    const placeholder = await check(['widget pool add "2001:db8::77"']);
+    assert.deepEqual(placeholder.problems.map((problem: Row) => [problem.at, problem.code]), [['adapted[0].commands[1]', 'recompose.bound_to_bed']]);
+  });
 });

@@ -1,6 +1,10 @@
-# The recomposed record file
+# The record of a test case
 
-One JSON object for one test case. `check-record.ts` builds the full record from it and names every field that is wrong, what it found there and what is allowed.
+One JSON object for one test case. The model that writes the automated plan gets it beside the author's sentences. `check-record.ts` names each fault with its place, what stands there and what is taken.
+
+A record keeps three things apart: what a source says, what you conclude from it, and what nobody says. The sources are the author's text, the manual and the command tree of the build, and the specification where the task names one. The mind map is the author's text, its title included.
+
+The author's steps and expected results stay what they are. The record weakens, replaces and drops none of them and adds no aim of its own. Addresses, names and accounts of a test environment are unknown here; they come in when the plan is written.
 
 ## A complete file
 
@@ -9,72 +13,68 @@ One JSON object for one test case. `check-record.ts` builds the full record from
   "item": "n/case-1",
   "method": {
     "kind": "declared",
-    "text": "配置后执行 show health，核对 pool1 的探测间隔为 5 秒",
-    "sources": ["src:dcffbbfc0d99ef1e2a930c10a2eea81cbbc272aadd2c892440c528578df3f45a/kityminder@1/n/expected-1"],
-    "basis": "作者在期望节点写明了观察命令和期望值"
+    "text": "执行 show health，看 pool 1 一行的 interval",
+    "sources": ["src:<64 hex>/kityminder@1/n/expected-1"],
+    "basis": "作者在期望里写明了命令和要看的值"
   },
-  "slots": [
-    {
-      "atom_id": "a2",
-      "knowledge_location": "has_verification_knowledge",
-      "evidence_refs": ["src:dcffbbfc0d99ef1e2a930c10a2eea81cbbc272aadd2c892440c528578df3f45a/kityminder@1/n/expected-1"]
-    }
-  ],
+  "execution_context": { "segment": null, "identity": { "from_plan": true }, "depth": 1, "quote": "全局下的健康检查" },
   "preconditions": [
     {
       "atom_id": "a1",
-      "status": "missing",
       "adjudication_state": "missing_prerequisite",
-      "summary": "手册写明健康检查默认关闭，要先执行 widget health on",
+      "summary": "健康检查默认关闭，要先执行 widget health on",
       "source_refs": ["tree:<root>/manual/<chapter>@<digest>"]
     },
     {
-      "atom_id": "a1",
-      "status": "declared",
+      "atom_id": "a2",
       "adjudication_state": "settled",
-      "summary": "Model decision: 原句的 pool1 没有加引号，命令树要求名字加双引号，只加引号，取值不变",
-      "source_refs": ["tree:<root>/commands/widget/health/interval@<digest>"]
+      "summary": "“interval：两次探测之间的秒数”",
+      "source_refs": ["src:<64 hex>"]
     }
   ],
   "adapted": [
     {
       "atom_id": "a1",
       "action": "equivalent_form",
-      "adapted_text": "widget health interval \"pool1\" 5",
-      "commands": ["widget health interval \"pool1\" 5"],
-      "equivalence_reason": "只给名字加双引号，对象、取值和动作不变",
-      "equivalence_refs": ["tree:<root>/commands/widget/health/interval@<digest>"]
+      "adapted_text": "widget health probe \"pool 1\" 192.0.2.10 5",
+      "commands": ["widget health probe \"pool 1\" 192.0.2.10 5"],
+      "equivalence_reason": "名字里有空格，只加了双引号",
+      "equivalence_refs": ["tree:<root>/commands/widget/health/probe@<digest>"]
     }
   ],
-  "parameter_bindings": [
-    { "atom_id": "a1", "slot": "listener_ipv4", "kind": "seat_address", "seat": "dut0", "address_family": "ipv4", "original_literal": "192.0.2.10" }
-  ],
+  "parameter_bindings": [{ "atom_id": "a1", "original_literal": "192.0.2.10" }],
   "open_issues": [
-    { "atom": "a2", "missing": "作者没有写明在哪条输出里看间隔", "next_action": "编写时按设备的实际输出确定", "audience": "编写模型", "due": "脚本编写之前" }
+    {
+      "atom_id": "a2",
+      "missing": "没有写配置后多久生效",
+      "conclusion": "推断：马上生效，执行一次 show health 就能看到"
+    }
   ]
 }
 ```
 
 ## Fields
 
-- `item` (required): the `id` of the entry in the downloaded item file, such as `n/case-1`. It is not the autoid and not `case_id`.
-- `method` (required): how the expected result is verified. `kind`: `declared` (the author says it), `recomposed` (built from the manual), `missing` (nobody says it: then write an `open_issues` row). `declared` and `recomposed` need `text`, `basis` and at least one entry in `sources`.
-- `slots`: at most one row for each atom of kind `expectation`. A row that says nothing new can be left out: the tool fills `has_verification_knowledge`. `recomposable_from_elsewhere` needs `evidence_refs`; `genuinely_missing` needs `proposal` or an `open_issues` row.
-- `preconditions`: any number of rows for one atom, each with its own condition. An atom without a row gets a settled one from the tool. Pairs of `status` and `adjudication_state`: `declared` with `settled`; `missing` with `missing_prerequisite` or `underdetermined`. `conflict` needs two signing authorities, which a recomposition has not. Optional: `id`, `missing_fact`, `next_action`. Don't write `exit`, `parts` or `adjudicated_by`: the tool fills them.
-- `adapted`: only for an atom of kind `action`, and only when a command of the plan differs from the author's words, by quotes too. A sentence that mixes a command with prose needs no row when the command can be used as it stands. `action`: `equivalent_form` (same meaning, other form), `parameter_change` (a value changed), `structural_completion` (a part added that the author implied). Required: `commands`, `equivalence_reason`, `equivalence_refs`. `load_bearing: true` when the change touches what the case tests: then `conditions` says under which it is equivalent. Several rows for one atom share the same `action`.
-- `parameter_bindings`: `kind: "seat_address"` for an address of the test environment (`seat`, `address_family`, and `original_literal` when the author wrote an address; no `value`). `author_value`, `catalog_value` for a value that stays or comes from the command tree (`value`, `value_ref`, `decided_by: "model"`).
-- `open_issues`: `missing`, `next_action`, `audience` and `due` are all required and not empty. Optional: `atom`, `specification_unsupported: true`.
-- `postconditions`: leave it out. The tool writes `unknown` for each action.
-- `execution_context`, `execution_parts`: only when the mind-map path itself names a partition or an identity. A path such as "Function > Timers" names neither: leave both out.
+`item` and `method` are required. Leave out what has nothing to say. `atom_id` is the `id` of one of the author's sentences in `fields.atoms`; in every list several rows can have the same one.
 
-## References
+- `item`: the `id` at the top level of the item file.
+- `method`: how the expected result is seen. `kind` is `declared` when the author says it, also when he writes only the result; `recomposed` when the manual or the specification says it; `missing` when nobody does, with a row in `open_issues`.
+- `preconditions`: one row for each thing that a source says and the plan has to keep to.
+  - `missing_prerequisite`: the step needs it and the case does not say it. `summary` names the command that sets it up, and the writer builds it. It is no row where the case tests that it is absent. The level or view that a command runs in (`级别`) needs no row either: the methods of the plan enter it.
+  - `settled`: a definition or a rule, such as what a column of an output means. `summary` quotes the source and adds nothing.
+- `adapted`: the commands of a step of the author that cannot be sent to the device as he wrote them. The writer works from his own words where a step has no row. Several rows for one step are its commands in order.
+  - `equivalent_form`: the same command written otherwise. Added quotes are such a form; `cmd-lookup.ts --check` tells whether a value needs them.
+  - `structural_completion`: a command that the author implies and does not write; a name in it that he does not give can be any.
+  - `parameter_change`: the manual or the command tree excludes what he wrote, and he expects success. The change is the smallest they allow and keeps the object, the action and the boundary under test (length, type, number). A case that tests a wrong value keeps it.
+  - Where the change touches what the case tests, `load_bearing` is `true` and `conditions` say when it is equivalent.
+  - These have no row, because the writer makes them: what runs on a test host or in the Linux shell of the device; a command that only enters a partition; a command that needs an address which the author did not write, also where it is the step itself. A `missing_prerequisite` row names the last one and what it needs.
+- `parameter_bindings`: one row for each address of the author's own lab. It stays in his command and stands again in `original_literal`; the plan has one of the test environment in its place. An address that is itself tested, such as a value to match, has no row.
+- `execution_context`: where a level of `fields.path` names the scope or the identity that the steps run in. `segment` is `null` for the global scope, the name of the partition, or `{"named": false}` for a partition without a name. `identity` is the word for it, or `{"from_plan": true}` where no level names one. `depth` is the level (the root is 0) and `quote` its whole text; `identity_depth` and `identity_quote` stand beside them when another level names the identity.
+- `execution_parts`: in place of `execution_context` when the steps run in different scopes. A list, one row for each step with its `atom_id` and the same fields.
+- `open_issues`: what the plan needs and no source says. `missing` names it. `conclusion` is what you take instead, where you conclude something; the writer sees that it is yours. Contradictions stand here too. The author's sentences stay as they are and the case goes on:
+  - Two of his sentences exclude each other, so that no device can satisfy both: both in `contradicting_sentences`, word for word.
+  - The specification says otherwise than he expects: its sentence in `quote`, word for word, and its reference in `source_ref`. Only where it says that the device does not have the function under test at all, also `specification_unsupported: true`.
 
-`method.sources`, `evidence_refs`, `source_refs`, `equivalence_refs` and `value_ref` take three forms, copied whole:
+`sources`, `source_refs` and `equivalence_refs` take references, copied whole: the `reference` of a sentence in `fields.atoms`, or of one in `fields.branch_notes`, which the author wrote once for every case of a branch; `tree:...@<digest>` behind `· Ref`; the reference of the specification from the task file.
 
-- the `reference` of an atom of this item (`fields.atoms[].reference`), such as `src:<64 hex>/kityminder@1/n/<node>`, or of one of its `fields.branch_notes`, which the author wrote once for every case of a branch. The reference of another case, or of the whole mind map (its `src:<64 hex>` alone), is refused.
-- the reference of a whole specification that is bound to the run, `src:<64 hex>`: a source file with the slot `evidence` in your task file.
-- `tree:<root>/...@<digest>` as it stands behind `· Ref` in an answer of `cmd-lookup.ts`, with its `@<digest>`.
-
-## What the check looks for in commands
-
-Every line in `commands` has to parse in the locked command tree, with all required parameters as literals. The author's own sentence is checked only when all of it is a command. No address of the test environment and no `2001:db8::` address goes into a command: bind it as `seat_address`.
+`text`, `basis`, `summary`, `missing`, `conclusion` and the reasons are in Chinese, without references and run ids: people read them too.

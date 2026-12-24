@@ -70,9 +70,43 @@ test('what the model judged replaces only the atom it names', () => {
 
 test('a candidate never signs, and an atom the case does not have is refused', () => {
   assert.equal(recordFor(item(), { method, candidates: [{ ref: 'x', signing_authority: true }] }, 'scripted').traceability.candidates[0].signing_authority, false);
-  assert.throws(() => recordFor(item(), { method, preconditions: [{ atom_id: 'a9', adjudication_state: 'conflict' }] }, 'scripted'), /preconditions atom_id does not exist/);
-  assert.throws(() => recordFor(item(), { method, slots: [{ atom_id: 'a1' }] }, 'scripted'), /slots atom_id is not an expectation atom/);
+  // The refusal names the row, what stands there and which atoms can stand there.
+  const known = { atom_id: 'a1', adjudication_state: 'settled' };
+  for (const [fields, path, received, allowed] of [
+    [{ preconditions: [known, { atom_id: 'a9', adjudication_state: 'conflict' }] }, '/preconditions/1/atom_id', '"a9", which is no atom', 'a1, a2, a3'],
+    [{ slots: [{ atom_id: 'a3' }, { atom_id: 'a1' }] }, '/slots/1/atom_id', '"a1", which is no expectation', 'a3'],
+    [{ adapted: [{ atom: 'a3', action: 'equivalent_form', equivalence_reason: 'r' }] }, '/adapted/0/atom_id', '"a3", which is no action', 'a1, a2'],
+    [{ parameter_bindings: [{ atom_id: 'a8', slot: 's' }] }, '/parameter_bindings/0/atom_id', '"a8", which is no atom', 'a1, a2, a3'],
+    [{ open_issues: [{ missing: 'm' }, { atom_id: 'a7', missing: 'm' }] }, '/open_issues/1/atom_id', '"a7", which is no atom', 'a1, a2, a3'],
+  ] as const) assert.throws(() => recordFor(item(), { method, ...fields }, 'scripted'),
+    (error: any) => error.path === path && error.fact.includes(`${path} is ${received}`) && error.next_action === `Allowed: ${allowed}`, path);
   assert.throws(() => recordFor(item(), {}, 'scripted'), /missing top-level "method"/);
+});
+
+test('an open issue says what is missing; who settles it and when is filled in, and what the file says of it stays', () => {
+  const issues = (rows: unknown[]) => recordFor(item(), { method, open_issues: rows }, 'scripted').open_issues;
+  assert.deepEqual(issues([{ atom_id: 'a3', missing: '没有写怎么看', conclusion: '推断：看列表的第二列' }]),
+    [{ atom: 'a3', missing: '没有写怎么看', conclusion: '推断：看列表的第二列', next_action: '编写时确定', audience: '编写模型', due: '脚本编写之前' }]);
+  const [asked] = issues([{ missing: '两句互相排斥', contradicting_sentences: ['甲', '乙'] }]);
+  assert.deepEqual([asked.audience, asked.next_action], ['用例作者', '确认以哪一句为准'], 'the author settles what his own sentences leave open');
+  // So he does where the specification says otherwise than he expects. That it does not have the function at all is settled by the device.
+  const quoted = { missing: '规格书说不报错', source_ref: 'src:' + 'c'.repeat(64), quote: '超过上限后不报错。' };
+  assert.deepEqual(issues([quoted, { ...quoted, specification_unsupported: true }]).map((row: any) => row.audience), ['用例作者', '编写模型']);
+  const whole = { atom: 'a1', missing: 'x', next_action: 'y', audience: 'z', due: 'w', specification_unsupported: true };
+  assert.deepEqual(issues([whole]), [whole], 'a record made before is built as it was, so its digest stays');
+});
+
+test('an address of the author is bound by its literal alone, and a method that nobody states needs no words of its own', () => {
+  const bindings = (rows: unknown[]) => recordFor(item(), { method, parameter_bindings: rows }, 'scripted').test_inputs.actions[1].parameter_bindings;
+  assert.deepEqual(bindings([{ atom_id: 'a2', original_literal: '192.0.2.10' }, { atom_id: 'a2', original_literal: '2001:db8::9' }]), [
+    { slot: 'address_1', kind: 'seat_address', seat: 'author_host', address_family: 'ipv4', original_literal: '192.0.2.10' },
+    { slot: 'address_2', kind: 'seat_address', seat: 'author_host', address_family: 'ipv6', original_literal: '2001:db8::9' },
+  ]);
+  const whole = { slot: 'server', kind: 'seat_address', seat: 'srv0', address_family: 'ipv4', original_literal: '192.0.2.10' };
+  assert.deepEqual(bindings([{ atom: 'a2', ...whole }]), [whole]);
+  assert.deepEqual(bindings([{ atom_id: 'a2', slot: 'needed', kind: 'seat_address' }]), [{ slot: 'needed', kind: 'seat_address' }], 'without an address nothing is known of it');
+  for (const literal of ['vip1', '192.0.2.10/32', '192.0.2.10:80']) assert.throws(() => bindings([{ atom_id: 'a2', original_literal: literal }]), (error: any) => error.path === '/parameter_bindings/0/original_literal' && error.fact.includes(JSON.stringify(literal)) && error.next_action.includes('without a mask or a port'), literal);
+  assert.deepEqual(recordFor(item(), { method: { kind: 'missing' } }, 'scripted').expected_results.method, { text: null, sources: [], basis: null, kind: 'missing' });
 });
 
 test('recordFor retains every precondition of an atom and uses its most conservative declared part', () => {
