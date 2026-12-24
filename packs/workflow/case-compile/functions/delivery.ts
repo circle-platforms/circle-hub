@@ -665,7 +665,7 @@ const bareSentence = (sentence: string): string => publicWords(sentence).replace
 const rewriteItems = (input: ReportInput, outcome: CaseOutcome): string[] => [
   ...(input.rewrites?.[outcome.autoid] ?? []).map((rewrite) => `- 原句“${bareSentence(rewrite.original)}”${rewrite.rewritten ? `改写为“${bareSentence(rewrite.rewritten)}”` : '被改写'}。模型的理由：${publicWords(rewrite.reason)}`),
   ...(input.replacements?.[outcome.autoid] ?? []).map((row) => `- 作者写的地址 ${row.case} 换成测试环境的 ${row.bed}`),
-  ...(input.logins?.[outcome.autoid] ?? []).map((account) => `- 作者写的账号 ${publicWords(account)} 的口令没有写进自动化用例：测试环境登记过账号的服务，由执行器登录`),
+  ...(input.logins?.[outcome.autoid] ?? []).map((account) => `- 作者写的账号 ${publicWords(account)} 的口令没有写入自动化用例：测试环境登记过账号的服务，由执行器登录`),
   ...(input.claims?.[outcome.autoid] ?? []).map((row) => `- 声明把作者地址 ${row.case} 换成 ${row.bed}，未核实该位置的实际换址`),
 ];
 function rewriteLines(input: ReportInput, outcome: CaseOutcome): string[] {

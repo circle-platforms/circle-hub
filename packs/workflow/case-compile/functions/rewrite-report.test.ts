@@ -60,6 +60,6 @@ test('a password of the author that a plan leaves to the executor is told in the
   assert.deepEqual([logins('fetch "ftps://amy@198.51.100.7:990/b.txt -kv"'), logins('fetch "ftps://198.51.100.7:990/b.txt -kv"')], [['amy'], ['amy']]);
   assert.deepEqual([logins('fetch "ftps://amy:sesame@198.51.100.7:990/b.txt -kv"'), logins('show widget'), loginsOfEnvironment(undefined, plan('x'), 'doc:1')], [[], [], []], 'the password is in the command, or the command is not in the plan');
   const report = deliveryReport(input({ logins: { a: ['amy'] } }));
-  assert.ok(report.includes('作者写的账号 amy 的口令没有写进自动化用例') && !report.includes('sesame'), report);
+  assert.ok(report.includes('作者写的账号 amy 的口令没有写入自动化用例') && !report.includes('sesame'), report);
   assert.deepEqual(rewriteCounts(input({ logins: { a: ['amy'] } })), { cases: 1, steps: 1 });
 });
