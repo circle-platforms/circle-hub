@@ -2211,12 +2211,12 @@ async function conflictNamed(c: CaseState, notes: string | undefined): Promise<R
   return isRecord(note) && endsForConflict(String(note.attribution)) && isRecord(note.author_conflict) ? note.author_conflict : undefined;
 }
 /**
- * Whether a conflict takes from a case the rounds it has left. One with the manual does. One with a specification does when the analysis of the run before named the same sentence of the test case. One analysis
- * alone is wrong too often for that: of the three cases of one compile that it would have taken out for a line of a specification, two passed later.
+ * Whether a conflict takes from a case the rounds it has left. One with the manual does not: the test case decides, and the manual is a reference (decision 254). One with a specification does when the analysis of the run
+ * before named the same sentence of the test case. One analysis alone is wrong too often for that: of the three cases of one compile that it would have taken out for a line of a specification, two passed later.
  */
 async function conflictSettled(c: CaseState, notes: string | undefined): Promise<boolean> {
   const named = await conflictNamed(c, notes);
-  return named !== undefined && (!quotesSpecification(String(named.reference)) || (await conflictNamed(c, c.prior?.at(-1)?.notes))?.author === named.author);
+  return named !== undefined && quotesSpecification(String(named.reference)) && (await conflictNamed(c, c.prior?.at(-1)?.notes))?.author === named.author;
 }
 /**
  * Of the cases that failed in a run that is back, those whose analysis sets a sentence of the test case against one of the manual or a bound specification, both quotes checked, each with its closing. Where that sentence and

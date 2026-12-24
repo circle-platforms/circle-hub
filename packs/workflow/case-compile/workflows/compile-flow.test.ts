@@ -20,7 +20,7 @@ import { commandApproved, commandSegments } from '../testing/circle-approval.ts'
 import { assertEnglish } from '../testing/english.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
 import { lookUpLines, writerTools } from '../functions/writer-task.ts';
-import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, UNJUDGED, type Options, type Out } from '../testing/flow-bench.ts';
+import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, specificationOf, startArgs, UNJUDGED, type Options, type Out } from '../testing/flow-bench.ts';
 
 const SOURCE = readFileSync(new URL('./compile-flow.js', import.meta.url), 'utf8');
 const COMMANDS_DECL = JSON.parse(readFileSync(new URL('./compile-flow.commands.json', import.meta.url), 'utf8')) as {
@@ -1714,13 +1714,13 @@ test('a case whose run came to no conclusion runs again as it is where all the o
 });
 
 /**
- * A compile whose test cases say what the manual does not allow, both quotes as the Hub exports them. The analysts of the cases in `of` find that conflict in every failure. `refuses`: the manual says that it is not
- * supported, and the device says so too, in these words.
+ * A compile whose test cases say what a specification does not allow that it is bound to, both quotes as the Hub exports them. The analysts of the cases in `of` find that conflict in every failure, and a case leaves for
+ * it after the second. `refuses`: the line is one of the manual, by which that is not supported, and the device says so too, in these words.
  */
-const TREE_ROOT = 'c'.repeat(64), AUTHOR_SAYS = '配置合成间隔 61', WHY = '用例要求间隔取 61，手册写明只可取 1 到 60。';
+const TREE_ROOT = 'c'.repeat(64), AUTHOR_SAYS = '配置合成间隔 61', WHY = '用例要求间隔取 61，规格书写明只可取 1 到 60。';
 async function conflicting(t: TestContext, of: readonly number[], options: Options, refuses?: string): Promise<World> {
-  const manual = refuses === undefined ? '间隔只可取 1 到 60' : '目前不支持这个取值', digest = (text: string): Buffer => createHash('sha256').update(text).digest(), reference = `tree:${TREE_ROOT}/manual/synthetic@${digest(manual).toString('hex')}`;
-  const w = await makeWorld({ quoted: { author: AUTHOR_SAYS, root: TREE_ROOT, entries: [{ reference, statement: manual }] }, says: () => refuses,
+  const manual = refuses === undefined ? '间隔只可取 1 到 60' : '目前不支持这个取值', digest = (text: string): Buffer => createHash('sha256').update(text).digest(), entry = `tree:${TREE_ROOT}/manual/synthetic@${digest(manual).toString('hex')}`, reference = refuses === undefined ? specificationOf(manual) : entry;
+  const w = await makeWorld({ quoted: { author: AUTHOR_SAYS, root: TREE_ROOT, entries: [{ reference: entry, statement: manual }], ...(refuses === undefined ? { specification: manual } : {}) }, says: () => refuses,
     attributor: ({ autoid }) => ({ judged: '合成', cause: '合成', remedy: '合成', root_cause: WHY, attribution: 'author_input', ...(refuses === undefined ? {} : { evidence: refuses }), ...(of.some((n) => autoidOf(n) === autoid) ? { author_conflict: { author: AUTHOR_SAYS, manual, reference } } : {}) }), ...options });
   // One at a time: undone together, a second one would leave the first behind for the tests that follow.
   t.mock.restoreAll(); t.mock.method(globalThis, 'fetch', async (url: string | URL) => { const body = w.exported(new URL(String(url)).pathname); return new Response(body ?? '{}', { status: body === undefined ? 404 : 200, headers: body === undefined ? {} : { 'content-digest': `sha-256=:${digest(body).toString('base64')}:` } }); });
@@ -1731,23 +1731,23 @@ const DECISION = '用户决定：按用例原句测试。', toldOf = (n: number)
 
 // The user's decisions were read when a compile went on under another version of the pack, and at no other launch (matrix row 516).
 test('a case with a decision of the user in scope.md does not leave for the conflict that is decided, and one that left is written again at the next launch with new rounds', async (t) => {
-  const before = await conflicting(t, [1], { cases: 2, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(1) ? 'fail' : 'pass') });
+  const before = await conflicting(t, [1], { cases: 2, verdict: (run, autoid) => (run < 3 && autoid === autoidOf(1) ? 'fail' : 'pass') });
   decide({ 1: DECISION });
   const at = await before.run(startArgs());
-  assert.deepEqual([at.status, workbooks(before), at.excluded, caseOf(1).device_rounds, toldOf(1), toldOf(0)], ['done', ['01', '1', '01'], [], 1, [DECISION], undefined], String(at.reason));
+  assert.deepEqual([at.status, workbooks(before), at.excluded, caseOf(1).device_rounds, toldOf(1), toldOf(0)], ['done', ['01', '1', '1', '01'], [], 2, [DECISION], undefined], String(at.reason));
 
-  const w = await conflicting(t, [1], { cases: 2, verdict: (run, autoid) => (run < 4 && autoid === autoidOf(1) ? 'fail' : 'pass'), assemble: () => assembled(2, 1) }), left = await w.run(startArgs());
-  assert.deepEqual([left.status, workbooks(w), (left.excluded as Array<{ reason: string }>).map((row) => row.reason), caseOf(1).stage], ['done', ['01', '0'], [CLOSING.author_conflict], 'excluded'], String(left.reason));
+  const w = await conflicting(t, [1], { cases: 2, verdict: (run, autoid) => (run < 5 && autoid === autoidOf(1) ? 'fail' : 'pass'), assemble: () => assembled(2, 1) }), left = await w.run(startArgs());
+  assert.deepEqual([left.status, workbooks(w), (left.excluded as Array<{ reason: string }>).map((row) => row.reason), caseOf(1).stage], ['done', ['01', '1', '0'], [CLOSING.author_conflict], 'excluded'], String(left.reason));
   // Without a decision of its own no launch goes on with it, whatever is said of the whole mind map or of another case.
   decide({ 0: DECISION }); writeFileSync('scope.md', readFileSync('scope.md', 'utf8') + `\n## 全局\n\n${DECISION}\n`);
-  assert.deepEqual([(await w.run(startArgs())).status, workbooks(w).length, caseOf(1).stage], ['done', 2, 'excluded']);
+  assert.deepEqual([(await w.run(startArgs())).status, workbooks(w).length, caseOf(1).stage], ['done', 3, 'excluded']);
   decide({ 1: DECISION });
   const mark = w.commands.length, done = await w.run(startArgs());
   assertMatchesWorkflowCommands(w.commands);
   // It fails once more with the decision known, and goes on with the rounds it has instead of leaving for the same conflict again.
-  assert.deepEqual([done.status, workbooks(w).slice(2), caseOf(1).stage, caseOf(1).device_rounds], ['done', ['1', '1'], 'ready', 1], String(done.reason));
+  assert.deepEqual([done.status, workbooks(w).slice(3), caseOf(1).stage, caseOf(1).device_rounds], ['done', ['1', '1'], 'ready', 1], String(done.reason));
   assert.equal(inPipeline(w.commands.slice(mark), 'reopen').filter((command) => command.includes(' --waiting yes')).length, 1);
-  assert.match(writersOf(w, 1)[1]!, /--note The user has decided on this case since it was left out, and it is worked on again with new rounds\. The decision is in the task file/);
+  assert.match(writersOf(w, 1)[2]!, /--note The user has decided on this case since it was left out, and it is worked on again with new rounds\. The decision is in the task file/);
   assert.ok(w.logs.some((line) => line.includes('用户已经写了决定的 1 条（01）照决定重新编写')), w.logs.join('\n'));
   // A decision does not make its rounds endless.
   const used = await conflicting(t, [1], { cases: 2, verdict: (_run, autoid) => (autoid === autoidOf(1) ? 'fail' : 'pass'), assemble: () => assembled(2, 1) });
@@ -1762,11 +1762,11 @@ test('a case with a decision of the user in scope.md does not leave for the conf
 
 // Where nobody is answered the cases that wait are left for the next launch. What the user had decided meanwhile was left with them.
 test('a decision is taken up in the launch that finds it, also where the subagent of another case brings no answer once more', async (t) => {
-  const w = await conflicting(t, [0], { cases: 2, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(0) ? 'fail' : 'pass'), ends: (label, start) => !(label.startsWith('编写 01') && start < 4) });
-  assert.deepEqual([(await w.run(startArgs())).status, stages(), caseOf(0).excluded, labelsOf(w, '编写 00')], ['stopped', ['excluded', 'writing'], CLOSING.author_conflict, 1], w.logs.join('\n'));
+  const w = await conflicting(t, [0], { cases: 2, verdict: (run, autoid) => (run < 3 && autoid === autoidOf(0) ? 'fail' : 'pass'), ends: (label, start) => !(label.startsWith('编写 01') && start < 4) });
+  assert.deepEqual([(await w.run(startArgs())).status, stages(), caseOf(0).excluded, labelsOf(w, '编写 00')], ['stopped', ['excluded', 'writing'], CLOSING.author_conflict, 2], w.logs.join('\n'));
   decide({ 0: DECISION });
   const done = await w.run(startArgs());
-  assert.deepEqual([done.status, caseOf(0).stage, labelsOf(w, '编写 00'), toldOf(0)], ['done', 'ready', 2, [DECISION]], String(done.reason) + w.logs.join('\n'));
+  assert.deepEqual([done.status, caseOf(0).stage, labelsOf(w, '编写 00'), toldOf(0)], ['done', 'ready', 3, [DECISION]], String(done.reason) + w.logs.join('\n'));
 });
 
 test('a decision brings back a case that is out for any other reason too: one without a record that the checks take is recomposed again, and one whose plans were refused is written again', async (t) => {

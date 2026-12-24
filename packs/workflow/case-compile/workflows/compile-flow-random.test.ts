@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cutAt, power } from '../testing/power.ts';
-import { autoidOf, makeWorld, startArgs } from '../testing/flow-bench.ts';
+import { autoidOf, makeWorld, specificationOf, startArgs } from '../testing/flow-bench.ts';
 import { assemble, CLOSING, CONFLICT_CLOSINGS_BEFORE, leftAsUnsupported, leftForConflict, MAX_ROUNDS, neverReachedBed, parseRunJobs, settledDispatch, UNSUPPORTED_CLOSING_BEFORE } from '../functions/delivery.ts';
 import { WAITS, type StopKind } from '../functions/stop-words.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
@@ -24,10 +24,10 @@ const flagOf = (words: readonly string[], name: string): string => words[words.i
 const writerOf = (plan: string): number => Number(/written again (\d+)/.exec(plan)?.[1] ?? 1);
 const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
-// What the author asks for and what the manual says of it. The device refuses the first in the manual's sense; of the second it says nothing; the third is an ordinary conflict.
-const ROOT = 'c'.repeat(64), AUTHOR = '配置合成间隔 61', NOT_SUPPORTED = '目前不支持这个取值', RANGE = '间隔只可取 1 到 60', REFUSED = 'This value is not supported.';
+// What the author asks for and what the manual says of it. The device refuses the first in the manual's sense; of the second it says nothing; the third is an ordinary conflict, and the fourth is one with a specification.
+const ROOT = 'c'.repeat(64), AUTHOR = '配置合成间隔 61', NOT_SUPPORTED = '目前不支持这个取值', RANGE = '间隔只可取 1 到 60', SPECIFIED = '间隔默认 60，更大的值只计数', REFUSED = 'This value is not supported.';
 const entryOf = (statement: string) => ({ statement, reference: `tree:${ROOT}/manual/synthetic@${sha256(statement)}` });
-type Asked = 'refused' | 'only the manual says so' | 'conflict' | null;
+type Asked = 'refused' | 'only the manual says so' | 'conflict' | 'a specification' | null;
 
 /** One compile, by its number: what was wrong with it, and what it went through. */
 async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string> }> {
@@ -40,7 +40,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const refused = of([0, 0, 0.2, 0.4], 'refused by the Hub'), silentRuns = of([0, 0, 0.15, 0.4], 'no conclusion'), lost = of([0, 0, 0.2], 'lost'), turnedDown = of([0, 0, 0.15], 'turned down'), leaves = of([0, 0, 0.3], 'left as it was');
   const wrong: string[] = [], met = new Set<string>(), all = Array.from({ length: n }, (_, at) => labelOf(at)), last = new Map<string, string>(), counted = new Map<string, number>();
   let version = 1, launch = 0;
-  const askedOf = (k: string): Asked => (every ? 'conflict' : drawn('quotes', k) >= quotes ? null : of(['refused', 'refused', 'only the manual says so', 'conflict'] as const, 'asked', k));
+  const askedOf = (k: string): Asked => { const asked = every ? 'conflict' : drawn('quotes', k) >= quotes ? null : of(['refused', 'refused', 'only the manual says so', 'conflict'] as const, 'asked', k); return asked === 'conflict' && drawn('specification', k) < 0.6 ? 'a specification' : asked; };
   const causeOf = (k: string): string => every ? 'author_input' : of(['author_input', 'author_input', 'target_side', 'producer_error'], 'cause', k);
 
   // The user's lines, by the case each stands under, and since when a case has had none. `plain`: a decision that calls nothing a defect of the device.
@@ -80,6 +80,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       else if (waitsFor.get(c.k) !== why) {
         waitsFor.set(c.k, why);
         // A closing that an older version left behind is judged by the renewal, not here.
+        const used = (c.device_rounds ?? 0) + (c.audit_rounds ?? 0) + (c.unwritten_rounds ?? 0);
+        // The manual is a reference (decision 254): a conflict with it waits when no round is left. A renewal begins the count anew.
+        if (why === CLOSING.author_conflict && askedOf(c.k) === 'conflict' && used && used < MAX_ROUNDS) wrong.push(`${c.k} left for a conflict with the manual after ${used} rounds`);
         if (leftForConflict(why) ? stood.length : stood.some((words) => !c.told?.includes(words))) wrong.push(`${c.k} left for “${why}”, and the user had decided on it: ${stood.join('; ')}`);
       }
       if (stood.length && c.stage !== 'excluded') met.add('a case with a decision goes on');
@@ -99,7 +102,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const planOf = (k: string, plan: string): string => `${version} ${k} ${writerOf(plan)}`;
 
   const w = await makeWorld({
-    cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true, pack: () => `x@${version}`, quoted: { author: AUTHOR, root: ROOT, entries: [entryOf(NOT_SUPPORTED), entryOf(RANGE)] },
+    cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true, pack: () => `x@${version}`, quoted: { author: AUTHOR, root: ROOT, entries: [entryOf(NOT_SUPPORTED), entryOf(RANGE)], specification: SPECIFIED },
     // From the fifth writer of a case on every plan holds, so that each compile comes to its end.
     verdict: (_run, autoid, plan, merge) => { const k = caseOf(autoid), writer = writerOf(plan); return writer < 5 && drawn('no conclusion', merge, k) < silentRuns ? 'none' : writer < 5 && drawn('fails', k, writer) < (every ? 1 : askedOf(k) ? 0.85 : fails) ? 'fail' : 'pass'; },
     refuse: (_n, { cases, stage, plans }) => {
@@ -149,9 +152,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     // Now and then a writer says that it has written the plan, and the file is as it was.
     writes: (label, start) => !(start > 1 && start < 5 && drawn('left as it was', label, start) < leaves), writerResult: () => ({ outcome: 'written', reason: '' }),
     attributor: ({ autoid }) => {
-      const k = caseOf(autoid), asked = askedOf(k), statement = asked === 'conflict' ? RANGE : NOT_SUPPORTED;
+      const k = caseOf(autoid), asked = askedOf(k), { statement, reference } = asked === 'a specification' ? { statement: SPECIFIED, reference: specificationOf(SPECIFIED) } : entryOf(asked === 'conflict' ? RANGE : NOT_SUPPORTED);
       user('analysis', often / 2);
-      return { judged: '合成', cause: '合成', remedy: '合成', ...(asked === 'refused' ? { evidence: REFUSED } : {}), attribution: asked ? causeOf(k) : 'producer_error', ...(asked ? { author_conflict: { author: AUTHOR, manual: statement, reference: entryOf(statement).reference } } : {}) };
+      return { judged: '合成', cause: '合成', remedy: '合成', ...(asked === 'refused' ? { evidence: REFUSED } : {}), attribution: asked ? causeOf(k) : 'producer_error', ...(asked ? { author_conflict: { author: AUTHOR, manual: statement, reference } } : {}) };
     },
     gate: (tool, args) => {
       const done = (value: object) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });

@@ -106,15 +106,17 @@ export interface Options {
   bound?: () => Record<string, unknown>;
   /**
    * Every test case as its author wrote it, and the entries of the manual that a plan run locks: both stand in the run directories and in what the Hub exports (`exported`), so a quote of either can be checked. The
-   * plans are written in the form writers use, and the runs have numbers of full length, which such a check asks for.
+   * plans are written in the form writers use, and the runs have numbers of full length, which such a check asks for. `specification`: the text of a file that the recomposition run is bound to (specificationOf).
    */
-  quoted?: { author: string; root: string; entries: Array<{ reference: string; statement: string }> };
+  quoted?: { author: string; root: string; entries: Array<{ reference: string; statement: string }>; specification?: string };
   /** The line a device answers a case with, in its log and its session. LOG_LINE where nothing is given. */
   says?: (autoid: string) => string | undefined;
   /** The cases of a workbook that the Hub was given for the devices, and the rows of a run that is back. */
   handedIn?: (cases: readonly string[], run: string) => void; ran?: (rows: ReadonlyArray<{ item: string; verdict: string }>, run: string) => void;
 }
 
+/** The reference of a bound specification: the digest of its bytes. */
+export const specificationOf = (text: string): string => 'src:' + createHash('sha256').update(text).digest('hex');
 export async function makeWorld(options: Options = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'compile-flow-'));
   process.chdir(dir);
@@ -148,9 +150,10 @@ export async function makeWorld(options: Options = {}) {
   const exported = (path: string): string | undefined => {
     const [, run, file, digest] = /^\/run-export\/(run_[a-z0-9]+)\/(run|knowledge|jobs|sources)(?:\/([0-9a-f]+))?$/.exec(path) ?? [];
     if (run === undefined || !options.quoted) return undefined;
-    if (file === 'sources') return outputs.get(digest!);
+    const { specification } = options.quoted, bound = specification === undefined ? undefined : specificationOf(specification);
+    if (file === 'sources') return bound === 'src:' + digest ? specification : outputs.get(digest!);
     if (file === 'jobs') return jobsOf.has(run) ? JSON.stringify(jobsOf.get(run)) : undefined;
-    return file === 'knowledge' ? nodesOf(run) : JSON.stringify({ schema: 'run-export@1', run: { run, root: options.quoted.root, items: allAutoids.map((autoid, n) => ({ id: 'doc:' + indexOf(n), fields: { autoid, title: '合成用例', steps: [{ text: options.quoted!.author, expected: ['合成'] }] } })) } });
+    return file === 'knowledge' ? nodesOf(run) : JSON.stringify({ schema: 'run-export@1', run: { run, root: options.quoted.root, ...(bound === undefined ? {} : { sources: [{ slot: 'evidence', reference: bound }] }), items: allAutoids.map((autoid, n) => ({ id: 'doc:' + indexOf(n), fields: { autoid, title: '合成用例', steps: [{ text: options.quoted!.author, expected: ['合成'] }] } })) } });
   };
   const downloadRun = async (out: string, run: string, kind: 'recompose' | 'plan') => {
     await mkdir(join(out, 'items'), { recursive: true }); await mkdir(join(out, 'briefs'), { recursive: true });
@@ -164,6 +167,11 @@ export async function makeWorld(options: Options = {}) {
       await writeJson(join(out, 'sources', 'contract.json'), { cleanup: { objects: ['dut0'], rules: [{ prefixes: ['widget'], line: 1, probe: { command: options.cleanupProbe.command, reference: 'tree:' + 'a'.repeat(64) + '/commands/show', read_only: true } }] } });
     }
     if (options.quoted) { await mkdir(join(out, 'knowledge'), { recursive: true }); await writeFile(join(out, 'knowledge', 'nodes.jsonl'), nodesOf(run)); }
+    const specification = options.quoted?.specification;
+    if (specification !== undefined && kind === 'recompose') {
+      await mkdir(join(out, 'sources'), { recursive: true }); await writeFile(join(out, 'sources', 'evidence'), specification);
+      await writeJson(join(out, 'references.json'), { run_reference: REFERENCE }); await writeJson(join(out, 'sources.json'), [{ slot: 'evidence', reference: specificationOf(specification), file: 'sources/evidence', media_type: 'text/markdown' }]);
+    } else if (specification !== undefined) await writeJson(join(out, 'sources.json'), [{ slot: 'recomposition_run', reference: REFERENCE, file: null }]);
     await writeJson(join(out, 'run.json'), { run, ...(options.pack ? { pack: options.pack() } : {}), ...(options.bound && kind === 'plan' ? { groups: [options.bound()] } : {}), ...(options.quoted ? { root: options.quoted.root } : {}), sources: Object.entries(DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] })) });
   };
 
