@@ -20,9 +20,9 @@ export const lastWholeRun = (whole: Pick<WholeRun, 'n'>): boolean => whole.n >= 
 export type NotWhole = { kind: 'time'; seconds: number; limit: number; workbooks?: number; more?: true } | { kind: 'cut'; limit: number } | { kind: 'rows' } | { kind: 'refused' | 'unsent'; said: string };
 /**
  * Where a case that goes into a whole run had passed before: the returns of that run, the part of its batch, and a copy of its plan. `before`: that was under an earlier version of the pack. `part` is the workbook of the whole run it
- * goes into.
+ * goes into, and `alone` says that no other batch is in that one.
  */
-export interface PassedApart { passed_in: string; before?: true; part_before?: number; plan: string; part: number }
+export interface PassedApart { passed_in: string; before?: true; part_before?: number; plan: string; part: number; alone?: true }
 /** The whole run in the state of a compile. It is under way as long as it has no result, or has passed: then every case of it passed in its last run, as the returns say. */
 export interface WholeRun {
   /** How many runs of the whole have been opened, and how many plan runs the compile had before the first of them: the merges of the later ones are whole runs. `not_passed`: how many of them were on the devices and did not pass. */

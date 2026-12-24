@@ -60,6 +60,14 @@ test('a batch that no other goes with runs as a whole beside the workbook of the
   }
 });
 
+test('a batch beside the workbook of the others that loses its last case does not end the run of all cases', async () => {
+  // Case 4 fails in three rounds and is out, case 5 in two; it fails for the third time in the workbook of its own. Case 1 fails in the first run of the others.
+  const w = await world({ cases: 6, whole: (batches) => ({ workbooks: [{ batches: batches.slice(0, 2), seconds: 1200 }, { batches: batches.slice(2), seconds: 600 }], apart: { rows: true } }), verdict: (run, autoid) => (autoid === autoidOf(4) || autoid === autoidOf(5) && run !== 5 || run === 6 && autoid === autoidOf(1) ? 'fail' : 'pass') });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual([workbooks(w), state().whole!.n, state().whole!.result], [['01', '23', '45', '45', '45', '0123', '5', '0123'], 2, undefined]);
+  assert.deepEqual(state().cases.map((c) => c.stage), ['ready', 'ready', 'ready', 'ready', 'excluded', 'excluded']);
+});
+
 test('a compile of one batch has run as a whole already and has no further run', async () => {
   const w = await world({ batchSize: 4 });
   assert.equal((await w.run(startArgs())).status, 'done');

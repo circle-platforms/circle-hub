@@ -2486,10 +2486,10 @@ async function asBatches(state: PipelineState, open: Record<string, unknown>, g:
 /** That the whole run is given up, for people. */
 const noMoreWhole = (state: PipelineState): string => `不再整份执行，各批分别整份执行后交付${state.whole?.passed ? `，整份通过的 ${state.whole.passed} 份照这样交付` : ''}。`;
 const listed = (cases: readonly CaseState[]): string => cases.map((c) => c.k).join('、');
-/** Whether a workbook of the whole run has no case left when these leave. Its cases had passed before, and are delivered in their batches then (leaveWhole). */
+/** Whether a workbook of the whole run with several batches has no case left when these leave. Its cases had passed before, and are delivered in their batches then (leaveWhole). Of a batch that runs by itself nothing better would come. */
 function emptiesWhole(state: PipelineState, out: readonly CaseState[]): boolean {
   const apart = wholeUnderWay(state)?.apart ?? {}, kept = new Set(state.cases.flatMap((c) => (apart[c.k] !== undefined && c.stage !== 'excluded' && !out.includes(c) ? [apart[c.k]!.part] : [])));
-  return Object.values(apart).some(({ part }) => !kept.has(part));
+  return Object.values(apart).some(({ part, alone }) => !alone && !kept.has(part));
 }
 /**
  * Once every case has passed with the plan it has, or is out: all of them run in one workbook, or in as few as can hold them, and what passes there is delivered (functions/whole-run.ts). A batch that no other goes with runs as a whole beside
@@ -2531,7 +2531,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
     for (const c of own) {
       const plan = join(kept, `${c.plan.index}.json`);
       await replaceFile(plan, await readFile(readyFile(c)));
-      run.apart[c.k] = { passed_in: passes.get(c)!, ...(before.has(c) ? { before: true } : {}), ...(c.part === undefined ? {} : { part_before: c.part }), plan, part };
+      run.apart[c.k] = { passed_in: passes.get(c)!, ...(before.has(c) ? { before: true } : {}), ...(c.part === undefined ? {} : { part_before: c.part }), plan, part, ...(new Set(own.map(bookOf)).size > 1 ? {} : { alone: true }) };
       run.used![c.k] = Object.fromEntries(COUNTED.map((key) => [key, c[key]]));
     }
   }
