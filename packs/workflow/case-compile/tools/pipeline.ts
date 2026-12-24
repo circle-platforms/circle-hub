@@ -3583,7 +3583,8 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       if (!Number.isInteger(after) || after < 0 || after > 300) throw new CallFailure('invalid_parameters', `--after-sec 收到 ${String(a['after-sec']).slice(0, 20)}，只能写 0 到 300 的整数秒`, '改成读状态前要等的秒数后重试');
       // A workflow has no clock of its own: how long the devices have stood idle is counted in these pauses.
       if (after > 0) await DEFAULT_TIMING.pause(after * 1000);
-      process.stdout.write(await answerLine(await positionOf({ state: a.state!, open: a.open!, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run', ...(a.batch === undefined ? {} : { batch: batchNumber(a.batch) }) }, { scope: a.scope, autoid: a.autoid, exclude: a.exclude }), 'position') + '\n');
+      // The compile goes on beside such a pause and reads its position. An answer that is kept in parts is kept under its name, so this one has a name of its own.
+      process.stdout.write(await answerLine(await positionOf({ state: a.state!, open: a.open!, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run', ...(a.batch === undefined ? {} : { batch: batchNumber(a.batch) }) }, { scope: a.scope, autoid: a.autoid, exclude: a.exclude }), after > 0 ? 'position-after-pause' : 'position') + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'finish-scope') {
