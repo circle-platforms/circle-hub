@@ -964,8 +964,8 @@ async function compile() {
         const refusedFile = (await readPosition()).state.merge.refused
         if (refusedFile) return { event: 'next' }
         for (const item of new Set(refused.cases.map((r) => String(r.item)))) {
-          const words = refused.cases.filter((r) => String(r.item) === item).map((r) => r.words).join('；')
-          await pipeline('stop-case --state ' + q(ctx.state) + ' --case ' + q(item) + ' --reason ' + q(safe(words)), '记录脚本合并拒绝 ' + item)
+          const rows = refused.cases.filter((r) => String(r.item) === item), english = rows.map((r) => r.english).filter(Boolean).join('; ')
+          await pipeline('stop-case --state ' + q(ctx.state) + ' --case ' + q(item) + ' --reason ' + q(safe(rows.map((r) => r.words).join('；'))) + (english ? ' --english ' + base64(english) : ''), '记录脚本合并拒绝 ' + item)
         }
         return { event: 'next' }
       }

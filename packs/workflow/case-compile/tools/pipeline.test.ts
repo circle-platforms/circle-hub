@@ -1566,7 +1566,7 @@ test('a round opened anew while some of its batches are back keeps what passed t
   const half = async (rows: Array<'pass' | 'fail' | 'none'>, volume?: { n: number }, before?: number) => {
     const { state, t } = await afterDevice(([a, b]) => [{ item: a, verdict: rows[0] }, { item: b, verdict: rows[1] }], { count: 4 });
     state.cases.forEach((row, n) => { row.batch = n < 2 ? 1 : 2; }); if (volume) state.volume = volume; if (before) state.cases[1]!.unsettled_rounds = before;
-    await writeFile('refused.json', JSON.stringify({ schema: 'merge-refused@1', plan_run: OPEN.plan_run, merge_run: 'run_01mergemergemergemerge0', cases: [{ item: 'doc:03', requirement: 'workbook_verified', words: '合成：工作簿第 3 行和计划不一致' }] }));
+    await writeFile('refused.json', JSON.stringify({ schema: 'merge-refused@1', plan_run: OPEN.plan_run, merge_run: 'run_01mergemergemergemerge0', cases: [{ item: 'doc:03', requirement: 'commands_known', words: '合成：命令不在命令树里', english: 'commands_known: unknown_command at /steps/3' }] }));
     const step = await reopen(state, OPENED, 'refused.json', gates(t.run));
     return { state, t, message: step.message, left: (flagOf(openCalls(t.calls).at(-1)!, '--exclude') ?? '').split(',').filter(Boolean).map((autoid) => state.cases.findIndex((c) => c.autoid === autoid)), kept: state.cases.map((c) => [c.stage, c.passed_in, c.whole, c.failed_in]) };
   };
@@ -1595,6 +1595,21 @@ test('a round opened anew while some of its batches are back keeps what passed t
   assert.deepEqual([whole.left, whole.kept], [[0, 1], [['ready', 'returns-1', true, undefined], ['ready', 'returns-1', true, undefined], ['ready', undefined, undefined, undefined], ['writing', undefined, undefined, undefined]]], 'the workbook waits for the plan that takes the place of the refused one');
   const part = await half(['pass', 'fail'], { n: 1 });
   assert.deepEqual([part.left, part.kept.slice(0, 3)], [[], Array.from({ length: 3 }, () => ['ready', undefined, undefined, undefined])], 'a workbook one case of which did not pass runs again with all its cases');
+});
+
+// Until 2026-12-24 a writer was sent the Chinese words of the Hub, also where they were of the workbook, which this pack makes from its plan and it cannot change.
+test('a case the Hub refuses at the merge goes to a writer with the English of what a check of its plan found; one of which the workbook alone is refused stops with the words of the Hub, and a newer pack takes its plan along', async () => {
+  const { state, t } = await afterDevice(() => []), [a, b, c] = state.cases as [CaseState, CaseState, CaseState], BOOK = '合成：工作簿第 3 行和计划不一致';
+  state.open = 'open-compile.json'; await writeFile('open-compile.json', JSON.stringify(OPENED));
+  const refused = (n: number, requirement: string, words: string, english: string) => ({ item: `doc:0${n}`, requirement, words, english });
+  await writeFile('refused.json', JSON.stringify({ schema: 'merge-refused@1', plan_run: OPEN.plan_run, merge_run: 'run_01mergemergemergemerge0', cases: [
+    refused(0, 'commands_known', '合成：命令不在命令树里', 'commands_known: unknown_command at /steps/3'), ...[0, 1].map((n) => refused(n, 'workbook_verified', BOOK, 'workbook_verified: workbook_invalid'))] }));
+  await reopen(state, OPENED, 'refused.json', gates(t.run));
+  assert.deepEqual([a.stage, a.next_round, a.stop_kind, a.stopped, a.carry], ['excluded', true, 'hub_refused', '合成：命令不在命令树里', 'The checks sent back the plan that is in the plan file: change what they name and keep the rest. At the merge the Hub judged the plan wrong: commands_known: unknown_command at /steps/3']);
+  assert.deepEqual([b.stage, b.excluded, b.stop_kind, b.stopped, b.next_round, b.carry, b.unwritten_rounds, c.stage], ['excluded', STOPS.workbook_refused, 'workbook_refused', BOOK, undefined, undefined, undefined, 'ready']);
+  // Its plan was never found wrong.
+  await renew(state, { ...writtenOpen(state), plan_run: state.plan_run }, {}, gates(t.run));
+  assert.deepEqual([b.stage, b.stopped, t.calls.some((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes(b.autoid))], ['ready', undefined, false]);
 });
 
 test('before a batch goes out only the hosts are read on which plans that have run named files, and what still runs there from them is told with its case', async () => {
@@ -2396,7 +2411,7 @@ test('a delivery volume, and the next one opened from the record of the first, a
 test('a reopen of a compile that took its booking itself says so to the plan run it opens, and the record of that run keeps it', async () => {
   const { state, t } = await afterDevice(() => []);
   state.open = 'open-compile.json';
-  await writeFile('refused.json', JSON.stringify({ schema: 'merge-refused@1', plan_run: OPEN.plan_run, merge_run: 'run_01mergemergemergemerge0', cases: [{ item: 'doc:01', requirement: 'workbook_verified', words: '合成：工作簿第 3 行和计划不一致' }] }));
+  await writeFile('refused.json', JSON.stringify({ schema: 'merge-refused@1', plan_run: OPEN.plan_run, merge_run: 'run_01mergemergemergemerge0', cases: [{ item: 'doc:01', requirement: 'commands_known', words: '合成：命令不在命令树里', english: 'commands_known: unknown_command at /steps/3' }] }));
   await reopen(state, ACQUIRED, 'refused.json', gates(t.run));
   assert.deepEqual(bookingOptions(openCalls(t.calls)[0]!), TAKEN);
   assert.equal(state.open, join('reopen-1', 'open-compile.json'));

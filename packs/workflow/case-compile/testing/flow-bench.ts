@@ -88,7 +88,7 @@ export interface Options {
   openNotes?: () => string[];
   deviceRead?: (call: { booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }) => Out | undefined;
   /** The cases of a hand-in that the Hub judges wrong, at the check of the plans or at that of their workbook (`stage`). `plans`: what is handed in, by case. */
-  refuse?: (attempt: number, handIn: { cases: string[]; stage: 'plan' | 'merge'; plans: Record<string, string> }) => { kind: 'plan' | 'merge'; cases: Array<{ item: string; requirement: string; words: string }> } | undefined;
+  refuse?: (attempt: number, handIn: { cases: string[]; stage: 'plan' | 'merge'; plans: Record<string, string> }) => { kind: 'plan' | 'merge'; cases: Array<{ item: string; requirement: string; words: string; english?: string }> } | undefined;
   /** Of the cases of one hand-in to the Hub (the plans of a merge, then its workbook), those the Hub gives no judgement of. Kept as tools/open-merge.ts keeps it: asked once more, then in unjudged.json. */
   unjudged?: (handIn: { cases: string[]; stage: 'plan' | 'merge'; n: number }) => string[] | undefined;
   /** What the Hub answers when a launch asks whether the inputs of the folder's compile are the same now; by default, that nothing changed. */

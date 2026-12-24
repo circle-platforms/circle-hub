@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, englishCallError, englishFact, inEnglish, isRecord, parseCliOptions } from '../functions/text.ts';
 import { answerLine, answerPart } from '../functions/answer.ts';
-import { answerStatuses, uncheckedWhole } from '../functions/answer-statuses.ts';
+import { answerStatuses, uncheckedWhole, WORKBOOK_CHECK } from '../functions/answer-statuses.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { filesOnHosts, HOSTS_LEFT_FILE, leftForPeople, leftOnHost, PROCESS_LINE, type HostFile, type LeftProcess } from '../functions/host-left.ts';
 import { hostShellOf } from '../functions/profile.ts';
@@ -1856,7 +1856,8 @@ async function resumeSavedJudge(state: PipelineState, c: CaseState, g: Gates): P
   return checkJudgment(state, c, g, gate.stage, gate.plan_sha256);
 }
 
-export function stopCase(state: PipelineState, which: string, reason: string): Step {
+/** `english`, of a plan that the Hub refused: the same for its next writer (tools/open-merge.ts). */
+export function stopCase(state: PipelineState, which: string, reason: string, english?: string): Step {
   const key = which.trim(), c = state.cases.find(row => row.k === key || row.autoid === key || row.plan.item === key);
   // A ruling of the user that was read since its subagent was sent has stopped the case already (endRuled): that the call brought no answer changes nothing.
   if (c?.stage === 'stopped' && c.stop_kind === 'defect_ruled') return summary(state, []);
@@ -1867,14 +1868,20 @@ export function stopCase(state: PipelineState, which: string, reason: string): S
   const kind: StopKind = c.stage === 'recomposing' ? 'recompose_unanswered' : c.stage === 'writing' ? 'write_unanswered' : c.stage === 'auditing' ? 'audit_unanswered' : 'hub_refused';
   if (c.stage === 'recomposing') c.record_accepted = false;
   if (state.volume) c.waits_to_end = true; else delete c.waits_to_end;
-  if (kind === 'hub_refused') refusedByHub(c, reason.trim()); else stop(c, reason.trim(), kind);
+  if (kind === 'hub_refused') refusedByHub(c, { words: reason.trim(), ...(english ? { english } : {}) }); else stop(c, reason.trim(), kind);
   return summary(state, []);
 }
-/** The Hub has judged the plan of a case wrong at the merge. That ends the round of the case like a plan that the checks here refuse, and its next writer is told what the Hub said (reopen). */
-function refusedByHub(c: CaseState, said: string): void {
-  stop(c, said || 'Hub 没有收下这条自动化用例', 'hub_refused');
+/** What the Hub found against a case at the merge: `words` for people, `english` for its next writer. `workbook`: only the check of the workbook found something, which this pack made and no writer can change. */
+interface Refusal { words: string; english?: string; workbook?: true }
+/**
+ * The Hub has judged the plan of a case wrong at the merge. That ends the round of the case like a plan that the checks here refuse, and its next writer is told what the check found (reopen). Where the fault is in the
+ * workbook the case stops with the words of the Hub, and no writer gets it.
+ */
+function refusedByHub(c: CaseState, { words, english, workbook }: Refusal): void {
+  if (workbook) { stop(c, words || STOPS.workbook_refused, 'workbook_refused'); return; }
+  stop(c, words || STOPS.hub_refused, 'hub_refused');
   c.hub_refused = true;
-  c.carry = sentBackBy(`At the merge the Hub judged the plan wrong${said ? `, in these words: ${said}` : ' and gave no reason'}`);
+  c.carry = sentBackBy(`At the merge the Hub judged the plan wrong${english ? `: ${english}` : ''}`);
 }
 
 export interface Reworked extends Step { round: number; carried: string[]; reworked: string[]; gave_up: Array<{ label: string; reason: string }> }
@@ -2564,18 +2571,21 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   return { ...step, message, round, carried, reworked: [...rewrite, ...sentBack].map((c) => c.k), gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
 
-async function refusedCases(state: PipelineState, path: string): Promise<Map<CaseState, string>> {
+async function refusedCases(state: PipelineState, path: string): Promise<Map<CaseState, Refusal>> {
   let value: unknown;
   try { value = await readJson(path); } catch { throw new CallFailure('invalid_parameters', `--refused ${path} 读不出 JSON；写合并工具在它的输出目录里写的 refused.json`, '传入有效的 refused.json 后重试'); }
   if (!isRecord(value) || value.plan_run !== state.plan_run || !Array.isArray(value.cases)) throw new CallFailure('invalid_parameters', `--refused ${path} 不是这一轮合并写的（它的脚本编写运行应是 ${state.plan_run}）`, '传入与当前脚本编写运行匹配的 refused.json');
-  const named = new Map<CaseState, string>();
+  const rows = new Map<CaseState, Record<string, unknown>[]>();
   for (const row of value.cases.filter(isRecord)) {
     const c = state.cases.find((x) => x.plan.item === String(row.item));
     if (!c || c.stage !== 'ready') throw new CallFailure('invalid_parameters', `--refused 里的条目 ${String(row.item)}${c ? ` 现在是 ${c.stage}，不是就绪的` : ' 不在这次编译里'}`, '检查 refused.json 中的条目编号后重试');
-    named.set(c, [named.get(c), String(row.words ?? '')].filter(Boolean).join('；'));
+    rows.set(c, [...(rows.get(c) ?? []), row]);
   }
-  if (!named.size) throw new CallFailure('invalid_parameters', `--refused ${path} 里没有被拒的条目`, '传入包含被拒条目的 refused.json 后重试');
-  return named;
+  if (!rows.size) throw new CallFailure('invalid_parameters', `--refused ${path} 里没有被拒的条目`, '传入包含被拒条目的 refused.json 后重试');
+  return new Map([...rows].map(([c, all]) => {
+    const own = all.filter((row) => row.requirement !== WORKBOOK_CHECK), text = (field: 'words' | 'english', by: string): string => (own.length ? own : all).map((row) => String(row[field] ?? '')).filter(Boolean).join(by);
+    return [c, { words: text('words', '；'), english: text('english', '; '), ...(own.length ? {} : { workbook: true as const }) }];
+  }));
 }
 
 /** Why a case leaves whose plan ran three times without a conclusion: of 60 real reruns after such a run 52 came to none again, and the two that passed did so at the third. */
@@ -2586,14 +2596,14 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   checkOpen(state, open); knowParts(state, open);
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再新开`, '等待所有条目走完流水线后再试');
-  const refused = refusedFile === undefined ? new Map<CaseState, string>() : await refusedCases(state, refusedFile);
+  const refused = refusedFile === undefined ? new Map<CaseState, Refusal>() : await refusedCases(state, refusedFile);
   // A case whose record was at the Hub when the compile was stopped stands as stopped. The answer that has come since is read before the case is left out.
   if (state.cases.some((c) => c.stage === 'stopped' && c.hand_in !== undefined)) {
     await promoteAccepted(state, g);
     const back = state.cases.filter((c) => c.stage === 'accepted');
     if (back.length) return { ...summary(state, []), message: `Hub 已经收下此前送交的 ${back.length} 条（${back.map((c) => c.k).join('、')}），接着编写` };
   }
-  for (const [c, words] of refused) refusedByHub(c, words);
+  for (const [c, refusal] of refused) refusedByHub(c, refusal);
   await endRuled(state);
   const sentBack = state.cases.filter(hasNextRound), here = state.cases.filter((c) => c.stage === 'ready' && inRun(c));
   // The batches of this round that are back have been on the devices: what passed there is not put at risk again, as after a round that came to its end. In a
@@ -3782,9 +3792,9 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return SYSEXITS.EX_OK;
     }
     if (command === 'stop-case') {
-      const a = parseCliOptions(rest, { state: true, case: true, reason: true }, "pipeline.ts stop-case --state <文件> --case <序号> --reason '<Hub 拒收事实>'") as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, case: true, reason: true, english: false }, "pipeline.ts stop-case --state <文件> --case <序号> --reason '<Hub 拒收事实>' [--english <给编写子代理的英文，base64>]") as Record<string, string>;
       const state = withWidth((await readJson(a.state)) as PipelineState);
-      return reply(a.state, state, await withSettled(state, stopCase(state, a.case, a.reason)));
+      return reply(a.state, state, await withSettled(state, stopCase(state, a.case, a.reason, a.english === undefined ? undefined : Buffer.from(a.english, 'base64').toString('utf8'))));
     }
     if (command === 'resume-judge') {
       const a = parseCliOptions(rest, { state: true, case: true }, 'pipeline.ts resume-judge --state <文件> --case <序号>') as Record<string, string>;

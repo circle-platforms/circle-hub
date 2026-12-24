@@ -64,6 +64,7 @@ function makeDeps(answers: { plan: string; merge: string }, parameters: Record<s
       await writeFile(input.outPath, WORKBOOK);
       return { sha256: DIGEST, items: 2, warnings: [] } as unknown as Awaited<ReturnType<NonNullable<OpenMergeDeps['generateWorkbook']>>>;
     },
+    readRun: async (_origin, _bearer, run) => { calls.push({ fn: 'readRun', run }); throw new Error('synthetic: the run cannot be read'); },
   };
   return { deps, calls };
 }
@@ -262,8 +263,22 @@ test('refuses missing plans, failed plan check, occupied directory, and merge re
 
 test('what is not satisfied is read from every partition of the answer; the workbook requirement can be left out', () => {
   const envelope = { acceptance: 'accepted', result: { partitions: { accepted: ROWS('pending'), pending: [{ item: 'doc:3', requirements: [requirement('scenario_kept', 'unsatisfied', '审计判场景被改')] }] } } };
-  assert.deepEqual(unsatisfied(envelope, ['workbook_verified']), { items: ['doc:1', 'doc:2', 'doc:3'], refused: [{ item: 'doc:3', requirement: 'scenario_kept', words: '审计判场景被改' }], unjudged: [] });
+  assert.deepEqual(unsatisfied(envelope, ['workbook_verified']), { items: ['doc:1', 'doc:2', 'doc:3'], refused: [{ item: 'doc:3', requirement: 'scenario_kept', words: '审计判场景被改', english: 'scenario_kept' }], unjudged: [] });
   assert.equal(unsatisfied(envelope).refused.length, 3);
+});
+
+// The answer to a hand-in has the codes of the checks (Prefer: return=minimal). What a check says to a model stands in the result of the run, beside the place.
+test('a refusal has the English of its check and the place in the plan for the next writer, from the result the Hub keeps, and where that cannot be read the code', async () => {
+  const minimal = (rows: unknown[]) => `合成答复\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', item_statuses: rows })}`, words = '合成：命令不在命令树里';
+  const plan = minimal([{ item: 'doc:1', disposition: 'accepted', requirements: [{ requirement: 'commands_known', status: 'satisfied' }] }, { item: 'doc:2', disposition: 'pending', requirements: [
+    { requirement: 'commands_known', status: 'unsatisfied', statements: [{ text: words, verdict: 'fail', code: 'unknown_command' }] }, { requirement: 'workbook_verified', status: 'pending' }] }]);
+  const kept = { schema: 'run-export@1', run: { run: PLAN }, result: { run: PLAN, partitions: { pending: [{ item: 'doc:2', requirements: [{ requirement: 'commands_known', status: 'unsatisfied', claims: [
+    { pointer: '/steps/0', statement: { verdict: 'pass', data: { english: 'This command is known.' } } }, { pointer: '/steps/3', statement: { text: words, verdict: 'fail', code: 'unknown_command', data: { english: 'No command of the tree begins with "widget init".' } } }] }] }] } } };
+  const refusal = async (readRun: OpenMergeDeps['readRun']) => (await step(await world(), hub({}).connect, { ...makeDeps({ plan, merge: '' }).deps, readRun })).json.error.cases;
+  const row = { item: 'doc:2', requirement: 'commands_known', words };
+  assert.deepEqual(await refusal(async (_origin, _bearer, run) => { assert.equal(run, PLAN); return Buffer.from(JSON.stringify(kept)); }), [{ ...row, english: 'commands_known: /steps/3: No command of the tree begins with "widget init".' }]);
+  assert.deepEqual(await refusal(async () => { throw new Error('synthetic: 503'); }), [{ ...row, english: 'commands_known: unknown_command' }]);
+  assert.deepEqual(await refusal(async () => Buffer.from(JSON.stringify({ ...kept, result: { ...kept.result, run: MERGE } }))), [{ ...row, english: 'commands_known: unknown_command' }], 'the result of another run says nothing of this one');
 });
 
 // The third batch of a real compile on 2026-12-23: the Hub took the workbook of 24 cases and the function that builds what is checked broke for every one of them. The words and the shape are those of its answer.
@@ -313,7 +328,7 @@ test('beside a case the Hub judged against, one it did not judge is not named as
   const answers = { plan: answerOf(ROWS('pending')), merge: against }, d = makeDeps(answers), h = hub({ upload_file: UPLOADED, start_run: STARTED });
   for (let n = 0; n < 3; n++) assert.equal((await step(dir, h.connect, d.deps)).code, 0);
   const refused = await step(dir, h.connect, d.deps);
-  assert.deepEqual([refused.code, refused.json.error.cases, inMerge(dir, 'refused.json').cases], [65, ...Array(2).fill([{ item: 'doc:1', requirement: 'workbook_verified', words: '合成：第 3 行和计划不一致' }])]);
+  assert.deepEqual([refused.code, refused.json.error.cases, inMerge(dir, 'refused.json').cases], [65, ...Array(2).fill([{ item: 'doc:1', requirement: 'workbook_verified', words: '合成：第 3 行和计划不一致', english: 'workbook_verified' }])]);
 
   const whole = await world(), said = '检查来源读取预算已用尽，核验未完成', unread = `合成答复\n供模型引用\n${JSON.stringify({ call_result: 'error', acceptance: 'not_accepted', errors: [{ code: 'SOURCE_READ_FAILED', message: said }, { code: 'SOURCE_READ_FAILED', message: said }] })}`;
   const e = makeDeps({ plan: unread, merge: '' });

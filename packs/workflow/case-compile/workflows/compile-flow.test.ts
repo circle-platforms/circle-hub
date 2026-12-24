@@ -1648,17 +1648,17 @@ test('a case with no other beside it goes into its next round without a run on t
 });
 
 /** The Hub judges the plan of case 1 wrong, at the check of the plans or at that of their workbook, as long as `wrong` says so of the plan: the how manieth its writers left, and 0 for one that a new run took over. */
-const REFUSED_WORDS = '合成：第 3 行和计划不一致', NTH = (plan: string): number => plan.includes('carried') ? 0 : Number(/written again (\d+)/.exec(plan)?.[1] ?? 1);
-const refusesCaseOne = (stage: 'plan' | 'merge', wrong: (nth: number) => boolean): NonNullable<Options['refuse']> => (_n, handIn) => (handIn.stage === stage && handIn.cases.includes(autoidOf(1)) && wrong(NTH(handIn.plans[autoidOf(1)]!)) ? { kind: stage, cases: [{ item: 'doc:01', requirement: stage === 'plan' ? 'expected_quotes' : 'workbook_verified', words: REFUSED_WORDS }] } : undefined);
+const REFUSED_WORDS = '合成：命令不在命令树里', REFUSED_ENGLISH = 'commands_known: /steps/3: No command of the tree begins with "widget init".', NTH = (plan: string): number => plan.includes('carried') ? 0 : Number(/written again (\d+)/.exec(plan)?.[1] ?? 1);
+const refusesCaseOne = (stage: 'plan' | 'merge', wrong: (nth: number) => boolean): NonNullable<Options['refuse']> => (_n, handIn) => (handIn.stage === stage && handIn.cases.includes(autoidOf(1)) && wrong(NTH(handIn.plans[autoidOf(1)]!)) ? { kind: stage, cases: [{ item: 'doc:01', requirement: 'commands_known', words: REFUSED_WORDS, english: REFUSED_ENGLISH }] } : undefined);
 
 // Such a case left the compile at once, whatever rounds it had: a refusal of the check of this computer goes back to a writer, and one of the Hub did not (matrix row 514).
-test('a plan that the Hub judges wrong at the merge goes back to a writer with the words of the Hub, the others run without it, and a round is used', async () => {
+test('a plan that the Hub judges wrong at the merge goes back to a writer with the English of what the check found, the others run without it, and a round is used', async () => {
   for (const stage of ['plan', 'merge'] as const) {
     const w = await makeWorld({ cases: 3, refuse: refusesCaseOne(stage, (nth) => nth === 1) }), done = await w.run(startArgs());
     assert.deepEqual([done.status, done.excluded], ['done', []], String(done.reason));
     // The merge run of the workbook that was refused is the first; nothing of it went to the devices.
     assert.deepEqual([workbooks(w), w.deviceRuns.n, leftOutOf(w)], [[...(stage === 'merge' ? ['012'] : []), '02', '1', '012'], 3, ['1', '02', '']], stage);
-    assert.match(writersOf(w, 1)[1]!, new RegExp(`--note The checks sent back the plan that is in the plan file: change what they name and keep the rest\\. At the merge the Hub judged the plan wrong, in these words: ${REFUSED_WORDS}(?= --|$)`));
+    assert.match(writersOf(w, 1)[1]!, new RegExp(`--note The checks sent back the plan that is in the plan file: change what they name and keep the rest\\. At the merge the Hub judged the plan wrong: ${REFUSED_ENGLISH.replaceAll('.', '\\.')}(?= --|$)`));
     assert.deepEqual([[0, 1, 2].map((n) => writersOf(w, n).length), caseOf(1).unwritten_rounds, caseOf(1).device_rounds, caseOf(1).stop_kind], [[1, 2, 1], 1, undefined, undefined]);
     assert.deepEqual(caseOf(1).review, ['编写：上一轮写好的自动化用例没有通过 Hub 检查，这一轮重新编写']);
     assertMatchesWorkflowCommands(w.commands);
@@ -1676,7 +1676,15 @@ test('a case whose plans the Hub refuses in every round is left out when its rou
   const same = await makeWorld({ cases: 2, writes: (label, start) => !(label.startsWith('编写 01') && start === 2), writerResult: () => ({ outcome: 'written', reason: '' }), refuse: (n, handIn) => { if (handIn.stage === 'plan' && handIn.cases.includes(autoidOf(1))) handIns++; return refusesCaseOne('plan', (nth) => nth === 1)(n, handIn); } });
   assert.equal((await same.run(startArgs())).status, 'done');
   assert.deepEqual([handIns, writersOf(same, 1).length, caseOf(1).unwritten_rounds, workbooks(same)], [3, 3, 1, ['0', '1', '01']], 'refused once, then in its round and in the run for delivery');
-  assert.match(writersOf(same, 1)[2]!, new RegExp(`--note The writer before you handed in the plan that the Hub had judged wrong as it was\\. It is not given to the Hub again unchanged\\. The checks sent back [^]*${REFUSED_WORDS}`));
+  assert.match(writersOf(same, 1)[2]!, new RegExp(`--note The writer before you handed in the plan that the Hub had judged wrong as it was\\. It is not given to the Hub again unchanged\\. The checks sent back [^]*${REFUSED_ENGLISH.replaceAll('.', '\\.')}`));
+});
+
+// The pack makes the workbook, and no writer can change what the Hub finds against it.
+test('a workbook that the Hub refuses though it takes the plans in it ends its cases with the words of the Hub and without another writer, and the others go on', async () => {
+  const BOOK = '合成：第 3 行和计划不一致', w = await makeWorld({ cases: 3, batchSize: 2, ...delivers, refuse: (_n, handIn) => (handIn.stage === 'merge' && handIn.cases.includes(autoidOf(1)) ? { kind: 'merge', cases: handIn.cases.map((autoid) => ({ item: 'doc:0' + (Number(autoid.slice(-4)) - 1000), requirement: 'workbook_verified', words: BOOK, english: 'workbook_verified: workbook_invalid' })) } : undefined) }), done = await w.run(startArgs());
+  assert.deepEqual([done.status, stages(), [0, 1, 2].map((n) => writersOf(w, n).length)], ['done', ['excluded', 'excluded', 'ready'], [1, 1, 1]], String(done.reason));
+  assert.deepEqual(done.excluded, [0, 1].map((n) => ({ autoid: autoidOf(n), title: '合成用例 0' + n, reason: '合并出的自动化用例 Excel 没有通过 Hub 检查', cause: '合并出的自动化用例 Excel 没有通过检查。', compile_fault: true, kind: 'workbook_refused', said: BOOK })));
+  assertMatchesWorkflowCommands(w.commands);
 });
 
 test('a delivery run waits for the plan that takes the place of one the Hub refuses in it, and a refusal while others are written is dealt with when they are', async () => {
@@ -2214,14 +2222,14 @@ test('of a batch of which the Hub judged some cases, those go on together; a cas
   assert.equal(done.status, 'done', String(done.reason ?? ''));
   assert.deepEqual([merged(w).sort((a, b) => a[0]! - b[0]!), w.deviceRuns.n, stages()], [[[0, 2], [1], [3]], 3, Array(4).fill('ready')]);
 
-  const refused = [{ item: 'doc:00', requirement: 'workbook_verified', words: '合成：第 3 行和计划不一致' }];
+  const refused = [{ item: 'doc:00', requirement: 'commands_known', words: REFUSED_WORDS, english: REFUSED_ENGLISH }];
   const against = await makeWorld({ cases: 3, ...delivers, refuse: (n) => (n === 1 ? { kind: 'merge', cases: refused } : undefined) }), left = await against.run(startArgs());
   assert.deepEqual([left.status, stages(), left.excluded, [0, 1, 2].map((n) => writersOf(against, n).length)], ['done', ['ready', 'ready', 'ready'], [], [2, 1, 1]], String(left.reason ?? ''));
 });
 
 // The rest of the round has a run of its own then, without the case that failed. Every launch asked for a merge of that run, which had no plan left, and none got to the failure.
 test('a round whose last cases the Hub refuses after it was opened anew ends with the case that had failed in it before, which is written again', async () => {
-  const refused = (n: number) => ({ kind: 'merge' as const, cases: [{ item: 'doc:0' + n, requirement: 'workbook_verified', words: '合成：第 3 行和计划不一致' }] });
+  const refused = (n: number) => ({ kind: 'merge' as const, cases: [{ item: 'doc:0' + n, requirement: 'commands_known', words: REFUSED_WORDS, english: REFUSED_ENGLISH }] });
   const w = await makeWorld({ cases: 3, batchSize: 1, ...delivers, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(0) ? 'fail' : 'pass'), refuse: (n) => (n === 2 ? refused(1) : n === 3 ? refused(2) : undefined) }), done = await w.run(startArgs());
   assert.deepEqual([done.status, stages(), merged(w), w.deviceRuns.n], ['done', ['ready', 'ready', 'ready'], [[0], [0], [1], [2]], 4], String(done.reason ?? ''));
   assert.deepEqual([[0, 1, 2].map((n) => [caseOf(n).device_rounds, caseOf(n).unwritten_rounds]), inPipeline(w.commands, 'rework').length], [[[1, undefined], [undefined, 1], [undefined, 1]], 1], 'one round for the three of them, in which each workbook passed as a whole');
