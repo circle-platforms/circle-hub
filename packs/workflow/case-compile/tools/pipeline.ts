@@ -2469,7 +2469,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   const { workbooks, apart, refused } = JSON.parse(made.stdout.trim().split(/\r?\n/).pop()!) as WholePlan, limit = jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null));
   const joined = workbooks.filter((book) => book.returns.length > 1), late = joined.filter((book) => book.seconds !== null && book.seconds > limit), go = joined.filter((book) => !late.includes(book));
   const why: NotWhole | undefined = late.length ? { kind: 'time', seconds: Math.max(...late.map((book) => book.seconds!)), limit, ...(workbooks.length > 1 ? { workbooks: workbooks.length } : {}) }
-    : joined.length ? undefined : apart.identity ? { kind: 'identity' } : apart.rows ? { kind: 'rows' } : { kind: 'refused', said: (refused ?? []).join('；') };
+    : joined.length ? undefined : apart.rows ? { kind: 'rows' } : { kind: 'refused', said: (refused ?? []).join('；') };
   if (!go.length) return none(why!);
   if (members.some((c) => handInBatch(state, c) > 1)) {
     const said = await recomposeTogether(state, open, members, g);
