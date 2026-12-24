@@ -694,7 +694,7 @@ test('a compile of which every case waits for a check of the executor says so, a
     const w = await makeWorld({ cases: 1, ...delivers, bound: () => executors[compares ? 'with' : 'without'], inputs: () => (changed.length ? { changed } : undefined), writes: (label, start) => !label.startsWith('编写') || start > 1, writerResult: (_label, start) => (start === 1 ? CANNOT_COMPARE : HANDED_BACK) });
     const none = await w.run(startArgs());
     assert.deepEqual([none.status, none.delivery, stages()], ['done', null, ['excluded']], String(none.reason ?? ''));
-    assert.ok(String(none.reply).includes(`没有通过的 1 条：\n- ${autoidOf(0)} 合成用例 00：${NOT_YET}`), String(none.reply));
+    assert.ok(String(none.reply).includes(`没有执行的 1 条：\n- ${autoidOf(0)} 合成用例 00：${NOT_YET}`), String(none.reply));
     changed = ['pack'];
     assert.deepEqual([(await w.run(startArgs())).status, stages(), writersOf(w, 0).length, existsSync('renew-1')], ['done', ['excluded'], 1, false], by);
     if (by === 'executor') compares = true; else { changed = []; decide({ 0: '用户决定：只检查第二次读数。' }); }
