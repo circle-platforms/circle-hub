@@ -225,6 +225,18 @@ test('an op that the executor of the run does not carry out is refused at its pl
   for (const change of [without('found'), (contract: Record<string, any>) => { contract.runtime.block_model.operators.find((row: { op: string }) => row.op === 'found').matching = 'literal'; }]) assert.match(said(world(change), { op: 'number_after', min: 1, max: 9 }), /"number_after"; the executor of this run carries out in expects: not_found, found_times, no op/);
 });
 
+test('an answer that ends early names the parts of the check that have not run, and a script that Python does not take keeps none from running', () => {
+  const w = world(), form = w.check(draft({ notes: 'x' })), sources = w.check(draft({ expects: [{ after: 1, locator: { atom_id: 'a9' } }] })), unsaid = { after: 1, locator: LOCATOR, text: 'SYN-absent' }, whole = w.check(draft({ steps: [device, { ...device, object: 'client', method: 'shell', args: ['tail -f /tmp/x'] }] }));
+  assert.deepEqual([form, sources, whole].map((result) => [result.ok, result.problems.length > 0]), [[false, true], [false, true], [false, true]]);
+  assert.ok(form.disclosure!.includes('addresses') && form.disclosure!.includes('Hub checks'), form.disclosure);
+  assert.ok(!sources.disclosure!.includes('addresses') && sources.disclosure!.includes('Hub checks'), sources.disclosure);
+  assert.ok(whole.hub_checks!.some((row) => row.ran) && !whole.disclosure!.startsWith('Not checked yet'), whole.disclosure);
+  const host = { ...device, object: 'client', method: 'shell' }, file = { path: '/tmp/a.py', content: 'print(1' };
+  assert.deepEqual(w.check(draft({ steps: [{ ...host, args: [], file }, { ...host, args: ['tail -f /tmp/x'] }, device], expects: [{ after: 3, locator: LOCATOR }] })).problems.map((row) => row.code), ['host_command_open', 'host_file_syntax']);
+  const known = w.check(draft({ address_bindings: { a: { role: 'client_host', family: 'ipv4', device: 'client0' } } })).addresses!.a;
+  assert.deepEqual(w.check(draft({ steps: [{ ...device, args: ['demo sho'] }, { ...host, args: [`ping ${known}`] }, device], expects: [unsaid] })).problems.map((row) => row.code), ['invalid_ir', 'forbidden_bed_literal', 'command_not_in_tree'], 'a part tells all that it finds');
+});
+
 test('an undo that the writer gives is compared with the one of the command tree: the right one is taken, and another is refused with the right one named', () => {
   const w = world(), by = (undo: string, line = 'demo set 5') => w.check(draft({ cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: 'step_1', call: { ...device, args: [undo] }, reason: '合成', rationale: '合成' }], steps: [{ ...device, args: [line] }, device], expects: [{ after: 2, locator: LOCATOR }] }));
   assert.deepEqual(refusals(by('no demo set')), []);

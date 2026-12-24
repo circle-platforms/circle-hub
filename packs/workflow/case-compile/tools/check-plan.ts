@@ -337,6 +337,12 @@ function scriptTree(program: string): ReadScript | null {
   try { return ran.status === 0 ? JSON.parse(ran.stdout) as ReadScript : null; } catch { return null; }
 }
 
+/**
+ * A plan is checked in three parts, each of which needs what the one before it settles: its form, what the program puts in from it, and the checks of the Hub on the plan as it is sent. Where a part finds a problem the
+ * later ones cannot run, and the answer names them. Of 79 kept answers that ended in one of the first two parts, 39 were followed by a problem of a later part, of which the writer had been told nothing.
+ */
+const LATER_PARTS = { lowering: 'the addresses, sources and undo commands of the plan', hub: 'the local Hub checks' } as const;
+const notChecked = (...parts: Array<keyof typeof LATER_PARTS>): string => `Not checked yet: ${parts.map((part) => LATER_PARTS[part]).join(', and ')}.`;
 /** notRead: the texts of the plan that its files beside it do not give (functions/plan-files.ts). pythons: what the test hosts have for Python (host-packages.ts). */
 export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>,priorRejections:readonly PriorDeviceRejection[]=[],notRead:Gathered['problems']=[],pythons:PythonHosts|null=null): PlanCheckResult {
   const problems: CheckProblem[] = [];
@@ -392,15 +398,15 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
 
   const cfg = frozenConfig(run, objects);
   let written: Record<string, unknown> | null = null, author: unknown = null;
-  // A name that a package lacks does not keep the rest of the plan from being checked. Its place is one of the file as the writer has it.
+  // A script that Python does not take, or a name that a package lacks, does not keep the rest of the plan from being checked. Its place is one of the file as the writer has it.
   let missing: CheckProblem[] = [];
   let reviewFlags: PlanReviewFlag[] = [], addresses: Record<string, string> = {};
   if (isPlanIr(expanded.value)) {
     written = expanded.value;
-    const preProblems = [...notRead, ...formProblems(expanded.value), ...hostFileProblems(expanded.value)];
-    if (pythons) missing = missingNameProblems(expanded.value, pythons, cfg?.profile ?? null);
+    const preProblems = [...notRead, ...formProblems(expanded.value)];
+    missing = [...hostFileProblems(expanded.value), ...(pythons ? missingNameProblems(expanded.value, pythons, cfg?.profile ?? null) : [])];
     if (preProblems.length) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...preProblems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, disclosure: notChecked('lowering', 'hub'), expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...preProblems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
     if (!isRecord(run)) {
       return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...missing, { code: 'missing_input', pointer: '/run', message: 'plan-ir@1 requires --run <run dir> to lower address bindings, quote locators, and undo cleanup' }] };
@@ -409,7 +415,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     const frozenItem = items.find((row) => isRecord(row) && row.id === item) as Record<string, unknown> | undefined;
     const lowered = lowerPlanIrRecord(expanded.value, { run, item: frozenItem, catalog, late, objects });
     if (!lowered.ok) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...lowered.problems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, disclosure: notChecked(...(lowered.problems.some((row) => row.code === 'missing_input') ? ['lowering' as const] : []), 'hub'), expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems: [...lowered.problems, ...missing].map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
     expanded = { value: lowered.value, expansions: expanded.expansions };
     reviewFlags = lowered.review_flags;
@@ -500,7 +506,8 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     state.coverage = state.coverage?.map(({ refused: _places, ...row }) => row);
     const cleanupSteps = slots === null ? 0 : slots.steps.filter((step) => step.cleanup === true).length + slots.blocks.filter((b) => isRecord(b) && b.kind === 'CLEANUP').length;
     const ranNames = (state.coverage ?? []).filter((row) => row.ran).map((row) => `${row.check}${row.why !== undefined ? ` (${row.why})` : ''}`);
-    const notRun = (state.coverage ?? []).filter((row) => !row.ran);
+    const notRun = new Map<string, string[]>();
+    for (const row of state.coverage ?? []) if (!row.ran) notRun.set(String(row.why), [...(notRun.get(String(row.why)) ?? []), row.check]);
     const made: PlanCheckResult = {
       ok: problems.length === 0,
       file,
@@ -514,7 +521,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       structure_ok: state.structureOk,
       authority_checked: state.authorityChecked,
       disclosure: state.coverage !== undefined
-        ? `Checked slot structure and local Hub checks (${ranNames.join(', ') || 'none'}) against the frozen run; deferred to Hub: ${notRun.map((row) => `${row.check} (${row.why})`).join('; ') || 'none'}${claimQuotes > 0 ? `; ${claimQuotes} top-level claim quote(s) are checked by Hub on submission` : ''}.`
+        ? `Checked slot structure and local Hub checks (${ranNames.join(', ') || 'none'}) against the frozen run; deferred to Hub: ${[...notRun].map(([why, checks]) => `${checks.join(', ')} (${why})`).join('; ') || 'none'}${claimQuotes > 0 ? `; ${claimQuotes} top-level claim quote(s) are checked by Hub on submission` : ''}.`
         : 'Structure checked only; frozen run authority not checked — pass --run <downloaded run dir> to run local Hub checks.',
       counts: slots === null ? null : { blocks: slots.blocks.length, steps: slots.steps.length, expects: slots.expects.length, cleanup_steps: cleanupSteps, replacements: slots.replacements.length },
       ...(advice.length > 0 ? { advice } : {}),
@@ -879,11 +886,12 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
   }
 }
 
-/** The answer as a writer reads it, without what is for the auditor. */
+/** The answer as a writer reads it: what is wrong stands first. What is for the auditor is left out, and so is the list of the checks, whose names and results disclosure has too: it was half of an answer without a problem. */
 function forWriter(stdout: string): string {
-  if (!stdout.includes('"absent_seen"')) return stdout;
-  const { absent_seen: _forTheAuditor, ...rest } = JSON.parse(stdout) as PlanCheckResult;
-  return JSON.stringify(rest) + '\n';
+  const said = JSON.parse(stdout) as PlanCheckResult & { mode?: string };
+  if (said.mode !== 'plan') return stdout;
+  const { mode, ok, problems, absent_seen: _forTheAuditor, hub_checks: _inDisclosure, ...rest } = said;
+  return JSON.stringify({ mode, ok, problems, ...rest }) + '\n';
 }
 
 export async function main(argv: string[]): Promise<number> {

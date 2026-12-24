@@ -242,8 +242,9 @@ export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run
   const record = recompositionRecordOf(params.item, params.late);
   const normalized = normalizeRunnerOptionKeywords(withoutForeignLiterals(parsed, params.item, record), built.contract, built.profile);
   const { plan, problems } = withDefaults(bindObservationSlots(normalized, record), params.item, record);
-  if (problems.length) return { ok: false, problems };
   const lowered = lowerPlanIr(plan, built.ctx);
+  // What the draft does not say of its checks is told with what the lowering finds, each place once.
+  if (problems.length) { const named = new Set(problems.map((row) => row.pointer)); return { ok: false, problems: [...problems, ...(lowered.ok ? [] : lowered.problems.filter((row) => !named.has(row.pointer)))] }; }
   return lowered.ok ? { ok: true, value: lowered.payload, review_flags: lowered.review_flags, addresses: lowered.addresses } : lowered;
 }
 

@@ -829,10 +829,11 @@ export const writtenPlaces = (payload: object): ((pointer: string) => WrittenPla
 /** Deterministically lower a validated ModelPlanIr into Hub slots.schema.json shape + review_flags. addresses: what each key of address_bindings became, which its writer cannot work out: it does not have the seats of the executor. */
 export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: true; payload: LoweredPlanPayload; review_flags: PlanReviewFlag[]; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[] } {
   const guardProblems = assertNoLoweredLiterals(rawIr, { bed: ctx.bed, leases: ctx.leases, now: ctx.now });
-  if (guardProblems.length) return { ok: false, problems: guardProblems };
+  // An address of the environment that is written out keeps nothing else of the plan from being read.
+  if (guardProblems.some((row) => row.code !== 'forbidden_bed_literal')) return { ok: false, problems: guardProblems };
   const ir = rawIr as ModelPlanIr;
   if (ir.handling === 'skipped') return { ok: true, payload: { item: ir.item, handling: 'skipped', ...(ir.reason ? { reason: ir.reason } : {}) }, review_flags: [], addresses: {} };
-  const problems: PlanLoweringProblem[] = [], quotes: Array<{ reference: string; text: string }> = [], review_flags: PlanReviewFlag[] = [];
+  const problems: PlanLoweringProblem[] = [...guardProblems], quotes: Array<{ reference: string; text: string }> = [], review_flags: PlanReviewFlag[] = [];
   const addrResult = resolveAddressBindings(ir.address_bindings, ctx);
   problems.push(...addrResult.problems);
   const uses: AddressUse[] = [], quotedAt: string[] = [];
