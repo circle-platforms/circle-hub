@@ -1838,7 +1838,7 @@ test('where no run of all cases in one workbook passed, the workbooks that had p
     const state = join(dir, name + '.json'), out = join(dir, name);
     await writeFile(state, JSON.stringify({
       schema: 'compile-pipeline@1', plan_run: PLAN1, plan_dir: join(dir, 'deliver-1', 'plan-run'), plan_history: [{ run: PLAN2, dir: join(dir, 'plan-run') }], recompose_run: RECOMPOSE,
-      whole: { n: 3, from: 1, ran: 3, ...(result ? { result } : {}), apart: {}, missed: ['01'], written: [] }, ...(result ? { whole_aside: [WHOLE] } : {}), cases: CASES.slice(0, 3).map((autoid, n) => ({ k: '0' + n, autoid, stage: 'ready', whole: true, plan: { item: autoid, index: '0' + n } })),
+      whole: { n: 3, from: 1, not_passed: 3, ...(result ? { result } : {}), apart: {}, missed: ['01'], written: [] }, ...(result ? { whole_aside: [WHOLE] } : {}), cases: CASES.slice(0, 3).map((autoid, n) => ({ k: '0' + n, autoid, stage: 'ready', whole: true, plan: { item: autoid, index: '0' + n } })),
     }));
     const done = await run(h, await notes(told), out, `${FINAL},${OTHER_VER},${WHOLE}`, undefined, ['--state', state]);
     assert.equal(done.code, 0, done.stderr);
