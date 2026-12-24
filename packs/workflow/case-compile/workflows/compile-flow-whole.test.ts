@@ -203,6 +203,15 @@ test('where no writer leaves a new plan for any case of a workbook of all cases,
   assert.deepEqual([workbooks(two), whole!.result, cases.map((c) => [c.stage, c.part])], [['0', '1', '2', '3', '01', '23'], 'failed', [['ready', 5], ['ready', 5], ['ready', undefined], ['ready', undefined]]]);
 });
 
+test('a workbook of all cases that passed only after a case had left it does not stay when the whole is given up: that case had passed before as well, and each is delivered in the workbook it had passed in', async () => {
+  const fails = new Map([[5, 1], [6, 5], [8, 6], [9, 4]]), w = await world({ cases: 8, whole: (returns) => ({ workbooks: [{ returns: returns.slice(0, 2), seconds: 1200 }, { returns: returns.slice(2), seconds: 1200 }], apart: { rows: true } }), verdict: (run, autoid) => (fails.has(run) && autoid === autoidOf(fails.get(run)!) ? 'fail' : 'pass'), writes: (_label, start) => start === 1 });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  const { whole, whole_aside, cases } = state();
+  assert.deepEqual([workbooks(w), whole!.result, whole!.passed, whole!.missed], [['01', '23', '45', '67', '0123', '4567', '023', '467', '47'], 'failed', undefined, ['01', '05', '06', '04']]);
+  assert.deepEqual(cases.map((c) => [c.stage, c.part, c.passed_in]), ['returns-1', 'returns-1-b2', 'returns-1-b3', 'returns-1-b4'].flatMap((dir) => [['ready', undefined, dir], ['ready', undefined, dir]]));
+  assert.deepEqual(whole_aside, [...w.merges.keys()].slice(4));
+});
+
 test('a workbook of all cases that the devices never get ends the last step at the second start, and what passed is delivered', async () => {
   // The Hub does not send it: three times in the first launch, which stops with the reason, and once more in the second.
   const w = await world({ unsent: (_n, cases) => (cases.length === 4 ? '合成：没有登记基线' : undefined) }), first = await w.run(startArgs());
