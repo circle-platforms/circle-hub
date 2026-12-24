@@ -1,8 +1,8 @@
-// What a task says of the compile around its case: where the specifications stand, which files hold the manual, what history/ is, and how a test execution runs.
+// What a task says of the compile around its case: where the specifications stand, which files hold the manual, what history/ is, how a test execution runs, and which runs were made under other rules of the executor.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -90,4 +90,41 @@ test('an analyst, who hands a conclusion back and has no tool to write with, is 
   assert.match(written.brief, /## The run\nNot attached: no index\.json of device returns at or above plan-run\/briefs\/00\.md\. The task was asked for plan-run\/briefs\/00\.md\. In the index\.json /);
   assert.match(written.dispatchPrompt, /hand back the structured conclusion\. Write no file\.$/);
   assert.doesNotMatch(written.dispatchPrompt, /Output file/);
+});
+
+test('a task says once of each group of runs it names that the executor has published other rules since, and nothing where these are the same or cannot be read', async () => {
+  // Two rounds under one contract and a third after a renewal. Of the second run the executor sent nothing: it has no log, only what the executor wrote of the rows.
+  const compile = async (name: string, contracts: readonly [string | null, string | null, string | null]): Promise<{ write: string; analysis: string; runs: string }> => {
+    const cwd = join(root, name), put = async (file: string, value: unknown): Promise<void> => { await mkdir(dirname(join(cwd, file)), { recursive: true }); await writeFile(join(cwd, file), typeof value === 'string' ? value : JSON.stringify(value)); };
+    await cp(work, cwd, { recursive: true });
+    const returned = (run_: string, rows: unknown[]) => ({ schema: 'device-returns@1', format: 3, run: run_, jobs: [{ job: 'j', outcome: 'effective', plan_run: run('b'), rows }] }), failed = (item: string, folder: string) => ({ item, verdict: 'fail', log: `j/${folder}/log.txt`, sessions: {}, syntax_rejected: [], execution_refused: [] });
+    for (const [n, base] of ['.', 'rework-2', 'renew-1'].entries()) {
+      if (n > 0) { await cp(join(work, 'plan-run'), join(cwd, base, 'plan-run'), { recursive: true }); await put(join(base, 'prior-plans', '00.json'), PLAN); }
+      await put(join(base, 'open-compile.json'), { schema: 'open-compile@1', build: '1.0-b1' });
+      await put(join(base, 'plan-run', 'sources.json'), [{ slot: 'recomposition_run', reference: REC, file: null }, ...(contracts[n] === null ? [] : [{ slot: 'contract', reference: `src:${contracts[n]}`, file: 'sources/contract.json', sha256: contracts[n] }])]);
+    }
+    await put('returns-1/index.json', returned(run('c'), [failed(CASE, '00'), failed(OTHER, '01')]));
+    await put('returns-1/j/01/log.txt', LOG);
+    await put('rework-2/returns-1/index.json', returned(run('e'), [{ item: CASE, verdict: 'inconc', runner_verdict: null, log: null, sessions: { 'diag-1.txt': 'j/00/diag-1.txt' }, syntax_rejected: [], execution_refused: [] }]));
+    await put('rework-2/returns-1/j/00/diag-1.txt', 'not_sent (unapproved_command): row 1 dut0.cmd_config');
+    await put('renew-1/returns-1/index.json', returned(run('f'), [failed(CASE, '00')]));
+    await put('renew-1/returns-1/j/00/log.txt', LOG);
+    const plan = { item: ITEM, index: '00' }, history = [{ run: run('b'), dir: 'plan-run' }, { run: run('g'), dir: 'rework-2/plan-run' }];
+    await put('pipeline.json', { schema: 'compile-pipeline@1', plan_dir: 'renew-1/plan-run', plan_history: history, cases: [{ k: '00', autoid: CASE, plan }, { k: '01', autoid: OTHER, plan: { item: 'doc-9:c-2', index: '01' } }] });
+    const prior = { round: '3', priorPlans: 'rework-2/prior-plans,renew-1/prior-plans', priorReturns: 'returns-1,rework-2/returns-1', runDir: 'renew-1/plan-run', itemPath: 'renew-1/plan-run/items/00.json', cwd };
+    const analysed = await task('attribution', { ...prior, briefPath: 'renew-1/returns-1/j/00/log.txt', outPath: 'renew-1/analysis/00.json' });
+    const written = await writeTaskBrief({ role: 'write', caseRef: CASE, briefPath: 'renew-1/plan-run/briefs/00.md', outPath: 'cases/00/plan/00.json', taskFilePath: 'tasks/write/00-r3-1.md', packRoot, ...prior });
+    return { write: written.brief, analysis: analysed, runs: await readFile(join(cwd, 'tasks', 'runs.txt'), 'utf8') };
+  };
+  const [old, now] = [sha('one contract'), sha('another contract')], rules = /published other rules/g;
+  const other = await compile('other-rules', [old, old, now]);
+  assert.match(other.write, /\n## The last run \(round 2\): inconc\nThe executor has published other rules since this run\.\n/);
+  for (const text of [other.write, other.analysis]) assert.match(text, /\n- Round \d: [^\n]*\n- Since then the executor has published other rules\.\n/);
+  assert.match(other.analysis, /\n- Round 1: [^\n]*\n- Round 2: inconc[^\n]*\n- Since then /);
+  // The run of the renewal was made under the rules of now, and the lines below those of the first round.
+  assert.deepEqual(other.runs.split('\n').map((line) => line.split('  ').slice(0, 2).join(' ')), [`${CASE} round 3`, 'The executor has published other rules since the runs below.', `${OTHER} round 1`, `${CASE} round 1`, '']);
+  for (const contracts of [[old, old, old], [old, old, null], [null, null, now]] as const) {
+    const told = await compile(`same-${contracts.map((one) => String(one).slice(0, 4)).join('-')}`, contracts);
+    assert.deepEqual([told.write, told.analysis, told.runs].map((text) => (text.match(rules) ?? []).length), [0, 0, 0], contracts.join(' '));
+  }
 });

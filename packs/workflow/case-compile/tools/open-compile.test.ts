@@ -11,6 +11,8 @@ import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileMindmap, compileProjection
 import { makeSkills } from '../testing/tool-skills.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
+import { kindLine } from '../functions/failure.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { neededProblems } from '../pack-files.ts';
 import { MANIFEST_DOC } from '../functions/test-support.ts';
 import { INTERNAL, pausedClock, scriptedHub } from '../testing/scripted-hub.ts';
@@ -72,10 +74,10 @@ test('not ready: installed skill mismatch, refused starts and bad arguments stop
   const s2 = await setup();
   const refused = said({ call_result: 'error', errors: [{ code: 'case-compile.profile_invalid', message: '运行环境配置有 1 个问题，整份拒绝：/bed：运行环境配置属于自动化测试环境 bed-a，本谱系预订的是 bed-b', fix: '/bed：绑定属于 bed-b 的运行环境配置命名文档', path: '/inputs/profile' }] }, true);
   const h2 = hub({ list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': refused }), r1 = await run(argv(s2.at('o.json')), h2.connect, s2.root);
-  assert.equal(r1.code, 65); assert.equal(r1.out, `无法编译：运行环境配置有 1 个问题，整份拒绝：/bed：运行环境配置属于自动化测试环境 bed-a，本谱系预订的是 bed-b（位置 /inputs/profile）；下一步：/bed：绑定属于 bed-b 的运行环境配置命名文档。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n`); assert.equal(h2.calls.filter((c) => c.name === 'start_run').length, 2, 'no rebinding and no retry');
+  assert.equal(r1.code, 65); assert.equal(r1.out, `无法编译：运行环境配置有 1 个问题，整份拒绝：/bed：运行环境配置属于自动化测试环境 bed-a，本谱系预订的是 bed-b（位置 /inputs/profile）；下一步：/bed：绑定属于 bed-b 的运行环境配置命名文档。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n` + kindLine({ kind: 'hub_refused' })); assert.equal(h2.calls.filter((c) => c.name === 'start_run').length, 2, 'no rebinding and no retry');
 
   const h3 = hub({ list_task_packs: packs(), 'start_run:recompose': said({ call_result: 'error', errors: [{ code: 'SOURCE_ABSENT', message: '敏捷平台上没有文档 900001', path: '/inputs/subject', fix: '核对文档号' }] }, true) }), r2 = await run(argv(s2.at('o2.json')), h3.connect, s2.root);
-  assert.equal(r2.code, 65); assert.equal(r2.out, '无法编译：用例重组运行开不起来：敏捷平台上没有文档 900001（位置 /inputs/subject）；下一步：核对文档号\n');
+  assert.equal(r2.code, 65); assert.equal(r2.out, '无法编译：用例重组运行开不起来：敏捷平台上没有文档 900001（位置 /inputs/subject）；下一步：核对文档号\n' + kindLine({ kind: 'mind_map_unreadable' }));
   await writeFile(s2.at('exists.json'), '{}'); const again = hub({});
   const out = await run(argv(s2.at('exists.json')), again.connect, s2.root);
   assert.equal(out.code, 75); assert.match(out.out, /^无法编译：--out .+ 已经存在，不覆盖/); assert.equal(again.calls.length, 0);
@@ -92,43 +94,68 @@ test('the machine part of a tool answer is the JSON after the marker', () => {
   assert.deepEqual(envelopeOf('文字\n供模型引用\n{"a":{"b":1}}\n合成尾部', { marked: true }), { a: { b: 1 } });
 });
 
-test('the current build of a typed booking requires each device under test, even when auxiliary version fields are absent', () => {
-  const bed = MANIFEST_DOC.beds[0]!, manifest = { ...MANIFEST_DOC, beds: [bed, { ...bed, name: 'bed-b' }] };
-  const inventory = '3'.repeat(64), document = BED_DOCS.inventory;
+/** A booking of the whole of bed-a as the Hub keeps it, what the Hub lists of it, and what it answers of its devices now. The answers have the shape of real ones: a device that was not read has no row, and `reason` says which and whom to ask. */
+const WHOLE_BED = (() => {
+  const bed = MANIFEST_DOC.beds[0]!, manifest = { ...MANIFEST_DOC, beds: [bed, { ...bed, name: 'bed-b' }] }, inventory = '3'.repeat(64);
   const held = bed.devices.map(device => ({ mine: true, run: BOOKING, key: `bed/bed-a/${device.name}`, until: null }));
-  const booking = { run: BOOKING, pack: 'test-bed@1.0.0', groups: [{ action: 'acquire', bed: 'bed-a', inventory, manifest }], sources: [{ slot: 'inventory', external: document, reference: 'src:' + inventory }], leases: [{ keys: held.map(row => row.key), lease: 'lease_synthetic', until: null }] };
-  const envelope = { booking_documents: [bookingRow()], context: { leases: [{ prefix: 'bed/', held }] } };
-  const readings = [
-    { label: 'bed-a/dut0', build: 'Build_A', base: null },
-    { label: 'bed-a/dut1', build: 'Build_A', base: null },
-    { label: 'bed-a/client0', build: null, base: null },
-    { label: 'bed-a/router0', build: null, base: null },
-    { label: 'bed-a/server0', build: null, base: null },
-  ];
-  const reply = (now = readings, changed: boolean | null = null) => ({ schema: 'run-inputs@1', run: BOOKING, devices: { sealed: 'Build_A', now, changed } });
-  const builds = currentTargetBuilds(BOOKING, envelope, reply(), booking);
-  assert.deepEqual(builds, [{ label: 'bed-a/dut0', build: 'Build_A' }, { label: 'bed-a/dut1', build: 'Build_A' }]);
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(1)), booking), null, 'missing target');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply([{ ...readings[0]!, build: null }, ...readings.slice(1)]), booking), null, 'unread target');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply([...readings, readings[0]!]), booking), null, 'ambiguous target');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply([{ ...readings[0]!, label: 'bed-b/dut0' }, ...readings.slice(1)]), booking), null, 'another bed');
-  assert.equal(currentTargetBuilds(BOOKING, { ...envelope, context: { leases: [{ prefix: 'bed/', held: held.slice(1) }] } }, reply(), booking), null, 'lost target lease');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(), { ...booking, leases: [{ ...booking.leases[0]!, keys: held.slice(1).map(row => row.key) }] }), null, 'target absent from acquisition');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(), { ...booking, sources: [{ ...booking.sources[0]!, reference: 'src:' + 'a'.repeat(64) }] }), null, 'unbound manifest');
-  const onlyOne = reply(readings.slice(0, 1), false);
+  const run = { run: BOOKING, pack: 'test-bed@1.0.0', groups: [{ action: 'acquire', bed: 'bed-a', inventory, manifest }], sources: [{ slot: 'inventory', external: BED_DOCS.inventory, reference: 'src:' + inventory }], leases: [{ keys: held.map(row => row.key), lease: 'lease_synthetic', until: null }] };
+  const rows = ['dut0', 'dut1', 'client0', 'router0', 'server0'].map((name) => ({ label: 'bed-a/' + name, build: name.startsWith('dut') ? 'Fixture_Build_A' : null, base: null }));
+  const without = (...names: string[]) => rows.filter((row) => !names.some((name) => row.label === 'bed-a/' + name));
+  return { held, run, rows, without, envelope: { booking_documents: [bookingRow()], context: { leases: [{ prefix: 'bed/', held }] } },
+    answer: (now: Array<{ label: string; build: string | null; base: null }> = rows, reason?: string, changed: boolean | null = null) => ({ schema: 'run-inputs@1', run: BOOKING, devices: { sealed: 'Fixture_Build_A', now, changed, ...(reason === undefined ? {} : { reason }) } }) };
+})();
+const NOT_REACHED = (name: string): string => `bed-a/${name} 这次没能连上设备（原因在管理员记录里），请找这套环境的主人 合成主人 维修`;
+
+test('the current build of a typed booking is that of each device under test: what was not read of the others stops nothing and is told, and a device under test without a build is named', () => {
+  const { run: booking, rows, without, envelope, answer, held } = WHOLE_BED;
+  const read = (fresh: ReturnType<typeof answer>, of: Record<string, unknown> | null = booking) => currentTargetBuilds(BOOKING, envelope, fresh, of);
+  const builds = ['dut0', 'dut1'].map((name) => ({ label: 'bed-a/' + name, build: 'Fixture_Build_A' })), off = NOT_REACHED('client0'), UNUSABLE = { builds: null, missing: [] };
+  assert.deepEqual(read(answer()), { builds }, 'a test host names no build');
+  assert.deepEqual(read(answer(without('client0'), off)), { builds, unread: off }, 'one test host is switched off');
+  const uncovered = 'bed-a/client0、bed-a/router0、bed-a/server0 共 3 台不接收命令，未读取构建版本';
+  assert.deepEqual(read(answer(without('client0', 'router0', 'server0'), uncovered)), { builds, unread: uncovered }, 'the registration that read the hosts was taken out after the booking');
+  assert.deepEqual(read(answer(rows, off)), { builds, unread: off }, 'a reason beside a row for every device');
+  assert.deepEqual(read(answer(without('client0', 'router0', 'server0'))), { builds }, 'no comparison and no reason');
+  assert.deepEqual(read(answer(without('dut1'), NOT_REACHED('dut1'))), { builds: null, missing: ['bed-a/dut1'], unread: NOT_REACHED('dut1') });
+  assert.deepEqual(read(answer([{ ...rows[0]!, build: null }, ...rows.slice(1)])), { builds: null, missing: ['bed-a/dut0'] }, 'a device under test that names no build');
+  assert.deepEqual(read(answer([], '这次没能读到设备上的构建')), { builds: null, missing: ['bed-a/dut0', 'bed-a/dut1'], unread: '这次没能读到设备上的构建' });
+  assert.deepEqual(read(answer([{ ...rows[0]!, build: 'Different_Build' }, ...rows.slice(1)])), { builds: [{ label: 'bed-a/dut0', build: 'Different_Build' }, builds[1]] }, 'a different target version reaches the build comparison');
+
+  assert.deepEqual(read(answer([...rows, rows[0]!])), UNUSABLE, 'ambiguous target');
+  assert.deepEqual(read(answer([{ ...rows[0]!, label: 'bed-b/dut0' }, ...rows.slice(1)])), UNUSABLE, 'another bed');
+  assert.deepEqual(currentTargetBuilds(BOOKING, { ...envelope, context: { leases: [{ prefix: 'bed/', held: held.slice(1) }] } }, answer(without('dut0')), booking), UNUSABLE, 'lost target lease');
+  assert.deepEqual(read(answer(), { ...booking, leases: [{ ...booking.leases[0]!, keys: held.slice(1).map(row => row.key) }] }), UNUSABLE, 'target absent from acquisition');
+  const onlyOne = answer(rows.slice(0, 1), undefined, false);
   for (const conflict of [
     { ...booking, sources: [{ ...booking.sources[0]!, reference: 'src:' + 'a'.repeat(64) }] },
     { ...booking, groups: [{ ...booking.groups[0], action: 'facts' }] },
-    { ...booking, groups: [{ ...booking.groups[0], manifest: { ...manifest, beds: [] } }] },
+    { ...booking, groups: [{ ...booking.groups[0], manifest: { ...booking.groups[0]!.manifest, beds: [] } }] },
     { ...booking, groups: [...booking.groups, ...booking.groups] },
-  ]) assert.equal(currentTargetBuilds(BOOKING, envelope, onlyOne, conflict), null, 'a binding conflict cannot select legacy readings');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(0, 2)), booking), null, 'unknown comparison without an auxiliary reading');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(), null), null, 'unknown role');
-  const unclear = reply(); Object.assign(unclear.devices, { reason: 'synthetic missing read' });
-  assert.equal(currentTargetBuilds(BOOKING, envelope, unclear, booking), null);
-  assert.deepEqual(currentTargetBuilds(BOOKING, envelope, reply([{ ...readings[0]!, build: 'Different_Build' }, ...readings.slice(1)]), booking)?.map(row => row.build), ['Different_Build', 'Build_A'], 'a different target version reaches the build comparison');
-  assert.deepEqual(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(0, 2), false), null), builds, 'the legacy complete-reading path remains available');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(0, 2), false), { ...booking, run: BOOKING_B }), null, 'another booking cannot qualify for the legacy path');
+  ]) assert.deepEqual(read(onlyOne, conflict), UNUSABLE, 'a binding conflict cannot select legacy readings');
+  // Which devices of an older booking are under test is not known: every one has to be read there.
+  assert.deepEqual(read(answer(), null), UNUSABLE, 'unknown role');
+  assert.deepEqual(read(answer(rows.slice(0, 2), undefined, false), null), { builds }, 'the legacy complete-reading path remains available');
+  assert.deepEqual(read(answer(rows.slice(0, 2), off, false), null), { ...UNUSABLE, unread: off });
+  assert.deepEqual(read(answer(rows.slice(0, 2), undefined, false), { ...booking, run: BOOKING_B }), UNUSABLE, 'another booking cannot qualify for the legacy path');
+});
+
+// Until 3.43.1 a reason in the answer stopped every opening, whichever device it spoke of: with one test host of a booking switched off no compile was opened, reworked or renewed on it (matrix row 584).
+test('a compile is opened, and goes on under a renewal, where every device under test was read, and says which test hosts were not; without the build of a device under test nothing is opened, and it is named', async (t) => {
+  const { root, at, read } = await setup(), { run: booking, rows, without, envelope, answer } = WHOLE_BED, off = NOT_REACHED('client0'), gone = NOT_REACHED('dut1');
+  for (const [way, more] of [['launch', []], ['renewal', ['--booking-fallback', 'yes', '--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64)]]] as const) for (const [name, fresh, unread] of [
+    ['all read', answer(), undefined], ['one host missing', answer(without('client0'), off), off], ['a reason and every device', answer(rows, off), off], ['one device under test missing', answer(without('dut1'), gone), null],
+  ] as const) {
+    const planned = { groups: [{ batches: [{ batch: 1, total: 1, count: 2, cases: SCOPED_REOPEN.scope.cases }] }] };
+    const hub = await scriptedHub(t, (args) => ({ says: args.pack === 'recompose' ? RECOMPOSED.envelope! : args.pack === 'case-compile' ? PLANNED.envelope! : { ...packs().envelope!, ...envelope } }),
+      { [`/run-export/${BOOKING}/inputs`]: fresh, [`/run-export/${BOOKING}/run`]: { run: booking }, [`/run-export/${BOOKING}/successors`]: { schema: 'run-successors@1', run: BOOKING, successors: [] }, [`/run-export/${PLAN}/run`]: { run: { run: PLAN, ...planned } } });
+    const file = `${way} ${name}.json`, result = await run(argv(at(file), [...more]).map((word) => (word === 'http://127.0.0.1:9/mcp' ? hub.hub : word)), hubTools, root), started = hub.starts.filter((args) => args.pack !== undefined).length;
+    if (unread === null) {
+      assert.deepEqual([result.code, result.out.split('\n')[0], started, existsSync(at(file))], [69, `暂时不可用：没有读到被测设备 bed-a/dut1 的构建：${gone}。检查设备读取通道。`, 0, false], `${way}, ${name}`);
+      continue;
+    }
+    assert.equal(result.code, 0, `${way}, ${name}: ${result.out}`);
+    assert.deepEqual([started, (await read(file)).builds_unread, JSON.parse(result.out.trimEnd().split('\n').at(-1)!).notes], [way === 'launch' ? 2 : 1, unread, unread && [`测试主机没有都读到：${unread}`]], `${way}, ${name}`);
+  }
 });
 
 // Decision 262 (2026-12-18): a compile asks Plumb for nothing before it opens, as it asks Jev for nothing. The cases that pinned the reading of Plumb's status answer (a service
@@ -155,7 +182,7 @@ test('a rework plan run reuses the accepted recompose run, and scope/exclude/aut
   const written = await read('open-compile.json');
   assert.deepEqual([written.scope, written.exclude], [scope, ['990000000000000009', '990000000000000008']]);
   assert.deepEqual(JSON.parse(given.out.trimEnd().split('\n')[1]!), written);
-  assert.deepEqual(JSON.parse(given.out.trimEnd().split('\n').at(-1)!), { schema: 'open-compile-ready@1', recompose_run: RECOMPOSE, plan_run: PLAN });
+  assert.deepEqual(JSON.parse(given.out.trimEnd().split('\n').at(-1)!), { schema: 'open-compile-ready@1', recompose_run: RECOMPOSE, plan_run: PLAN, cases: 2, batches: 1 });
   assert.deepEqual(scopedHub.calls.filter((c) => c.name === 'start_run').map((c) => c.args.parameters), [{ scope }, { scope, exclude: ['990000000000000009', '990000000000000008'] }]);
 
   for (const [name, flags, count] of [['scope-only', ['--scope', at('scope.json')], 4], ['exclude-only', ['--exclude', scope.cases[0]!], 3]] as const) {
@@ -216,7 +243,7 @@ test('a booking whose executor registers no rule or configuration document is re
   ] as const) {
     const h = hub({ list_task_packs: packs(undefined, undefined, [row], extra) }), result = await run(argv(at(name)), h.connect, root);
     assert.equal(result.code, 69, name);
-    assert.equal(result.out.trimEnd(), `暂时不可用：${name.startsWith('no lease') ? '这次预订的测试环境' : '测试环境 bed-a'}的执行器没有登记${missing}的文档。${COMMAND}`, name);
+    assert.equal(result.out, `暂时不可用：${name.startsWith('no lease') ? '这次预订的测试环境' : '测试环境 bed-a'}的执行器没有登记${missing}的文档。${COMMAND}\n` + kindLine({ kind: 'executor_unset', ...(name.startsWith('no lease') ? {} : { bed: 'bed-a' }) }), name);
     assert.ok(!/槽位|slot|inputs/.test(result.out), `${name}: no internal name in the sentence`);
     assert.deepEqual(h.calls.map((c) => c.name), ['list_task_packs'], `${name}: nothing was opened`);
   }
@@ -232,7 +259,7 @@ test('judge selection: default plumb vs explicit model vs explicit jev and stdin
   const usual = await run(argv(at('p.json')), hub(answers).connect, root);
   assert.equal(usual.code, 0); assert.equal('judge' in (await read('p.json')), false);
   const missing = await run(argv(at('a.json')).filter((v, n, all) => v !== '--plumb' && all[n - 1] !== '--plumb'), hub(answers).connect, root);
-  assert.equal(missing.code, 64); assert.equal(missing.out, '无法编译：缺 --plumb <Plumb地址>；只有用户明确说这次不经 Plumb 时才写 --judge model 或 --judge jev\n');
+  assert.equal(missing.code, 64); assert.equal(missing.out, '无法编译：缺 --plumb <Plumb地址>；只有用户明确说这次不经 Plumb 时才写 --judge model 或 --judge jev\n' + kindLine({ kind: 'arguments' }));
   assert.equal((await run(argv(at('b.json'), ['--judge', 'gpt']), hub(answers).connect, root)).code, 64);
 
   const events: string[] = [], ho = hub(answers);
@@ -348,7 +375,8 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
   const multiBook = await run(autoArgv(at('mb.json')), hub({ list_task_packs: packs(undefined, undefined, [bookingRow()], { context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0'), heldRow(BOOKING_B, 'bed/bed-b/dut1')], [{ label: 'bed-a/dut0', build: 'B1', base: null, observed_at: 't1', packs: [] }]) }) }).connect, root);
   assert.equal(multiBook.code, 65);
   const mbDec = JSON.parse(multiBook.out.trimEnd().split('\n').at(-1)!);
-  assert.deepEqual([mbDec.schema, mbDec.decision, mbDec.options.map((o: any) => o.booking)], ['open-compile-decision@1', 'booking', [BOOKING, BOOKING_B]]);
+  assert.deepEqual([mbDec.schema, mbDec.decision, mbDec.options], ['open-compile-decision@1', 'booking', [{ booking: BOOKING, beds: ['bed-a'], devices: ['dut0'], builds: ['B1'] }, { booking: BOOKING_B, beds: ['bed-b'], devices: ['dut1'], builds: [] }]]);
+  assertEnglish(multiBook.out);
 
   // 0 builds -> unavailable; inconsistent device builds -> invalid_parameters naming devices & builds; 0 / >=2 products -> refused / decision.
   const noBuild = await run(autoArgv(at('nb.json')), hub({ list_task_packs: packs(undefined, undefined, [bookingRow()], { context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0')]) }) }).connect, root);
@@ -365,7 +393,7 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
   assert.equal(mp.code, 65);
   const mpDec = JSON.parse(mp.out.trimEnd().split('\n').at(-1)!);
   assert.deepEqual([mpDec.decision, mpDec.options.map((o: any) => o.product)], ['product', ['alpha', 'beta']]);
-  assert.match(mpDec.question, /脑图来源和这次的构建都确定不了是哪一条/);
+  assert.match(mpDec.pass_back, /product/); assertEnglish(mp.out);
   const asked = hAsk.calls.filter((c) => c.name === 'start_run');
   assert.deepEqual(asked.map((c) => [c.args.pack, 'product' in c.args, c.args.build]), [['recompose', false, 'B1']], 'one question to the Hub, with the build and no product');
   // The Hub settles the line (one line stands behind the names, or only one of the lines has this build): the run it opens names
@@ -740,17 +768,17 @@ test('open-compile gives up when the Hub has not read the manuals and the comman
 test('a refusal of another code is not waited for, a source that the Hub did not come to read is asked for twice more, and a Hub that is reading while the product line is not settled is waited for and not turned into a question for the user', async () => {
   const { root, at } = await setup();
   // SOURCE_RETRYABLE at the subject of the run is refused in the end with the words of the Hub, other codes at the places the Hub reads for a build at the first answer.
-  for (const [n, answer, path, pauses] of [[1, READING('/inputs/subject'), '/inputs/subject', [5_000, 15_000]], [2, READING('/build', 'SOURCE_ABSENT'), '/build', []], [3, READING('/version', 'REFERENCE_UNRESOLVED'), '/version', []]] as const) {
+  for (const [n, answer, path, pauses, failure] of [[1, READING('/inputs/subject'), '/inputs/subject', [5_000, 15_000], { kind: 'source_unread', what: 'subject' }], [2, READING('/build', 'SOURCE_ABSENT'), '/build', [], { kind: 'hub_refused' }], [3, READING('/version', 'REFERENCE_UNRESOLVED'), '/version', [], { kind: 'hub_refused' }]] as const) {
     const c = clock(), h = hub({ list_task_packs: packs(), 'start_run:recompose': answer });
     const refused = await run(argv(at(`refused-${n}.json`)), h.connect, root, undefined, undefined, c.wait);
     assert.equal(refused.code, 65, path);
-    assert.equal(refused.out, `无法编译：用例重组运行开不起来：${READING_WORDS(path)}\n`);
+    assert.equal(refused.out, `无法编译：用例重组运行开不起来：${READING_WORDS(path)}\n` + kindLine(failure));
     assert.deepEqual([startsOf(h.calls, 'recompose').length, c.slept, c.lines.length], [1 + pauses.length, pauses, pauses.length], path);
   }
   const cp = clock(), plan = hub({ list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': READING('/inputs/contract') });
   const planRefused = await run(argv(at('plan.json')), plan.connect, root, undefined, undefined, cp.wait);
   assert.equal(planRefused.code, 65);
-  assert.equal(planRefused.out, `无法编译：${READING_WORDS('/inputs/contract')}。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n`);
+  assert.equal(planRefused.out, `无法编译：${READING_WORDS('/inputs/contract')}。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n` + kindLine({ kind: 'source_unread', what: 'documents' }));
   assert.deepEqual([startsOf(plan.calls, 'case-compile').length, cp.slept], [3, [5_000, 15_000]]);
 
   // The line of the compile is not settled (two lines carry the names) and the Hub is still reading: that is no question for the user. The tool waits, and the Hub's next answer settles the line.

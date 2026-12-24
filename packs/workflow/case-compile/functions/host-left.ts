@@ -41,8 +41,8 @@ export function leftOnHost(host: string, listing: string, files: readonly HostFi
 
 const COMMAND_CHARS = 160, SHOWN = 6;
 const clip = (text: string): string => (text.length > COMMAND_CHARS ? `${text.slice(0, COMMAND_CHARS)}...` : text);
-/** For the log and the people who run the test environment. */
-export const leftForPeople = (left: readonly LeftProcess[]): string => `测试主机上还有这次编译的用例留下的 ${left.length} 个进程，会影响后面的用例，流程不结束它们：${left.slice(0, SHOWN).map((one) => `${one.host} 的进程 ${one.pid}（已运行 ${one.age}，用例 ${one.cases.join('、')} 的文件 ${one.file}）：${clip(one.command)}`).join('；')}${left.length > SHOWN ? `；另有 ${left.length - SHOWN} 个` : ''}`;
+/** What the workflow tells the people who run the test environment of them: how many there are, and the first. */
+export const leftToTell = (left: readonly LeftProcess[]): { n: number; first: LeftProcess[] } => ({ n: left.length, first: left.slice(0, SHOWN).map((one) => ({ ...one, command: clip(one.command) })) });
 /** What is kept of the round the plan run `run` is of (HOSTS_LEFT_FILE); nothing where the file is of another one. */
 export const keptLeft = (kept: unknown, run: string): LeftProcess[] => (isRecord(kept) && kept.schema === 'hosts-left@1' && kept.plan_run === run && Array.isArray(kept.left) ? (kept.left.filter(isRecord) as unknown as LeftProcess[]) : []);
 /** For the analysis of a failure of the round. */

@@ -455,12 +455,13 @@ export type StopPoint = 'merging' | 'waiting';
 
 /** What the compile's stop command tells, as its own JSON line has it (every part may be absent in a commit that does not tell it). */
 export interface StopAnswer {
-  message?: string;
   stopped_at_step?: string;
   active_remote_jobs?: Array<{ run: string; job: string; items: string[] }>;
   active_remote_jobs_unknown?: boolean;
   environment_released?: boolean;
   booking?: { run: string; state: string; reason?: string } | null;
+  /** What becomes of the bookings, a sentence for people each. */
+  lines?: string[];
 }
 
 export interface Stopped extends ToolRun {

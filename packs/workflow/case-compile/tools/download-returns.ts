@@ -22,6 +22,7 @@ import {
 } from '../functions/hub-retry.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, failExit, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, failCall, inEnglish, isRecord, parseCliOptions } from '../functions/text.ts';
+import { failureOf, kindLine } from '../functions/failure.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { fetchRunInputs } from '../functions/fetch-run.ts';
 import { passShowsNothing } from '../functions/device-runs.ts';
@@ -71,7 +72,8 @@ async function assertEmptyOutput(out: string): Promise<void> {
 export class OperationTimeoutError extends ExitFailure {
   readonly operation: Record<string, unknown>;
   constructor(fact: string, nextAction: string, operation: Record<string, unknown>, exitCode: SysExitCode = SYSEXITS.EX_TEMPFAIL) {
-    super('temporarily_unavailable', fact, nextAction, { exitCode });
+    // The time for a wait is used up. Where the Hub was not to be reached at its end, that is what people are told; else the state of the job in the operation says it.
+    super('temporarily_unavailable', fact, nextAction, { exitCode, ...(exitCode === SYSEXITS.EX_UNAVAILABLE ? { failure: { kind: 'hub_silent' } } : {}) });
     this.operation = operation;
   }
 }
@@ -392,6 +394,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
   } catch (error) {
     const code = clientErrorExitCode(error);
     process.stderr.write(formatClientCallError(error) + '\n');
+    // What a wait that is not over waits for is in the operation. It is no failure.
+    if (!(error instanceof OperationTimeoutError) || error.failure) process.stdout.write(kindLine(failureOf(error)));
     if (error instanceof OperationTimeoutError) process.stdout.write(JSON.stringify(error.operation) + '\n');
     return code;
   }

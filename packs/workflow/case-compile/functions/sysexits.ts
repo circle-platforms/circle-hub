@@ -1,6 +1,7 @@
 import { HubReplyError } from './generated/skills/run-tools/hub-client/index.ts';
 import type { CallErrorCategory as CallErrorCode } from './generated/vocabulary.ts';
 import { CallFailure, callFailureData, type CallFailureFields } from './text.ts';
+import type { Failure } from './failure.ts';
 
 export const SYSEXITS = {
   EX_OK: 0,
@@ -16,13 +17,17 @@ export type SysExitCode = (typeof SYSEXITS)[keyof typeof SYSEXITS];
 
 export interface ExitCallFailureFields extends CallFailureFields {
   exitCode?: SysExitCode;
+  /** What kind of failure it is, by which people are told of it (failure.ts). */
+  failure?: Failure;
 }
 
 export class ExitFailure extends CallFailure {
   readonly exitCode?: SysExitCode;
+  readonly failure?: Failure;
   constructor(category: CallErrorCode, fact: string, next_action: string, fields: ExitCallFailureFields = {}) {
     super(category, fact, next_action, fields);
     this.exitCode = fields.exitCode;
+    if (fields.failure !== undefined) this.failure = fields.failure;
   }
 }
 

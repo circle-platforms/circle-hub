@@ -12,11 +12,14 @@ import { basename, dirname, join } from 'node:path';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { COMMAND_CATALOG, QUOTE } from '../functions/test-support.ts';
 import { caseGroup, frozenRun, writeDownload } from './frozen-run.ts';
+import { assertStepName, commandOf, stageOf, taskOf } from './step-names.ts';
+import { assertScreen, assertStop } from './screen-lines.ts';
 import { parseRunJobs } from '../functions/delivery.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
+import { hostsUnread } from '../tools/open-compile.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
 import { readOpeningBatchRuns, writeBatchRuns } from '../functions/batch-runs.ts';
-import type { WholePlan } from '../functions/whole-run.ts';
+import type { PassedCase, WholePlan } from '../functions/whole-run.ts';
 
 // The worlds made here are written for six subagents at once, said the way Circle is told (decision 265).
 process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = '6';
@@ -36,6 +39,8 @@ const planOf = (k: string, how: string, ir = false) => (ir ? { schema: 'plan-ir@
 const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
 /** What the readers of the jobs say of a workbook that the executor turned down, where the Hub gives no fact. */
 const turnedDown = (outcome: string): { fact: string; next_action: string } => parseRunJobs({ schema: 'run-jobs@1', run: 'x', jobs: [{ job: 'j', verification_run: 'run_01' + 'a'.repeat(24), plan_run: 'run_01' + 'b'.repeat(24), items: ['x'], sha256: 'c'.repeat(64), frozen: false, ended: 'done', outcome, rows: null }] }, 'x')[0]!.missing_facts![0]!;
+/** The recomposition run that a renewal opens, where the manuals or the recomposition pack are new. */
+const renewedRecomposeRunOf = (n: number): string => 'run_01recomposerecompose' + two(n);
 const planRunOf = (n: number, width = 2): string => 'run_01planplanplanplanplan' + String(n).padStart(width, '0');
 const mergeRunOf = (n: number, width = 2): string => 'run_01mergemergemergemerge' + String(n).padStart(width, '0');
 const batchPlanRunOf = (n: number, width = 2): string => 'run_01batchplanbatchplanba' + String(n).padStart(width, '0');
@@ -43,7 +48,7 @@ const batchPlanRunOf = (n: number, width = 2): string => 'run_01batchplanbatchpl
  * What a command of the flow writes: 'state' the state of the compile, 'alone' the state with the run or the round it points at, a tool by its name its own files, and 'reads' nothing that another command writes.
  */
 function kindOf(command: string): string {
-  const [, tool, sub] = /\/tools\/([a-z-]+\.ts)["']?(?: ([a-z-]+))?/.exec(command) ?? [];
+  const [tool, sub] = commandOf(command).split(' ');
   if (tool !== 'pipeline.ts') return tool === 'download-returns.ts' || tool === 'open-merge.ts' ? tool : 'reads';
   return ['resume', 'next', 'stop-case'].includes(sub!) ? 'state' : ['init', 'resume-judge', 'rework', 'apart', 'reopen', 'renew', 'set-aside', 'finish-scope'].includes(sub!) ? 'alone' : sub === 'checkpoint' ? sub : 'reads';
 }
@@ -77,6 +82,8 @@ export interface Options {
   cleanupProbe?: { device: string; bed?: string; command: string };
   intercept?: (tool: string, words: string[], count: number) => Out | Promise<Out | undefined> | undefined;
   gate?: (tool: string, args: string[]) => ToolRun | undefined;
+  /** How long a tool that the pipeline calls takes, in milliseconds of the bench's clock. None takes any time unless a test says so. */
+  takes?: (tool: string, args: string[]) => number;
   writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number, options: { prompt: string; model?: string; maxDurationMs?: number; schema?: object }) => boolean | Promise<boolean>;
   writerResult?: (label: string, start: number, written: boolean) => unknown;
   /** What Circle says when it has no subagent of this type: the call is refused, it does not run and fail. */
@@ -101,6 +108,10 @@ export interface Options {
   meanwhile?: true;
   /** The carried plans whose release does not count under the pack of now: they are audited again. */
   stripped?: (autoid: string) => boolean;
+  /** What the Hub says of the test hosts of the booking that it did not read when a run is opened. */
+  unread?: () => string | undefined;
+  /** The digest of the contract of the executor that a plan run freezes, by the directory it is downloaded into. */
+  rules?: (dir: string) => string;
   /** The version of the pack that runs are opened under now, as the Hub writes it into run.json. */
   pack?: () => string;
   /** The group of a plan run, with the contract, the profile and the inventory it is bound to now: what the executor carries out is read from it. */
@@ -113,10 +124,10 @@ export interface Options {
   /** The line a device answers a case with, in its log and its session. LOG_LINE where nothing is given. */
   says?: (autoid: string) => string | undefined;
   /**
-   * What the workbooks that passed one by one can be put together to for the run of all cases (tools/pipeline.ts, openWhole), by the folders of their returns. Unless a test says so, no two fit into one: then the workbooks are
-   * delivered as they passed, and what a test is about ends with them.
+   * Which batches go into one workbook for the run of all cases (tools/pipeline.ts, openWhole), by their numbers. Unless a test says so, no two fit into one: then each batch runs as a whole and is delivered, and what a test is about ends
+   * with that.
    */
-  whole?: (returns: string[], asked: number) => WholePlan;
+  whole?: (batches: number[], asked: number) => WholePlan;
   /** The executor ends this run at its time limit after so many of its cases: the others have no output. */
   cutAfter?: (run: number, merge: string) => number | undefined;
   /** The cases of a workbook that the Hub was given for the devices, and the rows of a run that is back. */
@@ -179,7 +190,7 @@ export async function makeWorld(options: Options = {}) {
     if (specification !== undefined && kind === 'recompose') {
       await mkdir(join(out, 'sources'), { recursive: true }); await writeFile(join(out, 'sources', 'evidence'), specification);
       await writeJson(join(out, 'references.json'), { run_reference: REFERENCE }); await writeJson(join(out, 'sources.json'), [{ slot: 'evidence', reference: specificationOf(specification), file: 'sources/evidence', media_type: 'text/markdown' }]);
-    } else if (specification !== undefined) await writeJson(join(out, 'sources.json'), [{ slot: 'recomposition_run', reference: REFERENCE, file: null }]);
+    } else if (kind === 'plan' && (specification !== undefined || options.rules)) await writeJson(join(out, 'sources.json'), [...(specification === undefined ? [] : [{ slot: 'recomposition_run', reference: REFERENCE, file: null }]), ...(options.rules ? [{ slot: 'contract', reference: 'src:' + options.rules(out), file: null, sha256: options.rules(out) }] : [])]);
     await writeJson(join(out, 'run.json'), { run, ...(options.pack ? { pack: options.pack() } : {}), ...(options.bound && kind === 'plan' ? { groups: [options.bound()] } : {}), ...(options.quoted ? { root: options.quoted.root } : {}), sources: Object.entries(DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] })) });
   };
 
@@ -187,6 +198,7 @@ export async function makeWorld(options: Options = {}) {
   const inner: RunTool = async (skill, tool, args) => {
     const word = (name: string) => at(args, name)!;
     pipelineCalls.push(skill + '/' + tool + ' ' + args.join(' '));
+    now += options.takes?.(tool, args) ?? 0;
     const gated = options.gate?.(tool, args);
     if (gated) return gated;
     if (tool === 'task-brief.ts') return ok('派发提示 ' + word('--role') + ' ' + word('--case'));
@@ -194,11 +206,11 @@ export async function makeWorld(options: Options = {}) {
     if (tool === 'open-compile.ts') {
       opens++;
       const planRun = planRunOf(opens, digits);
-      await writeJson(word('--out'), record({ plan_run: planRun, plan_record: 'rec:' + 'b'.repeat(64), ...(args.includes('--recompose-run') ? { recompose_run: word('--recompose-run'), recompose_record: word('--recompose-record') } : {}), ...(args.includes('--whole') ? { batches: [{ batch: 1, total: 1, count, cases: allAutoids }] } : {}), ...(args.includes('--autoid') ? { autoid: word('--autoid') } : {}), ...(args.includes('--judge') ? { judge: word('--judge') } : {}), ...(args.includes('--exclude') ? { exclude: word('--exclude').split(',') } : {}) }));
+      await writeJson(word('--out'), record({ builds_unread: options.unread?.(), plan_run: planRun, plan_record: 'rec:' + 'b'.repeat(64), ...(args.includes('--recompose-run') ? { recompose_run: word('--recompose-run'), recompose_record: word('--recompose-record') } : { recompose_run: renewedRecomposeRunOf(opens) }), ...(args.includes('--whole') ? { batches: [{ batch: 1, total: 1, count, cases: allAutoids }] } : {}), ...(args.includes('--autoid') ? { autoid: word('--autoid') } : {}), ...(args.includes('--judge') ? { judge: word('--judge') } : {}), ...(args.includes('--exclude') ? { exclude: word('--exclude').split(',') } : {}) }));
       return ok('就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRun + '，共 ' + count + ' 条用例');
     }
-    if (tool === 'download-run.ts') { await downloadRun(word('--out'), word('--run'), 'plan'); return ok(); }
-    if (tool === 'whole-workbooks.ts') { const returns = word('--returns').split(','); return ok(JSON.stringify(options.whole?.(returns, tally('whole')) ?? { workbooks: returns.map((one) => ({ returns: [one], seconds: 60 })), apart: { rows: true } })); }
+    if (tool === 'download-run.ts') { await downloadRun(word('--out'), word('--run'), skill === 'recompose' ? 'recompose' : 'plan'); return ok(); }
+    if (tool === 'whole-workbooks.ts') { const batches = [...new Set((JSON.parse(word('--cases')) as PassedCase[]).map((one) => one.batch))]; return ok(JSON.stringify(options.whole?.(batches, tally('whole')) ?? { workbooks: batches.map((one) => ({ batches: [one], seconds: 60 })), apart: { rows: true } })); }
     if (tool === 'open-batch.ts' && args.includes('--whole')) return ok(JSON.stringify({ recompose_run: WHOLE_RECOMPOSE_RUN, recompose_record: 'rec:' + 'e'.repeat(64) }));
     // The two runs a batch has of its own from the second batch on: the real tool opens them at the Hub and keeps them beside the open-compile file.
     if (tool === 'open-batch.ts') {
@@ -230,6 +242,7 @@ export async function makeWorld(options: Options = {}) {
     try {
       commands.push(command); labels.push(opts.label ?? '');
       assert.ok(opts.timeout !== undefined && opts.timeout <= 600 && opts.label, 'each command names itself and takes at most what a command may');
+      assertStepName(opts.label);
       const [first, ...rest] = command.split('\n'), heredoc = first!.endsWith(" <<'EOF'");
       const line = first!.replace(/^\(echo [^)]*\) \| /, '');
       const words = wordsOf(heredoc ? line.slice(0, -" <<'EOF'".length) : line);
@@ -256,8 +269,9 @@ export async function makeWorld(options: Options = {}) {
         if (existsSync(out)) return { code: SYSEXITS.EX_TEMPFAIL, output: '已被占用：--out ' + out + ' 已经存在，不覆盖。另给一个新文件名' };
         opens++;
         const judge = at(argv, '--judge'), booking = at(argv, '--booking') ?? BOOKING, product = at(argv, '--product') ?? 'widget', build = at(argv, '--build') ?? 'Fixture_Build_A';
-        await writeJson(out, record({ product, build, booking, plan_run: planRunOf(opens, digits), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(judge ? { judge } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
-        const readySignal = JSON.stringify({ schema: 'open-compile-ready@1', recompose_run: RECOMPOSE_RUN, plan_run: planRunOf(opens, digits) });
+        const unread = options.unread?.();
+        await writeJson(out, record({ builds_unread: unread, product, build, booking, plan_run: planRunOf(opens, digits), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(judge ? { judge } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
+        const readySignal = JSON.stringify({ schema: 'open-compile-ready@1', recompose_run: RECOMPOSE_RUN, plan_run: planRunOf(opens, digits), cases: count, batches: totalBatches, ...(unread === undefined ? {} : { notes: [hostsUnread(unread)] }) });
         return { code: 0, output: [...(options.openNotes?.() ?? []), '就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRunOf(opens, digits) + '，共 ' + count + ' 条用例。\n' + readFileSync(out, 'utf8') + '\n' + readySignal].join('\n') };
       }
       if (tool === 'download-run.ts') { await downloadRun(at(argv, '--out')!, at(argv, '--run')!, words[1]!.includes('/recompose/') ? 'recompose' : 'plan'); return { code: 0, output: JSON.stringify({ run: at(argv, '--run'), written: 3 }) }; }
@@ -405,14 +419,14 @@ export async function makeWorld(options: Options = {}) {
         const made = options.assemble?.({ words: argv, notes }), out = at(argv, '--out')!;
         if (made === undefined || made.code === 0) await mkdir(out, { recursive: true });
         if (made) return { code: made.code, output: made.out };
-        return { code: 0, output: JSON.stringify({ out, totals: { cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'd'.repeat(64), 'delivery_report.md': 'e'.repeat(64) }, runs: argv[argv.indexOf('--runs') + 1]!.split(','), added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '测试脑图共 ' + count + ' 条测试用例：通过 ' + count + ' 条，没有通过 0 条。\n自动化用例 Excel：' + out + '/case.xlsx\n交付报告：' + out + '/delivery_report.md\n测试环境的预订已释放。', message: '交付目录已组好：最后回复原样用 reply，不另加表格或逐条重述', cases: Array.from({ length: count }, (_, n) => ({ autoid: autoidOf(n), status: 'accepted', label: '交付' })) }) };
+        return { code: 0, output: JSON.stringify({ out, totals: { cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'd'.repeat(64), 'delivery_report.md': 'e'.repeat(64) }, runs: argv[argv.indexOf('--runs') + 1]!.split(','), added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '测试脑图共 ' + count + ' 条测试用例：通过 ' + count + ' 条，没有通过 0 条。\n自动化用例 Excel：' + out + '/case.xlsx\n交付报告：' + out + '/delivery_report.md\n测试环境的预订已释放。', message: '交付已完成：报告和自动化用例 Excel 已写好', cases: Array.from({ length: count }, (_, n) => ({ autoid: autoidOf(n), status: 'accepted', label: '交付' })) }) };
       }
       throw new Error('the world has no tool ' + tool);
     } finally { running.splice(running.indexOf(name), 1); }
   };
 
   const agent = async (prompt: string, opts: { agentType?: string; label?: string; phase?: string; schema?: object; model?: string; maxDurationMs?: number }): Promise<unknown> => {
-    const label = opts.label!;
+    const label = taskOf(opts.label!);
     const refusal = options.refuses?.(opts.agentType ?? '', label);
     if (refusal !== undefined) throw new Error(refusal);
     if (opts.agentType === 'failure-attribution:failure-attributor') {
@@ -423,7 +437,7 @@ export async function makeWorld(options: Options = {}) {
     }
     const [kind, k] = label.split(' ') as [string, string];
     assert.equal(opts.agentType, kind === '重组' ? 'case-compile:compile-recomposer' : kind === '编写' ? 'case-compile:compile-writer' : 'case-fidelity:fidelity-auditor');
-    assert.equal(opts.phase, kind); started.push(label);
+    assert.equal(stageOf(opts.phase!), kind); started.push(label);
     const start = started.filter((name) => name === label).length;
     working++; most = Math.max(most, working);
     await new Promise((done) => setTimeout(done, 1));
@@ -445,8 +459,13 @@ export async function makeWorld(options: Options = {}) {
   await mkdir('records', { recursive: true });
   if (options.card !== false) await writeFile('scope.md', '# 使用者原话，由主会话记录\n\n整份脑图。\n');
   const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
-  const source = readFileSync(FLOW, 'utf8'), body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', source.replace(/^export const meta = /, 'const meta = '));
-  return { dir, run: async (args: Record<string, unknown>) => (await body(agent, execute, args, (line: string) => logs.push(line), (title: string, said?: { total?: number }) => { phases.push(title); if (said?.total !== undefined) totals[title] = said.total; })) as Record<string, unknown>, commands, labels, logs, phases, totals, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, exported, most: () => most, source };
+  const source = readFileSync(FLOW, 'utf8'), titles = new Set([...source.slice(0, source.indexOf('\n}\n')).matchAll(/\{ title: '([^']+)' \}/g)].map((m) => m[1]!)), body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', source.replace(/^export const meta = /, 'const meta = '));
+  return { dir, run: async (args: Record<string, unknown>) => {
+    const before = logs.length, result = (await body(agent, execute, args, (line: string) => logs.push(line), (title: string, said?: { total?: number }) => { assert.ok(titles.has(title), title); const stage = stageOf(title); phases.push(stage); if (said?.total !== undefined) totals[stage] = said.total; })) as Record<string, unknown>;
+    assertScreen(logs.slice(before));
+    if (result.status === 'stopped') { assertStop(result); assert.ok(logs.at(-1)!.endsWith(String(result.reason)), 'the screen ends with what the user is told'); }
+    return result;
+  }, commands, labels, logs, phases, totals, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, exported, most: () => most, source };
 }
 
 /** Two commands can run side by side in the one process of a test, and each has an output of its own. */

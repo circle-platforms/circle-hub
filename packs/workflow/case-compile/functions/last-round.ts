@@ -3,6 +3,7 @@
 // looked for it in a file of 23. Of the runs before that one there is a line each.
 import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
 import { searchPattern } from './block-runtime.ts';
+import { rulesSince } from './executor-rules.ts';
 import { failedChecksOfLog, withoutPacked } from './failure-packet.ts';
 import { foundIn, foundSaid, printedUnder, type Found } from './found-count.ts';
 import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
@@ -170,7 +171,7 @@ function clockWords(steps: readonly RunStep[], times: ReadonlyMap<number, number
 export function lastRoundLines({ record, log, sessions = {}, another = false, silent: since = false, asSent = false }: LastRun): string[] {
   const evidence = record.deviceEvidence, plan = record.plan, out: string[] = [];
   if (evidence) {
-    out.push(`## The last run${since ? ' that came to a conclusion' : ''} (round ${record.round}): ${evidence.verdict}`);
+    out.push(`## The last run${since ? ' that came to a conclusion' : ''} (round ${record.round}): ${evidence.verdict}`, ...(record.otherRules ? [rulesSince('this run')] : []));
     if (evidence.notExecuted) out.push(`It was not carried out: ${oneLine(evidence.notExecuted.reason)}`);
     // In a file with the sent plan a step has its place there: counted without the program's own, the first query of one was step 23 here and 24 in the file.
     const steps = (plan ? stepsOf(plan) : []).map((step) => (asSent && !plan!.isBlocks && step.own !== null ? { ...step, own: String(step.at) } : step)), numbers = numbered(log ?? '', steps), failures = failuresOf(log, steps, numbers), failed = new Set(failures.flatMap((one) => one.check ?? []));
@@ -243,8 +244,8 @@ function missedBy(record: PriorRoundRecord, log: string | null): string {
   return [...by].map(([what, texts]) => `; ${what}: ${[...new Set(texts)].join(', ')}`).join('');
 }
 
-/** A run that passed, by how many of the rounds that failed came before it. */
-export interface PassedRun { after: number; plan: string; log: string }
+/** A run that passed, by how many of the rounds that failed came before it. `other_rules`: the executor has published other rules since (executor-rules.ts). */
+export interface PassedRun { after: number; plan: string; log: string; other_rules?: true }
 /** Why a plan that had passed on the device came to a writer: `in`, the returns of the run in which it passed, and what an audit found in it. */
 export interface RefusedPass { in: string; why: string }
 /**
@@ -257,17 +258,19 @@ export function refusedWords(passes: readonly PassedRun[], refused: RefusedPass 
 }
 /**
  * A line for each run before the last: its verdict, what it missed, what was made of it and where it stands. passes: the runs that passed, each in its place among them. refused: the one whose plan an audit sent back.
+ * They stand in the order of time, and behind the last of them that was made under other rules of the executor than it has now this is said once.
  */
 export function earlierRoundLines(rounds: readonly PriorRoundRecord[], logs: ReadonlyArray<string | null> = [], passes: readonly PassedRun[] = [], refused?: RefusedPass): string[] {
-  const passed = (after: number): string[] => {
-    const rows = passes.filter((one) => one.after === after), audit = refusedWords(rows, refused);
-    return rows.length ? [`- Then ${rows.length > 1 ? `${rows.length} runs` : 'a run'} passed on the device: ${rows.map((one) => `[${one.plan ? `plan ${one.plan}, ` : ''}log ${one.log}]`).join(', ')}${audit === null ? '' : `. ${audit}`}`] : [];
-  };
+  const passed = (after: number): Array<{ line: string; older: boolean }> => [true, false].flatMap((older) => {
+    const rows = passes.filter((one) => one.after === after && (one.other_rules === true) === older), audit = refusedWords(rows, refused);
+    return rows.length ? [{ older, line: `- Then ${rows.length > 1 ? `${rows.length} runs` : 'a run'} passed on the device: ${rows.map((one) => `[${one.plan ? `plan ${one.plan}, ` : ''}log ${one.log}]`).join(', ')}${audit === null ? '' : `. ${audit}`}` }] : [];
+  });
   const lines = rounds.map((record, i) => {
     const evidence = record.deviceEvidence;
     const cause = record.attribution?.cause ?? record.attribution?.judged, refused = [...(evidence ? notTaken(evidence).slice(0, 3) : []), ...record.gateRefusals.slice(0, 2).map((row) => `The Hub refused: [${row.code}] ${row.path}: ${clip(oneLine(row.message), 160)}`)];
-    return `- Round ${record.round}: ${evidence?.verdict ?? (record.gateRefusals.length ? 'refused by the Hub' : 'no run')}${missedBy(record, logs[i] ?? null)}${refused.map((text) => `. ${text}`).join('')}${cause ? `. The analysis then: ${clip(oneLine(cause), CAUSE_CHARS)}` : ''} [${[record.planSource && `plan ${record.planSource}`, evidence?.logFile && `log ${evidence.logFile}`, cause && oneLine(cause).length > CAUSE_CHARS + 40 && record.attribution?.sourceFile && `analysis ${record.attribution.sourceFile}`].filter(Boolean).join(', ')}]`;
-  }).flatMap((line, i) => [line, ...passed(i + 1)]);
-  const all = [...passed(0).map((line) => line.replace('Then', 'First')), ...lines];
+    return { older: record.otherRules === true, line: `- Round ${record.round}: ${evidence?.verdict ?? (record.gateRefusals.length ? 'refused by the Hub' : 'no run')}${missedBy(record, logs[i] ?? null)}${refused.map((text) => `. ${text}`).join('')}${cause ? `. The analysis then: ${clip(oneLine(cause), CAUSE_CHARS)}` : ''} [${[record.planSource && `plan ${record.planSource}`, evidence?.logFile && `log ${evidence.logFile}`, cause && oneLine(cause).length > CAUSE_CHARS + 40 && record.attribution?.sourceFile && `analysis ${record.attribution.sourceFile}`].filter(Boolean).join(', ')}]` };
+  }).flatMap((row, i) => [row, ...passed(i + 1)]);
+  const rows = [...passed(0).map(({ line, older }, i) => ({ older, line: i ? line : line.replace('Then', 'First') })), ...lines], last = rows.findLastIndex((row) => row.older);
+  const all = rows.flatMap(({ line }, i) => (i === last ? [line, '- Since then the executor has published other rules.'] : [line]));
   return all.length ? [`## Earlier rounds of this case${rounds.some((record) => record.planSource) ? '\nThe steps of a plan named here stand under slots.plan[0].data of its file.' : ''}`, ...all] : [];
 }

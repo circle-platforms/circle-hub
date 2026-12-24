@@ -6,11 +6,16 @@ import { join } from 'node:path';
 import { canonicalJson } from '../../../packs/workflow/case-compile/functions/canonical-json.ts';
 import { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC, goodData } from '../../../packs/workflow/case-compile/functions/test-support.ts';
 import REQUIREMENTS from '../../../packs/workflow/case-compile/requirements.json' with { type: 'json' };
+import { failureOf, kindLine } from '../../../packs/workflow/case-compile/functions/failure.ts';
+import { requireBearerToken } from '../../../packs/workflow/case-compile/functions/hub-retry.ts';
 import { stopWords } from '../../../packs/workflow/case-compile/functions/stop-words.ts';
 import { contractFixture, writeContractDownload } from '../../../packs/workflow/case-compile/testing/contract-lookup-fixture.ts';
 import { generationFixture } from '../../../packs/workflow/case-compile/testing/workbook.ts';
 import type { CliProbe } from '../verify-tool-cli.ts';
 const sha256 = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+/** pipeline.ts without a key on its standard input ends so, and any other tool as the helper that reads the token says. */
+const NO_KEY = { status: 78, stdout: kindLine({ kind: 'key_missing', key: 'HUB_TOKEN' }) };
+export const NO_TOKEN = { status: 78, stdout: kindLine(failureOf(await requireBearerToken(async () => '').catch((error: unknown) => error))) };
 const RUN_ID = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', RUN_ID_2 = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb';
 const contractBytes = Buffer.from(JSON.stringify(CONTRACT_DOC));
 const profileBytes = Buffer.from(JSON.stringify(PROFILE_DOC));
@@ -211,51 +216,51 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     { argv: ['init', '--recompose-run', 'recompose-run', '--plan-run', 'plan-run', '--open', 'open-compile.json', '--model', 'synthetic-model', '--state', 'pipeline.json'], cwd: dirs.init, subcommand: 'init', stdinValues: [], complete: { status: 0, stderr: '' } },
     {
       argv: ['next', '--state', 'pipeline.json', '--finished', '编写 00', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.next, subcommand: 'next', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [{ label: `00 ${autoid(0)}`, reason: '没有写出 cases/00/plan/00.json' }], queued: 0, all_done: true, message: '就绪 0 条，停下 1 条', pending: { recompose: 0, write: 0, audit: 0 } }), stderr: '' },
-      empty: { status: 78, stdout: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [{ label: `00 ${autoid(0)}`, reason: '没有写出 cases/00/plan/00.json' }], queued: 0, all_done: true, message: '就绪 0 条，停下 1 条', pending: { recompose: 0, write: 0, audit: 0 }, progress: { of: 1, recomposed: 1, written: 0 } }), stderr: '' },
+      empty: NO_KEY,
     },
     {
       argv: ['resume', '--state', 'pipeline.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.resume, subcommand: 'resume', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00'], stopped: [], queued: 0, all_done: true, message: '就绪 1 条', pending: { recompose: 0, write: 0, audit: 0 } }), stderr: '' },
-      empty: { status: 78, stdout: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00'], stopped: [], queued: 0, all_done: true, message: '就绪 1 条', pending: { recompose: 0, write: 0, audit: 0 }, progress: { of: 1, recomposed: 1, written: 1 } }), stderr: '' },
+      empty: NO_KEY,
     },
     { argv: ['position', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.resume, subcommand: 'position', stdinValues: [], complete: { status: 0, stderr: '' } },
     {
       argv: ['collect', '--state', 'pipeline.json', '--out', 'plans', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.collect, subcommand: 'collect', stdinValues: ['synthetic-hub-token'],
       complete: { status: 0, stdout: line({ copied: 1, stopped: [{ autoid: autoid(1), reason: STOPPED }], not_done: [], hosts_unread: ['client-a：Hub 不可达（fetch failed）；检查 --hub 和网络后重跑本工具'] }), stderr: '' },
-      empty: { status: 78, stdout: '' },
+      empty: NO_KEY,
     },
     { argv: ['stop-case', '--state', 'pipeline.json', '--case', '00', '--reason', STOPPED], cwd: dirs.stopping, subcommand: 'stop-case', stdinValues: [], complete: { status: 0, stderr: '' } },
     { argv: ['resume-judge', '--state', 'pipeline.json', '--case', '00'], cwd: dirs.judge, subcommand: 'resume-judge', stdinValues: [], complete: { status: 0, stderr: '' } },
     {
       argv: ['rework', '--state', 'pipeline.json', '--open', 'open-compile.json', '--returns', 'returns-1', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.rework, subcommand: 'rework', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 65, stdout: '' },
-      empty: { status: 78, stdout: '' },
+      complete: { status: 65, stdout: kindLine({ kind: 'fault' }) },
+      empty: NO_KEY,
     },
     {
       argv: ['apart', '--state', 'pipeline.json', '--open', 'open-compile.json', '--unjudged', 'unjudged.json'], cwd: dirs.apart, subcommand: 'apart', stdinValues: [],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00', '01'], stopped: [], queued: 0, all_done: true, message: '第 1 批交给 Hub 检查，两次都没有得到结论，拆开分别检查：第 2 批 1 条（00）、第 3 批 1 条（01）。别的批次不受影响', pending: { recompose: 0, write: 0, audit: 0 } }), stderr: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00', '01'], stopped: [], queued: 0, all_done: true, message: '就绪 2 条', pending: { recompose: 0, write: 0, audit: 0 }, progress: { of: 2, recomposed: 2, written: 2 }, came: [{ what: 'split', batch: 1, parts: [{ batch: 2, cases: 1 }, { batch: 3, cases: 1 }] }] }), stderr: '' },
     },
     {
       argv: ['whole', '--state', 'pipeline.json', '--open', 'open-compile.json', '--end', 'cut', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.apart, subcommand: 'whole', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 65, stdout: '' },
-      empty: { status: 78, stdout: '' },
+      complete: { status: 65, stdout: kindLine({ kind: 'fault' }) },
+      empty: NO_KEY,
     },
     {
       argv: ['reopen', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.reopen, subcommand: 'reopen', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的自动化用例可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('no_session') }] }), stderr: '' },
-      empty: { status: 78, stdout: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的自动化用例可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, progress: { of: 0, recomposed: 0, written: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('no_session') }] }), stderr: '' },
+      empty: NO_KEY,
     },
     {
       argv: ['renew', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.renew, subcommand: 'renew', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
-      complete: { status: 65, stdout: '' },
-      empty: { status: 78, stdout: '' },
+      complete: { status: 65, stdout: kindLine({ kind: 'fault' }) },
+      empty: NO_KEY,
     },
     { argv: ['note', '--dir', 'notes', '--autoid', autoid(0), '--index', '00', '--round', '1', '--returns', 'returns-1', '--result', notePayload], cwd: dirs.note, subcommand: 'note', stdinValues: [], complete: { status: 0, stdout: line({ written: join('notes', '00.json'), autoid: autoid(0), round: 1 }), stderr: '' } },
     { argv: ['checkpoint', '--state', 'pipeline.json', '--result', cpPayload], cwd: dirs.checkpoint, subcommand: 'checkpoint', stdinValues: [], complete: { status: 0, stdout: line({ schema: 'compile-checkpoint@1', written: 'compile-checkpoint.json', node: 'write_cases' }), stderr: '' } },
-    { argv: ['stop', '--state', 'pipeline.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.stop, subcommand: 'stop', stdinValues: ['synthetic-hub-token'], complete: { status: 0, stderr: '' }, empty: { status: 78, stdout: '' } },
+    { argv: ['stop', '--state', 'pipeline.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.stop, subcommand: 'stop', stdinValues: ['synthetic-hub-token'], complete: { status: 0, stderr: '' }, empty: NO_KEY },
     // A folder that holds no compile: nothing is asked of the Hub and nothing moves.
-    { argv: ['inputs', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.aside, subcommand: 'inputs', stdinValues: ['synthetic-hub-token'], complete: { status: 0, stdout: line({ schema: 'compile-inputs@1', changed: [], unknown: [] }), stderr: '' }, empty: { status: 78, stdout: '' } },
+    { argv: ['inputs', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.aside, subcommand: 'inputs', stdinValues: ['synthetic-hub-token'], complete: { status: 0, stdout: line({ schema: 'compile-inputs@1', changed: [], unknown: [] }), stderr: '' }, empty: NO_KEY },
     { argv: ['finish-scope', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.scope, subcommand: 'finish-scope', stdinValues: [], complete: { status: 0, stdout: line({ complete: false }), stderr: '' } },
     { argv: ['set-aside', '--state', 'pipeline.json', '--open', 'open-compile.json'], cwd: dirs.aside, subcommand: 'set-aside', stdinValues: [], complete: { status: 0, stdout: line({ schema: 'compile-set-aside@1', into: null, moved: [] }), stderr: '' } },
     { argv: ['answer', '--file', 'tool-answers/position', '--part', '1'], cwd: dirs.answer, subcommand: 'answer', stdinValues: [], complete: { status: 0, stdout: line(ANSWER_PART), stderr: '' } },
@@ -273,8 +278,8 @@ export async function buildLocalCliProbes(stagedCaseDir: string, workRoot: strin
   await writeFile(join(mergeDir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, ...frozenDocuments, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: 'run_01cccccccccccccccccccccccc', recompose_run: RUN_ID, recompose_record: `rec:${'a'.repeat(64)}`, plan_run: RUN_ID_2 }));
   caseCompile['tools/open-merge.ts'] = [{
     argv: ['--hub', 'https://hub.example.invalid/mcp', '--open', 'open-compile.json', '--plans', 'plans', '--model', 'synthetic-model', '--out', 'merge'], cwd: mergeDir, subcommand: null, stdinValues: ['synthetic-hub-token'],
-    complete: { status: 65, stdout: '' },
-    empty: { status: 78, stdout: '' },
+    complete: { status: 65, stdout: kindLine({ kind: 'fault' }) },
+    empty: NO_TOKEN,
   }];
   const rcWork = join(workRoot, 'rc-local'); await mkdir(rcWork, { recursive: true });
   await writeFile(join(rcWork, 'record.json'), JSON.stringify({ item: 'n/case1', method: { kind: 'declared', text: '合成方法', sources: ['ref'], basis: '合成依据' } }));

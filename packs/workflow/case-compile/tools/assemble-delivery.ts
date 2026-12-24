@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { isRecord, failCall, CallFailure, localMinute } from '../functions/text.ts';
+import { failureOf, kindLine } from '../functions/failure.ts';
 import { answerLine } from '../functions/answer.ts';
 import { authoredWords, citedSpecifications, citedStatements, planOriginal, SPECIFICATION_UNREAD } from '../functions/rework-conflicts.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
@@ -30,10 +31,10 @@ import { readBatchRuns } from '../functions/batch-runs.ts';
 import { keptBooks, passShowsNothing } from '../functions/device-runs.ts';
 import { passesOfFailedPlans, type PassedToo } from '../functions/same-plan.ts';
 import { misreadChecks } from '../functions/host-reply.ts';
-import { GENERATOR_MISMATCH, passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
+import { passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { parsedPlanFile } from './submit-plans.ts';
 import { givenBookingOf, hubTools, NotReady, openedBooking, refusalWords, releaseBooking, type GivenBooking } from './open-compile.ts';
-import { bookingJson, bookingLines, bookingNext, bookingsToSettle, carryOut, decide, inventoryOrDefault, recordReleased, releasedBookings, requireInventories } from '../functions/booking.ts';
+import { bookingJson, bookingLines, bookingsToSettle, carryOut, decide, inventoryOrDefault, nextOf, recordReleased, releasedBookings, requireInventories } from '../functions/booking.ts';
 
 const OPTIONS = { hub: true, runs: true, notes: false, state: false, returns: false, out: true, open: true, recompose: false, name: false, 'keep-input': false, 'keep-booking': false, 'release-booking': false, booking: false, 'booking-acquired': false } as const;
 export const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写；--booking 写这次启动给的预订，--booking-acquired yes 说它是这次启动自己预订的：它不是 --open 的创建运行记录里的那份时，记录里的那份（编译实际测试执行用的）和它都要处理，各按谁预订的来释放，保留和释放的要求对两份都算';
@@ -374,7 +375,7 @@ async function finishedDeliveriesBefore(out: string): Promise<Array<{ name: stri
 }
 /** The failure of a delivery whose generator is not the one that checked the compile, with the finished delivery of this work folder named when there is one: it stays as it was made. */
 async function withFinishedDelivery(error: unknown, out: string | undefined): Promise<unknown> {
-  if (!(error instanceof CallFailure) || error.fact !== GENERATOR_MISMATCH || out === undefined) return error;
+  if (!(error instanceof CallFailure) || failureOf(error).kind !== 'pack_changed' || out === undefined) return error;
   const latest = (await finishedDeliveriesBefore(out)).at(-1);
   return latest === undefined ? error : new CallFailure(error.category, error.fact, `${error.next_action}；这个工作目录里已有完整的交付 ${latest.name}，它不受影响，可以直接用`, { path: error.path, legal_form: error.legal_form });
 }
@@ -730,7 +731,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       return { dispatch, bytes, recipes };
     });
     const delivered = asTheyRan(passedWorkbooks), autoidOfCase = new Map((state?.cases ?? []).map((c) => [c.k, c.autoid] as const));
-    const whole = state?.whole === undefined ? undefined : whyDelivered(state.whole, delivered.length, (k) => { const autoid = autoidOfCase.get(k) ?? k; return `${autoid} ${originals[autoid]?.title || '标题未知'}`; });
+    const whole = state?.whole === undefined ? undefined : whyDelivered(state.whole, delivered.length, (k) => { const autoid = autoidOfCase.get(k) ?? k; return `${autoid} ${originals[autoid]?.title || '标题未知'}`; }, (k) => volumes.some(({ items }) => items.includes(autoidOfCase.get(k) ?? k)));
     for (const { file, bytes, moved } of delivered) { outputs.push({ name: file, bytes }); passLast.push(...moved); }
     if (delivered.length) passFile = { sha256: delivered[0]!.dispatch.sha256 };
     const progress = deliveryEvidence(assembly, [...workbookBindings.values()].flatMap(binding => binding.autoids), volumes);
@@ -981,9 +982,10 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       hints,
       ...(bookingOutcomes.length ? { booking: bookingJson(bookingOutcomes.at(-1)!.settled), bookings: bookingOutcomes.map(({ role, settled }) => ({ role, ...bookingJson(settled) })) } : {}),
       reply: [replyText(out, Object.keys(files), assembly.cases, input), ...bookingLines(bookingOutcomes)].join('\n'),
-      message: [hints.length ? `交付目录还缺 ${hints.length} 项（见 hints）` : '交付目录已组好', ...bookingOutcomes.flatMap(({ settled }) => bookingNext(settled))].join('。'),
+      message: hints.length ? `The delivery is not complete: the report lacks something of ${hints.length} cases (hints)` : 'The delivery is complete: the report and the workbooks are written',
+      ...nextOf(bookingOutcomes),
     }, 'delivery') + '\n');
     return hints.length ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;
-  } catch (error) { process.stderr.write(formatClientCallError(await withFinishedDelivery(error, outDirectory)) + '\n'); return clientErrorExitCode(error); }
+  } catch (error) { process.stderr.write(formatClientCallError(await withFinishedDelivery(error, outDirectory)) + '\n'); process.stdout.write(kindLine(failureOf(error))); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

@@ -3,6 +3,7 @@ import { recompositionRecordOf } from '../functions/late.ts';
 import { fetchLate } from '../functions/refresh-late.ts';
 import { SYSEXITS, ExitFailure, clientErrorExitCode } from '../functions/sysexits.ts';
 import { CallFailure, englishCallError, inEnglish, isRecord, parseCliOptions, jsonSyntaxFact } from '../functions/text.ts';
+import { failureOf, kindLine } from '../functions/failure.ts';
 import { planStateOf } from '../functions/plan-state.ts';
 import { realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -236,7 +237,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const clipped = out.text.length > SHOWN_CHARS;
     process.stdout.write(`${out.itemsCount} 份自动化用例已交给 Hub 做脚本合并\n${out.text.slice(0, SHOWN_CHARS)}\n${clipped ? `Hub 答复共 ${out.text.length} 字符，全文在 ${out.answerPath}，请分段读完\n` : `全文在 ${out.answerPath}\n`}`);
     if (out.skippedLabels.length) process.stdout.write(SKIPPED_NOTE(out.skippedLabels));
+    if (out.failed) process.stdout.write(kindLine({ kind: 'hub_refused' }));
     return out.failed ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;
-  } catch (error) { process.stderr.write(failedHandIn(error)); return clientErrorExitCode(error); }
+  } catch (error) { process.stderr.write(failedHandIn(error)); process.stdout.write(kindLine(failureOf(error))); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

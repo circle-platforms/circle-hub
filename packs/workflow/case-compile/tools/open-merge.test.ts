@@ -13,6 +13,7 @@ import { generationFixture } from '../testing/workbook.ts';
 import { GENERATOR, generateWorkbook } from '../functions/generate.ts';
 import { PlanNotLowered } from '../functions/plan-ir.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
+import type { Failure } from '../functions/failure.ts';
 import { withParts, writeBatchRuns } from '../functions/batch-runs.ts';
 import { INTERNAL, pausedClock, scriptedHub } from '../testing/scripted-hub.ts';
 import { hubTools, type CallTool, type ToolAnswer } from './open-compile.ts';
@@ -108,7 +109,9 @@ async function step(dir: string, connect: () => CallTool, deps: OpenMergeDeps, s
   process.stderr.write = ((text: string) => { err.push(text); return true; }) as typeof process.stderr.write;
   try {
     const code = await main(['--hub', 'http://127.0.0.1:9/mcp', '--open', 'open-compile.json', '--plans', 'plans', '--model', 'synthetic-model', '--out', 'merge', ...more], async () => stdin, connect, deps);
-    return { code, out: out.join(''), err: err.join(''), json: out.join('').trim() ? JSON.parse(out.join('').trim()) : null };
+    // The kind of a failure stands in a line before the answer.
+    const lines = out.join('').split('\n').filter(Boolean), failed = lines[0]?.includes('"tool-failure@1"') ? JSON.parse(lines.shift()!) as Failure : undefined;
+    return { code, err: err.join(''), json: lines.length ? JSON.parse(lines.join('\n')) : null, kind: failed?.kind };
   } finally { process.stdout.write = wOut; process.stderr.write = wErr; process.chdir(cwd); }
 }
 const UPLOADED = said({ call_result: 'ok', acceptance: 'accepted', reference: 'src:' + DIGEST, media_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -117,7 +120,7 @@ const STARTED = said({ call_result: 'ok', record: 'rec:' + 'c'.repeat(64), run: 
 test('a plan that cannot be lowered ends the merge with the place for people and what is wrong with it, which the lowering says in English alone', async () => {
   const problems = [0, 1, 2, 3].map((n) => ({ pointer: `/steps/${n}`, message: `a synthetic fault of the step ${n}` }));
   const refused = await step(await world(), hub({}).connect, { submitPlans: async () => { throw new PlanNotLowered('doc:1', problems); } });
-  assert.deepEqual([refused.code, refused.out, refused.err.trimEnd().split('\n')], [SYSEXITS.EX_DATAERR, '', [
+  assert.deepEqual([refused.code, refused.kind, refused.json, refused.err.trimEnd().split('\n')], [SYSEXITS.EX_DATAERR, 'fault', null, [
     '参数无效：自动化用例文件 doc:1 展开不成要提交的格式，有 4 处问题（/steps/0、/steps/1、/steps/2 等）。请修正自动化用例文件后重试。',
     `Invalid parameters: doc:1 cannot be lowered: ${problems.map((one) => `${one.pointer}: ${one.message}`).join('; ')}. Correct the plan at these places.`,
   ]]);
@@ -186,7 +189,7 @@ test('the start of a merge run that the Hub itself failed to carry out is sent a
   const dir = await world(), clock = pausedClock(), d = makeDeps({ plan: answerOf(ROWS('pending')), merge: answerOf(ROWS('satisfied')) }), h = hub({ upload_file: UPLOADED, start_run: STARTED });
   for (const _step of ['submit_plan', 'build_and_upload_workbook']) assert.equal((await step(dir, h.connect, d.deps)).code, 0);
   const down = await scriptedHub(t, () => INTERNAL), failed = await step(dir, () => hubTools(down.origin, 'synthetic-token-1234'), { ...d.deps, retry: { timing: clock.timing } });
-  assert.deepEqual([failed.code, failed.out, clock.paused, down.starts.length, new Set(down.starts.map((args) => args.client_key)).size], [SYSEXITS.EX_UNAVAILABLE, '', [5_000, 15_000, 45_000], 4, 1]);
+  assert.deepEqual([failed.code, failed.kind, failed.json, clock.paused, down.starts.length, new Set(down.starts.map((args) => args.client_key)).size], [SYSEXITS.EX_UNAVAILABLE, 'hub_failed', null, [5_000, 15_000, 45_000], 4, 1]);
   assert.match(failed.err, /^暂时不可用：Hub 没有做成 start_run 调用：Hub 内部错误/);
   assert.equal((await step(dir, h.connect, d.deps)).json.metadata.merge_run, MERGE);
   assert.equal(h.calls.at(-1)!.args.client_key, down.starts[0]!.client_key);
@@ -370,12 +373,12 @@ test('a merge that comes to nothing says whether the Hub refused the plans and t
     return step(dir, h.connect, d.deps);
   };
   const content = await last(refusing('SUBMISSION_SCHEMA_VIOLATION', '/inputs/workbook')), lease = await last(refusing('LEASE_EXPIRED'));
-  assert.deepEqual([content.code, content.json.error.turned_down, lease.code, lease.json.error.turned_down], [65, true, 65, undefined]);
+  assert.deepEqual([content, lease].map((one) => [one.code, one.json.error.turned_down, one.kind]), [[65, true, 'hub_refused'], [65, undefined, 'booking_over']]);
   // The record of the run is read before the run of a part is opened. No answer, after the retries of the read, is an outage.
   const rows = withParts([{ batch: 1, total: 1, count: 2, cases: ids.slice(0, 2) }], (autoid) => (autoid === ids[0] ? 2 : 3)), dir = await world({ batches: rows, items: 2 }), clock = pausedClock(), { deps } = makeDeps({ plan: '', merge: '' });
   deps.retry = { timing: clock.timing, fetch: async () => { throw new TypeError('fetch failed'); } };
   const away = await step(dir, hub({}).connect, deps, undefined, ['--batch', '2']);
-  assert.deepEqual([away.code, away.json?.error?.turned_down], [69, undefined], away.err);
+  assert.deepEqual([away.code, away.json?.error?.turned_down, away.kind], [69, undefined, 'hub_silent'], away.err);
 });
 
 test('a part of a batch that was taken apart is merged in runs that have its cases alone, whatever run the batch was given with its recomposition', async () => {

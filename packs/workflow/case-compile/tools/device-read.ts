@@ -7,6 +7,7 @@ import { readTokenFromStdin, requireBearerToken } from '../functions/hub-retry.t
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
 import { clip, failCall, isRecord, parseCliOptions } from '../functions/text.ts';
+import { failureOf, kindLine } from '../functions/failure.ts';
 import { whyFile } from '../functions/device-read-lines.ts';
 import { hubTools, NotReady, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
 
@@ -81,6 +82,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     await writeFile(args.out, head + bodyOf(got), { flag: 'wx', mode: 0o600 });
     process.stdout.write(JSON.stringify({ read: true, file: args.out, line, device: args.device, ...sizeOf(got) } satisfies DeviceRead) + '\n');
     return SYSEXITS.EX_OK;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
+  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); process.stdout.write(kindLine(failureOf(error))); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

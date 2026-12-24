@@ -76,33 +76,33 @@ export function installationResults(binding: InstallBinding, rows: readonly JobR
   });
 }
 
+/**
+ * The devices of a booking as the Hub has just read them, by their labels: the build of each, null where the device names none. One that was not read has no row. Null where the answer is of another run, or names a
+ * device twice or one that the booking does not have. Whether any device of the booking has changed (`changed`) is no question here: a test host names no build, so the Hub cannot tell where one is among them.
+ */
+export function readingsOf(fresh: Record<string, unknown> | null, booking: string, held: ReadonlySet<string>): Map<string, string | null> | null {
+  const devices = fresh?.devices;
+  if (fresh?.run !== booking || fresh.schema !== 'run-inputs@1' || !isRecord(devices) || !Array.isArray(devices.now)) return null;
+  const read = new Map<string, string | null>();
+  for (const row of devices.now) {
+    if (!isRecord(row) || typeof row.label !== 'string' || !held.has(row.label) || read.has(row.label)) return null;
+    read.set(row.label, typeof row.build === 'string' && row.build.trim() ? row.build : null);
+  }
+  return read;
+}
+/** What the Hub says of the devices of a booking that it did not read, in its own words for people. */
+export const unreadOf = (fresh: Record<string, unknown> | null): string | undefined => {
+  const reason = isRecord(fresh?.devices) ? fresh.devices.reason : undefined;
+  return typeof reason === 'string' && reason.trim() ? reason.trim() : undefined;
+};
+
 /** No fallback to a registration or to a reading taken before the install. */
 export function verifyInstalledBuild(binding: InstallBinding, fresh: Record<string, unknown> | null): void {
-  const devices = fresh?.devices;
-  const now = isRecord(devices) && Array.isArray(devices.now) ? devices.now : [];
+  // The booking may also include routers, clients and consoles. Only the installer names the devices to switch, and each of them is read now.
+  const read = readingsOf(fresh, binding.booking, new Set(binding.devices.map(device => binding.bed + '/' + device)));
   const missing = binding.targets.filter(device => {
-    const rows = now.filter(row => isRecord(row) && row.label === binding.bed + '/' + device);
-    return rows.length !== 1 || typeof rows[0].build !== 'string' || !sameBuild(rows[0].build, binding.build);
+    const build = read?.get(binding.bed + '/' + device);
+    return typeof build !== 'string' || !sameBuild(build, binding.build);
   });
-  // The booking may also include routers, clients and consoles. Only the installer names the devices to switch.
-  const booked = new Set(binding.devices.map(device => binding.bed + '/' + device));
-  const labels = now.map(row => isRecord(row) ? row.label : undefined);
-  if (fresh?.run !== binding.booking || fresh.schema !== 'run-inputs@1' || !isRecord(devices) || devices.reason ||
-      !buildComparisonAvailable(devices, new Set(binding.targets.map(device => binding.bed + '/' + device))) || missing.length || !uniqueNames(labels) || labels.some(label => !booked.has(label))) {
-    failCall('temporarily_unavailable', `安装后未能确认${(missing.length ? missing : binding.targets).join('、')} 均已运行目标构建 ${binding.build}`, '检查原预订的设备版本读取通道和实际构建');
-  }
-}
-
-/** A device without a product version affects the whole-booking comparison. Callers
- * separately verify run, lease, label uniqueness and a complete reading of every target. */
-export function buildComparisonAvailable(devices: Record<string, unknown>, targets: ReadonlySet<string>): boolean {
-  if (typeof devices.changed === 'boolean') return true;
-  if (devices.changed !== null || !Array.isArray(devices.now) || !devices.now.length) return false;
-  if (devices.sealed === null) {
-    // A reader enabled after booking must supply dated evidence for current readings.
-    return devices.now.every(row => isRecord(row) && typeof row.reference === 'string' &&
-      /^src:[a-f0-9]{64}$/.test(row.reference) && typeof row.observed_at === 'string' && Number.isFinite(Date.parse(row.observed_at)));
-  }
-  return typeof devices.sealed === 'string' && devices.sealed.trim().length > 0 &&
-    devices.now.some(row => isRecord(row) && typeof row.label === 'string' && !targets.has(row.label) && row.build === null);
+  if (missing.length) failCall('temporarily_unavailable', `安装后未能确认${missing.join('、')} 均已运行目标构建 ${binding.build}`, '检查原预订的设备版本读取通道和实际构建');
 }
