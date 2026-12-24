@@ -80,12 +80,6 @@ test('a round in which everything that ran has passed is not the last one while 
   }
 });
 
-test('the row of a case whose plan the program sent once more says so to the analysis of that run', async () => {
-  world({ cases: [c(0, { repeated: true, device_rounds: 1, prior: [{ plans: 'p', returns: 'r' }] }), c(1)] });
-  returns('returns-1', [{ item: autoid(0), verdict: 'fail' }, { item: autoid(1), verdict: 'fail' }]);
-  assert.deepEqual((await ask()).state!.returns.rows.map((row) => row.repeated), [true, undefined]);
-});
-
 // Decision 252: the Hub cuts the batches before the exclusions, so a plan run opened again with exclusions can hold the third batch
 // alone; its plans are judged against that batch's own recomposition run, which the merge finds by the batch number.
 test('a case whose record was being handed in again when the command ended is not at its end', async () => {

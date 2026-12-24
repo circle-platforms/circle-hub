@@ -27,6 +27,11 @@ test('the last run stands step by step under the numbers of the writer\'s own fi
     '4  11 s  SEAT_0.cmd_enable: show widget', '    | as at step 2, but for', '    | w1     4', '    check "hits 9": FAILED', 'At the end the program undid the configuration: no widget', 'Whole files: returns-1/j/cases/c1/log.txt.'].join('\n'));
 });
 
+test('a repeated answer that lost a row stands there whole and is not told as the one before', () => {
+  const lines = lastRoundLines({ log: null, record: record({ steps }, { stepExcerpts: [reply(4, 'show widget', TABLE), reply(6, 'show widget', TABLE.replace('\nw1     3', ''))] }) });
+  assert.deepEqual(lines.slice(lines.findIndex((line) => line.startsWith('4  ')), -2), ['4  SEAT_0.cmd_enable: show widget', '    | name   hits', '    | -----------', '    | pool   up']);
+});
+
 test('a check that the log has no result for is not said to have held, and of a log without a step its end is given', () => {
   const rows = [step(1, 'SEAT_0', 'cmd_enable', 'show widget'), step(2, 'SEAT_0', 'cmd_enable', 'show version'), step(3, 'SEAT_0', 'cmd_enable', 'show pool')], expects = ['w1', '9.9', 'up'].map((text, i) => ({ index: i + 1, text, after: i + 1, summary: '' }));
   const results = (log: string): string[] => lastRoundLines({ log, record: record({ steps: rows, expects }, {}) }).filter((line) => line.includes('check "'));

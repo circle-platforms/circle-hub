@@ -163,6 +163,11 @@
       "size": 1072
     },
     {
+      "path": "functions/analyst-task.ts",
+      "sha256": "69ade8c0ff0e0660a4c32585554bb363d25933c03a30aeb8ccbe3247ff172f5b",
+      "size": 33745
+    },
+    {
       "path": "functions/answer-statuses.ts",
       "sha256": "62ef420304bd2f112bbfeeac562ae68c2e2ab19eea9431807414d34e4fcd9489",
       "size": 3794
@@ -339,13 +344,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "04bce62a78ce660f999b4a7eb3b2a45efd47f311f2d8399ca985c0fed29827f8",
-      "size": 82741
-    },
-    {
-      "path": "functions/device-defect.ts",
-      "sha256": "8ac060faa4c915b18850aa3345d4cd07517619a9453bf3fa1da819934bfdbc39",
-      "size": 14931
+      "sha256": "ddd8c79268688658bfd5eed85dc7c00d5bc76d8e2b3e56d9fdf1199fdf0484cd",
+      "size": 80578
     },
     {
       "path": "functions/device-history.ts",
@@ -394,8 +394,8 @@
     },
     {
       "path": "functions/failure-packet.ts",
-      "sha256": "74742a78c36eedd5195856ae62d65a91e98c44b398fff6d21e8b7bd9c1efb93c",
-      "size": 46288
+      "sha256": "d297be389918475269cd5cd6ee29e1a9ab79250e7ebe8ab62bffe95f1362f3ea",
+      "size": 40185
     },
     {
       "path": "functions/fetch-run.ts",
@@ -534,8 +534,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "c418d93984a8f4d55cdbae3e04344f75d97d90eb98bbbda2d8232a1fbb1cbe83",
-      "size": 7909
+      "sha256": "9a3b56620eb3ddd87fabc5ea35f23ce716a0486aafd8ee1ce20ea7e42f7c785f",
+      "size": 5546
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/last-round.ts",
-      "sha256": "541d72588a08a12a1b76e89f1bef8666a5214ff6127d658c46ba16e99237aa50",
-      "size": 26768
+      "sha256": "60f5f0728d23d68331f51fb3a8c9bd2fe97c157ac65ac3fb055c3079a95a2381",
+      "size": 27135
     },
     {
       "path": "functions/late.ts",
@@ -724,8 +724,8 @@
     },
     {
       "path": "functions/output-trial.ts",
-      "sha256": "5d7a5d1acd150b739b645f7a4e6b39705715796ad11727a464ac45f4237a7c73",
-      "size": 47301
+      "sha256": "bd730be75bf5a0892f00e717d0234cfc9849ac262134610c296ffe77289dc879",
+      "size": 47451
     },
     {
       "path": "functions/package-names.ts",
@@ -739,8 +739,8 @@
     },
     {
       "path": "functions/packet-facts.ts",
-      "sha256": "5067dbee2533a6268227e83c9d8e93956d5d189040d6045ed498a196b2a6efa0",
-      "size": 14590
+      "sha256": "427f65d218f6ade1335bd846e761ee3904648219a2862ff095146fe1875d4e52",
+      "size": 14597
     },
     {
       "path": "functions/partition-route.ts",
@@ -869,8 +869,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "81f33dba351088065c1a7ed53f02d7994a85ec7df8488a887f981c25aaae6959",
-      "size": 152461
+      "sha256": "1d9e4025d68baf42207a8b55a2ea285f6daecc78e91ab17b15fa3cac4c1b1d82",
+      "size": 152534
     },
     {
       "path": "functions/root-cause.ts",
@@ -879,8 +879,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "6f2aeb98dd9d463f2cdbac117ee8129eecd937f80f599f0cda657d36dfa639b6",
-      "size": 57472
+      "sha256": "ac93c1ddea5d6193d5510b805ba07d1f3e53fee12a7c890adb6cafc015894db3",
+      "size": 57074
     },
     {
       "path": "functions/runner-version.ts",
@@ -964,8 +964,8 @@
     },
     {
       "path": "functions/specification.ts",
-      "sha256": "047adfcfc9769d298785d2c88c76847a664cf29093c0728c85ec76ff1bbf44bd",
-      "size": 11136
+      "sha256": "ebe0fa85533de5c3f43ab16c8279561a3c204b6ad5554aecacbecdb54f49f4b5",
+      "size": 12712
     },
     {
       "path": "functions/stop-words.ts",
@@ -974,8 +974,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "edc204cb51624b436afe667a7f791607301443191e04c75a87bfeae08dd80c10",
-      "size": 37374
+      "sha256": "9d1cb46903c3f2e3257753842a855a1ca02a3530069aace93209d5c7c16fa20a",
+      "size": 37284
     },
     {
       "path": "functions/subject.ts",
@@ -1029,8 +1029,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "4bba5ee0f3a89ff1f30b424c7a00dd52004b22bbbe13cf0a8009b56366d4a1ff",
-      "size": 31700
+      "sha256": "eef6e09f6ac127447cf7b5e59386af96f8025c1993268a852ba9cd2dffa04791",
+      "size": 30829
     },
     {
       "path": "policies/dispatch.json",
@@ -1419,8 +1419,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "3ff4d33badec130f141e278519d5cb3dbad30713769a070336510df58b19cb7c",
-      "size": 93132
+      "sha256": "f39ffafa90d29455a4b91b4d97a03f29b7c437e3b279ac514276e3264cfd9dc2",
+      "size": 92748
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1504,8 +1504,8 @@
     },
     {
       "path": "tools/failure-packet-inputs.ts",
-      "sha256": "4a891ed9c488c292acd020510750a0356189d9f0eeabddef15a3ddf08139a774",
-      "size": 21296
+      "sha256": "b795a32b4b69d3a67e46157efc4d84774552851ffa43dee1998a2e49b51c03ef",
+      "size": 20604
     },
     {
       "path": "tools/fetch-run.cli.json",
@@ -1584,8 +1584,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "e4ad78c1e7cd18978d54ef3f7eed02e15dec12f788a33f60ddd4545774e6cb2c",
-      "size": 343597
+      "sha256": "44e853e0ddf4e0e5c93cf3cae35cbcb8a54232a024e22db4ab96169d5e532d2d",
+      "size": 338464
     },
     {
       "path": "tools/plan-fields.md",
@@ -1634,8 +1634,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "c19b9095002c1444db09bf678403a1b43e70302216572de78df5c73ede7ca564",
-      "size": 60994
+      "sha256": "7b52fd8fc5e85c2a601220be9ec15c029df862f3b1f919f50d3bae93075daed4",
+      "size": 66137
     },
     {
       "path": "tools/workspace-path.ts",
@@ -1659,8 +1659,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "d7413b19ebd022bbb27d3e83cb5ae5409f4222c6544b7eb9210b9f60775f7d23",
-      "size": 93885
+      "sha256": "a8185d87998265c88c54010d0a348c9d47605a720586122429377822f060e054",
+      "size": 93506
     }
   ]
 }

@@ -63,9 +63,9 @@ test('a line of a bound specification is kept as its file has it, and one on a c
 });
 
 test('a claim against the device takes the answer by its lines; what does not hold is left out and the conclusion stays', async () => {
-  const claim = { repro: '执行 widget open', expected: '打开成功（原句）', actual: { excerpt: 'E1', from_line: 2, to_line: 2 } };
+  const claim = { repro: '执行 widget open', expected: '打开成功（原句）', actual: { excerpt: 'log', from_line: 2, to_line: 2 } };
   assert.deepEqual((await settleNoteParts({ ...said, defect_candidate: claim }, base)).given.defect_candidate, { repro: claim.repro, expected: '打开成功', actual: '% Unknown command: widget open' });
-  const outside = await settleNoteParts({ ...said, evidence: { excerpt: 'E1', from_line: 2, to_line: 2 }, defect_candidate: { ...claim, actual: { excerpt: 'E1', from_line: 9, to_line: 9 } } }, base);
+  const outside = await settleNoteParts({ ...said, evidence: { excerpt: 'log', from_line: 2, to_line: 2 }, defect_candidate: { ...claim, actual: { excerpt: 'log', from_line: 9, to_line: 9 } } }, base);
   assert.deepEqual([outside.given, outside.left.length], [{ ...said, evidence: '% Unknown command: widget open' }, 1]);
   const both = await settleNoteParts({ ...said, defect_candidate: claim, author_conflict: { author: LINES.all[1], manual, reference: REF } }, base);
   assert.deepEqual([both.given, both.left.length], [said, 2], 'a conclusion that lays it on both lays it on neither');

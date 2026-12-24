@@ -13,7 +13,7 @@ import type { RunChecks } from './plan-ir.ts';
 import type { AllowedCall } from './profile.ts';
 import type { PriorAttributionItem, PriorRoundRecord } from './rework-history.ts';
 import { scriptGuideLines } from './script-method.ts';
-import { commandPassages, specificationLines, type Specification } from './specification.ts';
+import { commandWords, specificationLines, type Specification } from './specification.ts';
 import { quotedPath } from './subagent-roles.ts';
 import { wrapProseLine } from './text.ts';
 
@@ -122,18 +122,9 @@ function entryOf(knowledge: BriefKnowledge | null, reference: string): BriefNode
 /** The specifications, and what they say of the commands the recomposition names: neither the command tree nor the manual tells what the columns of an output mean. */
 function specificationPart({ specifications, knowledge }: WriterTaskInput, commands: readonly string[]): string[] {
   if (!knowledge) return [];
-  const quotes = specifications.flatMap(({ path, text }) => {
-    const passages = text === null ? null : commandPassages(text, knowledge), lines = text?.split(/\r\n|\n|\r/) ?? [];
-    return [...new Set(commands)].flatMap((command) => (passages?.get(command) ?? []).slice(0, 1).map((passage) => ({ command, path, ...passage, rows: lines.slice(passage.from - 1, passage.to) })));
-  });
   const files = specificationLines(specifications, [], knowledge).map((line) => specifications.reduce((text, one) => text.replace(one.reference, shortReference(one.reference)), line));
-  return [...files, ...quotes.slice(0, PASSAGES).flatMap(({ command, path, from, to, rows }) => {
-    let size = 0;
-    const said = rows.map((line) => line.replace(/\s+/g, ' ').trimEnd()).filter((line) => /[\p{L}\p{N}]/u.test(line)), kept = said.filter((line) => (size += line.length) <= PASSAGE_CHARS);
-    return [`On \`${wordsOf(command)}\`, ${path} lines ${from}-${to}${kept.length < said.length ? ', the first of them' : ''}:`, ...kept.map((line) => `  ${line}`)];
-  })];
+  return [...files, ...commandWords(specifications, commands, knowledge, PASSAGES, PASSAGE_CHARS)];
 }
-const wordsOf = (command: string): string => decodeURIComponent(command.split('/').slice(2).join(' '));
 
 /** The command lines of an example in the manual: what stands behind the prompt of a device. */
 const examples = (text: string): string[] => text.split('\n').flatMap((line) => /^\s*\S{1,40}(?:\([\w-]+\))?[#>]\s*(\S.*)$/.exec(line)?.[1] ?? []);

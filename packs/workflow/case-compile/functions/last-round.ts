@@ -1,4 +1,4 @@
-// The runs of a case before this one, for the writer of its next plan. The last one is given step by step: what was sent, when, and what came back, with the numbers the
+// The runs of a case, for the writer of its next plan and for the analysis of its last run (analyst-task.ts). For the writer the last one is given step by step: what was sent, when, and what came back, with the numbers the
 // steps have in the writer's own file. In the drafts of one compile the plan that was sent held up to 26 steps the program had added, and a writer that was told of "step 46"
 // looked for it in a file of 23. Of the runs before that one there is a line each.
 import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
@@ -13,9 +13,9 @@ import { MISSING_STEP_TRUNCATION_MSG, PRINTED_NOTHING_MSG, type DeviceReturnEvid
 
 const COMMAND_CHARS = 220, REPLY_LINES = 30, REPLY_CHARS = 2_600, LINE_CHARS = 260, SECTION_CHARS = 9_000, CAUSE_CHARS = 220, CUT_LINES = 4;
 /** Not cut for less than the note on the cut takes: "1 more characters" stood where one character was left out. */
-const clip = (text: string, chars: number): string => (text.length > chars + 40 ? `${text.slice(0, chars)}... (${text.length - chars} more characters)` : text);
-const clipMiddle = (text: string, chars: number): string => (text.length > chars + 40 ? `${text.slice(0, Math.floor(chars * 0.65))} ... ${text.slice(-Math.floor(chars * 0.35))}` : text);
-const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+export const clip = (text: string, chars: number): string => (text.length > chars + 40 ? `${text.slice(0, chars)}... (${text.length - chars} more characters)` : text);
+export const clipMiddle = (text: string, chars: number): string => (text.length > chars + 40 ? `${text.slice(0, Math.floor(chars * 0.65))} ... ${text.slice(-Math.floor(chars * 0.35))}` : text);
+export const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 /** A command as it was sent, a name of an exact length by the placeholder it was made from: one that is copied by hand goes wrong unnoticed. */
 const commandText = (line: string): string => clipMiddle(collapseText(oneLine(withoutPacked(line))).text, COMMAND_CHARS);
 
@@ -53,7 +53,7 @@ const STEP_LINE = /^(\d{4}-\d\d-\d\d) (\d\d):(\d\d):(\d\d)\S* #{3,}\s+step(\d+):
  * The steps by the number the runner gives them, each with the second it began at, counted from the first line of a step in the log. The runner counts the checks too, one of its own for each
  * cell that is taken, and its first step has the number 2. Where it counts in another way, nothing is said rather than what belongs to another step.
  */
-function numbered(log: string, steps: readonly RunStep[]): Map<number, { step: RunStep; began: number }> {
+export function numbered(log: string, steps: readonly RunStep[]): Map<number, { step: RunStep; began: number }> {
   const seen = new Map<number, number>(), found = new Map<number, { step: RunStep; began: number }>();
   for (const line of log.split('\n')) { const hit = STEP_LINE.exec(line); if (hit && !seen.has(Number(hit[5]))) seen.set(Number(hit[5]), Date.parse(`${hit[1]}T${hit[2]}:${hit[3]}:${hit[4]}Z`) / 1000); }
   let number = 2;
@@ -68,13 +68,13 @@ const textOf = (check: PlanExpectSummary): string => check.text || check.quoteTe
 /** What the log names a check by: its text, with the count where it asks for one, or the pattern of the number that it wants beside the text. */
 const loggedAs = (check: PlanExpectSummary): string => words(numberCheck(check) ? searchPattern({ text: textOf(check), operator: check.op, min: check.min, max: check.max }) : textOf(check)) + (check.count === undefined ? '' : ` ${check.count} times`);
 /** What a check looks for: its text, cut short where that is asked for, and how often, or the number beside it. */
-const looksFor = (check: PlanExpectSummary, chars = Infinity): string => { const text = JSON.stringify(clip(textOf(check), chars)), number = numberCheck(check); return number ? numberSaidEnglish(number, text) : check.count === undefined ? text : `${text} ${check.count} time${check.count === 1 ? '' : 's'}`; };
-const saysOf = (check: PlanExpectSummary): string => `${check.op === 'not_found' ? 'absence of ' : ''}${looksFor(check)}`;
+export const looksFor = (check: PlanExpectSummary, chars = Infinity): string => { const text = JSON.stringify(clip(textOf(check), chars)), number = numberCheck(check); return number ? numberSaidEnglish(number, text) : check.count === undefined ? text : `${text} ${check.count} time${check.count === 1 ? '' : 's'}`; };
+export const saysOf = (check: PlanExpectSummary): string => `${check.op === 'not_found' ? 'absence of ' : ''}${looksFor(check)}`;
 
 /** n and lines: the number of the check in the log, and the lines that name it there. */
 export interface Failure { n: number; lines: readonly number[]; text: string; present: boolean; step: RunStep | null; check: PlanExpectSummary | null; command: string | null; late?: string }
 /** The checks that failed, each at the step it follows. The runner names no command with a check, and one text can be checked at several steps: the number of the last step before it tells which. */
-function failuresOf(log: string | null, steps: readonly RunStep[], numbers = numbered(log ?? '', steps)): Failure[] {
+export function failuresOf(log: string | null, steps: readonly RunStep[], numbers = numbered(log ?? '', steps)): Failure[] {
   const taken = new Set<PlanExpectSummary>();
   return failedChecksOfLog(log ?? '').checks.map((row) => {
     const present = row.check === 'unexpected_text_found', text = words(row.expected);
@@ -100,11 +100,11 @@ const PASSED_LINE = /#{2,}\s*Success Num\s*(\d+)\s*:/g;
  * Whether the log has a result for every check of the plan, and each failure is laid to its check. A run that broke off says nothing of the checks behind the break: told as held, they
  * would send the next writer away from them.
  */
-const allTold = (log: string, steps: readonly RunStep[], failures: readonly Failure[]): boolean =>
+export const allTold = (log: string, steps: readonly RunStep[], failures: readonly Failure[]): boolean =>
   new Set([...log.matchAll(PASSED_LINE)].map((hit) => hit[1])).size + failures.length >= steps.reduce((sum, step) => sum + step.checks.length + (step.cell === null ? 0 : 1), 0)
   && failures.every((one) => one.check !== null || (one.step !== null && one.step.cell !== null));
 
-const excerptOf = (step: RunStep, excerpts: readonly StepDeviceExcerpt[], blocks: boolean): StepDeviceExcerpt | undefined =>
+export const excerptOf = (step: RunStep, excerpts: readonly StepDeviceExcerpt[], blocks: boolean): StepDeviceExcerpt | undefined =>
   excerpts.find((one) => (blocks ? one.label === `Block ${step.at} ${step.name}` : one.stepIndex === step.at));
 /** What came back, without the echo of the command and without empty lines. */
 const replyOf = (excerpt: StepDeviceExcerpt): string[] => (excerpt.excerpt ?? '').split('\n').slice(excerpt.commandText.startsWith('write ') ? 0 : 1).map((line) => line.trimEnd()).filter((line) => line.trim() !== '');
@@ -143,14 +143,15 @@ function clearedBehind(log: string, undo: readonly RunStep[]): string[] {
   return last < 0 ? [] : [...new Set(sent.slice(last + 1))];
 }
 /** The commands the device did not take, those the executor sends of itself left out: at which prompt, and what it said. */
-const notTaken = (evidence: DeviceReturnEvidence): string[] => [
+export const notTaken = (evidence: DeviceReturnEvidence): string[] => [
   ...evidence.syntaxRejected.filter((one) => !one.runner_own).map((one) => `The device rejected as a syntax error: ${[one.prompt, commandText(one.command)].filter(Boolean).join(' ')}${one.token ? ` (it stopped at ${one.token})` : ''}`),
   ...evidence.executionRefused.filter((one) => !one.runner_own).map((one) => `The device refused: ${[one.prompt, commandText(one.command)].filter(Boolean).join(' ')} (it said ${clip(oneLine(one.reply.join(' ')), 200)})`)];
 
-const CELL_RULES = ['blocks[].table', 'blocks[].column', 'blocks[].select'] as const;
+/** How the executor takes a cell, in the words of the notes on the fields of a plan. The runner says of it only that a cell was not taken: two writers read 90,000 characters of this pack each to learn what it means. */
+export const CELL_RULE = `How a cell is taken: ${(['blocks[].table', 'blocks[].column', 'blocks[].select'] as const).map((field) => NOTES.notes[field]).join('. ')}.`;
 /** Lines of the evidence that are told in another place: the checks, and what the device did not take. */
-const OWN_LINES = /Fail Num|check point num|^(?:syntax_rejected|execution_refused)\[/;
-const passLine = (evidence: DeviceReturnEvidence): string | null => (evidence.passReview ? `${evidence.passReview.where}: ${evidence.passReview.line}`.trim() : null);
+export const OWN_LINES = /Fail Num|check point num|^(?:syntax_rejected|execution_refused)\[/;
+export const passLine = (evidence: DeviceReturnEvidence): string | null => (evidence.passReview ? `${evidence.passReview.where}: ${evidence.passReview.line}`.trim() : null);
 
 /** sessions: what was returned of each session, by its name. another: the writer's file holds another plan than the one that ran, so the numbers of its steps are not those of the run. */
 export interface LastRun { record: PriorRoundRecord; log: string | null; sessions?: Readonly<Record<string, string>>; another?: boolean }
@@ -177,8 +178,7 @@ export function lastRoundLines({ record, log, sessions = {}, another = false }: 
       const what = check ? `step ${step!.own ?? step!.name}, ${saysOf(check)}` : cells.length ? `step ${step?.name ?? cells.map((one) => one.name).join(' or ')}: the executor did not get exactly one cell` : `${JSON.stringify(text)}${command ? `, after ${clipMiddle(command, 120)}` : ''}`;
       return `- ${what}${had && `: ${had}`}${late === undefined ? '' : `. The text it was given is the reply to an earlier command of this host (${clip(oneLine(late), 100)}): that command did not end within its timeout, and this check says nothing of the device`}`;
     }));
-    // The runner says of it only that a cell was not taken, in its own words: two writers read 90,000 characters of this pack each to learn what they mean.
-    if (unread.length) out.push(...[...new Set(unread)].map((step) => `  ${step.name} asked for ${step.cell}`), `  How a cell is taken: ${CELL_RULES.map((field) => NOTES.notes[field]).join('. ')}.`);
+    if (unread.length) out.push(...[...new Set(unread)].map((step) => `  ${step.name} asked for ${step.cell}`), `  ${CELL_RULE}`);
     out.push(...notTaken(evidence).map((text) => `- ${text}`));
     for (const line of evidence.anomalyLines) if (!OWN_LINES.test(line) && line !== passLine(evidence)) out.push(`- A line that counts as a failure: ${clip(oneLine(line), 300)}`);
     if (evidence.passReview) out.push(`- The run counts as failed for this line of ${evidence.passReview.where}: ${clip(oneLine(evidence.passReview.line), 300)}`);
@@ -198,7 +198,8 @@ export function lastRoundLines({ record, log, sessions = {}, another = false }: 
         if (excerpt?.found) {
           const reply = replyOf(excerpt), key = `${step.call} ${step.line}`, same = reply.length > 1 ? before.find((one) => one.reply.join('\n') === reply.join('\n')) : undefined;
           const had = same ?? before.findLast((one) => one.key === key), fresh = had ? reply.filter((line) => !had.reply.includes(line)) : reply;
-          if (had && reply.length && fresh.length <= reply.length / 2) rows.push(fresh.length ? `    | as at step ${had.step.own}, but for` : `    | as at step ${had.step.own}`, ...shown(fresh).map((line) => `    | ${line}`));
+          // A row that stood there and is gone would be told as still there.
+          if (had && reply.length && fresh.length <= reply.length / 2 && had.reply.filter((line) => !reply.includes(line)).length <= fresh.length) rows.push(fresh.length ? `    | as at step ${had.step.own}, but for` : `    | as at step ${had.step.own}`, ...shown(fresh).map((line) => `    | ${line}`));
           else rows.push(...shown(reply).map((line) => `    | ${line}`));
           if (reply.length && !same) before.push({ step, key, reply });
         } else if (excerpt?.missingNotice && !step.wait) {

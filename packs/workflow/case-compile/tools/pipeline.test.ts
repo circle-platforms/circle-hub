@@ -1381,100 +1381,16 @@ test('a writer whose call ended without a hand-back is judged by the file it lef
   await assert.rejects(next(half.state, '审计 00', gates(half.t.run), false, fact), /标签 审计 00 对不上/);
 });
 
-/**
- * Two cases whose analyses blame the device: each looks for a limit that the window does not have. That of the second (01) stands in the words of its author, that of the third (02) in its plan alone.
- * `back` puts the run of those that are ready into the directory of a round, with `row` in the result of the second.
- */
-async function deviceBlamed(more?: (tool: string) => ToolRun | undefined) {
-  const words = ['把上限改为 17000 后查看窗口', '显示上限 17000'], node = (path: string, children: string[], statement: string) => ({ path, children: children.map((name) => ({ name, path: `${path}/${name}` })), entries: [{ statement, reference: `tree:${'a'.repeat(64)}${path}@${'b'.repeat(64)}` }] });
-  const plan = (index: string, limit = '17000') => JSON.stringify({ item: `doc:${index}`, plan_run: OPEN.plan_run, handling: 'plan', slots: { plan: [{ text: '合成', data: { bucket: 'bed', blocks: [], replacements: [], expects: [], steps: [`widget limit ${limit}`, 'show widget'].map((line) => ({ object: 'seat1', method: 'cmd', args: [line], keywords: {} })) } }] } });
-  const log = (minute: number, port: number, asks: string) => ['***********************    case discription    ***********************', '#######   step2: set up', 'seat1 - sends command in config: widget limit 17000', '#######   step3: read', 'seat1 - sends command in enable: show widget', `#### Fail Num 1: fail to find ${asks} in: `, 'show widget', 'limit 16384', `client 192.0.2.1 ${port}`, 'DEMO#', '################# The failed check point num:   1   ####', `#### Fail Num 1: fail to find: ${asks}`].map((line) => `2026-12-19 08:${minute}:07 ${line}`).join('\n');
-  const { state, t, uncarried } = await afterDevice(([a]) => [{ item: a, verdict: 'pass' }], { more }), [, b, c] = state.cases as [CaseState, CaseState, CaseState];
-  const back = async (dir: string, round: number, minute: number, row: Record<string, unknown> = {}) => {
-    const failed = [b, c].filter((one) => one.stage === 'ready');
-    await mkdir(join(dir, 'returns-1', 'job'), { recursive: true }); await mkdir(join(dir, 'plans-1'), { recursive: true }); await mkdir(join(dir, 'notes'), { recursive: true });
-    for (const [n, one] of failed.entries()) {
-      await writeFile(join(dir, 'returns-1', 'job', `${one.k}.txt`), log(minute + n, 40_000 + minute, one.k === '01' ? '17000' : '18000')); await writeFile(join(dir, 'plans-1', `${one.k}.json`), plan(one.k)); await writeFile(join('cases', one.k, 'ready', `${one.k}.json`), plan(one.k));
-      await writeFile(join(dir, 'notes', `${one.k}.json`), JSON.stringify({ round, cases: { [one.autoid]: { round, judged: '合成', remedy: '合成', attribution: 'target_side' } } }));
-    }
-    await writeFile(join(dir, 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [...(round === 1 ? [{ item: state.cases[0]!.autoid, verdict: 'pass' }] : []), ...failed.map((one) => ({ item: one.autoid, verdict: 'fail', log: `job/${one.k}.txt`, ...(one === b ? row : {}) }))] }] }));
-    for (const name of ['items', 'knowledge']) await mkdir(join(state.plan_dir, name), { recursive: true });
-    await writeFile(join(state.plan_dir, 'items', '01.json'), JSON.stringify({ id: 'doc:01', fields: { autoid: b.autoid, title: '合成', steps: [{ text: words[0], expected: [words[1]] }] } }));
-    await writeFile(join(state.plan_dir, 'knowledge', 'nodes.jsonl'), [{ schema: 'run-knowledge@1', root: 'a'.repeat(64) }, node('/commands', ['show', 'widget'], ''), node('/commands/show', ['widget'], ''), node('/commands/show/widget', [], 'show widget'), node('/commands/widget', [], 'widget limit <int>')].map((one) => JSON.stringify(one)).join('\n') + '\n');
-    await writeFile('pipeline.json', JSON.stringify(state));
-  };
-  state.confirms_defects = true;
-  await writeFile('open-compile.json', JSON.stringify(OPENED));
-  await back('.', 1, 10);
-  const first = () => rework(state, OPENED, 'returns-1', 'notes', gates(t.run)), second = () => rework(state, { ...OPENED, plan_run: state.plan_run }, join('rework-2', 'returns-1'), join('rework-2', 'notes'), gates(t.run));
-  return { state, t, uncarried, b, c, words, back, first, second };
-}
-
-test('a finding against the device whose expected value the author wrote sends the plan once more without a writer, and the same answer in that run ends the case for a ruling; without a source the case is written again', async () => {
-  const { t, b, c, words, back, first, second } = await deviceBlamed(), step = await first();
-  assert.deepEqual([step.carried, step.reworked, b.repeated, b.device_rounds, b.prior], [['01'], ['02'], true, 1, [{ plans: join('rework-2', 'prior-plans'), returns: 'returns-1', notes: 'notes', attribution: 'target_side' }]]);
-  assert.match(step.message, /1 条的失败分析归为设备的问题，原样再执行一次来确认（01）/);
-  Object.assign(c, { stage: 'excluded', excluded: '合成' });
-  await back('rework-2', 2, 40);
-  await second();
-  assert.deepEqual([b.stage, b.excluded, b.defect?.expected, b.defect?.source, b.defect?.returns], ['excluded', CLOSING.device_defect, ['17000'], { from: 'author', words: words[1] }, ['returns-1', join('rework-2', 'returns-1')]]);
-  assert.equal(t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write') && call.args.includes(b.autoid)).length, 0, 'no writer was asked for it');
-});
-
-test('without the comparison with cases that passed, a finding against the device ends no case and sends no plan once more: the case goes to a writer as long as it has rounds', async () => {
-  const { state, b, back, first, second } = await deviceBlamed(); delete state.confirms_defects;
-  const step = await first();
-  assert.deepEqual([step.reworked, b.repeated, b.stage], [['01', '02'], undefined, 'writing']);
-  for (const one of state.cases) if (one.stage === 'writing') one.stage = 'ready';
-  await back('rework-2', 2, 40); await second();
-  assert.deepEqual([b.stage, b.defect], ['writing', undefined]);
-});
-
-test('a plan is no longer one that the program sent once more when the case passes, or when it goes to a writer because the checks of the new run send it back or its second run does not confirm the finding', async () => {
-  // Its audit does not hold in the new run: the plan is looked at again, and runs as it was where the checks take it.
-  for (const [takes, stage] of [[true, 'ready'], [false, 'writing']] as const) {
-    const one = await deviceBlamed((tool) => (tool === 'check-plan.ts' && !takes ? { code: 65, stdout: '', stderr: '合成：缺少一步' } : undefined));
-    one.uncarried.push('01');
-    assert.deepEqual([(await one.first()).message.includes('原样再执行一次来确认（01）'), one.b.repeated, one.b.stage], [takes, takes || undefined, stage]);
-  }
-  const unreached = { verdict: 'none', not_executed: { aborted_by: { item: 'another', step: 3 } }, report_check: { resolved: false } };
-  for (const [row, stage, repeated] of [[{ verdict: 'pass' }, 'ready', undefined], [unreached, 'ready', true], [{ syntax_rejected: [{ command: 'show widget' }] }, 'writing', undefined]] as const) {
-    const { b, c, back, first, second } = await deviceBlamed();
-    await first(); c.stage = 'ready';
-    await back('rework-2', 2, 40, row); await second();
-    assert.deepEqual([b.stage, b.repeated], [stage, repeated], JSON.stringify(row));
-  }
-  // A pack is published before that run, or after it and before anything has read it.
-  for (const [row, repeated] of [[null, true], [{ verdict: 'pass' }, undefined]] as const) {
-    const { state, t, b, c, back, first } = await deviceBlamed();
-    await first(); if (row) { c.stage = 'ready'; await back('rework-2', 2, 40, row); }
-    await renew(state, { ...OPENED, plan_run: state.plan_run }, {}, gates(t.run));
-    assert.deepEqual([b.stage, b.repeated], ['ready', repeated], JSON.stringify(row));
-  }
-});
-
-test('what the author wrote is read from the item of the case itself, also where the run it failed in counts the cases in another way', async () => {
-  const { state, t, b, c, words, back } = await deviceBlamed(), now = `run_01${'b'.repeat(24)}`;
-  // It failed before the round was opened anew. In the run of then its number is 00, and another case has the one it has now.
-  Object.assign(state, { plan_history: [{ run: state.plan_run, dir: 'plan-run' }], plan_run: now, plan_dir: join('reopen-1', 'plan-run') });
-  await back('reopen-1', 1, 40); await writeFile(join('reopen-1', 'open-compile.json'), JSON.stringify({ ...OPENED, plan_run: now }));
-  const itemOf = (index: string, id: string, autoid: string, expected: string) => writeFile(join('plan-run', 'items', `${index}.json`), JSON.stringify({ id, fields: { autoid, title: '合成', steps: [{ text: '查看窗口', expected: [expected] }] } }));
-  await itemOf('00', 'doc:01', b.autoid, '与实际一致'); await itemOf('01', 'doc:07', 'another', words[1]!);
-  await writeFile(join('reopen-1', 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [{ item: state.cases[0]!.autoid, verdict: 'pass' }, { item: c.autoid, verdict: 'fail', log: 'job/02.txt' }] }] }));
-  b.failed_in = 'returns-1'; await writeFile('pipeline.json', JSON.stringify(state));
-  const step = await rework(state, { ...OPENED, plan_run: now }, join('reopen-1', 'returns-1'), join('reopen-1', 'notes'), gates(t.run));
-  assert.deepEqual([step.reworked, b.repeated], [['01', '02'], undefined], 'nobody but the author of the other case wrote the number');
-});
-
-test('a finding against the device is not looked into where the device refused a command of the plan, and where what it is held against cannot be read the cases go on as any other', async () => {
-  for (const [key, refusal] of [['syntax_rejected', { command: 'widget limitt 17000' }], ['execution_refused', { command: 'widget limit 17000', reply: ['合成拒绝'] }]] as const) {
-    const { b, back, first } = await deviceBlamed();
-    await back('.', 1, 10, { [key]: [refusal] });
-    assert.deepEqual([(await first()).reworked, b.repeated], [['01', '02'], undefined], key);
-  }
-  const { state, b, first } = await deviceBlamed();
-  await writeFile(join(state.plan_dir, 'knowledge', 'nodes.jsonl'), '{');
-  assert.deepEqual([(await first()).reworked, b.review?.at(-1)], [['01', '02'], '失败分析把原因归为“设备的问题”，程序没有读全检查它要用的记录，按没有检查的处理']);
+test('a finding against the device ends no case: one that its analyses lay on the device in two rounds goes to a writer each time, as long as it has rounds', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), b = state.cases[1]!;
+  const blamed = async (dir: string, round: number): Promise<void> => { await mkdir(join(dir, 'notes'), { recursive: true }); await writeFile(join(dir, 'notes', '01.json'), JSON.stringify({ round, cases: { [b.autoid]: { round, judged: '合成', remedy: '合成', attribution: 'target_side' } } })); };
+  await blamed('.', 1);
+  assert.deepEqual([(await rework(state, OPENED, 'returns-1', 'notes', gates(t.run))).reworked, b.stage], [['01'], 'writing']);
+  b.stage = 'ready';
+  await mkdir(join('rework-2', 'returns-1'), { recursive: true }); await writeFile(join('rework-2', 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [{ item: b.autoid, verdict: 'fail' }] }] }));
+  await blamed('rework-2', 2);
+  const again = await rework(state, { ...OPENED, plan_run: state.plan_run }, join('rework-2', 'returns-1'), join('rework-2', 'notes'), gates(t.run));
+  assert.deepEqual([again.reworked, b.stage, b.device_rounds, b.prior?.map((one) => one.attribution)], [['01'], 'writing', 2, ['target_side', 'target_side']]);
 });
 
 test('a run whose failed checks were all given the replies of other host commands takes no device round, and the same plan may run again; one check that read its own reply makes it a round', async () => {

@@ -426,20 +426,20 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       if (failsBusiness(autoid, 'invalid_analysis')) return { judged: '合成失败分析', remedy: ' ' };
       if (failsBusiness(autoid, 'misquoted_analysis')) {
         const beyond = readFileSync(newest, 'utf8').split('\n').length + 1;
-        return { judged: '合成失败分析', cause: '合成原因', root_cause: '合成的根本原因。', remedy: '合成修正', evidence: { excerpt: 'E1', from_line: beyond, to_line: beyond } };
+        return { judged: '合成失败分析', cause: '合成原因', root_cause: '合成的根本原因。', remedy: '合成修正', evidence: { excerpt: 'log', from_line: beyond, to_line: beyond } };
       }
-      // handed back as a real analysis does since decision 263: the line of the runner log by its number (E1 of the task file), and the program takes the text
+      // handed back as a real analysis does since decision 263: the line of the log by its number, and the program takes the text
       if (options.conflict) {
         const step = options.cases.find((one) => one.autoid === autoid)!.step ?? GOOD_STEP, entry = citedEntry(join(folder, state().plan_dir), step)!;
-        return { judged: '测试用例与手册说法相反（模型的判断，未经确认）', cause: '合成：作者的步骤和手册条目不一致', root_cause: '合成的手册不允许这个取值。', remedy: '由作者或用户裁定', attribution: 'author_input', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 }, author_conflict: { author: step, manual: entry.text, reference: entry.reference } };
+        return { judged: '测试用例与手册说法相反（模型的判断，未经确认）', cause: '合成：作者的步骤和手册条目不一致', root_cause: '合成的手册不允许这个取值。', remedy: '由作者或用户裁定', attribution: 'author_input', evidence: { excerpt: 'log', from_line: at + 1, to_line: at + 1 }, author_conflict: { author: step, manual: entry.text, reference: entry.reference } };
       }
       const refused = refusedByDevice().has(autoid);
       if (options.fail?.some(one => one.rejected !== undefined && idOf(one) === autoid)) return {
         judged: '设备拒绝了这一次命令调用（模型的判断，未经确认）', cause: '编写时选用的设备调用不符合命令的进入方式', root_cause: '合成的命令要先进入配置状态。',
-        remedy: '重新编写该设备调用，保持原命令与检查目标', attribution: 'producer_error', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 },
+        remedy: '重新编写该设备调用，保持原命令与检查目标', attribution: 'producer_error', evidence: { excerpt: 'log', from_line: at + 1, to_line: at + 1 },
       };
-      if (refused) return { judged: '设备明确拒绝了这项功能，与规格书的说明一致（模型的判断，未经确认）', cause: '设备输出里这项功能被拒绝', root_cause: '设备不支持合成的健康检查间隔。', remedy: '由用户对照规格书和设备输出裁定这条测试用例是否保留', attribution: 'target_side', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 } };
-      return { judged: '无结论：设备上这一条的健康检查间隔没有生效（模型的判断，未经确认）', cause: '设备输出里没有看到间隔生效', root_cause: '合成的间隔要重启组件后才生效。', remedy: '由编写模型改写自动化用例后重新上机', evidence: { excerpt: 'E1', from_line: at + 1, to_line: at + 1 } };
+      if (refused) return { judged: '设备明确拒绝了这项功能，与规格书的说明一致（模型的判断，未经确认）', cause: '设备输出里这项功能被拒绝', root_cause: '设备不支持合成的健康检查间隔。', remedy: '由用户对照规格书和设备输出裁定这条测试用例是否保留', attribution: 'target_side', evidence: { excerpt: 'log', from_line: at + 1, to_line: at + 1 } };
+      return { judged: '无结论：设备上这一条的健康检查间隔没有生效（模型的判断，未经确认）', cause: '设备输出里没有看到间隔生效', root_cause: '合成的间隔要重启组件后才生效。', remedy: '由编写模型改写自动化用例后重新上机', evidence: { excerpt: 'log', from_line: at + 1, to_line: at + 1 } };
     }
     throw new Error('no script for the subagent ' + label);
   };

@@ -103,7 +103,7 @@ function dependsOn(program: readonly string[], starts: readonly number[], printe
 
 const named = (line: string, name: string): boolean => new RegExp(`(?<![\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`).test(line);
 /** The programs whose output a call reads: those it names; else those of the calls that name a file it names, or that name this file themselves; and the ones these import. */
-function programsOf(call: string, calls: readonly string[], programs: readonly HostProgram[]): HostProgram[] {
+export function programsOf(call: string, calls: readonly string[], programs: readonly HostProgram[]): HostProgram[] {
   let found = programs.filter((one) => named(call, one.name));
   if (!found.length) {
     const files = (call.slice(call.indexOf(': ') + 1).match(/(?:\/[\w.-]+)+|[\w-]+\.\w+/g) ?? []).filter((file) => /[a-z]/i.test(file) && !/^\/(?:dev|usr|s?bin|proc|etc)\//.test(file)), beside = calls.filter((other) => other !== call && files.some((file) => named(other, file)));

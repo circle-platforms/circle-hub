@@ -23,8 +23,8 @@ import { isRecord } from './text.ts';
 
 /** The values a device command was given behind its words, with the place of the command in the tree. */
 type Given = [place: string, values: string[]];
-/** One run of a case: the values of its device commands, and the lines printed for those that only read, without the echo and the prompt. `cut`: a part of them was not kept. */
-export interface PastRun { case: string; round: number; given: Given[]; answers: Array<{ place: string; command: string; lines: string[]; cut?: true }> }
+/** One run of a case: the values of its device commands, and the lines printed for those that only read, without the echo and the prompt. `cut`: a part of them was not kept. `returns`: the folder a reader who has no count of the rounds knows it by. */
+export interface PastRun { case: string; round: number; returns?: string; given: Given[]; answers: Array<{ place: string; command: string; lines: string[]; cut?: true }> }
 /** Where a command stands in the locked tree, and whether it only reads there. */
 export interface Places { of(command: string): string | null; reads(place: string): boolean }
 
@@ -389,6 +389,7 @@ function tryCell({ place, line, selection: { table, select, column } }: Asked['c
   return { cell: last, ...(none === undefined ? {} : { none }), lines: [] };
 }
 
+const nameOf = (run: PastRun): string => `case ${run.case}, ${run.returns ?? `round ${run.round}`}`;
 const LINE_CHARS = 180, LINES = 3, TOLD = 4, ALL_CHARS = 1_500;
 const short = (text: string, chars = LINE_CHARS): string => (text.length > chars ? `${text.slice(0, chars)}...` : text);
 const either = (rows: readonly string[]): string => (rows.length > 1 ? `${rows.slice(0, -1).join(', ')} or ${rows.at(-1)!}` : rows.join(''));
@@ -396,7 +397,7 @@ const either = (rows: readonly string[]): string => (rows.length > 1 ? `${rows.s
 function shown(lines: readonly Line[], most: number): string[] {
   const forms = new Map<string, Line>();
   for (const line of lines) { if (forms.size === most) break; const form = formOf(line); if (!forms.has(form)) forms.set(form, line); }
-  return [...forms.values()].map(({ output: { run }, line }) => `case ${run.case}, round ${run.round}: ${short(line.trim())}`);
+  return [...forms.values()].map(({ output: { run }, line }) => `${nameOf(run)}: ${short(line.trim())}`);
 }
 /** The characters of a set in short, A-Z for all capitals. */
 function inShort(characters: string): string {
@@ -470,7 +471,7 @@ export function outputTrial(asked: Asked, runs: readonly PastRun[], own: string 
     const { value, run, exact } = finding.cell, other = [...new Set([...value].filter((sign) => !policy.characters.includes(sign)))].map((sign) => (/\s/.test(sign) ? 'a blank' : `"${sign}"`));
     // A cell that the executor takes is a value like any other, and is not told.
     const refused = value.length >= policy.minimum && value.length <= policy.maximum && !other.length ? []
-      : [`In case ${run.case}, round ${run.round}, ${exact ? `that cell is ${JSON.stringify(short(value))}` : `a row of the table has ${JSON.stringify(short(value))} in column ${column}`}. The executor takes a cell of ${policy.minimum} to ${policy.maximum} characters out of ${inShort(policy.characters)} and fails the step for any other: this one has ${other.length ? other.join(', ').replace(/, ([^,]*)$/, ' and $1') : counted(value.length, 'character')}.`];
+      : [`In ${nameOf(run)}, ${exact ? `that cell is ${JSON.stringify(short(value))}` : `a row of the table has ${JSON.stringify(short(value))} in column ${column}`}. The executor takes a cell of ${policy.minimum} to ${policy.maximum} characters out of ${inShort(policy.characters)} and fails the step for any other: this one has ${other.length ? other.join(', ').replace(/, ([^,]*)$/, ' and $1') : counted(value.length, 'character')}.`];
     const said = [...(finding.none === undefined ? [] : [`No earlier output kept here in full ${finding.none}.`]), ...refused].join(' '), same = facts.find((fact) => fact.after === split && fact.said === said);
     if (!said) continue;
     if (same) { same.heads.push(head); same.at.push(named(at)); } else facts.push({ at: [named(at)], heads: [head], after: split, said, lines: [] });

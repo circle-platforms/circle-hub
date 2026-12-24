@@ -70,7 +70,7 @@ test('where the analysis quotes the manual and the device and both say so, the c
   assert.notEqual(closedWith(given({ attribution: 'producer_error' })).closing, 'unsupported');
   assert.notEqual(closedWith(given({ attribution: 'target_side' }), ['APV(config)#widget interval 61\nInterval out of range.']).closing, 'unsupported');
   // A case that has not run since the compile went on under a newer pack: its state says why it is out, and the delivery has what the device said then.
-  const before = given({ attribution: 'target_side', evidence: undefined }), [out] = closeUnrun([{ ...outcome('unrun'), history: [], ran_before: 2, said_before: said }], {}, before, ground, new Set(['c1']), {}, {}, new Set(['c1'])).cases;
+  const before = given({ attribution: 'target_side', evidence: undefined }), [out] = closeUnrun([{ ...outcome('unrun'), history: [], ran_before: 2, said_before: said }], {}, before, ground, new Set(['c1']), {}, new Set(['c1'])).cases;
   assert.equal(out!.closing, 'unsupported');
   assert.deepEqual([rootCause(reportOf(out!, before), out!).sentence, out!.said_before], ['设备不支持这项功能。', said]);
 });
