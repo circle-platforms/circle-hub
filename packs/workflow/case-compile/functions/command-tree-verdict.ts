@@ -36,7 +36,7 @@ export function commandTreeAnswer(check:CommandTreeCheck,pointer:string):TreeAns
  if(refused.length)return {status:'refused',problems:refused.slice(0,3)};
  const unsettled=own.length?own:check.problems.filter(problem=>holderOf(problem.pointer)===null),first=unsettled[0];
  if(first)return {status:'undetermined',reason:`${own.length?'命令树检查在这一步没有得出结论':'命令树检查有不属于任何一步的问题，不能说它与这条命令无关'}：${clip(first.message,160)}`,
-  english:`${own.length?'the command tree check came to no result here':'the command tree check has a problem that belongs to no step, so it may concern this command'}: ${clip(first.english??first.message,160)}`,problems:unsettled.slice(0,3)};
+  english:`${own.length?'the command tree check came to no result here':'the command tree check has a problem that belongs to no step, so it may concern this command'}: ${clip(first.english??'it gives its reason to people alone',160)}`,problems:unsettled.slice(0,3)};
  return {status:'accepted'};
 }
 

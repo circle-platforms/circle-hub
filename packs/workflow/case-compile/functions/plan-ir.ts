@@ -215,7 +215,8 @@ export function normalizeRunnerOptionKeywords(parsed: Record<string, unknown>, c
 /**
  * A binding may name the address of the author that it stands for (author_case_literal). One that the author wrote nowhere, such as the address
  * of a manual example, stands for nothing of the case: it is dropped, the binding keeps its own address, and no replacement is recorded that the
- * check of the plan would refuse. Without the author's texts nothing is known of it, and it stays.
+ * check of the plan would refuse. Without the author's texts nothing is known of it, and it stays. One that he did write is taken in his own spelling: the brief of the audit looks for it in his words, and a draft
+ * with the letters of an IPv6 address in the other case had its replacement left out there.
  */
 function withoutForeignLiterals(parsed: Record<string, unknown>, item: Record<string, unknown> | undefined, record: unknown): Record<string, unknown> {
   const texts = authorTexts(item?.fields);
@@ -223,8 +224,8 @@ function withoutForeignLiterals(parsed: Record<string, unknown>, item: Record<st
   const written = writtenAddresses(texts), licensed = licensedAddressTexts(record, texts);
   return { ...parsed, address_bindings: Object.fromEntries(Object.entries(parsed.address_bindings).map(([key, spec]) => {
     if (!isRecord(spec) || typeof spec.author_case_literal !== 'string') return [key, spec];
-    const { author_case_literal, ...rest } = spec, address = addressKey(author_case_literal.trim());
-    return [key, address === null || written.has(address) || licensed.has(address) ? spec : rest];
+    const { author_case_literal, ...rest } = spec, address = addressKey(author_case_literal.trim()), theirs = address === null ? undefined : written.get(address);
+    return [key, theirs !== undefined ? { ...spec, author_case_literal: theirs } : address === null || licensed.has(address) ? spec : rest];
   })) };
 }
 

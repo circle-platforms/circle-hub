@@ -80,10 +80,14 @@ export type Reader='model'|'both';
  * people and to the writer, so it asks for both: `message` in the words of the Hub, and `english` beside it.
  */
 export function refusalsFor(reader:Reader,outcome:Outcome):BoundaryProblem[]{
- const code=outcome.code??outcome.reason,told=(english:unknown,chinese:unknown):{message:string;english?:string}=>typeof english!=='string'?{message:String(chinese??'')}:reader==='model'?{message:english}:{message:String(chinese??''),english};
+ // The words for people are never given to the model in the place of its own (the owner, 2026-12-24). A check of another pack that has none is named by its code and its place.
+ const code=outcome.code??outcome.reason,told=(given:unknown,chinese:unknown,pointer:unknown):{message:string;english?:string}=>{
+  const english=typeof given==='string'&&given!==''?given:`refused${code===undefined?'':` by ${code}`}${pointer?` at ${String(pointer)}`:''}; this check gives its reason to people alone`;
+  return reader==='model'?{message:english}:{message:String(chinese??''),english};
+ };
  const gaps=isRecord(outcome.data)&&Array.isArray(outcome.data.problems)?outcome.data.problems.filter(isRecord):[];
- if(gaps.length)return gaps.map(({english,...gap})=>({...gap,...(code!==undefined?{code}:{}),pointer:String(gap.pointer??''),...told(english,gap.message)}) as BoundaryProblem);
- return [{...(code!==undefined?{code}:{}),pointer:stripData(outcome.pointer??''),...told(isRecord(outcome.data)?outcome.data.english:undefined,outcome.statement),verdict:outcome.verdict as Extract<Verdict,'fail'|'inconc'>}];
+ if(gaps.length)return gaps.map(({english,...gap})=>({...gap,...(code!==undefined?{code}:{}),pointer:String(gap.pointer??''),...told(english,gap.message,gap.pointer)}) as BoundaryProblem);
+ return [{...(code!==undefined?{code}:{}),pointer:stripData(outcome.pointer??''),...told(isRecord(outcome.data)?outcome.data.english:undefined,outcome.statement,stripData(outcome.pointer??'')),verdict:outcome.verdict as Extract<Verdict,'fail'|'inconc'>}];
 }
 export const problemsOf=(outcome:Outcome):BoundaryProblem[]=>refusalsFor('model',outcome);
 

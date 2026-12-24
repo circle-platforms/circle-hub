@@ -13,13 +13,13 @@ test('the writer gets the English text of a refusal in place of the Chinese one,
  const gaps=[{document:'contract',pointer:'/steps/0',message:'第一处',english:'the first',verdict:'fail',allowed_seats:['a']},{document:'contract',pointer:'/steps/1',message:'第二处',verdict:'inconc'}];
  assert.deepEqual(problemsOf(outcome({data:{problems:gaps}})),[
   {document:'contract',pointer:'/steps/0',message:'the first',verdict:'fail',allowed_seats:['a'],code:'case-compile.x'},
-  {document:'contract',pointer:'/steps/1',message:'第二处',verdict:'inconc',code:'case-compile.x'},
- ],'a gap without an English text is told in the words it has');
+  {document:'contract',pointer:'/steps/1',message:'refused by case-compile.x at /steps/1; this check gives its reason to people alone',verdict:'inconc',code:'case-compile.x'},
+ ],'the words for people never stand in for those of the writer');
  // The command gate says a refusal to people and to the writer, so it gets the words of the Hub with the English beside them.
- assert.deepEqual(refusalsFor('both',outcome({data:{problems:gaps}})).map(row=>[row.message,row.english]),[['第一处','the first'],['第二处',undefined]]);
+ assert.deepEqual(refusalsFor('both',outcome({data:{problems:gaps}})).map(row=>[row.message,row.english]),[['第一处','the first'],['第二处','refused by case-compile.x at /steps/1; this check gives its reason to people alone']]);
  assert.deepEqual(refusalsFor('both',outcome({data:{english:'the outcome'}})).map(row=>[row.message,row.english]),[['合成的中文说明','the outcome']]);
  assert.deepEqual(problemsOf(outcome({data:{english:'the outcome'}})),[{code:'case-compile.x',pointer:'/steps/0',message:'the outcome',verdict:'fail'}]);
- assert.deepEqual(problemsOf(outcome({code:undefined,reason:'missing_input',verdict:'inconc',pointer:undefined})),[{code:'missing_input',pointer:'',message:'合成的中文说明',verdict:'inconc'}]);
+ assert.deepEqual(problemsOf(outcome({code:undefined,reason:'missing_input',verdict:'inconc',pointer:undefined})),[{code:'missing_input',pointer:'',message:'refused by missing_input; this check gives its reason to people alone',verdict:'inconc'}]);
 });
 
 test('why a check did not run is said in English for every check, whatever is wrong with the plan or with its case',()=>{

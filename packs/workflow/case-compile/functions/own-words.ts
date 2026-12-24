@@ -10,6 +10,7 @@ export interface OwnWord { word: string; find: string; why: string }
 const NO_CHECK = 'its readers know of no check of a plan', UNKNOWN_WORD = 'its readers do not know this word';
 export const OWN_WORDS: readonly OwnWord[] = [
   { word: '本轮', find: '(?:第\\s*[0-9一二三四五六七八九十两几]+|[本上下前后这那该某同](?:\\s*[0-9一二三两几]+)?)\\s*轮(?!询|流|转|换|廓|值)|[0-9一二三四五六七八九十两几多每各首末]\\s*轮(?=沿用|次|执行|测试|分析|编写|[都内里后前中的，,。；;、：:]|$)|轮次', why: 'no round of the compile, such as 本轮 or 第 3 轮: its readers know of none' },
+  { word: '本批', find: '[本同这该上下前后]\\s*批(?!准|发|处理|量)', why: 'no batch of the compile, such as 本批 or 同批: its readers know of none' },
   { word: '断言', find: '断言', why: `no 断言: ${NO_CHECK}` },
   { word: '检查点', find: '检查点', why: `no 检查点: ${NO_CHECK}` },
   { word: '判定行', find: '判定[行点]', why: `no 判定行 or 判定点: ${NO_CHECK}` },
@@ -17,6 +18,7 @@ export const OWN_WORDS: readonly OwnWord[] = [
   { word: '脚本', find: '脚本', why: 'no 脚本: its readers know of no script of a plan' },
   { word: 'index.json', find: '[A-Za-z0-9_-]+\\.(?:json|md|py|sh|js|ts|log|txt|xlsx)\\b', why: 'no file, such as index.json or check.py: its readers have none' },
   { word: '在册', find: '在册', why: `no 在册: ${UNKNOWN_WORD}` },
+  { word: '裁定', find: '裁定', why: 'no 裁定: say 用户的决定 or 决定' },
   { word: '基线', find: '基线', why: `no 基线: ${UNKNOWN_WORD}` },
 ];
 const found = ({ find }: OwnWord, text: string): boolean => new RegExp(find, 'u').test(text);

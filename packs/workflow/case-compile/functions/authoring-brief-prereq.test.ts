@@ -111,7 +111,7 @@ test('grouped conditions and adaptations disclose each original status, command,
     [missing, settled, another, ruling].map(row => [row.atom_id, row.adjudication_state, row.id, row.status, row.source_refs]));
   assert.equal(states[0]!.part?.missing_fact, missing.missing_fact);
   assert.equal(states[0]!.part?.next_action, missing.next_action);
-  assert.deepEqual(brief.task.user_rulings, [{ source: 'record.preconditions', target: 'a1', ruling: ruling.summary }], 'only the recorded user ruling is carried');
+  assert.deepEqual(brief.task.user_rulings, [], 'a row of the record is a model\'s, also one that begins like a decision of the user');
   assert.deepEqual(brief.materials.original_case.recomposition.adaptation_parts,
     [first, second].map((part, index) => ({ atom: 'a1', path: `/test_inputs/actions/0/adaptation/parts/${index}`, ...part })));
   assert.deepEqual(brief.materials.original_case.recomposition.equivalence_notes, ['First basis', 'Second basis']);
@@ -175,7 +175,7 @@ test('buildCompileBrief discloses when preconditions is missing instead of claim
   assert.doesNotMatch(JSON.stringify(brief!.materials.prerequisites), /旧路径前置/);
 });
 
-test('buildCompileBrief lists user rulings from record.preconditions settled「使用者决定：」', () => {
+test('a settled row of the record that begins like a decision of the user is its model\'s, and no decision', () => {
   const ruling = '使用者决定：合成决定——保留原步骤，本条先不编';
   const item = {
     id: 'synth-doc:case-3',
@@ -221,11 +221,7 @@ test('buildCompileBrief lists user rulings from record.preconditions settled「�
     mode: 'initial',
   });
   assert.ok(brief);
-  assert.equal(brief!.task.user_rulings.length, 1);
-  assert.equal(brief!.task.user_rulings[0]!.source, 'record.preconditions');
-  assert.equal(brief!.task.user_rulings[0]!.target, 'a1');
-  assert.equal(brief!.task.user_rulings[0]!.ruling, ruling);
-  assert.doesNotMatch(JSON.stringify(brief!.task.user_rulings), /旧路径诱饵/);
+  assert.deepEqual(brief!.task.user_rulings, []);
 });
 
 test('buildCompileBrief does not take user rulings from record.adjudication.states', () => {

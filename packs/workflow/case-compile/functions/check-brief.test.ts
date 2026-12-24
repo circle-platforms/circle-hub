@@ -167,7 +167,7 @@ test('writeStructuredBriefs generates compile-brief@1 round-1 & round-2 JSON + M
     assert.equal(brief1.materials.prerequisites.manual_scan_required, true);
     assert.equal(brief1.materials.bed_facts.facts_status, 'extracted_from_frozen_manifest');
     assert.ok(brief1.materials.bed_facts.blind.some((b: { address: string }) => b.address === '192.0.2.130'));
-    assert.equal(brief1.task.user_rulings[0].ruling, '使用者决定：保留开启步骤');
+    assert.deepEqual(brief1.task.user_rulings, [], 'the words of a settled row are the recomposer\'s');
 
     const okCheck = await checkBriefTarget({
       file: 'run1/briefs/00.round-1.json',

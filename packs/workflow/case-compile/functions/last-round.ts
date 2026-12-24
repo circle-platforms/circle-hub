@@ -37,13 +37,14 @@ export function stepsOf(plan: PriorPlanSnapshot): RunStep[] {
   });
 }
 
-const COUNTED = /(?:块|步骤|\bblocks?|\bsteps?|\bind(?:ex(?:es)?|ices))\s*#?(\d{1,4}(?:\s*(?:[、,，/~–—-]|和|与|及|至|到|and|to)\s*\d{1,4})*)/gi;
+/** The numbers behind the word, as in “步骤 18–21”, or between 第 and it, as in “第 18–21 步”: 22 of 587 audits wrote them so, and their writers looked for these steps in their own file. */
+const SOME = '(\\d{1,4}(?:\\s*(?:[、,，/~–—-]|和|与|及|至|到|and|to)\\s*(?:第\\s*)?\\d{1,4})*)', COUNTED = new RegExp(`(?:块|步骤|\\bblocks?|\\bsteps?|\\bind(?:ex(?:es)?|ices))\\s*#?${SOME}|第\\s*${SOME}\\s*(?:个?步骤|步|个?块)`, 'gi');
 /**
  * The steps that an audit names by their number in the plan as it was sent, by the names they have in the writer's file, and nothing where the two are the same. An audit reads the sent plan, which holds
  * what the program added: told of "block 38", the writer of a file with 23 steps took it for a step of another plan.
  */
 export function asWritten(plan: PriorPlanSnapshot, findings: readonly string[]): string | null {
-  const steps = stepsOf(plan), told = [...new Set(findings.flatMap((text) => [...text.matchAll(COUNTED)].flatMap((hit) => (hit[1]!.match(/\d+/g) ?? []).map(Number))))].sort((a, b) => a - b);
+  const steps = stepsOf(plan), told = [...new Set(findings.flatMap((text) => [...text.matchAll(COUNTED)].flatMap((hit) => ((hit[1] ?? hit[2]!).match(/\d+/g) ?? []).map(Number))))].sort((a, b) => a - b);
   const other = told.flatMap((at) => { const own = steps[at - 1]?.own; return own === undefined || own === null || own === String(at) ? [] : [`${at} is ${plan.isBlocks ? 'the block' : 'step'} ${own} of your file`]; });
   return other.length ? `Its numbers are those of the plan as it was sent: ${other.join(', ')}.` : null;
 }
@@ -153,13 +154,8 @@ export const CELL_RULE = `How a cell is taken: ${(['blocks[].table', 'blocks[].c
 export const OWN_LINES = /Fail Num|check point num|^(?:syntax_rejected|execution_refused)\[/;
 export const passLine = (evidence: DeviceReturnEvidence): string | null => (evidence.passReview ? `${evidence.passReview.where}: ${evidence.passReview.line}`.trim() : null);
 
-/**
- * Where another run of the compile printed what this check did not find (seenElsewhere), for a check that asks for a text and nothing beside it: how often a text stands somewhere else, or beside which number, says nothing.
- */
-export const seenFor = ({ present, check, text }: Failure, seen: ((text: string) => string | null) | undefined): string | null => (present || check !== null && (check.count !== undefined || numberCheck(check) !== null) ? null : seen?.(check ? textOf(check) : text) ?? null);
-
-/** sessions: what was returned of each session, by its name. seen: where another run of the compile printed a text. another: the writer's file holds another plan than the one that ran, so the numbers of its steps are not those of the run. */
-export interface LastRun { record: PriorRoundRecord; log: string | null; sessions?: Readonly<Record<string, string>>; seen?: (text: string) => string | null; another?: boolean }
+/** sessions: what was returned of each session, by its name. another: the writer's file holds another plan than the one that ran, so the numbers of its steps are not those of the run. asSent: it holds that plan as it was sent, with the steps that the program added. */
+export interface LastRun { record: PriorRoundRecord; log: string | null; sessions?: Readonly<Record<string, string>>; another?: boolean; asSent?: boolean }
 
 /**
  * What the seconds count from. A long log comes back without its beginning, and the first step it has is then in the middle of the plan: told that the seconds count from the first step, writers took
@@ -171,17 +167,18 @@ function clockWords(steps: readonly RunStep[], times: ReadonlyMap<number, number
 }
 
 /** The last run of the case as a section of its next writer's task. */
-export function lastRoundLines({ record, log, sessions = {}, seen, another = false }: LastRun): string[] {
+export function lastRoundLines({ record, log, sessions = {}, another = false, asSent = false }: LastRun): string[] {
   const evidence = record.deviceEvidence, plan = record.plan, out: string[] = [];
   if (evidence) {
     out.push(`## The last run (round ${record.round}): ${evidence.verdict}`);
     if (evidence.notExecuted) out.push(`It was not carried out: ${oneLine(evidence.notExecuted.reason)}`);
-    const steps = plan ? stepsOf(plan) : [], numbers = numbered(log ?? '', steps), failures = failuresOf(log, steps, numbers), failed = new Set(failures.flatMap((one) => one.check ?? []));
+    // In a file with the sent plan a step has its place there: counted without the program's own, the first query of one was step 23 here and 24 in the file.
+    const steps = (plan ? stepsOf(plan) : []).map((step) => (asSent && !plan!.isBlocks && step.own !== null ? { ...step, own: String(step.at) } : step)), numbers = numbered(log ?? '', steps), failures = failuresOf(log, steps, numbers), failed = new Set(failures.flatMap((one) => one.check ?? []));
     const cells = steps.filter((step) => step.cell !== null), unread = failures.filter((one) => one.check === null && cells.length > 0).flatMap((one) => (one.step ? [one.step] : cells));
     if (failures.length) out.push('Checks that failed:', ...failures.map((one) => {
-      const { text, step, check, command, late } = one, had = hadInstead(one, log, evidence), elsewhere = seenFor(one, seen);
+      const { text, step, check, command, late } = one, had = hadInstead(one, log, evidence);
       const what = check ? `step ${step!.own ?? step!.name}, ${saysOf(check)}` : cells.length ? `step ${step?.name ?? cells.map((one) => one.name).join(' or ')}: the executor did not get exactly one cell` : `${JSON.stringify(text)}${command ? `, after ${clipMiddle(command, 120)}` : ''}`;
-      return `- ${what}${had && `: ${had}`}${late === undefined ? '' : `. The text it was given is the reply to an earlier command of this host (${clip(oneLine(late), 100)}): that command did not end within its timeout, and this check says nothing of the device`}${elsewhere === null ? '' : `. ${elsewhere}`}`;
+      return `- ${what}${had && `: ${had}`}${late === undefined ? '' : `. The text it was given is the reply to an earlier command of this host (${clip(oneLine(late), 100)}): that command did not end within its timeout, and this check says nothing of the device`}`;
     }));
     if (unread.length) out.push(...[...new Set(unread)].map((step) => `  ${step.name} asked for ${step.cell}`), `  ${CELL_RULE}`);
     out.push(...notTaken(evidence).map((text) => `- ${text}`));

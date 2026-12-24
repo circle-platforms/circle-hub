@@ -1087,18 +1087,12 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
 
   const statesReadable = Array.isArray(record.preconditions);
   const fromRecomposeStates: BriefPrecondition[] = [];
-  let userRulings: Array<{ source: string; target: string; ruling: string }> = [];
   for (const { row: st, path } of preconditionRows(record)) {
-    const atom = typeof st.atom_id === 'string' ? st.atom_id : '';
-    const reason = typeof st.summary === 'string' ? st.summary : '';
-    const state = typeof st.adjudication_state === 'string' ? st.adjudication_state : '';
     const condition = preconditionOf(st, path);
     if (condition) fromRecomposeStates.push(condition);
-    if (state === 'settled' && matchUserDecisionPrefix(reason) !== null) {
-      userRulings.push({ source: RECOMPOSE_STATES_ORIGIN, target: atom, ruling: reason });
-    }
   }
-  userRulings = mergeScopeRulings(userRulings, input.scopeRulings ?? [], new Set([input.item.id, fields.autoid, isRecord(record?.test_case_identifier) ? record.test_case_identifier.id : undefined]), input.scopeRulingsSource ?? SCOPE_RULINGS_ORIGIN);
+  // Only scope.md says what the user decided. A settled row that begins with the same words is a model's: 66 of 131 tasks of one compile gave the recomposer's own conclusions as decided by the user (2026-12-24).
+  const userRulings = scopeRulingRows(input.scopeRulings ?? [], new Set([input.item.id, fields.autoid, isRecord(record?.test_case_identifier) ? record.test_case_identifier.id : undefined]), input.scopeRulingsSource ?? SCOPE_RULINGS_ORIGIN);
   const prerequisitesBlock: CompileBriefV1['materials']['prerequisites'] = !statesReadable
     ? {
         status: 'recompose_states_unreadable',
@@ -1420,8 +1414,8 @@ function matchUserDecisionPrefix(text: string): string | null {
   return null;
 }
 
-function mergeScopeRulings(existing: CompileBriefV1['task']['user_rulings'], rulings: ReadonlyArray<{target:string;ruling:string}>, targets: ReadonlySet<unknown>, source: string): CompileBriefV1['task']['user_rulings'] {
-  const result = [...existing];
+function scopeRulingRows(rulings: ReadonlyArray<{target:string;ruling:string}>, targets: ReadonlySet<unknown>, source: string): CompileBriefV1['task']['user_rulings'] {
+  const result: CompileBriefV1['task']['user_rulings'] = [];
   for (const row of rulings) {
     const prefix = matchUserDecisionPrefix(row.ruling);
     if (!targets.has(row.target) || prefix === null || !row.ruling.slice(prefix.length).trim()) throw new CallFailure('invalid_parameters', 'Ruling from scope.md is not bound to this case ID or lacks a user-decision prefix', 'Fix the case ID and user-decision prefix in scope.md, then retry');
@@ -1433,7 +1427,8 @@ function mergeScopeRulings(existing: CompileBriefV1['task']['user_rulings'], rul
 export function withScopeUserRulings(brief: CompileBriefV1, rulings: ReadonlyArray<{target:string;ruling:string}>, source = SCOPE_RULINGS_ORIGIN): CompileBriefV1 {
   const result = structuredClone(brief);
   const targets = new Set([brief.identity.item_id, brief.identity.autoid, brief.materials.original_case.recomposition.case_id]);
-  result.task.user_rulings = mergeScopeRulings(result.task.user_rulings.filter(row => row.from_scope !== true && row.source !== SCOPE_RULINGS_ORIGIN), rulings, targets, source);
+  // Those that the brief has are of the scope.md of that time, or a model's own (a brief of a pack before 3.43).
+  result.task.user_rulings = scopeRulingRows(rulings, targets, source);
   result.brief_sha256 = computeCompileBriefSha256(result);
   return result;
 }

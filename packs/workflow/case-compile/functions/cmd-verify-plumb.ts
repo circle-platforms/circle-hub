@@ -252,7 +252,7 @@ function extractUnitsForPlan(params: {
       '参数无效',
       `计划文件 ${params.file} 结构校验未通过：${checked.problems.map((p) => p.message).join('；')}`,
       '请先用 check-plan.ts 修复计划格式',
-      inEnglish(`the structure of ${basename(params.file)} is refused: ${checked.problems.map((p) => `${p.pointer || '/'}: ${p.english ?? p.message}`).join('; ')}`, 'Write the plan in the shape check-plan.ts takes'),
+      inEnglish(`the structure of ${basename(params.file)} is refused: ${checked.problems.map((p) => `${p.pointer || '/'}: ${p.english}`).join('; ')}`, 'Write the plan in the shape check-plan.ts takes'),
     );
   }
 

@@ -172,6 +172,12 @@ test('a plan that is not plan-ir keeps the positions of its own steps',()=>{
  assert.deepEqual(w.check(ir).problems.map(row=>row.pointer),['/steps/2','/steps/1']);
 });
 
+test('a replacement names the address of the author as he wrote it, whatever letters the draft has',()=>{
+ const w=world({recomposed:true,title:'访问 2001:db8::61'}),steps=[{...host('echo ${addr:one}'),author_step_refs:['a1']},{...device(),author_step_refs:['a2']}];
+ const lowered=w.lower(flat(steps,{slot_bindings:[{slot:'e1',assertions:['1']}],address_bindings:{one:{role:'custom',family:'ipv6',literal:'fd00:1::9',author_case_literal:'2001:DB8::61'}}}));
+ assert.deepEqual(/"replacements":(\[[^\]]*\])/.exec(JSON.stringify(lowered))?.[1],'[{"case":"2001:db8::61","bed":"fd00:1::9"}]');
+});
+
 test('an address of the author that the plan puts on the other side of a network of the author is told to the writer as advice, and refuses nothing',()=>{
  const w=world({recomposed:true,title:'192.0.2.0/24 与 192.0.2.9'}),custom=(literal:string,author_case_literal:string)=>({role:'custom',family:'ipv4',literal,author_case_literal}),steps=[{...host('echo ${addr:net}/24 ${addr:one}'),author_step_refs:['a1']},{...device(),author_step_refs:['a2']}];
  const answer=(one:string)=>w.check(flat(steps,{slot_bindings:[{slot:'e1',assertions:['1']}],address_bindings:{net:custom('198.51.100.0','192.0.2.0/24'),one:custom(one,'192.0.2.9')}}));

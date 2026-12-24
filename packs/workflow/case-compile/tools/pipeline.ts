@@ -1517,8 +1517,9 @@ function auditForWriter(applied: ToolRun): { findings: string; advice: string[] 
 /** Which steps of its draft the writer finds under the numbers of an audit, which reads the plan in the form it is sent in. A plan that is sent back stands in its file as the draft it was. */
 async function numbersIn(state: PipelineState, plan: string, findings: readonly string[]): Promise<string | null> {
   try {
+    // A file that holds the plan as it was sent has the numbers that the audit read.
     const left = await readJson(plan), sent = isPlanIr(left) ? await resolvePlanWithRunDir(left, state.plan_dir) : null;
-    return sent?.ok === false ? null : asWritten(parsePriorPlanSnapshot(sent === null ? left : sent.value, new Set()), findings);
+    return sent === null || sent.ok === false ? null : asWritten(parsePriorPlanSnapshot(sent.value, new Set()), findings);
   } catch { return null; }
 }
 /** The words of an auditor for a note among others: too long, they keep their end from the beginning of a sentence on, because an auditor says first what holds, and what does not at the end. For people. */
@@ -2996,8 +2997,9 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   // An earlier pack used up the rounds of a case whose last run shows what its manual says too: the device does not do this. New rounds would only show it again.
   const shownBefore: CaseState[] = [];
   for (const c of state.cases) if (c.stage === 'excluded' && c.gave_up !== undefined && !leftBefore.has(c) && !decidedOn(c, CLOSING.unsupported, card)) {
-    const last = await lastFailedRun(state, c);
-    if (last?.notes === undefined || !shownUnsupported(await noteIn(c, last.notes))) continue;
+    const last = await lastFailedRun(state, c), ranIn = last?.notes === undefined ? undefined : (await rowsOfRound(last.dir))?.get(c.autoid);
+    // Both quotes are checked as after any run: a note that an earlier pack took in may hold a sentence that stands nowhere.
+    if (ranIn === undefined || (await inConflict(state, [c], new Map([[c.autoid, ranIn]]), last!.notes, g)).get(c) !== CLOSING.unsupported) continue;
     delete c.gave_up; c.excluded = CLOSING.unsupported; shownBefore.push(c); leftBefore.add(c); staysOut.add(c);
   }
   // What failed in the round that is back and someone has to rule on waits for that from here on, as a rework would have left it.

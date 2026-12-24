@@ -456,7 +456,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
   }
   if (run === undefined) {
     if (!checked.ok) {
-      for (const p of checked.problems) problems.push({ pointer: p.pointer, message: p.english ?? p.message });
+      for (const p of checked.problems) problems.push({ pointer: p.pointer, message: p.english });
       return { ok: false, file, item, handling, kind: null, expansions: expansionsInEnglish(file, expanded.expansions), counts: null, problems };
     }
     problems.push({ code: 'missing_input', pointer: '/run', message: 'Missing frozen run authority inputs; re-run with --run <downloaded run dir>. Passing structure alone does not authorize calls' });

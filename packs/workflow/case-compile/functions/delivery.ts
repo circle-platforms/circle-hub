@@ -702,6 +702,7 @@ function fileLines(input: ReportInput): string[] {
     ...(passed.length ? input.composedHead ?? [`- ${passed.join('、')}：通过的 ${input.assembly.totals?.accepted ?? 0} 条用例${passed.length > 1 ? `分在这 ${passed.length} 份里` : ''}，就是执行通过的文件。`] : []),
     ...(names.includes('unsuccessful_cases.xlsx') ? [`- unsuccessful_cases.xlsx：没有通过的 ${put.length} 条用例。${left}`] : []),
     ...(executed.length ? [`- ${executed.join('、')}：没有通过的用例最后一次执行用的文件。${put.length ? '' : left}`] : []),
+    ...(out > 0 && !executed.length && !names.includes('unsuccessful_cases.xlsx') ? [`- 没有通过的 ${out} 条用例没有放进 Excel。`] : []),
     `- ${REPORT_FILES.summary}、${REPORT_FILES.junit}：给程序读的结果和证据。`,
   ];
 }

@@ -55,7 +55,7 @@ export function renderRecomposeTask(task: RecomposeTask, sizeWords: (bytes: numb
     '## Commands',
     ...(task.lookup ? [
       'Look up a command: its forms, the values it takes, the manual text that stands under it and its undo command.', `\`${task.lookup}\``,
-      'In place of `--param`, `--heads \'<first words>\'` lists the commands that begin so, `--text \'<words>\'` finds passages of the manual by their words, `--node \'<path or reference>\'` prints one of its sections, and `--check \'<whole line>\'` says whether a line fits the command tree. Each can stand several times on one line.',
+      'In place of `--param`, `--heads \'<first words>\'` lists the commands that begin so, `--text \'<words>\'` finds passages of the manual by their words, `--node \'<path or reference>\'` prints one of its sections, and `--check \'<whole line>\'` says whether a line fits the command tree. Several on one line give a summary of each, without the text of the manual; `--check` stands alone.',
     ] : []),
     ...(task.check ? ['Check the record once it is written, as often as you like.', `\`${task.check}\``] : []),
     '',

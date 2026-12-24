@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { BriefKnowledge } from './authoring-brief.ts';
 import { compileRuns, newestVerdicts, passShowsNothing, pastOutputs, stepsOfLog, type CaseRun } from './device-runs.ts';
-import { beforeThisCompile, deviceSaid, passedRuns, repliesToReads, runsListed, runsOfCase, seenElsewhere } from './device-said.ts';
+import { beforeThisCompile, deviceSaid, passedRuns, repliesToReads, runsListed, runsOfCase } from './device-said.ts';
 import { DEVICE_HISTORY_SCHEMA } from './device-history.ts';
 
 const at = (time: string, ...lines: string[]): string => lines.map((line) => `2026-12-19 ${time} ${line}`).join('\n');
@@ -79,11 +79,8 @@ test('a run that passed is told with its plan and what was printed, and the olde
   assert.deepEqual(passedRuns(runs.slice(0, 1), 'c1'), []);
 });
 
-test('a text that a check did not find is told with the run that printed it, one that passed before the newest, and every run stands in one list', () => {
+test('every run of the compile stands in one list with how it ended, its log and its plan', () => {
   const runs = [run('c1', 'rework-2/returns-1', 'fail', logOf('09:00:00', 'widget pool w1', 'fetch /a', 0)), run('c3', 'rework-2/returns-1', 'fail', logOf('09:00:01', 'widget pool w1', 'fetch /c', 3)), run('c2', 'returns-1', 'pass', logOf('08:00:01', 'widget pool w1', 'fetch /b', 3)), run('c1', 'returns-1', 'inconc', logOf('08:00:00', 'widget pool w1', 'fetch /a', 7))];
-  assert.equal(seenElsewhere(runs, 'c1', 'of w1:   3'), 'The text stands in the answer to 192.0.2.70 in enable: show widget stats "w1", sent after host client1: fetch /b, in returns-1/c2.txt (passed)', 'blanks of a text match any run of blanks');
-  assert.equal(seenElsewhere(runs, 'c1', 'of w1: 7'), 'The text stands in the answer to 192.0.2.70 in enable: show widget stats "w1", sent after host client1: fetch /a, in returns-1/c1.txt (no verdict)', 'an earlier run of the case is another run');
-  assert.deepEqual([seenElsewhere(runs, 'c1', 'of w1: 0'), seenElsewhere(runs, 'c1', 'of w.: 3'), seenElsewhere(runs, 'c1', ' ')], [null, null, null], 'its own last run says it already, and a sign stands for itself');
   const listed = runsListed(runs, new Set(['c1']))!;
   assert.deepEqual([listed.said.length, listed.text], [2, 'c1  round 1  failed  rework-2/returns-1/c1.txt  plans-1/00.json\nc3  round 1  failed  rework-2/returns-1/c3.txt  plans-1/00.json\nc2  round 1  passed  returns-1/c2.txt  plans-1/00.json\nc1  round 1  no verdict  returns-1/c1.txt  plans-1/00.json\n']);
   assert.equal(runsListed(runs.filter((one) => one.case === 'c1'), new Set(['c1'])), null, 'where no other case has run there is nothing to list');

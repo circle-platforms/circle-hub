@@ -3,8 +3,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BriefKnowledge } from './authoring-brief.ts';
-import { timesFound } from './block-runtime.ts';
-import { escapedLiteral } from './blocks.ts';
 import { HISTORY_DIRECTORY, HISTORY_FILE, parseDeviceHistory, type DeviceHistoryFile } from './device-history.ts';
 import { keptRuns, type CaseRun, type RunStep } from './device-runs.ts';
 import { formsOf } from './sibling-reference.ts';
@@ -113,22 +111,6 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
     out.push(`- ${name} (${of} more read(s)${empty > 0 && empty < known.length ? `; of the ${known.length} whose answer is kept, ${empty} printed nothing${answered.some(({ said }) => [...said].some(heading)) ? ' but the heading' : ''}, and it is not known whether there was anything to show` : ''})`, ...rows, ...(cut ? [`  ... (${cut} more form(s) of lines)`] : []));
   }
   return out.length ? ['## What the devices printed for the read-only commands of the last plan in the other runs of this compile', ...out] : [];
-}
-
-/**
- * Where the text of a check stands in what the other runs of the compile printed: in one that passed before one that did not, then in the newest. The section on the replies goes by the commands of the last plan
- * alone. A text that another case had seen behind another command was not told, and two writers and an analyst of release 3.42.1 went through the logs of the other cases for it.
- */
-export function seenElsewhere(runs: readonly CaseRun[], own: string, text: string): string | null {
-  const last = runs.find((run) => run.case === own), pattern = escapedLiteral(text);
-  if (!text.trim()) return null;
-  for (const passed of [true, false]) for (const run of runs) {
-    const at = run === last || (run.verdict === 'pass') !== passed ? -1 : run.steps.findIndex((step) => step.reply !== '' && timesFound(step.reply, pattern) > 0);
-    if (at < 0) continue;
-    const step = run.steps[at]!, before = run.steps.slice(0, at).findLast((one) => one.reads === undefined);
-    return `The text stands in the answer to ${sent(step)}${before ? `, sent after ${sent(before)}` : ''}, in ${logOf(run)}`;
-  }
-  return null;
 }
 
 /** The file with a line for each run of the compile, the newest first, and the section of a task that names it. Nothing where no other case has run. */
