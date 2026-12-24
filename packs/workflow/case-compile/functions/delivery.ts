@@ -71,7 +71,10 @@ type ContextCheck = {
 };
 export interface JobRow { execution_contexts?: ContextCheck; report_check?: { mapped_verdict?: string; [key: string]: unknown }; reported_verdict?: string | null; qualifier?: { epistemic: string; marks: string[] }; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; item: string; verdict: string; evidence?: { log?: string; sessions?: Record<string, string> }; audit?: RowAudit; not_executed?: NotExecuted }
 /** Whether the runner had reported a verdict that the Hub does not take for one, as a fact is missing for it. The Hub names a fact as missing in each row without a verdict, also where the runner itself had none to report. */
-export const notProven = (row: Pick<JobRow, 'verdict' | 'reported_verdict' | 'missing_facts'>): boolean => row.verdict === 'inconc' && (row.reported_verdict === 'pass' || row.reported_verdict === 'fail') && Boolean(row.missing_facts?.length);
+export const notProven = (row: Pick<JobRow, 'verdict' | 'reported_verdict' | 'missing_facts'>): boolean => {
+  const said = row.reported_verdict;
+  return row.verdict === 'inconc' && isVerdict(said) && (said === 'pass' || said === 'fail') && Boolean(row.missing_facts?.length);
+};
 export interface ExportedJob { job: string; verification_run: string; plan_run: string; items: string[]; sha256: string; ended: 'done' | 'unknown' | null; outcome: string; frozen: boolean; result: string | null; device_return: string | null; rows: JobRow[] | null;
   missing_facts?: Array<{ fact: string; next_action: string }>; member_missing_facts?: Array<{ fact: string; next_action: string }>; next_action?: string }
 /**
