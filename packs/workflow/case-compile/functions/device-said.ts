@@ -46,7 +46,7 @@ export function passedRuns(runs: readonly CaseRun[], own: string, heading = '## 
   if (!passed.length) return [];
   const out = [heading];
   for (const [n, run] of passed.entries()) {
-    out.push(`- log ${run.log || run.returns}, plan ${run.plan}${n === 0 ? '. Every check of the plan held; what no check read nobody judged. What was printed, lines that say the same once:' : ''}`);
+    out.push(`- log ${run.log || run.returns}, plan ${run.plan}${n === 0 ? '. Every check of the plan held. What was printed, lines that say the same once:' : ''}`);
     if (n > 0) continue;
     const fresh = freshLines(ALIKE);
     let left = PASS_CHARS;

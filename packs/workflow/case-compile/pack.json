@@ -79,8 +79,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "40c8a8ee8faf3a6e9c8ae1be3cc8a4d09c0c3471e2ea1c2a741bff449c3d598b",
-      "size": 4691
+      "sha256": "4e0ca68d94dde616d3d278917084833175ed84bdd77e667a8100038c800fe3ed",
+      "size": 4461
     },
     {
       "path": "checks.json",
@@ -364,8 +364,8 @@
     },
     {
       "path": "functions/device-said.ts",
-      "sha256": "a152e91600b5cc09dd6a79ca2187c95c96a9e00c6b50076322988b9d061f811a",
-      "size": 14782
+      "sha256": "eb374cf1313f7e2cbbf10200fb82f28e4519aeeb2596202462c5313313aef9ce",
+      "size": 14748
     },
     {
       "path": "functions/dispatch-policy.ts",
@@ -974,8 +974,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "3e2626aea86c3c5d241f458b5f814f935018762fea5599df683be402185023df",
-      "size": 37733
+      "sha256": "22b0d9777ce61cc80d072ae947f395dec11f2837dae9091cf7aac1ba8261fcb5",
+      "size": 37503
     },
     {
       "path": "functions/subject.ts",
@@ -1029,8 +1029,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "beb76e0b750da83f7753ab2b94799420de086cd91661e4650b4747ad62cb6147",
-      "size": 31860
+      "sha256": "24559e17d9918f7b2fdbf0a4ab4b26ec5f8e2de2f5eca6e2d8efc656a6f3fead",
+      "size": 31843
     },
     {
       "path": "policies/dispatch.json",
@@ -1359,8 +1359,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "2e692b55a29a9669bc671a736e4d260ace2f89aec9bc2d129c8ef2b523c812ca",
-      "size": 15375
+      "sha256": "49a89d15a94c62ef8f1449186a9036ba70af04c8ada0d3c7b227b650f500e0f6",
+      "size": 15367
     },
     {
       "path": "tables/quotes.json",
@@ -1594,8 +1594,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "c455ddb80d6d11263f2cf7fa1baf9811b550a85a776070fe2aeed8cbc5a291b6",
-      "size": 16343
+      "sha256": "841ee82c4fff4112cdc55a5db85cad0e048833acbeed2e57c80fe5f134c9ebf9",
+      "size": 16315
     },
     {
       "path": "tools/record-file.md",

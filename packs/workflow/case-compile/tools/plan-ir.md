@@ -68,7 +68,7 @@ blocks: array — The other form of a plan, for one that looks for the absence o
   description: string (non-empty) — One short Chinese sentence for the people who read the workbook: what this block does
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty) — The author's actions that this block carries out, by their ids, such as ["a1"]. Each action is named by at least one block
   call: object, same as plan-ir.manual_cleanup_blocks[].call
-  output: string (non-empty) — In a STEP or an EXPECT_FROM: the id of the block itself. A STEP that has it is an observation, whose output the log keeps. In a CAPTURE_COMPARE: the id of the CAPTURE that made the second text
+  output: string (non-empty) — In a STEP or an EXPECT_FROM: the id of the block itself. A STEP that has it is an observation. In a CAPTURE_COMPARE: the id of the CAPTURE that made the second text
   register: string (non-empty) — The name under which the output, or the cell, is kept
   input_register: string (non-empty) — The register of a cell. {} in the first argument of the call stands for the cell
   from: string (non-empty) — The register of the CAPTURE whose output is cut
