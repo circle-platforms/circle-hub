@@ -182,7 +182,7 @@ test('the brief says what a command of the plan has in the place of an address o
   const data = plan() as { steps: Array<{ args: string[] }> }, before = fidelityBrief('doc-1:c-1', record, data)!;
   data.steps[0]!.args = ['rule r1 4 192.0.2.70/32 1'];
   const brief = fidelityBrief('doc-1:c-1', record, data)!;
-  assert.deepEqual([brief.addresses, brief.addresses?.some((line) => line.includes('address of server'))], [['198.51.100.9/32 of the author is 192.0.2.70/32 here'], false]);
+  assert.deepEqual([brief.addresses, brief.addresses?.some((line) => line.includes('address of server'))], [['the plan has 192.0.2.70/32 where the author has 198.51.100.9/32'], false]);
   assert.ok(!(before.addresses ?? []).some((line) => line.includes('192.0.2.70')));
 });
 
