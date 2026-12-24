@@ -39,7 +39,7 @@ For negative requirements (absent / no residue / no longer present), don't searc
 ## 3. Writing per-case notes
 
 <reply_template>
-For each test case that did not pass, `root_cause` is all that people are shown of it: one short Chinese sentence, of about 30 characters, that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there, never 方案 or 计划. `judged`, `cause`, `remedy` and a verbatim contiguous single-file `evidence` excerpt go to `delivery.json` and to the next writer, without internal IDs.
+For each test case that did not pass, `root_cause` is all that people are shown of it: one short Chinese sentence, of about 30 characters, that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there. `judged`, `cause`, `remedy` and a verbatim contiguous single-file `evidence` excerpt go to `delivery.json` and to the next writer, without internal IDs.
 </reply_template>
 
 Before attributing `设备的问题`, rule out syntax mistakes, missing prerequisites, and rejected commands. If the test case asks for a value excluded by the manual, attribute `测试用例的问题` rather than `设备的问题`.

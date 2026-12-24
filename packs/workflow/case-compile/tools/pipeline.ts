@@ -62,7 +62,7 @@ import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported, shownUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { deviceDefectRulings } from '../functions/scope.ts';
-import { ownWordsIn, plainForm } from '../functions/own-words.ts';
+import { ownWordsOf } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, CONFLICT_CLOSINGS_BEFORE, culprits, deviceOutputs, failed as failedRow, leftAsUnsupported, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
@@ -3400,7 +3400,8 @@ async function noteSources(input: { autoid: string; item?: string; run?: string 
   };
 }
 
-export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string; item?: string; run?: string }): Promise<{ file: string; note: CaseNote; left: string[] }> {
+/** `own`: the words of the compile's own workings that the sentence for people has (functions/own-words.ts). The note is kept with them; whether another sentence is asked for is for the flow. */
+export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string; item?: string; run?: string }): Promise<{ file: string; note: CaseNote; left: string[]; own: string[] }> {
   if (!/^[0-9]{1,4}$/.test(input.index)) throw new NoteValidationError(`Invalid --index "${String(input.index).slice(0, 40)}": expected a 1-4 digit plan index.`, 'Pass the plan index from pipeline state (e.g. 00).', SYSEXITS.EX_USAGE);
   if (!Number.isInteger(input.round) || input.round < 1) throw new NoteValidationError(`Invalid --round "${String(input.round)}": expected an integer >= 1.`, 'Pass the 1-based test execution round.', SYSEXITS.EX_USAGE);
   if (!isRecord(input.result)) throw new NoteValidationError('Conclusion must be a JSON object.', 'Return judged, remedy, and optional cause, root_cause, evidence, attribution, defect_candidate, author_conflict.');
@@ -3423,7 +3424,8 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
   }
   const file = join(input.dir, `${input.index}.json`);
   await replaceFile(file, JSON.stringify({ round: input.round, cases: { [input.autoid]: note } }, null, 2) + '\n');
-  return { file, note, left };
+  const item: unknown = input.item === undefined ? null : await readJson(input.item).catch(() => null);
+  return { file, note, left, own: ownWordsOf(note.root_cause ?? '', isRecord(item) ? wordsOfAuthor(fieldsOf(item)) : []) };
 }
 
 const STOP_STEP_NAMES: Record<string, string> = {
@@ -3680,18 +3682,13 @@ function batchNumber(value: string): number {
   return Number(value);
 }
 
-/**
- * What the flow gives an analyst of a failed run beside its task: the form of the sentence for people, less the words that the author of the case uses himself, and the log of another run of the compile in which the
- * same plan passed.
- */
+/** What the flow gives an analyst of a failed run beside its task: the log of another run of the compile in which the same plan passed. */
 async function forAnalysts<T extends LaunchPosition>(at: T, stateFile: string): Promise<T> {
   const rows = at.state === null ? [] : [...at.state.returns.rows, ...(at.state.returns.so_far ?? [])].filter((row) => row.failed && row.output && !at.state!.notes.have.includes(row.index));
   if (!rows.length) return at;
   const state = await readJson(stateFile) as PipelineState, passed = passesOfFailedPlans(state);
-  at.state!.plain_form = plainForm();
   for (const row of rows) {
-    const c = state.cases.find((one) => one.autoid === row.autoid)!, item = await readJson(row.item_file).catch(() => null), own = ownWordsIn(isRecord(item) ? wordsOfAuthor(fieldsOf(item)) : []), log = (await passed(c, row.returns))?.log;
-    if (own.length) row.own_words = own;
+    const log = (await passed(state.cases.find((one) => one.autoid === row.autoid)!, row.returns))?.log;
     if (log !== undefined) row.passed_log = log;
   }
   return at;
@@ -3849,7 +3846,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       try { decoded = JSON.parse(Buffer.from(a.result, 'base64').toString('utf8')) as unknown; }
       catch { throw new NoteValidationError('--result is not valid base64-encoded JSON.', 'Encode the conclusion JSON object as base64.', SYSEXITS.EX_USAGE); }
       const written = await recordNote({ dir: a.dir, autoid: a.autoid, index: a.index, round: Number(a.round), result: decoded, ...(a.returns === undefined ? {} : { returns: a.returns }), ...(a.item === undefined ? {} : { item: a.item }), ...(a.run === undefined ? {} : { run: a.run }) });
-      process.stdout.write(JSON.stringify({ written: written.file, autoid: a.autoid, round: Number(a.round), ...(written.left.length ? { left_out: written.left } : {}) }) + '\n');
+      process.stdout.write(JSON.stringify({ written: written.file, autoid: a.autoid, round: Number(a.round), ...(written.left.length ? { left_out: written.left } : {}), ...(written.own.length ? { own_words: written.own } : {}) }) + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'checkpoint') {

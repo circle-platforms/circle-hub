@@ -46,7 +46,7 @@ It can correct every step and every check, add a setting that the manual or its 
 
 ## The conclusion
 
-- \`root_cause\` is all that the report shows the user of it: one short Chinese sentence that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there, never 方案 or 计划.
+- \`root_cause\` is all that the report shows the user of it: one short Chinese sentence that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there.
 - \`judged\`, \`cause\` and \`remedy\` are for the writer of the next plan. They and \`root_cause\` are natural Chinese with curved quotes “”, the verdicts ${labelOf('verdict', 'pass')}, ${labelOf('verdict', 'fail')} and ${labelOf('verdict', 'inconc')}, the causes ${ATTRIBUTION.map((code) => labelOf('attribution', code)).join('/')}, and the words 测试环境, 测试用例, 自动化用例, 测试执行 and 执行器. Ids of runs, references, names of files and fields and the codes above mean nothing to these readers; names of devices, hosts, commands, options and protocol frames do.
 - With \`author_input\` and \`author_conflict\` the case waits for a ruling and does not run again: for a line of the manual at once, for one of a specification when the analysis of the run before named the same sentence too, or no round is left.`,
 };

@@ -745,25 +745,37 @@ test('an analysis is asked for its cause in one way, also where it finds none, a
   assert.deepEqual((readJson(join('notes', '00.json')).cases[autoidOf(0)] as { attribution: string }).attribution, 'unattributed');
 });
 
-// The sentence that people read is held to its form where it is handed in, while the model can still write another one.
-test('the sentence for people goes back with a word of the compile in it, unless the author of the case uses that word, and an analyst is given the log of another run in which the same plan passed', async () => {
-  type Asked = { autoid: string; prompt: string; schema: { properties: { root_cause: { allOf: Array<{ pattern: string; description: string }> } } } };
-  const failing = async (options: Partial<Parameters<typeof makeWorld>[0]>): Promise<Asked[]> => {
-    const asked: Asked[] = [], w = await makeWorld({ ...options, attributor: ({ prompt, autoid, schema }) => { asked.push({ prompt, autoid, schema: schema as Asked['schema'] }); return undefined; } });
-    assert.equal((await w.run(startArgs())).status, 'done');
-    return asked;
-  };
-  const back = ({ schema }: Asked, sentence: string) => schema.properties.root_cause.allOf.filter(({ pattern }) => !new RegExp(pattern, 'u').test(sentence)).map(({ description }) => description);
+test('an analyst is given the log of another run in which the same plan passed', async () => {
   // Case 0 passes in the first round, and with the same plan it fails in the run for delivery.
-  const [first, second] = await failing({ cases: 2, verdict: (run, autoid) => (run === (autoid === autoidOf(1) ? 1 : 3) ? 'fail' : 'pass') }) as [Asked, Asked];
-  assert.deepEqual([back(first, '设备不支持合成协议。'), back(first, '本轮的脚本没有等应答。').length], [[], 2]);
-  for (const description of back(first, '本轮的脚本没有等应答。')) assert.match(description, /本轮|脚本/);
-  const LINE = /\n\nThe same plan passed in another run of this compile\. The log of that run: (\S+)\n\n/;
-  assert.deepEqual([first.autoid, LINE.test(first.prompt), second.autoid], [autoidOf(1), false, autoidOf(0)]);
+  const asked: Array<{ autoid: string; prompt: string }> = [], w = await makeWorld({ cases: 2, verdict: (run, autoid) => (run === (autoid === autoidOf(1) ? 1 : 3) ? 'fail' : 'pass'), attributor: ({ prompt, autoid }) => { asked.push({ prompt, autoid }); return undefined; } });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  const [first, second] = asked as [(typeof asked)[number], (typeof asked)[number]], LINE = /\n\nThe same plan passed in another run of this compile\. The log of that run: (\S+)\n\n/;
+  assert.deepEqual([asked.length, first.autoid, LINE.test(first.prompt), second.autoid], [2, autoidOf(1), false, autoidOf(0)]);
   assert.ok(existsSync(LINE.exec(second.prompt)![1]!), second.prompt);
-  const [own] = await failing({ verdict: (run) => (run === 1 ? 'fail' : 'pass'), quoted: { author: '执行合成脚本', root: 'e'.repeat(64), entries: [] } }) as [Asked];
-  assert.deepEqual(back(own, '脚本没有执行。'), []);
-  assert.equal(back(own, '本轮没有执行。').length, 1);
+});
+
+// The owner wants no list of such words in what an analyst reads (2026-12-24): the program looks for them in what was handed in.
+test('a sentence for people with a word of the compile goes back once with that word alone, and what comes back is taken as it is', async () => {
+  type Asked = { prompt: string; schema: { required: string[] } };
+  const conclusion = { judged: '未通过', cause: '合成', remedy: '合成', evidence: LOG_LINE, attribution: 'producer_error' };
+  const failing = async (sentences: ReadonlyArray<string | null>, author?: string) => {
+    const asked: Asked[] = [], w = await makeWorld({ verdict: (run) => (run === 1 ? 'fail' : 'pass'), ...(author === undefined ? {} : { quoted: { author, root: 'e'.repeat(64), entries: [] } }),
+      attributor: ({ prompt, schema }) => { const sentence = sentences[asked.push({ prompt, schema: schema as Asked['schema'] }) - 1]; return sentence === null ? null : { ...conclusion, root_cause: sentence }; } });
+    assert.equal((await w.run(startArgs())).status, 'done');
+    return { asked, logs: w.logs, kept: (readJson(join('notes', '00.json')).cases[autoidOf(0)] as { root_cause: string; remedy: string }) };
+  };
+  const { asked: [first, again, ...more], kept } = await failing(['本轮的脚本没有等应答。', '自动化用例的脚本没有等应答。']);
+  // Nothing of it is said beforehand, and the second hand-in asks for the sentence alone.
+  assert.doesNotMatch(JSON.stringify(first) + SUBAGENT_ROLES.find((one) => one.key === 'attribute')!.body, /本轮|脚本|断言|方案|计划/);
+  assert.ok(first!.schema.required.length > 1);
+  assert.deepEqual([again!.schema.required, more.length, kept.root_cause, kept.remedy], [['root_cause'], 0, '自动化用例的脚本没有等应答。', conclusion.remedy]);
+  assert.match(again!.prompt, /"root_cause": "本轮的脚本没有等应答。"[\s\S]*\n\nIts root_cause has 本轮, 脚本\. Hand back root_cause without these words; the rest of the conclusion is kept\.\n\n/);
+  // A word that the author of the case uses is none, and where no second answer comes the first sentence stays.
+  const own = await failing(['脚本没有执行。'], '执行合成脚本');
+  assert.deepEqual([own.asked.length, own.kept.root_cause], [1, '脚本没有执行。']);
+  const silent = await failing(['本轮没有执行。', null]);
+  assert.deepEqual([silent.asked.length, silent.kept.root_cause], [2, '本轮没有执行。']);
+  assert.ok(silent.logs.includes('失败分析 00 的这一句没有改写，保留原来的'));
 });
 
 test('an analysis that got no answer is not recorded as made: a round in which none was answered stops the launch once, and the next launch asks again', async () => {

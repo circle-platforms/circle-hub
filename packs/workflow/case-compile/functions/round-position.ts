@@ -84,7 +84,6 @@ export interface ReturnRow {
   /** The directory of that plan run, where it is not the one the compile is at. */ plan_dir?: string;
   prior: Array<{ plans: string; returns: string; notes?: string }>;
   /** Of a failed run without an analysis (tools/pipeline.ts, forAnalysts): the log of the case in another run of the compile, in which the same plan passed. */ passed_log?: string;
-  /** Of the same: those of the words that a sentence for people does not have (functions/own-words.ts) that the author of the case uses. */ own_words?: string[];
 }
 export interface ResidueCheck { device: string; line: string; out: string }
 export interface Position {
@@ -107,8 +106,6 @@ export interface Position {
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
     attribution_codes: Array<{ code: string; label: string }>;
-    /** The form of the one sentence of an analysis that people read, where a failed run has no analysis yet. */
-    plain_form?: Array<{ word: string; pattern: string; description: string }>;
     /** The cases that are out of the compile, with the reason each was left out. */
     excluded: LeftOut[];
     /** The review notes of the cases still in play (collect puts them in the final report). */
