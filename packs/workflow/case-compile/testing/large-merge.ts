@@ -32,7 +32,8 @@ export interface LargeMerge {
   inputs: Array<Record<string, unknown>>;
   objects: Record<string, unknown>;
   recipes: GenerationInput[];
-  /** The group the projection froze, and the bytes of the plans in it. */
+  /** What the projection of the merge run is given, and the group it froze. `planBytes`: the bytes of the plans. */
+  start: Record<string, unknown>;
   group: Record<string, any>;
   planBytes: number;
   sha256: string;
@@ -41,11 +42,13 @@ export function largeMerge(cases: number, planBytes: number): LargeMerge {
   const subject = mindmapSubject(Array.from({ length: cases }, (_, k) => ({ id: `case-${k + 1}`, autoid: String(990000000000000100n + BigInt(k)), title: `合成用例 ${k + 1}`, step: '配置健康检查间隔', expect: '健康检查间隔设置成功' })));
   const documents = [{ slot: 'contract', model: CONTRACT_DOC }, { slot: 'inventory', model: MANIFEST_DOC }, { slot: 'profile', model: PROFILE }];
   const objects = packObjects(documents.map(({ slot, model }) => [slot, model])), digests = Object.keys(objects);
+  let started: Record<string, unknown> = {};
   const start = (parameters: Record<string, unknown>, extra: unknown[]): Record<string, any> => {
     const context = { product: 'widget', root: COMMAND_CATALOG.root, build: BUILD, product_pack_digest: 'c'.repeat(64), leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } };
     const items = Array.from({ length: cases }, (_, k) => ({ id: `recompose-${k + 1}`, fields: { source_ref: `src:${subject.sha256}`, node: `n/case-${k + 1}` } }));
     const recomposed = { slot: 'recomposition_run', external: null, meta: { kind: 'run', record: 'f'.repeat(64) }, model: { kind: 'run', body: { ...context, run: 'run_recompose', pack: 'recompose@1.3.2', pack_digest: 'd'.repeat(64), predecessor: null, items } } };
-    const out = projectItems({ inputs: [{ slot: 'subject', ...subject }, ...documents.map((row, k) => ({ ...row, sha256: digests[k] })), recomposed, ...extra], parameters, context: { ...context, late_inputs: [{ slot: 'recomposition_result', run: 'run_recompose' }] } });
+    started = { inputs: [{ slot: 'subject', ...subject }, ...documents.map((row, k) => ({ ...row, sha256: digests[k] })), recomposed, ...extra], parameters, context: { ...context, late_inputs: [{ slot: 'recomposition_result', run: 'run_recompose' }] } };
+    const out = projectItems(started);
     if (!isRecord(out) || out.error !== undefined) throw new Error(JSON.stringify(out));
     return out;
   };
@@ -69,5 +72,5 @@ export function largeMerge(cases: number, planBytes: number): LargeMerge {
   const group = { ...merged.groups[0], recomposition_requested: false };
   const run = frozenRun({ run: 'run_merge', root: COMMAND_CATALOG.root, command_policy: COMMAND_CATALOG.policy, groups: [group], items: items.map(({ fields: { recomposition_late: _late, ...fields }, ...item }) => ({ ...item, location: `src:${subject.sha256}`, fields })) });
   const inputs = (run.items as Array<Record<string, unknown>>).map((item, k) => checkInput(run, item, { plan: [{ text: '合成计划', data: plans[k] }] }, { entries: COMMAND_CATALOG.entries, complete: true }));
-  return { inputs, objects, recipes, group, planBytes: plans.reduce((sum, plan) => sum + bytesOf(plan), 0), sha256 };
+  return { inputs, objects, recipes, start: started, group, planBytes: plans.reduce((sum, plan) => sum + bytesOf(plan), 0), sha256 };
 }

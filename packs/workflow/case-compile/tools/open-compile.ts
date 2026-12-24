@@ -70,6 +70,8 @@ export type ReadRun = (runId: string) => Promise<Record<string, unknown> | null>
 type ReadInputs = (runId: string, workflow?: string) => Promise<Record<string, unknown> | null>;
 export interface PlumbJudge { url: string; key: string }
 export interface OpenOptions { subject: string; source?: string; product?: string; build?: string; booking?: string; bookingFallback?: boolean; installRun?: string; version?: string; autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; previousPlan?: string; spec?: SpecBinding[];
+  /** The plan run of all cases that are to stand in one workbook (openVolume of tools/pipeline.ts): the plan run that it comes after. */
+  whole?: string;
   /** The specification files an earlier open of this compile bound and checked, for a new recomposition run of the same compile. */
   evidence?: string[];
   /**
@@ -809,12 +811,12 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   const planArgs = {
     pack: 'case-compile', ...top(), predecessor, knowledge_of: recomposeRun.run,
     inputs: { subject: subjectInput(runSubject), contract: { external: documents.contract }, inventory: { external: documents.inventory }, profile: { external: documents.profile }, recomposition_run: { reference: recomposeRecord }, recomposition_result: { run: recomposeRun.run } },
-    parameters: { ...parameters, ...(options.exclude?.length ? { exclude: options.exclude } : {}) },
+    parameters: { ...parameters, ...(options.exclude?.length ? { exclude: options.exclude } : {}), ...(options.whole === undefined ? {} : { whole: true }) },
   };
   // A retry after an unanswered replacement must retrieve that revision instead of leaving another active run.
-  const plan = await startRun(options.previousPlan === undefined ? planArgs : {
-    ...planArgs, client_key: 'case-compile.reopen.' + createHash('sha256').update(JSON.stringify(planArgs)).digest('hex'),
-  });
+  // So must one of a run of all cases. Two such runs of a compile can have the same arguments, and are told apart by the plan run that each comes after.
+  const keyOf = (name: string, args: unknown): string => `case-compile.${name}.${createHash('sha256').update(JSON.stringify(args)).digest('hex')}`;
+  const plan = await startRun(options.whole !== undefined ? { ...planArgs, client_key: keyOf('whole', { args: planArgs, after: options.whole }) } : options.previousPlan !== undefined ? { ...planArgs, client_key: keyOf('reopen', planArgs) } : planArgs);
   if (product === undefined && lineUnsettled(plan)) throw productDecision(undecided ?? []);
   const planRun = runOf(plan);
   if (plan.failed || !planRun) throw new NotReady(`${refusalWords(plan)}${options.reuse ? '' : `。已开的用例重组运行 ${String(recomposeRun.run)} 没有用到，不影响下一次`}`, SYSEXITS.EX_DATAERR);
@@ -860,7 +862,7 @@ function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: stri
   return { origin: parseHubOrigin(input.hub), judge, autoid };
 }
 
-export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; installRun?: string; bookingAcquired?: boolean; bookingFallback?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; previousPlan?: string; spec?: SpecBinding[]; evidence?: string[];
+export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; installRun?: string; bookingAcquired?: boolean; bookingFallback?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; previousPlan?: string; whole?: string; spec?: SpecBinding[]; evidence?: string[];
   /** The cut of a compile that is cut into scopes, at its first open: the record freezes it and the index of the scopes is written beside it. */
   selection?: Selection;
   /** The frozen mind map of a compile cut into scopes (what the later scopes are opened on); the first open names it for the record. */
@@ -868,7 +870,7 @@ export async function openCompileToFile(input: { hub: string; bearer: string; pl
   /** The open of a scope after the first: what it follows, and how many cases of the selection come before it. */
   later?: NonNullable<OpenOptions['later']> & { offset: number } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
   const { origin, judge, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : undefined);
-  const opts: OpenOptions = compact({ subject: input.subject, source: input.source, product: input.product, build: input.build, booking: input.booking, installRun: input.installRun, bookingFallback: input.bookingFallback || undefined, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, previousPlan: input.previousPlan, spec: input.spec?.length ? input.spec : undefined, evidence: input.evidence?.length ? input.evidence : undefined, later: input.later === undefined ? undefined : { source: input.later.source, knowledgeOf: input.later.knowledgeOf, spec: input.later.spec }, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined,
+  const opts: OpenOptions = compact({ subject: input.subject, source: input.source, product: input.product, build: input.build, booking: input.booking, installRun: input.installRun, bookingFallback: input.bookingFallback || undefined, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, previousPlan: input.previousPlan, whole: input.whole, spec: input.spec?.length ? input.spec : undefined, evidence: input.evidence?.length ? input.evidence : undefined, later: input.later === undefined ? undefined : { source: input.later.source, knowledgeOf: input.later.knowledgeOf, spec: input.later.spec }, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined,
     readSuccessors: connect === hubTools ? async (id: string) => JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(id)}/successors`, input.bearer)).toString('utf8')) : undefined,
     readJobs: connect === hubTools ? async (id: string) => JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(id)}/jobs`, input.bearer)).toString('utf8')) : undefined,
   }) as OpenOptions;

@@ -170,7 +170,7 @@ test('the pass volume is the dispatched final workbook, the unsuccessful volume 
   assert.equal(summary.unsuccessful_volume.dispatched, false);
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
   assert.match(report, /^# 交付报告 — 合成批\n> 生成 2026-11-08 /);
-  assert.ok(report.includes('- case.xlsx：通过的 2 条用例，就是执行通过的文件。'), report);
+  assert.ok(report.includes('- case.xlsx：2 条在同一次测试执行里全部通过，就是执行通过的文件。'), report);
   const table = '| 990000000000000102 | 合成用例 102 | 设备的表现和预期不一致。 |\n| 990000000000000104 | 合成意图 4 | 缺少编写自动化用例所需的资料。 |\n';
   assert.ok(report.includes(table), 'a case never compiled takes its title from the recomposition');
   assert.ok((await readFile(join(out, 'unsuccessful_cases.md'), 'utf8')).endsWith(table));
@@ -343,7 +343,7 @@ test('the verification runs the model left out are found in the Hub lineage, and
   assert.deepEqual(printed.runs, [WHOLE, FINAL]);
   assert.deepEqual(printed.added_runs, [WHOLE]);
   const replyLines = printed.reply.split('\n');
-  assert.deepEqual(replyLines, ['测试脑图共 4 条测试用例：通过 2 条，没有通过 1 条，这次没有执行 1 条。', `自动化用例 Excel：${join(out,'case.xlsx')}`, '', '没有通过和没有执行的 2 条：', '- 990000000000000102 合成用例 102：设备的表现和预期不一致。', '- 990000000000000104 合成意图 4：缺少编写自动化用例所需的资料。', '', '这些原因没有经过人工确认。', `没有通过的用例的 Excel：${join(out,'unsuccessful_cases.xlsx')}`, `交付报告：${join(out,'delivery_report.md')}`]);
+  assert.deepEqual(replyLines, ['测试脑图共 4 条测试用例：通过 2 条，没有通过 1 条，这次没有执行 1 条。', `自动化用例 Excel：${join(out,'case.xlsx')}`, '2 条在同一次测试执行里全部通过。', '', '没有通过和没有执行的 2 条：', '- 990000000000000102 合成用例 102：设备的表现和预期不一致。', '- 990000000000000104 合成意图 4：缺少编写自动化用例所需的资料。', '', '这些原因没有经过人工确认。', `没有通过的用例的 Excel：${join(out,'unsuccessful_cases.xlsx')}`, `交付报告：${join(out,'delivery_report.md')}`]);
   assert.deepEqual([printed.hints, printed.message], [[], '交付目录已组好'], 'the answer names the next step: the reply is the closing answer');
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
   assert.deepEqual(summary.added_runs, [WHOLE]);
@@ -1820,18 +1820,39 @@ test('Batch 3 12-2 & 12-6: clarification declared_skip batching and mended suppl
   const suppJson = JSON.parse(suppRes.stdout);
   assert.deepEqual(suppJson.totals, { cases: 3, accepted: 3, failed: 0, unsettled: 0, unrun: 0 });
   const suppSummary = JSON.parse(await readFile(join(suppOut, 'delivery.json'), 'utf8'));
-  // The two workbooks that passed apart are put together into one file, and the record names each of them with its test execution and the digest of the bytes that ran.
-  const { pass_volume: volume } = suppSummary, ranApart = [[FINAL, sha256(plan2.workbook)], [SUPP_VER, sha256(suppPlan.workbook)]];
-  assert.deepEqual([volume.file, volume.items, volume.executed_as_whole, volume.composed_of.map((one: { run: string; sha256: string }) => [one.run, one.sha256])], ['case.xlsx', CASES.slice(0, 3), false, ranApart]);
-  assert.equal(sha256(await readFile(join(suppOut, 'case.xlsx'))), volume.sha256);
-  assert.ok((await readFile(join(suppOut, 'delivery_report.md'), 'utf8')).includes('- case.xlsx：通过的 3 条用例，由 2 份分别执行通过的 Excel 合成，合成后没有再执行。\n'));
-  // One scope of several hands its workbooks on as they ran: the final step puts those of all scopes together.
-  const scopeOut = join(await mkdtemp(join(tmpdir(), 'cc-supp-')), 'out'), scopeRes = await run(hSupp, await notes({}), scopeOut, `${WHOLE},${FINAL},${SUPP_VER}`, undefined, ['--keep-input', 'yes']);
-  assert.equal(scopeRes.code, 0, scopeRes.stderr);
-  const apart = JSON.parse(await readFile(join(scopeOut, 'delivery.json'), 'utf8')).pass_volume.workbooks as Array<{ file: string; run: string; sha256: string }>;
-  assert.deepEqual([apart.map((one) => [one.run, one.sha256]), await Promise.all(apart.map(async (one) => sha256(await readFile(join(scopeOut, one.file)))))], [ranApart, ranApart.map(([, digest]) => digest)]);
+  // The two workbooks that passed apart are delivered as they ran, and the record names each with its test execution and the digest of its bytes.
+  const apart = suppSummary.pass_volume.workbooks as Array<{ file: string; run: string; sha256: string }>, ranApart = [['case.xlsx', FINAL, sha256(plan2.workbook)], ['case-1.xlsx', SUPP_VER, sha256(suppPlan.workbook)]];
+  assert.deepEqual([apart.map((one) => [one.file, one.run, one.sha256]), await Promise.all(apart.map(async (one) => sha256(await readFile(join(suppOut, one.file)))))], [ranApart, ranApart.map(([, , digest]) => digest)]);
+  assert.ok((await readFile(join(suppOut, 'delivery_report.md'), 'utf8')).includes('- case.xlsx、case-1.xlsx：通过的 3 条用例分在 2 份里，每一份各执行一次，就是执行通过的文件。\n'));
   assert.equal(suppSummary.progress.compiled, 3);
   assert.equal(suppSummary.progress.delivered, 3);
+});
+
+test('where no run of all cases in one workbook passed, the workbooks that had passed before are delivered, and the report says why and which case did not pass in it', async (t) => {
+  // Two batches pass, one after the other, and then all three cases run in one workbook, in which the second one fails.
+  const OTHER = 'run_01otherplan000000000000000', OTHER_VER = 'run_01otherver0000000000000000', other = planRunFixture({ run: OTHER, autoids: [CASES[1]], exclude: [], contract, profile, inventory, predecessor: BOOKING, recomposed: 'rec:' + '9'.repeat(64) });
+  const h = await hub(undefined, undefined, { [OTHER_VER]: [job('z', OTHER_VER, OTHER, [CASES[1]], other.workbook, ['pass'])] }, { [OTHER]: other }, [FINAL, OTHER_VER, WHOLE], false, [], 'none', 'served', { run: RECOMPOSE, items: recomposed.items.slice(0, 3) });
+  t.after(h.close);
+  const dir = await mkdtemp(join(tmpdir(), 'cc-whole-')), merge = join(dir, 'deliver-1', 'merge-1');
+  await mkdir(merge, { recursive: true });
+  await writeFile(join(merge, 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN1, merge_run: WHOLE, workbook: 'src:' + sha256(plan1.workbook), xlsx: join(merge, 'case.xlsx'), items: 3 }));
+  const deliver = async (name: string, told: Parameters<typeof notes>[0], result?: 'failed') => {
+    const state = join(dir, name + '.json'), out = join(dir, name);
+    await writeFile(state, JSON.stringify({
+      schema: 'compile-pipeline@1', plan_run: PLAN1, plan_dir: join(dir, 'deliver-1', 'plan-run'), plan_history: [{ run: PLAN2, dir: join(dir, 'plan-run') }], recompose_run: RECOMPOSE,
+      whole: { n: 3, from: 1, ...(result ? { result } : {}), apart: {}, missed: ['01'], written: [] }, cases: CASES.slice(0, 3).map((autoid, n) => ({ k: '0' + n, autoid, stage: 'ready', whole: true, plan: { item: autoid, index: '0' + n } })),
+    }));
+    const done = await run(h, await notes(told), out, `${FINAL},${OTHER_VER},${WHOLE}`, undefined, ['--state', state]);
+    assert.equal(done.code, 0, done.stderr);
+    return { totals: JSON.parse(done.stdout).totals, summary: JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')), report: await readFile(join(out, 'delivery_report.md'), 'utf8') };
+  };
+  const { totals, summary, report } = await deliver('failed', {}, 'failed');
+  assert.deepEqual(totals, { cases: 3, accepted: 3, failed: 0, unsettled: 0, unrun: 0 });
+  assert.deepEqual(summary.pass_volume.workbooks.map((one: { file: string; run: string; sha256: string }) => [one.file, one.run, one.sha256]), [['case.xlsx', FINAL, sha256(plan2.workbook)], ['case-1.xlsx', OTHER_VER, sha256(other.workbook)]]);
+  assert.deepEqual(summary.whole_run, { runs: 3, result: 'failed', missed: [CASES[1]], set_aside: [WHOLE] });
+  assert.match(report, new RegExp('执行了 3 次，没有一次全部通过，所以交付的是此前分别执行通过的文件。合成一份执行时没有通过的用例：' + CASES[1]));
+  // As long as the whole is not given up, what failed in it takes the case, and the workbook it had passed in, from the delivery.
+  assert.deepEqual((await deliver('under-way', { [CASES[1]]: NOTES[CASES[1]] })).totals, { cases: 3, accepted: 2, failed: 1, unsettled: 0, unrun: 0 });
 });
 
 test('assemble-delivery emits junit.xml with 1:1 count parity to delivery.json and redacts secrets / control chars / CDATA breakouts', async (t) => {
@@ -2205,13 +2226,12 @@ test('finalNotes says what kept a case from a result where no analysis does: wha
   }
 });
 
-test('the reply says of a case.xlsx that is put together from several that it has not run, and says nothing of one that ran as a whole', () => {
+test('the reply says that the delivered cases passed in one test execution, or in how many workbooks they are and why', () => {
   const cases = [{ autoid: CASES[0], status: 'accepted' as const, history: [] }];
-  const input = { name: 'delivery-final', generatedAt: '2026-12-20 12:00', build: null, assembly: { cases, pass: null, unsuccessful: null, totals: { cases: 1, accepted: 1, failed: 0, unsettled: 0, unrun: 0 } }, notes: { cases: {} }, originals: {}, excluded: [], files: { pass: { sha256: 'a'.repeat(64) }, unsuccessful: null }, logs: {}, composedHead: ['- how case.xlsx was made'], composed: ['case.xlsx'] };
+  const input = { name: 'delivery-final', generatedAt: '2026-12-20 12:00', build: null, assembly: { cases, pass: null, unsuccessful: null, totals: { cases: 1, accepted: 1, failed: 0, unsettled: 0, unrun: 0 } }, notes: { cases: {} }, originals: {}, excluded: [], files: { pass: { sha256: 'a'.repeat(64) }, unsuccessful: null }, logs: {} };
   const lines = replyText('/out', ['case.xlsx', 'delivery_report.md'], cases, input).split('\n');
-  assert.equal(lines[lines.indexOf('自动化用例 Excel：/out/case.xlsx') + 1], '这份 Excel 由几份分别执行通过的 Excel 合成，合成后没有再执行。');
-  assert.ok(replyText('/out', ['case.xlsx', 'case-1.xlsx', 'delivery_report.md'], cases, input).includes('\ncase.xlsx 由几份分别执行通过的 Excel 合成，合成后没有再执行。\n'), 'one file of several is named');
-  assert.ok(!replyText('/out', ['case.xlsx', 'delivery_report.md'], cases, { ...input, composed: undefined }).includes('没有再执行'));
+  assert.equal(lines[lines.indexOf('自动化用例 Excel：/out/case.xlsx') + 1], '1 条在同一次测试执行里全部通过。');
+  assert.ok(replyText('/out', ['case.xlsx', 'case-1.xlsx', 'delivery_report.md'], cases, { ...input, whole: '合成的原因。' }).includes('\n通过的 1 条用例分在 2 份里，每一份各执行一次。合成的原因。\n'));
 });
 
 test('of a case the workbook it ran in last is the one beside its round that the job names, also from before a renewal, and none where that file is not there', async () => {

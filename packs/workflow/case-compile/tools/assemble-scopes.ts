@@ -30,8 +30,8 @@ import type { GenerationInput } from '../functions/generate.ts';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { downloadRetryControl, getRetrying, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
 import {
-  choosePassVolume, compositionLines, compositionOf, finalSummary, mergeReportInputs, partProblems, planMergedVolume, planUnsuccessfulVolume, readScopeInput, readScopeReceipt, refusePart,
-  selectionWords, type DeliveredScope, type PartRecipes, type ScopeListing, type ScopeReceipt, type UnsuccessfulFile, type UnwrittenScope, type VerifiedPart,
+  finalSummary, mergeReportInputs, partProblems, passFiles, planUnsuccessfulVolume, readScopeInput, readScopeReceipt, refusePart,
+  selectionWords, type DeliveredScope, type ScopeListing, type ScopeReceipt, type UnsuccessfulFile, type UnwrittenScope, type VerifiedPart,
 } from '../functions/scope-delivery.ts';
 import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { failCall, isRecord, localMinute } from '../functions/text.ts';
@@ -240,16 +240,11 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     // The pass volume, then the report input with it, then the unsuccessful volume that input names, then the report input again with both files named.
     const recipes = new Map<string, Promise<GenerationInput[]>>();
     const recipesOf = (planRun: string): Promise<GenerationInput[]> => recipes.get(planRun) ?? recipes.set(planRun, planOf(planRun).then((plan) => satisfiedRecipes(inputsOf(plan)))).get(planRun)!;
-    const partRecipes: PartRecipes[] = [];
-    // One workbook is written as it ran and needs no plan run; the merge of several regenerates each of them from the Hub's plan run (never from the one a delivery.json names).
-    if (verified.length > 1) for (const part of verified) partRecipes.push({ verified: part, recipes: await recipesOf(part.dispatch.plan_run) });
-    const choice = choosePassVolume(verified, () => planMergedVolume(partRecipes, index.cases));
-    const composition = compositionOf(choice);
-    const pass = choice.kind === 'single' ? { sha256: choice.part.dispatch.sha256, bytes: delivered.get(choice.part.part.path)! } : choice.kind === 'merged' ? { sha256: choice.merged.sha256, bytes: choice.merged.bytes } : null;
+    const passed = passFiles(verified);
     const merge = (unsuccessful: UnsuccessfulFile | null, artifacts?: string[]) => mergeReportInputs({
       name: basename(out), generatedAt: localMinute(now()), build: index.build, judge, selection: { words: selectionWords(index), cases: index.cases }, scopes, parts: verified.map((part) => part.dispatch),
-      files: { pass: pass === null ? null : { sha256: pass.sha256 }, unsuccessful: unsuccessful === null ? null : { sha256: unsuccessful.sha256 } }, ...(artifacts === undefined ? {} : { artifacts }),
-      placed: { ...(choice.kind === 'merged' ? { pass: choice.merged.moved } : {}), unsuccessful: unsuccessful?.moved ?? [] }, ...(composition === null ? {} : { composedHead: compositionLines(composition) }),
+      files: { pass: passed.length ? { sha256: passed[0]!.verified.dispatch.sha256 } : null, unsuccessful: unsuccessful === null ? null : { sha256: unsuccessful.sha256 } }, ...(artifacts === undefined ? {} : { artifacts }),
+      placed: { unsuccessful: unsuccessful?.moved ?? [] }, ...(passed.length > 1 ? { whole: `这次编译分成 ${index.scopes.length} 个编译范围，各自做测试执行，所以没有把全部用例合成一份整份执行。` } : {}),
     });
     const lost = merge(null).assembly.unsuccessful;
     let written: UnsuccessfulFile | null = null;
@@ -259,7 +254,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       for (const { plan_run } of sources) if (!byRun.has(plan_run)) byRun.set(plan_run, await recipesOf(plan_run));
       written = planUnsuccessfulVolume(sources, byRun);
     }
-    const outputs: Output[] = [...(pass === null ? [] : [{ name: 'case.xlsx', bytes: pass.bytes }]), ...(written === null ? [] : [{ name: 'unsuccessful_cases.xlsx', bytes: written.bytes }])];
+    const outputs: Output[] = [...passed.map(({ file, verified: { part } }) => ({ name: file, bytes: delivered.get(part.path)! })), ...(written === null ? [] : [{ name: 'unsuccessful_cases.xlsx', bytes: written.bytes }])];
     const artifacts = [...outputs.map((output) => output.name), ...WRITTEN_REPORT_FILES];
     const input = merge(written, artifacts);
     outputs.push(
@@ -267,7 +262,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       { name: REPORT_FILES.unsuccessful, bytes: Buffer.from(unsuccessfulReport(input)) },
       { name: REPORT_FILES.junit, bytes: Buffer.from(junitXmlReport({ ...input, suiteName: input.name, secrets: bearer ? [bearer] : [] })) },
     );
-    const summary = finalSummary({ input, judge, generatedAt: now().toISOString(), receipts, scopes: listings, choice, written });
+    const summary = finalSummary({ input, judge, generatedAt: now().toISOString(), receipts, scopes: listings, passed, written });
     const summaryBytes = Buffer.from(JSON.stringify(summary, null, 2) + '\n');
     outputs.push({ name: REPORT_FILES.summary, bytes: summaryBytes });
 

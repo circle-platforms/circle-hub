@@ -44,8 +44,8 @@ test('the pack has no size of its own: a cut without the size from the caller st
     assert.throws(() => cutScopes(ids(5), size as number));
     assert.throws(() => readerNeeded({ size: size as number }));
   }
-  // A size above what one test execution holds is not capped here: the scope then holds several batches, which the batch code of one compile cuts.
-  const many = ids(DISPATCH.max_items * 3), above = DISPATCH.max_items + 6, cut = compileScopes({ report: read(many), size: above });
+  // A size above what a batch has is not capped here: the scope then holds several batches, which the batch code of one compile cuts.
+  const many = ids(DISPATCH.batch_items * 3), above = DISPATCH.batch_items + 6, cut = compileScopes({ report: read(many), size: above });
   assert.equal(cut.scopes[0].cases.length, above);
   assert.deepEqual(cut.scopes.flatMap((scope) => scope.cases), many);
   assert.equal(compileScopes({ report, size: Number.MAX_SAFE_INTEGER }).scopes.length, 1);

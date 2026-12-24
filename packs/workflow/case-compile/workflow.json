@@ -57,7 +57,7 @@
     {
       "slot": "plan_result",
       "role": "expected",
-      "description": "绑定 workbook 时脚本编写运行号（与 plan_run 相同）；Hub 换成该脚本编写运行最近一次受理的结果，冻结全部用例已受理的自动化用例和命令目录回执，每个用例按它们重算整份工作簿。多于一个用例时必填",
+      "description": "绑定 workbook 时脚本编写运行号（与 plan_run 相同）；Hub 换成该脚本编写运行最近一次受理的结果，创建运行时按其中全部已受理的自动化用例和命令目录回执重算一次整份工作簿，冻结结果和每条的摘要。多于一个用例时必填",
       "accepts": [
         "application/json"
       ],
@@ -211,6 +211,14 @@
         "type": "integer",
         "minimum": 1,
         "maximum": 1024
+      }
+    },
+    {
+      "name": "whole",
+      "description": "true 时把选中的用例都放进一批，不按派发政策的 batch_items 和执行身份分批：全部用例合成一份自动化用例 Excel 整份执行时用。一份放不下的，或者不能放在一份里执行的，由客户端用 exclude 分开",
+      "required": false,
+      "schema": {
+        "type": "boolean"
       }
     },
     {

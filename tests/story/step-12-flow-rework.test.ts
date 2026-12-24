@@ -14,14 +14,14 @@ import { runCompileFlow } from './support/flow.ts';
 const skip = COMPILE_SKIP;
 
 test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没有通过；失败分析、返工、第二轮分批上机之后全部交付，一次启动做完', { skip, timeout: 1_500_000 }, async () => {
-  const size = DISPATCH.max_items, count = size + 2;
+  const size = DISPATCH.batch_items, count = size + 2;
   const ran = await runCompileFlow(bed, { cases: standardCases(autoids(count)), width: 12, fail: [{ batch: 1, at: 3, rounds: 1 }, { batch: 2, at: 0, rounds: 1 }] });
   assert.equal(ran.schedule, undefined, 'the entire selection is one compile even though it exceeds Circle concurrency');
   assert.equal(json(join(ran.folder, 'pipeline.json')).width, 12);
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, all(count));
-  assert.deepEqual([ran.submissions, ran.failed.length], [[size, 2, 1, 1, size, 2], 2], '第一轮分两批发到设备上，有两条没有通过；第二轮只发这两条；都通过以后两批各整份执行一次');
+  assert.deepEqual([ran.submissions, ran.failed.length], [[size, 2, 1, 1, size, 2, count], 2], '第一轮分两批发到设备上，有两条没有通过；第二轮只发这两条；都通过以后两批各整份执行一次，再合成一份执行一次');
 
   // the rework: the two that did not pass were analysed and written again, each with the plan that ran, stamped with the run its batch was judged in
   const analysed = ran.agents.filter((label) => label.startsWith('失败分析 ')), rewritten = ran.agents.filter((label) => label.startsWith('编写 '));

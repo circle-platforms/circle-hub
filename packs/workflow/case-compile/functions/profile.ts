@@ -15,6 +15,8 @@ export interface RuntimeProfile {
   block_model?:boolean;
   synthetic: boolean;
   max_wait_seconds: number | null;
+  /** How long one job may run on the executor, where the deployment says it (jobSeconds). */
+  job_seconds?: number;
   runtimeVersion: string;
   certification?: Certification;
   digest: string;
@@ -35,6 +37,8 @@ export interface RuntimeProfile {
    *  pack's whole closed set, server included. */
   trigger_types?: string[];
 }
+/** How long one job may run on the executor of a test environment, in seconds, by its profile as published or as parsed. */
+export const jobSeconds = (profile: unknown): number => (isRecord(profile) && Number.isSafeInteger(profile.job_seconds) && (profile.job_seconds as number) > 0 ? profile.job_seconds as number : FORMAT.job_seconds);
 export type ParsedProfile = { ok: true; profile: RuntimeProfile } | { ok: false; problems: DocumentProblem[] };
 export const oneLine = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.trim() === value && !/[\r\n\v\f\u0085\u2028\u2029]/.test(value) && !value.startsWith('=');
 type Calls = { allowed: ReadonlyArray<Pick<AllowedCall, 'object' | 'method' | 'parameters'>> };
@@ -97,6 +101,7 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
     issue('/runtime/certification', '执行要求缺少与执行器规则一致的执行器认证', 'the execution requirements lack a certification of the executor that agrees with the contract');
   for (const key of Object.keys(runtime)) if (key !== 'minimum_version' && key !== 'certification') issue(`/runtime/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, '多余字段；运行时一节只写 minimum_version 和 certification', 'a member too many: runtime has only minimum_version and certification');
   if (!Number.isSafeInteger(value.device_count) || (value.device_count as number) < 1) issue('/device_count', '缺少只读预检的正整数设备数', 'the number of devices from the read-only check, a positive integer, is missing');
+  if (value.job_seconds !== undefined && (!Number.isSafeInteger(value.job_seconds) || (value.job_seconds as number) < 1)) issue('/job_seconds', `执行器一次作业的时限必须是正整数秒数；不写时按 ${FORMAT.job_seconds} 秒`, `job_seconds, the longest that one job may run on the executor, has to be a positive integer; without it ${FORMAT.job_seconds} counts`);
   const bed = beds.find((v) => v.name === value.bed);
   if (!bed) issue('/bed', '配置的测试环境不在清单里', 'the test environment of the profile is not in the inventory');
   const workbook = isRecord(value.workbook) ? value.workbook : {};
@@ -299,5 +304,5 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
       }
     }
   }
-  return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(certified ? { certification: runtime.certification as Certification } : {}), ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed, ...(contexts.length ? { execution_contexts: contexts } : {}), ...(responderServices.length ? { responder_services: responderServices } : {}), ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
+  return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(certified ? { certification: runtime.certification as Certification } : {}), ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, ...(value.job_seconds === undefined ? {} : { job_seconds: value.job_seconds as number }), runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed, ...(contexts.length ? { execution_contexts: contexts } : {}), ...(responderServices.length ? { responder_services: responderServices } : {}), ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
 }

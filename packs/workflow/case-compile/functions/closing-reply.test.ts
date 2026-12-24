@@ -20,7 +20,7 @@ function input(cases: CaseOutcome[], notes: Record<string, CaseNote> = {}, scope
 const reply = (cases: CaseOutcome[], notes?: Record<string, CaseNote>, files = FILES, scope?: ScopeSummary): string[] => { const given = input(cases, notes, scope); return replyText('/out', files, cases, given).split('\n'); };
 
 test('every case succeeded: the reply is the result, the workbook and the report', () => {
-  assert.deepEqual(reply([passed('a'), passed('c')]), ['测试脑图共 2 条测试用例：通过 2 条，没有通过 0 条。', `自动化用例 Excel：${join('/out', 'case.xlsx')}`, `交付报告：${join('/out', 'delivery_report.md')}`]);
+  assert.deepEqual(reply([passed('a'), passed('c')]), ['测试脑图共 2 条测试用例：通过 2 条，没有通过 0 条。', `自动化用例 Excel：${join('/out', 'case.xlsx')}`, '2 条在同一次测试执行里全部通过。', `交付报告：${join('/out', 'delivery_report.md')}`]);
 });
 
 test('a case that did not pass has one line, its number, its title and the root cause, and that a model judged is said once below them', () => {
@@ -28,6 +28,7 @@ test('a case that did not pass has one line, its number, its title and the root 
   assert.deepEqual(lines, [
     '测试脑图共 2 条测试用例：通过 1 条，没有通过 1 条。',
     `自动化用例 Excel：${join('/out', 'case.xlsx')}`,
+    '1 条在同一次测试执行里全部通过。',
     '',
     '没有通过的 1 条：',
     '- b 合成乙：设备不支持合成协议。',
@@ -37,7 +38,7 @@ test('a case that did not pass has one line, its number, its title and the root 
     `交付报告：${join('/out', 'delivery_report.md')}`,
   ]);
   const open = reply([passed('a'), thrice], { b: { judged: '尚未提供模型说明', remedy: '尚未提供模型建议', absent: true } });
-  assert.equal(open[4], '- b 合成乙：原因还没有查明。');
+  assert.equal(open[5], '- b 合成乙：原因还没有查明。');
   assert.ok(!open.join('\n').includes('模型的判断'), 'nobody has judged');
 });
 

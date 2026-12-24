@@ -37,9 +37,9 @@ node '<skill directory>/tools/assemble-scopes.ts' --hub %HUB_URL% --index 'compi
 EOF
 ```
 
-The workflow supplies the booking retention or release options if requested. The final tool checks each scope's delivery and report-input digests, then reads each selected execution job from the Hub and verifies the executed file digest and passing case identities. For multiple accepted workbooks it regenerates the source workbooks from their Hub-recorded plan runs, checks their executed digests, and generates the merged `case.xlsx`.
+The workflow supplies the booking retention or release options if requested. The final tool checks each scope's delivery and report-input digests, then reads each selected execution job from the Hub and verifies the executed file digest and passing case identities. It writes each accepted workbook as it was executed.
 
-A single accepted workbook retains its exact executed bytes. A combined workbook has `pass_volume.executed_as_whole: false` and `composed_of` entries in `delivery.json`. These entries identify the source scope, delivery path, workbook digest, run, job, plan run and cases. This provides evidence of each source workbook's test execution. The combined file has not itself been executed as a whole.
+The workbook with the most cases is `case.xlsx`, and the others are `case-1.xlsx` and so on. `pass_volume` in `delivery.json` names for each its source scope and delivery path, its digest, run, job, plan run and cases. The cases of different scopes have not run together.
 
 The unsuccessful workbook uses the last available automation case for each eligible undelivered item and is never submitted for test execution. Where an automation case was never written, there is only a case outcome and its recorded reason. Missing observations remain unknown. The final directory contains the applicable `case.xlsx`, `unsuccessful_cases.xlsx`, `delivery_report.md`, `unsuccessful_cases.md`, `delivery.json` and `junit.xml`. Every executed source workbook stays in its own scope directory. When no scope has a delivery, the workflow returns the accumulated case outcomes and booking status.
 

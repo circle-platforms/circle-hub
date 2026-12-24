@@ -16,13 +16,16 @@ import { parseRunJobs } from '../functions/delivery.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
 import { readOpeningBatchRuns, writeBatchRuns } from '../functions/batch-runs.ts';
+import type { WholePlan } from '../functions/whole-run.ts';
 
 // The worlds made here are written for six subagents at once, said the way Circle is told (decision 265).
 process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = '6';
 export const FLOW = new URL('../workflows/compile-flow.js', import.meta.url);
 export const SKILL = process.platform === 'win32' ? 'C:/synthetic skills/case-compile' : '/synthetic skills/case-compile';
 export const SECRETS = ['synthetic-token-1234', 'synthetic-plumb-key', 'synthetic-jev-key'];
-export const RECOMPOSE_RUN = 'run_01recomposerecompose00', BOOKING = 'run_01bookingbookingbooking0';
+export const RECOMPOSE_RUN = 'run_01recomposerecompose00', WHOLE_RECOMPOSE_RUN = 'run_01wholerecomposewhole00', BOOKING = 'run_01bookingbookingbooking0';
+/** How long a job may run on the executor of the bench: its profile says nothing of it. */
+const JOB_SECONDS = 2400;
 const REFERENCE = 'rec:' + 'a'.repeat(64), DOCS = { contract: 'doc:doc:runner-contract@' + '1'.repeat(64), inventory: 'doc:doc:bed-topology@' + '2'.repeat(64), profile: 'doc:doc:runtime-profile@' + '3'.repeat(64) };
 export const LOG_LINE = '% Unknown command: widget init';
 /** What the Hub says of a check that broke, in the form it said it on 2026-12-23 for the 24 cases of a batch. */
@@ -111,6 +114,13 @@ export interface Options {
   quoted?: { author: string; root: string; entries: Array<{ reference: string; statement: string }>; specification?: string };
   /** The line a device answers a case with, in its log and its session. LOG_LINE where nothing is given. */
   says?: (autoid: string) => string | undefined;
+  /**
+   * What the workbooks that passed one by one can be put together to for the run of all cases (tools/pipeline.ts, openWhole), by the folders of their returns. Unless a test says so, no two fit into one: then the workbooks are
+   * delivered as they passed, and what a test is about ends with them.
+   */
+  whole?: (returns: string[], asked: number) => WholePlan;
+  /** The executor ends this run at its time limit after so many of its cases: the others have no output. */
+  cutAfter?: (run: number, merge: string) => number | undefined;
   /** The cases of a workbook that the Hub was given for the devices, and the rows of a run that is back. */
   handedIn?: (cases: readonly string[], run: string) => void; ran?: (rows: ReadonlyArray<{ item: string; verdict: string }>, run: string) => void;
 }
@@ -186,10 +196,12 @@ export async function makeWorld(options: Options = {}) {
     if (tool === 'open-compile.ts') {
       opens++;
       const planRun = planRunOf(opens, digits);
-      await writeJson(word('--out'), record({ plan_run: planRun, plan_record: 'rec:' + 'b'.repeat(64), ...(args.includes('--autoid') ? { autoid: word('--autoid') } : {}), ...(args.includes('--judge') ? { judge: word('--judge') } : {}), ...(args.includes('--exclude') ? { exclude: word('--exclude').split(',') } : {}) }));
+      await writeJson(word('--out'), record({ plan_run: planRun, plan_record: 'rec:' + 'b'.repeat(64), ...(args.includes('--recompose-run') ? { recompose_run: word('--recompose-run'), recompose_record: word('--recompose-record') } : {}), ...(args.includes('--whole') ? { batches: [{ batch: 1, total: 1, count, cases: allAutoids }] } : {}), ...(args.includes('--autoid') ? { autoid: word('--autoid') } : {}), ...(args.includes('--judge') ? { judge: word('--judge') } : {}), ...(args.includes('--exclude') ? { exclude: word('--exclude').split(',') } : {}) }));
       return ok('就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRun + '，共 ' + count + ' 条用例');
     }
     if (tool === 'download-run.ts') { await downloadRun(word('--out'), word('--run'), 'plan'); return ok(); }
+    if (tool === 'whole-workbooks.ts') { const returns = word('--returns').split(','); return ok(JSON.stringify(options.whole?.(returns, tally('whole')) ?? { workbooks: returns.map((one) => ({ returns: [one], seconds: 60 })), apart: { rows: true } })); }
+    if (tool === 'open-batch.ts' && args.includes('--whole')) return ok(JSON.stringify({ recompose_run: WHOLE_RECOMPOSE_RUN, recompose_record: 'rec:' + 'e'.repeat(64) }));
     // The two runs a batch has of its own from the second batch on: the real tool opens them at the Hub and keeps them beside the open-compile file.
     if (tool === 'open-batch.ts') {
       const openFile = word('--open'), batch = Number(word('--batch')), known = readOpeningBatchRuns(openFile);
@@ -353,16 +365,19 @@ export async function makeWorld(options: Options = {}) {
           const resp = { outcomes: { [outcome]: refused }, unsent: refused, missing_facts: facts, message: '有 ' + refused + ' 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写', run, out, jobs: refused, ended: facts.map(() => 'done'), verdicts: {} };
           return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: refused, ended: resp.ended, outcomes: resp.outcomes }, 'response', resp) };
         }
-        const runNumber = ++deviceRuns.n, folder = 'a'.repeat(12), rows = merge.cases.map((autoid) => ({ item: autoid, verdict: options.verdict?.(runNumber, autoid, planTexts.get(run)?.[autoid] ?? '', run) ?? 'pass', log: join(folder, 'cases', autoid, 'log.txt'), sessions: { 'dut0.txt': join(folder, 'cases', autoid, 'dut0.txt') } }));
+        const runNumber = ++deviceRuns.n, folder = 'a'.repeat(12), ended = options.cutAfter?.(runNumber, run), rows = merge.cases.map((autoid, n) => (ended !== undefined && n >= ended ? { item: autoid, verdict: 'none', log: null, sessions: {} } : { item: autoid, verdict: options.verdict?.(runNumber, autoid, planTexts.get(run)?.[autoid] ?? '', run) ?? 'pass', log: join(folder, 'cases', autoid, 'log.txt'), sessions: { 'dut0.txt': join(folder, 'cases', autoid, 'dut0.txt') } }));
+        // The logs of a run that was ended have the times of their lines, from which the end at the limit is told.
+        const stamp = (second: number): string => (ended === undefined ? '' : new Date(Date.UTC(2026, 11, 24) + second * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' ')
         const job = folder + String(runNumber).padStart(52, '0'), sha256 = 'c'.repeat(64);
-        const said = (autoid: string): string => options.says?.(autoid) ?? LOG_LINE, logOf = (autoid: string): string => '步骤 1：widget init\n' + said(autoid) + '\n运行 ' + runNumber + '\n', sessionOf = (autoid: string): string => 'dut0# widget init\n' + said(autoid) + '\n';
+        const said = (autoid: string): string => options.says?.(autoid) ?? LOG_LINE, logOf = (autoid: string): string => stamp(0) + '步骤 1：widget init\n' + said(autoid) + '\n' + stamp(JOB_SECONDS) + '运行 ' + runNumber + '\n', sessionOf = (autoid: string): string => 'dut0# widget init\n' + said(autoid) + '\n';
         const source = (text: string) => { const digest = createHash('sha256').update(text).digest('hex'); outputs.set(digest, text); return 'src:' + digest; };
         for (const row of rows) {
+          if (row.log === null) continue;
           await mkdir(join(out, folder, 'cases', row.item), { recursive: true });
           await writeFile(join(out, row.log), logOf(row.item));
-          await writeFile(join(out, row.sessions['dut0.txt']), sessionOf(row.item));
+          await writeFile(join(out, row.sessions['dut0.txt']!), sessionOf(row.item));
         }
-        const sealed = rows.map(({ item, verdict }) => ({ item, verdict, evidence: { log: source(logOf(item)), sessions: { 'dut0.txt': source(sessionOf(item)) } } }));
+        const sealed = rows.map(({ item, verdict, log }) => ({ item, verdict, ...(log === null ? {} : { evidence: { log: source(logOf(item)), sessions: { 'dut0.txt': source(sessionOf(item)) } } }) }));
         const binding = { job, plan_run: merge.plan, ended: 'done', outcome: 'effective' };
         jobsOf.set(run, { schema: 'run-jobs@1', run, jobs: [{ ...binding, verification_run: run, items: merge.cases, sha256, frozen: false, rows: sealed }] });
         await writeJson(join(out, 'jobs.json'), jobsOf.get(run));

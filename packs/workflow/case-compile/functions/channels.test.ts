@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import check, { readWorkbook } from './workbook.ts';
 import { generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { movedText, volumeOrder } from './channels.ts';
-import { workbookCheckInput, coreModel, digest } from '../testing/workbook-model.ts';
+import { workbookCheckInput, coreModel, digest, judgedAtStart } from '../testing/workbook-model.ts';
 import { AUTOIDS, DISK, PEER, contractDoc, plainPolicy, profileDoc, rawCatalog, recipe } from '../testing/channels.ts';
 import { MANIFEST_DOC, withSubjectDocs } from './test-support.ts';
 
@@ -15,7 +15,7 @@ const autoids = (inputs: readonly GenerationInput[]) => inputs.map((input) => in
 function itemInput(inputs: GenerationInput[], bytes: Uint8Array, k: number) {
   const base = workbookCheckInput(bytes);
   const planSet = inputs.map((input, at) => ({ item: `doc-1:c-${at + 1}`, fields: { autoid: input.fields.autoid, title: input.fields.title, path: input.fields.path, priority: input.fields.priority, steps: input.fields.steps }, plan: input.slots, command_catalog: input.fields.command_catalog }));
-  return withSubjectDocs({ ...base, subject: { ...base.subject, item: `doc-1:c-${k + 1}`, data: inputs[k].slots, fields: inputs[k].fields, command_identities: [], command_catalog: rawCatalog(), case_texts: [], plan_set: planSet } }, { contract: contractDoc, profile: profileDoc, manifest: MANIFEST_DOC });
+  return withSubjectDocs({ ...base, subject: judgedAtStart({ ...base.subject, item: `doc-1:c-${k + 1}`, data: inputs[k].slots, fields: inputs[k].fields, command_identities: [], command_catalog: rawCatalog(), case_texts: [] }, planSet, inputs[0]) }, { contract: contractDoc, profile: profileDoc, manifest: MANIFEST_DOC });
 }
 
 test('the cases that leave state behind are written last, in the order they had, and everything else keeps its place', () => {

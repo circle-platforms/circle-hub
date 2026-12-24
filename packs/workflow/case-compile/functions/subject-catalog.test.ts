@@ -12,7 +12,7 @@ const references = (value: unknown, out = new Set<string>()): Set<string> => {
 };
 const root = 'a'.repeat(64);
 const entries = Array.from({ length: 300 }, (_, i) => ({ words: ['demo', `w${i}`], reference: `tree:${root}/commands/demo/w${i}`, signatures: [{ params: [], reference: `tree:${root}/commands/demo/w${i}/s` }] }));
-const contents = { model: null, plan_set: [{ item: 'one', plan: {}, command_catalog: { root, complete: true, entries } }] };
+const contents = { model: { sheets: [], entries } };
 const input = { item: { id: 'one', fields: {} }, slots: {}, catalog: entries, catalog_complete: true, context: { root, groups: [{ kind: 'case-compile', workbook: { contents: packed(contents), sha256: root } }] } };
 
 test('catalog entries in a subject are not reference-like strings, however many there are', () => {

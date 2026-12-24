@@ -18,7 +18,7 @@ test('failed cases preserve unverified attribution and invalid candidates as cas
 test('device pass remains an unconfirmed report and output names match the generated volumes',()=>{
   const assembly=assemble(['a'],[dispatch('first','a')]);const input={name:'synthetic',generatedAt:'synthetic',assembly,notes:{cases:{}},originals:{a:{title:'synthetic',lines:[]}},excluded:[],files:{pass:{sha256:'a'.repeat(64)},unsuccessful:null},logs:{}} as unknown as ReportInput;
   const report=deliveryReport(input);
-  assert.match(report,/^# 交付报告 — synthetic\n> 生成 synthetic\n\n测试脑图共 1 条测试用例：通过 1 条，没有通过 0 条。\n/);assert.doesNotMatch(report,/已确认|已核实|Hub|运行器|没有通过的用例\n/);assert.ok(report.includes('- case.xlsx：通过的 1 条用例')&&!report.includes('unsuccessful_cases.xlsx'));
+  assert.match(report,/^# 交付报告 — synthetic\n> 生成 synthetic\n\n测试脑图共 1 条测试用例：通过 1 条，没有通过 0 条。\n/);assert.doesNotMatch(report,/已确认|已核实|Hub|运行器|没有通过的用例\n/);assert.ok(report.includes('- case.xlsx：1 条在同一次测试执行里全部通过')&&!report.includes('unsuccessful_cases.xlsx'));
 });
 
 test('all structural gaps and attributions survive even alongside a satisfied requirement',()=>{
