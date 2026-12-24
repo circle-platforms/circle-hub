@@ -982,7 +982,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       hints,
       ...(bookingOutcomes.length ? { booking: bookingJson(bookingOutcomes.at(-1)!.settled), bookings: bookingOutcomes.map(({ role, settled }) => ({ role, ...bookingJson(settled) })) } : {}),
       reply: [replyText(out, Object.keys(files), assembly.cases, input), ...bookingLines(bookingOutcomes)].join('\n'),
-      message: hints.length ? `交付没有完成：报告里还缺 ${hints.length} 条用例的内容` : '交付已完成：报告和自动化用例 Excel 已写好',
+      message: hints.length ? `The delivery is not complete: the report lacks something of ${hints.length} cases (hints)` : 'The delivery is complete: the report and the workbooks are written',
       ...nextOf(bookingOutcomes),
     }, 'delivery') + '\n');
     return hints.length ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;

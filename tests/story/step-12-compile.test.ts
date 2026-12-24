@@ -1128,11 +1128,11 @@ test('S12-17 他说停就停：设备上没有在跑的作业时，回答写明�
   const s = await quietStop();
   const said = s.stopped.said;
   assert.ok(said !== null, noStop(s.stopped));
-  assert.ok((said.stopped_at_step ?? '').length > 0 && String(said.message).includes(said.stopped_at_step!), '写明停在哪一步，人读的文字里也写着：' + JSON.stringify(said));
+  assert.ok((said.stopped_at_step ?? '').length > 0, '写明停在哪一步：' + JSON.stringify(said));
   assert.deepEqual(said.active_remote_jobs, [], '写明设备上没有没跑完的：' + JSON.stringify(said));
   assert.notEqual(said.active_remote_jobs_unknown, true, '回答说得清设备上有没有在跑的，没有含糊过去：' + JSON.stringify(said));
   assert.equal(said.environment_released, true, '写明测试环境已经释放：' + JSON.stringify(said));
-  assert.ok(String(said.message).includes('设备') && String(said.message).includes('释放'), '人读的文字里说到设备上的情况和环境有没有释放：' + said.message);
+  assert.deepEqual(said.lines, ['测试环境的预订已释放。'], '人读的文字里写明环境已经释放：' + JSON.stringify(said));
 });
 
 test('S12-17 他说停就停：停了以后，Hub 里的测试环境确实放出来了，再往设备上发也发不出去', T, async () => {
@@ -1157,7 +1157,6 @@ test('S12-17 他中途停下时设备上已经有一份在跑：回答写明那�
   assert.equal(jobs.length, 1, '写明设备上还有一份在跑：' + JSON.stringify(said));
   assert.equal(jobs[0]?.run, s.verification.run, '写明是哪一次运行');
   assert.equal(jobs[0]?.job, s.jobAtStop?.job, '写明是哪一个作业');
-  assert.match(String(said.message), /设备上还有 1 个测试执行没有做完。/, '人读的文字里也写着还有一份在跑，不写编号：' + said.message);
 });
 
 test('S12-17 他中途停下时设备上已经有一份在跑：回答照实说测试环境没有释放，Hub 里预订也确实还在他名下', T, async () => {

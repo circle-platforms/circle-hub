@@ -156,7 +156,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         ...(bookingOutcomes.length ? { booking: bookingJson(bookingOutcomes.at(-1)!.settled), bookings: bookingOutcomes.map(({ role, settled }) => ({ role, ...bookingJson(settled) })) } : {}),
         delivery_reply: prepared.answer.reply,
         reply: [prepared.answer.reply, ...bookingLines(bookingOutcomes)].join('\n'),
-        message: '交付已完成：报告和自动化用例 Excel 已写好', ...nextOf(bookingOutcomes),
+        message: 'The delivery is complete: the report and the workbooks are written', ...nextOf(bookingOutcomes),
       };
       await saveSchedule(recordFinal(index, { delivery: FINAL_DELIVERY, sha256: prepared.sha256, answer }));
       await rm(KEPT, { recursive: true, force: true }).catch(() => undefined);

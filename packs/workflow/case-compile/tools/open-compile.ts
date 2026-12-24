@@ -58,7 +58,8 @@ class BuildNotReady extends NotReady {
     this.failure = cause instanceof CallFailure && !named && (cause instanceof BookingRefusal || failure.kind === 'fault') ? { kind: 'install_unproven' } : failure;
   }
 }
-type DecisionOption = { booking?: string; product?: string; label: string };
+/** What the user chooses by. The workflow puts the question and the options into words for people. */
+type DecisionOption = { product: string } | { booking: string; beds: string[]; devices: string[]; builds: string[] };
 export class OpenDecision extends Error {
   readonly payload: { schema: 'open-compile-decision@1'; decision: 'booking' | 'product'; question: string; options: DecisionOption[]; pass_back: string };
   constructor(decision: 'booking' | 'product', question: string, options: DecisionOption[], pass_back: string) { super(question); this.payload = { schema: 'open-compile-decision@1', decision, question, options, pass_back }; }
@@ -535,7 +536,7 @@ async function resolveProductAndVersion(call: CallTool, packs: Array<Record<stri
   return { product: candidates[0]!, version };
 }
 /** The question for the user when neither the source nor the Hub settles the product line of a compile. */
-const productDecision = (candidates: readonly string[]): OpenDecision => new OpenDecision('product', '从脑图和构建看不出这次编译的是哪个产品，请选择', candidates.map((p) => ({ product: p, label: p })), 'Start compile-flow again with product set to the product that the user chose. The other arguments stay the same');
+const productDecision = (candidates: readonly string[]): OpenDecision => new OpenDecision('product', 'The mind map and the build do not tell which product this compile is for. Which one is it?', candidates.map((p) => ({ product: p })), 'Start compile-flow again with product set to the product that the user chose. The other arguments stay the same');
 /** The Hub's answer that the product line of a run is not settled: start_run's refusal at /product. */
 const lineUnsettled = (answer: ToolAnswer): boolean => Boolean(answer.failed) && Array.isArray(answer.envelope?.errors) && answer.envelope.errors.some((error) => isRecord(error) && error.path === '/product');
 async function requireInstaller(call: CallTool, booking: string) {
@@ -610,7 +611,7 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
     if (overview.failed) throw listFailure(overview);
     const active = activeBookingsOf(overview.envelope);
     if (!active.size) { await checkReadiness(Array.isArray(overview.envelope?.packs) ? overview.envelope.packs.filter(isRecord) : [], skillsRoot); throw ofKind({ kind: 'booking_none' }, new BookingRefusal('not_found', '当前账户名下没有生效的测试环境预订', '请先用 test-bed 预订一套测试环境，或在启动时写明预订号')); }
-    if (active.size > 1) { const obs = observationMap(overview.envelope); throw new OpenDecision('booking', '您有多份测试环境预订，请选择这次编译用哪一份', [...active.entries()].map(([run, g]) => { const builds = [...new Set([...g.devices].map((d) => obs.get(d)?.build).filter((b): b is string => Boolean(b)))], devices = [...g.devices].map((d) => (g.beds.size > 1 ? d : d.split('/').at(-1)!)); return { booking: run, label: `测试环境 ${[...g.beds].join('、')}（${devices.length ? `${devices.length} 台设备：${devices.join('、')}` : '整套环境'}${builds.length ? `；构建 ${builds.join('、')}` : ''}）` }; }), 'Start compile-flow again with booking set to the booking of the option that the user chose. The other arguments stay the same'); }
+    if (active.size > 1) { const obs = observationMap(overview.envelope); throw new OpenDecision('booking', 'This account holds several bookings of test environments. Which one is this compile to use?', [...active.entries()].map(([run, g]) => { const builds = [...new Set([...g.devices].map((d) => obs.get(d)?.build).filter((b): b is string => Boolean(b)))], devices = [...g.devices].map((d) => (g.beds.size > 1 ? d : d.split('/').at(-1)!)); return { booking: run, beds: [...g.beds], devices, builds }; }), 'Start compile-flow again with booking set to the booking of the option that the user chose. The other arguments stay the same'); }
     return [...active.keys()][0]!;
   };
   let booking = options.booking;
@@ -1195,7 +1196,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
       process.stdout.write(`${error.message}\n${kind}${JSON.stringify({ booking: error.booking, keep_booking: true })}\n`);
       return error.exitCode;
     }
-    if (error instanceof OpenDecision) { process.stdout.write(`${formatCallError(new CallFailure('invalid_parameters', error.payload.question, error.payload.pass_back))}\n${JSON.stringify(error.payload)}\n`); return SYSEXITS.EX_DATAERR; }
+    if (error instanceof OpenDecision) { process.stdout.write(`${error.payload.question} ${error.payload.pass_back}\n${JSON.stringify(error.payload)}\n`); return SYSEXITS.EX_DATAERR; }
     // The Hub is still reading: the payload is the last line, as for a decision. Nothing was written to --out, so the same command can be run again.
     if (error instanceof OpenWait) { process.stdout.write(`暂时不可用：${error.message}\n${JSON.stringify(error.payload)}\n`); return error.exitCode; }
     const words = error instanceof NotReady ? error.message : `创建运行工具出错：${error instanceof Error ? error.message : String(error)}`;

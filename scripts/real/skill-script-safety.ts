@@ -46,7 +46,7 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/assemble-scopes.ts',
   operation: 'rename', call: 'rename(temp, out)',
-  snippetSha256: '6ece2dc6ccfb693261d31050d23a4f67ff698daec9670ad0c4b9d7f9970d6064',
+  snippetSha256: '5562efcfe4ab1084eccde9505563c9d6dbd27f00a2a78b541799ea53672c135c',
   reviewer: 'Claude', date: '2026-12-25',
   reason: '最终交付先写入 compile-scopes/final-reads/output.tmp 的新目录并记录全部文件摘要，再将该目录改名为固定相对路径 delivery-final。已有交付先走恢复分支，不删除它，也不创建链接。2026-12-23 复核：同一函数里把没有写成的用例停下时的原话一起带进最后的 delivery.json；rename 调用本身没有变。2026-12-24 复核（决定 403）：同一函数里不再合成一份 Excel，执行通过的各份原样写入同一个临时目录，文件名固定为 case.xlsx、case-1.xlsx 等；rename 调用本身没有变。2026-12-25 复核（3.43.1）：同一函数里改了给用户看的一句话，预订没有释放时给模型的下一步另写在 next，出错时多打印一行失败的种类；rename 调用本身没有变。',
 }, {

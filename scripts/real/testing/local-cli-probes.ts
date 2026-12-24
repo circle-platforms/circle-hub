@@ -239,7 +239,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     },
     {
       argv: ['apart', '--state', 'pipeline.json', '--open', 'open-compile.json', '--unjudged', 'unjudged.json'], cwd: dirs.apart, subcommand: 'apart', stdinValues: [],
-      complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00', '01'], stopped: [], queued: 0, all_done: true, message: 'Hub 两次都没有给出第 1 份的检查结论，分成第 2 份（1 条）和第 3 份（1 条）分别检查', pending: { recompose: 0, write: 0, audit: 0 }, progress: { of: 2, recomposed: 2, written: 2 } }), stderr: '' },
+      complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00', '01'], stopped: [], queued: 0, all_done: true, message: '就绪 2 条', pending: { recompose: 0, write: 0, audit: 0 }, progress: { of: 2, recomposed: 2, written: 2 }, came: [{ what: 'split', batch: 1, parts: [{ batch: 2, cases: 1 }, { batch: 3, cases: 1 }] }] }), stderr: '' },
     },
     {
       argv: ['whole', '--state', 'pipeline.json', '--open', 'open-compile.json', '--end', 'cut', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.apart, subcommand: 'whole', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
