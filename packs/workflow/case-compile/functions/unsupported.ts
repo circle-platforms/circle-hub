@@ -1,8 +1,8 @@
 // A case the specification says is unsupported (the owner's answer of 2026-12-20, item 8).
 //
-// The case is recomposed, written and executed once like any other. What the specification says is recorded at recomposition by registered
-// fields of the record, never by words: an open_issues row with specification_unsupported: true, the reference of the specification and the sentence
-// of it that says so, which the check of the record compares with the document (the shape of the record, gen-recompose.ts). The round after the device has run the case stops it at once and keeps the fact when the device confirms what the specification says, and a program
+// The case is recomposed, written and executed once like any other. What the specification says is recorded at recomposition by one registered
+// field of the record, never by words: an open_issues row with specification_unsupported: true (the shape of the record, gen-recompose.ts). The
+// round after the device has run the case stops it at once and keeps the fact when the device confirms what the specification says, and a program
 // decides that on registered data only, never on the words of a device reply:
 //  - the case ran and failed (the verdict of its row in the round),
 //  - none of its commands was refused with a caret (a spelling the device did not take says nothing about the function),
@@ -11,31 +11,34 @@
 //  - the evidence of that analysis, the lines of the device output the program took for it, stands in the device output of the case word for word.
 // Whether those lines mean that the function is unsupported is the analysis's judgment: it stays a model's judgment in every report.
 import { deviceQuoteMatches, quotesSpecification, syntaxRejections, type CaseNote } from './generated/skills/failure-attribution/attribution/index.ts';
-import { openIssuesOf } from './open-issues.ts';
+import { isRecord } from './text.ts';
 
 export const SPECIFICATION_UNSUPPORTED = 'specification_unsupported';
-
-const word = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 /**
- *
+ * The mark counts with the place that it cites, source_ref and quote: the check of the record compares them with the specification (recompose-check.ts). Records made before recompose 1.5.12 have the mark alone.
+ * Nothing had compared it, and of the seven in one compile three were wrong.
+ */
+const cites = (row: Record<string, unknown>): boolean => [row.source_ref, row.quote].every((words) => typeof words === 'string' && words.trim() !== '');
+
+/** The open_issues rows of a recomposition record, compact or full: they are the same rows. */
+const rowsOf = (record: unknown): Record<string, unknown>[] =>
+  isRecord(record) && Array.isArray(record.open_issues) ? record.open_issues.filter(isRecord) : [];
+
+/**
  * Whether a line of a specification says that something is not supported. Such a line ends a case with the refusal of the device alone, by the rule above, and is not taken for the second quote of a conflict: it
  * often tells what was before the change it specifies. The three cases of one compile whose analyses quoted one against the test case all passed later. Told by the words, and only ever to keep a case running.
  */
 export const saysUnsupported = (text: string): boolean => /不\s*支持|\bunsupported\b|\bnot\s+(?:be\s+)?support(?:ed)?\b|n['’]t\s+support/i.test(text);
 
-/** The rows of the record that carry the registered mark with the place it cites. A mark without one, as records made before recompose 1.5.12 have it, does not count:
- * nothing had compared it, and of the seven in one compile three were wrong.
- */
-export const unsupportedRows = (record: unknown): Record<string, unknown>[] => openIssuesOf(record).filter((row) => row[SPECIFICATION_UNSUPPORTED] === true && word(row.source_ref) && word(row.quote));
+/** The rows of the record that carry the registered mark. */
+export const unsupportedRows = (record: unknown): Record<string, unknown>[] => rowsOf(record).filter((row) => row[SPECIFICATION_UNSUPPORTED] === true && cites(row));
 
 /** Whether the recomposition record says that the specification states the function of the case unsupported. */
 export const markedUnsupported = (record: unknown): boolean => unsupportedRows(record).length > 0;
 
-/** For a report: the sentences of the specification, compared with it word for word when the record was checked, and what the recomposer wrote beside them. */
-export interface UnsupportedStatement { quotes: string[]; statement: string }
-export function statedUnsupported(record: unknown): UnsupportedStatement {
-  const each = (field: string): string[] => [...new Set(unsupportedRows(record).flatMap((row) => (word(row[field]) ? [row[field].trim()] : [])))];
-  return { quotes: each('quote'), statement: each('missing').join('；') };
+/** What the recomposer wrote in the marked rows, one text, for a report: the model's words, not checked against the specification. */
+export function statedUnsupported(record: unknown): string {
+  return [...new Set(unsupportedRows(record).flatMap((row) => (typeof row.missing === 'string' && row.missing.trim() ? [row.missing.trim()] : [])))].join('；');
 }
 
 export interface UnsupportedCase {

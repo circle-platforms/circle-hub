@@ -1200,8 +1200,11 @@ test('two sentences of the author that his recomposition says exclude each other
   const h = await hub(undefined, undefined, {}, { [PLAN2]: marked }); t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'), { code, stdout, stderr } = await run(h, await notes(NOTES), out);
   assert.equal(code, 0, stderr);
-  assert.ok(String(JSON.parse(stdout).reply).includes(`\n有 1 条用例的原话互相矛盾，或者和规格书的说法不一致（模型的判断，未经确认），请作者确认以哪一句为准：\n- ${CASES[0]}：用例的“${sentences[0]}”和“${sentences[1]}”互相排斥\n`), stdout);
-  for (const file of await readdir(out)) if (/\.(?:md|json|xml)$/.test(file)) assert.ok(!(await readFile(join(out, file), 'utf8')).includes(sentences[0]!), file);
+  assert.ok(String(JSON.parse(stdout).reply).endsWith(`\n有 1 条用例的原话互相矛盾，或者和规格书不一致（模型的判断，未经确认），请作者确认以哪一句为准：\n- ${CASES[0]}：用例的“${sentences[0]}”和“${sentences[1]}”互相排斥`), stdout);
+  // The input that the delivery is made from is kept with it where a compile is cut into scopes, and has nothing of them either.
+  const kept = join(out, '..', 'kept');
+  assert.equal((await run(h, await notes(NOTES), kept, undefined, undefined, ['--keep-input', 'yes'])).code, 0);
+  for (const folder of [out, kept]) for (const file of await readdir(folder)) if (/\.(?:md|json|xml)$/.test(file)) assert.ok(!(await readFile(join(folder, file), 'utf8')).includes(sentences[0]!), file);
 });
 
 const STOPPED = Buffer.from([

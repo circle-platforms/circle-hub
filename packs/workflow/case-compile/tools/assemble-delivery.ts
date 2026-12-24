@@ -14,7 +14,7 @@ import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
 import { deliveryEvidence, lastExecuted, type ExecutedWorkbook, leftForConflict, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, rewriteCounts, neverReachedBed, parseSuccessors, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type Defects, type DeliveryGround, type Dispatch, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
-import { contradictionsOf, type AuthorContradiction } from '../functions/open-issues.ts';
+import { authorQuestions, contradictionsOf, type AuthorContradiction } from '../functions/open-issues.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, type CaseView, type StateView } from '../functions/round-position.ts';
 import { stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
@@ -266,7 +266,7 @@ export function replyText(out: string, files: string[], cases: CaseOutcome[], in
   const at = (name: string): string => join(out, name);
   const others = cases.filter((outcome) => outcome.status !== 'accepted');
   const drafted = cases.filter((outcome) => outcome.status === 'accepted').map((outcome) => input.checkpoints?.[outcome.autoid]?.length ?? 0).filter((count) => count > 0);
-  const rewritten = rewriteCounts(input), contradicting = cases.filter((outcome) => input.contradictions?.[outcome.autoid]?.length);
+  const rewritten = rewriteCounts(input);
   return [
     resultLine(input),
     ...(input.judge ? [judgeLine(input.judge, input.fidelityJudges)] : []),
@@ -275,7 +275,6 @@ export function replyText(out: string, files: string[], cases: CaseOutcome[], in
     ...(others.length ? ['', `失败的 ${others.length} 条：`, ...others.map((outcome) => `- ${caseConclusion(input, outcome, 'cause')}`), ''] : []),
     ...(drafted.length ? [`生成成功的用例里有 ${drafted.length} 条含模型拟定的检查点（共 ${drafted.reduce((sum, count) => sum + count, 0)} 处），建议复核，逐项见交付报告。`] : []),
     ...(rewritten.cases ? [`有 ${rewritten.cases} 条用例含模型改写的步骤（共 ${rewritten.steps} 处），未经作者确认，建议复核，逐项见交付报告。`] : []),
-    ...(contradicting.length ? [`有 ${contradicting.length} 条用例的原话互相矛盾，或者和规格书的说法不一致（模型的判断，未经确认），请作者确认以哪一句为准：`, ...contradicting.flatMap(({ autoid }) => input.contradictions![autoid]!.map(({ sentences, specification }) => `- ${autoid}：${specification === undefined ? `用例的${sentences.map((one) => `“${one}”`).join('和')}互相排斥` : `用例写“${sentences.join('')}”，规格书写“${specification}”`}`))] : []),
     ...(others.length && files.includes(REPORT_FILES.unsuccessful) ? [`失败用例的详细说明：${at(REPORT_FILES.unsuccessful)}`] : []),
     ...(files.includes('unsuccessful_cases.xlsx') ? [`失败用例的 Excel（未经测试执行）：${at('unsuccessful_cases.xlsx')}`] : []),
     ...files.filter((name) => /^unsuccessful-[0-9]+\.xlsx$/.test(name)).map((name) => `失败用例的 Excel（最后一次测试执行用的）：${at(name)}`),
@@ -816,8 +815,10 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         }
       }
     }
+    /** By case, what only the author can settle. The reply asks him, and no file of the delivery has it. */
+    const contradictions: Record<string, AuthorContradiction[]> = {};
     const checkpoints: Record<string, ModelCheckpoint[]> = {};
-    const rewrites: Record<string, AuthorRewrite[]> = {}, contradictions: Record<string, AuthorContradiction[]> = {};
+    const rewrites: Record<string, AuthorRewrite[]> = {};
     const fidelityJudges: FidelityJudges = {};
     const unmet: Record<string, string[]> = {}, replaced: Record<string, Array<{ case: string; bed: string }>> = {}, claimed: Record<string, Array<{ case: string; bed: string }>> = {}, logins: Record<string, string[]> = {};
     const passPlanByItem = new Map<string, string>();
@@ -837,9 +838,10 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       }
       if (planRun !== undefined && isRecord(item)) {
         if (!lateOf.has(planRun)) lateOf.set(planRun, await fetchLate(origin, bearer, planRun, retry));
-        const record = recompositionRecordOf(item, lateOf.get(planRun)), changed = authorRewritesOf(record), excluding = contradictionsOf(record), accounts = plan && typeof item.id === 'string' ? loginsOfEnvironment(record, plan.submission, item.id) : [];
+        const record = recompositionRecordOf(item, lateOf.get(planRun)), changed = authorRewritesOf(record), accounts = plan && typeof item.id === 'string' ? loginsOfEnvironment(record, plan.submission, item.id) : [];
         if (changed.length) rewrites[outcome.autoid] = changed;
         if (accounts.length) logins[outcome.autoid] = accounts;
+        const excluding = contradictionsOf(record);
         if (excluding.length) contradictions[outcome.autoid] = excluding;
       }
     }
@@ -858,7 +860,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ? { schema: 'clarification-batch@1', count: clarificationQuestions.length, questions: clarificationQuestions }
       : undefined;
     const repeats = await repeatedDelivery(args.out, dispatches, started);
-    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(contradictions).length ? { contradictions } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}) };
+    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}) };
     // delivery-input.json is the report input as it is now, with the artifacts it will be listed with: a final step over several scopes reads it back (assemble-scopes.ts).
     input.artifacts = [...outputs.map(output => output.name), ...WRITTEN_REPORT_FILES, ...(args['keep-input'] === undefined ? [] : [REPORT_FILES.input])];
     const keptInput = args['keep-input'] === undefined ? null : keptInputBytes(input);
@@ -919,7 +921,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
       hints,
       ...(bookingOutcomes.length ? { booking: bookingJson(bookingOutcomes.at(-1)!.settled), bookings: bookingOutcomes.map(({ role, settled }) => ({ role, ...bookingJson(settled) })) } : {}),
-      reply: [replyText(out, Object.keys(files), assembly.cases, input), ...bookingLines(bookingOutcomes)].join('\n'),
+      reply: [replyText(out, Object.keys(files), assembly.cases, input), ...authorQuestions(contradictions), ...bookingLines(bookingOutcomes)].join('\n'),
       message: [hints.length ? `交付目录还缺 ${hints.length} 项（见 hints）` : '交付目录已组好', ...bookingOutcomes.flatMap(({ settled }) => bookingNext(settled))].join('。'),
     }, 'delivery') + '\n');
     return hints.length ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;

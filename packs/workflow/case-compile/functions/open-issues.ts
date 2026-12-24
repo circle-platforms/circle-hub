@@ -5,24 +5,33 @@ import { isRecord } from './text.ts';
 
 type Issue = Record<string, unknown>;
 const said = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
-export const openIssuesOf = (record: unknown): Issue[] => (isRecord(record) && Array.isArray(record.open_issues) ? record.open_issues.filter(isRecord) : []);
+const rows = (value: unknown): Issue[] => (Array.isArray(value) ? value.filter(isRecord) : []);
+const within = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined);
 
 /**
- * What only the author can settle: two of his sentences that exclude each other, or a sentence of his and one of the specification that says otherwise. The words
- * are theirs and were compared with the sources when the record was checked; that they exclude each other is the judgment of the model, and `reason` is its own.
+ * What only the author can settle: two of his sentences that exclude each other, or what he expects and a sentence of the specification that says otherwise. The words are theirs and were compared with the
+ * sources when the record was checked; that they exclude each other is the judgment of the model. They go into the closing reply and into no file of the delivery.
  */
-export interface AuthorContradiction { sentences: readonly string[]; specification?: string; reason: string }
+export type AuthorContradiction = { sentences: readonly [string, string] } | { expected: string; specification: string };
 const sentencesOf = (issue: Issue): string[] => (Array.isArray(issue.contradicting_sentences) ? issue.contradicting_sentences.map(said).filter(Boolean) : []);
 export function contradictionsOf(record: unknown): AuthorContradiction[] {
-  const atoms = isRecord(record) && isRecord(record.traceability) && Array.isArray(record.traceability.source_atoms) ? record.traceability.source_atoms.filter(isRecord) : [];
-  return openIssuesOf(record).flatMap((issue) => {
-    const sentences = sentencesOf(issue), specification = said(issue.quote), reason = said(issue.missing);
+  const expectations = rows(within(within(record, 'traceability'), 'source_atoms')).filter((atom) => atom.kind === 'expectation');
+  return rows(within(record, 'open_issues')).flatMap((issue): AuthorContradiction[] => {
+    const [first, second] = sentencesOf(issue), specification = said(issue.quote);
+    // A specification says otherwise than the author expects. A row that names no expected result, or a step, is about the one that the record is made for.
+    const expected = said(expectations.find((atom) => atom.id === issue.atom)?.text) || said(within(within(within(record, 'expected_results'), 'statement'), 'text'));
     return [
-      ...(sentences.length < 2 ? [] : [{ sentences, reason }]),
+      ...(first && second ? [{ sentences: [first, second] as const }] : []),
       // A function that the specification excludes is no question to the author: the case runs, and unsupported.ts settles it by what the device says.
-      ...(!specification || issue.specification_unsupported === true ? [] : [{ sentences: [said(atoms.find((atom) => atom.id === issue.atom)?.text)].filter(Boolean), specification, reason }]),
+      ...(specification && expected && issue.specification_unsupported !== true ? [{ expected, specification }] : []),
     ];
   });
+}
+/** What the closing reply asks the author, a line for each with the number of the test case and the words of both sides; nothing where there is nothing to ask. */
+export function authorQuestions(contradictions: Readonly<Record<string, readonly AuthorContradiction[]>>): string[] {
+  const words = (text: string): string => `“${text.replace(/\s+/g, ' ')}”`, asked = Object.entries(contradictions).filter(([, rows]) => rows.length);
+  return asked.length ? [`有 ${asked.length} 条用例的原话互相矛盾，或者和规格书不一致（模型的判断，未经确认），请作者确认以哪一句为准：`,
+    ...asked.flatMap(([autoid, rows]) => rows.map((one) => `- ${autoid}：${'sentences' in one ? `用例的${one.sentences.map(words).join('和')}互相排斥` : `用例写${words(one.expected)}，规格书写${words(one.specification)}`}`))] : [];
 }
 
 /** What the builder of the record fills in says nothing to the writer of the plan. */

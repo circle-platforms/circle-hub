@@ -31,11 +31,11 @@ test('the mark is the registered field of an open_issues row with the place it c
   assert.equal(markedUnsupported({ open_issues: [row, cited] }), true, 'one marked row among others');
 });
 
-test('what the marked rows say is kept for a report, once each: the sentences of the specification apart from the words of the model', () => {
-  assert.deepEqual(statedUnsupported(marked), { quotes: [cited.quote], statement: row.missing });
-  assert.deepEqual(statedUnsupported({ open_issues: [cited, cited, { ...cited, missing: 'another', quote: 'a second sentence' }, { ...row, missing: 'unmarked' }] }), { quotes: [cited.quote, 'a second sentence'], statement: row.missing + '；another' });
-  assert.deepEqual(statedUnsupported({ open_issues: [{ ...cited, missing: undefined }] }), { quotes: [cited.quote], statement: '' });
-  assert.deepEqual(statedUnsupported(null), { quotes: [], statement: '' });
+test('what the marked rows say is kept for a report, once each, whatever its words', () => {
+  assert.equal(statedUnsupported(marked), row.missing);
+  assert.equal(statedUnsupported({ open_issues: [cited, cited, { ...cited, missing: 'another' }, { ...row, missing: 'unmarked' }] }), row.missing + '；another');
+  assert.equal(statedUnsupported({ open_issues: [{ ...cited, missing: undefined }] }), '');
+  assert.equal(statedUnsupported(null), '');
 });
 
 test('the device confirms what the specification says when the case ran and failed and the analysis attributes it to the target with evidence of the device output', () => {
