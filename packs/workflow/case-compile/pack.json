@@ -1614,8 +1614,8 @@
     },
     {
       "path": "tools/open-merge.ts",
-      "sha256": "f6e5e116a36273d26ce7444f2c372cccffa9192baf500fdf002e8dbb26ace42e",
-      "size": 37704
+      "sha256": "3304d3ce3770965925e6b7f5d8a3d23e35b0b0a275ae7cd663ee8a03173fb17a",
+      "size": 38846
     },
     {
       "path": "tools/pipeline.cli.json",
@@ -1694,8 +1694,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "45837ab6e31c3de221cefdb404042c06d2ffc3f339398b0fc265a82cabc85966",
-      "size": 103823
+      "sha256": "ef0c8c726482ab471a8ad77392d1e8af094424b2c0b6cd3968ebcba04e6729b6",
+      "size": 103930
     }
   ]
 }
