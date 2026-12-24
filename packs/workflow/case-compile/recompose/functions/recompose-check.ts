@@ -565,10 +565,14 @@ export function checkRecomposition(input: any): any[] {
     }
     // A row keeps the words of a source (quote) apart from the recomposer's own (summary): the quote stands in one of the texts that the row cites.
     const textsOf = (ref: string): string[] => [...(s.evidence ?? []).filter((e: any) => e.reference === ref && e.resolved === true), ...atoms.filter(a => a.reference === ref), ...notes.filter(n => n.reference === ref)].flatMap((one: any) => typeof one.text === 'string' ? [one.text] : []);
+    // The self-check says of a place that the locked tree does not have it (resolved false). The Hub refuses the whole hand-in for one, also where the quote stands in another place of the row: 21 of 2,868 such
+    // references in 190 real records were copied wrong.
+    const isAbsent = (ref: string): boolean => typeof ctx.root === 'string' && ref.startsWith('tree:' + ctx.root + '/') && (s.evidence ?? []).some((e: any) => e.reference === ref && e.resolved === false);
     for (const [i, whole] of preconditions.entries()) for (const [k, row] of (whole.parts ?? [whole]).entries()) {
         if (row.quote === undefined) continue;
         const at = `/record/preconditions/${i}${whole.parts ? `/parts/${k}` : ''}`, refs: string[] = row.source_refs, texts = refs.map(textsOf), unread = texts.findIndex(found => !found.length);
-        if (texts.flat().some(text => standsIn(text, row.quote))) continue;
+        for (const [n, ref] of refs.entries()) if (isAbsent(ref)) bad('quote_not_verbatim', `预置条件 ${row.id} 引用的位置，本次运行锁定的手册和命令树里没有`, `source_refs[${n}] is ${shown(ref)}, and the locked tree of this run has no such place. Allowed: the reference of an entry of the manual or the command tree as its line \`· Ref\` has it`, `${at}/source_refs/${n}`, {}, '');
+        if (refs.some(isAbsent) || texts.flat().some(text => standsIn(text, row.quote))) continue;
         if (!refs.length) bad('quote_not_verbatim', `预置条件 ${row.id} 的引文没有写出处`, 'source_refs is []; a quote stands beside the reference of the text that it is from', `${at}/source_refs`, {}, '');
         else if (unread >= 0) inconc(`没有读到预置条件 ${row.id} 引用的原文`, `source_refs[${unread}] is ${shown(refs[unread])}, whose text could not be read, so the quote of the row is not compared with it. Allowed: the reference of a sentence of the author, of an entry of the manual or the command tree as its line \`· Ref\` has it, or of a specification that is bound to this run`, '重组模型', `${at}/source_refs/${unread}`);
         else bad('quote_not_verbatim', `预置条件 ${row.id} 的引文不在它引用的原文里`, `quote is ${shown(row.quote)}, and these words stand in none of the source_refs of the row`, `${at}/quote`, {}, 'Quote the source as it stands there; your own words go into summary');
