@@ -231,13 +231,12 @@ test('a brief gives a row of the manual to the command of the heading above it, 
   assert.ok(text.includes(`@${digest(227)}  src ${digest(9).slice(0, 12)} line 7  command not certain: the heading "widget gone" is no command of the tree\n${texts[3]![1]}\n`), text.slice(text.indexOf('## Other nodes')));
 });
 
-test('the brief ends with the shell of the draft: the format a writer hands in, the item, the expected results and their slots filled in, and no field that only the lowered plan has', async () => {
+test('the brief ends with the shell of the draft: the format a writer hands in, the item and the expected results filled in, and no field that the program writes', async () => {
   const knowledge = (await readKnowledge(await downloaded([])))!;
   const shell = planShell(ITEM)!;
   assert.deepEqual(shell, {
     schema: 'plan-ir@1', item: 'doc-1:c-1', handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', steps: [],
     expects: [{ locator: { reference: `src:${digest(8)}/kityminder@1/n/e-1` } }, { locator: { reference: `src:${digest(8)}/kityminder@1/n/e-2` } }],
-    slot_bindings: [{ slot: 'e1', assertions: ['1'] }, { slot: 'e2', assertions: ['2'] }],
   });
   const schema = JSON.parse(readFileSync(new URL('../../../skill/command-tools/functions/modules/plan-lowering/plan-ir.schema.json', import.meta.url), 'utf8'));
   for (const key of Object.keys(shell)) assert.ok(Object.hasOwn(schema.properties, key), key);
@@ -245,8 +244,8 @@ test('the brief ends with the shell of the draft: the format a writer hands in, 
   assert.ok(text.endsWith('\n```json\n' + JSON.stringify(shell, null, 2) + '\n```\n'));
   assert.match(text, /## Plan file shell for this test case\n\nOne JSON file per item: a draft in the format plan-ir@1 /);
   assert.ok(text.includes('(1 "合成期望一", 2 "合成期望二")') && text.includes('the test environment bed-a'), text.slice(text.indexOf('## Plan file shell')));
-  for (const lowered of ['"slots"', '"bucket"', '"recomposition"', '"replacements"', '"quotes"']) assert.ok(!text.slice(text.indexOf('## Plan file shell')).includes(lowered), lowered);
-  assert.deepEqual([planShell(ITEM, true)!.expects, planShell(ITEM, true)!.slot_bindings], [[], undefined], 'where the managed calls carry the criteria, the program binds the expected results');
+  for (const lowered of ['"slots"', '"bucket"', '"recomposition"', '"replacements"', '"quotes"', 'slot_bindings']) assert.ok(!text.slice(text.indexOf('## Plan file shell')).includes(lowered), lowered);
+  assert.deepEqual(planShell(ITEM, true)!.expects, [], 'where the managed calls carry the criteria, the program binds the expected results');
   assert.equal(planShell({ fields: {} }), null, 'an item without an id has no file to name');
 });
 

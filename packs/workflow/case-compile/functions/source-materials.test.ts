@@ -61,7 +61,7 @@ test('manifest file links and source links never provide material bytes', async 
   } finally { await rm(root,{recursive:true,force:true}); }
 });
 test('a download a model cannot read is told in English with the file it is about, and the Chinese words stay as they were', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'cc-material-words-')), MEND = '按本次来源清单补齐可读原件并重新下载核验，不猜测或替换文件名';
+  const root = await mkdtemp(join(tmpdir(), 'cc-material-words-')), MEND = '按本次来源清单补齐可读原件并重新下载检查，不猜测或替换文件名';
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'sources')); await writeFile(join(root, 'sources', 'a.json'), a); await symlink(join(root, 'sources', 'a.json'), join(root, 'sources', 'link.json'));
   const row = (over: Record<string, unknown> = {}) => ({ slot: 'contract', reference: `src:${sha256(a)}`, file: 'sources/a.json', ...over });
@@ -71,7 +71,7 @@ test('a download a model cannot read is told in English with the file it is abou
     throw new Error('the sources were read');
   };
   const cases: Array<[unknown, string, string, (() => Promise<unknown>)?]> = [
-    ['{', '来源清单不是完整的 UTF-8 JSON。重新下载并核验 sources.json，不从损坏文本推断文件名', 'sources.json'],
+    ['{', '来源清单不是完整的 UTF-8 JSON。重新下载并检查 sources.json，不从损坏文本推断文件名', 'sources.json'],
     [{}, `来源清单格式不完整。${MEND}`, 'not a list'],
     [[{ slot: 'contract' }], `来源清单的身份或文件指针不完整。${MEND}`, 'reference'],
     [[row({ file: '../a.json' })], '来源清单中的文件路径越界或不合法。重新下载原始资料，使用清单中的工作目录内相对文件指针', '../a.json'],

@@ -32,7 +32,7 @@ import { listedEnglish, listed, PLAN_DATA } from '../functions/refusal-form.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { formProblems, isPlanIr, lowerPlanIrRecord } from '../functions/plan-ir.ts';
-import { gather, wholeBytes, type Gathered } from '../functions/plan-files.ts';
+import { gather, unnamedBeside, wholeBytes, type Gathered } from '../functions/plan-files.ts';
 import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts';
 import { parsedPlanFile } from './submit-plans.ts';
 import { resolveCwdRoots, resolveExistingFileInsideCwd, resolveRun } from './workspace-path.ts';
@@ -221,7 +221,7 @@ const PLAN_POINTER = String.raw`(?:(?:\/slots\/plan\/0(?:\/data)?(?=\/)|\/data(?
 const NAMED_PLACE = new RegExp(String.raw`(?<![\w.~-])${PLAN_POINTER}|第 (\d+) (步|块)|\bstep (\d+)\b`, 'g'), ONE_POINTER = new RegExp(`^${PLAN_POINTER}$`);
 const TO_DATA = /^(?:\/slots\/plan\/0(?:\/data)?|\/data|\/slots(?:\/plan)?)(?=\/|$)/;
 /** Problems whose message names no place of the plan: a number or a path in one is quoted from a command, from what a check looks for or from what the device said. */
-const ABSENCE_ALONE = 'this observation is only checked for a text that is not found, which holds for an empty output too. Next: add an assertion of the same output that finds a line the device prints when the expectation holds, with its criterion';
+const ABSENCE_ALONE = 'this observation is only checked for a text that is not found, which holds for an empty output too. Next: add an assertion of the same output, for the same expected result, that finds a line the device prints when the expectation holds';
 const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_alone', 'host_command_open', 'host_command_left_running', 'host_history_reference']);
 const stringsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(stringsIn) : isRecord(value) ? Object.values(value).flatMap(stringsIn) : []);
 export interface WriterTerms { nameOf(step: number): string; pointer(pointer: string): string; text(message: string): string; problems(found: readonly CheckProblem[]): CheckProblem[] }
@@ -826,12 +826,14 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
 
     // The programs and texts beside the plan are checked in their places of it. The pipeline puts the same bytes in the place of the plan, and finds this answer under them.
     const whole = await gather(parsed, dirname(args.file)), planBytes = wholeBytes(bytes, parsed, whole.plan);
+    // The folder of a writer has the files of one plan alone. In any other they may be those of another plan. It is said last: the next round takes the first lines of the advice along (keepRan).
+    const left = basename(dirname(resolve(args.file))) === 'plan' ? await unnamedBeside(parsed, dirname(args.file)) : [], unnamed = left.length ? [`Nothing in the plan names ${left.join(', ')} beside it, so ${left.length > 1 ? 'they are' : 'it is'} not sent.`] : [];
     parsed = whole.plan;
     // Not kept with the answer, whose key does not say what lies beside the plan.
     const told = (reply: CachedCheckReply): CachedCheckReply => {
-      if (!whole.advice.length) return reply;
+      if (!whole.advice.length && !unnamed.length) return reply;
       const payload = JSON.parse(reply.stdout) as Record<string, unknown>;
-      return { ...reply, stdout: JSON.stringify({ ...payload, advice: [...whole.advice, ...(Array.isArray(payload.advice) ? payload.advice : [])] }) + '\n' };
+      return { ...reply, stdout: JSON.stringify({ ...payload, advice: [...whole.advice, ...(Array.isArray(payload.advice) ? payload.advice : []), ...unnamed] }) + '\n' };
     };
     const ready = readyPlansBeside(args.file);
     const parsedItem = isRecord(parsed) && typeof parsed.item === 'string' && parsed.item.trim() ? parsed.item.trim() : null;
@@ -890,12 +892,16 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
   }
 }
 
-/** The answer as a writer reads it: what is wrong stands first. What is for the auditor is left out, and so is the list of the checks, whose names and results disclosure has too: it was half of an answer without a problem. */
-function forWriter(stdout: string): string {
+/**
+ * The answer as a writer reads it: what is wrong stands first. What is for the auditor is left out, and so is the list of the checks, whose names and results disclosure has too: it was half of an answer without a problem.
+ * The counts of a draft are those of the plan as it is sent, with the steps that the program adds, and are left out too. A pointer has /steps/15 where `after` has 16, which is said where an answer names a step so: the two
+ * cost eight writers and analysts of 3.42.1 21,500 characters of thinking.
+ */
+export function forWriter(stdout: string): string {
   const said = JSON.parse(stdout) as PlanCheckResult & { mode?: string };
   if (said.mode !== 'plan') return stdout;
-  const { mode, ok, problems, absent_seen: _forTheAuditor, turned_networks: _inAdvice, hub_checks: _inDisclosure, ...rest } = said;
-  return JSON.stringify({ mode, ok, problems, ...rest }) + '\n';
+  const { mode, ok, problems, counts, absent_seen: _forTheAuditor, turned_networks: _inAdvice, hub_checks: _inDisclosure, ...rest } = said, at = /\/steps\/(\d+)/.exec(JSON.stringify([problems, rest]))?.[1];
+  return JSON.stringify({ mode, ok, problems, ...(at === undefined ? {} : { places: `A pointer counts from 0 and \`after\` from 1: /steps/${at} is step ${Number(at) + 1}.` }), ...rest, ...(said.ir_lowered ? {} : { counts }) }) + '\n';
 }
 
 export async function main(argv: string[]): Promise<number> {

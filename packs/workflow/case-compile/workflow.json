@@ -47,7 +47,7 @@
     {
       "slot": "workbook",
       "role": "artifact_under_verification",
-      "description": "客户端从已满足计划生成并上传的工作簿（本运行全部用例的一份），xlsx@1 解析；缺少时只查计划，工作簿要求保持缺输入并由客户端继续生成上传",
+      "description": "客户端从已满足的自动化用例生成并上传的工作簿（本运行全部用例的一份），xlsx@1 解析；缺少时只检查自动化用例，工作簿要求保持缺输入并由客户端继续生成上传",
       "accepts": [
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
       ],
@@ -57,7 +57,7 @@
     {
       "slot": "plan_result",
       "role": "expected",
-      "description": "绑定 workbook 时脚本编写运行号（与 plan_run 相同）；Hub 换成该计划运行最近一次受理的结果，冻结全部用例已受理的计划和命令目录回执，每个用例按它们重算整份工作簿。多于一个用例时必填",
+      "description": "绑定 workbook 时脚本编写运行号（与 plan_run 相同）；Hub 换成该脚本编写运行最近一次受理的结果，冻结全部用例已受理的自动化用例和命令目录回执，每个用例按它们重算整份工作簿。多于一个用例时必填",
       "accepts": [
         "application/json"
       ],
@@ -70,7 +70,7 @@
     {
       "slot": "case_index",
       "role": "expected",
-      "description": "同一锁定根的可选用例身份声明；存在声明时与计划命令的锁定目录解析结果共同检查，作者未声明命令不阻止按目录解析计划命令",
+      "description": "同一锁定根的可选用例身份声明；存在声明时与自动化用例命令的锁定目录解析结果共同检查，作者未声明命令不阻止按目录解析自动化用例的命令",
       "accepts": [
         "knowledge:index"
       ],
@@ -80,7 +80,7 @@
     {
       "slot": "criteria_review",
       "role": "expected",
-      "description": "可选。类型化判据复核的已受理 Hub 结果，仅真实 record meta 有效；不绑定时，模型自写的类型化判据按模型判断处理（状态未确认），由测试执行裁定",
+      "description": "可选。类型化判据复核的已受理 Hub 结果，仅真实 record meta 有效；不绑定时，模型自写的类型化判据按模型判断处理（状态未确认），由测试执行决定",
       "accepts": [
         "application/json"
       ],
@@ -113,7 +113,7 @@
     {
       "slot": "recomposition_result",
       "role": "expected",
-      "description": "写重组运行号；创建运行只认运行，每次检查取它最近一次受理的结果。整份脑图的每个用例按来源和节点取自己的记录；某条用例还没受理时它的计划先不检查，等它单条提交并被受理后原样重新提交",
+      "description": "写重组运行号；创建运行只认运行，每次检查取它最近一次受理的结果。整份脑图的每个用例按来源和节点取自己的记录；某条用例还没受理时它的自动化用例先不检查，等它单条提交并被受理后原样重新提交",
       "accepts": [
         "application/json"
       ],
@@ -150,7 +150,7 @@
     },
     {
       "name": "exclude",
-      "description": "整份文档编译或按范围编译时先不编译的 autoid 列表（按原始文字匹配，每个都要是按规则取到的用例，找不到拒绝开始运行；与 scope 同用时每个都要在 scope.cases 里；不与 autoid 同用）。用于某些用例暂时过不了、其余要先出簿：计划运行与核验运行填同一列表，最终报告要写明排除了哪些、缺什么、下一步",
+      "description": "整份文档编译或按范围编译时先不编译的 autoid 列表（按原始文字匹配，每个都要是按规则取到的用例，找不到拒绝开始运行；与 scope 同用时每个都要在 scope.cases 里；不与 autoid 同用）。用于某些用例暂时过不了、其余要先出簿：脚本编写运行与脚本合并运行填同一列表，最终报告要写明排除了哪些、缺什么、下一步",
       "required": false,
       "schema": {
         "type": "array",
@@ -195,7 +195,7 @@
     },
     {
       "name": "plan_run",
-      "description": "绑定 workbook 时必填：已满足的计划运行号，作为说明行来源；同时作 predecessor，二者一致由派发检查",
+      "description": "绑定 workbook 时必填：已满足的脚本编写运行号，作为说明行来源；同时作 predecessor，二者一致由派发检查",
       "required": false,
       "schema": {
         "type": "string",

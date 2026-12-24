@@ -383,7 +383,7 @@ export function checkRecomposition(input: any): any[] {
         return T.bed_fields.includes(k) || physical(x, false);
     }) : false;
     if (physical(record))
-        bad('bound_to_bed', '重组产物出现物理目标字段或具体床事实', `the record names a physical target or a fact of one test bed (${T.bed_fields.join(', ')})`);
+        bad('bound_to_bed', '重组产物出现物理目标字段或具体测试环境的事实', `the record names a physical target or a fact of one test bed (${T.bed_fields.join(', ')})`);
     const trace = record.traceability ?? {}, gov = Array.isArray(trace.governing_sources) ? trace.governing_sources : [], candidates = Array.isArray(trace.candidates) ? trace.candidates : [];
     for (const c of candidates)
         if (c.signing_authority !== false)
@@ -558,7 +558,7 @@ export function checkRecomposition(input: any): any[] {
     const preconditions: any[] = Array.isArray(record.preconditions) ? record.preconditions : [];
     const atomRows = preconditions.filter((p: any) => typeof p.atom_id === 'string');
     if (atomRows.length !== ids.length || preconditions.some((p: any) => p.atom_id !== undefined && !ids.includes(p.atom_id)))
-        bad('atom_dropped', '预置条件与裁定状态必须与用例原句全集一一对应', `preconditions does not have one row for each atom of this case: its rows are for ${listed(atomRows.map((p: any) => p.atom_id))}, and the atoms are ${ids.join(', ')}`);
+        bad('atom_dropped', '预置条件与复核状态必须与用例原句全集一一对应', `preconditions does not have one row for each atom of this case: its rows are for ${listed(atomRows.map((p: any) => p.atom_id))}, and the atoms are ${ids.join(', ')}`);
     for (const row of preconditions) {
         if (row.parts && !matchesPrerequisite(row))
             bad('atom_dropped', '预置条件的原句编号或汇总状态与明细不一致', `the row of preconditions for the atom ${row.atom_id} does not agree with its parts`);
@@ -591,7 +591,7 @@ export function checkRecomposition(input: any): any[] {
             if (adjState === 'settled') {
                 if (row.adjudicated_by !== undefined && row.adjudicated_by !== null) {
                     if (!review || review.state !== 'settled' || row.adjudicated_by !== review.reference)
-                        inconc('用例原句 ' + atom.id + ' 引用的独立裁定不适用于本提案', `the independent adjudication that the atom ${atom.id} cites is not about this record`, '独立裁定模型', `${at}/adjudicated_by`);
+                        inconc('用例原句 ' + atom.id + ' 引用的独立复核不适用于本提案', `the independent adjudication that the atom ${atom.id} cites is not about this record`, '独立复核模型', `${at}/adjudicated_by`);
                     else if (!reviews.some(r => r.atom === review.atom && r.reference === review.reference))
                         reviews.push(review);
                 }
@@ -604,7 +604,7 @@ export function checkRecomposition(input: any): any[] {
                 else if (authority) {
                     const declarations = refs.map((ref: string) => authority.governing.find((g: any) => g.ref === ref)?.constraints?.find((d: any) => d.field === row.conflict_field));
                     if (!review || review.state !== 'conflict' || declarations.some((d: any) => !d))
-                        inconc('缺冲突适用性独立裁定或具名闭集声明', `the conflict of the atom ${atom.id} has no independent adjudication, or a source does not declare the field in question`, '独立裁定模型与产品包作者', at);
+                        inconc('缺冲突适用性的独立复核或具名闭集声明', `the conflict of the atom ${atom.id} has no independent adjudication, or a source does not declare the field in question`, '独立复核模型与产品包作者', at);
                     else if (canonicalJson(declarations[0]) === canonicalJson(declarations[1]))
                         bad('', '声称冲突的两个闭集声明完全相等，不能制造冲突', `the two declarations that the atom ${atom.id} calls a conflict are equal`, at);
                     else
@@ -671,7 +671,7 @@ export function checkRecomposition(input: any): any[] {
                     if (authority && !part.equivalence_refs.length)
                         inconc('改写 ' + action.atom_id + ' 缺产品声明位置的等价依据', `a part of the adaptation of ${action.atom_id} has no equivalence_refs to a declaration of the product`, '产品包作者', `${adAt}/parts/${k}/equivalence_refs`);
                     if (part.changes?.some((c: any) => T.critical_roles.includes(c.role)) && !part.load_bearing)
-                        bad('unmarked_load_bearing', '产品声明或独立裁定认定承载语义，但改写未标注', `a part of the adaptation of ${action.atom_id} changes something that carries meaning, and load_bearing is not true`, `${adAt}/parts/${k}/load_bearing`);
+                        bad('unmarked_load_bearing', '产品声明或独立复核认定承载语义，但改写未标注', `a part of the adaptation of ${action.atom_id} changes something that carries meaning, and load_bearing is not true`, `${adAt}/parts/${k}/load_bearing`);
                     if (part.load_bearing && !part.conditions.length) noConditions(`${adAt}/parts/${k}`);
                 }
             }
@@ -752,10 +752,10 @@ export function checkRecomposition(input: any): any[] {
             if (review?.load_bearing === true)
                 critical = true;
             if (critical && ad.load_bearing !== true)
-                bad('unmarked_load_bearing', '产品声明或独立裁定认定承载语义，但改写未标注', `the adaptation of ${action.atom_id} changes something that carries meaning, and load_bearing is not true`, `${adAt}/load_bearing`);
+                bad('unmarked_load_bearing', '产品声明或独立复核认定承载语义，但改写未标注', `the adaptation of ${action.atom_id} changes something that carries meaning, and load_bearing is not true`, `${adAt}/load_bearing`);
             if (!ad.parts && ad.load_bearing === true && (!Array.isArray(ad.conditions) || !ad.conditions.length || ad.conditions.some((v: any) => !text(v)))) noConditions(adAt);
             if (review?.bed_independent === false)
-                bad('bound_to_bed', '独立裁定认定本改写依赖具体床', `the independent adjudication finds that the adaptation of ${action.atom_id} depends on one test bed`, '/record', { conditional_on_judgment: true, adjudication: review.reference, reviewer: review.reviewer, model: review.model });
+                bad('bound_to_bed', '独立复核认定本改写依赖具体的测试环境', `the independent adjudication finds that the adaptation of ${action.atom_id} depends on one test bed`, '/record', { conditional_on_judgment: true, adjudication: review.reference, reviewer: review.reviewer, model: review.model });
         }
         for (const pb of action.parameter_bindings ?? []) {
             if (pb.kind === 'seat_address') {

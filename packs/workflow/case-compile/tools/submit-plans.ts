@@ -23,7 +23,7 @@ export async function planItems(directory: string): Promise<Array<{ [key: string
     repairHint: '再做脚本合并',
     validateItem: (value, fileName) => {
       if (!isRecord(value) || typeof value.item !== 'string' || !value.item || typeof value.handling !== 'string') {
-        throw new CallFailure('invalid_parameters', `${fileName} 不是一个条目；写 {"item":"<编号>","handling":"handled","slots":{"plan":[…]}}`, "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+        throw new CallFailure('invalid_parameters', `${fileName} 不是一个条目；写 {"item":"<编号>","handling":"handled","slots":{"plan":[…]}}`, "请依据本次错误的位置和说明修正自动化用例或参数，再重试 submit-plans.ts");
       }
       // What its writer could not settle stays in the file, for the next writer of the case. The Hub knows no such field, and refuses the whole call for one plan that has it.
       const { unsettled: _said, ...item } = value;
@@ -34,7 +34,7 @@ export async function planItems(directory: string): Promise<Array<{ [key: string
 
 const SHOWN_CHARS = 12_000;
 
-export const SKIPPED_NOTE = (items: string[]): string => items.map((item) => `测试用例 ${item}，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按测试用例继续编写；声明跳过不是已验证的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败归因。决定者程序。`).join('\n') + '\n';
+export const SKIPPED_NOTE = (items: string[]): string => items.map((item) => `测试用例 ${item}，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按测试用例继续编写；声明跳过不是已验证的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败原因。决定者程序。`).join('\n') + '\n';
 
 /** kind: a plan is read back to the writer who wrote it, with the text around the fault; of any other record only the place is told. */
 export function parsedPlanFile(name: string, bytes: Uint8Array, kind: 'plan' | 'record' = 'plan'): unknown {
@@ -158,7 +158,7 @@ async function runItems(
   retry?: RetryControl,
 ): Promise<{ held: Map<string, HeldRunItem>; packVersion: string | null }> {
   const value: unknown = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${run}/run`, bearer, retry)));
-  if (!isRecord(value) || value.schema !== 'run-export@1' || !isRecord(value.run) || value.run.run !== run || !Array.isArray(value.run.items)) throw new CallFailure('invalid_parameters', 'Hub 返回的测试用例不完整或与本次脚本编写不符', "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+  if (!isRecord(value) || value.schema !== 'run-export@1' || !isRecord(value.run) || value.run.run !== run || !Array.isArray(value.run.items)) throw new CallFailure('invalid_parameters', 'Hub 返回的测试用例不完整或与本次脚本编写不符', "请依据本次错误的位置和说明修正自动化用例或参数，再重试 submit-plans.ts");
   const late = await fetchLate(origin, bearer, run, retry), frozen = value.run;
   const held = new Map(value.run.items.filter(isRecord).map((item) => {
     const fields = isRecord(item.fields) ? item.fields : {};
@@ -183,7 +183,7 @@ export async function submitPlansDir(
   input: { hub: string; bearer: string; run: string; model: string; plans: string; timeoutSec?: number },
   retry?: RetryControl,
 ): Promise<SubmitPlansResult> {
-  if (!RUN_ID.test(input.run)) throw new CallFailure('invalid_parameters', '--run 请使用本次脚本编写的编号', "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+  if (!RUN_ID.test(input.run)) throw new CallFailure('invalid_parameters', '--run 请使用本次脚本编写的编号', "请依据本次错误的位置和说明修正自动化用例或参数，再重试 submit-plans.ts");
   if (input.timeoutSec !== undefined) {
     if (!Number.isInteger(input.timeoutSec) || input.timeoutSec < 60 || input.timeoutSec > 3600) throw new CallFailure('invalid_parameters', `--timeout-sec 写 60 到 3600 的整数秒（看到 ${String(input.timeoutSec).slice(0, 20)}）`, '改成等 Hub 答复的秒数后重试 submit-plans.ts');
     retry = { ...(retry ?? {}), timeoutMs: input.timeoutSec * 1000 };
@@ -195,7 +195,7 @@ export async function submitPlansDir(
   const files = await planItems(input.plans);
   const { held, packVersion } = await runItems(origin, input.bearer, input.run, retry);
   const items = files.filter((item) => held.has(String(item.item))), left = files.filter((item) => !held.has(String(item.item)));
-  if (!items.length) throw new CallFailure('invalid_parameters', `--plans 目录里没有本次脚本编写的自动化用例，本次共有 ${held.size} 条测试用例；请使用下载的测试用例继续编写`, "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+  if (!items.length) throw new CallFailure('invalid_parameters', `--plans 目录里没有本次脚本编写的自动化用例，本次共有 ${held.size} 条测试用例；请使用下载的测试用例继续编写`, "请依据本次错误的位置和说明修正自动化用例或参数，再重试 submit-plans.ts");
   if (items.some(isPlanIr)) await lowerIrPlansForSubmit(origin, input.bearer, input.run, items, retry);
   const fidelityBlocks = localFidelityBlocks(items, held);
   if (fidelityBlocks.length) {

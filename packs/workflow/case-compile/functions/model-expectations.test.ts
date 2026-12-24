@@ -87,6 +87,7 @@ test('flat absence uses a later directed source when an earlier same-value sourc
 test('flat absence does not use model rationale or a criterion record as a new source',()=>{
  const {data,input}=absenceFixture();data.expects[0]={...data.expects[0],text:'invented descriptive output',basis:'model_judgment',rationale:'the model chose this sentence'};
  assert.ok(checkExpectedSources(input).some(row=>row.verdict==='fail'));
+ assert.ok(JSON.stringify(checkExpectedSources(input)).includes('A plan with blocks can check the absence of any text, beside a check that finds something in the same output for the same expected result'),'the rule of a plan with steps is not that of every plan');
  data.expects[0].quote.reference='rec:'+'a'.repeat(64);assert.ok(checkExpectedSources(input).some(row=>row.verdict==='fail'));
 });
 test('flat absence retains original-fragment checks without requiring configuration provenance',()=>{

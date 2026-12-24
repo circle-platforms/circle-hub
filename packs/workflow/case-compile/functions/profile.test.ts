@@ -104,8 +104,8 @@ const BROKEN: Record<string, [(p: any) => unknown, Array<[string, string]>]> = {
     ['/bed', '配置的测试环境不在清单里'],
     ['/workbook/sheet', '工作簿格式字面量不是合式的单行文字'],
     ['/workbook/header', '表头必须是九个不同的非空单行文字'],
-    ['/workbook/closing_row', '收尾行必须是九格文字，至少一格非空'],
-    ['/workbook/closing_row', '收尾行的 C 只能为空或不等于 1 的安全非负整数'],
+    ['/workbook/closing_row', '结束行必须是九格文字，至少一格非空'],
+    ['/workbook/closing_row', '结束行的 C 只能为空或不等于 1 的安全非负整数'],
     ['/workbook/template', '执行器模板要写成 {sha256, xlsx_base64}'],
     ['/workbook/autoid_pattern', '用例号形状必须是有首尾锚点的正则表达式，最多 200 字符'],
     ['/seats', '没有座位列表'],
@@ -165,7 +165,7 @@ const BROKEN: Record<string, [(p: any) => unknown, Array<[string, string]>]> = {
     ['/allowed', '必须配置唯一的字面断言组合，供生成器从 expects 产生断言'],
   ]],
   closing: [(p) => { p.workbook.closing_row = ['E', '', '1', '', '', '', '', '', '']; }, [
-    ['/workbook/closing_row', '收尾行的 C 只能为空或不等于 1 的安全非负整数'],
+    ['/workbook/closing_row', '结束行的 C 只能为空或不等于 1 的安全非负整数'],
   ]],
   preparation: [(p) => { p.preparation = [{ object: 'widget-host', method: 'shell', args: ['x'] }, { object: 'widget-seat', method: 'configure', args: [] }]; }, [
     ['/preparation/0', '测试执行前的调用只写 object、method、args 和 keywords，必须是座位对象上带设备命令参数的允许组合'],
@@ -192,7 +192,7 @@ test('what a contract does not let a profile open is said to both readers', () =
     assert.deepEqual(result.problems.map((p) => p.pointer), wanted.map(([pointer]) => pointer)); saidToBoth(result.problems, wanted.map(([, chinese]) => chinese));
   };
   const registry = structuredClone(LEGACY_CONTRACT_DOC); registry.entries[1]!.dispatch = 'execute_registry'; const signed = signRuntime(registry);
-  const unread = '这类参数不是可按现有规则核验的命令文字；G 规则和拒绝表不能覆盖其语义';
+  const unread = '这类参数不是可按现有规则检查的命令文字；G 规则和拒绝表不能覆盖其语义';
   said(signed, profileDocument(signed), [['/allowed/1', unread], ['/allowed/1/parameters/command', unread]]);
   const zero = structuredClone(LEGACY_CONTRACT_DOC); zero.entries.push(entry('widget-host', 'zero_fixture')); const signedZero = signRuntime(zero), open = profileDocument(signedZero);
   said(signedZero, { ...open, allowed: [...open.allowed, { object: 'widget-host', method: 'zero_fixture', parameters: {} }] }, [['/allowed/4/reviewed', '零参数方法内部动作没有被参数角色和拒绝表验证']]);

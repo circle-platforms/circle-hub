@@ -1,6 +1,6 @@
 import { envelope, reviewSubject } from './recompose-evidence.ts';
 export default function (input: any) { const bound = input.inputs?.find((i: any) => i.slot === 'declaration'), submission = envelope(bound, 'submission'), source = envelope(input.inputs?.find((i: any) => i.slot === 'source_run'), 'run'); if (!submission || !source || source.body.run !== submission.body.run || input.context?.predecessor !== submission.body.run)
-    return { error: { code: 'SUBMISSION_SCHEMA_VIOLATION', message: '裁定必须以原重组提交的实际运行为只读前驱', fix: '绑定完整 Hub submission rec:，不能上传副本或选无关前驱' }, warnings: [] }; const items = []; for (const [i, row] of submission.body.items.entries()) {
+    return { error: { code: 'SUBMISSION_SCHEMA_VIOLATION', message: '复核必须以原重组提交的实际运行为只读前驱', fix: '绑定完整 Hub submission rec:，不能上传副本或选无关前驱' }, warnings: [] }; const items = []; for (const [i, row] of submission.body.items.entries()) {
     const r = row.slots?.record?.[0]?.data;
     if (!r)
         continue;

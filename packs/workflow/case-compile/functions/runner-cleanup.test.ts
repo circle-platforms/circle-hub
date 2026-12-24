@@ -38,7 +38,7 @@ test('a configuration command a runner rule covers needs no inverse, and the con
   assert.deepEqual(verdicts(checkCommandsKnown(value)), ['pass'], JSON.stringify(checkCommandsKnown(value)));
   const [shape] = checkContractShape(value);
   assert.equal(shape?.verdict, 'pass', JSON.stringify(shape));
-  assert.match(shape!.statement, /其中 1 条配置命令由执行器自己的清理收尾，不要求逆命令（规则 fixture\/runner-cleanup-rules@cccccccccccc：自第 2 条用例开始前及整本关闭连接时，按清配对象（widget-seat）上发出的配置命令行逐条比前缀、第一条命中即用；原执行器规则的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未检查）/);
+  assert.match(shape!.statement, /其中 1 条配置命令由执行器自己清理，不要求逆命令（规则 fixture\/runner-cleanup-rules@cccccccccccc：自第 2 条用例开始前及整本关闭连接时，按清配对象（widget-seat）上发出的配置命令行逐条比前缀、第一条命中即用；原执行器规则的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未检查）/);
   assert.match(shape!.statement, /widget-seat 的“demo pool add one 10”（规则 2，fixture\/runner-cleanup-rules 第 9 行，前缀“demo pool”）/);
   const data = (shape as { data?: { runner_cleanup?: { pinned: boolean; covered: unknown[] } } }).data;
   assert.equal(data?.runner_cleanup?.pinned, false);
@@ -48,7 +48,7 @@ test('a configuration command a runner rule covers needs no inverse, and the con
 test('a cleanup step that is no declared inverse says the runner already covers this device, so the step can go', () => {
   const value = declared(fixture(['demo pool add one 10', cleanup('demo lamp dim')]), [{ prefixes: ['demo pool'], line: 12 }]);
   const rows = checkCommandsKnown(value);
-  assert.ok(rows.some((row) => row.verdict === 'fail' && row.statement.includes('清理段含没有对应执行命令的额外配置操作：“demo lamp dim”不是本设备任何配置的声明撤销命令；本设备 1 条配置由执行器清理收尾，不用写清理，删掉这步')), JSON.stringify(rows));
+  assert.ok(rows.some((row) => row.verdict === 'fail' && row.statement.includes('清理段含没有对应执行命令的额外配置操作：“demo lamp dim”不是本设备任何配置的声明撤销命令；本设备 1 条配置由执行器自己清理，不用写清理，删掉这步')), JSON.stringify(rows));
 });
 
 test('a command outside every rule, or on an object the runner does not clear, still needs its inverse', () => {
@@ -61,7 +61,7 @@ test('a command outside every rule, or on an object the runner does not clear, s
 test('an explicit inverse of a covered command is still accepted, and uncovered ones keep their reverse-order pairing', () => {
   const explicit = declared(fixture(['demo pool add one 10', cleanup('no demo pool add one')]), [{ prefixes: ['demo pool'] }]);
   assert.deepEqual(verdicts(checkCommandsKnown(explicit)), ['pass'], JSON.stringify(checkCommandsKnown(explicit)));
-  assert.doesNotMatch(checkContractShape(explicit)[0]!.statement, /由执行器自己的清理收尾/, 'the case undid it itself');
+  assert.doesNotMatch(checkContractShape(explicit)[0]!.statement, /由执行器自己清理/, 'the case undid it itself');
   for (const lines of [['demo pool add one 10', 'demo feature on', cleanup('demo feature off')], ['demo feature on', 'demo pool add one 10', cleanup('demo feature off')]]) {
     const mixed = declared(fixture(lines), [{ prefixes: ['demo pool'] }]);
     assert.deepEqual(verdicts(checkCommandsKnown(mixed)), ['pass'], JSON.stringify(checkCommandsKnown(mixed)));
@@ -111,7 +111,7 @@ test('optional clears and order are validated, disclosed when present, and refus
   const [okShape] = checkContractShape(inMain);
   assert.equal(okShape?.verdict, 'pass', JSON.stringify(okShape));
   assert.match(okShape!.statement, /触发 “demo mode manual”/);
-  assert.match(okShape!.statement, /“demo mode manual” 放在收尾末尾/);
+  assert.match(okShape!.statement, /“demo mode manual” 放在清理末尾/);
   assert.match(okShape!.statement, /顺序约束：“clear demo a”先于“clear demo b”/);
 
   for (const plan of [
@@ -120,17 +120,17 @@ test('optional clears and order are validated, disclosed when present, and refus
   ]) {
     const refused = declared(fixture(plan), rules, { order });
     const rows = checkCommandsKnown(refused);
-    assert.ok(rows.some((r) => r.verdict === 'fail' && r.statement.includes('这一步由执行器在收尾时做') && r.statement.includes('收尾阶段末尾执行')), JSON.stringify(rows));
+    assert.ok(rows.some((r) => r.verdict === 'fail' && r.statement.includes('这一步由执行器在清理时做') && r.statement.includes('在清理的末尾执行')), JSON.stringify(rows));
     const [shapeRow] = checkContractShape(refused);
     assert.equal(shapeRow?.verdict, 'fail', JSON.stringify(shapeRow));
-    assert.match(shapeRow!.statement, /其中 1 条配置命令由执行器自己的清理收尾/);
+    assert.match(shapeRow!.statement, /其中 1 条配置命令由执行器自己清理/);
     assert.equal((shapeRow as { data?: { runner_cleanup?: { covered: unknown[] } } }).data?.runner_cleanup?.covered.length, 1);
   }
 
   const withUnknown = declared(fixture(['demo pool add one 10', 'demo lamp bright']), [{ prefixes: ['demo pool'], clears: ['clear demo pool'], line: 17 }]);
   const [unknownRow] = checkContractShape(withUnknown);
   assert.equal(unknownRow?.verdict, 'inconc', JSON.stringify(unknownRow));
-  assert.match(unknownRow!.statement, /其中 1 条配置命令由执行器自己的清理收尾/);
+  assert.match(unknownRow!.statement, /其中 1 条配置命令由执行器自己清理/);
   assert.equal((unknownRow as { data?: { runner_cleanup?: { covered: unknown[] } } }).data?.runner_cleanup?.covered.length, 1);
 });
 

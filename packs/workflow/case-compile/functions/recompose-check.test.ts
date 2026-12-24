@@ -225,7 +225,7 @@ test('a concrete value needs actual scalar evidence and the product closed set, 
 test('an accepted judgment from another root is not rebound to current conditions', () => {
   const f = fixture();
   for (const item of (f.review.run.model.body as any).items) item.fields.scope.root = '0'.repeat(64);
-  assert.ok(outcomes(f).some(o => o.verdict === 'inconc' && o.missing.includes('裁定')));
+  assert.ok(outcomes(f).some(o => o.verdict === 'inconc' && o.missing.includes('复核')));
 });
 
 test('missing predecessor context and mismatching actual predecessor never synthesize history', () => {
@@ -302,7 +302,7 @@ test('conflict requires two genuinely different closed declarations and current 
   assert.ok(outcomes(a).some(o => o.verdict === 'fail' && o.statement.includes('完全相等')));
   const b = fixture('conflict');
   b.subject.review_run = { ...b.review.run, meta: null } as any;
-  assert.ok(outcomes(b).some(o => o.verdict === 'inconc' && o.missing.includes('独立裁定')));
+  assert.ok(outcomes(b).some(o => o.verdict === 'inconc' && o.missing.includes('独立复核')));
 });
 
 test("a user's ruling on an author step against the manual is carried by the fields a record already has, and waiting for one is an underdetermined atom", () => {

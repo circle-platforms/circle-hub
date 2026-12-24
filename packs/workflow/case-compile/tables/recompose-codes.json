@@ -29,7 +29,7 @@
     {
       "code": "recompose.bound_to_bed",
       "when": "重组产物里出现具体测试环境事实或文档保留占位地址",
-      "fix": "移到编写/计划阶段用 seat_address 座位绑定下沉"
+      "fix": "移到编写阶段用 seat_address 座位绑定下沉"
     },
     {
       "code": "recompose.atom_dropped",

@@ -10,7 +10,7 @@ export function bindArguments(method: RuntimeEntry, step: PlanStep, at: string, 
   const values: BoundValue[] = []; const problems: BindProblem[] = [];
   const issue = (code: string, pointer: string, message: string, english: string) => problems.push({ code, pointer, message, english });
   const supplied = step.args.length + Object.keys(step.keywords).length;
-  if (supplied === 0) issue('param_arity', at, '运行器把空 G 当作一个位置参数 None，至少写一个显式值；无参数调用在该格式下不能表达', 'the executor takes an empty column G for one positional argument None: give at least one value; this format cannot express a call without arguments');
+  if (supplied === 0) issue('param_arity', at, '执行器把空 G 当作一个位置参数 None，至少写一个显式值；无参数调用在该格式下不能表达', 'the executor takes an empty column G for one positional argument None: give at least one value; this format cannot express a call without arguments');
   const positional = method.parameters.filter((p) => p.kind === 'positional_only' || p.kind === 'positional_or_keyword');
   const variadic = method.parameters.find((p) => p.kind === 'var_positional');
   for (const [i, value] of step.args.entries()) {
@@ -29,7 +29,7 @@ export function bindArguments(method: RuntimeEntry, step: PlanStep, at: string, 
   for (const param of method.parameters) {
     // A required parameter the executor supplies (the previous step's return) is not the plan's to provide.
     if (supplied > 0 && param.required && !executorProvided.has(param.name) && !values.some((v) => v.name === param.name) && !Object.hasOwn(step.keywords, param.name)) issue('param_arity', at, `缺必填参数 ${param.name}`, `the required parameter ${param.name} is missing`);
-    if (param.redacted) for (const value of values.filter((v) => v.name === param.name)) issue('param_sensitive', value.pointer, '脱敏凭据参数不许出现在计划里', 'this parameter is a masked credential and must not stand in a plan');
+    if (param.redacted) for (const value of values.filter((v) => v.name === param.name)) issue('param_sensitive', value.pointer, '脱敏凭据参数不许出现在自动化用例里', 'this parameter is a masked credential and must not stand in a plan');
   }
   for (const v of values) {
     const selection = cellSelectionPosition(step, v.pointer, at);

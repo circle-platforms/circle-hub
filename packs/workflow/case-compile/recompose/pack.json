@@ -23,14 +23,14 @@
     },
     {
       "pack": "command-tools",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "module": "command-check"
     }
   ],
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "7dc5787f4e78250a0deac42f5116ee4f4fb9882908b6cedb0091065533687c9a",
+      "sha256": "707f53007147d7c771d9f2e8d0c08a093b61b1a101a2a3bc5117ec19397faa82",
       "size": 4454
     },
     {
@@ -85,8 +85,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/unread-line.ts",
-      "sha256": "6ef76ea92015460e8c3a8bc9f7f1355a9d98f88e7fc9ea68fd0df76bbab71e30",
-      "size": 3581
+      "sha256": "0f748507ee201cb574c76923087082a956c3389d569c0622d1977d42822b5221",
+      "size": 4537
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/value-domain.ts",
@@ -135,8 +135,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "597b5e295c6aec7d9ca1355a13d7e34fa96345e1eb31f0c289c97cdaea5ab67c",
-      "size": 73653
+      "sha256": "6992a7891be8ca2f0947b49e67386ad9c7c77a2b44284e12af9d1b95ce1bc6e4",
+      "size": 73680
     },
     {
       "path": "functions/recompose-evidence.ts",
@@ -175,7 +175,7 @@
     },
     {
       "path": "functions/source-materials.ts",
-      "sha256": "6f2b5f63e66228242931ff59221ff820175f6bf947ea380602a61db8270459f4",
+      "sha256": "7230108e37e197dae5fee17c9ae26ef2d04d1a9fda47db082ad97637fa79a744",
       "size": 10648
     },
     {
@@ -235,8 +235,8 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "34dc9db768cacfb3ea8a15d9ae5b5d77b3336f81c3e062c28637d4f94551cd6f",
-      "size": 1624
+      "sha256": "6c35fac3f9ce7d471fd76ea9b2ee16211dac3fae3985af75986c7254a0bd855a",
+      "size": 1617
     },
     {
       "path": "tables/quotes.json",
@@ -245,8 +245,8 @@
     },
     {
       "path": "tables/recompose-codes.json",
-      "sha256": "c3e49e0867ddad5fe44feed15873fde52c80436496251fbfb8702c40c3e90c56",
-      "size": 1749
+      "sha256": "5e54caa1b49df74df7457df30bfee83dbc46bd10ea183f940be95872e01a3f3f",
+      "size": 1742
     },
     {
       "path": "tables/recompose-format.json",

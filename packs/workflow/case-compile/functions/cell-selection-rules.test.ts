@@ -174,12 +174,12 @@ test('each value of a cell selection that cannot be sent is refused in the words
   [where,'where 1=\u0001',`看到条件常量 "\\u0001"：含控制字符；常量${CELL}去掉这些字符`],
   [where,'where 1=_x0041_',`看到条件常量 "_x0041_"：含 Excel 转义写法 _xHHHH_；常量${CELL}去掉这些字符`],
   [where,'where 1=\ud800',`看到条件常量 "\\ud800"：含不成对的代理字符；常量${CELL}去掉这些字符`],
-  [where,'where 1=name ',`看到条件常量 "name "：末尾带空白；运行器读 G 里的位置参数时会去掉首尾空白，实际比较的是 "name"，不是你写的整格文字；下一步：改用不依赖末尾空白的列做条件；没有这样的列时，${NO_CELL}`],
+  [where,'where 1=name ',`看到条件常量 "name "：末尾带空白；执行器读 G 里的位置参数时会去掉首尾空白，实际比较的是 "name"，不是你写的整格文字；下一步：改用不依赖末尾空白的列做条件；没有这样的列时，${NO_CELL}`],
   [where,'where 1=a"b\'c',`看到条件常量 "a\\"b'c"：${UNREAD}改用不含这些字符的列做条件；没有这样的列时，${NO_CELL}`],
   [separator,5,'看到分隔符 5；取格分隔符必须是文字'],
   [separator,'a\nb',`看到分隔符 "a\\nb"：含换行；分隔符${CELL}改用设备输出里实际出现、不含这些字符的分隔符`],
-  [separator,'  ',`看到分隔符 "  "（全是空白，2 个字符）：首尾带空白；运行器读 G 里的关键字值时会去掉首尾空白，传给取格方法的会是 ""，不是你写的分隔符；下一步：改用设备输出里实际出现、首尾不带空白的分隔符；输出只靠空白分列时，${NO_CELL}`],
-  [separator,'12','看到分隔符 "12"：全是数字；运行器会把全数字的关键字值读成整数，取格分隔符必须是文字；下一步：改用含非数字字符的分隔符，或按设备输出的真实写法换一种取格方式'],
+  [separator,'  ',`看到分隔符 "  "（全是空白，2 个字符）：首尾带空白；执行器读 G 里的关键字值时会去掉首尾空白，传给取格方法的会是 ""，不是你写的分隔符；下一步：改用设备输出里实际出现、首尾不带空白的分隔符；输出只靠空白分列时，${NO_CELL}`],
+  [separator,'12','看到分隔符 "12"：全是数字；执行器会把全数字的关键字值读成整数，取格分隔符必须是文字；下一步：改用含非数字字符的分隔符，或按设备输出的真实写法换一种取格方式'],
   [separator,'"+\'',`看到分隔符 "\\"+'"：${UNREAD}改用设备输出里实际出现、不含这些字符的分隔符；输出只靠这些字符分列时，${NO_CELL}`],
   [{keyword:'format'},'csv','看到表格形状 "csv"；只能是 delimited 或 key_value'],
   [{keyword:'columns'},0,'看到 columns=0；列数必须是不小于 1 的整数'],
@@ -195,8 +195,8 @@ test('each value of a cell selection that cannot be sent is refused in the words
 test('each table that cannot be is refused in the words of both readers, and the English one has the next step in it',()=>{
  const table=(format:string,separator:string,columns:number)=>({format,separator,columns,header:false}),row={row:1};
  const cases:Array<[CellSelection,string,string]>=[
-  [{table:table('delimited','{',2),column:1,select:row},'看到分隔符 "{"；取格的花括号必须成对写成 {{ 或 }}（运行器按 Python 格式规则读 G，单个花括号读不成原样）','把单个花括号写成 {{ 或 }}，或改用不含花括号的分隔符'],
-  [{table:table('delimited',':',2),column:1,select:{where:[{column:1,value:'a}b'}]}},'看到条件常量 "a}b"；取格的花括号必须成对写成 {{ 或 }}（运行器按 Python 格式规则读 G，单个花括号读不成原样）','把单个花括号写成 {{ 或 }}'],
+  [{table:table('delimited','{',2),column:1,select:row},'看到分隔符 "{"；取格的花括号必须成对写成 {{ 或 }}（执行器按 Python 格式规则读 G，单个花括号读不成原样）','把单个花括号写成 {{ 或 }}，或改用不含花括号的分隔符'],
+  [{table:table('delimited',':',2),column:1,select:{where:[{column:1,value:'a}b'}]}},'看到条件常量 "a}b"；取格的花括号必须成对写成 {{ 或 }}（执行器按 Python 格式规则读 G，单个花括号读不成原样）','把单个花括号写成 {{ 或 }}'],
   [{table:table('key_value','',2),column:1,select:row},'看到分隔符 ""；键值行（key_value）需要非空分隔符，每行在第一个分隔符处切成键和值','写出设备输出里分开键和值的分隔符'],
   [{table:table('key_value',':',3),column:1,select:row},'看到列数 3；键值行（key_value）固定是两列（键、值）','列数写 2；表格有更多列时改用 delimited'],
   [{table:table('delimited','',2),column:1,select:row},'看到分隔符 "" 和列数 2；没有分隔符时一整行就是一列，列数只能是 1','要分列就写出分隔符；整行当一列就把列数写 1'],

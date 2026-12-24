@@ -178,7 +178,7 @@ test('a verdict is merged only for the plan it answered, with the digest the too
   await writeFile(await w.verdictPath(), JSON.stringify({ steps: [{ ...VERDICT.steps[0], step_indices: [] }], disclosure: VERDICT.disclosure }));
   const [gap] = JSON.parse((await w.runApply()).stdout).attention;
   assert.deepEqual([gap.state, gap.advice], ['未知', undefined]); assert.match(both(gap), /does not say which steps of the plan carry it out/);
-  assert.match(gap.message, /没有指出计划里哪几步实现它.*下一步由独立模型重新写出检查结果$/); assert.doesNotMatch(gap.message, /判断错误|编写模型/);
+  assert.match(gap.message, /没有指出自动化用例里哪几步实现它.*下一步由独立模型重新写出检查结果$/); assert.doesNotMatch(gap.message, /判断错误|编写模型/);
 });
 
 test('the state for a judgment service has added_precondition exemptions from preconditions, plan.precondition_source, and block_context.preconditions, and no prose of the writer', () => {
@@ -253,7 +253,7 @@ test('Bug #17 & #18: handling=skipped is skipped by fidelity-brief, and standalo
     assert.equal(briefRes.code, 0, briefRes.stderr);
     const briefJson = JSON.parse(briefRes.stdout);
     assert.equal(briefJson.briefs.length, 1);
-    assert.deepEqual(briefJson.skipped, [{ file: '01.json', reason: '模型声明跳过，理由尚未因此核验为真' }]);
+    assert.deepEqual(briefJson.skipped, [{ file: '01.json', reason: '模型声明跳过，理由没有经过检查' }]);
 
     const sha = briefJson.briefs[0].brief_sha256;
     await writeFile(briefJson.briefs[0].verdict, JSON.stringify({

@@ -85,5 +85,5 @@ export function valueProblem(type:ValueType,value:unknown):Refusal|null {
  if(type.minLength!==undefined&&[...value].length<type.minLength||type.maxLength!==undefined&&[...value].length>type.maxLength)return refuse('文字长度超出声明范围','the length of the text is outside the declared range');
  if(type.pattern!==undefined&&!new RegExp(type.pattern,'u').test(value))return refuse('不符合声明的文字形状','the text does not have the declared form');
  if(t==='hostname'||t==='ip_or_hostname'){const host=value.endsWith('.')?value.slice(0,-1):value;const valid=host.length>0&&host.length<=253&&host.split('.').every(part=>/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(part));if(addressKey(value)!==null)return t==='ip_or_hostname'?null:refuse('hostname 不能代替已声明 IP 类型','the parameter is declared as a hostname, and the value is an IP address');return valid?null:refuse('不符合声明的 DNS 标签语法','the value does not have the declared syntax of DNS labels');}
- return t==='string'?null:refuse('未实现该声明类型的完整核验','there is no complete check for values of the declared type');
+ return t==='string'?null:refuse('未实现该声明类型的完整检查','there is no complete check for values of the declared type');
 }

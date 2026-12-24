@@ -39,9 +39,9 @@ export const UNJUDGED_FILE = 'unjudged.json';
 export const SET_ASIDE_PREFIX = 'previous-compile-';
 
 /** Stops of gates in states saved before the stop kind was recorded. Only the reader of an old state interprets these former heads. */
-export const JEV_KEY_STOP = 'Jev 没有接受密钥，计划没有改：';
-export const JEV_KEY_LOCAL_STOP = 'Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：';
-export const PLUMB_REFUSED_STOP = 'Plumb 没有接受这次调用，计划没有改：';
+const JEV_KEY_STOP = 'Jev 没有接受密钥，计划没有改：';
+const JEV_KEY_LOCAL_STOP = 'Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：';
+const PLUMB_REFUSED_STOP = 'Plumb 没有接受这次调用，计划没有改：';
 export function judgeRefusedStop(c: { stop_kind?: StopKind; stopped?: string }): boolean {
   if (c.stop_kind !== undefined) return c.stop_kind === 'judge_refused';
   return [JEV_KEY_STOP, JEV_KEY_LOCAL_STOP, PLUMB_REFUSED_STOP].some(head => c.stopped?.startsWith(head));

@@ -34,12 +34,12 @@ test('each refusal of a verdict file has an English text beside the Chinese one,
     [judged({}, [row(), row()]), '/steps/1/n', '测试步骤 a1 判了两次；每条只判一次', 'a1 is judged twice'],
     [judged({}, [row({ verdict: 'x' })]), '/steps/0/verdict', 'verdict 只能是 preserved、changed、unrealized', 'preserved, changed, unrealized'],
     [judged({}, [row({ step_indices: [9] })]), '/steps/0/step_indices', '只写简报 blocks 里的 index', 'index has in blocks'],
-    [judged({}, [row({ rationale: '' })]), '/steps/0/rationale', 'rationale 写判断依据，只依据简报里的原文和计划步骤，1 到 4096 字', '1 to 4096'],
+    [judged({}, [row({ rationale: '' })]), '/steps/0/rationale', 'rationale 写判断依据，只依据简报里的原文和自动化用例的步骤，1 到 4096 字', '1 to 4096'],
     [judged({}, [row()]), '/steps', '测试步骤 a2 没有判断；每条测试步骤恰好一行', 'test steps a2'],
     [judged({}, [row({ verdict: 'changed', rationale: '设备把数值显示错，块 b1 照样通过' }), second]), '/steps/0', '审核没有放行测试步骤 a1：设备把数值显示错，块 b1 照样通过', 'for the test step a1 the audit found a wrong device that the plan would still pass: "设备把数值显示错，块 b1 照样通过"'],
     [judged({}, [row(), { ...second, verdict: 'changed', model_judgment: CHOICE }]), '/steps/1', '审核没有放行测试步骤 a2：r', 'the audit did not release the test step a2: "r"'],
-    [judged({}, [row({ verdict: 'unrealized', step_indices: [] }), second]), '/steps/0', '没有计划步骤实现测试步骤 a1：补上实现它的步骤，或报告它实现不了的原因。审计理由：r', 'carries out the test step a1'],
-    [judged({}, [row({ step_indices: [] }), second]), '/steps/0/step_indices', '审计判测试步骤 a1 保留了，却没有指出计划里哪几步实现它；判保留的每条步骤都要写 step_indices', 'needs step_indices'],
+    [judged({}, [row({ verdict: 'unrealized', step_indices: [] }), second]), '/steps/0', '自动化用例里没有步骤实现测试步骤 a1：补上实现它的步骤，或报告它实现不了的原因。审计理由：r', 'carries out the test step a1'],
+    [judged({}, [row({ step_indices: [] }), second]), '/steps/0/step_indices', '审计判测试步骤 a1 保留了，却没有指出自动化用例里哪几步实现它；判保留的每条步骤都要写 step_indices', 'needs step_indices'],
   ];
   for (const [verdict, pointer, chinese, english] of cases) {
     const { problems } = fidelityJudgmentProblems(brief, verdict), [found] = problems, [told] = problemsForModel(problems);

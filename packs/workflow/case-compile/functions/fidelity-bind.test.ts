@@ -44,7 +44,7 @@ test('mapStepIndices binds explicit references and exact command literals withou
   const briefNoRefs = fidelityState('doc:2', RECORD, unannotated)!;
   const partNoRefs = partitionFidelityBlocks(briefNoRefs);
   assert.throws(()=>mapPlumbSequenceToFidelityRow({brief:briefNoRefs,authorStep:briefNoRefs.author_steps[0],partitioned:partNoRefs,plumb:{kind:'choice',choice:'保持',value:'保持',confidence:0.95,gate:{action:'pass',calibrated:true}},modelVersion:'synthetic'}),(error:Error)=>{
-    assert.match(error.message,/缺确定的计划步骤对应/);
+    assert.match(error.message,/在自动化用例里没有能确定对应的步骤/);
     const told=englishCallError(error);assertEnglish(told);for(const fact of ['test step 1 of doc:2','author_step_refs ["1"]','Test steps of this case: 1, 2'])assert.ok(told.includes(fact),`${fact} in ${told}`);
     return true;
   });

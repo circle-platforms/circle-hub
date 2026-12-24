@@ -3,7 +3,7 @@
   "checks": [
     {
       "id": "form",
-      "title": "裁定记录结构检查",
+      "title": "复核记录结构检查",
       "function": {
         "module": "functions/check.ts"
       },
@@ -14,7 +14,7 @@
     },
     {
       "id": "quotes",
-      "title": "裁定引文",
+      "title": "复核引文",
       "interpreter": "quote@1",
       "table": "tables/quotes.json",
       "applies": "item",

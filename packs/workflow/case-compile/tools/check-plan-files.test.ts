@@ -115,6 +115,14 @@ test('where a text stands in the plan and another one in its file, the self-chec
   assert.deepEqual(await check(), alone, 'the hint is not kept with the answer');
 }));
 
+test('a file beside the plan that nothing in it names any more is told, and is no fault of the plan', () => inWork(async ({ put, check }) => {
+  await put(BESIDE, FILES);
+  const all = await check();
+  await writeFile(join(FOLDER, 'old.py'), 'print(1)\n');
+  const { code, said } = await check();
+  assert.deepEqual([code, said.ok, said.advice], [0, true, [...all.said.advice ?? [], 'Nothing in the plan names old.py beside it, so it is not sent.']]);
+}));
+
 // The program adds steps to the plan it sends, and the auditor reads that one. The file of the writer has the draft, which was read as no plan at all: no compile ever had this line.
 test('what an audit sends back names the steps by the numbers they have in the file of the writer', () => inWork(async ({ put }) => {
   const run: RunTool = async (_skill, tool, args) => tool === 'check-plan.ts' ? runCheckPlan(args) : tool === 'cmd-verify-plumb.ts' ? runCmdVerifyPlumb(args, { stdinText: '' })

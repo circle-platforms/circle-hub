@@ -37,7 +37,7 @@ test('an edge that ends at a configuration block says that the end is no observa
  has(gap.message,RULE,'这一条不是：','终点 b_more 是 CONFIG 块（第 3 步），不产生设备原文，不是观察块',
   '看到：{"from":"b_set","to":"b_more"}',
   '允许：to 取 b_set（第 2 步）之后（含它自己）的观察块 id：b_probe',
-  `本条的块 id（按计划顺序）：${ALL_IDS}`,
+  `本条的块 id（按自动化用例里的顺序）：${ALL_IDS}`,
   '下一步：to 改成上面允许的观察块 id（真正检验这条配置的那一个）','locator 仍指向手册里说明它们关系的原文','边的终点必须是观察，不能指向另一条配置，也不能指向排在起点前面的块');
  lacks(gap.message,'起点 from 写的是');
 });
@@ -46,7 +46,7 @@ test('an end that is the id of no step block is shown with its value, and a save
  const unknown=scenario([{from:'b_set',to:'nowhere'},{from:'b_more',to:'b_probe'}]);
  const unknownTo=causal(gapsOf(unknown.data,unknown.f)) as any[];
  assert.equal(unknownTo.length,1);
- has(unknownTo[0].message,'终点 to 写的是 "nowhere"，它不是本条任何步骤块的 id','看到：{"from":"b_set","to":"nowhere"}','允许：to 取 b_set（第 2 步）之后（含它自己）的观察块 id：b_probe',`本条的块 id（按计划顺序）：${ALL_IDS}`,'下一步：to 改成上面允许的观察块 id');
+ has(unknownTo[0].message,'终点 to 写的是 "nowhere"，它不是本条任何步骤块的 id','看到：{"from":"b_set","to":"nowhere"}','允许：to 取 b_set（第 2 步）之后（含它自己）的观察块 id：b_probe',`本条的块 id（按自动化用例里的顺序）：${ALL_IDS}`,'下一步：to 改成上面允许的观察块 id');
  lacks(unknownTo[0].message,'终点 nowhere 是','起点 from');
  const {f,data}=scenario([{from:'show_raw',to:'b_probe'},{from:'b_set',to:'b_probe'},{from:'b_more',to:'b_probe'}]);
  const named=causal(gapsOf(data,f)) as any[];assert.equal(named.length,1);
@@ -100,7 +100,7 @@ test('undo commands that a draft writes itself after the last observation are na
  ]);
  const unseen=(cleanup:boolean)=>{const data=kinds(cleanup);data.block_context!.causal_links=[{from:'b_set',to:'b_probe',quote:quote()}] as any;return gapsOf(data,f).filter(gap=>gap.pointer==='/blocks');};
  const [gap,...rest]=unseen(false);assert.equal(rest.length,0);assert.equal(gap.verdict,'fail');
- has(gap.message,'配置块 cl_a、cl_b 排在最后一次观察之后','看到：最后一次观察是 b_probe','撤销设备配置的命令由程序写在计划末尾，草稿里不写，也没有 cleanup 字段','manual_cleanup_blocks','下一步：是撤销命令的块从草稿里删掉');
+ has(gap.message,'配置块 cl_a、cl_b 排在最后一次观察之后','看到：最后一次观察是 b_probe','撤销设备配置的命令由程序写在自动化用例末尾，草稿里不写，也没有 cleanup 字段','manual_cleanup_blocks','下一步：是撤销命令的块从草稿里删掉');
  lacks(gap.message,'显式标记','b_set');
  assert.deepEqual(unseen(true),[]);
 });

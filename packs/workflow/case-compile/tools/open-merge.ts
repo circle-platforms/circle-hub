@@ -19,7 +19,7 @@ import { replaceFile } from '../functions/whole-file.ts';
 import { envelopeOf, hubTools, readStdinLines, refusalWords, startRunKeyed, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { failedHandIn, submitPlansDir } from './submit-plans.ts';
 
-const USAGE = "open-merge.ts --hub <MCP地址> --open <open-compile.json> --plans <收拢的计划目录> --model <模型> --out <工作目录> [--batch <批号> [--without <autoid,...>]] [--after-sec <秒>]";
+const USAGE = "open-merge.ts --hub <MCP地址> --open <open-compile.json> --plans <收拢的自动化用例目录> --model <模型> --out <工作目录> [--batch <批号> [--without <autoid,...>]] [--after-sec <秒>]";
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export const SUBMIT_SECONDS = 480;
 /** What a client gives one command, less what the tool needs beside the hand-in: a pause before the hand-in takes its time from it. */
@@ -67,7 +67,7 @@ export function unsatisfied(envelope: Record<string, unknown>, except: string[] 
   const statuses = answerStatuses(envelope), refused: Said[] = [], unjudged: Said[] = [];
   for (const row of statuses) {
     const open = row.requirements.filter((req) => req.status !== 'satisfied' && !except.includes(req.requirement)), failed = open.filter((req) => req.failed);
-    for (const req of failed.length ? failed : open) (req.failed ? refused : unjudged).push({ item: row.item, requirement: req.requirement, words: [...new Set(req.statements)].slice(0, 3).join('；').slice(0, 900) || `状态 ${req.status ?? '没有结论'}` });
+    for (const req of failed.length ? failed : open) (req.failed ? refused : unjudged).push({ item: row.item, requirement: req.requirement, words: [...new Set(req.statements)].slice(0, 3).join('；').slice(0, 900) || `状态 ${req.status ?? '没有得出结论'}` });
   }
   return { items: statuses.map((row) => row.item), refused, unjudged };
 }
@@ -285,11 +285,11 @@ export async function openMergeStep(
   if (!state || state.step === 'submit_plan') {
     // The directory holds the plans of every batch of the round. A case that waits for a judgement has left the round and its run has it still, so a batch is told by its own cases.
     const held = (await readdir(options.plans)).filter((name) => name.endsWith('.json')).length, needed = resolvedBatch.cases?.filter((one) => !state?.without?.includes(one)).length;
-    if (needed === undefined ? typeof open.items === 'number' && held !== open.items : held < needed) throw new MergeRefused(`${options.plans} 里有 ${held} 份计划，${needed === undefined ? `这次编译有 ${String(open.items)} 条` : `第 ${resolvedBatch.batch} 批有 ${needed} 条`}，没有提交`, '按缺失条目的编写状态补齐计划并重新收拢后重试');
+    if (needed === undefined ? typeof open.items === 'number' && held !== open.items : held < needed) throw new MergeRefused(`${options.plans} 里有 ${held} 份自动化用例，${needed === undefined ? `这次编译有 ${String(open.items)} 条` : `第 ${resolvedBatch.batch} 批有 ${needed} 条`}，没有提交`, '按缺失条目的编写状态补齐自动化用例并重新收拢后重试');
     const at: OpenMergeState = state ?? { ...started, step: 'submit_plan' };
     const sent = await submitPlans({ hub: options.hub, bearer: options.token, run: judged, model: options.model, plans: options.plans, timeoutSec }, deps.retry);
-    const planned = judgedOf(sent.text, '计划', true);
-    if (planned.refused.length) throw new MergeRefused(`Hub 没有判正确的计划有 ${casesIn(planned.refused)} 条，不能合并`, '按返回的 cases 修正计划并重新收拢后重试', planned.refused);
+    const planned = judgedOf(sent.text, '自动化用例', true);
+    if (planned.refused.length) throw new MergeRefused(`Hub 没有判正确的自动化用例有 ${casesIn(planned.refused)} 条，不能合并`, '按返回的 cases 修正自动化用例并重新收拢后重试', planned.refused);
     if (planned.unjudged.length || planned.said !== undefined) return notJudged(at, judged, sent.itemsCount, planned);
     await mkdir(options.out, { recursive: true, mode: 0o700 });
     return saveOp({ ...settledStep(at), step: 'build_and_upload_workbook', plan_submitted: true }, 'submit_plan', 'build_and_upload_workbook');
@@ -336,7 +336,7 @@ export async function openMergeStep(
   if (!state.merge_run || !state.workbook || !state.xlsx) throw new MergeRefused('合并状态不完整，缺少 merge_run 或工作簿路径', '另给一个新的输出目录重做脚本合并', [], SYSEXITS.EX_TEMPFAIL);
   const mergeRun = state.merge_run;
   const sent = await submitPlans({ hub: options.hub, bearer: options.token, run: mergeRun, model: options.model, plans: options.plans, timeoutSec }, deps.retry);
-  const merged = judgedOf(sent.text, `脚本合并运行 ${mergeRun} 的计划`, false);
+  const merged = judgedOf(sent.text, `脚本合并运行 ${mergeRun} 的自动化用例`, false);
   if (merged.refused.length) {
     await writeJson(refusedPath, { schema: 'merge-refused@1', plan_run: planRun, merge_run: mergeRun, cases: merged.refused });
     await writeJson(statePath, { ...state, refused: refusedPath });

@@ -396,8 +396,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       // command), which the quote check of the pack reads: the two ways a reference of a real plan is read
       const entry = citedEntry(join(folder, st.plan_dir), step);
       if (entry !== null) { data.steps[2].precondition_source = entry; cited.add(entry.reference.slice(5, 69)); }
-      // One whose plan is sent back each time writes another each time: the same plan is not audited again.
-      const anew = failsBusiness(String(c.autoid), 'changed_verdict') ? ' ' + ++drafts : '';
+      // The writer of a plan that an audit sent back, or that failed on the devices, writes another one: the same plan is not audited again and does not run again.
+      const anew = options.businessFailures?.[String(c.autoid)] === 'changed_verdict' || c.prior?.length ? ' ' + ++drafts : '';
       const plan: any = { text: '合成计划' + anew + heavy(options.weight?.plan), quotes: [data.expects[0].quote, ...(entry === null ? [] : [entry])], data };
       // The local tool defers top-level claim quotation checks to the Hub. Keep the real reference but change its text.
       if (failsBusiness(String(c.autoid), 'invalid_quote')) plan.quotes.push({ reference: data.expects[0].quote.reference, text: '合成引文不在来源中' });

@@ -87,6 +87,7 @@ test('the note names the device, the commands and the files, the file already re
   assert.ok(both.indexOf('show-widget-name.txt') < both.indexOf('show-widget-size.txt'));
   const sized = deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt', lines: 1 }])!;
   assert.ok(sized.includes('show-widget-name.txt (1 line)'), 'the size of an output is said, so a listing that printed nothing is seen without opening it');
+  assert.ok(deviceReadNote('dev0', [{ line: 'show widget name', file: 'device-reads/show-widget-name.txt', lines: 0 }])!.includes('show-widget-name.txt (nothing was printed)'));
 });
 
 test('the reads that writers of this case made are named, those of other cases are counted, and the environment of the hosts is left to the task, which says what is in it', () => {

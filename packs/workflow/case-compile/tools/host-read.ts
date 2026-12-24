@@ -1,6 +1,6 @@
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { lstat, mkdir, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { readTokenFromStdin, requireBearerToken } from '../functions/hub-retry.ts';
@@ -8,7 +8,7 @@ import { parseHubOrigin } from '../functions/client-cli.ts';
 import { readonlyLinuxRefusal } from '../functions/readonly-linux.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
 import { englishCallError, failCall, parseCliOptions } from '../functions/text.ts';
-import { whyFile, wordsProblem } from '../functions/device-read-lines.ts';
+import { HOST_READS_DIRECTORY, readFileName, whyFile, wordsProblem } from '../functions/device-read-lines.ts';
 import { bodyOf, headOf, notReadText, readDevice, sizeOf, waitMs } from './device-read.ts';
 import { hubTools, type CallTool } from './open-compile.ts';
 import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
@@ -32,11 +32,11 @@ export async function main(
     if (!RUN_ID.test(args.booking)) failCall('invalid_parameters', `--booking is not a run id: ${args.booking}`, 'Give the id of the run that booked the test environment');
     const host = args.host.trim();
     if (!host || /[\u0000-\u001f\u007f]/.test(args.host)) failCall('invalid_parameters', '--host is empty or holds a control character', 'Give the name of a test host as the inventory has it');
-    const refused = readonlyLinuxRefusal(args.line);
-    if (refused !== null) failCall('invalid_parameters', `--line is refused: ${refused.english}`, 'Write one line of read-only Linux commands from the list');
+    const refused = readonlyLinuxRefusal(args.line), cwdRoots = resolveCwdRoots(cwd), packages = join(HOST_READS_DIRECTORY, readFileName(`python-${host}`));
+    // The refusal named this file also of a host that could not be read: it was said 7 times, and there was none.
+    if (refused !== null) failCall('invalid_parameters', `--line is refused: ${refused.english}${refused.program !== undefined && existsSync(join(cwdRoots.canonical, packages)) ? ` ${packages} lists the packages of python3 on this host.` : ''}`, 'Write one line of read-only Linux commands from the list');
     const words = wordsProblem(args.line.trim());
     if (words !== null) failCall('invalid_parameters', `--line is refused: ${words}`, 'Write one line that the Hub can read as words');
-    const cwdRoots = resolveCwdRoots(cwd);
     const target = resolveInsideCwd(cwdRoots, args.out, '--out', 'for example host-reads/17-routes.txt');
     if (target.relative === '.') failCall('invalid_parameters', '--out names the working directory itself instead of a file in it', 'Give the path of a file, for example host-reads/17-routes.txt');
     let probePath = target.lexical;

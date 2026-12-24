@@ -63,7 +63,7 @@ async function resolveCasePlanFromTarget(
   const checked = resolveInsideCwd(cwd, targetArg, flagLabel);
   const dirTry = await lstat(checked.lexical).catch(() => null);
   if (dirTry?.isSymbolicLink()) {
-    throw new CallFailure("invalid_parameters", `${flagLabel} 路径 ${targetArg} 不能是符号链接`, "把上一轮计划路径指向工作目录内的普通文件或目录，不使用符号链接");
+    throw new CallFailure("invalid_parameters", `${flagLabel} 路径 ${targetArg} 不能是符号链接`, "把上一轮自动化用例的路径指向工作目录内的普通文件或目录，不使用符号链接");
   }
   if (dirTry?.isDirectory()) {
     const dir = resolveExistingDirInsideCwd(cwd, targetArg, flagLabel);
@@ -79,7 +79,7 @@ async function resolveCasePlanFromTarget(
         };
       }
     }
-    throw new CallFailure("not_found", `在上一轮计划目录 ${dir.relative} 中未找到用例 ${[...caseIds][0]} 的单条计划文件`, "把 --prior-plans 指向含当前用例单条计划的目录或该计划文件，勿传整批 submission.json");
+    throw new CallFailure("not_found", `在上一轮自动化用例目录 ${dir.relative} 中未找到用例 ${[...caseIds][0]} 的自动化用例文件`, "把 --prior-plans 指向含当前用例自动化用例文件的目录或该文件，勿传整批 submission.json");
   }
   const fileResolved = resolveExistingFileInsideCwd(cwd, targetArg, flagLabel);
   const parsed = parsedPlanFile(fileResolved.relative, await readFile(fileResolved.canonical));
@@ -232,7 +232,7 @@ function assertAnswerPayloadShape(text: string, label: string): void {
     }
     if (parsed !== null) {
       if (!isRecord(parsed) || isWrongRecord(parsed)) {
-        throw new CallFailure("invalid_parameters", `--prior-answers 文件 ${label} 不是合法的 submit_result/answer 响应（禁止传入 submission.json、index.json 或 notes.json）`, "提供该轮 submit_result 或 answer 的响应文件，不传提交计划、设备索引或归因记录");
+        throw new CallFailure("invalid_parameters", `--prior-answers 文件 ${label} 不是合法的 submit_result/answer 响应（禁止传入 submission.json、index.json 或 notes.json）`, "提供该轮 submit_result 或 answer 的响应文件，不传提交的自动化用例、设备索引或失败分析记录");
       }
       return;
     }
@@ -254,7 +254,7 @@ function assertAnswerPayloadShape(text: string, label: string): void {
 
 function assertAttributionPayloadShape(raw: unknown, label: string): void {
   if (!isRecord(raw) || (Array.isArray(raw.items) && !isRecord(raw.cases)) || raw.schema === 'device-returns@1') {
-    throw new CallFailure("invalid_parameters", `--prior-notes 文件 ${label} 不是合法的 notes.json 或归因记录`, "把 --prior-notes 指向 notes.json 或该轮具名归因记录，不传计划或设备索引");
+    throw new CallFailure("invalid_parameters", `--prior-notes 文件 ${label} 不是合法的 notes.json 或失败分析记录`, "把 --prior-notes 指向 notes.json 或该轮具名失败分析记录，不传自动化用例或设备索引");
   }
   const hasNotesCases = isRecord(raw.cases);
   const hasAttrFields =
@@ -265,7 +265,7 @@ function assertAttributionPayloadShape(raw: unknown, label: string): void {
     || typeof raw.fix_direction === 'string'
     || typeof raw.next_step === 'string';
   if (!hasNotesCases && !hasAttrFields) {
-    throw new CallFailure("invalid_parameters", `--prior-notes 文件 ${label} 缺少 cases 或归因字段（judged/remedy）`, "在 notes.json 提供 cases 对象，或在单条归因记录提供 judged、remedy 等声明字段");
+    throw new CallFailure("invalid_parameters", `--prior-notes 文件 ${label} 缺少 cases 或失败分析字段（judged/remedy）`, "在 notes.json 提供 cases 对象，或在单条失败分析记录提供 judged、remedy 等声明字段");
   }
 }
 
@@ -364,7 +364,7 @@ export async function loadCasePriorRounds(params: {
   ];
   const anySupplied = rawLists.some((l) => l.length > 0);
   if (round === 1 && anySupplied) {
-    throw new CallFailure("invalid_parameters", '第 1 轮不应传入上一轮历史（--prior-*）；如需生成第 2 轮及以上返工任务说明请显式传入 --round 2', "第 1 轮省略 --prior-*；需要返工历史时明确 --round 2 或更大轮次");
+    throw new CallFailure("invalid_parameters", '第 1 轮不应传入上一轮历史（--prior-*）；如需生成第 2 轮及以上重新编写的任务说明，请显式传入 --round 2', "第 1 轮省略 --prior-*；需要重新编写的历史时明确 --round 2 或更大轮次");
   }
 
   const maxLen = Math.max(0, ...rawLists.map((l) => l.length));

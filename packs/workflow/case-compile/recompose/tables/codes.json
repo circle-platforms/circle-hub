@@ -29,7 +29,7 @@
     {
       "code": "recompose.bound_to_bed",
       "when": "重组产物里出现具体测试环境事实",
-      "fix": "移到编写/计划阶段的用例参数替换"
+      "fix": "移到编写阶段的用例参数替换"
     },
     {
       "code": "recompose.atom_dropped",

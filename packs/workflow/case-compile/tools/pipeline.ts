@@ -62,11 +62,12 @@ import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
 import { confirmedUnsupported, markedUnsupported, shownUnsupported } from '../functions/unsupported.ts';
 import { recordedSessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { deviceDefectRulings } from '../functions/scope.ts';
+import { promptAlone } from '../functions/terminal-line.ts';
 import { ownWordsIn, plainForm } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, CONFLICT_CLOSINGS_BEFORE, culprits, deviceOutputs, failed as failedRow, leftAsUnsupported, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, unjudged, UNSUPPORTED_CLOSING_BEFORE, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
-import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, inRun, JEV_KEY_LOCAL_STOP, JEV_KEY_STOP, judgedPlanRun, latestReturns, mergedBatches, namesOf, NOTES_DIRECTORY, PLUMB_REFUSED_STOP, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
+import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, inRun, judgedPlanRun, latestReturns, mergedBatches, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, SET_ASIDE_PREFIX, usedRounds } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
 import { DEFAULT_TIMING, getRetrying, readSubmittedFileBytes, type RetryControl } from '../functions/hub-retry.ts';
@@ -452,7 +453,7 @@ const digestOf = (data: string | Uint8Array): string => createHash('sha256').upd
 
 function writerFile(c: CaseState): string {
   const path = `cases/${c.k}/plan/${c.plan.index}.json`;
-  if (!/^cases\/\d+\/plan\/\d+\.json$/.test(path)) throw new CallFailure('invalid_parameters', `--state 里的编写目标为 ${path}`, '用例序号和计划序号只能是数字', inEnglish(`the plan file of the state is ${path}`, 'The number of the case and of the plan are digits'));
+  if (!/^cases\/\d+\/plan\/\d+\.json$/.test(path)) throw new CallFailure('invalid_parameters', `--state 里的编写目标为 ${path}`, '用例序号和自动化用例文件的序号只能是数字', inEnglish(`the plan file of the state is ${path}`, 'The number of the case and of the plan are digits'));
   const file = resolveInsideCwd(resolveCwdRoots(), path, '--state');
   if (file.lexical !== file.canonical) throw new CallFailure('invalid_parameters', `--state 里的编写目标 ${path} 经过符号链接`, '编写目标须为工作目录内的普通文件，路径中不能有符号链接', inEnglish(`the plan file ${path} is reached through a symbolic link`, 'The plan is a regular file inside the work folder, without a symbolic link in its path'));
   return path;
@@ -643,7 +644,8 @@ async function sentRead(reads: { asked: Record<string, number>; tries?: Record<s
 /** Three reads have had their time and not one has come: nothing new is asked. One sent while a batch was out says nothing of the environment. */
 const noneCome = (reads: { asked: Record<string, number>; tries?: Record<string, number> }, files: Record<string, string>, now: number): boolean =>
   Object.entries(reads.asked).filter(([name, at]) => now - at > READ_WAIT_MS && reads.tries?.[name] !== 0).length >= READ_MISSES_END && !Object.values(files).some((kept) => existsSync(kept));
-const linesOf = (text: string): number => Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2);
+/** The lines of a kept read behind its header. A prompt with nothing behind it is none: an output that was only that was listed as one line. */
+const linesOf = (text: string): number => text.replace(/\r?\n$/, '').split(/\r?\n/).slice(2).filter((line) => !promptAlone(line)).length;
 async function hostReadReference(state: PipelineState, gates: Pick<Gates, 'run'> & Partial<Gates>, own?: string): Promise<string | undefined> {
   const reads = state.host_reads, hostReads = join(workRoot(state), HOST_READS_DIRECTORY);
   const now = Date.now();
@@ -821,7 +823,7 @@ function needJudge(state: PipelineState, plumb: string | undefined, plumbKey: st
 // The user chose Jev for this compile (Jev's answers are 未确认 advice: nothing passes or fails on one). The same two gates run with the
 // Jev judge, without a wake, and every case says so in its review notes.
 const JEV_JUDGE_NOTE = '判断方式：这次按用户选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令验证和场景保真，这条用例的测试用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝：命令验证每一步标需人工复核，命令树检查未通过的照样挡住；场景保真逐条交独立审核，由测试执行的设备输出决定';
-const JEV_LOG_STOP = 'Jev 的请求记录没有写成，计划没有改：';
+const JEV_LOG_STOP = 'Jev 的请求记录没有写成，自动化用例没有改：';
 // The three lines a child that declares them reads (the Hub token, the Plumb key, the Jev key): the key the recorded judge uses, and the literal
 // placeholder in the place of each of the others, which a tool already takes for no key. A stored key of a judge this compile does not use goes nowhere.
 const standardInput = (state: PipelineState, g: Gates): string => `${g.token}\n${state.judge === undefined ? g.plumbKey : '%PLUMB_API_KEY%'}\n${state.judge === 'jev' ? g.jevKey : '%JEV_API_KEY%'}\n`;
@@ -1206,7 +1208,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
       if (bound && !status.judged) notJudged(c, status);
       else if (bound) {
         delete c.hand_in; delete c.record_asked;
-        stopRecomposition(c, `Hub 检查这一条没有通过：${status.seen}${uncertain ? '；本地自检另有读不到的引用' : ''}`, `Hub check failed: ${status.english}${uncertain ? `; local check also found unreadable refs: ${uncertain}` : ''}`);
+        stopRecomposition(c, `Hub 检查这一条没有通过：${status.seen}${uncertain ? '；本地检查另有读不到的引用' : ''}`, `Hub check failed: ${status.english}${uncertain ? `; local check also found unreadable refs: ${uncertain}` : ''}`);
       } else noAnswer(c, `Hub 尚未确认收到这一条的重组记录：${whyUnanswered(sent, answer)}`);
       continue;
     }
@@ -1225,7 +1227,7 @@ async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, fini
   const file = deferredFile(state, c);
   let snapshot: Buffer;
   try { snapshot = await readSubmittedFileBytes(record, 'file'); }
-  catch (error) { if (!(error instanceof CallFailure)) throw error; return stopRecomposition(c, `本地重组自检没有通过：${error.fact}`, `Local recomposition check failed: ${englishFact(error)}`); }
+  catch (error) { if (!(error instanceof CallFailure)) throw error; return stopRecomposition(c, `重组后的用例没有通过本地检查：${error.fact}`, `Local recomposition check failed: ${englishFact(error)}`); }
   await mkdir(dirname(file), { recursive: true });
   await rm(file, { force: true });
   await writeFile(file, snapshot, { flag: 'wx', mode: 0o600 });
@@ -1235,7 +1237,7 @@ async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, fini
   if (checked.code !== 0 && !onlyUnknown(checked)) return stopRecomposition(c, words(checked), `Local recomposition check failed: ${toldModel(checked)}`);
   const local = checked.code !== 0 ? toldModel(checked) : undefined;
   const checkedBytes = await readSubmittedFileBytes(file, 'file').catch(() => null);
-  if (!checkedBytes?.equals(snapshot)) return stopRecomposition(c, `${file} 不再是重组自检时的那份文件`, `${file} is no longer the file the local check read`);
+  if (!checkedBytes?.equals(snapshot)) return stopRecomposition(c, `${file} 不再是本地检查时的那份文件`, `${file} is no longer the file the local check read`);
   if (!recordAccepted(c)) {
     const detail = await incompatibleScope(state, c, file);
     if (detail) return stopRecomposition(c, formatUnmatchedClaim(detail), formatUnmatchedClaim(detail), 'no_session');
@@ -1265,7 +1267,7 @@ async function flushRecomposed(state: PipelineState, g: Gates, actions: Action[]
       continue;
     }
     delete c.deferred_record;
-    stopRecomposition(c, `${file} 不再是重组自检时的那份文件`, `${file} is no longer the file the local check read`);
+    stopRecomposition(c, `${file} 不再是本地检查时的那份文件`, `${file} is no longer the file the local check read`);
   }
   const waiting = [...batches.values()];
   for (let frozen = waiting.shift(); frozen !== undefined; frozen = waiting.shift()) {
@@ -1364,7 +1366,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   if (turned.length) c.turned_networks = turned; else delete c.turned_networks;
   const against = carried && !passed ? pastOutputs(checked) : [];
   if (against.length) {
-    noteOnce(c, `${planName(c)}是沿用的；自检在以前的设备输出里查到和它不一致的事实，先交给编写模型决定改不改（${against.join('；').slice(0, NOTE_CHARS)}）`);
+    noteOnce(c, `${planName(c)}是沿用的；本地检查在以前的设备输出里查到和它不一致的事实，先交给编写模型决定改不改（${against.join('；').slice(0, NOTE_CHARS)}）`);
     c.stage = 'accepted'; c.attempts.write = 0; delete c.judge_gate; delete c.pending;
     c.carry = `The plan in the plan file was taken along. The checks take it, and its self-check says this of the outputs of earlier runs: ${against.join(' ')}`.slice(0, NOTE_CHARS) + ' The plan may be handed in as it is, or it may be changed.';
     return null;
@@ -1410,7 +1412,7 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
     noteOnce(c, JEV_JUDGE_NOTE);
     const failed = (stage: JudgeStage, run: ToolRun): Promise<null> => {
       const what = stage === 'commands' ? '命令验证' : '场景保真审计';
-      const head = logFailed(run) ? JEV_LOG_STOP : keyRefused(run) ? (keyUnusable(run) ? JEV_KEY_LOCAL_STOP : JEV_KEY_STOP) : unavailable(run) ? 'Jev 判定服务暂时不可用，计划没有改：' : '';
+      const head = logFailed(run) ? JEV_LOG_STOP : keyRefused(run) ? (keyUnusable(run) ? 'Jev 密钥没有通过本地检查，没有发出任何请求，自动化用例没有改：' : 'Jev 没有接受密钥，自动化用例没有改：') : unavailable(run) ? 'Jev 判定服务暂时不可用，自动化用例没有改：' : '';
       return judgePaused(state, c, stage, planSha, run, `${head}${what}：${factOf(run)}`);
     };
     if (from === 'commands') {
@@ -1440,7 +1442,7 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
   const plumb = (tool: string, argv: string[]) => g.run('case-compile', tool, argv, `${g.plumbKey}\n`);
   const failed = (stage: JudgeStage, run: ToolRun): Promise<null> => {
     const what = stage === 'commands' ? '命令验证' : '场景保真审计';
-    const head = unavailable(run) ? 'Plumb 判定服务暂时不可用，计划没有改：' : run.code === SYSEXITS.EX_NOPERM ? PLUMB_REFUSED_STOP : '';
+    const head = unavailable(run) ? 'Plumb 判定服务暂时不可用，自动化用例没有改：' : run.code === SYSEXITS.EX_NOPERM ? 'Plumb 没有接受这次调用，自动化用例没有改：' : '';
     return judgePaused(state, c, stage, planSha, run, `${head}${what}：${factOf(run)}`);
   };
   if (from === 'commands') {
@@ -3240,7 +3242,7 @@ export async function collect(state: PipelineState, out: string, meanwhile = fal
   let copied = 0;
   for (const c of state.cases.filter((row) => row.stage === 'ready' && inRun(row))) {
     const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`), from = existsSync(kept) ? kept : join('cases', c.k, 'plan', `${c.plan.index}.json`);
-    if (c.ready_sha256 && (await sha256File(from)) !== c.ready_sha256) throw new CallFailure('invalid_parameters', `${c.k} 就绪时留下的计划 ${from} 被改过（摘要对不上）`, '保留原运行和计划');
+    if (c.ready_sha256 && (await sha256File(from)) !== c.ready_sha256) throw new CallFailure('invalid_parameters', `${c.k} 就绪时留下的自动化用例 ${from} 被改过（摘要对不上）`, '保留原运行和自动化用例');
     await copyFile(from, join(out, `${c.plan.index}.json`), 1 ); copied++;
   }
   const reviewed = state.cases.filter((c) => c.stage !== 'excluded' && c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! }));
@@ -3768,7 +3770,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await withSettled(state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned'], a.blocked === 'yes', a['used-up'] === 'yes', a['lacking-check'])));
     }
     if (command === 'collect') {
-      const a = parseCliOptions(rest, { state: true, out: false, meanwhile: false, hub: false }, 'pipeline.ts collect --state <文件> [--out <计划目录> [--meanwhile yes]] [--hub <MCP地址>]') as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, out: false, meanwhile: false, hub: false }, 'pipeline.ts collect --state <文件> [--out <自动化用例目录> [--meanwhile yes]] [--hub <MCP地址>]') as Record<string, string>;
       const [token] = a.hub === undefined ? [] : await readStdin();
       if (a.hub !== undefined && !token) throw new ExitFailure('permission_denied', MISSING_HUB_TOKEN, '配置客户端密钥 HUB_TOKEN 后重试', { exitCode: SYSEXITS.EX_CONFIG });
       // Without --out the plans have been collected, and the test hosts alone are looked at.

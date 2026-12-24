@@ -712,11 +712,19 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
   return brief;
 }
 
-/** A brief as the file an auditor reads: a line for each block and for each line of a text, because read_file shows the first 2,000 characters of a line. */
+/** What fits into a line of a brief beside its indent, its key and its comma: read_file shows the first 2,000 characters of a line. */
+const LINE_CHARS = 1_950;
+/**
+ * A brief as the file an auditor reads: a line for each block and for each line of a text. What is too long for a line has one for each of its parts: with the reading of the recomposition one line
+ * had 2,104 to 2,634 characters in 10 of 192 briefs, and their auditors read twice. A single string stays on its line, because the digest of the brief is taken of what it says.
+ */
 export function briefText(brief: FidelityBrief): string {
   const print = (value: unknown, pad: string, open: boolean): string => {
-    if (Array.isArray(value)) return open && value.length ? `[\n${value.map((one) => `${pad} ${print(one, `${pad} `, false)}`).join(',\n')}\n${pad}]` : `[${value.map((one) => print(one, pad, false)).join(',')}]`;
-    return isRecord(value) ? `{${Object.entries(value).map(([key, one]) => `${JSON.stringify(key)}:${print(one, pad, key === 'text')}`).join(',')}}` : JSON.stringify(value);
+    if (!Array.isArray(value) && !isRecord(value)) return JSON.stringify(value);
+    const [left, right] = Array.isArray(value) ? ['[', ']'] : ['{', '}'], inner = `${pad} `;
+    const parts = (at: string): string[] => (Array.isArray(value) ? value.map((one) => print(one, at, false)) : Object.entries(value).map(([key, one]) => `${JSON.stringify(key)}:${print(one, at, key === 'text')}`));
+    const line = Array.isArray(value) && value.length && open ? null : `${left}${parts(pad).join(',')}${right}`;
+    return line !== null && line.split('\n').every((one) => one.length <= LINE_CHARS) ? line : `${left}\n${parts(inner).map((part) => inner + part).join(',\n')}\n${pad}${right}`;
   };
   return `{\n${Object.entries(brief).map(([key, value]) => ` ${JSON.stringify(key)}: ${print(value, ' ', true)}`).join(',\n')}\n}\n`;
 }
@@ -787,13 +795,13 @@ export function uncoveredAuthorStep(
   const place = `${opts.placePrefix ?? ''}${list}/<序号>/author_step_refs`;
   const refHint = opts.refSourceHint ?? `author_step_refs 里只能写测试用例 ${brief.item} 里测试步骤的编号`;
   const parts = [
-    `测试步骤 ${step.n}（${shownValue(step.author_text ?? step.text)}）没有任何计划${noun}声明实现它：没有一${unit}的 author_step_refs 写了 ${shownValue(step.n)}`,
+    `测试步骤 ${step.n}（${shownValue(step.author_text ?? step.text)}）在自动化用例里没有${noun}声明实现它：没有一${unit}的 author_step_refs 写了 ${shownValue(step.n)}`,
     `位置：${place}`,
-    `看到：${carriers.length ? `计划共 ${total} ${unit}，写了 author_step_refs 的是 ${named}${bare.length ? `，没写的是${rowsText(bare)}` : ''}` : `计划共 ${total} ${unit}，没有一${unit}写了 author_step_refs`}`,
+    `看到：${carriers.length ? `自动化用例共 ${total} ${unit}，写了 author_step_refs 的是 ${named}${bare.length ? `，没写的是${rowsText(bare)}` : ''}` : `自动化用例共 ${total} ${unit}，没有一${unit}写了 author_step_refs`}`,
     `允许：${listed(brief.author_steps.map((r) => r.n))}`,
     refHint,
     ...(step.author_text !== undefined ? [`重组记录把这一步改写成 ${shownValue(step.text)}${step.adapted_commands?.length ? `，命令 ${listed(step.adapted_commands.map(shownValue), 3)}` : ''}`] : []),
-    `下一步：在实现它的${noun}的 author_step_refs 里加上 ${shownValue(step.n)}；现有各${noun}都不实现它，就补上实现它的${noun}并在那一${unit}写上 ${shownValue(step.n)}；确认实现不了的，不要删这条测试步骤，也不要硬凑一${unit}，在最终回复里向主代理报告缺什么、为什么实现不了（计划里没有单独声明某条测试步骤实现不了的写法）`,
+    `下一步：在实现它的${noun}的 author_step_refs 里加上 ${shownValue(step.n)}；现有各${noun}都不实现它，就补上实现它的${noun}并在那一${unit}写上 ${shownValue(step.n)}；确认实现不了的，不要删这条测试步骤，也不要硬凑一${unit}，在最终回复里向主代理报告缺什么、为什么实现不了（自动化用例里没有单独声明某条测试步骤实现不了的写法）`,
   ];
   const all = (values: readonly string[], limit = 12): string => !values.length ? 'none' : values.slice(0, limit).join(', ') + (values.length > limit ? `... (${values.length} total)` : '');
   // Cut inside the quotes, so that a reader sees where the words of the author end.
@@ -895,7 +903,7 @@ export function fidelityProblems(brief: FidelityBrief, fidelity: unknown, opts: 
   }
   const digest = fidelity.brief_sha256, current = digest === brief.brief_sha256, earlier = current ? undefined : EARLIER.get(brief)?.();
   if (!current && !(typeof digest === 'string' && earlier?.digests.includes(digest))) {
-    return { problems: [{ code: 'fidelity_stale', pointer: `${at}/brief_sha256`, message: `这份审计判断针对的不是${opts.staleHint ? '这份计划的' : '当前'}简报（应为 ${brief.brief_sha256.slice(0, 12)}…）：${opts.staleHint ?? '实现改过就重算简报、重新审计并重新并入'}` }], rows: [] };
+    return { problems: [{ code: 'fidelity_stale', pointer: `${at}/brief_sha256`, message: `这份审计判断针对的不是${opts.staleHint ? '这份自动化用例的' : '当前'}简报（应为 ${brief.brief_sha256.slice(0, 12)}…）：${opts.staleHint ?? '实现改过就重算简报、重新审计并重新并入'}` }], rows: [] };
   }
   return validateFidelityRows(brief, fidelity, at, earlier?.indices);
 }
@@ -925,7 +933,7 @@ function validateFidelityRows(brief: FidelityBrief | null, fidelity: Record<stri
     if (seen.has(raw.n)) return shape(`${p}/n`, `测试步骤 ${raw.n} 判了两次；每条只判一次`, `the test step ${raw.n} is judged twice; judge each test step once`);
     if (!(FIDELITY_VERDICTS as readonly unknown[]).includes(raw.verdict)) return shape(`${p}/verdict`, `verdict 只能是 ${FIDELITY_VERDICTS.join('、')}`, `verdict must be one of ${FIDELITY_VERDICTS.join(', ')}`);
     if (!Array.isArray(raw.step_indices) || raw.step_indices.length > LIMITS.indices || raw.step_indices.some((i) => typeof i !== 'number' || !Number.isSafeInteger(i) || i < 0 || indices !== null && !indices.has(i))) return shape(`${p}/step_indices`, '只写简报 blocks 里的 index', 'step_indices must be a list of values that index has in blocks of the brief');
-    if (typeof raw.rationale !== 'string' || !raw.rationale.trim() || raw.rationale.length > LIMITS.rationale) return shape(`${p}/rationale`, `rationale 写判断依据，只依据简报里的原文和计划步骤，1 到 ${LIMITS.rationale} 字`, `rationale must say in 1 to ${LIMITS.rationale} characters what the judgment rests on, from the texts and the plan steps of the brief alone`);
+    if (typeof raw.rationale !== 'string' || !raw.rationale.trim() || raw.rationale.length > LIMITS.rationale) return shape(`${p}/rationale`, `rationale 写判断依据，只依据简报里的原文和自动化用例的步骤，1 到 ${LIMITS.rationale} 字`, `rationale must say in 1 to ${LIMITS.rationale} characters what the judgment rests on, from the texts and the plan steps of the brief alone`);
     seen.add(raw.n);
     rows.push({ n: raw.n, verdict: raw.verdict as FidelityVerdict, step_indices: [...new Set(raw.step_indices as number[])].sort((a, b) => a - b), rationale: raw.rationale.trim(), ...(modelJudgment ? { model_judgment: modelJudgment } : {}) });
   }
@@ -937,9 +945,9 @@ function validateFidelityRows(brief: FidelityBrief | null, fidelity: Record<stri
     if (brief && row.verdict === 'changed') problems.push({ code: 'scenario_changed', pointer: p, message: cut(`审核没有放行测试步骤 ${row.n}：${row.rationale}`, LIMITS.changed),
       // A judgment service answers another question and gives no counterexample.
       english: `${row.model_judgment ? `the audit did not release the test step ${row.n}` : `for the test step ${row.n} the audit found a wrong device that the plan would still pass`}: ${JSON.stringify(row.rationale)}` });
-    else if (brief && row.verdict === 'unrealized') problems.push({ code: 'author_step_unrealized', pointer: p, message: cut(`没有计划步骤实现测试步骤 ${row.n}：补上实现它的步骤，或报告它实现不了的原因。审计理由：${row.rationale}`, LIMITS.unrealized),
+    else if (brief && row.verdict === 'unrealized') problems.push({ code: 'author_step_unrealized', pointer: p, message: cut(`自动化用例里没有步骤实现测试步骤 ${row.n}：补上实现它的步骤，或报告它实现不了的原因。审计理由：${row.rationale}`, LIMITS.unrealized),
       english: `no step of the plan carries out the test step ${row.n}. The reason of the audit: ${JSON.stringify(row.rationale)}`, advice: [ADD_A_STEP] });
-    else if (row.verdict === 'preserved' && !row.step_indices.length) problems.push({ code: 'author_step_unbound', pointer: `${p}/step_indices`, message: `审计判测试步骤 ${row.n} 保留了，却没有指出计划里哪几步实现它；判保留的每条步骤都要写 step_indices`,
+    else if (row.verdict === 'preserved' && !row.step_indices.length) problems.push({ code: 'author_step_unbound', pointer: `${p}/step_indices`, message: `审计判测试步骤 ${row.n} 保留了，却没有指出自动化用例里哪几步实现它；判保留的每条步骤都要写 step_indices`,
       english: `the test step ${row.n} is judged preserved, and its row does not say which steps of the plan carry it out; a preserved row needs step_indices` });
   }
   return { problems, rows };
