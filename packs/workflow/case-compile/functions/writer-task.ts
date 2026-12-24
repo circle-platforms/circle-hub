@@ -70,7 +70,7 @@ function foreignAddresses(input: WriterTaskInput): string[] {
   const here = new Set((input.brief?.materials.bed_facts.segments ?? []).flatMap((segment) => segment.members.map((member) => addressKey(member.address))));
   const written = input.atoms.flatMap((atom) => (atom.text.match(/[0-9a-f:.]{3,}/gi) ?? []).map((run) => run.replace(/^\.+|[.]+$|(?<!:):$/g, '')));
   const foreign = [...new Set(written)].filter((run) => { const key = addressKey(run); return key !== null && !here.has(key); });
-  return foreign.length ? [`- ${list(foreign)} ${foreign.length > 1 ? 'are addresses' : 'is an address'} of the author, not of this environment. Where one of this environment takes its place, the binding of that one names it in author_case_literal.`] : [];
+  return foreign.length ? [`- ${list(foreign)} ${foreign.length > 1 ? 'are not addresses' : 'is not an address'} of this environment. Where one of this environment takes the place of an address of the author, its binding names that one in author_case_literal. An address that is itself what the case tests stays as it is.`] : [];
 }
 function heldWords(input: WriterTaskInput): string {
   const { held, rounds } = input;

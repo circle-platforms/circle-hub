@@ -73,9 +73,10 @@ test('an open point that quotes a specification cites it by the cut reference, a
   assert.ok(text.includes(`“状态只有停用” (src:${'5'.repeat(12)})`) && !/[0-9a-f]{64}/.test(text), text);
 });
 
-test('an address of the author that the environment does not have is named, with the field that records what takes its place', () => {
+test('an address in the author\'s words that the environment does not have is named, with the field that records what takes its place, and one under test stays', () => {
   const task = (text: string): string => writerTask({ atoms: [{ atom_id: 'a1', kind: 'action', text }] });
-  assert.ok(task('向 203.0.113.7 和 2001:db8::7 发请求').includes('- 203.0.113.7 and 2001:db8::7 are addresses of the author, not of this environment. Where one of this environment takes its place, the binding of that one names it in author_case_literal.'));
+  assert.ok(task('向 203.0.113.7 和 2001:db8::7 发请求').includes('- 203.0.113.7 and 2001:db8::7 are not addresses of this environment. Where one of this environment takes the place of an address of the author, its binding names that one in author_case_literal. An address that is itself what the case tests stays as it is.'));
+  assert.ok(task('回答是 203.0.113.7').includes('- 203.0.113.7 is not an address of this environment. '), 'the program cannot tell a server of the author from a value under test');
   assert.ok(!task('版本 1.2.3，时间 10:20:30').includes('author_case_literal'));
 });
 

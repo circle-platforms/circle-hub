@@ -1059,8 +1059,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "9046627a1c95b07ac52500788222565098518362b6559f46253e85577d8d489f",
-      "size": 34926
+      "sha256": "2ca4244d1f7ab117456b8bfee219b55e71b46bddc208c2f60edd941eb21187d7",
+      "size": 34999
     },
     {
       "path": "policies/dispatch.json",
