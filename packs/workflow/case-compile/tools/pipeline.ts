@@ -2916,7 +2916,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (ran) await giveBackRun(state, c);
     if (c.stage === 'stopped' || (c.stage === 'excluded' && !staysOut.has(c))) {
       // The earlier pack's verdict is reopened under a new pack (decision 261), so the words of its checks are not said to the next writer: the rule they name may not be there any more.
-      if (c.stopped !== undefined) delete c.carry;
+      // A call without an answer is no verdict: the next recomposer is told what this one was, as where the renewal finds the case waiting for one or one at work on it.
+      if (c.stopped !== undefined && c.stop_kind !== 'recompose_unanswered') delete c.carry;
       if (ran) { const same = sameAgain(c); if (same !== null) c.carry = same; }
       delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision;
       // One whose record was to be made again has no plan to go on with: the ready file is the plan of the record before.

@@ -4365,7 +4365,7 @@ test('a case whose writer brought no answer keeps its rounds, its draft and what
 });
 
 // A renewal with new manuals tells the recomposer what has changed (recomposeAgain). After one call without an answer the next one was not told.
-test('what a recomposer was told is told to the next one after a call that brought no answer, in the next round and when the others have ended, and to no writer', async () => {
+test('what a recomposer was told is told to the next one after a call that brought no answer, in the next round, when the others have ended and after a renewal, and to no writer', async () => {
   const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'fail' }, { item: b, verdict: 'pass' }, { item: c, verdict: 'pass' }]), c = state.cases[1]!, told = 'A synthetic note: change what is named and keep the rest';
   const notes = (role: string) => t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && flagOf(call.args, '--role') === role && flagOf(call.args, '--case') === c.autoid).map((call) => flagOf(call.args, '--note'));
   const open = () => (state.open === undefined ? OPENED : JSON.parse(readFileSync(state.open, 'utf8')) as Record<string, unknown>), silent = () => { stopCase(state, '01', '重组 01 的子代理没有交回结果'); assert.equal(c.stop_kind, 'recompose_unanswered'); };
@@ -4382,6 +4382,9 @@ test('what a recomposer was told is told to the next one after a call that broug
   Object.assign(c, { stage: 'excluded', excluded: '用例重组没有得到模型的回答' }); await returned(join(dirname(state.plan_dir), 'returns-1'), [{ item: state.cases[0]!.autoid, verdict: 'pass' }, { item: state.cases[2]!.autoid, verdict: 'pass' }]);
   await takeUp(state, open(), {}, gates(t.run));
   assert.deepEqual([c.stage, notes('recompose')], ['recomposing', [told, told, told]]);
+  // And so where the pack changes meanwhile, whether the call had ended without an answer or was still under way.
+  silent();
+  for (const n of [4, 5]) { await renew(state, open(), {}, gates(t.run)); assert.deepEqual([c.stage, notes('recompose')], ['recomposing', Array.from({ length: n }, () => told)]); }
 
   // Once the Hub has its record, what the recomposer was told is no word for a writer.
   await world(1);
