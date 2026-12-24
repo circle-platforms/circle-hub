@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cellFixture, cellPlan, fixture, plan, quote, EXPECTED_REF } from '../testing/blocks.ts';
 import type { CellSelection } from './cell-selection.ts';
-import { askedOf, outputTrial, pastRunsOf, type Asked, type PastRun } from './output-trial.ts';
+import { absencesSeen, askedOf, outputTrial, pastRunsOf, type Asked, type PastRun } from './output-trial.ts';
 import { readSlots } from './slots.ts';
 
 const LINKS = '/commands/show/widget/links', DOOR = '/commands/widget/door', SHELF = '/commands/widget/shelf', WINDOW = '/commands/widget/window';
@@ -14,7 +14,7 @@ const ran = (n: number, lines: string[] = [...HEAD, row(n)], given: PastRun['giv
 const TWELVE = Array.from({ length: 12 }, (_, n) => ran(n));
 const NAMES: Asked['given'] = [[DOOR, ['doorX', '192.0.2.71', '80']], [SHELF, ['shelfX', '192.0.2.81', '8123']]], GIVEN: Asked['given'] = [...NAMES, [WINDOW, ['32768']]];
 const POLICY = { characters: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+:-', minimum: 1, maximum: 255 };
-const asks = (texts: string[], given = GIVEN, hosts = ''): Asked => ({ given, hosts, texts: texts.map((text, i) => ({ place: LINKS, text, escaped: true, at: [`/expects/${i}`] })), cells: [] });
+const asks = (texts: string[], given = GIVEN, hosts = ''): Asked => ({ given, hosts, texts: texts.map((text, i) => ({ place: LINKS, text, escaped: true, at: [`/expects/${i}`] })), cells: [], absent: [] });
 const trial = (asked: Asked, runs: readonly PastRun[] = TWELVE, own?: string): string[] => outputTrial(asked, runs, own, (pointer) => pointer);
 
 test('a text in the form the command prints is told nothing of, with the names, addresses and ports of this plan in it', () => {
@@ -54,7 +54,7 @@ test('numbers alone stand at no place that could be named: they are told of only
 test('what the plan sets by a command that no earlier run sent is not known from the earlier outputs, and what stands beside it is told of all the same', () => {
   const SETTINGS = '/commands/show/widget/settings', set = (name: string, value: string): Asked['given'][number] => [`/commands/widget/settings/${name}`, [value]];
   const runs = Array.from({ length: 12 }, (_, n): PastRun => ({ case: `c${n}`, round: 1, given: [set('table', String(1000 + n))], answers: [{ place: SETTINGS, command: 'show widget settings', lines: [`widget settings table ${1000 + n}`, 'widget settings limit 1000 of 2'] }] }));
-  const said = (text: string, ...given: Asked['given']): string[] => trial({ given, hosts: '', texts: [{ place: SETTINGS, text, escaped: true, at: ['/expects/0'] }], cells: [] }, runs);
+  const said = (text: string, ...given: Asked['given']): string[] => trial({ given, hosts: '', texts: [{ place: SETTINGS, text, escaped: true, at: ['/expects/0'] }], cells: [], absent: [] }, runs);
   assert.deepEqual([said('widget settings limit 500', set('limit', '500')), said('settings frame 16384', set('frame', '16384')), said('"frame" 16384', ['/commands/widget/special', ['frame', '16384']])], [[], [], []]);
   assert.match(said('widget settings limit 500').join(), /"1000" \(12\) in the place of "500"/, 'a plan that does not set it');
   assert.match(said('limit 500 of 3', set('limit', '500')).join(), /own runs: "2" \(12\) in the place of "3"\./);
@@ -163,7 +163,7 @@ test('the facts take 1,500 characters at the most, and what there is no room for
   assert.ok(facts.join('').length < 1_700 && facts.at(-1)!.includes('/expects/8'), facts.join('\n'));
 });
 
-test('what is tried is what an assertion or a cell reads from a device command that only reads, but not the absence of a text nor what the echo holds', () => {
+test('what is tried is what an assertion or a cell reads from a device command that only reads, but not what the echo holds; a text that must be absent is kept apart', () => {
   const f = fixture(), places = { of: (command: string) => (/^demo show/.test(command) ? '/commands/demo/show' : /^demo set/.test(command) ? '/commands/demo/set' : null), reads: (place: string) => place === '/commands/demo/show' };
   const looks = (id: string, output: string, op: string, literal: string) => ({ id, output, op, literal, quote: quote(), expectation: EXPECTED_REF });
   const read = readSlots(plan([{ kind: 'CONFIG', id: 'set', call: { object: 'ORBIT_0', method: 'command', args: ['demo set 5'], keywords: {} } },
@@ -173,7 +173,7 @@ test('what is tried is what an assertion or a cell reads from a device command t
   const asked = askedOf(read.slots, f.contract, f.profile, places);
   assert.deepEqual(asked.texts, [{ place: '/commands/demo/show', text: 'state 5', escaped: true, at: ['/blocks/1/assertions/0', '/blocks/1/assertions/1'] }, { place: '/commands/demo/show', text: 'state 5', escaped: true, count: 2, line: 'demo show', at: ['/blocks/1/assertions/4'] },
     { place: '/commands/demo/show', text: 'show', escaped: true, number: { op: 'number_after', min: 1, max: 9 }, at: ['/blocks/1/assertions/5'] }]);
-  assert.deepEqual([asked.given, asked.cells], [[['/commands/demo/set', ['5']], ['/commands/demo/show', []]], []]);
+  assert.deepEqual([asked.given, asked.cells, asked.absent], [[['/commands/demo/set', ['5']], ['/commands/demo/show', []]], [], [{ place: '/commands/demo/show', text: 'state 6', escaped: true }]]);
   const g = cellFixture(), cells = readSlots(cellPlan()); assert.ok(cells.ok, JSON.stringify(cells));
   assert.deepEqual(askedOf(cells.slots, g.contract, g.profile, places).cells, [], 'an executor that does not say which values it takes is not spoken for');
 });
@@ -203,4 +203,15 @@ test('neither a long path in one line nor very many lines hold the check up', ()
   const many = Array.from({ length: 30 }, (_, n) => ran(n, [...HEAD, ...Array.from({ length: 990 }, () => row(n))]));
   assert.match(trial(asks(['8123(shelfX) 0 9 65535']), many).join(), /None of the 30 outputs .* At least 20 have its form/);
   assert.deepEqual(trial(asks(['8123(shelfX) 0 9 65535']), [...many, ran(31, ['8123(shelfX) 0 9 65535'])]), [], 'one that is not compared by its lines has the text');
+});
+
+test('an auditor is told how often a text that must be absent stood in the answers other cases got to the same command, with the line it stood in most, and nothing of the case itself', () => {
+  const LOG = '/commands/show/widget/log', said = (id: string, ...lines: string[]): PastRun => ({ case: id, round: 1, given: [], answers: [{ place: LOG, command: 'show widget log', lines }] });
+  const hit = (n: number): string => `2026-12-24 07:0${n}:00 rule "r1" has been triggered`, runs = [said('c1', hit(1), 'admin: rule "r1" added'), said('c2', hit(2), hit(3)), said('c3', 'started'), said('own', 'rule "r1" deleted'), ran(5)];
+  const gone = (text: string, place = LOG): Asked['absent'] => [{ place, text, escaped: true }];
+  assert.deepEqual(absencesSeen({ absent: gone('r1') }, runs, 'own'), ['"r1" stands in 2 of the 3 answers to "show widget log" that other cases of this compile got, most often in the line "2026-12-24 07:01:00 rule \\"r1\\" has been triggered".']);
+  assert.deepEqual([absencesSeen({ absent: gone('r2') }, runs, 'own'), absencesSeen({ absent: gone('r1', LINKS) }, runs, 'own'), absencesSeen({ absent: gone('r1') }, [runs[3]!], 'own')], [[], [], []], 'a text no answer has, another command, and the runs of the case itself');
+  // As the runner compares: any blanks stand for one. Of an answer that was not kept to its end the number is the least there is.
+  const kept = said('c4', 'started'), part: PastRun = { ...kept, answers: kept.answers.map((answer) => ({ ...answer, cut: true as const })) };
+  assert.match(absencesSeen({ absent: gone('rule  "r1"') }, [...runs, part], 'own').join(), /^"rule {2}\\"r1\\"" stands in at least 2 of the 4 answers/);
 });
