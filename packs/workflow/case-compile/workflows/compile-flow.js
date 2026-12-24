@@ -82,9 +82,13 @@ const REQUESTS_USED_UP = '(maxTurns)'
 const named = (name, autoid) => (autoid ? name + ' · ' + autoid : name)
 const shown = (label, autoid) => { const [stage, k] = label.split(' '); return named(SHOWN[stage].doing(k), autoid) }
 const shownEnd = (label) => { const [stage, k] = label.split(' '); return SHOWN[stage].ended(k) }
+// The pipeline's name of a task as people say it, in the log and in the reason of a stop.
+const taskName = (label) => label.replace(/^审计/, '审核')
 // The workbook that the round is at: by its number where the round has several, else by what is in it.
 const bookOf = (s) => (s.merge.batch !== undefined ? '第 ' + s.merge.batch + ' 份' : s.whole?.under_way ? '全部用例' : '自动化用例')
 const excelOf = (s) => bookOf(s) + (s.merge.batch === undefined && s.whole?.under_way ? '的' : '') + ' Excel'
+// The steps of the merge tool (tools/open-merge.ts), by what each does.
+const MERGE_STEP = { start_plan_run: '创建这一份的脚本编写运行', submit_plan: '把自动化用例交给 Hub 检查', build_and_upload_workbook: '生成 Excel', start_merge_run: '创建脚本合并运行', submit_merge: '把 Excel 交给 Hub 检查' }
 // What is done under new versions of the workflows or the manuals with what the compile has.
 const ALONG = '正在沿用已做好的内容，交给 Hub 重新检查'
 // Said to a subagent that hands its result back through a schema. What the fields hold is said in the schema alone, and what an analyst writes in them in its role.
@@ -270,7 +274,7 @@ async function runStateGraph({ initialNode, state, nodes, edges, onTransition, r
     if (onTransition) await onTransition(state, node, out.event, nextNode)
     node = nextNode
   }
-  throw failure(WORD.unavailable, '工作流状态图走了 ' + maxSteps + ' 步，没有到新的轮次或批次', again)
+  throw failure(WORD.unavailable, '工作流状态图走了 ' + maxSteps + ' 步，没有到新的一轮或下一份 Excel', again)
 }
 
 // Circle owns the lifecycle of each agent call, and sends a request to the model again itself (decision 388): what comes back here is the end of it, and the flow starts no subagent once more because it
@@ -284,8 +288,8 @@ async function invokeAgent(prompt, options) {
 const missingResult = (label, autoid, refusal) => {
   LOST[label.split(' ')[0]].push(autoid || label.split(' ')[1])
   return refusal === undefined
-    ? label + ' 的子代理没有交回结果'
-    : label + ' 的子代理调用结束：' + refusal
+    ? taskName(label) + ' 的子代理没有交回结果'
+    : taskName(label) + ' 的子代理调用结束：' + refusal
 }
 // The last reply says by role how many there were in this launch and for which cases, and nothing where there were none. People call the role of an auditor 审核.
 const withLost = (result) => {
@@ -392,11 +396,11 @@ async function writeLoop(g, told) {
     for (const label of [...silent.keys()]) step = await putAside(label)
   }
   const { actions, ...result } = step
-  log('编写循环结束：就绪 ' + result.ready.length + ' 条，停下 ' + result.stopped.length + ' 条')
+  log('编写结束：就绪 ' + result.ready.length + ' 条，停下 ' + result.stopped.length + ' 条')
   if (!result.all_done) {
     const held = [...(result.waiting ?? []), ...(result.unanswered ?? [])], byReason = new Map()
     for (const { label, reason } of held) { const said = clip(String(reason), 160); byReason.set(said, [...(byReason.get(said) ?? []), label]) }
-    const reasons = [...byReason].map(([reason, labels]) => (labels.length > 5 ? labels.slice(0, 5).join('、') + ' 等 ' + labels.length + ' 条' : labels.join('、')) + '：' + reason).join('；')
+    const reasons = [...byReason].map(([reason, labels]) => (labels.length > 5 ? labels.slice(0, 5).map(taskName).join('、') + ' 等 ' + labels.length + ' 条' : labels.map(taskName).join('、')) + '：' + reason).join('；')
     throw failure(WORD.unavailable, Math.max(held.length, result.queued ?? 0) + ' 条用例的检查未完成' + (reasons ? '（' + reasons + '）' : ''), '稍后' + again)
   }
   return result
@@ -439,8 +443,8 @@ async function mergeAhead(s) {
   const { dir, batch } = s.merge.ahead
   for (let step = 1; step <= MERGE_STEPS_MAX; step++) {
     const ran = await sh(mergeCommand(s, s.plans.latest, dir, batch, 0, s.merge.ahead.without), '正在准备第 ' + batch + ' 份 Excel（第 ' + step + ' 步）'), op = lastJson(ran.output), meta = op?.done === false && op.metadata && typeof op.metadata === 'object' ? op.metadata : null
-    if (ran.code !== EX.OK || meta === null || meta.unjudged) { log('提前准备第 ' + batch + ' 批没有做完，轮到这一批时接着做：' + clip(firstLine(ran.output), 300)); return }
-    if (meta.next_step === 'start_merge_run') { log('第 ' + batch + ' 批的自动化用例 Excel 已经生成，前一批的测试执行结果回来后再提交'); return }
+    if (ran.code !== EX.OK || meta === null || meta.unjudged) { log('第 ' + batch + ' 份 Excel 没有准备完，轮到这一份时接着做：' + clip(firstLine(ran.output), 300)); return }
+    if (meta.next_step === 'start_merge_run') { log('第 ' + batch + ' 份 Excel 已经生成，前一份的测试执行结果回来后再提交'); return }
   }
 }
 async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = undefined) {
@@ -455,7 +459,7 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
         // The Hub took the plans and judged none of these cases against: nothing is known of them yet.
         if (meta.unjudged) { after = UNJUDGED_WAIT; log('Hub 没有给出 ' + meta.unjudged + ' 条自动化用例的检查结论（' + clip(String(meta.said ?? ''), 300) + '）：' + UNJUDGED_WAIT / 60 + ' 分钟后原样再交一次') }
         else if (meta.still_judging) log('Hub 还没有检查完这一份的自动化用例，接着等')
-        else log('合并进度：' + stepName + (meta.next_step ? ' → ' + meta.next_step : ''))
+        else log('合并进度：' + [stepName, meta.next_step].filter(Boolean).map((one) => MERGE_STEP[one] ?? one).join(' → '))
         g.dirty = true; continue
       }
       if (op && op.done === true && op.response) {
@@ -764,7 +768,7 @@ const NO_JOB = new Set(), LOST_JOB = new Set()
 async function batchOut(g) {
   const s = (await readPosition().catch(() => null))?.state, sent = s?.merge.run ?? s?.merge.started
   if (!sent || NO_JOB.has(sent) || s.returns.done || returnsStep(g, s) !== 'wait_returns') return null
-  return '第 ' + (s.merge.batch ?? 1) + ' 批' + (LOST_JOB.has(sent) ? UNKNOWN_OUTCOME + '；' + SETTLE + '，' + HELD : '已经提交测试执行，结果还没有取回，可能还在设备上执行；下次启动会取回结果')
+  return '第 ' + (s.merge.batch ?? 1) + ' 份' + (LOST_JOB.has(sent) ? '：' + UNKNOWN_OUTCOME + '；' + SETTLE + '，' + HELD : '已经提交测试执行，结果还没有取回，可能还在设备上执行；下次启动会取回结果')
 }
 const NEXT_SELF = { next: 'load_position' }
 // Whatever was taken out of the round, what is done is the same.
@@ -843,7 +847,7 @@ async function compile() {
       if (at === before) return
       before = at
       if (s.merge.run === null) {
-        if (!out) log(s.merge.unwritten ? '设备空着，第 ' + batch + ' 批先做测试执行，不等还在编写的 ' + s.merge.unwritten.join('、') + '：写好以后单独做测试执行' : '第 ' + batch + ' 批没有还在编写的用例了：先做测试执行，其余的接着编写')
+        if (!out) log(s.merge.unwritten ? '设备空着，第 ' + batch + ' 份先做测试执行，不等还在编写的 ' + s.merge.unwritten.join('、') + '：写好以后单独做测试执行' : '第 ' + batch + ' 份没有还在编写的用例了：先做测试执行，其余的接着编写')
         if (await mergeSegmented(h, s, await plansFor(h, s, true), s.merge.dir, batch) !== null) return
       } else if (pendingResidueChecks(h, s).length) await nodes.residue_check(h)
       else await nodes[returnsStep(h, s)](h)
@@ -901,7 +905,7 @@ async function compile() {
       // A job that came to nothing, never reached a device or cannot be read holds the renewal up no longer: one that could not be read once kept a compile from ever going on (decision 236).
       const at = g.pos.state, sent = at.merge.run ?? at.merge.started
       if (sent && !at.returns.done && returnsStep(g, at) === 'wait_returns') {
-        log('这份编译用的资料已经更新（' + changedWords(g) + '）。有一批用例的测试执行结果还没有取回：先取回，再接着做')
+        log('这份编译用的资料已经更新（' + changedWords(g) + '）。有一份 Excel 的测试执行结果还没有取回：先取回，再接着做')
         try { await waitReturns(at, sent) }
         catch (error) {
           // The Hub shows a job it has lost sight of as running, or as one whose outcome it does not know, until an administrator takes it up. A launch that has used up its wait, or is told so, stops as in any round, but only
@@ -909,7 +913,7 @@ async function compile() {
           const waited = idemKey(sent, 'renewal_wait', at.returns.dir), stops = (error?.usedUp || error?.lost) && !Object.hasOwn(g.cp.idempotency, waited)
           if (stops) { g.cp.idempotency[waited] = error.over; await saveCheckpoint(g.cp); g.dirty = false }
           if (stops || !error?.over) throw error
-          log('这一批没有结果可取，不再等，接着做：' + clip(error.over, 300))
+          log('这一份没有结果可取，不再等，接着做：' + clip(error.over, 300))
         }
         g.pos = await readPosition()
       }
@@ -963,7 +967,7 @@ async function compile() {
     async write_cases(g) {
       const writing = { settled: [], partly: [], over: false, halted: false }, tell = () => { const go = writing.go; writing.news = new Promise((resolve) => { writing.go = resolve }); if (go) go() }
       tell()
-      const sending = sendSettled(g, writing).catch((error) => log('有一批的测试执行没有做完，编写结束后接着做：' + clip(String(error?.message ?? error).split('。')[0], 300)))
+      const sending = sendSettled(g, writing).catch((error) => log('有一份 Excel 的测试执行没有做完，编写结束后接着做：' + clip(String(error?.message ?? error).split('。')[0], 300)))
       let stop
       try { await writeLoop(g, (step) => { writing.settled = step.settled ?? []; writing.partly = step.partly ?? []; tell() }) }
       catch (error) { stop = error; writing.halted = true }

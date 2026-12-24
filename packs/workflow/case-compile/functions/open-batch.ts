@@ -65,7 +65,7 @@ export async function openBatchRuns(
       parameters: { scope: { words: `${scope}（第 ${batch} 批，共 ${String(row.total ?? batches.length)} 批）`, cases: [...new Set([...cases, ...(input.also ?? [])])] } },
     }));
     const run = runOf(begun), record = typeof begun.envelope?.record === 'string' ? begun.envelope.record : null;
-    if (begun.failed || run === null || record === null) throw notOpened(`第 ${batch} 批的用例重组运行`, begun);
+    if (begun.failed || run === null || record === null) throw notOpened(`第 ${batch} 份的用例重组运行`, begun);
     recomposeRun = run; recomposeRecord = record;
     known.set(batch, { plan_run: planRun, recompose_run: run, recompose_record: record });
     await writeBatchRuns(input.openFile, known);
@@ -82,7 +82,7 @@ export async function openBatchRuns(
     },
   }));
   const lateRun = runOf(begun);
-  if (begun.failed || lateRun === null) throw notOpened(`第 ${batch} 批的脚本编写运行`, begun);
+  if (begun.failed || lateRun === null) throw notOpened(`第 ${batch} 份的脚本编写运行`, begun);
   const runs: BatchRuns = { plan_run: planRun, recompose_run: recomposeRun, recompose_record: recomposeRecord, late_run: lateRun };
   known.set(batch, runs);
   await writeBatchRuns(input.openFile, known);

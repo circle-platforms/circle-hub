@@ -1187,7 +1187,7 @@ async function submitRecomposed(state: PipelineState, cases: ReadonlyMap<CaseSta
   if (unopened !== null) {
     for (const c of cases.keys()) {
       delete c.deferred_record;
-      noAnswer(c, `第 ${c.batch} 批的用例重组运行和脚本编写运行没有开成：${words(unopened) || '没有输出'}`);
+      noAnswer(c, `第 ${c.batch} 份的用例重组运行和脚本编写运行没有开成：${words(unopened) || '没有输出'}`);
     }
     return [];
   }
@@ -2001,11 +2001,11 @@ async function newPlanRun(state: PipelineState, open: Record<string, unknown>, b
     await writeBatchRuns(openFile, opening);
     for (const batch of wider) {
       const own = await g.run('case-compile', 'open-batch.ts', ['--hub', g.hub, '--open', openFile, '--batch', String(batch)], `${g.token}\n`);
-      if (own.code !== 0) throw stepFailure(`${what} ${target} 的第 ${batch} 批没有开成`, own);
+      if (own.code !== 0) throw stepFailure(`${what} ${target} 的第 ${batch} 份没有开成`, own);
     }
     for (const [batch, runs] of wider.length ? readBatchRuns(openFile) : batches) {
       const taken = await g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub, '--run', target, '--dir', planDir, '--from', runs.late_run], `${g.token}\n`);
-      if (taken.code !== 0) throw stepFailure(`${what} ${target} 取不到第 ${batch} 批重组后的用例`, taken);
+      if (taken.code !== 0) throw stepFailure(`${what} ${target} 取不到第 ${batch} 份重组后的用例`, taken);
     }
   }
   return { target, planDir, openFile, ...(booking ? { booking } : {}) };
@@ -2911,14 +2911,14 @@ export async function takeApart(state: PipelineState, openFile: string, file: st
     for (const one of waits) stop(one, answer(one), 'hub_unjudged');
     // The round goes on without them. Where they were the last ones, there is no round left: they are dealt with as any case that stopped (reopen).
     if (state.cases.some((other) => other.stage === 'ready' && inRun(other))) for (const one of waits) exclude(one, stopWords(one.stop_kind, one.stopped));
-    return { ...summary(state, []), message: `用例 ${c.k} 单独交给 Hub 检查，两次都没有得到结论${waits.length > 1 ? `。它所在的那一批没有一条得到过结论：剩下的 ${waits.length} 条（${list(waits)}）不再逐条交给 Hub，` : '，'}先不放进这一轮，写好的自动化用例留着；其余的接着做。Hub 的答复：${answer(c)}` };
+    return { ...summary(state, []), message: `用例 ${c.k} 单独交给 Hub 检查，两次都没有得到结论${waits.length > 1 ? `。它所在的那一份没有一条得到过结论：剩下的 ${waits.length} 条（${list(waits)}）不再逐条交给 Hub，` : '，'}先不放进这一轮，写好的自动化用例留着；其余的接着做。Hub 的答复：${answer(c)}` };
   }
   const open_ = members.filter((c) => !said.size || said.has(c.plan.item)), correct = members.filter((c) => !open_.includes(c)), half = Math.ceil(members.length / 2), probe = row!.of !== undefined && none ? members[(state.plan_history?.length ?? 0) % members.length] : undefined;
   const halves = correct.length ? [correct, open_] : probe ? [[probe], members.filter((c) => c !== probe)] : [members.slice(0, half), members.slice(half)];
   let number = lastNumber(state, rows);
   for (const cases of halves) { number++; for (const c of cases) c.part = number; }
   await listParts(state, open, openFile);
-  return { ...summary(state, []), message: `第 ${String(value.batch ?? 1)} 批交给 Hub 检查，两次都没有得到结论，拆开分别检查：${halves.map((cases) => `第 ${cases[0]!.part} 批 ${cases.length} 条（${list(cases)}）`).join('、')}。别的批次不受影响` };
+  return { ...summary(state, []), message: `第 ${String(value.batch ?? 1)} 份交给 Hub 检查，两次都没有得到结论，拆开分别检查：${halves.map((cases) => `第 ${cases[0]!.part} 份 ${cases.length} 条（${list(cases)}）`).join('、')}。别的几份不受影响` };
 }
 
 /**
@@ -3678,7 +3678,7 @@ const STOP_STEP_NAMES: Record<string, string> = {
   reopen_stopped: '重开脚本编写运行',
   reopen_refused: '合并被拒后重新创建运行',
   renew: '编译工作流更新后继续编译',
-  take_apart: '拆开没有得到检查结论的一批',
+  take_apart: '拆开没有得到检查结论的一份',
   reopen_waiting: '接着做先前留下的用例',
   merge_step: '分段合并与提交',
   wait_returns: '等待设备测试执行',

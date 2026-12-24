@@ -4630,7 +4630,7 @@ test('a batch the Hub gave no judgement of is halved down to single cases: no ru
   const { state, t, apart, rows, ids, open } = await notJudged();
   const step = await apart([0, 1, 2, 3]);
   assert.deepEqual([rows(), step.stopped, step.ready], [[[2, 1, [0, 1]], [3, 1, [2, 3]]], [], ['00', '01', '02', '03']]);
-  assert.match(step.message, /^第 1 批交给 Hub 检查，两次都没有得到结论，拆开分别检查：第 2 批 2 条（00、01）、第 3 批 2 条（02、03）。/);
+  assert.match(step.message, /^第 1 份交给 Hub 检查，两次都没有得到结论，拆开分别检查：第 2 份 2 条（00、01）、第 3 份 2 条（02、03）。/);
   // The command was cut off before the state was written: the open record of the round says how the batches stand.
   for (const c of state.cases) delete c.part;
   await apart([0, 1], 2);

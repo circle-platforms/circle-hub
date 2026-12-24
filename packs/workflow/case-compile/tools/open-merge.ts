@@ -289,7 +289,7 @@ export async function openMergeStep(
       },
     });
     const batchPlanRun = runOf(begun);
-    if (begun.failed || !batchPlanRun) throw new MergeRefused(`第 ${resolvedBatch.batch} 批的脚本编写运行开不起来：${refusalWords(begun)}`, undefined, [], SYSEXITS.EX_DATAERR, undefined, undefined, begun.envelope);
+    if (begun.failed || !batchPlanRun) throw new MergeRefused(`第 ${resolvedBatch.batch} 份的脚本编写运行开不起来：${refusalWords(begun)}`, undefined, [], SYSEXITS.EX_DATAERR, undefined, undefined, begun.envelope);
     await mkdir(options.out, { recursive: true, mode: 0o700 });
     return saveOp({ ...started, batch_plan_run: batchPlanRun, step: 'submit_plan' }, 'start_plan_run', 'submit_plan', { batch_plan_run: batchPlanRun });
   }
