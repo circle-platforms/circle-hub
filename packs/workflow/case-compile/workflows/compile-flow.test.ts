@@ -1165,8 +1165,8 @@ test('where only the last cases of every batch are still written and the devices
     intercept: () => { if (existsSync(join('returns-1-b2', 'index.json'))) setTimeout(slow.open, 5); return undefined; } });
   const result = await w.run(startArgs());
   assert.equal(result.status, 'done', String(result.reason ?? ''));
-  const pauses = w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' --after-sec ')).length, ranIn = (dir: string): string[] => readJson(join(dir, 'index.json')).jobs[0].rows.map((row: { item: string }) => row.item);
-  assert.ok(pauses >= 12, 'the devices stood idle for six pauses before each of the two batches: ' + pauses);
+  const ranIn = (dir: string): string[] => readJson(join(dir, 'index.json')).jobs[0].rows.map((row: { item: string }) => row.item);
+  assert.ok(w.commands.every((c) => toolOf(c) !== 'pipeline.ts' || !c.includes(' --after-sec ')), 'and nobody waits for the last cases while the devices are free');
   assert.deepEqual([ranIn('returns-1'), ranIn('returns-1-b2')], [[autoidOf(0), autoidOf(1)], [autoidOf(3), autoidOf(4)]]);
   assert.ok(w.logs.some((line) => line === '设备空着，第 1 批先做测试执行，不等还在编写的 02：写好以后单独做测试执行'), w.logs.join('\n').slice(0, 1500));
   assert.deepEqual([...ranIn(join('reopen-1', 'returns-1')), ...ranIn(join('reopen-1', 'returns-1-b2'))], late, 'what was left out runs, and nothing else a second time');

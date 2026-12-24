@@ -40,12 +40,10 @@ const planRunOf = (n: number, width = 2): string => 'run_01planplanplanplanplan'
 const mergeRunOf = (n: number, width = 2): string => 'run_01mergemergemergemerge' + String(n).padStart(width, '0');
 const batchPlanRunOf = (n: number, width = 2): string => 'run_01batchplanbatchplanba' + String(n).padStart(width, '0');
 /**
- * What a command of the flow writes: 'state' the state of the compile, 'alone' the state with the run or the round it points at, a tool by its name its own files, and 'reads' nothing that another command writes. 'pause': it
- * reads the position after a while for no one, only to let that while go by, and may still be at that when the flow has gone on.
+ * What a command of the flow writes: 'state' the state of the compile, 'alone' the state with the run or the round it points at, a tool by its name its own files, and 'reads' nothing that another command writes.
  */
 function kindOf(command: string): string {
   const [, tool, sub] = /\/tools\/([a-z-]+\.ts)["']?(?: ([a-z-]+))?/.exec(command) ?? [];
-  if (tool === 'pipeline.ts' && sub === 'position' && command.includes(' --after-sec ')) return 'pause';
   if (tool !== 'pipeline.ts') return tool === 'download-returns.ts' || tool === 'open-merge.ts' ? tool : 'reads';
   return ['resume', 'next', 'stop-case'].includes(sub!) ? 'state' : ['init', 'resume-judge', 'rework', 'apart', 'reopen', 'renew', 'set-aside', 'finish-scope'].includes(sub!) ? 'alone' : sub === 'checkpoint' ? sub : 'reads';
 }
@@ -226,8 +224,8 @@ export async function makeWorld(options: Options = {}) {
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<Out> => {
     // The state of a compile has no lock. The commands of the writers' loop come one after another, and a batch may be merged and waited for beside them, by commands that do not write it; one that opens a run or
     // a round anew has nothing beside it. The checkpoint, a merge and a wait are files of their own, each written by one command at a time.
-    const name = kindOf(command.split('\n')[0]!), beside = running.filter((one) => one !== 'pause');
-    assert.ok(name === 'pause' || !beside.includes('alone') && (name !== 'alone' || beside.length === 0) && (name === 'reads' || !beside.includes(name)), 'commands side by side that write the same: ' + [...running, name].join(', '));
+    const name = kindOf(command.split('\n')[0]!);
+    assert.ok(!running.includes('alone') && (name !== 'alone' || running.length === 0) && (name === 'reads' || !running.includes(name)), 'commands side by side that write the same: ' + [...running, name].join(', '));
     running.push(name);
     try {
       commands.push(command); labels.push(opts.label ?? '');
@@ -249,8 +247,7 @@ export async function makeWorld(options: Options = {}) {
         return { code: 0, output: JSON.stringify({ schema: 'compile-inputs@1', changed: rows(said.changed), unknown: rows(said.unknown) }) };
       }
       if (tool === 'pipeline.ts') {
-        // The pauses in which the flow counts how long the devices stand idle take no time here.
-        const words_ = argv.filter((_, n) => argv[n] !== '--after-sec' && argv[n - 1] !== '--after-sec'), said = await capturing(() => pipelineMain(words_.map(expand), async () => stdin, inner, undefined, () => now));
+        const said = await capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now));
         return options.meanwhile ? said : { ...said, output: said.output.replace(/,"(?:settled|partly)":\[[\d,]*\]/g, '') };
       }
       if (tool === 'open-compile.ts') {

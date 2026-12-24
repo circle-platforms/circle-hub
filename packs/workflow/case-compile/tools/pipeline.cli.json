@@ -158,14 +158,6 @@
       "type": "int"
     },
     {
-      "name": "after-sec",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "<seconds>",
-      "type": "int"
-    },
-    {
       "name": "meanwhile",
       "required": false,
       "kind": "string",

@@ -55,8 +55,6 @@ export const meta = {
 
 const EX = { OK: 0, USAGE: 64, DATAERR: 65, UNAVAILABLE: 69, SOFTWARE: 70, TEMPFAIL: 75, NOPERM: 77, CONFIG: 78 }
 const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 12, WAIT_SLICE = 420, OPEN_WAITS = 8, UNSENT_TRIES = 3, UNSENT_WAIT = 180
-// How long the devices stand idle before a batch goes to them without its last cases, in pauses of a minute: about what the run costs that these cases then have to themselves.
-const IDLE_SLICE = 60, IDLE_SLICES = 6
 // A test execution is waited for as long as a job may run on the executor (job_seconds of the position), and 44 minutes more for what comes before and after it.
 const waitSlices = (s) => Math.ceil((s.job_seconds + 2640) / WAIT_SLICE)
 const GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR = 'recompose-run', PLAN_DIR = 'plan-run'
@@ -212,10 +210,10 @@ async function pipeline(words, label, judge, run = sh) {
   if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts ' + words.split(' ')[0], again)
   return value
 }
-/** `batch`: the one batch that is asked about, where the round is at several. `after`: the seconds to wait before it is read. */
-async function readPosition(batch = undefined, after = 0) {
+/** `batch`: the one batch that is asked about, where the round is at several. */
+async function readPosition(batch = undefined) {
   const names = [['scope', ctx.scope], ['autoid', ctx.autoid], ['exclude', ctx.exclude]].filter(([, v]) => v !== undefined).map(([k, v]) => ' --' + k + ' ' + q(v)).join('')
-  const value = await pipeline('position --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + names + (batch === undefined ? '' : ' --batch ' + batch) + (after ? ' --after-sec ' + after : ''), after ? '设备空着，再等 ' + after + ' 秒看有没有整批写好' : batch === undefined ? '读状态' : '读第 ' + batch + ' 批的状态')
+  const value = await pipeline('position --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + names + (batch === undefined ? '' : ' --batch ' + batch), batch === undefined ? '读状态' : '读第 ' + batch + ' 批的状态')
   if (value.schema !== 'compile-position@1') throw failure(WORD.unavailable, 'pipeline.ts position 的答复不是 compile-position@1', again)
   const part = value.schedule
   ctx = part ? { ...root, part, state: part.state, open: part.open } : root
@@ -792,19 +790,10 @@ async function compile() {
   // is over, and deals with it then.
   async function sendSettled(g, writing) {
     const sent = new Set()
-    let idle = 0, pause
     while (!writing.over) {
-      const whole = writing.settled.find((n) => !sent.has(n)), part = writing.partly.find((n) => !sent.has(n))
-      if (whole === undefined && part === undefined) { idle = 0; await writing.news; continue }
-      // A batch of which only the last cases are still written goes without them where no other is there for the devices: they run when the writing is over, in a run of their own.
-      if (whole === undefined && idle < IDLE_SLICES) {
-        const count = () => { idle += 1; pause = undefined }
-        pause ??= readPosition(part, IDLE_SLICE).then(count, count)
-        await Promise.race([pause, writing.news])
-        continue
-      }
-      const batch = whole ?? part
-      idle = 0
+      // A batch of which only the last cases are still written goes without them at once where no other is there for the devices: they run when the writing is over, in a run of their own.
+      const batch = [...writing.settled, ...writing.partly].find((n) => !sent.has(n))
+      if (batch === undefined) { await writing.news; continue }
       sent.add(batch)
       if (await sendBatch(g, writing, batch) === 'not now') { sent.delete(batch); await writing.news }
     }
