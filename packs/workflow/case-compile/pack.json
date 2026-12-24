@@ -344,8 +344,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "dde14b06c1a7742910aa79248dba25783c06c4ace2ea1b6ff9fab3474460c56b",
-      "size": 87644
+      "sha256": "3f6caae63950163e065dce3ba0699fc1b5baf52863a9a378d676ca820423e6dd",
+      "size": 87606
     },
     {
       "path": "functions/device-history.ts",
@@ -884,8 +884,8 @@
     },
     {
       "path": "functions/repeat-log.ts",
-      "sha256": "ab3b1bab23249eee67a0ef79a0954402d7d4c651a136eadfa4bf4a059e91d8a9",
-      "size": 6695
+      "sha256": "35bc0a6f60864d76b6948c9d8b40d13e812d119047e2a09427af2b3157181390",
+      "size": 7049
     },
     {
       "path": "functions/repeat-method.ts",

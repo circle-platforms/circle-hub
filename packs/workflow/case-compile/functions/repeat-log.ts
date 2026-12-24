@@ -15,7 +15,7 @@ export const withoutRepeatWords = (text: string): string => text.replace(/\s*（
  */
 export interface RepeatRun { step: number | null; command: string; sends: number; of: number; reads: number[][]; end: string | null; seconds: number | null }
 
-const STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ?/, READ = /^#{2,}\s*\S+ (\d+)\/(\d+) at=\S+ lines=\d+ until=(-|\d+(?:,\d+)*)\s*$/, END = /^#{2,}\s*\S+ end=(\w+) reads=\d+ seconds=(\d+)\s*$/;
+const STAMP = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ?/, READ = /^#{2,}\s*\S+ (\d+)\/(\d+) at=\S+ lines=\d+ until=(-|\d+(?:,\d+)*)\s*$/, END = /^#{2,}\s*\S+ end=(\w+) reads=(\d+) seconds=(\d+)\s*$/;
 const STEP = /^#{3,}\s*step\s*(\d+)\s*:/i, SENT = /^\S+(?: - sends command in \w+|\s+executes command)\s*:\s*(.*)$/;
 /** The commands of a log that were read again, in their order. */
 export function repeatRuns(log: string): RepeatRun[] {
@@ -25,7 +25,11 @@ export function repeatRuns(log: string): RepeatRun[] {
     const line = text.replace(STAMP, '').trimEnd(), sent = SENT.exec(line), begins = STEP.exec(line), read = READ.exec(line), end = END.exec(line);
     if (sent) { if (open && sent[1] === open.command) open.sends++; else open = null; command = sent[1]!; }
     else if (read) { if (!open || Number(read[1]) <= open.reads.length) runs.push(open = { step, command, sends: 1, of: Number(read[2]), reads: [], end: null, seconds: null }); open.reads.push(read[3] === '-' ? [] : read[3]!.split(',').map(Number)); }
-    else if (end) { if (open) { open.end = end[1]!; open.seconds = Number(end[2]); } open = null; }
+    else if (end) {
+      // Of a case that passed a shortened log may have the last line of the reads alone, without the step and the command that they belong to.
+      if (!open) runs.push(open = { step: null, command: '', sends: Number(end[2]), of: 0, reads: [], end: null, seconds: null });
+      open.end = end[1]!; open.seconds = Number(end[3]); open = null;
+    }
     else if (begins) { step = Number(begins[1]); open = null; }
   }
   return runs;
@@ -50,9 +54,9 @@ export function placedRuns(steps: ReadonlyArray<{ command?: string; checks: numb
   for (const run of order(runs)) { const at = places.findIndex((place, n) => n >= from && isOf(place, run)); if (at < 0) continue; placed.set(places[at]!, run); from = at + 1; }
   return placed;
 }
-/** A read that did not have all that the checks of its step look for before the read with this number: read once, the step would have failed. texts: how many texts that were. */
-export interface LaterRead { step: number | null; read: number; of: number; texts: number }
-export const laterReads = (log: string): LaterRead[] => repeatRuns(log).flatMap(({ step, reads, of, end }) => (end === 'found' && reads.length > 1 ? [{ step, read: reads.length, of, texts: reads.at(-1)!.length }] : []));
+/** A step whose texts were not all there before the read with this number: read once, it would have failed. step, of and texts, how many texts that were, are there where the log says them. */
+export interface LaterRead { step?: number; read: number; of?: number; texts?: number }
+export const laterReads = (log: string): LaterRead[] => repeatRuns(log).flatMap(({ step, sends, reads, of, end }) => (end === 'found' && sends > 1 ? [{ ...(step === null ? {} : { step }), read: sends, ...(of ? { of } : {}), ...(reads.length ? { texts: reads.at(-1)!.length } : {}) }] : []));
 
 const ENDS: Readonly<Record<string, string>> = { found: 'the last output had all that its checks look for', timeout: 'the last read did not come to an end in time', session: 'the session ended during the last read' };
 /** How often a command was read, for whoever asks why a check did not hold. Model-facing. */

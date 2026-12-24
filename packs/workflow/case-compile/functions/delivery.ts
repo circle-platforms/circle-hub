@@ -678,8 +678,8 @@ export function toReview(input: ReportInput): { rewritten: string[]; unmet: stri
 }
 /** The cases that passed at a later read of a command and not at the first one: read once, they would have failed (repeat-read.ts). */
 function laterReadLine(input: ReportInput): string[] {
-  const cases = input.assembly.cases.filter((outcome) => outcome.status === 'accepted' && input.later_reads?.[outcome.autoid]?.length).map((outcome) => outcome.autoid), texts = cases.flatMap((id) => input.later_reads![id]!).reduce((sum, read) => sum + read.texts, 0);
-  return cases.length ? [`有 ${texts} 项检查，第一次读设备输出时要找的文字还没有出齐，隔几秒再读才出齐，用例编号：${cases.join('、')}。`] : [];
+  const cases = input.assembly.cases.filter((outcome) => outcome.status === 'accepted' && input.later_reads?.[outcome.autoid]?.length).map((outcome) => outcome.autoid);
+  return cases.length ? [`有 ${cases.reduce((sum, id) => sum + input.later_reads![id]!.length, 0)} 个步骤，第一次读设备输出时要找的文字还没有出齐，隔几秒再读才出齐，用例编号：${cases.join('、')}。`] : [];
 }
 /** What a reader has to know before relying on the result, one sentence for each thing that is so in this delivery. */
 function trustLines(input: ReportInput): string[] {

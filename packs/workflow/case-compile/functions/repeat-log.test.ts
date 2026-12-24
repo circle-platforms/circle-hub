@@ -37,6 +37,8 @@ test('the log says how often a command was read, what stood in each output and w
   assert.deepEqual(repeatRuns(late), [{ step: 3, command: LINE, sends: 3, of: 10, reads: [[], [1], [1, 2]], end: 'found', seconds: 4 }]);
   assert.deepEqual([laterReads(late), laterReads(ran([UP]).logText), laterReads(ran([HALF]).logText)], [[{ step: 3, read: 3, of: 10, texts: 2 }], [], []], 'what never stood there is no later read, and neither is the first one');
   const [one] = repeatRuns(ran([HALF]).logText); assert.deepEqual([one!.sends, one!.end, one!.reads.every((read) => read.join() === '1')], [10, 'times', true]);
+  // A shortened log of a case that passed may have the last line alone.
+  assert.deepEqual(laterReads(`#### (900 characters left out)\n#### ${AGAIN} end=found reads=4 seconds=7\n${STAMP}9 #### Success Num 1: successed to find w1 in : `), [{ read: 4 }]);
   // A session that ends before a read printed anything leaves the command in the log and no line of that read.
   const lines = late.split('\n'), broken = [...lines.slice(0, lines.findIndex((line) => line.includes(` ${AGAIN} 2/10 `))), `${STAMP}9 #### ${AGAIN} end=session reads=1 seconds=2`].join('\n');
   assert.deepEqual(repeatRuns(broken).map(({ sends, reads, end }) => [sends, reads.length, end]), [[2, 1, 'session']]);
@@ -73,10 +75,10 @@ test('a read that does not come to its end is told as that, and its reason is no
   assert.ok(!stepsOfLog(logText)!.some((step) => step.reply.includes('no prompt within')));
 });
 
-test('the report says how many checks held at a later read alone, and in which cases', () => {
+test('the report says how many steps held at a later read alone, and in which cases', () => {
   const outcome = (autoid: string, status: CaseOutcome['status']): CaseOutcome => ({ autoid, status, history: [{ ordinal: 1, run: 'r', job: 'j', verdict: status === 'accepted' ? 'pass' : 'fail' }] });
   const report = (later_reads?: ReportInput['later_reads']): string => deliveryReport({ name: 'synthetic', generatedAt: 'synthetic', build: null, assembly: { cases: [outcome('a', 'accepted'), outcome('b', 'accepted'), outcome('c', 'failed')], totals: { cases: 3, accepted: 2 }, pass: { items: ['a', 'b'] }, unsuccessful: null }, notes: { cases: {} }, originals: {}, excluded: [], files: { pass: null, unsuccessful: null }, logs: {}, ...(later_reads ? { later_reads } : {}) } as unknown as ReportInput);
   const one = { step: 3, read: 4, of: 10, texts: 1 };
-  assert.ok(report({ a: [one, { ...one, step: 9, texts: 2 }], b: [one], c: [one] }).split('\n').includes('- 有 4 项检查，第一次读设备输出时要找的文字还没有出齐，隔几秒再读才出齐，用例编号：a、b。'));
+  assert.ok(report({ a: [one, { ...one, step: 9, texts: 2 }], b: [one], c: [one] }).split('\n').includes('- 有 3 个步骤，第一次读设备输出时要找的文字还没有出齐，隔几秒再读才出齐，用例编号：a、b。'));
   assert.ok(!report().includes('再读'));
 });
