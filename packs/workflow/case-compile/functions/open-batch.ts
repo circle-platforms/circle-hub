@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { refusedContent } from './answer-statuses.ts';
 import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
 import { type RetryControl } from './hub-retry.ts';
 import { casesOfBatch, cutAs, inBatches, readOpeningBatchRuns, writeBatchRuns, type BatchRuns } from './batch-runs.ts';
@@ -28,7 +29,7 @@ const runOf = (answer: ToolAnswer): string | null => (isRecord(answer.envelope?.
 export function notOpened(what: string, answer: ToolAnswer): NotReady {
   const errors = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors.filter(isRecord) : [];
   const later = errors.length > 0 && errors.every((error) => error.code === 'SOURCE_RETRYABLE');
-  return new NotReady(`${what}开不起来：${refusalWords(answer)}`, later ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_DATAERR);
+  return new NotReady(`${what}开不起来：${refusalWords(answer)}`, later ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_DATAERR, refusedContent(answer.envelope) ? 'turned_down' : undefined);
 }
 /**
  * The arguments of a start_run with the client key they are sent with. An answer that is lost (the call times out, the process is

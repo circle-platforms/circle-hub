@@ -39,7 +39,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const older = seed % 3 === 0, renewals = int(older ? 1 : 0, 2, 'renewals'), cuts = [1, 2, 3].map((launch) => (drawn('cut', launch) < 0.3 ? int(1, 40 + 20 * n, 'cut at ' + launch) : 0));
   // Of the plans of a compile the Hub judges some wrong, some runs judge nothing of a case, and some workbooks come to nothing on the devices.
   const refused = of([0, 0, 0.2, 0.4], 'refused by the Hub'), silentRuns = of([0, 0, 0.15, 0.4], 'no conclusion'), lost = of([0, 0, 0.2], 'lost'), turnedDown = of([0, 0, 0.15], 'turned down'), leaves = of([0, 0, 0.3], 'left as it was');
-  const wrong: string[] = [], met = new Set<string>(), all = Array.from({ length: n }, (_, at) => labelOf(at)), last = new Map<string, string>(), counted = new Map<string, number>(), room = of(['one workbook', 'one workbook', 'one workbook', 'no time', 'none'] as const, 'room');
+  const wrong: string[] = [], met = new Set<string>(), all = Array.from({ length: n }, (_, at) => labelOf(at)), last = new Map<string, string>(), counted = new Map<string, number>();
   let version = 1, launch = 0;
   const askedOf = (k: string): Asked => { const asked = every ? 'conflict' : drawn('quotes', k) >= quotes ? null : of(['refused', 'refused', 'only the manual says so', 'conflict'] as const, 'asked', k); return asked === 'conflict' && drawn('specification', k) < 0.6 ? 'a specification' : asked; };
   const causeOf = (k: string): string => every ? 'author_input' : of(['author_input', 'author_input', 'target_side', 'producer_error'], 'cause', k);
@@ -94,7 +94,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (rounds > MAX_ROUNDS) wrong.push(`${c.k} has used ${rounds} rounds`);
       const ruled = c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect;
       if (ruled && !out.has(c.k)) { out.add(c.k); met.add('a case leaves for a ruling'); if (lineFor(c.k)) without.delete(c.k); if (last.get(c.k) !== 'fail') wrong.push(`${c.k} left for a ruling, and its last run says ${last.get(c.k) ?? 'nothing: it has not run'}`); }
-      if (!ruled && out.delete(c.k)) { if (c.stage !== 'excluded') met.add('a case goes on when its line is gone'); if (!without.has(c.k)) wrong.push(`${c.k} was out for a ruling whose line stood all the time, and it is ${c.stage}`); }
+      // One that is back in the workbook it had passed in is delivered with that pass, whatever was ruled of its failure in the run of all cases.
+      if (!ruled && out.delete(c.k)) { if (c.stage !== 'excluded') met.add('a case goes on when its line is gone'); if (!without.has(c.k) && !(kept().whole?.result && kept().whole!.apart[c.k])) wrong.push(`${c.k} was out for a ruling whose line stood all the time, and it is ${c.stage}`); }
     }
     standing = new Map(all.map((k) => [k, decisionsOn(k)]));
   }
@@ -106,16 +107,25 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   /** What the last run of each plan said of it, by the case and its writer. */
   const saidOf = new Map<string, string>();
 
+  // The runs of all cases in one workbook: in some compiles cases fail there that pass alone, with every plan of theirs or by chance, in some the executor ends such a run at its limit, and in some the Hub gives no judgement of a hand-in.
+  const wholes = new Set<string>(), casesOf = new Map<string, readonly string[]>(), plansOf = new Map<string, Record<string, string>>(), together = of([0, 0.15, 0.4, 0.8], 'fails together'), byChance = of([0, 0.1], 'by chance'), cutShort = of([0, 0, 0.25], 'cut short'), blind = of([0, 0, 0.08], 'blind');
+  let handed: Record<string, string> = {};
   const w = await makeWorld({
     cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true,
-    // Most compiles have room for all their cases in one workbook; in some it would run too long, and in the others no two fit into one.
-    ...(room === 'none' ? {} : { whole: (returns: string[]) => ({ workbooks: [{ returns, seconds: room === 'no time' ? 9000 : null }], apart: {} }) }), pack: () => `x@${version}`, quoted: { author: AUTHOR, root: ROOT, entries: [entryOf(NOT_SUPPORTED), entryOf(RANGE)], specification: SPECIFIED },
+    // Most often one workbook holds all cases; else it takes two, one would run too long, or no two fit into one.
+    whole: (returns, asked) => {
+      const how = drawn('room', asked, returns.length), one = (seconds: number | null) => ({ workbooks: [{ returns, seconds }], apart: {} });
+      if (how < 0.15 && returns.length > 2) { const at = 1 + Math.floor(drawn('cut at', asked) * (returns.length - 1)); return { workbooks: [{ returns: returns.slice(0, at), seconds: 1200 }, { returns: returns.slice(at), seconds: of([1200, 1200, 4914], 'seconds', asked) }], apart: of([{ rows: true }, { identity: true }] as const, 'apart', asked) }; }
+      return how < 0.25 ? one(4914) : how < 0.3 ? { workbooks: returns.map((alone) => ({ returns: [alone], seconds: 60 })), apart: { rows: true } } : one(how < 0.4 ? null : 1200);
+    },
+    cutAfter: (_run, merge) => (wholes.has(merge) && drawn('cut short', merge) < cutShort ? (met.add('the executor ends a run of all cases'), Math.floor(drawn('after', merge) * casesOf.get(merge)!.length)) : undefined),
+    unjudged: ({ cases, stage }) => (launch < 9 && drawn('blind', cases.join(), stage, version) < blind ? cases : undefined), pack: () => `x@${version}`, quoted: { author: AUTHOR, root: ROOT, entries: [entryOf(NOT_SUPPORTED), entryOf(RANGE)], specification: SPECIFIED },
     // From the fifth writer of a case on every plan holds, so that each compile comes to its end.
-    verdict: (_run, autoid, plan, merge) => { const k = caseOf(autoid), writer = writerOf(plan); return writer < 5 && drawn('no conclusion', merge, k) < silentRuns ? 'none' : writer < 5 && drawn('fails', k, writer) < (every ? 1 : askedOf(k) ? 0.85 : fails) ? 'fail' : 'pass'; },
+    verdict: (_run, autoid, plan, merge) => { const k = caseOf(autoid), writer = writerOf(plan); if (wholes.has(merge) && (writer < 5 && drawn('fails together', k, writer) < together || drawn('by chance', merge, k) < byChance)) return 'fail'; return writer < 5 && drawn('no conclusion', merge, k) < silentRuns ? 'none' : writer < 5 && drawn('fails', k, writer) < (every ? 1 : askedOf(k) ? 0.85 : fails) ? 'fail' : 'pass'; },
     refuse: (_n, { cases, stage, plans }) => {
       const found = cases.filter((autoid) => {
         const k = caseOf(autoid), plan = plans[autoid]!, writer = writerOf(plan), id = planOf(k, plan);
-        planIn.set(autoid, id);
+        planIn.set(autoid, id); if (stage === 'merge') handed = plans;
         if (judgedWrong.has(id)) wrong.push(`${k} is handed in again with the plan that the Hub had judged wrong (${id})`);
         return writer < 5 && drawn('refused', k, writer) < refused && of(['plan', 'merge'] as const, 'refused at', k, writer) === stage;
       });
@@ -134,7 +144,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     submitPlans: ({ run }) => { if (lostNow.has(run)) wrong.push(`the plans of ${run} are handed in again, and nobody knows what came of it`); return undefined; },
     unsent: (asked) => { if (drawn('turned down', asked) >= turnedDown) return undefined; met.add('a workbook is turned down'); return { outcome: of(['target_rejected', 'proven_not_executed'] as const, 'how', asked) }; },
     says: (autoid) => (askedOf(caseOf(autoid)) === 'refused' ? REFUSED : undefined),
-    handedIn: (cases) => { look(); for (const c of kept().cases ?? []) if (cases.includes(c.autoid) && c.stage !== 'ready') wrong.push(`${c.k} is ${c.stage}${c.excluded ? ` (${c.excluded})` : ''} and goes to the devices`); },
+    handedIn: (cases, run) => { look(); plansOf.set(run, handed); casesOf.set(run, [...cases]); if (kept().whole && kept().whole!.result === undefined) wholes.add(run); for (const c of kept().cases ?? []) if (cases.includes(c.autoid) && c.stage !== 'ready') wrong.push(`${c.k} is ${c.stage}${c.excluded ? ` (${c.excluded})` : ''} and goes to the devices`); },
     ran: (rows, run) => {
       // Read again after a cut it is no other run.
       const again = readBefore.has(run); readBefore.add(run);
@@ -204,10 +214,19 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     const assembly = assemble(all.map((k) => autoidOf(Number(k))), dispatches, { combineDisjointPasses: dispatches.length > 1 }), accepted = assembly.cases.filter((one) => one.status === 'accepted').map((one) => one.autoid), others = assembly.cases.filter((one) => one.status !== 'accepted').map((one) => one.autoid);
     const made = await finalNotes({ state: 'pipeline.json', ...(words.includes('--returns') ? { returns: flagOf(words, '--returns') } : {}), add: others, drop: accepted }), parts = [...accepted, ...made.undelivered.map((row) => row.autoid)];
     if (parts.length !== n || new Set(parts).size !== n || assembly.totals.accepted !== accepted.length || assembly.totals.cases !== n) wrong.push(`launch ${launch} delivers ${accepted.length} cases and accounts for ${made.undelivered.length} others, of ${n}`);
-    const books = assembly.passRuns?.length ?? (assembly.pass ? 1 : 0);
+    const books = assembly.passRuns ?? (assembly.pass ? [assembly.pass] : []), caseAt = (autoid: string): Case => state.cases!.find((one) => one.autoid === autoid)!;
     if (whole?.n) met.add(whole.result === undefined ? 'all cases pass in one workbook' : 'the run of all cases is given up');
-    if (books > 1 && room !== 'none' && whole?.result === undefined) wrong.push(`launch ${launch} delivers ${books} workbooks that fit into one, and nothing says why`);
     if (whole && whole.n > MAX_WHOLE_RUNS) wrong.push(`launch ${launch} delivers after ${whole.n} runs of all cases`);
+    if (books.length > 1 && (!whole || whole.result === undefined && !whole.split && !whole.why)) wrong.push(`launch ${launch} delivers ${books.length} workbooks, and nothing says why`);
+    if (new Set(books.flatMap((book) => book.items)).size !== books.flatMap((book) => book.items).length) wrong.push(`launch ${launch}: a case stands in two workbooks`);
+    // Each delivered case passed in the workbook it is delivered in, with the plan that the compile holds.
+    for (const book of books) for (const autoid of book.items) {
+      const c = caseAt(autoid), file = join('cases', c.k, 'ready', c.plan.index + '.json'), now = existsSync(file) ? writerOf(readFileSync(file, 'utf8')) : 0, then = writerOf(plansOf.get(book.run)?.[autoid] ?? '');
+      if (book.rows.find((row) => row.item === autoid)?.verdict !== 'pass') wrong.push(`launch ${launch}: ${c.k} is delivered from a run in which it did not pass`);
+      if (c.stage !== 'ready' || now !== then) wrong.push(`launch ${launch}: ${c.k} is ${c.stage} with the plan of writer ${now} and is delivered with that of writer ${then}`);
+    }
+    // What had passed before the run of all cases is not lost by it: where that is given up each such case is delivered, and else a run of its workbook passed, with the cases that are left of it.
+    for (const c of state.cases!) if (whole?.apart[c.k] !== undefined && !accepted.includes(c.autoid) && (whole.result !== undefined || !books.some((book) => wholes.has(book.run) && book.items.some((autoid) => whole.apart[caseAt(autoid).k]?.part === whole.apart[c.k]!.part)))) wrong.push(`launch ${launch}: ${c.k} had passed before the run of all cases (${whole.result}), and is not delivered: ${c.stage} ${c.excluded ?? ''}`);
     for (const c of state.cases!) {
       const ruling = made.rulings[c.autoid], ruled = c.stage === 'excluded' && c.excluded === CLOSING.ruled_defect && lineFor(c.k);
       if (c.stage === 'ready' && state.volume?.result !== 'failed' && !accepted.includes(c.autoid)) wrong.push(`${c.k} is ready and not delivered`);
@@ -274,7 +293,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
 }
 
 // The last ones meet what the first seldom do: a compile in which every case waits, and a user who answers.
-const numbers = (process.env.RANDOM_COMPILES ?? '1-24 37 74 90 95 117').split(' ').flatMap((range) => { const [from, to = from] = range.split('-').map(Number) as [number, number?]; return Array.from({ length: to! - from + 1 }, (_, n) => from + n); });
+const numbers = (process.env.RANDOM_COMPILES ?? '1-24 37 56 74 90 95 117').split(' ').flatMap((range) => { const [from, to = from] = range.split('-').map(Number) as [number, number?]; return Array.from({ length: to! - from + 1 }, (_, n) => from + n); });
 test('whatever the user writes in scope.md of the failure of a case, and whenever, a compile ends with every case delivered or left out for a reason, and no case that is out goes to the devices', { timeout: 60_000 * Math.max(5, numbers.length / 10) }, async () => {
   const wrong: string[] = [], met = new Set<string>();
   for (const seed of numbers) {

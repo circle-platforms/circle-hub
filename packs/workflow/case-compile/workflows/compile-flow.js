@@ -444,8 +444,8 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
     // Twice without a judgement: no case is refused by that. The position names what the Hub said, and the batch is taken apart (take_apart).
     if (typeof errObj?.unjudged === 'string') return { line, cases: [], unjudged: errObj.unjudged }
     if (Array.isArray(cases) && cases.length) return { line: String(errObj?.message ?? line), cases }
-    // One that was turned down is turned down at every launch.
-    throw Object.assign(toolStop(ran, 'open-merge.ts', again), ran.code === EX.DATAERR ? { turnedDown: line } : {})
+    // What the Hub refused for its content it refuses at every launch. Any other failure may be over by the next one.
+    throw Object.assign(toolStop(ran, 'open-merge.ts', again), errObj?.turned_down === true ? { turnedDown: String(errObj.message ?? line) } : {})
   }
   throw failure(WORD.unavailable, '脚本合并超过 ' + MERGE_STEPS_MAX + ' 步仍未完成', again)
 }
@@ -1086,7 +1086,7 @@ async function compile() {
     async run_whole(g) {
       const s = g.pos.state
       if (!s.whole.due) await endWhole(s, s.whole.cut ? '' : (s.merge.refused ? ' --refused ' + q(s.merge.refused) : '') + (s.unjudged ? ' --unjudged ' + q(s.unjudged) : ''), s.whole.cut ? 'cut' : 'refused')
-      else log((await pipeline('whole --state ' + q(ctx.state) + ' --open ' + q(s.open), '把全部用例合成一份，准备整份执行', s.judge, opening)).message)
+      else log((await pipeline(['whole --state ' + q(ctx.state), '--open ' + q(s.open), ...launchBooking((g.pos.opened.record ?? {}).booking)].join(' '), '把全部用例合成一份，准备整份执行', s.judge, opening)).message)
       return { event: 'next' }
     },
     async deliver(g) {

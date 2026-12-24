@@ -34,6 +34,17 @@ export function uncheckedWhole(envelope: Record<string, unknown> | null): boolea
   return envelope !== null && envelope.acceptance !== 'accepted' && errors.length > 0 && errors.every((error) => UNCHECKED.has(error.code));
 }
 
+/** The registered codes of a refusal for what stands in the content that was handed over, and the places of that content in a call: the items of a hand-in, the file of an upload, and of a start the subject, the plans and the workbook, and the parameters that choose the cases. */
+const OF_CONTENT: ReadonlySet<unknown> = new Set(['SUBMISSION_SCHEMA_VIOLATION', 'REFERENCE_UNRESOLVED', 'REFERENCE_AMBIGUOUS', 'QUOTE_MISMATCH', 'SOURCE_UNPARSEABLE', 'CREDENTIAL_IN_UPLOAD']), AT_CONTENT = /^\/(?:items|file_path|parameters|inputs\/(?:subject|plan_result|workbook))(?:\/|$)/;
+/**
+ * Whether the Hub refused a call for the content it was given, which the same call will not change. Every other refusal is of what is around it and is over with its cause: a lease that has ended or that somebody else holds, a source that is
+ * being read again, a document of the environment, a run that another one has taken the place of.
+ */
+export function refusedContent(envelope: Record<string, unknown> | null | undefined): boolean {
+  const errors = rowsOf(envelope?.errors);
+  return errors.length > 0 && errors.every((error) => (OF_CONTENT.has(error.code) || /^(?:case-compile|recompose)\./.test(String(error.code))) && AT_CONTENT.test(String(error.path ?? '')));
+}
+
 export function answerStatuses(envelope: Record<string, unknown> | null): AnswerStatus[] {
   if (!envelope) return [];
   if (Array.isArray(envelope.item_statuses)) {

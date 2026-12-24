@@ -91,9 +91,9 @@ test('S12 a case whose failure the user has ruled a defect of the device is not 
     assert.ok(readFileSync(join(delivery(next), 'unsuccessful-1.xlsx')).equals(ran));
   }
 
-  // Nothing else has changed since: the case alone is taken up again, with its record, its last plan, the returns and the analysis.
+  // Nothing else has changed since: the case alone is taken up again, with its record, its last plan, the returns and the analysis. It passes by itself, and then all three run in one workbook (decision 403).
   writeFileSync(card, readFileSync(card, 'utf8').replace(line, ''));
   const last = await runCompileFlow(bed, { cases, folder });
-  assert.deepEqual([last.result.status, accepted(last), given(last).map((label) => label.slice(0, 2)), last.submissions], ['done', 3, ['编写'], [1]], JSON.stringify(last.result));
+  assert.deepEqual([last.result.status, accepted(last), given(last).map((label) => label.slice(0, 2)), last.submissions], ['done', 3, ['编写'], [1, 3]], JSON.stringify(last.result));
   assert.deepEqual([caseIn(last).prior.length, caseIn(last).defect_ruled], [1, undefined]);
 });
