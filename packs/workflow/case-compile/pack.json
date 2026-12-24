@@ -534,8 +534,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/agent.ts",
-      "sha256": "85f54880db66bd7b9a129c9b97f76eb2d958e2e1a91a86e13f06ca586adfd043",
-      "size": 5919
+      "sha256": "14c1c21f57ba207eedfe50e97eb809981feb2de5d1b5f70300913843d326fba1",
+      "size": 5902
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/core.ts",
@@ -734,8 +734,8 @@
     },
     {
       "path": "functions/own-words.ts",
-      "sha256": "a4429312f0a6b06dbc2bade3d06182b8d446d8902098bd97ed3f48751418638f",
-      "size": 3250
+      "sha256": "7eaa297541d2f7f81851d8973adcf4bc2fdca48bcbd78f2148d4018c35bc22e6",
+      "size": 3219
     },
     {
       "path": "functions/package-names.ts",

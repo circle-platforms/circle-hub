@@ -14,7 +14,7 @@ export const OWN_WORDS: readonly OwnWord[] = [
   { word: '检查点', find: '检查点', why: `no 检查点: ${NO_CHECK}` },
   { word: '判定行', find: '判定[行点]', why: `no 判定行 or 判定点: ${NO_CHECK}` },
   { word: '计划', find: '计划(?!任务|备份|重启|维护|停机)', why: 'no 计划: its readers know an 自动化用例' },
-  { word: '方案', find: '(?<!认证|鉴权|加密|签名|编码|压缩|调度|备份|部署)方案', why: 'no 方案: its readers know an 自动化用例' },
+  { word: '方案', find: '(?:^|[^证权密名码缩度份署])方案', why: 'no 方案: its readers know an 自动化用例' },
   { word: '脚本', find: '脚本', why: 'no 脚本: its readers know of no script of a plan' },
   { word: 'index.json', find: '[A-Za-z0-9_-]+\\.(?:json|md|py|sh|js|ts|log|txt|xlsx)\\b', why: 'no file, such as index.json or check.py: its readers have none' },
   { word: '在册', find: '在册', why: `no 在册: ${UNKNOWN_WORD}` },

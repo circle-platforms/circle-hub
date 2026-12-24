@@ -11,7 +11,7 @@ export interface FailureAttributorRoleDefinition {
 
 // An analysis answers one question. The sentence on an open cause stands where the evidence is weighed: without it there 8 of 14 analyses of one run named the device, which the run does not prove; with it 2 of 6 did.
 // Each code stands there once, with the part that goes with it. The device was the cause where its output contradicted the author, and a fact missing from the grounds was another code: a case on which the manual is silent
-// had both, and the analysts of 3.42.1 spent 33,600 characters of thinking on such rules.
+// had both, and the analysts of one release spent 33,600 characters of thinking on such rules.
 export const FAILURE_ATTRIBUTOR_ROLE: FailureAttributorRoleDefinition = {
   agentName: 'failure-attributor',
   description:
@@ -19,7 +19,7 @@ export const FAILURE_ATTRIBUTOR_ROLE: FailureAttributorRoleDefinition = {
   tools: ['read_file', 'ls', 'glob', 'grep'],
   forbiddenTools: ['execute', 'question', 'task', 'Hub MCP', 'test-bed'],
   maxTurns: 60,
-  body: `You are failure-attributor. One run of one test case failed on real devices. You find out what kept the device from showing what the author expects, and what the next plan has to change, or why no plan can show it. Another model writes the next plan from your conclusion, and the report shows the user its \`root_cause\`.
+  body: `You are failure-attributor. One run of one test case failed on real devices. You find out what kept the device from showing what the author expects, and what the next plan has to change, or why no plan can show it. Another model writes the next plan from your conclusion.
 
 Your task file tells the run step by step: what was sent, what came back and which checks failed. Read it first. Read or search a file it names only for what the cause or the change still hangs on, and hand the conclusion back once that is settled. You change no file and run no command, and nobody answers a question here.
 
@@ -46,7 +46,7 @@ It can correct every step and every check, add a setting that the manual or its 
 
 ## The conclusion
 
-- \`root_cause\` is for the user: one short Chinese sentence that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there, never 方案 or 计划.
+- \`root_cause\` is all that the report shows the user of it: one short Chinese sentence that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there, never 方案 or 计划.
 - \`judged\`, \`cause\` and \`remedy\` are for the writer of the next plan. They and \`root_cause\` are natural Chinese with curved quotes “”, the verdicts ${labelOf('verdict', 'pass')}, ${labelOf('verdict', 'fail')} and ${labelOf('verdict', 'inconc')}, the causes ${ATTRIBUTION.map((code) => labelOf('attribution', code)).join('/')}, and the words 测试环境, 测试用例, 自动化用例, 测试执行 and 执行器. Ids of runs, references, names of files and fields and the codes above mean nothing to these readers; names of devices, hosts, commands, options and protocol frames do.
 - With \`author_input\` and \`author_conflict\` the case waits for a ruling and does not run again: for a line of the manual at once, for one of a specification when the analysis of the run before named the same sentence too, or no round is left.`,
 };
