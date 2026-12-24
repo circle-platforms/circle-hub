@@ -136,6 +136,15 @@ test('a plan that passed in the last run is said to have passed: the failures st
   assert.ok(text('ran').includes('It holds the plan of round 2, as its writer left it'));
 });
 
+// The second writer after such an audit read "The last run: pass ... Every check of the plan held", and nothing of what the audit had found: the plan that was written in between had not run.
+test('where the last run passed and an audit then sent its plan back, the section on that run says what was found as soon as the file holds another plan', () => {
+  const pass = (after: number, n: number) => ({ after, plan: `r${n}/01.json`, log: `r${n}/returns-1/j/log.txt` }), refused = (n: number) => ({ in: `r${n}/returns-1`, why: 'a missing row passes too' });
+  const last = (was: 'passed' | 'new', refusedPass: { in: string; why: string }) => { const text = writerTask({ held: { form: 'draft', beside: [], was }, passed: ['## The last run: pass', '- log r2/returns-1/j/log.txt, plan r2/01.json'], passes: [pass(0, 1), pass(0, 2)], refusedPass }), from = text.indexOf('## The last run'); return text.slice(from, text.indexOf('\n\n', from)); };
+  assert.equal(last('new', refused(2)), '## The last run: pass\nAn audit sent the plan r2/01.json back: a missing row passes too\n- log r2/returns-1/j/log.txt, plan r2/01.json');
+  assert.equal(last('passed', refused(2)), '## The last run: pass\n- log r2/returns-1/j/log.txt, plan r2/01.json', 'of the plan that is in the file it stands above, as the reason why the case comes to this writer');
+  for (const was of ['passed', 'new'] as const) assert.match(last(was, refused(1)), /^## The last run: pass\nAn audit sent the plan r1\/01\.json back: a missing row passes too\n/, 'nor is it lost of a run before');
+});
+
 test('what a specification says of the commands the recomposition names stands in the task with its file and lines, and of other commands nothing', () => {
   const text = ['# 命令', '**show widget** *\\[widget\\_name\\]*', '', '该命令用于显示部件。', '-----', '列名称含义：', 'ST：状态。', '', '**widget on**', '', '启用。'].join('\n');
   const task = writerTask({ brief: briefOf(), knowledge, specifications: [{ reference: `src:${hash('c')}`, document: 'spec.md', path: 'recompose-run/sources/evidence', bytes: 200, text }] });

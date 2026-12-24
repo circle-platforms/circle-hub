@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/last-round.ts",
-      "sha256": "0d020bb17fac7e99cbe3cceb96739c1c9f83356c3be88a337877561d6d26ece8",
-      "size": 27308
+      "sha256": "7b08b5c779c6ed23f2da1f10eb1151eaa17e984255579dbaab3ce94bbce3189e",
+      "size": 27645
     },
     {
       "path": "functions/late.ts",
@@ -1024,8 +1024,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "c4a1e2dd4c590f9ab4748f92f4bf6ed70f7cc5a77526ec3a24160e76d80c97ff",
-      "size": 32145
+      "sha256": "f41c0e9a2b06d31c9e192d9225db31d17f0dc51eebc4b1a550b1ce92e005e4c2",
+      "size": 32614
     },
     {
       "path": "policies/dispatch.json",
@@ -1579,8 +1579,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "c419735347f18ef517c57b085d469a1e58dde815524e459d6f7fcb0f3ac4e421",
-      "size": 332395
+      "sha256": "2c6e9c0a35fe45b40697ccfedde434e9fa8319d81e5d16de20f9358d0db6130a",
+      "size": 333556
     },
     {
       "path": "tools/plan-fields.md",

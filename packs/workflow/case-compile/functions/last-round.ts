@@ -240,16 +240,25 @@ function missedBy(record: PriorRoundRecord, log: string | null): string {
   return [...by].map(([what, texts]) => `; ${what}: ${[...new Set(texts)].join(', ')}`).join('');
 }
 
+/** A run that passed, by how many of the rounds that failed came before it. */
+export interface PassedRun { after: number; plan: string; log: string }
 /** Why a plan that had passed on the device came to a writer: `in`, the returns of the run in which it passed, and what an audit found in it. */
 export interface RefusedPass { in: string; why: string }
 /**
- * A line for each run before the last: its verdict, what it missed, what was made of it and where it stands. passes: the runs that passed, each in its place among them, `after` so many of the rounds. refused: the one whose
- * plan an audit sent back. The plan that was written then failed, and its next writer asked itself 22 times whether to go back to the one that had passed, for nothing said why that had been given up.
+ * What an audit found later in the plan of one of these runs. The plan that was written in its place failed, and its next writer asked itself 22 times whether to go back to the one that had passed, for nothing said why that
+ * had been given up.
  */
-export function earlierRoundLines(rounds: readonly PriorRoundRecord[], logs: ReadonlyArray<string | null> = [], passes: ReadonlyArray<{ after: number; plan: string; log: string }> = [], refused?: RefusedPass): string[] {
+export function refusedWords(passes: readonly PassedRun[], refused: RefusedPass | undefined): string | null {
+  const run = refused && passes.find((one) => one.log.startsWith(`${refused.in}/`));
+  return run ? `An audit sent ${run.plan ? `the plan ${run.plan}` : 'its plan'} back: ${refused!.why}` : null;
+}
+/**
+ * A line for each run before the last: its verdict, what it missed, what was made of it and where it stands. passes: the runs that passed, each in its place among them. refused: the one whose plan an audit sent back.
+ */
+export function earlierRoundLines(rounds: readonly PriorRoundRecord[], logs: ReadonlyArray<string | null> = [], passes: readonly PassedRun[] = [], refused?: RefusedPass): string[] {
   const passed = (after: number): string[] => {
-    const rows = passes.filter((one) => one.after === after), given = refused && rows.find((one) => one.log.startsWith(`${refused.in}/`));
-    return rows.length ? [`- Then ${rows.length > 1 ? `${rows.length} runs` : 'a run'} passed on the device: ${rows.map((one) => `[${one.plan ? `plan ${one.plan}, ` : ''}log ${one.log}]`).join(', ')}${given ? `. An audit sent ${rows.length > 1 && given.plan ? `the plan ${given.plan}` : 'this plan'} back: ${refused!.why}` : ''}`] : [];
+    const rows = passes.filter((one) => one.after === after), audit = refusedWords(rows, refused);
+    return rows.length ? [`- Then ${rows.length > 1 ? `${rows.length} runs` : 'a run'} passed on the device: ${rows.map((one) => `[${one.plan ? `plan ${one.plan}, ` : ''}log ${one.log}]`).join(', ')}${audit === null ? '' : `. ${audit}`}`] : [];
   };
   const lines = rounds.map((record, i) => {
     const evidence = record.deviceEvidence;

@@ -154,8 +154,11 @@ export interface CaseState {
   audit_note?: string;
   /** What an audit found before the compile went on under another pack (renew), in the words for a writer. A writer is told it as that, until one has left another plan or an audit of this pack has judged the plan. */
   audit_before?: string;
-  /** The run in which a plan of the case passed that an audit sent back later, and what it found: whoever writes the plan after the next one reads of that run, and why its plan was given up. */
-  refused_pass?: RefusedPass;
+  /**
+   * The run in which a plan of the case passed that an audit sent back later, and what it found: every later writer reads of that run, and why its plan was given up. `again`: nobody has changed that plan since, and the audit
+   * of a newer pack judges it anew (renew).
+   */
+  refused_pass?: RefusedPass & { again?: true };
   /** Rounds in which an audit sent the plan back twice, so that the case did not run. They use up its rounds as its device rounds do. */
   audit_rounds?: number;
   /** The case is left out (stage 'excluded') of the round the compile is at and not of the compile: the next round has it written again. */
@@ -587,8 +590,8 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   const task = join('tasks', 'write', prior.length ? `${c.k}-r${prior.length + 1}-${attempt}.md` : `${c.k}-${attempt}.md`);
   const found = await writerBytes(file), held = heldWas(c, found);
   // The plan of the run that passed ends here. What an audit found in it is said beside that run from now on.
-  const passedIn = c.passed_before ?? c.passed_in, against = /^- (.+)$/m.exec(c.audit_note ?? c.audit_before ?? '')?.[1];
-  if (held === 'passed' && passedIn !== undefined && against !== undefined) c.refused_pass = { in: passedIn, why: itsEnd(against, FOUND_CHARS) };
+  const passedIn = c.passed_before ?? c.passed_in, why = foundIn(c.audit_note ?? c.audit_before);
+  if (held === 'passed' && passedIn !== undefined && why !== undefined) c.refused_pass = { in: passedIn, why };
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : []), ...(given ? ['--given', given] : []), ...(held ? ['--held', held] : []), ...(c.refused_pass ? ['--refused-pass', JSON.stringify(c.refused_pass)] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
   c.draft_sha256 = found ? planDigest(found) : '';
@@ -1498,6 +1501,17 @@ async function numbersIn(sent: string, findings: readonly string[]): Promise<str
 }
 /** The words of an auditor for a note among others: too long, they keep their end, because an auditor says first what holds, and what does not at the end. */
 const itsEnd = (said: string, room: number): string => (said.length > room ? `…${said.slice(said.length - room)}` : said);
+/** What an audit found, out of the note that it left for a writer (audit_note), as the runs of the case are told with it. */
+const foundIn = (note: string | undefined): string | undefined => { const said = /^- (.+)$/m.exec(note ?? '')?.[1]; return said === undefined ? undefined : itsEnd(said, FOUND_CHARS); };
+/**
+ * An audit has judged the plan, and what one before found is over (audit_before). So it is beside the run in which that very plan had passed (refused_pass.again): what this audit found takes its place, and nothing does where it
+ * lets the plan go. The audit of 3.41 had sent back plans that passed and that the one of 3.42 let go.
+ */
+function judgedAnew(c: CaseState, found?: string): void {
+  delete c.audit_before;
+  if (!c.refused_pass?.again) return;
+  if (found === undefined) delete c.refused_pass; else c.refused_pass = { in: c.refused_pass.in, why: found };
+}
 /**
  * What it found, for people: each test step with the reason in the auditor's own words, and without what the writer is told to do about it. byAuditor: a judgment service is
  * asked whether the plan keeps each step, and gives no counterexample.
@@ -1551,8 +1565,8 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     c.audit_refusal = auditFindings(applied, afterAudit);
     // The findings come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
     const numbers = existsSync(draftFile(c)) ? await numbersIn(plan, [findings, first ?? '']) : null;
-    delete c.audit_before;
     c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest.', ...advice, `- ${findings}`, ...(first === undefined || first === findings ? [] : [`- Another auditor, who judged the same plan apart: ${first}`]), ...(numbers ? [numbers] : [])].join('\n');
+    judgedAnew(c, foundIn(c.audit_note));
     if (c.audit_rewrite !== round) {
       c.audit_rewrite = round;
       (c.review ??= []).push(`场景保真：${planName(c)}被独立审核退回，带着退回原因重写一次（${auditFindings(applied, afterAudit, NOTE_CHARS)}）`);
@@ -1566,7 +1580,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
   await mkdir(join('cases', c.k, 'ready'), { recursive: true });
   await replaceFile(kept, await readFile(plan));
   c.ready_sha256 = await sha256File(kept);
-  c.stage = 'ready'; delete c.pending; delete c.audit_before;
+  c.stage = 'ready'; delete c.pending; judgedAnew(c);
   return null;
 }
 
@@ -1679,7 +1693,7 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false): 
   // Undefined: a file that cannot be taken. writeEnded says why.
   const file = writerFile(c), found = await writerPlan(file).catch(() => undefined), bytes = found?.bytes ?? null;
   const asFound = c.draft_sha256 === undefined ? undefined : bytes ? isPlan(c.draft_sha256, bytes) : c.draft_sha256 === '';
-  if (asFound === false) { delete c.audit_note; delete c.audit_before; }
+  if (asFound === false) { delete c.audit_note; delete c.audit_before; delete c.refused_pass?.again; }
   if (notReturned === undefined || asFound === false) delete c.taken_up;
   const nothing = (reason: string, forWriter: string): 'nothing' => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
   const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan as it was' : 'wrote no plan file';
@@ -1988,7 +2002,7 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
       if (row.fidelity === 'stripped') { regate.push(c); continue; }
       const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
       await replaceFile(kept, plan);
-      c.ready_sha256 = await sha256File(kept); carried.push(c.k); delete c.audit_before;
+      c.ready_sha256 = await sha256File(kept); carried.push(c.k); judgedAnew(c);
     } else if (!handedIn.includes(c)) regate.push(c);
   }
   for (const c of regate) {
@@ -2906,6 +2920,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (note !== undefined && !judged) c.audit_before = note.replace(/^(?:An independent audit .*? and keep the rest\.)?\s*/, `An audit${otherPack ? ' under an earlier version of the pack' : ''} sent the plan of this case back, as the plan was then.\n`);
     if (auditFirst) {
       if (isPlan(c.passed_sha256, audited!)) passed.add(c);
+      // The finding beside that run is the one of the audit that sent this plan back.
+      if (c.refused_pass !== undefined && c.refused_pass.why === foundIn(note)) c.refused_pass.again = true;
       if (c.stage === 'stopped' || c.stage === 'excluded') { back.push(c); delete c.stopped; delete c.stop_kind; delete c.excluded; delete c.decision; }
       c.stage = 'auditing'; c.attempts.write = 0; delete c.carry;
       noteOnce(c, '场景保真：以前版本的审核退回过这份计划，之后没有改动；换到新版本后先重新检查，通过后再审核，没有通过才重新编写');

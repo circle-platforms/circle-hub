@@ -178,6 +178,6 @@ test('beside a run that passed stands what an audit found in its plan later, for
   const lines = (refused?: { in: string; why: string }): string[] => earlierRoundLines([failed], [], passes, refused).filter((line) => line.includes('passed on the device'));
   assert.deepEqual(lines().map((line) => line.includes('audit')), [false, false]);
   assert.deepEqual(lines({ in: 'r4/returns-1', why: 'a missing row passes too' }), [lines()[0], `${lines()[1]}. An audit sent the plan r4/01.json back: a missing row passes too`]);
-  assert.ok(lines({ in: 'r0/returns-1', why: 'a missing row passes too' })[0]!.endsWith('. An audit sent this plan back: a missing row passes too'));
+  assert.ok(lines({ in: 'r0/returns-1', why: 'a missing row passes too' })[0]!.endsWith('. An audit sent the plan r0/01.json back: a missing row passes too'));
   assert.deepEqual(lines({ in: 'r9/returns-1', why: 'x' }), lines(), 'a run that is not among them is not told of');
 });

@@ -3173,6 +3173,26 @@ test('what an audit before found is over once a plan is released, also where the
   assert.deepEqual([c.stage, c.audit_before], ['ready', undefined]);
 });
 
+// The audit of 3.41 sent back plans that had passed and that the audit of 3.42 let go. The task went on to say that an audit had sent them back.
+test('beside the run in which a plan passed stands what the newest audit of that plan found: another finding takes the place of the first, a release takes it away, and neither does where the plan is another one', async () => {
+  const draft = (text: string) => JSON.stringify({ schema: 'plan-ir@1', item: 'doc:01', text }), note = 'An independent audit sent the plan of this case back: change what it names and keep the rest.\n- a finding of before', plan = join('cases', '01', 'plan', '01.json');
+  for (const [lets, other, left] of [[true, false, undefined], [false, false, 'a finding of now'], [true, true, 'a finding of before'], [false, true, 'a finding of before']] as const) {
+    const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })), { judge: 'model', more: (tool, args) => {
+      if (tool === 'fidelity-brief.ts') writeFileSync(join(flagOf(args, '--out')!, '01.x.brief.json'), '{}');
+      return tool === 'fidelity-apply.ts' ? ok(JSON.stringify({ ready: lets, attention: lets ? [] : [{ file: '01.json', state: '未确认', message: '合成：退回', english: 'a finding of now' }], rows: [] })) : undefined;
+    } }), c = state.cases[1]!, g = gates(t.run), audit = async () => { await writeFile(join('cases', '01', 'audit', '01.x.verdict.json'), '{}'); await next(state, '审计 01', g); };
+    await writeFile(plan, draft('as it passed')); Object.assign(c, { stage: 'accepted', device_passed: true, passed_before: 'returns-1', audit_note: note, carry: note });
+    await resume(state, g);
+    assert.deepEqual([c.stage, c.refused_pass], ['writing', { in: 'returns-1', why: 'a finding of before' }]);
+    if (other) await writeFile(plan, draft('another'));
+    await renew(state, { ...OPENED, judge: 'model' }, {}, g);
+    // A plan that its writer had changed is handed in before it is judged, and one that nobody has changed is judged at once.
+    if (other) await next(state, '编写 01', g);
+    while ((c.stage as string) === 'auditing') await audit();
+    assert.deepEqual([c.stage, c.refused_pass?.why, c.refused_pass?.in], [lets ? 'ready' : 'writing', left, left && 'returns-1'], `${lets ? 'released' : 'sent back'}, ${other ? 'another plan' : 'the same plan'}`);
+  }
+});
+
 // A check with a dozen problems, or one whose answer began with what it had looked at, gave the writer 900 characters of JSON that ended before the problems.
 test('what a check of a plan or of a record found goes to the model in words: each problem whole, as many as there is room for, and the number of the others', async () => {
   const answer = (problems: unknown[], more = {}): ToolRun => ({ code: 1, stderr: 'Invalid parameters: failed local checks (cut). Change the plan at the places that problems names.', stdout: JSON.stringify({ ok: false, hub_checks: Array(40).fill({ check: 'synthetic', ran: true }), ...more, problems }) });

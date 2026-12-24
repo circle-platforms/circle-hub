@@ -4,7 +4,7 @@
 import { dirname, join } from 'node:path';
 import { conditionKind, hostsAway, isSegmentScoped, managedCallLines, renderPriorDeviceHistoryLines, responderServiceLines, captureLines, serviceLines, type BriefKnowledge, type BriefNode, type CarriedOver, type CompileBriefV1 } from './authoring-brief.ts';
 import { hostFactLines, type HostReads } from './host-facts.ts';
-import { earlierRoundLines, lastRoundLines, type RefusedPass } from './last-round.ts';
+import { earlierRoundLines, lastRoundLines, refusedWords, type PassedRun, type RefusedPass } from './last-round.ts';
 import { addressKey } from './manifest.ts';
 import { implicitAccessRefused } from './plan-commands.ts';
 import { shortReference } from './plan-defaults.ts';
@@ -40,8 +40,8 @@ export interface WriterTaskInput {
   brief: CompileBriefV1 | null; knowledge: BriefKnowledge | null; carried: readonly CarriedOver[];
   /** The runs of the case, oldest first, the log of each, and the sessions of the last one as they were returned. */
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>; sessions: Readonly<Record<string, string>>; unrecorded: PriorAttributionItem | null;
-  /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed, each by how many rounds came before it. */
-  passed?: readonly string[]; passes?: Parameters<typeof earlierRoundLines>[2]; refusedPass?: RefusedPass;
+  /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed; `refusedPass`: the one of them whose plan an audit sent back. */
+  passed?: readonly string[]; passes?: readonly PassedRun[]; refusedPass?: RefusedPass;
   specifications: readonly Specification[]; reads: HostReads;
   calls: readonly AllowedCall[]; checks: RunChecks | null; references: readonly string[]; tools: ToolLines; workDir: string; scope: string;
   /** Command lines beside those of the recomposition whose signature the writer may need: those of the last plan, and those an analysis asked to be looked at. */
@@ -82,7 +82,11 @@ function heldWords(input: WriterTaskInput): string {
 /** Whether the case passed in its last run: the rounds in its history, which failed, all came before. */
 const passedLast = ({ held, passed }: WriterTaskInput): boolean => held?.was === 'passed' || Boolean(passed?.length);
 function lastRun(input: WriterTaskInput): string[] {
-  if (passedLast(input)) return [...input.passed ?? []];
+  if (passedLast(input)) {
+    // Where the file still holds the plan of that run, what an audit found in it is why the case comes to this writer, and stands above.
+    const [heading, ...rows] = input.passed ?? [], runs = (input.passes ?? []).filter((one) => one.after >= input.rounds.length), audit = refusedWords(input.held?.was === 'passed' ? runs.slice(0, -1) : runs, input.refusedPass);
+    return heading === undefined ? [] : [heading, ...(audit === null ? [] : [audit]), ...rows];
+  }
   const last = input.rounds.at(-1), loose = input.unrecorded, label = last?.attribution?.label, another = input.held?.was === 'new';
   const other = loose === null || last?.attribution?.sourceFile === loose.sourceFile ? [] : [`An analysis that names no round says, unconfirmed as well: ${[loose.judged, loose.cause, loose.remedy].filter((text) => text).map((text) => oneLine(text!)).join(' / ')}`];
   if (!last) return other.length ? ['## An analysis of an earlier run', ...other] : [];
