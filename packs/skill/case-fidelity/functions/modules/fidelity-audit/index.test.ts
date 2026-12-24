@@ -262,6 +262,15 @@ test('the brief of 1.4.0 is recomputed for plans of every kind, with the scope o
   ]);
 });
 
+const reading = (atom_id: string, summary: string) => ({ id: `p-${atom_id}`, atom_id, summary, status: 'declared', adjudication_state: 'settled', source_refs: [] });
+test('an expected result stands with what the recomposition made of it, as a step does, and nothing is said where it made nothing of it', () => {
+  const plan = { steps: [{ object: 'dut0', method: 'cmd', args: ['show interface eth0'], keywords: {} }], expects: [{ text: 'UP', after: 1 }] }, of = (...preconditions: object[]) => fidelityBrief('doc:1', { ...RECORD, preconditions }, plan)!;
+  const told = of(reading('e1', '合成依据：UP 是接口的状态'), reading('a1', '合成前置'), reading('e1', '不看对端')), silent = of(reading('e1', '模型没有提出缺口')), says = (brief: { question: readonly string[] }) => brief.question.filter((line) => line.startsWith('read_as'));
+  assert.deepEqual(told.expectations, [{ expectation_id: 'e1', text: '接口 eth0 显示 192.0.2.30 UP', read_as: '合成依据：UP 是接口的状态\n不看对端' }]);
+  assert.deepEqual(told.author_steps, silent.author_steps, 'what has to be in place for a step is no reading of it');
+  assert.deepEqual([says(told).length, says(silent).length, silent.brief_sha256], [1, 0, of().brief_sha256]);
+});
+
 // The digests are those that the published pack made.
 test('the brief of 1.5.0 is recomputed whatever is told besides today, and a plan that release let go is not audited anew', () => {
   const call = (line: string) => ({ object: 'dut0', method: 'cmd', args: [line], keywords: {} });
@@ -269,7 +278,8 @@ test('the brief of 1.5.0 is recomputed whatever is told besides today, and a pla
   const steps = { steps: [call('show interface eth0')], expects: [{ text: 'DOWN', after: 1, op: 'not_found' }, { text: 'UP', after: 1, op: 'found_times', count: 2 }, { text: 'eth0', after: 1 }, { text: 'took=', after: 1, op: 'number_after', min: 1, max: 9 }] };
   const scope = { path: ['a', 'b'], notes: [{ below: 'b', text: '合成说明' }], declared: { segment: null, identity: 'admin' }, sessions: new Map([[1, { segment: 's', identity: 'i' }]]) };
   const moved = { ...steps, recomposition: { rebindings: [{ slot: 's', from: '192.0.2.30', to: '192.0.2.99' }] } };
-  const made = [[RECORD, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8'], [read, steps, {}, '43d8254b91e804a546ef817a49bdf9facbbdcf1f46eaa147d6b6baa75a4f1911'],
+  const explained = { ...RECORD, preconditions: [reading('e1', '合成依据：UP 是接口的状态')] };
+  const made = [[RECORD, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8'], [explained, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8'], [read, steps, {}, '43d8254b91e804a546ef817a49bdf9facbbdcf1f46eaa147d6b6baa75a4f1911'],
     [RECORD, steps, scope, '4b0da97c6e85f191b43da0b2fcba1609b13d6f6bcf2878ad6c11f58112b24ce1'], [RECORD, moved, {}, '0abd2eac93ef25b417d8a920a1ef6425ee3ae9b7e7b605eaf87c276968de3632']] as const;
   const row = (n: string, verdict = 'preserved') => ({ n, verdict, step_indices: [1], rationale: 'ok' });
   for (const [record, plan, where, digest] of made) {
