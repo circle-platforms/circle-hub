@@ -108,7 +108,7 @@ export interface PlanCheckResult {
   advice?: string[];
   /** What this plan looks for and the devices never printed in the earlier runs of the compile (functions/output-trial.ts). */
   past_outputs?: string[];
-  /** Where a text that the plan expects to be absent has stood in the answers other cases got: for the auditor of the plan, who reads it in the task. A writer is not given it (main). */
+  /** How often a text that the plan expects to be absent has stood in the answers other cases got: for the auditor of the plan, who reads it in the task. A writer is not given it (main). */
   absent_seen?: string[];
   /** Which addresses the plan puts on the other side of a network of the author (functions/turned-networks.ts): for the auditor as well. A writer reads it in advice. */
   turned_networks?: string[];

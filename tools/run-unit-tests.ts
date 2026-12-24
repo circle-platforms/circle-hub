@@ -30,6 +30,7 @@ export const UNIT_PATTERNS = [
   'packs/**/*.test.ts',
   'scripts/real/accept/compile-capabilities.test.ts',
   'scripts/real/accept/number-mindmap-copy.test.ts',
+  'scripts/real/audit-set.test.ts',
   'scripts/real/circle-guard.test.ts',
   'scripts/real/circle-home.test.ts',
   'scripts/real/guard-preflight.test.ts',
