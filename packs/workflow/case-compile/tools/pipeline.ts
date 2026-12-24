@@ -2009,8 +2009,9 @@ function batchRows(state: PipelineState, open: Record<string, unknown>): BatchRo
 }
 /** The highest number a batch or a part of the compile has. */
 const lastNumber = (state: PipelineState, rows: readonly BatchRow[]): number => Math.max(1, ...rows.flatMap((one) => [Number(one.batch), Number(one.total ?? 1)]), ...state.cases.flatMap((c) => [c.batch ?? 1, c.part ?? 1]));
-/** The open record of the round says which parts its batches are in: a command that was cut off after it had taken one apart wrote that record and not the state. */
+/** The open record of the round says which parts its batches are in: a command that was cut off after it had taken one apart wrote that record and not the state. That of a whole run that was given up has the workbooks of that run. */
 function knowParts(state: PipelineState, open: Record<string, unknown>): void {
+  if (givenUp(state)) return;
   for (const row of batchRows(state, open)) if (row.of !== undefined && Array.isArray(row.cases)) for (const c of state.cases) if (row.cases.includes(c.autoid)) c.part = Number(row.batch);
 }
 
@@ -2180,7 +2181,7 @@ const goesAlong = (c: CaseState, cases: readonly CaseState[]): boolean => c.stag
 async function waitsForWhole(state: PipelineState): Promise<void> {
   const due = state.cases.filter((c) => UNSETTLED.has(c.stop_kind) && (c.stage === 'stopped' || c.next_round)), others = state.cases.filter((c) => c.stage === 'ready');
   if (!due.length || !others.length || state.cases.some((c) => roundLeft(c) || c.next_round && !due.includes(c))) return;
-  const back = await latestReturns(roundDirectory(state.plan_dir));
+  const back = await lastRun(state);
   if ((await settled(others, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map())).again.length) return;
   for (const c of due) { c.waits_to_end = true; delete c.next_round; }
 }
@@ -2348,6 +2349,9 @@ async function backToWriters(state: PipelineState, cases: readonly CaseState[], 
   }
 }
 
+/** The run that came back last in this round. There is none once a whole run was given up: each case is back in the workbook it had passed in before (leaveWhole), and that run says nothing of it. */
+const lastRun = async (state: PipelineState): ReturnType<typeof latestReturns> => (givenUp(state) ? null : latestReturns(roundDirectory(state.plan_dir)));
+const givenUp = (state: PipelineState): boolean => state.whole !== undefined && state.whole.n > 0 && state.whole.result !== undefined;
 /** Whether the cases run in one workbook now, or are about to: until every one of them has passed there, or the run is given up. */
 const wholeUnderWay = (state: PipelineState): WholeRun | undefined => (state.whole !== undefined && state.whole.result === undefined ? state.whole : undefined);
 /** `anew` are the cases of the delivery run that are written again, with what their writers are given. */
@@ -2441,7 +2445,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   if (state.whole) throw new CallFailure('invalid_parameters', '全部用例的整份执行已经开始过', '按 pipeline.ts position 给出的下一步做');
   const ready = state.cases.filter((c) => c.stage === 'ready'), busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${listed(busy)}）；等它们结束再整份执行`, '等待所有条目走完流水线后再试');
-  const back = await latestReturns(roundDirectory(state.plan_dir)), { whole, again } = await settled(ready, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map());
+  const back = await lastRun(state), { whole, again } = await settled(ready, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map());
   const none = (why: NotWhole): Step => { state.whole = { n: 0, from: 0, apart: {}, missed: [], written: [], result: 'none', why }; return { ...summary(state, []), message: `${whyNotWhole(why)}各份 Excel 照执行通过的样子交付` }; };
   // A workbook that never passed as a whole is not delivered, and the others run together without its cases.
   const members = ready.filter((c) => whole.has(c)), dirs = [...new Set(whole.values())];
@@ -2491,7 +2495,7 @@ export async function endWhole(state: PipelineState, open: Record<string, unknow
   const refused = end.refused === undefined ? undefined : await refusedCases(state, end.refused);
   if (refused && [...refused].every(([c, { workbook }]) => !workbook && run.written.includes(c.k))) return reopen(state, open, end.refused, g);
   const answer = end.unjudged === undefined ? undefined : await readJson(end.unjudged).catch(() => null), said = (end.said ?? (refused ? [...refused.values()][0]!.words : isRecord(answer) ? String(answer.said ?? '') : '')).slice(0, NOTE_CHARS);
-  const back = await latestReturns(roundDirectory(state.plan_dir)), why: NotWhole = end.cut ? { kind: 'cut', limit: jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null)) } : { kind: 'refused', said };
+  const back = await lastRun(state), why: NotWhole = end.cut ? { kind: 'cut', limit: jobSeconds(await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null)) } : { kind: 'refused', said };
   await leaveWhole(state, run.n > 1 || end.cut ? 'failed' : 'none', why, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map());
   return { ...summary(state, []), message: `${whyNotWhole(why)}${said ? `Hub 的答复：${said}` : ''}` };
 }
@@ -2759,7 +2763,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const sentBack = state.cases.filter(hasNextRound), here = state.cases.filter((c) => c.stage === 'ready' && inRun(c));
   // The batches of this round that are back have been on the devices: what passed there is not put at risk again, as after a round that came to its end. In a
   // delivery run that is a workbook that passed as a whole.
-  const back = await latestReturns(roundDirectory(state.plan_dir)), ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map();
+  const back = await lastRun(state), ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map();
   const passedNow = state.volume ? (await settled(here, ran)).whole : new Map(here.flatMap((c) => { const found = ran.get(c.autoid), dir = found ? (found.row.verdict === 'pass' ? found.dir : undefined) : c.passed_before; return dir === undefined ? [] : [[c, dir] as const]; }));
   const before = [...passedNow.keys()].filter((c) => c.passed_before !== undefined).length;
   // Nor is what failed there sent once more with the plan that failed: on 2026-12-24 two cases of 20756 ran again so, and failed again. It waits for the end of the round.
@@ -2872,7 +2876,7 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   const due = state.cases.filter((c) => c.stage === 'excluded' && (WAITS.has(c.stop_kind) || anew.includes(c))), ready = state.cases.filter((c) => c.stage === 'ready');
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再接着做`, '等待所有条目走完流水线后再试');
-  const back = await latestReturns(roundDirectory(state.plan_dir)), { whole, again } = await settled(ready, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map());
+  const back = await lastRun(state), { whole, again } = await settled(ready, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map());
   if (!due.length || again.length) return { ...summary(state, []), kept: true, message: due.length ? `还有 ${again.length} 条用例的自动化用例 Excel 没有整份通过，等着的 ${due.length} 条这次不接着做` : ruledNow.length ? `${ruledNow.length} 条用户已认定是设备的缺陷，不再重新编写（${ruledNow.map((c) => c.k).join('、')}）` : '没有等着接着做的用例' };
   let n = 1;
   while (existsSync(join(workRoot(state), `reopen-${n}`))) n++;
@@ -3162,7 +3166,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const ready = (c: CaseState): string => join('cases', c.k, 'ready', `${c.plan.index}.json`);
   const passed = new Set(state.cases.filter((c) => c.device_passed === true));
   // What the devices said of the round that is back and has not been reworked yet. The compile may have stopped before it was read.
-  const returned = await latestReturns(roundDirectory(state.plan_dir)), latest = returned === null ? null : await rowsOfRound(returned.dir), said = latest === null && !state.cases.some((c) => c.failed_in !== undefined) ? null : await withFailedBefore(state, latest ?? new Map());
+  const returned = await lastRun(state), latest = returned === null ? null : await rowsOfRound(returned.dir), said = latest === null && !state.cases.some((c) => c.failed_in !== undefined) ? null : await withFailedBefore(state, latest ?? new Map());
   const blamed = culprits([...(said ?? new Map()).values()].map((found) => found.row));
   const handedIn: CaseState[] = [], unread = new Set<CaseState>();
   const back: CaseState[] = [], recordBefore: CaseState[] = [], again = new Map<CaseState, FailedRun>();
