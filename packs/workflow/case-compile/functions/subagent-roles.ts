@@ -201,7 +201,7 @@ Write only the assigned record JSON file, then reply to the coordinator with one
 
 ## What the plan does
 
-1. It carries out the author's steps with the author's objects and values, and keeps each expected result as it is written.
+1. It carries out the author's steps with the author's objects and values, and keeps each expected result as it is written. Only the addresses of the author's environment give way to those of the test environment, and with them the password of a login to a service that is registered here, unless the login itself is what the case tests.
 2. An expected result can name several facts, such as a value, a number, a name, or that something does not happen. Each fact has one check that fails when the device did not do it. An audit looks for these checks, and for the author's conditions in the commands of the plan.
 3. The value that a check looks for comes from the author, the manual, the specification or the plan's own commands.
 4. What the steps need and the author does not say is set up before them: the conditions in the task, and what the manual of this build asks for. Where the case is about something that is missing, it stays missing.
