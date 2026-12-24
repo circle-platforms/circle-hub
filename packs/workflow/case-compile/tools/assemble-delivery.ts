@@ -73,8 +73,8 @@ const lastOwnLine = (texts: readonly string[]): string | undefined => {
 };
 /** Why a case ended without a result, for the people who read the report. A state of an earlier pack left a case out with what a tool had said; that stands in delivery.json. */
 const stopReason = (c: CaseView): string => clipText(plainWords(c.excluded !== undefined && c.excluded !== c.stopped ? c.excluded : stopWords(c.stop_kind, c.stopped)), REASON_CHARS);
-/** A case without device output: `sent` is how many of its runs a round's returns list, whatever the runner did with them. */
-function noOutputNote(c: CaseView, sent: number): CaseNote {
+/** A case without device output: `sent` is how many of its runs a round's returns list, whatever the runner did with them. `over`: the compile has used up its delivery runs, and no launch takes a case up again. */
+function noOutputNote(c: CaseView, sent: number, over: boolean): CaseNote {
   const reason = stopReason(c);
   if (sent > 0) return {
     judged: `没有得出结论：这条测试用例写好了并交付测试执行 ${sent} 次，都没有交回设备输出。最后停下的原因（取自编译流水线的记录）：${reason}`,
@@ -84,7 +84,7 @@ function noOutputNote(c: CaseView, sent: number): CaseNote {
   if (WAITS.has(c.stop_kind)) return {
     judged: `没有得出结论：${reason}。没有测试执行。`,
     cause: `没有测试执行：${reason}`,
-    remedy: '做完的内容都留着：原因消除后，在同一个工作目录里再启动一次编译，这一条从停下的地方接着做。',
+    remedy: over ? '这次编译的交付用测试执行次数已经用完，再启动也不会接着做这一条。还需要它时，请换一个工作目录单独编译这一条。' : '做完的内容都留着：原因消除后，在同一个工作目录里再启动一次编译，这一条从停下的地方接着做。',
   };
   return {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${reason}`,
@@ -190,7 +190,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
       sent++; if (ran.row.not_executed === undefined) last ??= ran.row;
       if (!texts.length) texts = await deviceOutputs(ran.dir, autoid);
     }
-    if (!texts.length) { candidates.push({ autoid, source: 'pipeline', note: noOutputNote(c, sent) }); continue; }
+    if (!texts.length) { candidates.push({ autoid, source: 'pipeline', note: noOutputNote(c, sent, state.volume?.result === 'failed') }); continue; }
     // A case that passed and left the compile afterwards says why it left, and not that its workbook did not pass.
     const passed = last?.verdict === 'pass', leftOut = passed && c.stage === 'excluded' ? stopReason(c) : undefined;
     const evidence = lastOwnLine(texts);

@@ -92,7 +92,7 @@ export interface CaseState {
   /** Where a text that the plan expects to be absent has stood in the answers other cases got (output-trial.ts): the auditor of the plan is told so beside its brief, whose digest does not know it. */
   absent_seen?: string[];
   run_index?: string;
-  /** What the next subagent of the case is told beside its task. What a writer is told stays until one has left something new, for a writer that left nothing has made no use of it. */
+  /** What the next subagent of the case is told beside its task. What a recomposer is told stays until the Hub has its record, and what a writer is told until one has left something new: one that left nothing has made no use of it. */
   carry?: string;
   /** How the last writer ended where it left nothing new: the next one is told so, before `carry`. */
   left_nothing?: string;
@@ -158,6 +158,10 @@ export interface CaseState {
   audit_rounds?: number;
   /** The case is left out (stage 'excluded') of the round the compile is at and not of the compile: the next round has it written again. */
   next_round?: true;
+  /** The case was given out again after a call that brought no answer, and none has brought one since. */
+  taken_up?: true;
+  /** No round of the others is to come that the case could go along with, nor their first delivery run: it waits until they are delivered. */
+  waits_to_end?: true;
   /** Rounds in which no writer left a new plan that the checks take, so that the case did not run. They use up its rounds too. */
   unwritten_rounds?: number;
   /** The round, as the number of rounds before it, in which the case went to one more writer because the one before had left no plan the checks take. */
@@ -418,7 +422,7 @@ async function dispatchRecompose(state: PipelineState, c: CaseState, gates: Pick
   if (previous !== undefined) c.carry = previous;
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'recompose', '--case', c.autoid, '--brief', join(state.recompose_dir, 'items', `${c.recompose.index}.json`), '--out', join(state.records_dir, `${c.recompose.index}.json`), '--task-file', join('tasks', 'recompose', `${c.k}-${attempt}.md`), '--run', state.recompose_dir, ...(note ? ['--note', note] : [])]);
   if (brief.code !== 0) throw new Error(`生成重组任务失败（${c.autoid}）：${words(brief)}`);
-  c.stage = 'recomposing'; c.attempts.recompose = attempt; delete c.carry; delete c.pending; delete c.record_asked;
+  c.stage = 'recomposing'; c.attempts.recompose = attempt; delete c.pending; delete c.record_asked;
   return (c.action = taskFor(c, 'recompose', RECOMPOSER, brief.stdout.trim()));
 }
 /**
@@ -946,7 +950,7 @@ async function acceptRecomposition(state: PipelineState, c: CaseState): Promise<
   const submitted = await submittedRecord(state, c);
   if (!submitted || await incompatibleScope(state, c, submitted.file) || !(await keepAccepted(state, c, submitted.bytes))) return false;
   c.stage = 'accepted'; c.record_accepted = true;
-  delete c.pending; delete c.stopped; delete c.stop_kind; delete c.carry; delete c.hand_in; delete c.record_asked;
+  delete c.pending; delete c.stopped; delete c.stop_kind; delete c.carry; delete c.hand_in; delete c.record_asked; delete c.taken_up;
   return true;
 }
 
@@ -1671,6 +1675,7 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false): 
   const file = writerFile(c), found = await writerPlan(file).catch(() => undefined), bytes = found?.bytes ?? null;
   const asFound = c.draft_sha256 === undefined ? undefined : (bytes ? digestOf(bytes) : '') === c.draft_sha256;
   if (asFound === false) { delete c.audit_note; delete c.audit_before; }
+  if (notReturned === undefined || asFound === false) delete c.taken_up;
   const nothing = (reason: string, forWriter: string): 'nothing' => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
   const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan file as it was' : 'wrote no plan file';
   if (notReturned !== undefined) {
@@ -1769,6 +1774,7 @@ export function stopCase(state: PipelineState, which: string, reason: string): S
   if (!reason.trim()) throw new CallFailure('invalid_parameters', '--reason 收到空值', '写出本次实际失败事实');
   const kind: StopKind = c.stage === 'recomposing' ? 'recompose_unanswered' : c.stage === 'writing' ? 'write_unanswered' : c.stage === 'auditing' ? 'audit_unanswered' : 'hub_refused';
   if (c.stage === 'recomposing') c.record_accepted = false;
+  if (state.volume) c.waits_to_end = true; else delete c.waits_to_end;
   stop(c, reason.trim(), kind);
   return summary(state, []);
 }
@@ -2005,17 +2011,39 @@ const exclude = (c: CaseState, why: string) => { c.stage = 'excluded'; c.exclude
  */
 const NO_RUN = new Map<StopKind | undefined, string>([['audit_refused', '没有通过独立审核'], ['plan_missing', '没有写出新计划'], ['plan_refused', '没有通过检查']]);
 const endsRound = (c: CaseState): boolean => c.stage === 'stopped' && NO_RUN.has(c.stop_kind);
-const hasNextRound = (c: CaseState): boolean => endsRound(c) && usedRounds(c) + 1 < MAX_ROUNDS;
+const roundLeft = (c: CaseState): boolean => endsRound(c) && usedRounds(c) + 1 < MAX_ROUNDS;
+/**
+ * The call of the recomposer or the writer of a case brought no answer. That says nothing of the case and uses none of its rounds. It is not sent for again in the round: it goes along with the next round of the
+ * others, and where there is none it gets one by itself, once, before the first delivery run. Kept until every workbook of the others had passed, such a case was never taken up where these used up their delivery runs.
+ */
+const UNSETTLED: ReadonlySet<StopKind | undefined> = new Set<StopKind>(['recompose_unanswered', 'write_unanswered']);
+const goesAlong = (c: CaseState, cases: readonly CaseState[]): boolean => c.stage === 'stopped' && UNSETTLED.has(c.stop_kind) && !c.waits_to_end &&
+  cases.some((one) => roundLeft(one) || one.stage === 'ready' && (inRun(one) || !c.taken_up));
+/**
+ * Before a round is reworked or opened anew. Where the workbooks of all the others have passed as a whole they need no other run, and nobody is there for such a case to go along with: it is taken up when that is
+ * settled, in a workbook of its own (takeUp), and theirs are not run once more with it.
+ */
+async function waitsForWhole(state: PipelineState): Promise<void> {
+  const due = state.cases.filter((c) => UNSETTLED.has(c.stop_kind) && (c.stage === 'stopped' || c.next_round)), others = state.cases.filter((c) => c.stage === 'ready');
+  if (!due.length || !others.length || state.cases.some((c) => roundLeft(c) || c.next_round && !due.includes(c))) return;
+  const back = await latestReturns(roundDirectory(state.plan_dir));
+  if ((await settled(others, back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map())).again.length) return;
+  for (const c of due) { c.waits_to_end = true; delete c.next_round; }
+}
+/** Whether a case that stopped is written again in the next round. Taken by a filter of all the cases. */
+const hasNextRound = (c: CaseState, _at: number, cases: readonly CaseState[]): boolean => roundLeft(c) || goesAlong(c, cases);
 const countRound = (c: CaseState): void => { const ended = c.stop_kind === 'audit_refused' ? 'audit_rounds' : 'unwritten_rounds'; c[ended] = (c[ended] ?? 0) + 1; };
 /** Such cases as a message names them, by what ended their round. */
-const withoutRun = (cases: readonly CaseState[]): string => [...NO_RUN]
+const withoutRun = (cases: readonly CaseState[]): string => ([...NO_RUN, ['recompose_unanswered', '重组没有得到回答'], ['write_unanswered', '编写没有得到回答']] as const)
   .map(([kind, why]) => [why, cases.filter((c) => c.stop_kind === kind)] as const).filter(([, rows]) => rows.length).map(([why, rows]) => `${why}的 ${rows.length} 条（${rows.map((c) => c.k).join('、')}）`).join('、');
 /** Such a case in its next round. `carry` is what its new writer is told; the one rewrite after an audit and the one further writer of a round are open again. */
 function beginNextRound(c: CaseState): void {
-  const sentBack = c.stop_kind === 'audit_refused';
-  countRound(c);
-  (c.review ??= []).push(sentBack ? `场景保真：上一轮的计划没有通过独立审核，这一轮带着退回原因重新编写（${itsEnd(c.audit_refusal ?? '见此前的复核记录', NOTE_CHARS)}）` : `编写：上一轮${c.stop_kind === 'plan_refused' ? '写好的计划没有通过检查' : '没有写出新的计划'}，这一轮重新编写`);
-  c.stage = 'accepted';
+  if (UNSETTLED.has(c.stop_kind)) c.taken_up = true;
+  else {
+    countRound(c);
+    (c.review ??= []).push(c.stop_kind === 'audit_refused' ? `场景保真：上一轮的计划没有通过独立审核，这一轮带着退回原因重新编写（${itsEnd(c.audit_refusal ?? '见此前的复核记录', NOTE_CHARS)}）` : `编写：上一轮${c.stop_kind === 'plan_refused' ? '写好的计划没有通过检查' : '没有写出新的计划'}，这一轮重新编写`);
+  }
+  c.stage = c.stop_kind === 'recompose_unanswered' ? 'queued' : 'accepted';
   delete c.next_round; delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.audit_rewrite; delete c.write_again;
 }
 type Ran = Awaited<ReturnType<typeof deviceRows>>;
@@ -2565,8 +2593,8 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   delete state.volume;
   for (const c of due) {
     const kind = c.stop_kind, record = kind === 'record_unjudged' || kind === 'record_unanswered' ? await readSubmittedFileBytes(deferredFile(state, c), 'file').catch(() => null) : null;
-    delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.hand_in;
-    if (kind !== 'write_unanswered') delete c.carry;
+    delete c.excluded; delete c.stopped; delete c.stop_kind; delete c.hand_in; delete c.next_round;
+    if (UNSETTLED.has(kind)) c.taken_up = true; else delete c.carry;
     if (plans.includes(c)) c.stage = 'ready';
     else if (kind === 'write_unanswered') c.stage = 'accepted';
     else if (auditOpen(kind)) { c.stage = 'accepted'; if (!handedIn.includes(c)) c.attempts.write = 0; }
@@ -3527,6 +3555,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
     if (command === 'rework') {
       const a = parseCliOptions(rest, { state: true, open: true, returns: true, notes: false, hub: true, plumb: false }, "pipeline.ts rework --state <文件> --open <这一轮的 open-compile 文件> --returns <测试执行回传目录> [--notes <失败分析目录>] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
       const { state, gates } = await serviceState(a);
+      await waitsForWhole(state);
       return reply(a.state, state, await rework(state, (await readJson(a.open)) as Record<string, unknown>, a.returns, a.notes, gates));
     }
     if (command === 'apart') {
@@ -3538,6 +3567,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const a = parseCliOptions(rest, { state: true, open: true, refused: false, waiting: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts reopen --state <文件> --open <这一轮的 open-compile 文件> [--refused <合并工具写的 refused.json> | --waiting yes [--booking <test-bed 运行号> [--booking-acquired yes]]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
       if (a.waiting !== undefined && (a.waiting !== 'yes' || a.refused !== undefined)) throw new CallFailure('invalid_parameters', `--waiting 收到 ${a.waiting.slice(0, 40)}${a.refused === undefined ? '' : '，同时写了 --refused'}，只能写 yes，也不和 --refused 一起写`, '写 --waiting yes，或不写这个选项');
       const { state, gates } = await serviceState(a), open = (await readJson(a.open)) as Record<string, unknown>;
+      if (a.waiting === undefined) await waitsForWhole(state);
       return reply(a.state, state, a.waiting === undefined ? await reopen(state, open, a.refused, gates) : await takeUp(state, open, a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}, gates));
     }
     if (command === 'renew') {

@@ -621,6 +621,13 @@ test('an analysis that got no answer is not recorded as made: a round in which n
   const part = await makeWorld({ cases: 2, verdict: (r) => (r < 2 ? 'fail' : 'pass'), refuses: (agentType, label) => (agentType === 'failure-attribution:failure-attributor' && label.startsWith('失败分析 01') ? '合成：没有回答' : undefined) });
   assert.equal((await part.run(startArgs())).status, 'done');
   assert.deepEqual(['00', '01'].map((k) => existsSync(join('notes', `${k}.json`))), [true, false]);
+  // A single one that is all the launch has sent for stops it too, and the reason does not name the model service as the cause: a user may have stopped it.
+  let cut = true, off = false;
+  const single = await makeWorld({ cases: 1, verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? null : undefined), intercept: (tool, argv) => { off ||= cut && tool === 'task-brief.ts' && argv.includes('attribution'); return off ? Promise.reject(new Error('合成：客户端停下了')) : undefined; } });
+  assert.equal((await single.run(startArgs())).status, 'stopped');
+  cut = false; off = false;
+  assert.equal((await single.run(startArgs())).reason, '暂时不可用：失败分析 00 的子代理没有交回结果。这次启动先停下。再启动 compile-flow（参数不变），它会补做这条分析；如果是模型服务出错，请等服务恢复后再启动。');
+  assert.deepEqual([(await single.run(startArgs())).status, existsSync(join('notes', '00.json'))], ['done', true]);
   // The only analyst of a round says nothing of the model service where others were answered in the launch: the case goes to its rework, and its writer is told of no analysis.
   const alone = await makeWorld({ cases: 1, verdict: (r) => (r < 2 ? 'fail' : 'pass'), refuses: (agentType) => (agentType === 'failure-attribution:failure-attributor' ? '合成：没有回答' : undefined) });
   assert.equal((await alone.run(startArgs())).status, 'done');
@@ -1962,11 +1969,11 @@ test('a recomposer, a writer, an auditor and an analyst whose call brings no ans
     assert.deepEqual([done.status, stages(), done.excluded, [...new Set(merged(w).flat())].sort()], ['done', Array(6).fill('ready'), [], [0, 1, 2, 3, 4, 5]], said + ': ' + String(done.reason ?? ''));
     assert.deepEqual(twice(sent), [], said);
     const count = (name: string): number => sent.filter((one) => one.endsWith(' ' + name)).length;
-    assert.deepEqual(each.map(count), each.map((name) => (names.includes(name) && !name.startsWith('失败分析') ? 2 : 1)), said + ': once in its round and once when the others have ended, and an analysis is not made up for');
-    // The first workbook has whoever was ready, and what waited runs by itself when the others have passed.
-    const waited = names.filter((name) => !name.startsWith('失败分析')).map((name) => name.slice(-1));
-    assert.equal(workbooks(w)[0], ['0', '1', '2', '3', '4', '5'].filter((k) => !waited.includes(k)).join(''), said);
-    assert.equal(workbooks(w).some((cases) => cases === waited.join('')), waited.length > 0, said + ': ' + workbooks(w).join(', '));
+    assert.deepEqual(each.map(count), each.map((name) => (names.includes(name) && !name.startsWith('失败分析') ? 2 : 1)), said + ': once in its round and once after it, and an analysis is not made up for');
+    // The first workbook has whoever was ready. A case without its record or its plan goes along with what failed, and a finished plan that waits for its audit runs by itself when the others have passed.
+    const waited = (...kinds: string[]): string[] => names.filter((name) => kinds.some((kind) => name.startsWith(kind))).map((name) => name.slice(-1)), along = waited('重组', '编写'), alone = waited('审计');
+    assert.deepEqual(workbooks(w).slice(0, 2), [['0', '1', '2', '3', '4', '5'].filter((k) => !along.includes(k) && !alone.includes(k)), ['0', '4', ...along].sort()].map((cases) => cases.join('')), said);
+    assert.equal(workbooks(w).some((cases) => cases === alone.join('')), alone.length > 0, said + ': ' + workbooks(w).join(', '));
     for (const n of [1, 2, 3]) { const { device_rounds, audit_rounds, unwritten_rounds, stop_kind } = caseOf(n); assert.deepEqual([device_rounds, audit_rounds, unwritten_rounds, stop_kind], [undefined, undefined, undefined, undefined], said); }
     // The writer of the case without an analysis is given the run it failed in, and is told of no analysis.
     const rework = writersOf(w, 4)[1]!;
@@ -1995,9 +2002,11 @@ test('a model service that answers nobody stops the launch and takes no case out
   assert.match(String(first.reason), CATEGORY_RE);
   assert.match(String(first.reason), /^暂时不可用：6 个子代理都没有得到回答（重组 0\d 的子代理调用结束：合成：模型服务没有应答）。等模型服务恢复后再启动 compile-flow/);
   assert.equal(w.logs.filter((line) => line.includes('的子代理调用结束')).length, 6);
-  // Two cases have not had their turn, so there is nothing to go on with: it stops again.
-  assert.equal((await w.run(startArgs())).status, 'stopped');
-  assert.deepEqual([stages(), inPipeline(w.commands, 'stop-case').length, inPipeline(w.commands, 'stop').length], [[...Array(6).fill('recomposing'), 'queued', 'queued'], 0, 0]);
+  assert.deepEqual([stages(), inPipeline(w.commands, 'stop-case').length], [[...Array(6).fill('recomposing'), 'queued', 'queued'], 0]);
+  // Two cases have not had their turn. The six bring no answer again and leave them their places, and with nothing to go on with it stops again. All eight wait, and none has left.
+  const second = await w.run(startArgs());
+  assert.match(String(second.reason), /^暂时不可用：没有可以交付的用例，其中 8 条还没有得到回答或判断（用例重组没有得到模型的回答）。原因消除后再启动 compile-flow/);
+  assert.deepEqual([stages(), w.logs.filter((line) => line.includes('的子代理调用结束')).length, inPipeline(w.commands, 'stop').length], [Array(8).fill('excluded'), 6 + 8, 0]);
   down = false;
   const done = await w.run(startArgs());
   assert.deepEqual([done.status, stages()], ['done', Array(8).fill('ready')], String(done.reason ?? ''));
@@ -2011,7 +2020,7 @@ test('a model service that answers nobody stops the launch and takes no case out
       if (label.startsWith('审计')) verdict(label);
       return true;
     } }), stopped = await later.run(startArgs());
-    assert.match(String(stopped.reason), new RegExp(`^暂时不可用：${cases} 个子代理都没有得到回答（`));
+    assert.match(String(stopped.reason), new RegExp(cases > 1 ? `^暂时不可用：${cases} 个子代理都没有得到回答（` : `^暂时不可用：${kind} 00 的子代理没有交回结果。`));
     assert.deepEqual([stages(), asked, inPipeline(later.commands, 'stop-case').length], [Array(cases).fill(stage), cases, 0]);
     broken = false;
     assert.equal((await later.run(startArgs())).status, 'done');
@@ -2052,7 +2061,7 @@ test('an audit that was not made, or left no verdict that can be used, ends no c
   }
 });
 
-test('a case whose subagent is never answered holds nothing back and ends no launch without the others: it is sent for once in the round and once when the others have ended, and once by every later launch', async () => {
+test('a case whose subagent is never answered holds nothing back and ends no launch without the others: it is sent for once in the round and once after it, and once by every later launch', async () => {
   for (const name of ['重组 01', '编写 01', '审计 01']) {
     const { sent, options } = unanswering({ [name]: 99 }), kind = { 重组: 'recompose_unanswered', 编写: 'write_unanswered', 审计: 'audit_unanswered' }[name.split(' ')[0] as '重组' | '编写' | '审计'];
     const w = await makeWorld({ cases: 2, ...delivers, ...options }), done = await w.run(startArgs()), count = (): number => sent.filter((one) => one.endsWith(name)).length;
@@ -2065,7 +2074,7 @@ test('a case whose subagent is never answered holds nothing back and ends no lau
   // Alone in its compile there is nothing else to go on with: the launch stops where the case stands, once, and says so. When it brings no answer in the next launch either, the case waits like any other.
   for (const [name, stage] of [['重组 00', 'recomposing'], ['编写 00', 'writing'], ['审计 00', 'auditing']] as const) {
     const { sent, options } = unanswering({ [name]: 3 }), w = await makeWorld({ cases: 1, ...delivers, ...options }), count = (): number => sent.filter((one) => one.endsWith(name)).length;
-    assert.match(String((await w.run(startArgs())).reason), new RegExp(`^暂时不可用：1 个子代理都没有得到回答（${name} 的子代理没有交回结果）。等模型服务恢复后再启动 compile-flow`));
+    assert.match(String((await w.run(startArgs())).reason), new RegExp(`^暂时不可用：${name} 的子代理没有交回结果。没有别的用例可以接着做，这次启动先停下。再启动 compile-flow（参数不变），它会为这条用例重新派出子代理；如果是模型服务出错，请等服务恢复后再启动。$`));
     assert.deepEqual([stages(), count()], [[stage], 1]);
     assert.match(String((await w.run(startArgs())).reason), /^暂时不可用：没有可以交付的用例，其中 1 条还没有得到回答或判断（.*）。原因消除后再启动 compile-flow/);
     assert.deepEqual([stages(), count()], [['excluded'], 2]);
@@ -2073,6 +2082,73 @@ test('a case whose subagent is never answered holds nothing back and ends no lau
     const done = await w.run(startArgs());
     assert.deepEqual([done.status, stages(), count(), w.deviceRuns.n], ['done', ['ready'], 4, 1], String(done.reason ?? ''));
   }
+});
+
+// From a review of 24 December 2026. With as many such cases as there are places every launch gave the places to the same ones and stopped, and the others were never sent for.
+test('cases that never bring an answer hold no launch up for good: as many as there are places stop it once, and the next launch gives their places to the others', async () => {
+  const places = process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS;
+  process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = '2';
+  try {
+    for (const [never, first] of [[['编写 02', '编写 03'], '编写 02'], [['重组 00', '重组 01'], '重组 00']] as const) {
+      const { sent, options } = unanswering(Object.fromEntries(never.map((name) => [name, 99])));
+      const w = await makeWorld({ cases: 8, ...delivers, ...options }), stopped = await w.run(startArgs());
+      assert.ok(String(stopped.reason).startsWith('暂时不可用：2 个子代理都没有得到回答（' + first + ' 的子代理没有交回结果）。等模型服务恢复后'), String(stopped.reason));
+      const begun = sent.length, done = await w.run(startArgs()), left = never.map((name) => name.slice(-1));
+      assert.deepEqual([done.status, stages().filter((stage) => stage === 'ready').length, numbersOf((done.excluded as Array<{ autoid: string }>).map((row) => row.autoid))], ['done', 6, left], String(done.reason ?? ''));
+      assert.deepEqual([twice(sent.slice(begun)), never.map((name) => sent.slice(begun).filter((one) => one.endsWith(' ' + name)).length), workbooks(w)], [[], [2, 2], [['0', '1', '2', '3', '4', '5', '6', '7'].filter((k) => !left.includes(k)).join('')]]);
+    }
+    // An outage that lasts loses no case and no round, however often the compile is started in it.
+    let launch = 0;
+    const w = await makeWorld({ cases: 5, ends: (label) => !(launch < 4 && label.startsWith('编写')) });
+    for (launch = 1; launch < 4; launch++) assert.equal((await w.run(startArgs())).status, 'stopped');
+    assert.deepEqual([(await w.run(startArgs())).status, stages(), [0, 1, 2, 3, 4].map((n) => caseOf(n).unwritten_rounds)], ['done', Array(5).fill('ready'), Array(5).fill(undefined)]);
+  } finally { process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = places; }
+});
+
+// The rest of a round is opened anew where one of its cases stops, and then the round has another folder. What had failed in an early batch was analysed a second time there, whether its analyst had given no
+// answer or one that was not taken.
+test('a run of a case is analysed once in a launch, also where the rest of its round is opened anew after its analyst gave no answer or none that could be taken', async () => {
+  for (const answer of [null, '合成：没有结构的回答']) {
+    let analysed = 0, refused = 0;
+    const w = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(0) ? 'fail' : 'pass'), attributor: () => { analysed++; return answer; },
+      ends: async (label, start) => { if (/^编写 0[23]/.test(label) && start === 1) while (!analysed) await new Promise((done) => setTimeout(done, 1)); return true; },
+      gate: (tool, args) => (tool === 'check-plan.ts' && args.join(' ').includes(join('cases', '03')) && ++refused <= 2 ? { code: 65, stdout: '{"ok":false}', stderr: '' } : undefined) }), done = await w.run(startArgs());
+    assert.deepEqual([done.status, stages(), analysisAsks(w.started), w.totals.失败分析], ['done', Array(4).fill('ready'), ['00'], 1], String(done.reason ?? ''));
+    assert.ok(leftOutOf(w).length > 1, 'the round was opened anew');
+  }
+});
+
+// Until the review such a case was taken up only when every workbook of the others had passed. Where these used up their delivery runs that never came, and no later launch sent for it.
+test('a case whose writer brought no answer is written before the first run for delivery: along with the next round of the others, else in a round of its own; without a delivery run to come it runs by itself', async () => {
+  const wrote = (k: string) => (label: string, start: number) => !(label.startsWith('编写 ' + k) && start === 1);
+  // A workbook of the others fails in every delivery run, each time for another case.
+  const failing = await makeWorld({ cases: 9, ends: wrote('01'), verdict: (run, autoid) => (autoid === autoidOf(run === 1 ? 2 : run < 3 ? -1 : 3 + (run % 6)) ? 'fail' : 'pass') }), done = await failing.run(startArgs());
+  assert.deepEqual([done.status, workbooks(failing).slice(0, 2), caseOf(1).stage, caseOf(1).unwritten_rounds, writersOf(failing, 1).length], ['done', ['02345678', '12'], 'ready', undefined, 2], String(done.reason ?? ''));
+  // It failed in the first round and is the only one of the second. The others wait for their run as a whole.
+  const second = await makeWorld({ cases: 3, verdict: (run, autoid) => (run === 1 && autoid === autoidOf(1) ? 'fail' : 'pass'), ends: (label, start) => !(label.startsWith('编写 01') && start === 2) });
+  assert.deepEqual([(await second.run(startArgs())).status, workbooks(second), caseOf(1).device_rounds, caseOf(1).unwritten_rounds], ['done', ['012', '1', '012'], 1, undefined]);
+  // The others have passed as a whole: they do not run again for it.
+  const whole = await makeWorld({ cases: 3, ends: wrote('01') });
+  assert.deepEqual([(await whole.run(startArgs())).status, workbooks(whole), whole.deviceRuns.n], ['done', ['02', '1'], 2]);
+});
+
+test('where the delivery runs are used up no launch takes a case up again, and the report says so instead of asking for another start', async () => {
+  const never = await makeWorld({ cases: 24, ends: (label) => !label.startsWith('编写 01'), verdict: (run, autoid) => (autoid === autoidOf(run === 1 ? 2 : 3 + (run - 2) % 20) ? 'fail' : 'pass') });
+  assert.equal((await never.run(startArgs())).status, 'done');
+  const remedy = (): string => (never.delivered.at(-1)!.notes.cases as Record<string, { remedy: string }>)[autoidOf(1)]!.remedy, sent = labelsOf(never, '编写 01');
+  assert.deepEqual([readJson('pipeline.json').volume.result, caseOf(1).stop_kind, remedy()], ['failed', 'write_unanswered', '这次编译的交付用测试执行次数已经用完，再启动也不会接着做这一条。还需要它时，请换一个工作目录单独编译这一条。']);
+  assert.deepEqual([(await never.run(startArgs())).status, labelsOf(never, '编写 01')], ['done', sent]);
+  // As long as the others pass as a whole the next launch goes on with it.
+  const kept = await makeWorld({ cases: 2, ends: (label) => !label.startsWith('编写 01') });
+  await kept.run(startArgs());
+  assert.match((kept.delivered.at(-1)!.notes.cases as Record<string, { remedy: string }>)[autoidOf(1)]!.remedy, /在同一个工作目录里再启动一次编译，这一条从停下的地方接着做。$/);
+});
+
+test('one call without an answer does not stop a launch in which another case has its next round: both are written in it', async () => {
+  let refused = 0;
+  const w = await makeWorld({ cases: 2, gate: (tool, args) => (tool === 'check-plan.ts' && args.join(' ').includes(join('cases', '00')) && ++refused <= 2 ? { code: 65, stdout: '{"ok":false}', stderr: '' } : undefined),
+    ends: async (label, start) => { if (!label.startsWith('编写 01') || start > 1) return true; while (stages()[0] !== 'stopped') await new Promise((done) => setTimeout(done, 1)); return false; } }), done = await w.run(startArgs());
+  assert.deepEqual([done.status, workbooks(w), caseOf(0).unwritten_rounds, caseOf(1).unwritten_rounds, writersOf(w, 1).length], ['done', ['01'], 1, undefined, 2], String(done.reason ?? ''));
 });
 
 // Matrix row 396: the log named each of them, and the last reply none.

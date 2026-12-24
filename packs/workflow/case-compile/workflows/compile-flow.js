@@ -78,6 +78,8 @@ const WRITER_SCHEMA = {
   },
 }
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
+// After one call without an answer: a user may have stopped it, or it used up its requests, and the model service need not be the reason.
+const afterOne = (does) => '再启动 compile-flow（参数不变），它' + does + '；如果是模型服务出错，请等服务恢复后再启动'
 const DELIVERY_NEXT = '逐条补齐后' + again + '；交付会写入新的目录，已写出的这个目录不代表收尾完成，测试环境的预订也还没有释放'
 
 const given = args ?? {}
@@ -303,9 +305,9 @@ async function writeLoop(g, told) {
   const start = (step) => { for (const action of step.actions ?? []) launch(action); totals(step); return step }
   const place = (at) => JSON.stringify([at.queued, at.ready.length, at.stopped.length, at.pending])
   // A call that brought no answer says nothing of the case. Nobody is sent for it a second time in the round: the case stays at its stage, and holds its place until another subagent was answered after it
-  // (`since`). Then it is put aside with what is finished of it, and is taken up when the others have ended (reopen_waiting) or by the next launch.
+  // (`since`). Then it is put aside with what is finished of it. It goes along with the next round, or is taken up when the others have ended (reopen_waiting) or by the next launch.
   const silent = new Map()
-  const putAside = async (label) => { const { fact } = silent.get(label); silent.delete(label); const step = await pipeline('stop-case ' + stateArg + ' --case ' + q(label.split(' ')[1]) + ' --reason ' + q(safe(fact)), '记录子代理结束 ' + label); told(step); return step }
+  const putAside = async (label) => { const { fact } = silent.get(label), k = label.split(' ')[1]; silent.delete(label); g.unanswered[k] = (g.unanswered[k] ?? 0) + 1; const step = await pipeline('stop-case ' + stateArg + ' --case ' + q(k) + ' --reason ' + q(safe(fact)), '记录子代理结束 ' + label); told(step); return step }
   let step = start(await run('resume ' + stateArg, 'resume'))
   for (;;) {
     for (const [label, { since }] of [...silent]) if (answered > since) step = await putAside(label)
@@ -339,15 +341,18 @@ async function writeLoop(g, told) {
     }
     if (!silent.size) break
     // Nobody is at work, and nobody was answered after these. Several calls in a row without an answer are the model service, where others wait for a place or nobody was answered in the whole launch: the
-    // launch stops, and takes nothing out of the round. So it does where nothing else is left to go on with. The next one sends for them. It stops as often as others wait for their turn, else once for a round,
-    // and never for the cases that waited and were taken up once more: the others are done and are delivered.
-    const key = idemKey(g.pos.state.round_dir, 'subagents_unanswered', 'all'), nobody = inARow > 1 && (step.queued > 0 || !answered), alone = !step.queued && !step.ready.length
-    if (!g.waitingAsked && (nobody && step.queued || (nobody || alone) && !Object.hasOwn(g.cp.idempotency, key))) {
-      g.cp.idempotency[key] = String(silent.size)
+    // launch stops, and takes nothing out of the round. So it does where nothing else is left to go on with. The next one sends for them. While others wait for their turn a launch stops once for a case in a
+    // round: one that brings no answer in the next launch either gives its place to them, or the same few cases would hold every launch up. Else it stops once for a round, and never for the cases that waited
+    // and were taken up once more: the others are done and are delivered.
+    const key = idemKey(g.pos.state.round_dir, 'subagents_unanswered', 'all'), nobody = inARow > 1 && (step.queued > 0 || !answered), alone = !step.queued && !step.ready.length && !step.stopped.length
+    const before = Object.hasOwn(g.cp.idempotency, key) ? g.cp.idempotency[key].split('、') : null, labels = [...silent.keys()], stoppedFor = before !== null && (!step.queued || labels.every((label) => before.includes(label)))
+    if (!g.waitingAsked && (nobody || alone) && !stoppedFor) {
+      g.cp.idempotency[key] = [...new Set([...(before ?? []), ...labels])].join('、')
       await saveCheckpoint(g.cp); g.dirty = false
-      throw failure(WORD.unavailable, inARow + ' 个子代理都没有得到回答（' + clip([...silent.values()][0].fact, 300) + '）', '等模型服务恢复后' + again + '，它会重新派出这些子代理')
+      const fact = clip(silent.get(labels[0]).fact, 300)
+      throw inARow > 1 ? failure(WORD.unavailable, inARow + ' 个子代理都没有得到回答（' + fact + '）', '等模型服务恢复后' + again + '，它会重新派出这些子代理') : failure(WORD.unavailable, fact, afterOne('会为这条用例重新派出子代理'), '没有别的用例可以接着做，这次启动先停下。')
     }
-    if (nobody || alone) g.waitingAsked = true
+    if ((nobody || alone) && !step.queued) g.waitingAsked = true
     for (const label of [...silent.keys()]) step = await putAside(label)
   }
   const { actions, ...result } = step
@@ -497,11 +502,12 @@ const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split
 /** `meanwhile`: others are still written. Whether the model service answers nobody is then left for the end of the round, which stops the launch. */
 async function analyze(g, s, rows, meanwhile = false) {
   phase('失败分析')
-  // Of the round, in this launch: the analyses that got no answer, and how many subagents had been answered when analysts were last sent. One is sent once in a round, while others are written or at its end.
-  const round = (g.analyses[s.round_dir] ??= { silent: new Map(), before: answered })
+  // Of this launch: the analyses that got no answer, and how many subagents had been answered when analysts were last sent. One is sent once for a run of a case, while others are written or at the end of the
+  // round. It is known by the folder that run came back in: the rest of a round can be opened anew in another folder meanwhile.
+  const { silent: unanswered } = g.analyses, ranIn = r => r.returns.replace(/\/?[^/]+$/, '') || '.', ofRun = r => r.returns + ':' + r.index
   const kept = new Set(), ASK = 'failure-attribution:failure-attributor'
-  const noteKey = r => idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))
-  const unavailableKey = r => idemKey(s.round_dir, 'analysis_unavailable', r.index + ':' + (r.prior.length + 1))
+  const noteKey = r => idemKey(ranIn(r), 'note', r.index + ':' + (r.prior.length + 1))
+  const unavailableKey = r => idemKey(ranIn(r), 'analysis_unavailable', r.index + ':' + (r.prior.length + 1))
   // The log is for people. What a tool said is kept in the checkpoint, and the log names that file: the tools a model runs too say it in English.
   const rememberUnavailable = async (r, fact, said) => {
     g.cp.idempotency[unavailableKey(r)] = said === undefined ? fact : fact + '：' + said
@@ -509,7 +515,7 @@ async function analyze(g, s, rows, meanwhile = false) {
     await saveCheckpoint(g.cp)
     g.dirty = false
   }
-  const todo = rows.filter(r => !round.silent.has(r.index) && !Object.hasOwn(g.cp.idempotency, noteKey(r)) && !Object.hasOwn(g.cp.idempotency, unavailableKey(r)))
+  const todo = rows.filter(r => !unanswered.has(ofRun(r)) && !Object.hasOwn(g.cp.idempotency, noteKey(r)) && !Object.hasOwn(g.cp.idempotency, unavailableKey(r)))
   const tasks = []
   for (const r of todo) {
     const n = r.prior.length + 1
@@ -533,7 +539,7 @@ async function analyze(g, s, rows, meanwhile = false) {
       let refusal, said
       const answer = result.value
       // A call that brought no answer is no analysis of the case and is not recorded as one: the case goes to its rework without one.
-      if (answer === null || answer === undefined) { const fact = missingResult(label, r.autoid, result.refused); round.silent.set(r.index, fact); log(fact); return }
+      if (answer === null || answer === undefined) { const fact = missingResult(label, r.autoid, result.refused); unanswered.set(ofRun(r), fact); log(fact); return }
       if (typeof answer !== 'object') refusal = label + ' 没有交回结构化结论'
       else {
         const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
@@ -550,16 +556,16 @@ async function analyze(g, s, rows, meanwhile = false) {
   }
   SENT.失败分析 += tasks.length
   phase('失败分析', { total: SENT.失败分析 })
-  if (tasks.length) round.before = answered
+  if (tasks.length) g.analyses.before = answered
   const atOnce = Math.max(1, Math.min(Number(s.width) || 1, tasks.length))
   await Promise.all(Array.from({ length: atOnce }, async () => { for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) await analyseOne(task) }))
   // Nobody was answered since they were sent: the model service, not these cases. The launch stops once for a round, so that the round is not spent without its analyses; the next one sends for them. A single
   // one says that only where nobody was answered in the whole launch.
-  const silentKey = idemKey(s.round_dir, 'analysis_unanswered', 'all'), silent = [...round.silent.values()]
-  if (!meanwhile && silent.length > (answered ? 1 : 0) && answered === round.before && !Object.hasOwn(g.cp.idempotency, silentKey)) {
+  const silentKey = idemKey(s.round_dir, 'analysis_unanswered', 'all'), silent = rows.flatMap((r) => unanswered.get(ofRun(r)) ?? [])
+  if (!meanwhile && silent.length > (answered ? 1 : 0) && answered === g.analyses.before && !Object.hasOwn(g.cp.idempotency, silentKey)) {
     g.cp.idempotency[silentKey] = String(silent.length)
     await saveCheckpoint(g.cp); g.dirty = false
-    throw failure(WORD.unavailable, silent.length + ' 条失败分析都没有得到回答（' + clip(silent[0], 300) + '）', '等模型服务恢复后' + again + '，它会补做这些分析')
+    throw silent.length > 1 ? failure(WORD.unavailable, silent.length + ' 条失败分析都没有得到回答（' + clip(silent[0], 300) + '）', '等模型服务恢复后' + again + '，它会补做这些分析') : failure(WORD.unavailable, clip(silent[0], 300), afterOne('会补做这条分析'), '这次启动先停下。')
   }
   const left = rows.filter((r) => !kept.has(r.index) && !s.notes.have.includes(r.index)).map((r) => r.k)
   log('失败分析结束：' + kept.size + ' 条已记下' + (left.length ? '，' + left.join('、') + ' 未取得可接收的结论' : ''))
@@ -711,7 +717,7 @@ async function inputsNow() {
 async function compile() {
   if (ctx.stop) return stopCompile()
   phase('创建运行')
-  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [], resumeJudge: [], waitingAsked: false, analyses: {} }
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, changed: [], resumeJudge: [], waitingAsked: false, unanswered: {}, analyses: { silent: new Map(), before: 0 } }
   /** The folder of the plans of a merge: the one it was begun with, or a new one with the plans that are ready now. `meanwhile`: others are still written. */
   async function plansFor(g, s, meanwhile = false) {
     const resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
@@ -911,6 +917,8 @@ async function compile() {
     async reopen_waiting(g) {
       const s = g.pos.state, recorded = (g.pos.opened.record ?? {}).booking
       g.waitingAsked = true; g.lastMark = ''
+      // Those that brought no answer in this launch when they had been taken up already are for the next one.
+      if (s.waiting.every((c) => g.unanswered[c.k] > 1)) return { event: 'next' }
       try { log((await pipeline(['reopen --state ' + q(ctx.state), '--open ' + q(s.open), '--waiting yes', ...launchBooking(recorded)].join(' '), '接着做没有得到回答或判断的用例', s.judge, opening)).message) }
       catch (error) { if (!(error instanceof Stop)) throw error; log('没有得到回答或判断的 ' + s.waiting.length + ' 条这次没有接着做：' + clip(error.message.split('。')[0], 300)) }
       return { event: 'next' }
