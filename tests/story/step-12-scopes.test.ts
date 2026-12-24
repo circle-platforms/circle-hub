@@ -9,6 +9,7 @@ import { xlsxParser } from '../../packs/skill/workbook-format/functions/xlsx.ts'
 import { COMPILE_SKIP, autoids, standardCases, type Submission } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow, type FlowRun } from './support/flow.ts';
+import { assertRuns } from './support/runs.ts';
 
 const skip = COMPILE_SKIP;
 const index = (run: FlowRun) => json(join(run.folder, 'compile-scopes', 'index.json'));
@@ -138,8 +139,11 @@ test('S12 最终交付前中断，已执行的 Excel 被改动时拒绝交付，
 test('S12 一个编译范围内部有两个批次：这个范围的用例再合成一份执行，最终交付是两个范围各自执行过的 Excel', { skip, timeout: 1_500_000 }, async () => {
   const ids = autoids(28), cases = standardCases(ids);
   const run = await runCompileFlow(bed, { cases, width: 26, legacyScopes: true });
-  assert.deepEqual([run.result.status, run.result.totals, run.submissions], ['done', all(28), [24, 2, 26, 2]]);
+  assert.deepEqual([run.result.status, run.result.totals], ['done', all(28)]);
   assert.deepEqual(index(run).scopes.map((row: { cases: string[] }) => row.cases), [ids.slice(0, 26), ids.slice(26)]);
+  // The first scope is done before the second begins, which is one batch and runs once.
+  assertRuns(run.runs.slice(0, -1), { batches: [ids.slice(0, 24), ids.slice(24, 26)], delivered: ids.slice(0, 26) });
+  assert.deepEqual(run.runs.at(-1), { ids: ids.slice(26), failed: [] });
   await verifyFinal(run, ids, ids, run.sent);
   assert.equal(json(join(finalDir(run), 'delivery.json')).pass_volume.workbooks.length, 2);
 });

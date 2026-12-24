@@ -10,6 +10,7 @@ import { openBatchRunsToFile } from '../../packs/workflow/case-compile/functions
 import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
+import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts';
 
 const skip = COMPILE_SKIP;
 
@@ -21,7 +22,10 @@ test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没�
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, all(count));
-  assert.deepEqual([ran.submissions, ran.failed.length], [[size, 2, 1, 1, size, 2, count], 2], '第一轮分两批发到设备上，有两条没有通过；第二轮只发这两条；都通过以后两批各整份执行一次，再合成一份执行一次');
+  // The second round runs only the two that failed. Then each batch runs as a whole, and all cases together.
+  assert.equal(ran.failed.length, 2);
+  assertRuns(ran.runs, { batches: batchesOf(ran.folder), delivered: autoids(count) });
+  assertLastIsDelivered(ran);
 
   // the rework: the two that did not pass were analysed and written again, each with the plan that ran, stamped with the run its batch was judged in
   const analysed = ran.agents.filter((label) => label.startsWith('失败分析 ')), rewritten = ran.agents.filter((label) => label.startsWith('编写 '));
@@ -36,8 +40,13 @@ test('S12 整条流程：多于一批的脑图，每批各有一条第一轮没�
   const judged = merges.map((one) => one.batch_plan_run as string);
   assert.ok(judged.every((run) => typeof run === 'string' && run !== opened.plan_run) && judged[0] !== judged[1], '每一批在自己的脚本编写运行里核对');
   const state = json(join(ran.folder, 'pipeline.json'));
-  const stamps = ran.failed.map((autoid) => json(join(ran.folder, 'rework-2', 'prior-plans', state.cases.find((one: any) => one.autoid === autoid).plan.index + '.json')).plan_run as string);
-  assert.deepEqual(stamps, judged, '上一轮的计划各盖它那一批的脚本编写运行');
+  // The plan of the round before names the run in which the workbook that it failed in was judged. A batch can have gone to the devices in two parts, each judged in a run of its own.
+  const ofRoundOne = readdirSync(ran.folder).filter((name) => /^merge-\d/.test(name) && existsSync(join(ran.folder, name, 'open-merge.json'))).map((name) => json(join(ran.folder, name, 'open-merge.json')) as { merge_run: string; batch: number; batch_plan_run: string });
+  const stamps = ran.failed.map((autoid) => {
+    const c = state.cases.find((one: any) => one.autoid === autoid), failedIn = json(join(ran.folder, c.prior[0].returns, 'index.json')).run as string;
+    return [json(join(ran.folder, 'rework-2', 'prior-plans', c.plan.index + '.json')).plan_run as string, ofRoundOne.find((one) => one.merge_run === failedIn)?.batch_plan_run];
+  });
+  assert.ok(stamps.length === 2 && stamps.every(([stamp, run]) => run !== undefined && stamp === run), '上一轮的计划各盖它没有通过的那一份的脚本编写运行：' + JSON.stringify(stamps));
 
   // Decision 252: the second batch has a recomposition run and a plan run of its own, kept beside the open record. Its cases were handed
   // in to that run alone and its plans were judged against it in both rounds; the first batch stayed on the runs the compile was opened with.

@@ -9,6 +9,7 @@ import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' 
 import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
+import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts';
 
 const skip = COMPILE_SKIP;
 
@@ -18,15 +19,20 @@ test('S12 整条流程：编到第二批时产品资料有了新修订、这个�
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, all(count));
-  assert.deepEqual([ran.submissions, ran.failed.length], [[size, 2, 1, 1, size, 2, count], 2], '第一轮分两批发到设备上，有两条没有通过；第二轮只发这两条；都通过以后两批各整份执行一次，再合成一份执行一次');
+  // The second round runs only the two that failed. Then each batch runs as a whole, and all cases together.
+  assert.equal(ran.failed.length, 2);
+  assertRuns(ran.runs, { batches: batchesOf(ran.folder), delivered: autoids(count) });
+  assertLastIsDelivered(ran);
   const roots = ran.roots;
   assert.ok(roots !== undefined && roots.before !== roots.after, '编到第二批时这个构建换了知识根');
 
   const rootsOf = async (runs: string[]) => [...new Set(await Promise.all(runs.map(async (run) => (await bed.runRecord(run)).root as string)))];
   const opened = json(join(ran.folder, 'open-compile.json')), second = json(join(ran.folder, 'open-compile.batches.json')).batches['2'] as { recompose_run: string; late_run: string };
   const mergesOf = (dir: string, named: RegExp) => readdirSync(join(ran.folder, dir)).filter((name) => named.test(name) && existsSync(join(ran.folder, dir, name, 'open-merge.json'))).map((name) => json(join(ran.folder, dir, name, 'open-merge.json')) as { batch_plan_run: string; merge_run: string });
-  const first = [...mergesOf('.', /^merge-\d+$/), ...mergesOf('rework-2', /^merge-\d+$/)], later = [...mergesOf('.', /^merge-\d+-b2$/), ...mergesOf('rework-2', /^merge-\d+-b2$/)];
-  assert.deepEqual([first.length, later.length], [2, 2], '每一批在第一轮和返工那一轮各合并一次');
+  const merged = ['.', 'rework-2'].map((dir) => [mergesOf(dir, /^merge-\d+$/), mergesOf(dir, /^merge-\d+-b2$/)] as const), first = merged.flatMap(([one]) => one), later = merged.flatMap(([, two]) => two);
+  // The first batch can go to the devices in two parts in the first round, the second one is too small for it.
+  assert.ok([1, 2].includes(merged[0]![0].length), String(merged[0]![0].length));
+  assert.deepEqual([merged[0]![1].length, merged[1]![0].length, merged[1]![1].length], [1, 1, 1], '每一批在第一轮和返工那一轮都合并过');
   // The first batch: the runs the compile was opened with, and every run opened for it after the revision (the plan run it is judged in and its merge run, in both rounds).
   // The plan run of the rework round was opened after the revision too, on the recomposition run of the compile, which it names.
   const reworked = json(join(ran.folder, 'rework-2', 'open-compile.json')) as { recompose_run: string; plan_run: string };

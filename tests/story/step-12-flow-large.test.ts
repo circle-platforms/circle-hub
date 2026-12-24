@@ -9,6 +9,7 @@ import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' 
 import { COMPILE_SKIP, autoids, standardCases } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow } from './support/flow.ts';
+import { assertLastIsDelivered, assertRuns, batchesOf } from './support/runs.ts';
 
 const skip = COMPILE_SKIP;
 
@@ -18,7 +19,8 @@ test('S12 整条流程：用例重组的结果有几十 MB、脚本编写运行�
   const failedCommands = ran.commands.filter((one) => one.code !== 0);
   assert.deepEqual([ran.result.status, failedCommands], ['done', []], '一次启动走到交付，没有一条命令失败：' + JSON.stringify([ran.result.reason ?? ran.result, failedCommands]).slice(0, 2000));
   assert.deepEqual(ran.result.totals, all(count));
-  assert.deepEqual(ran.submissions, [size, 2, count], '两批都执行了，再合成一份执行');
+  assertRuns(ran.runs, { batches: batchesOf(ran.folder), delivered: autoids(count) });
+  assertLastIsDelivered(ran);
   // the sizes were reached: what the plan run hands its cases of the recomposition, and the recomposition result every plan names
   const late = join(ran.folder, 'plan-run', 'late.json');
   const result = await bed.world.hub.records.store.get(String(json(late).late.inputs[0].reference).slice('rec:'.length));
