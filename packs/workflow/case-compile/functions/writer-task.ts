@@ -46,6 +46,8 @@ export interface WriterTaskInput {
   calls: readonly AllowedCall[]; checks: RunChecks | null; references: readonly string[]; tools: ToolLines; workDir: string; scope: string;
   /** Command lines beside those of the recomposition whose signature the writer may need: those of the last plan, and those an analysis asked to be looked at. */
   lines: readonly string[];
+  /** The product has commands that run outside a partition alone. */
+  outside?: boolean;
 }
 
 
@@ -56,9 +58,9 @@ function goal(input: WriterTaskInput): string[] {
     ...(input.branchNotes ?? []),
     ...input.atoms.map((atom) => `- ${atom.atom_id}, ${says(atom)}: ${atom.text}`),
     'The plan does these steps on the test environment, and each expected result has a check that would fail if the device did not do it.',
-    ...input.rulings.map((ruling) => `- Decided by the user: ${oneLine(ruling)}`), ...(input.brief?.task.exclusions.length ? [`- Not part of this compile: ${input.brief.task.exclusions.join('; ')}`] : []),
+    ...input.rulings.map((ruling) => `- Decided by the user: ${oneLine(ruling)}`),
     ...(isSegmentScoped(input.brief?.materials.original_case.execution) && input.calls.some((call) => call.method.startsWith('cmd_seg_'))
-      ? ['- The author works inside a partition. The methods cmd_seg_config and cmd_seg_enable of one device send a line there: the executor makes the partition before the first of them and removes it at the end.'] : []),
+      ? ['- The author works inside a partition. The executor makes it on one device, before the first line that cmd_seg_config or cmd_seg_enable sends there, and removes it at the end.'] : []),
     ...foreignAddresses(input),
     '', `Write the plan to ${input.out} (item ${input.item}).${heldWords(input)}`,
     ...(input.note ? ['', '## Why it comes to you', input.note] : [])];
@@ -215,13 +217,18 @@ function checkLines(checks: RunChecks | null): string[] {
 }
 
 const has = (role: string) => (call: AllowedCall): boolean => Object.values(call.parameters).includes(role);
-/** The calls a step of this case can make, by what they send. The methods of a partition are there for a case in one, and what only the program writes is left out. */
+/**
+ * The calls a step of this case can make, by what they send. The methods of a partition are there for a case in one, whose other lines go to a device outside it only where the product has commands that run there alone:
+ * listed with them, the methods of the whole device were taken, and the check sent the plan back. What only the program writes is left out.
+ */
 function callLines(input: WriterTaskInput): string[] {
-  const inside = isSegmentScoped(input.brief?.materials.original_case.execution), partition = (call: AllowedCall): boolean => call.method.startsWith('cmd_seg_');
-  const calls = input.calls.filter((call) => !has('literal_assertion')(call) && !has('cell_source')(call) && (inside || !partition(call)));
+  const inside = isSegmentScoped(input.brief?.materials.original_case.execution), partition = (call: AllowedCall): boolean => call.method.startsWith('cmd_seg_'), split = inside && input.calls.some(partition);
+  const line = has('device_cli'), outside = (call: AllowedCall): boolean => split && line(call) && !partition(call);
+  const calls = input.calls.filter((call) => !has('literal_assertion')(call) && !has('cell_source')(call) && (inside || !partition(call)) && (!outside(call) || input.outside === true && ['cmd_config', 'cmd_enable'].includes(call.method)));
   if (!calls.length) return [];
-  const line = has('device_cli'), kinds: Array<[string, (call: AllowedCall) => boolean]> = [
-    ['a line on the command line of a device', line], ['a line that only reads, in the Linux shell of a device', has('device_readonly_shell')],
+  const kinds: Array<[string, (call: AllowedCall) => boolean]> = [
+    ['a line on the command line of a device', (call) => line(call) && !outside(call)], ['a command that the product has only outside a partition', outside],
+    ['a line that only reads, in the Linux shell of a device', has('device_readonly_shell')],
     ['a line in the shell of a test host', has('host_shell')], ['a wait of so many seconds', has('wait')], ['a Python script on a test host', has('script_name')]];
   const rest = calls.filter((call) => !kinds.some(([, is]) => is(call)));
   // Objects that take the same methods stand together, and so do the hosts behind one object.

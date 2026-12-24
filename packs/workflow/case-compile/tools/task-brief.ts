@@ -697,7 +697,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       brief: compileBrief ?? null, knowledge, carried: carriedOver(recompositionRecordOf(siblingItem, runCtx?.late ?? null)), rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), sessions: await sessionsOf(cwd.canonical, latest?.deviceEvidence), unrecorded: unrecordedAttribution,
       specifications: runCtx ? await specificationsOf(cwd.canonical, runCtx.directory) : [], reads: await hostReads(cwd.canonical, hostShellOf({ allowed: calls })), calls, checks: runCtx ? await checksOfRun(runCtx.directory) : null, references: (options.given ?? '').split('\n').map((line) => line.trim()).filter(Boolean),
       tools: writerTools({ skillDir: packReal, run: runArg ?? '<run dir>', out: outPath, host: hostRead }),
-      workDir: cwd.canonical, scope: scopeText, lines: [...sent, ...await askedCommands(cwd.canonical, options.priorNotes, outPath)],
+      workDir: cwd.canonical, scope: scopeText, lines: [...sent, ...await askedCommands(cwd.canonical, options.priorNotes, outPath)], outside: Boolean(runCtx?.policy?.global_only_prefixes?.length || runCtx?.policy?.global_only_sections?.length),
     }, (line) => (knowledge === null || line.trim() === '' ? null : commandPath(knowledge, line)));
   } else {
     const resolvedReferences = await readVerifiedRoleReferences(packReal, role);

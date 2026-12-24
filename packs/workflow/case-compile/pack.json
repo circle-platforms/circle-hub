@@ -1024,8 +1024,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "7c07bf5e508120033375916cc602ea0c939dbe55ad7a6a81c55495c75a93664b",
-      "size": 31645
+      "sha256": "d79414c54a85146710744e9e96c6df84006492f478880d9ef86e091f83c312f1",
+      "size": 32133
     },
     {
       "path": "policies/dispatch.json",
@@ -1629,8 +1629,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "6a1a3011dcb58ef89131960bebf726a5265f9f5052e92b629d688638df4fcbe0",
-      "size": 61082
+      "sha256": "bb5432fed95d6ed93b238507f49c5f297ae1a3c5b7a4b66a33433bfe3a3ef9b5",
+      "size": 61194
     },
     {
       "path": "tools/workspace-path.ts",
