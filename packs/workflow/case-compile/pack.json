@@ -929,8 +929,8 @@
     },
     {
       "path": "functions/scope-delivery.ts",
-      "sha256": "2123bb72020a08cd0cb8d6b8672fbfbdb4ab5495cb8a0f877e9e0b929a2debfe",
-      "size": 48205
+      "sha256": "66636334f23b9556ea0c4ccc95cb67116709ad75dd5b795253988e6504ceadb5",
+      "size": 48264
     },
     {
       "path": "functions/scope.ts",

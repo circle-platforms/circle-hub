@@ -30,7 +30,7 @@ import {
 import { GENERATOR, generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import type { LeftOut } from './stop-words.ts';
-import { stopCause } from './root-cause.ts';
+import { stopCause, stopJudged } from './root-cause.ts';
 import { failCall, isRecord } from './text.ts';
 
 /** The workbook names the delivery of a scope holds: case.xlsx, and where there are several case-1.xlsx and so on beside it (put-together.ts names them). */
@@ -382,7 +382,7 @@ export function mergeReportInputs(args: MergeArguments): ReportInput {
     if (!isDelivered(entry)) {
       for (const [at, autoid] of entry.cases.entries()) {
         const stop = entry.excluded?.find((row) => row.autoid === autoid), note = unwrittenNote(entry.reasons[at] ?? '', stop);
-        place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true, claims_by_program: programTexts(note), ended: { by: 'program', ...(stop?.compile_fault ? { compile_fault: true as const } : {}) } });
+        place(autoid, entry.scope, { autoid, status: 'unrun', history: [], unwritten: true, claims_by_program: programTexts(note), ended: { by: stopJudged(stop?.kind, stop?.said) ? 'model' : 'program', ...(stop?.compile_fault ? { compile_fault: true as const } : {}) } });
         notes[autoid] = note;
         excluded.add(autoid);
       }
