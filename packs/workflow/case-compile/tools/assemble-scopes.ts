@@ -19,7 +19,7 @@ import { basename, join, normalize, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { answerLine } from '../functions/answer.ts';
-import { bookingJson, bookingLines, bookingNext, bookingsToSettle, carryOut, decide, inventoryOrDefault, recordReleased, releasedBookings, requireInventories } from '../functions/booking.ts';
+import { bookingJson, bookingLines, bookingsToSettle, carryOut, decide, inventoryOrDefault, nextOf, recordReleased, releasedBookings, requireInventories } from '../functions/booking.ts';
 import { refuse } from '../functions/compile-scopes.ts';
 import { FINAL_DELIVERY, INDEX, SCOPES, readSchedule, recordFinal, saveSchedule, scopeDirectory, type Schedule } from '../functions/compile-schedule.ts';
 import { STATUS, CLOSING, REPORT_FILES, WRITTEN_REPORT_FILES, deliveryReport, junitXmlReport, openedJudge, parseRunJobs, settledDispatch, unsuccessfulReport, type Dispatch } from '../functions/delivery.ts';
@@ -36,6 +36,7 @@ import {
 } from '../functions/scope-delivery.ts';
 import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { failCall, isRecord, localMinute } from '../functions/text.ts';
+import { failureOf, kindLine } from '../functions/failure.ts';
 import { BOOKING_OPTIONS, RELEASE_TIMEOUT_MS, hubDocument, replyText } from './assemble-delivery.ts';
 import { givenBookingOf, hubTools, openedBooking, releaseBooking, type GivenBooking } from './open-compile.ts';
 import { parsedPlanFile } from './submit-plans.ts';
@@ -155,7 +156,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         ...(bookingOutcomes.length ? { booking: bookingJson(bookingOutcomes.at(-1)!.settled), bookings: bookingOutcomes.map(({ role, settled }) => ({ role, ...bookingJson(settled) })) } : {}),
         delivery_reply: prepared.answer.reply,
         reply: [prepared.answer.reply, ...bookingLines(bookingOutcomes)].join('\n'),
-        message: ['最终交付目录已组好', ...bookingOutcomes.flatMap(({ settled }) => bookingNext(settled))].join('。'),
+        message: '交付已完成：报告和自动化用例 Excel 已写好', ...nextOf(bookingOutcomes),
       };
       await saveSchedule(recordFinal(index, { delivery: FINAL_DELIVERY, sha256: prepared.sha256, answer }));
       await rm(KEPT, { recursive: true, force: true }).catch(() => undefined);
@@ -293,6 +294,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       await rename(temp, out);
       return await finish(prepared);
     } catch (error) { await rm(temp, { recursive: true, force: true }); throw error; }
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
+  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); process.stdout.write(kindLine(failureOf(error))); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

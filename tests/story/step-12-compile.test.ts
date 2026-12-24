@@ -1157,7 +1157,7 @@ test('S12-17 他中途停下时设备上已经有一份在跑：回答写明那�
   assert.equal(jobs.length, 1, '写明设备上还有一份在跑：' + JSON.stringify(said));
   assert.equal(jobs[0]?.run, s.verification.run, '写明是哪一次运行');
   assert.equal(jobs[0]?.job, s.jobAtStop?.job, '写明是哪一个作业');
-  assert.ok(String(said.message).includes(s.verification.run), '人读的文字里也写着是哪一次运行：' + said.message);
+  assert.match(String(said.message), /设备上还有 1 个测试执行没有做完。/, '人读的文字里也写着还有一份在跑，不写编号：' + said.message);
 });
 
 test('S12-17 他中途停下时设备上已经有一份在跑：回答照实说测试环境没有释放，Hub 里预订也确实还在他名下', T, async () => {

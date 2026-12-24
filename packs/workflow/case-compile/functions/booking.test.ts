@@ -51,30 +51,30 @@ test('only a release asks the Hub, with the inventory the record names, or the d
 test('the sentences a user reads about the bookings say what became of each, one line apiece, in the same words whoever settles them', () => {
   const one = (settled: Settled) => bookingLines([{ role: 'ran_on', settled }]);
   assert.deepEqual(one({ run: A, state: 'released' }), ['测试环境的预订已释放。']);
-  assert.deepEqual(one({ run: A, state: 'released_before' }), ['测试环境的预订在此前已释放，这次没有再释放。']);
-  assert.deepEqual(one({ run: A, state: 'kept', asked: true }), ['测试环境的预订按要求保留。']);
-  assert.deepEqual(one({ run: A, state: 'kept', asked: false }), ['测试环境的预订仍保留（不是这次编译预订的）。不再使用时请要求释放。']);
-  assert.deepEqual(one({ run: A, state: 'kept', asked: false, reason: '设备上仍有没做完的上机验证' }), ['测试环境的预订暂未释放（设备上仍有没做完的上机验证）。不再使用时请要求释放。']);
-  assert.deepEqual(one({ run: A, state: 'not_released', reason: '合成：Hub 拒绝释放。' }), ['测试环境的预订没有释放：合成：Hub 拒绝释放。请再要求释放一次，或请管理员检查。']);
-  assert.deepEqual(one({ run: A, state: 'unknown', reason: '合成' }), ['测试环境的预订是否已释放未知：合成。请再要求释放一次，或请管理员检查。']);
+  assert.deepEqual(one({ run: A, state: 'released_before' }), ['测试环境的预订之前已经释放。']);
+  assert.deepEqual(one({ run: A, state: 'kept', asked: true }), ['测试环境的预订按您的要求保留。']);
+  assert.deepEqual(one({ run: A, state: 'kept', asked: false }), ['测试环境的预订还保留着（是您预订的）。不用时可以要求释放。']);
+  assert.deepEqual(one({ run: A, state: 'kept', asked: false, reason: '设备上仍有没做完的上机验证' }), ['测试环境的预订还没有释放（设备上仍有没做完的上机验证）。不用时可以要求释放。']);
+  assert.deepEqual(one({ run: A, state: 'not_released', reason: '合成：Hub 拒绝释放。' }), ['测试环境的预订没有释放。请再要求释放一次，或请管理员检查。']);
+  assert.deepEqual(one({ run: A, state: 'unknown', reason: '合成' }), ['没能确认测试环境的预订有没有释放。请再要求释放一次，或请管理员检查。']);
   assert.deepEqual(bookingLines([]), []);
 
   const two = (first: Settled, second: Settled): string[] => bookingLines([{ role: 'ran_on', settled: first }, { role: 'given', settled: second }]);
   assert.deepEqual(two({ run: A, state: 'released' }, { run: B, state: 'released' }), ['两份测试环境的预订都已释放。']);
-  assert.deepEqual(two({ run: A, state: 'released_before' }, { run: B, state: 'released_before' }), ['两份测试环境的预订在此前都已释放，这次没有再释放。']);
-  assert.deepEqual(two({ run: A, state: 'kept', asked: true }, { run: B, state: 'kept', asked: true }), ['两份测试环境的预订都按要求保留。']);
-  assert.deepEqual(two({ run: A, state: 'kept', asked: false }, { run: B, state: 'kept', asked: false }), ['两份测试环境的预订都仍保留（不是这次编译预订的）。不再使用时请要求释放。']);
-  assert.deepEqual(two({ run: A, state: 'released' }, { run: B, state: 'kept', asked: false }), ['编译开始时用的测试环境预订已释放。', '这次启动给的测试环境预订仍保留（不是这次编译预订的）。不再使用时请要求释放。']);
-  assert.deepEqual(two({ run: A, state: 'released_before' }, { run: B, state: 'released' }), ['编译开始时用的测试环境预订在此前已释放，这次没有再释放。', '这次启动给的测试环境预订已释放。']);
-  assert.deepEqual(two({ run: A, state: 'not_released', reason: 'x' }, { run: B, state: 'not_released', reason: 'x' }), ['编译开始时用的测试环境预订没有释放：x。请再要求释放一次，或请管理员检查。', '这次启动给的测试环境预订没有释放：x。请再要求释放一次，或请管理员检查。'], 'a refusal is never folded into another');
+  assert.deepEqual(two({ run: A, state: 'released_before' }, { run: B, state: 'released_before' }), ['两份测试环境的预订之前都已经释放。']);
+  assert.deepEqual(two({ run: A, state: 'kept', asked: true }, { run: B, state: 'kept', asked: true }), ['两份测试环境的预订都按您的要求保留。']);
+  assert.deepEqual(two({ run: A, state: 'kept', asked: false }, { run: B, state: 'kept', asked: false }), ['两份测试环境的预订都还保留着（是您预订的）。不用时可以要求释放。']);
+  assert.deepEqual(two({ run: A, state: 'released' }, { run: B, state: 'kept', asked: false }), ['编译开始时用的测试环境预订已释放。', '这次启动给的测试环境预订还保留着（是您预订的）。不用时可以要求释放。']);
+  assert.deepEqual(two({ run: A, state: 'released_before' }, { run: B, state: 'released' }), ['编译开始时用的测试环境预订之前已经释放。', '这次启动给的测试环境预订已释放。']);
+  assert.deepEqual(two({ run: A, state: 'not_released', reason: 'x' }, { run: B, state: 'not_released', reason: 'x' }), ['编译开始时用的测试环境预订没有释放。请再要求释放一次，或请管理员检查。', '这次启动给的测试环境预订没有释放。请再要求释放一次，或请管理员检查。'], 'a refusal is never folded into another');
   for (const line of [...two({ run: A, state: 'released' }, { run: B, state: 'released_before' }), ...one({ run: A, state: 'unknown', reason: '合成' })]) assert.ok(!line.includes('run_'), line);
 });
 
 test('the machine part says what to do next for a booking that is still held or not known, and nothing for one that is released', () => {
   assert.deepEqual([bookingNext({ run: A, state: 'released' }), bookingNext({ run: A, state: 'released_before' }), bookingNext({ run: A, state: 'kept', asked: true }), bookingNext({ run: A, state: 'kept', asked: false, reason: '设备上仍有没做完的上机验证' })], [[], [], [], []]);
-  assert.match(bookingNext({ run: A, state: 'kept', asked: false })[0]!, new RegExp(`^预订 ${A} 不是这次编译预订的，没有释放`));
-  assert.match(bookingNext({ run: A, state: 'not_released', reason: 'x' })[0]!, new RegExp(`^预订 ${A} 没有释放（原因见 booking.reason）`));
-  assert.match(bookingNext({ run: A, state: 'unknown', reason: 'x' })[0]!, new RegExp(`^预订 ${A} 是否已释放未知（原因见 booking.reason）`));
+  assert.match(bookingNext({ run: A, state: 'kept', asked: false })[0]!, new RegExp(`^The compile did not make the booking ${A} and has not released it`));
+  assert.match(bookingNext({ run: A, state: 'not_released', reason: 'x' })[0]!, new RegExp(`^The booking ${A} was not released, for the reason in booking\\.reason`));
+  assert.match(bookingNext({ run: A, state: 'unknown', reason: 'x' })[0]!, new RegExp(`^Whether the booking ${A} is released is not known, for the reason in booking\\.reason`));
   assert.deepEqual([bookingJson({ run: A, state: 'released_before' }), bookingJson({ run: A, state: 'kept', asked: true }), bookingJson({ run: A, state: 'not_released', reason: 'x' })], [{ run: A, state: 'released_before' }, { run: A, state: 'kept' }, { run: A, state: 'not_released', reason: 'x' }]);
 });
 

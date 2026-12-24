@@ -115,7 +115,7 @@ export interface Position {
     job_seconds: number;
     counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back, no writer left one that the checks take, or a call brought no answer: the next round has them again. */ next_round?: number; unfinished: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number };
     device_rounds: number;
-    stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; resume_judge?: boolean }>;
+    stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; /** What the judge failed with (PlumbGateErrorCode of functions/plumb-cli.ts). */ code?: string; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
     attribution_codes: Array<{ code: string; label: string }>;
     /** The cases that are out of the compile, with the reason each was left out. */
@@ -699,7 +699,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       job_seconds: limit,
       counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(leftOver ? { left_over: leftOver } : {}) },
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
-      stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, resume_judge: c.judge_gate !== undefined } : {}) })),
+      stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, ...(c.judge_gate?.code === undefined ? {} : { code: c.judge_gate.code }), resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),
       // Where nothing can be delivered, no report says why a case is out.
       excluded: count('ready') || everyRun.length ? out.map(leftOut) : await Promise.all(out.map((c) => outWithCause(state, c))),

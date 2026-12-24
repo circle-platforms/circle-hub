@@ -10,6 +10,7 @@ import { fetchRunToDir, getRunExport } from '../functions/fetch-run.ts';
 import { generateWorkbookFile } from '../functions/generate-workbook.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
+import { failureOf, failureOfRefusal, kindLine } from '../functions/failure.ts';
 import { answerLine } from '../functions/answer.ts';
 import { answerStatuses, refusedContent, uncheckedWhole, WORKBOOK_CHECK as WORKBOOK } from '../functions/answer-statuses.ts';
 import { readLateFile } from '../functions/late.ts';
@@ -42,7 +43,7 @@ export class MergeRefused extends ExitFailure {
   /** The Hub refused the plans or the workbook themselves (refusedContent): it will at every launch. */
   readonly turnedDown: boolean;
   constructor(fact: string, nextAction = '按返回信息修正后重新合并', cases: Refused[] = [], exitCode: SysExitCode = SYSEXITS.EX_DATAERR, refusedPath?: string, hubErrors?: unknown[], answer?: Record<string, unknown> | null) {
-    super(exitCode === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', fact, nextAction, { exitCode });
+    super(exitCode === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', fact, nextAction, { exitCode, ...(answer || hubErrors ? { failure: failureOfRefusal(answer?.errors ?? hubErrors) } : {}) });
     this.cases = cases;
     this.refusedPath = refusedPath;
     this.hubErrors = hubErrors;
@@ -426,6 +427,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
   } catch (error) {
     const exitCode = clientErrorExitCode(error), message = formatClientCallError(error), refused = error instanceof MergeRefused ? error : null, unjudged = error instanceof MergeUnjudged ? error.unjudgedPath : undefined;
     process.stderr.write(failedHandIn(error));
+    process.stdout.write(kindLine(failureOf(error)));
     if (refused || unjudged !== undefined) {
       const op: OpenMergeOperation = {
         name: `operations/merge/${planRun || 'unknown'}`, done: true,

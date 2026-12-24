@@ -13,6 +13,7 @@ import { fetchLate, lateSummary, writeNewLateFile } from '../functions/refresh-l
 import { assertEmptySourceOutput } from '../functions/source-materials.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
 import { CallFailure, englishFact, isRecord, failCall, parseCliOptions } from '../functions/text.ts';
+import { failureOf, kindLine } from '../functions/failure.ts';
 
 async function saveRunReference(origin: string, bearer: string, run: string, out: string, retry?: RetryControl): Promise<string | undefined> {
   const bytes = await getRetrying(`${origin}/run-export/${run}/run`, bearer, retry);
@@ -188,6 +189,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     parseHubOrigin(args.hub);
     const out = await downloadRunToDir({ hub: args.hub, bearer: await requireBearerToken(readToken), run: args.run, out: args.out, ...(args['history-reuse'] !== undefined ? { historyReuse: args['history-reuse'] } : {}), ...(args['history-fetch'] !== undefined ? { historyFetch: args['history-fetch'] } : {}) }, brief, retry, history);
     process.stdout.write(JSON.stringify(out) + '\n'); return SYSEXITS.EX_OK;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
+  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); process.stdout.write(kindLine(failureOf(error))); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));
