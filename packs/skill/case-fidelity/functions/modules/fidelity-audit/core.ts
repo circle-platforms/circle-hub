@@ -52,15 +52,14 @@ const sha = (value: unknown): string => createHash('sha256').update(canonicalJso
  * Two clauses keep "each of them" to the words of the author. What a step says of an answer that it presupposes was taken for a result in 11 audits of 44, for the step also says to look at the answer; since the
  * text says that it is a condition there too, in 1 of 102. And a plan that shows by its effect that a limit holds, and prints a counter besides, went back in each of seven measurements, for nothing reads the counter;
  * since no value counts that the plan alone prints, in none of three.
- * The third paragraph is about what a step asks the device to do. The text of 1.7.0 spoke only of what a step names. Of 60 plans that had configured on the device the answer it was to get from elsewhere, and that had
- * all passed there, one auditor sent six back with it and two auditors one; 34 of 45 auditors who let such a plan go named in disclosure what it lacked (2026-12-25).
- * Its words on the author are there for a case that asks for the answer on the device, such as an error page. Without them 16 audits of such sound plans refused none for it. In a shorter form, "and the author does not
- * ask for that", they let a faulty plan go whose author had only named the answer; in this one none of 25 audits of plans of that kind did.
+ * The third paragraph is about what a step asks the device to do. The text of 1.7.0 spoke only of what a step names, and said of a note for a branch that a part of it that is left out sends no plan back: 34 of 45 auditors who let a
+ * plan go that did not do what the step asks named in disclosure what it lacked (2026-12-25). It says no more than that this is a condition. Which plans fail it is for the auditor to see: no sentence here describes a kind of plan that
+ * auditors have overlooked (the owner's decision of 2026-12-25).
  */
 const AUDIT_QUESTION = [
   'The plan under blocks passes a device when every entry under asserts holds; nobody reads any other output. Would it pass a device that does not do what the author of the test case expects? Such a device is a counterexample and sends the plan back to its writer.',
   'The steps say what is done and under which conditions. What a step names without saying to check it is a condition, even where it reads like an outcome or the step also says to look at an output: a value, a size, a number, an order, an earlier state, what is left unset. Look for it in the commands and scripts of the plan, not under asserts: nothing has to read it. What is left unset is kept by setting nothing.',
-  'What a step asks the device to do, also through the request of a client, is a condition too. It is brought about where the device does it to get its answer; where the plan configures this answer on the device itself and the author does not say to configure it there, it is not, whatever else is switched on. Where a condition is not brought about, or with another value, a device that fails only under it passes, and is a counterexample.',
+  'What a step asks the device to do, also through the request of a client, is a condition too. Where a condition is not brought about, or with another value, a device that fails only under it passes, and is a counterexample.',
   'Then take each expected result, and what a step says to check. Where one names several things in words of its own, take each of them, but no value that the plan prints and the author never names. Think of the one device that fails this one in the most likely way and does everything else right. An entry that names another side, row or place than the author does still holds with it. Where the author names a value and no place to see it, an entry settles it that reads it in what the device sends or does; the echo of a setting settles nothing. Where all entries hold, it is a counterexample. One that fails in a rarer way, such as with a number that begins with the right one, sends no plan back. Where the words leave open what belongs to them, disclosure names what nothing reads.',
   'Nothing else sends a plan back: names, addresses and tools of its own, steps that only read or wait, the order of reads, an extra setting that changes none of this, an entry that a right device may fail.',
 ] as const;
@@ -72,11 +71,11 @@ const AUDIT_QUESTION = [
 const AUDIT_RANGES = 'A number that the case or the plan itself settles is checked as that number. One that no plan can name beforehand, such as an age, is checked by a range, min to max: there a wrong number inside the range is no counterexample. A range so wide that no plainly wrong number lies outside it settles nothing.';
 /**
  * Asked besides where the author wrote something for a whole branch. Such a note stands above many cases, and none has to do all of it. On 2026-12-24 none of six auditors who saw only the note
- * said that the plan leaves half of it out; asked this too, seven of eight did. None of them sent a plan back for it.
- * In 1.7.0 it said only that a part left out sends no plan back. Of 114 faulty plans that were let go then, 49 went with these words, also where the plan did something else than the note says. So the text says first
- * what the note is (2026-12-25).
+ * said that the plan leaves half of it out; asked this too, seven of eight did, and none of them sent a plan back for it.
+ * In 1.7.0 it said besides that a part left out sends no plan back. Of 114 faulty plans that were let go then, 49 went with these words, also where the plan did something else than the note says. What the note means
+ * for a case is for the auditor to see: the text says whose words it is, and draws no conclusion from it (the owner's decision of 2026-12-25).
  */
-const NOTES_QUESTION = 'branch_notes is what the author wrote once for every case below a level of the path: conditions like those of a step, unless a step says otherwise. In another form than the author\'s a condition is not brought about; of several forms one is enough. A part that is left out sends no plan back by itself: disclosure names it.';
+const NOTES_QUESTION = 'branch_notes is what the author wrote once for every case below a level of the path. disclosure names what the plan leaves out of it.';
 /**
  * Asked besides where the plan goes to services of the test environment. Without it a plan that two earlier audits had released, and that had passed on the device twice, was sent back by four auditors of four
  * on 2026-12-24: they took the port, the file and the login of the service for conditions of the author that the writer had changed.
@@ -102,7 +101,7 @@ const ENTRY_HOLDS: Readonly<Record<string, string>> = {
 const AUDIT_ANSWER: readonly string[] = [
   'Write one JSON object with the keys steps and disclosure, and no other key.',
   'steps has one row for each author step: {"n", "verdict", "step_indices", "rationale"}. verdict is "changed" for the step that your counterexample concerns and "preserved" for every other one. step_indices: for "changed" the index of the blocks that the counterexample is about, for "preserved" of at least one block that carries the step out.',
-  'rationale of a preserved step is what you found: each condition with the command that brings it about and its value, where the device gets its answer from, and each expected result with the entry that fails and what the failing device shows.',
+  'rationale of a preserved step is what you found: each condition with the command that brings it about and its value, and each expected result with the entry that fails and what the failing device shows.',
   'rationale of a changed step is the counterexample itself, in one or two sentences: what the device does wrong or what the plan does not bring about, and which block still passes. It is all that the writer of the plan is told; name a block by its id, or by its command where it has none.',
   'disclosure tells people the result of the audit in one or two sentences. rationale and disclosure are in Chinese.',
 ];

@@ -74,8 +74,8 @@
     },
     {
       "path": "agents/compile-recomposer.md",
-      "sha256": "1020294a8fdaf52b80edc71ff4dff9e1b2c267111283ebca3056dd3b13a39a69",
-      "size": 1727
+      "sha256": "f8358cc835484d62ea79a43b156805768614c06c95b1bac30d028faf9130e23d",
+      "size": 1703
     },
     {
       "path": "agents/compile-writer.md",
@@ -244,8 +244,8 @@
     },
     {
       "path": "functions/branch-notes.ts",
-      "sha256": "40ddb56575b8a77a36326578d428db21c6f11f619594b3d532ddea6c41504252",
-      "size": 5439
+      "sha256": "650ed0f31841f9fcae130e7162f40f8d8a29b679dc45c8f0fa6a6d7db7ed96dd",
+      "size": 5443
     },
     {
       "path": "functions/call-boundaries.ts",
@@ -484,8 +484,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "67048175e70673590fd3a400a94193965b4577d4b55ca5512ddfe22583190e3a",
-      "size": 108043
+      "sha256": "e6df0a9cf959d9ff029582496a9ddfad0b5329bdaed829b87328f01277a56d9f",
+      "size": 107503
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -884,8 +884,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "84acb27611ca774fefe0039647d3bdbd88ff6d0906d0ad2cc80e89118bfe0d4c",
-      "size": 77336
+      "sha256": "fe77f3ac83600cfeaacf23de0f0348cbf21107d0e7c7a8cf7200556577137482",
+      "size": 77319
     },
     {
       "path": "functions/recompose-evidence.ts",
@@ -1064,8 +1064,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "8053c782218f88151081ea5709701bcaf08de3dc28bceca58fabc1429a576ec7",
-      "size": 27461
+      "sha256": "3b9fe1e7d03fe7cf15dbd29d8ce792ef5d9de59a1aad5c4751a82aaa18ea97dc",
+      "size": 27437
     },
     {
       "path": "functions/subject.ts",
@@ -1244,7 +1244,7 @@
     },
     {
       "path": "samples/negative/typed-scenario_fidelity.json",
-      "sha256": "0b1df377275c190b565b3e1cf7f25ead9e730bac21ef1f062de2c0246a6d9f0a",
+      "sha256": "923679765093228c0f96ada06d6b437e5b01046056946c38062a36a34b222432",
       "size": 26305
     },
     {
@@ -1379,7 +1379,7 @@
     },
     {
       "path": "samples/positive/typed-scenario_fidelity.json",
-      "sha256": "57e469d2c5506387fdfeb8ea1e41d463ee54b252ce1a3cdb3c6fee94f172fa57",
+      "sha256": "d84b366721ab126950dbc8446a867f31298ea1d70b63756478ead12da9703a31",
       "size": 26284
     },
     {

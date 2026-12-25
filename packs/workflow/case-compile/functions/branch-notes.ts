@@ -22,7 +22,7 @@ export function branchNoteLines(fields: unknown, cite: (reference: string) => st
 
 /** The lines of a note as the author broke it. One without words, by the rule that a quote goes by, is none. */
 export const linesOfNote = (text: string): string[] => text.split(/\r\n|\n|\r/).map((line) => line.trim()).filter((line) => !sameWords(line, ''));
-/** The lines of all notes of a case, in the order of the author, with the level each stands below and the reference of its note. Each is a condition of the case, as if it stood in it. */
+/** The lines of all notes of a case, in the order of the author, with the level each stands below and the reference of its note. What a line means for the case is for the reader to say. */
 export const branchLinesOf = (fields: unknown): Array<{ line: string; below: string; reference: string }> =>
   branchNotesOf(fields).flatMap(({ below, text, reference }) => linesOfNote(text).map((line) => ({ line, below, reference })));
 
@@ -48,5 +48,5 @@ export function branchConditionLines(said: ReturnType<typeof saidOfLines>, cite:
     ...(quote === undefined ? [] : [`  From a source, word for word: “${oneLine(quote)}” (${source_refs.map(cite).join(', ')})`]),
     ...(replaced_by === undefined ? [] : [`  It judges that ${replaced_by} says otherwise`]),
   ];
-  return said.length ? ['The author\'s conditions for every case of the branch, line by line:', ...said.flatMap(({ line, rows }) => [`- “${line}”`, ...rows.flatMap(told)])] : [];
+  return said.length ? ['What the author wrote once for every case of the branch, line by line:', ...said.flatMap(({ line, rows }) => [`- “${line}”`, ...rows.flatMap(told)])] : [];
 }

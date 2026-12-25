@@ -165,7 +165,7 @@ test('an expected result stands with how the recomposition read it, and what is 
 // What such a line asks to be set up was a row on what the case does not say until there were rows for the lines, and stood here.
 test('what the recomposition says of the lines of the author\'s note stands with what it found, as in the task of a writer, and whoever reads the plan for a fault is told nothing of it', () => {
   const branch = [{ line: '部件都要启用', rows: [{ line: '部件都要启用', summary: '默认停用，要执行 widget on', quote: '部件创建后默认停用。', source_refs: [`tree:${'a'.repeat(64)}/manual/widgets@${'4'.repeat(64)}`] }, { line: '部件都要启用', summary: 'a1 只看一个部件', replaced_by: 'a1' }] }], run = ran([READ]), { text } = told(run, { branch });
-  const block = ['## What the recomposition of the case found', 'Another model wrote these sentences before the first plan; nobody has confirmed them.', 'The author\'s conditions for every case of the branch, line by line:', '- “部件都要启用”', '  Its reading: 默认停用，要执行 widget on',
+  const block = ['## What the recomposition of the case found', 'Another model wrote these sentences before the first plan; nobody has confirmed them.', 'What the author wrote once for every case of the branch, line by line:', '- “部件都要启用”', '  Its reading: 默认停用，要执行 widget on',
     `  From a source, word for word: “部件创建后默认停用。” (tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)})`, '  Its reading: a1 只看一个部件', '  It judges that a1 says otherwise', '', ''].join('\n');
   assert.ok(text.includes(block), text);
   assert.deepEqual([text.replace(block, ''), told(run, { branch: [] }).text], [told(run).text, told(run).text], 'nothing else changes, and nothing where a record says nothing of such a line');

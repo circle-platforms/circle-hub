@@ -70,7 +70,7 @@ test('the words of a source that a condition quotes stand apart from those of th
 
 test('the lines that the author wrote for a branch stand among what the recomposition found, his words first and under them whose each sentence is; a record that says nothing of them adds nothing', () => {
   const rows = [{ line: '部件都要启用', summary: '默认停用，要执行 widget on', quote: '部件创建后默认停用。', source_refs: [MANUAL] }], told = { brief: briefOf(), knowledge, branchNotes: ['- Written by the author for every case below "部件": "部件都要启用\\n只看一个部件" (src:5)'] };
-  const text = writerTask({ ...told, branch: [{ line: '部件都要启用', rows }, { line: '只看一个部件', rows: [{ line: '只看一个部件', summary: 'a1 看全部部件', replaced_by: 'a1' }] }] }), block = ['The author\'s conditions for every case of the branch, line by line:',
+  const text = writerTask({ ...told, branch: [{ line: '部件都要启用', rows }, { line: '只看一个部件', rows: [{ line: '只看一个部件', summary: 'a1 看全部部件', replaced_by: 'a1' }] }] }), block = ['What the author wrote once for every case of the branch, line by line:',
     '- “部件都要启用”', '  Its reading: 默认停用，要执行 widget on', `  From a source, word for word: “部件创建后默认停用。” (tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)})`,
     '- “只看一个部件”', '  Its reading: a1 看全部部件', '  It judges that a1 says otherwise', ''].join('\n');
   assert.ok(text.includes(`Commands: \`show widget w1\`\n${block}It judges that the steps need this`), text);

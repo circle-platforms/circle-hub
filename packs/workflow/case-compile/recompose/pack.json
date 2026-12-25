@@ -40,8 +40,8 @@
     },
     {
       "path": "functions/branch-notes.ts",
-      "sha256": "40ddb56575b8a77a36326578d428db21c6f11f619594b3d532ddea6c41504252",
-      "size": 5439
+      "sha256": "650ed0f31841f9fcae130e7162f40f8d8a29b679dc45c8f0fa6a6d7db7ed96dd",
+      "size": 5443
     },
     {
       "path": "functions/canonical-json.ts",
@@ -135,8 +135,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "84acb27611ca774fefe0039647d3bdbd88ff6d0906d0ad2cc80e89118bfe0d4c",
-      "size": 77336
+      "sha256": "fe77f3ac83600cfeaacf23de0f0348cbf21107d0e7c7a8cf7200556577137482",
+      "size": 77319
     },
     {
       "path": "functions/recompose-evidence.ts",
@@ -280,8 +280,8 @@
     },
     {
       "path": "tools/record-file.md",
-      "sha256": "c64305d757de113c385232f6f0ece8654f87e920baaaa53cb01734d1dac37339",
-      "size": 7140
+      "sha256": "b0ba93a2413fe9a8e567503ae7293a50fda07cb15cb7a9d92c02d68c10fb675a",
+      "size": 7102
     },
     {
       "path": "tools/submit-records.cli.json",

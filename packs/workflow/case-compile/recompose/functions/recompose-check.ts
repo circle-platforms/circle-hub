@@ -563,7 +563,7 @@ export function checkRecomposition(input: any): any[] {
         if (row.parts && !matchesPrerequisite(row))
             bad('atom_dropped', '预置条件的原句编号或汇总状态与明细不一致', `the row of preconditions for the atom ${row.atom_id} does not agree with its parts`);
     }
-    // Each line that the author wrote for a branch is a condition of the case, with a row that says what becomes of it. A record without the list was accepted before there was one and is handed in again: nothing is asked of it. A new
+    // Each line that the author wrote for a branch has a row that says what becomes of it in the case. A record without the list was accepted before there was one and is handed in again: nothing is asked of it. A new
     // record that leaves the list out looks the same here. Its self-check, which is told that it is new, puts an empty list in the place of none (check-record.ts, --new).
     const conditions: BranchCondition[] = record.branch_conditions ?? [], lines = [...new Set(branchLinesOf(fields).map(one => one.line))];
     const dropped = record.branch_conditions === undefined ? [] : lines.filter(line => !conditionsOf(record, line).length);

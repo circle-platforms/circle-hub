@@ -103,7 +103,7 @@ test('a task tool hands what the record of a case says of these lines to its wri
     };
     for (const role of ['write', 'attribution']) {
       const text = await task(role, { branch_conditions: [{ line, summary: '合成读法', replaced_by: 'a1' }] });
-      assert.ok(text.includes(`The author's conditions for every case of the branch, line by line:\n- “${line}”\n  Its reading: 合成读法\n  It judges that a1 says otherwise\n`), `${role} ${text}`);
+      assert.ok(text.includes(`What the author wrote once for every case of the branch, line by line:\n- “${line}”\n  Its reading: 合成读法\n  It judges that a1 says otherwise\n`), `${role} ${text}`);
       assert.ok(!(await task(role, {})).includes('line by line'), role);
     }
   } finally { await rm(cwd, { recursive: true, force: true }); }
