@@ -90,7 +90,9 @@ test('the tasks of a writer and an analyst give it below the path of the case, e
 test('the lines of all notes are given in the order of the author with the level and the reference of each, an empty line is none, and what a record says of a line is found by its words', () => {
   const fields = { path: ['文档', '模块', '用例'], branch_notes: [{ text: '\n新建两侧协议相同的服务\r\n\n  再新建一个加密的服务 \n', reference: 'src:a', depth: 0 }, { text: '再新建一个加密的服务', reference: 'src:b', depth: 1 }] };
   assert.deepEqual(branchLinesOf(fields), [{ line: '新建两侧协议相同的服务', below: '文档', reference: 'src:a' }, { line: '再新建一个加密的服务', below: '文档', reference: 'src:a' }, { line: '再新建一个加密的服务', below: '模块', reference: 'src:b' }]);
-  assert.deepEqual([branchLinesOf({ branch_notes: [{ text: ' \n', reference: 'src:a', depth: 0 }] }), branchLinesOf({})], [[], []]);
+  // What nobody can see asks for no row, and no row is refused for lacking it.
+  assert.deepEqual([branchLinesOf({ branch_notes: [{ text: ' \n\u200B\n> \n**', reference: 'src:a', depth: 0 }] }), branchLinesOf({})], [[], []]);
+  assert.deepEqual(saidOfLines([{ text: '两侧\u200B协议相同' }], { branch_conditions: [{ line: '两侧协议相同', summary: '合成' }] }).map(({ rows }) => rows.length), [1]);
   const rows = [{ line: '再新建一个 “加密”的服务', summary: '合成一' }, { line: '再新建一个加密的服务', summary: '合成二' }, { line: '再新建一个服务', summary: '合成三' }];
   assert.deepEqual(saidOfLines(branchNotesOf(fields), { branch_conditions: rows }), [{ line: '再新建一个加密的服务', rows: rows.slice(0, 2) }], 'a line that stands in two notes is one condition');
   assert.deepEqual([saidOfLines(branchNotesOf(fields), {}), saidOfLines(branchNotesOf(fields), undefined)], [[], []]);

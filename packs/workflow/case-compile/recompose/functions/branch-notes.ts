@@ -20,8 +20,8 @@ export function branchNoteLines(fields: unknown, cite: (reference: string) => st
   return branchNotesOf(fields).map(({ below, text, reference }) => `- Written by the author for every case below ${JSON.stringify(below)}: ${JSON.stringify(text)} (${cite(reference)})`);
 }
 
-/** The lines of a note as the author broke it. An empty line is none. */
-export const linesOfNote = (text: string): string[] => text.split(/\r\n|\n|\r/).map((line) => line.trim()).filter(Boolean);
+/** The lines of a note as the author broke it. One without words, by the rule that a quote goes by, is none. */
+export const linesOfNote = (text: string): string[] => text.split(/\r\n|\n|\r/).map((line) => line.trim()).filter((line) => !sameWords(line, ''));
 /** The lines of all notes of a case, in the order of the author, with the level each stands below and the reference of its note. Each is a condition of the case, as if it stood in it. */
 export const branchLinesOf = (fields: unknown): Array<{ line: string; below: string; reference: string }> =>
   branchNotesOf(fields).flatMap(({ below, text, reference }) => linesOfNote(text).map((line) => ({ line, below, reference })));

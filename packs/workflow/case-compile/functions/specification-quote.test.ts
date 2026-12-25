@@ -2,14 +2,22 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BriefKnowledge } from './authoring-brief.ts';
 import { commandsDescribedAt } from './specification.ts';
-import { placeIn, quotedIn } from './specification-quote.ts';
+import { placeIn, quotedIn, sameWords } from './specification-quote.ts';
 
 const SPEC = ['# 合成规格', '', '## 问题陈述', '', '旧版不支持自定义间隔。', '', '## 功能描述', '', '2.  每个窗口的间隔默认值为 60，超过上限后，不报错', '', '> 终端**不得**超过上限。 由于当前设计限制处于', '> "保留"状态的窗口会计入上限。', ''].join('\r\n');
 
 test('a quote stands for the passage of the file that has its words, over the line ends and the marks of the file', () => {
   assert.equal(quotedIn(SPEC, '超过上限后，不报错'), '超过上限后，不报错');
   assert.equal(quotedIn(SPEC, '终端不得超过上限。由于当前设计限制处于“保留”状态的窗口会计入上限。'), '终端**不得**超过上限。 由于当前设计限制处于\r\n> "保留"状态的窗口会计入上限。', 'a sentence of a wrapped paragraph is copied as one line');
-  for (const other of ['超过上限后不报错', '超过上限后，报错', '超过下限后，不报错', '', ' \n']) assert.equal(quotedIn(SPEC, other), null, JSON.stringify(other));
+  for (const other of ['超过上限后不报错', '超过上限后，报错', '超过下限后，不报错', '', ' \n', '\u200B']) assert.equal(quotedIn(SPEC, other), null, JSON.stringify(other));
+});
+
+test('a sign that prints nothing is no difference between a text and its copy: a refusal for one shows two texts that look the same', () => {
+  for (const sign of ['\u200B', '\u200D', '\u2060', '\uFEFF', '\u00AD', '\u00A0', '\u3000']) {
+    assert.equal(quotedIn(`两侧${sign}协议相同。`, '协议相同'), '协议相同');
+    assert.equal(quotedIn(`两侧${sign}协议相同。`, '两侧协议相同'), `两侧${sign}协议相同`, 'what is kept is the passage as the file has it');
+    assert.deepEqual([sameWords(`两侧${sign}协议`, '两侧协议'), sameWords(sign, ''), sameWords(`两侧${sign}协议`, '两侧协')], [true, true, false]);
+  }
 });
 
 test('the place of a passage is its line and the heading it stands under: a sentence on the problem a specification solves is no sentence on what it asks for', () => {
