@@ -1,10 +1,11 @@
 // The rules of the executor and the configuration of the environment were registered anew while a compile was under way (functions/bed-documents.ts; route_round in workflows/compile-flow.js, renew in tools/pipeline.ts).
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { autoidOf, makeWorld, startArgs, type Options } from '../testing/flow-bench.ts';
 import { assertStopped } from '../testing/screen-lines.ts';
+import { CLOSING } from '../functions/delivery.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 
 type World = Awaited<ReturnType<typeof makeWorld>>;
@@ -61,6 +62,19 @@ test('a revision that changes the numbers of a release alone is nothing new: the
   now.documents = release(3, ['One fact more.']); now.down = false;
   assert.equal((await w.run(startArgs())).status, 'done');
   assert.deepEqual([state().same_documents, existsSync('renew-1')], [undefined, true]);
+});
+
+// Matrix row 690: a fact was added to the rules after the delivery, and the next start delivered the same again after 26 seconds.
+test('a delivered compile goes on under newer rules where a case of it had not passed, and is delivered again as it is where all had, or where the case ended as a conflict', async () => {
+  for (const [ends, renewed] of [['fails', true], ['passes', false], ['conflict', false]] as const) {
+    const now = { documents: release(1) }, w = await makeWorld({ cases: 2, pack: PACK, documents: () => now.documents, verdict: (_run, autoid) => (ends !== 'passes' && now.documents.contract.runtime.block_model.facts.length === 0 && autoid === autoidOf(1) ? 'fail' : 'pass') });
+    assert.equal((await w.run(startArgs())).status, 'done');
+    const written = w.started.length;
+    if (ends === 'conflict') { const file = state(); Object.assign(file.cases[1]!, { excluded: CLOSING.author_conflict }); writeFileSync('pipeline.json', JSON.stringify(file)); }
+    now.documents = release(2, ['One fact more.']);
+    assert.equal((await w.run(startArgs())).status, 'done', ends);
+    assert.deepEqual([existsSync('renew-1'), sentFor(w).slice(written).includes('编写'), state().cases.map((c) => c.stage)], [renewed, renewed, ['ready', ends === 'conflict' ? 'excluded' : 'ready']], ends);
+  }
 });
 
 test('a workbook that the Hub does not send because its run is bound to an earlier revision goes on under the new one in the same launch, also where only the numbers differ: it is not handed in again and again', async () => {

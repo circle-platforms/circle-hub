@@ -1287,7 +1287,10 @@ async function compile() {
     },
     async route_round(g) {
       const next = await dueNow(g), s = g.pos.state, unsent = s.returns.unsent || s.returns.rows.some((r) => r.verdict === 'not_dispatched')
-      if (WITHOUT_BOOKING.has(next.event)) return next
+      // A compile that was delivered has nothing to run. Where the rules or the configuration say something new since, the cases that may be written again come before the same delivery once more, unless there is no booking for it (row 690: the same again after 26 seconds).
+      const takenUp = next.event === 'deliver' && s.counts.unsettled > 0 && Object.keys(g.cp.idempotency).some((k) => k.startsWith(idemKey('compile', 'deliver', ''))) && g.newer.some((one) => !(s.same_documents ?? []).includes(one.document))
+      if (takenUp) g.booking ??= await bookingNow(s)
+      if (WITHOUT_BOOKING.has(next.event) && (!takenUp || g.booking?.stop)) return next
       // A workbook that did not reach the devices may have had no booking any more, or was bound to documents that the Hub does not take any more. Neither passes, so it is asked before the plans go in again, and before the cases of a batch leave for it.
       if (g.booking === null && unsent) g.booking = await bookingNow(s, true)
       if (g.booking?.stop) { atStep = next.event; throw g.booking.stop }

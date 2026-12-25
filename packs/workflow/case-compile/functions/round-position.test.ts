@@ -51,7 +51,7 @@ test('a state that is not the pipeline\'s is refused, and so is one that is not 
 test('the plan run\'s directory holds what has been done for it: the plans, the merges, the device returns and the notes', async () => {
   world({ cases: [c(0, { device_rounds: 1 }), c(1, { prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1', notes: 'notes' }] }), c(2, { stage: 'stopped', stopped: '合成：三次没写出' }), c(3, { stage: 'excluded', excluded: '合成：不进卷' }), c(4, { stage: 'writing', review: undefined })] });
   const first = (await ask()).state!;
-  assert.deepEqual([first.judge, first.plan_run, first.plan_dir, first.open, first.round_dir, first.limits, first.volume, first.counts, first.device_rounds], ['model', PLAN, 'plan-run', 'open-compile.json', '.', { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES }, null, { cases: 5, in_play: 4, ready: 2, in_run: 4, stopped: 1, excluded: 1, unfinished: 1 }, 1]);
+  assert.deepEqual([first.judge, first.plan_run, first.plan_dir, first.open, first.round_dir, first.limits, first.volume, first.counts, first.device_rounds], ['model', PLAN, 'plan-run', 'open-compile.json', '.', { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES }, null, { cases: 5, in_play: 4, ready: 2, in_run: 4, stopped: 1, excluded: 1, unfinished: 1, unsettled: 1 }, 1]);
   assert.deepEqual([first.stopped, first.excluded], [[{ k: '02', autoid: autoid(2), reason: '合成：三次没写出' }], [{ autoid: autoid(3), title: '合成用例 03', reason: '合成：不进卷' }]]);
   // The registered causes with their labels go with the position: the flow puts them into the schema of a failure analysis's hand-back.
   assert.deepEqual(first.attribution_codes.map((one) => one.code), [...ATTRIBUTION]);
@@ -85,7 +85,7 @@ test('a round in which everything that ran has passed is not the last one while 
   world({ cases: [c(0), c(1, { stage: 'excluded', excluded: '合成：审核退回', stop_kind: 'audit_refused', next_round: true, prior: [{ plans: 'p', returns: 'r' }], device_rounds: 1, audit_rounds: 1 }), c(2, { stage: 'excluded', excluded: '合成：不放进' })] });
   returns('returns-1', [{ item: autoid(0), verdict: 'pass' }]);
   const found = (await ask()).state!;
-  assert.deepEqual([found.returns.done, found.returns.rows, found.returns.all_passed, found.counts, found.excluded.map((row) => row.autoid)], ['returns-1', [], false, { cases: 3, in_play: 1, ready: 1, in_run: 1, stopped: 0, excluded: 1, next_round: 1, unfinished: 0 }, [autoid(2)]]);
+  assert.deepEqual([found.returns.done, found.returns.rows, found.returns.all_passed, found.counts, found.excluded.map((row) => row.autoid)], ['returns-1', [], false, { cases: 3, in_play: 1, ready: 1, in_run: 1, stopped: 0, excluded: 1, next_round: 1, unfinished: 0, unsettled: 1 }, [autoid(2)]]);
   // A round the audit ended is one of the case's, and so is one in which no writer left a new plan: its first run on the device, which failed, is not followed by two others.
   for (const rounds of [{ audit_rounds: 1 }, { unwritten_rounds: 1 }]) {
     world({ cases: [c(0, rounds)] });
