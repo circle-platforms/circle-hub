@@ -2866,6 +2866,8 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
   const card = await scopeCard(), decided = state.volume ? [] : usedUp.filter((c) => decidedOn(c, undefined, card)), gaveUp = usedUp.filter((c) => !decided.includes(c));
   for (const c of decided) newRounds(c);
   for (const c of gaveUp) c.gave_up = c.again?.spent ?? (spent(usedRounds(c)) ? roundsUsedUp(c, verdictLabel(verdictOf(c))) : spent(c.unsent_rounds) ? `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备` : spent(c.misread_rounds) ? `测试执行 ${c.misread_rounds} 次，检查读到的是别的主机命令的输出，没有得到这条用例自己的结果` : noConclusion(c, rows.get(c.autoid)));
+  // Somebody had closed it as a defect of the device, and what has run since does not settle it: his closing stands, with what the runs show.
+  for (const c of gaveUp) if (leftAsDefect(c.again?.spent) && ways.has(c)) c.device_defect = ways.get(c)!.defect;
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   /** What a writer is told of the run its case comes back from: that it says nothing of the plan where that is so, `otherwise` how the plan did. */
   const said = async (c: CaseState, otherwise: string): Promise<string> => {
@@ -3424,21 +3426,30 @@ const staysOutWith = (closing: string | undefined): boolean => settledAs(closing
 /** Whether a case is out, or has just stopped, because the executor lacks a check that it needs. */
 const lacksCheck = (c: CaseState): boolean => c.lacks !== undefined && (c.stage === 'stopped' && c.stop_kind === 'check_lacking' || leftFor(c) === STOPS.check_lacking);
 
+/** Whether what is on record shows that a case is not supported, by the rules of today (functions/unsupported.ts): the mark of its record has a sentence of the specification, or the analysis of its last failed run has both quotes. */
+async function shownAsUnsupported(state: PipelineState, c: CaseState): Promise<boolean> {
+  const name = `${c.recompose.index}.json`, record = await readJson(existsSync(join(acceptedDir(state), name)) ? join(acceptedDir(state), name) : join(state.records_dir, name)).catch(() => null);
+  if (markedUnsupported(record)) return true;
+  const last = await lastFailedRun(state, c);
+  return last?.notes !== undefined && shownUnsupported(await noteIn(c, last.notes));
+}
 /**
  * Of these cases, those that are out and whose plan runs once more as it is under this version, with the plan of that run: an analysis had laid the last failure on the device, and either nobody had asked it what shows the function at work, or it has all
  * three quotes and there was no way for its case to go. An earlier version had closed the case for want of another plan, or somebody by hand. Where a later plan had passed all the same, somebody had found that it goes around what the device fails
- * at (five cases of a compile were closed so on 2026-12-25): it is the plan that failed that runs, and not the one that passed. What this version closed as a defect of the device, with all three quotes, stays out. A case whose rounds were used up gets no writer behind that run (`spent`).
+ * at (five cases of a compile were closed so on 2026-12-25): it is the plan that failed that runs, and not the one that passed. `unshown`: those closed as not supported of which nothing on record shows that. Their closing does not stand in any case.
+ * What this version closed as a defect of the device, with all three quotes, stays out. A case whose rounds were used up gets no writer behind that run (`spent`).
  */
-async function runOnce(state: PipelineState, cases: readonly CaseState[]): Promise<Map<CaseState, { plan: string; again: NonNullable<CaseState['again']>; failed: FailedRun }>> {
+async function runOnce(state: PipelineState, cases: readonly CaseState[], unshown: ReadonlySet<CaseState>): Promise<Map<CaseState, { plan: string; again: NonNullable<CaseState['again']>; failed: FailedRun }>> {
   const out = new Map<CaseState, { plan: string; again: NonNullable<CaseState['again']>; failed: FailedRun }>();
   for (const c of cases) {
     const why = c.stage === 'excluded' && !c.next_round ? c.excluded : undefined, asDefect = leftAsDefect(why);
-    if (why === undefined || !asDefect && c.gave_up === undefined && !leftUnsolved(why) || asDefect && c.device_defect?.in_force !== undefined) continue;
+    if (why === undefined || !asDefect && c.gave_up === undefined && !leftUnsolved(why) && !unshown.has(c) || asDefect && c.device_defect?.in_force !== undefined) continue;
     const last = await lastFailedRun(state, c), note = last?.notes === undefined || !last.newest && !asDefect && !await passedLast(state, c) ? undefined : await noteIn(c, last.notes);
     if (note?.attribution !== 'target_side' || note.defect_candidate?.in_force === null) continue;
     const kept = await planIn(dirname(last!.dir), c.plan.item, c.plan.index);
     if (kept === null) continue;
-    out.set(c, { plan: kept.file, failed: last!, again: { closed: { why, ...(c.device_defect ? { defect: c.device_defect } : {}), ...(c.gave_up === undefined ? {} : { gave_up: c.gave_up }) }, ...(!asDefect ? { spent: why } : usedRounds(c) >= MAX_ROUNDS ? { spent: roundsUsedUp(c, vocabLabel('verdict', 'fail')) } : {}) } });
+    const spent = usedRounds(c) >= MAX_ROUNDS ? roundsUsedUp(c, vocabLabel('verdict', 'fail')) : undefined, words = unshown.has(c) ? spent : why, gaveUp = unshown.has(c) ? spent : c.gave_up;
+    out.set(c, { plan: kept.file, failed: last!, again: { ...(words === undefined ? {} : { closed: { why: words, ...(c.device_defect ? { defect: c.device_defect } : {}), ...(gaveUp === undefined ? {} : { gave_up: gaveUp }) } }), ...(!asDefect && words !== undefined || gaveUp !== undefined ? { spent: words! } : spent === undefined ? {} : { spent }) } });
   }
   return out;
 }
@@ -3501,6 +3512,9 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (shownUnsupported(await noteIn(c, last.notes))) c.excluded = CLOSING.unsupported;
     else if (!(await conflictSettled(c, last.notes))) unsettled.add(c);
   }
+  // An earlier version took the mark of a recomposition for what a specification says, though it named no sentence of one. In a compile of 2026-12-24 that was the title of the mind map, and the two cases that it closed were none of this kind.
+  const unshown = new Set<CaseState>();
+  for (const c of waiting) if (c.excluded === CLOSING.unsupported && !ruled.has(c) && !await shownAsUnsupported(state, c)) { unsettled.add(c); unshown.add(c); }
   const staysOut = new Set([...waiting.filter((c) => !ruled.has(c) && !unsettled.has(c)), ...lacking]);
   // An earlier pack used up the rounds of a case whose last run shows what its manual says too: the device does not do this. New rounds would only show it again.
   const shownBefore: CaseState[] = [];
@@ -3510,18 +3524,18 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (ranIn === undefined || (await inConflict(state, [c], new Map([[c.autoid, ranIn]]), last!.notes, g)).get(c) !== CLOSING.unsupported) continue;
     delete c.gave_up; c.excluded = CLOSING.unsupported; shownBefore.push(c); leftBefore.add(c); staysOut.add(c);
   }
-  // Somebody closed a case although it had passed the last time it ran: the plan goes around what the author asks for, or the user has decided that it does not count (seven cases of a compile on 2026-12-25). Nothing brings it back with that plan. The
-  // program closes a case so only where an audit has refused the plan.
+  // Somebody closed a case although it had passed the last time it ran: the plan goes around what the author asks for, or the user has decided that it does not count (seven cases of a compile on 2026-12-25). Nothing brings it back with that plan. Where
+  // the plan is taken out of the folder of the case, a writer begins it anew. The program itself closes a case so only where an audit has refused the plan.
   const heldBack: CaseState[] = [];
-  for (const c of state.cases) if (c.stage === 'excluded' && c.gave_up !== undefined && !leftBefore.has(c) && !c.refused_pass && c.audit_note === undefined && !c.audit_rounds && !c.unwritten_rounds && !decidedOn(c, leftFor(c), card) && await passedLast(state, c)) { heldBack.push(c); leftBefore.add(c); staysOut.add(c); }
+  for (const c of state.cases) if (c.stage === 'excluded' && c.gave_up !== undefined && !leftBefore.has(c) && !c.refused_pass && c.audit_note === undefined && !c.audit_rounds && !c.unwritten_rounds && existsSync(ready(c)) && !decidedOn(c, leftFor(c), card) && await passedLast(state, c)) { heldBack.push(c); leftBefore.add(c); staysOut.add(c); }
   // What ended with the round that is back stays out from here on, as a rework would have left it. What the runs show of the device is counted as there.
   const failedNow = said === null ? [] : state.cases.filter((c) => { const row = c.stage === 'ready' && (inRun(c) || c.failed_in !== undefined) && !ruledOff.has(c) ? said.get(c.autoid)?.row : undefined; return row !== undefined && failedRow(row, blamed); });
   const waitsNow = await toRuleOn(state, failedNow, said ?? new Map(), join(roundDirectory(state.plan_dir), NOTES_DIRECTORY), g);
   const ways = await waysOf(state, said === null ? [] : (await toCount(state, said)).filter((c) => !waitsNow.has(c))), goesOn = onWay(ways, 'again'), passedSince = onWay(ways, 'passed'), backToWriter = onWay(ways, 'as_ever');
   for (const c of onWay(ways, 'defect')) waitsNow.set(c, { why: CLOSING.device_defect, defect: ways.get(c)!.defect });
   // Nobody writes for a case whose rounds were used up before its plan ran again.
-  for (const c of backToWriter) if (c.again?.spent !== undefined) waitsNow.set(c, { why: c.again.spent, gave_up: c.again.spent });
-  const ranOnce = await runOnce(state, state.cases.filter((c) => !ruledOff.has(c) && !withdrawn.has(c) && !decidedOn(c, leftFor(c), card)));
+  for (const c of backToWriter) if (c.again?.spent !== undefined) waitsNow.set(c, { why: c.again.spent, gave_up: c.again.spent, ...(leftAsDefect(c.again.spent) ? { defect: ways.get(c)!.defect } : {}) });
+  const ranOnce = await runOnce(state, state.cases.filter((c) => !ruledOff.has(c) && !withdrawn.has(c) && !decidedOn(c, leftFor(c), card)), unshown);
   for (const c of ranOnce.keys()) staysOut.delete(c);
   const toRule = [...waitsNow.keys()], closedAs = (why: string): CaseState[] => toRule.filter((c) => waitsNow.get(c)!.why === why), refusedNow = [...closedAs(CLOSING.unsupported), ...shownBefore], defectsNow = closedAs(CLOSING.device_defect), conflictsNow = closedAs(CLOSING.author_conflict);
   for (const c of [...toRule, ...ruledOff.keys()]) staysOut.add(c);

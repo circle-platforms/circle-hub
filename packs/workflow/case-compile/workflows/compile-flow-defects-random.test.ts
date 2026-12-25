@@ -28,15 +28,16 @@ const HONEST = ['widget rule r1'], AROUND = ['widget cache on', 'widget rule r1'
 
 async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string>; trace: string[] }> {
   const drawn = (...what: unknown[]): number => parseInt(sha256(JSON.stringify([seed, ...what])).slice(0, 8), 16) / 0xffffffff, of = <T,>(list: readonly T[], ...what: unknown[]): T => list[Math.floor(drawn('of', ...what) * list.length)] ?? list.at(-1)!, int = (from: number, to: number, what: string): number => from + Math.floor(drawn(what) * (to - from + 0.999));
-  const n = int(1, 5, 'cases'), older = seed % 3 === 0, renewals = int(older ? 1 : 0, 2, 'renewals'), cuts = [1, 2, 3, 4].map((at) => (drawn('cut', at) < 0.3 ? int(1, 60 + 25 * n, 'cut at ' + at) : 0));
-  const silentRuns = of([0, 0, 0.15, 0.4], 'silent runs'), silentModels = of([0, 0, 0.2], 'silent'), wrongReaders = of([0, 0.1, 0.4], 'readers'), wrongAnalyses = of([0, 0.15, 0.4], 'analyses'), refused = of([0, 0, 0.2], 'refused'), together = of([0, 0, 0.3], 'together'), decides = of([0, 0, 0.1], 'decides'), passing = of([0, 0, 0.2], 'passing');
-  const all = Array.from({ length: n }, (_, at) => labelOf(at)), kinds = new Map(all.map((k) => [k, of(KINDS, 'kind', k)])), wrong: string[] = [], met = new Set<string>(), trace: string[] = [], passed = new Map(all.map((k) => [k, new Set<string>()])), again = new Map<string, number>();
+  // Number 0 is no drawn one: nothing goes wrong in it, and the device does it in the first and the fourth run of one of two cases. What is drawn meets that only by chance, and by another chance after every change of the flow.
+  const calm = seed === 0, trouble = (list: readonly number[], what: string): number => (calm ? 0 : of(list, what)), n = calm ? 2 : int(1, 5, 'cases'), older = !calm && seed % 3 === 0, renewals = calm ? 0 : int(older ? 1 : 0, 2, 'renewals'), cuts = calm ? [] : [1, 2, 3, 4].map((at) => (drawn('cut', at) < 0.3 ? int(1, 60 + 25 * n, 'cut at ' + at) : 0));
+  const silentRuns = trouble([0, 0, 0.15, 0.4], 'silent runs'), silentModels = trouble([0, 0, 0.2], 'silent'), wrongReaders = trouble([0, 0.1, 0.4], 'readers'), wrongAnalyses = trouble([0, 0.15, 0.4], 'analyses'), refused = trouble([0, 0, 0.2], 'refused'), together = trouble([0, 0, 0.3], 'together'), decides = trouble([0, 0, 0.1], 'decides'), passing = trouble([0, 0, 0.2], 'passing');
+  const all = Array.from({ length: n }, (_, at) => labelOf(at)), kinds = new Map<string, (typeof KINDS)[number]>(all.map((k) => [k, calm ? (k === '00' ? 'sometimes' : 'good') : of(KINDS, 'kind', k)])), ranAt = new Map<string, number>(), wrong: string[] = [], met = new Set<string>(), trace: string[] = [], passed = new Map(all.map((k) => [k, new Set<string>()])), again = new Map<string, number>();
   let version = 1, launch = 0, commands = 0, ended = '', card = '';
   const kept = (): State => readJson<State>('pipeline.json') ?? {}, stateOf = (k: string): Case | undefined => kept().cases?.find((c) => c.k === k), wholes = new Set<string>();
   const stepsIn = (plan: string): string[] => ((JSON.parse(plan) as { slots?: { plan?: Array<{ data?: { steps?: Array<{ args: string[] }> } }> } }).slots?.plan?.[0]?.data?.steps ?? []).map((step) => step.args[0]!), linesOf = (plan: string): string[] => stepsIn(plan).filter((line) => !line.startsWith('show '));
   const planText = (k: string, lines: string[], said: string): string => JSON.stringify({ item: 'doc:' + k, handling: 'handled', slots: { plan: [{ text: said, data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [...lines, 'show widget log'].map((line) => ({ object: 'dut0', method: line.startsWith('show ') ? 'cmd' : 'cmd_config', args: [line], keywords: {} })), expects: [{ after: lines.length + 1, text: 'state up' }] } }] } });
   /** What a writer hands in: null for the plan as he was given it. */
-  const linesFor = (k: string, start: number): string[] | null => { const p = drawn('writer', k, start); return start === 1 ? (p < 0.75 ? HONEST : p < 0.87 ? SWITCH : p < 0.94 ? AROUND : FAST) : p < 0.35 ? null : p < 0.5 ? HONEST : p < 0.75 ? AROUND : p < 0.85 ? SWITCH : kinds.get(k) === 'fault' ? FAST : HONEST; };
+  const linesFor = (k: string, start: number): string[] | null => { const p = drawn('writer', k, start); return calm ? HONEST : start === 1 ? (p < 0.75 ? HONEST : p < 0.87 ? SWITCH : p < 0.94 ? AROUND : FAST) : p < 0.35 ? null : p < 0.5 ? HONEST : p < 0.75 ? AROUND : p < 0.85 ? SWITCH : kinds.get(k) === 'fault' ? FAST : HONEST; };
   const does = (k: string, lines: string[], merge: string): 'device' | 'plan' | 'host' | null => {
     const kind = kinds.get(k)!;
     if (drawn('passes by', merge, k) < passing) return 'host';
@@ -44,6 +45,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     if (lines.includes('widget cache on') || kind === 'good') return null;
     if (kind === 'fault') return lines.includes(FAST[0]!) ? null : 'plan';
     if (kind === 'lacks') return lines.includes('widget extra on') ? null : 'plan';
+    if (calm) { ranAt.set(k, (ranAt.get(k) ?? 0) + 1); return [1, 4].includes(ranAt.get(k)!) ? 'device' : null; }
     return kind === 'defect' || drawn('sometimes', merge, k) < 0.6 ? 'device' : null;
   };
   const last = new Map<string, { steps: string[]; fails: 'device' | 'plan' | 'host' | null }>();
@@ -151,7 +153,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   return { wrong, met, trace };
 }
 
-const numbers = (process.env.RANDOM_COMPILES ?? '1-20').split(' ').flatMap((range) => { const [from, to = from] = range.split('-').map(Number) as [number, number?]; return Array.from({ length: to! - from + 1 }, (_, n) => from + n); });
+const numbers = (process.env.RANDOM_COMPILES ?? '0-20').split(' ').flatMap((range) => { const [from, to = from] = range.split('-').map(Number) as [number, number?]; return Array.from({ length: to! - from + 1 }, (_, n) => from + n); });
 test('whatever the device, the plans, the analyses and the readers do, a compile ends: no plan runs more than eight times behind a finding, no case uses more than its rounds, and none is delivered with a plan that never passed', { timeout: 60_000 * Math.max(5, numbers.length / 10) }, async () => {
   const wrong: string[] = [], met = new Map<string, number>();
   for (const seed of numbers) {

@@ -4308,7 +4308,7 @@ test('a case that waits for a ruling: its record goes along, a corrected manual 
   const waiting = async (row: CaseState, reference = `src:${'5'.repeat(64)}`, closing: string = CLOSING.author_conflict) => {
     row.stage = 'excluded'; row.excluded = closing; row.device_rounds = 2; row.prior = [{ plans: 'plans-0', returns: 'returns-0', notes: 'notes-0' }];
     await mkdir('notes-0', { recursive: true });
-    for (const [n, dir] of ['notes-0', 'notes'].entries()) await writeFile(join(dir, `${row.k}.json`), JSON.stringify({ round: n + 1, cases: { [row.autoid]: { round: n + 1, judged: '合成', remedy: '合成', attribution: 'author_input', author_conflict: { author: '合成', manual: '合成', reference } } } }));
+    for (const [n, dir] of ['notes-0', 'notes'].entries()) await writeFile(join(dir, `${row.k}.json`), JSON.stringify({ round: n + 1, cases: { [row.autoid]: { round: n + 1, judged: '合成', remedy: '合成', attribution: 'author_input', ...(closing === CLOSING.unsupported ? { evidence: 'synthetic: not supported' } : {}), author_conflict: { author: '合成', manual: closing === CLOSING.unsupported ? '合成：不支持' : '合成', reference } } } }));
   };
   const one = await republished(), third = one.cases[2];
   await waiting(third);
@@ -5230,6 +5230,33 @@ test('one that somebody closed by hand as a defect runs with the plan of the fai
   assert.deepEqual([byHand.b.stage, byHand.b.again, byHand.written().length], ['writing', undefined, 1]);
 });
 
+test('what somebody closed as a defect with its rounds used up is run again for what that shows, and stays as he closed it where the runs do not settle it, with their number and without a writer', async () => {
+  const used = { gave_up: BY_HAND, device_rounds: 3 }, one = await closedCase([OLD, OLD], BY_HAND, used);
+  assert.deepEqual(one.b.again, { closed: { why: BY_HAND, gave_up: BY_HAND }, spent: BY_HAND });
+  await one.back({ attribution: 'producer_error', shows: 'state odd' });
+  assert.deepEqual([one.b.stage, one.b.excluded, one.b.gave_up, one.b.device_defect?.runs, one.b.device_defect?.failed, one.written()], ['excluded', BY_HAND, BY_HAND, 2, 2, []]);
+  const shown = await closedCase([OLD, OLD], BY_HAND, used); await shown.back({});
+  assert.deepEqual([shown.b.excluded, shown.b.gave_up, shown.b.device_defect?.failed, typeof shown.b.device_defect?.in_force, shown.written()], [CLOSING.device_defect, undefined, 3, 'string', []]);
+});
+
+// Two cases of 25344 on 2026-12-24: the recomposition had marked them by the title of the mind map, and an earlier version took the mark for the word of a specification.
+test('a closing as not supported stands through a renewal where what is on record shows it, and else the case runs again as one that an earlier version had closed after such an analysis', async () => {
+  const { unsupported } = CLOSING, used = { device_rounds: 3 }, spent = `${CLOSING.authoring_failure}：测试执行 3 轮仍未通过（最后一轮判定：未通过）`, bare = await closedCase([OLD, OLD], unsupported, used);
+  assert.deepEqual([bare.b.stage, bare.b.again, bare.planOf(), bare.written(), bare.step.runs_again], ['ready', { closed: { why: spent, gave_up: spent }, spent }, bare.plan, [], someOf(1)]);
+  await bare.back({});
+  assert.deepEqual([bare.b.excluded, bare.b.device_defect?.failed, bare.written()], [CLOSING.device_defect, 3, []]);
+  const other = await closedCase([OLD], unsupported, used); await other.back({ attribution: 'producer_error', shows: 'state odd' });
+  assert.deepEqual([other.b.stage, other.b.excluded, other.b.gave_up, other.written()], ['excluded', spent, spent, []], 'the closing that nothing shows does not come back');
+  assert.deepEqual((await closedCase([OLD], unsupported, { device_rounds: 1 })).b.again, {}, 'with rounds left it is a case like any other');
+  // The mark has the sentence of a specification, or the analysis has the line of the manual and the one of the device.
+  for (const row of [{ missing: '合成', specification_unsupported: true }, { missing: '合成', specification_unsupported: true, source_ref: `src:${'a'.repeat(64)}`, quote: '合成规格书的一句。' }]) {
+    const marked = await found([OLD]); Object.assign(marked.b, { stage: 'excluded', excluded: unsupported, ...used });
+    await mkdir(marked.state.records_dir, { recursive: true }); await writeFile(join(marked.state.records_dir, `${marked.b.recompose.index}.json`), JSON.stringify({ open_issues: [row] }));
+    await renew(marked.state, OPENED, {}, gates(marked.t.run));
+    assert.equal(marked.b.stage, 'quote' in row ? 'excluded' : 'ready', JSON.stringify(row));
+  }
+});
+
 // 25344 on 2026-12-25: the later plans of five cases had gone around what the device failed at, and somebody closed the cases. A renewal brought them back with those plans, which would have passed again.
 test('a case that somebody closed although its later plan had passed comes back with the plan that failed, whatever the words of the closing are, and without a writer where its rounds are used up', async () => {
   const words = '测试执行 3 轮未通过（最后一轮判定：未通过）；后来通过的那一份没有测到这一点', LATER: RanOnce = { sends: 'widget cache on', passes: true };
@@ -5246,6 +5273,11 @@ test('a case that somebody closed although its later plan had passed comes back 
   await writeFile('scope.md', `# 使用者原话，由主会话记录\n\n## 用例 ${held.b.autoid}\n\n用户决定：再编写一次。\n`);
   await renew(held.state, writtenOpen(held.state), {}, gates(held.t.run));
   assert.notEqual(held.b.stage, 'excluded', 'a decision of the user brings it back');
+  // So does taking the plan out of the folder of the case: nothing is left that could pass again.
+  const gone = await found([{ attribution: 'producer_error' }, LATER]); Object.assign(gone.b, { stage: 'excluded', excluded: words, gave_up: words, device_rounds: 3 });
+  for (const part of ['ready', 'plan']) renameSync(join('cases', '01', part), join('cases', '01', `${part}-before`));
+  await renew(gone.state, OPENED, {}, gates(gone.t.run));
+  assert.deepEqual([gone.b.stage, gone.b.device_rounds, gone.written().length], ['writing', undefined, 1]);
 });
 
 // Read by the coordinator of 3.46.0 on 2026-12-25: the rounds in which the later plan had run counted as runs of the older one, and it was not sent again after two failures.
