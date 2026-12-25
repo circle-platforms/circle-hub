@@ -1689,7 +1689,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     const numbers = existsSync(draftFile(c)) ? await numbersIn(state, plan, [findings, first ?? '']) : null;
     c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest.', ...advice, `- ${findings}`, ...(first === undefined || first === findings ? [] : [`- Another auditor, who judged the same plan apart: ${first}`]), ...(numbers ? [numbers] : [])].join('\n');
     judgedAnew(c, foundIn(c.audit_note));
-    if (c.audit_rewrite !== round && c.confirms === undefined) {
+    if (c.audit_rewrite !== round) {
       c.audit_rewrite = round;
       (c.review ??= []).push(`${planName(c)}没有通过审核，带着原因又写了一次（${auditFindings(applied, afterAudit, NOTE_CHARS)}）`);
       c.stage = 'accepted'; delete c.pending;
@@ -2726,6 +2726,8 @@ async function backFromDefect(state: PipelineState, c: CaseState): Promise<void>
 async function runAgain(state: PipelineState, c: CaseState, { returns: failed, plan, passed_later }: DeviceDefect): Promise<void> {
   await takePlan(state, c, plan);
   c.confirms = { failed, passed: passed_later!.returns, plan: passed_later!.plan, ...(c.leaves_out === undefined ? {} : { leaves_out: c.leaves_out }) };
+  // Nor is it rewritten once where an audit sends it back (auditApplied).
+  c.audit_rewrite = c.prior?.length ?? 0;
   delete c.leaves_out; delete c.device_passed; delete c.passed_in; delete c.whole; delete c.passed_before;
 }
 /** The later plan stands after all, and the case is back at the run in which that had passed. */
