@@ -8,7 +8,7 @@ import {isCommandTemplate} from './cell-commands.ts';
 import {blockGraphGaps,captureLifecycleGaps} from './block-checks.ts';
 import {blockRuntimeGaps,assertionTarget,assertionCells,runtimeBlocks,stepOps} from './block-runtime.ts';
 import {prepareRestores} from './block-restore.ts';
-import {commandObligations,definitionKey,type RunnerCovered} from './command-obligations.ts';
+import {commandObligations,definitionKey,type RunnerCovered,type UndoOfPlan} from './command-obligations.ts';
 import {deviceCommandLines,engineeringReadStepIndexes,planCommands} from './plan-commands.ts';
 import {readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 // One authority boundary is shared by checks, generation, workbook verification and dispatch.
@@ -27,7 +27,7 @@ export interface AuthorityGap { document: string; pointer: string; message: stri
 export function replacedIdentity(identity:CommandIdentity,slots:PlanSlots):CommandIdentity {
  const out=structuredClone(identity);for(const p of out.parameters)if(p.parsed.kind==='address'&&(p.parsed.value.kind==='ipv4'||p.parsed.value.kind==='ipv6')){const original=p.parsed.value.value;const replacement=slots.replacements.find(r=>addressKey(r.case)===addressKey(original));if(replacement){p.parsed.value.value=replacement.bed;p.raw=replacement.bed;}}return out;
 }
-export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimeProfile, slots: PlanSlots, known?:unknown,catalog?:unknown,caseTexts:readonly string[]=[],manifestSha?:string,services?:unknown,covered?:RunnerCovered[],executionContext?:VerifiedScope|null,sourceAtoms?:unknown): AuthorityGap[] {
+export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimeProfile, slots: PlanSlots, known?:unknown,catalog?:unknown,caseTexts:readonly string[]=[],manifestSha?:string,services?:unknown,covered?:RunnerCovered[],executionContext?:VerifiedScope|null,sourceAtoms?:unknown,undosOfPlan?:UndoOfPlan[]): AuthorityGap[] {
  const blockGaps=blockRuntimeGaps(contract,profile,slots,catalog);
  const meta=blockMeta(slots);
  if(blockGaps.length&&(meta?.deferred.length||!runtimeBlocks(contract)||profile.block_model!==true))return blockGaps;
@@ -73,8 +73,8 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
   if(!a||!name||!a.parameters[name]){if(!meta||target)note(entry?.sourcePointer??'/entries','断言方法缺类型、角色或效果依据','the contract gives the assertion method no type, role or effect');}
   else{if(a.parameters[name].role!=='literal_assertion')note(`/expects/${i}`,'断言角色不等于原合约声明','the role of the assertion is not the one that the contract declares','fail');if(!expect.register){const problem=valueProblem(a.parameters[name].type,assertionCells(expect,target!).g);if(problem)note(`/expects/${i}/text`,problem.message,problem.english,'fail');}if(expect.count!==undefined&&target){const countName=Object.keys(target.call.parameters).find(name=>target.call.parameters[name]==='checkpoint_count');if(countName&&a.parameters[countName]){const problem=valueProblem(a.parameters[countName].type,expect.count);if(problem)note(`/expects/${i}/count`,problem.message,problem.english,'fail');}}}
  }
- const discharged:RunnerCovered[]=[];
- gaps.push(...commandObligations((cleanupOperations(contract,profile,slots,resolution.answers)),slots,catalog,caseTexts,contract.cleanup,discharged,undefined,contract.cellOutputType,resolution.byPointer));
+ const discharged:RunnerCovered[]=[],byPlan:UndoOfPlan[]=[];
+ gaps.push(...commandObligations((cleanupOperations(contract,profile,slots,resolution.answers)),slots,catalog,caseTexts,contract.cleanup,discharged,undefined,contract.cellOutputType,resolution.byPointer,path=>destructiveHit(contract,path)!==null,byPlan));
  // An engineering read supplements a legacy global action only after the command, role, effect and cleanup checks of its own step pass.
  // A gap of another step still refuses the plan, but says nothing about the method of this one.
  if(globalWithEngineering){
@@ -83,6 +83,7 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
   gaps.splice(blockGaps.length+callGaps.length,0,...executionContextGaps(profile,slots.steps,executionContext,{...contextOptions,engineeringReadStepIndexes:reads}));
  }
  covered?.push(...discharged.map(row=>({...row,pointer:blockPointer(slots,row.pointer)})));
+ undosOfPlan?.push(...byPlan.map(row=>({...row,pointer:blockPointer(slots,row.pointer),undo_pointer:blockPointer(slots,row.undo_pointer)})));
  return gaps.map(gap=>({...gap,pointer:blockPointer(slots,gap.pointer)}));
 }
 export function cleanupOperations(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,answers:ReadonlySet<number>){return deviceCommandLines(contract,profile,slots,answers).map(({line,pointer,object,stepIndex,input_register})=>({line,pointer,object,cleanup:slots.steps[stepIndex].cleanup===true,...(input_register!==undefined?{input_register}:{})}));}

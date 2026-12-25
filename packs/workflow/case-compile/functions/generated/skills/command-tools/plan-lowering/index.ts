@@ -34,6 +34,7 @@ export interface LoweringLease { key: string; until: string | null; mine?: boole
 interface Session { id: string; object: string; method: string; segment: string | null; identity: string }
 export interface LoweringProfile { execution_contexts?: readonly Session[]; block_model?: boolean; bed: string; seats: Array<{ object: string; device: string; ordinal: number }>; allowed: Array<{ object: string; method: string; parameters: Record<string, string>; unsupplied?: string[] }> }
 export interface LoweringContract { enabled: Array<{ object: string; method: string; parameters: Array<{ name: string; kind: string; required: boolean; redacted?: boolean }> }>; block_model?: { operators?: Array<{ op: string }>; relations?: string[]; cell_table_formats?: string[]; cell_methods?: Array<{ object: string; method: string }>; cell_inputs?: boolean; capture_registers?: boolean; output_methods?: Array<{ object: string; method: string; output: string }>; script_methods?: Array<{ object: string; method: string }> } }
+type SentCall = Pick<IrCall, 'object' | 'method' | 'args' | 'keywords'>;
 export interface CleanupSource { object: string; method: string; line: string; ptr: string; input_register?: string; session?: Session }
 export interface PlanLoweringContext {
   knowledgeRoot: string; profileBed: string; profile?: LoweringProfile; bed?: LoweringBed; leases?: readonly LoweringLease[]; now?: string; knowledgeTexts: ReadonlyMap<string, string>;
@@ -44,9 +45,11 @@ export interface PlanLoweringContext {
   /** Only live operations are returned, by original pointer. A null inverse is unresolved. */
   /**
    * Of each operation that needs one, its undo command: null where none may be sent. `unread` where the tree gives the line no one command: why, or null where the line
-   * matches none. `no_undo` where the line has no one undo command: why, and the first `forms` where the tree has more than one. `cleared`: also of those that the executor clears by itself.
+   * matches none. `no_undo` where the line has no one undo command: why, and the first `forms` where the tree has more than one; `by_plan` where the product gives none and that text says how the plan gives it. `cleared`: also of those that the executor clears by itself.
    */
-  requiredInverses?: (operations: readonly CleanupSource[], cleared?: boolean) => ReadonlyMap<string, string | null | { unread: string | null } | { no_undo: string; forms: string[] }>;
+  requiredInverses?: (operations: readonly CleanupSource[], cleared?: boolean) => ReadonlyMap<string, string | null | { unread: string | null } | { no_undo: string; forms: string[]; by_plan?: boolean }>;
+  /** `answers`: which of these calls, in the order they are sent, answer a question of the device and are no commands. `asks`: the prompt and the answer that the product declares for a command, where the method takes a prompt. The check of the lowered plan goes by the same rules. */
+  dialogue?: { answers: (calls: readonly SentCall[]) => ReadonlySet<number>; asks: (object: string, method: string, line: string) => { prompt: Record<string, string>; answer: string } | undefined };
 }
 export interface PlanLoweringProblem { code: string; pointer: string; message: string }
 /**
@@ -880,17 +883,22 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   };
   /** observed: the command of a block whose output is looked at. */
   type Cleanup = { id: string; object: string; line: string; method: string; refs?: string[]; input_register?: string; session?: Session; observed?: boolean };
-  const cleanupKeywords = (c: Cleanup) => c.session ? { context: c.session.id } : {};
+  /** A call at the end of the plan, `of` which entry: what the writer gave beside the line, or the prompt of a question. */
+  type Undo = Cleanup & { of: number; origin: Origin; more?: string[]; keywords?: IrCall['keywords'] };
+  const undoCall = (c: Undo): SentCall => ({ object: c.object, method: c.method, args: [c.line, ...(c.more ?? [])], keywords: { ...c.keywords, ...(c.session ? { context: c.session.id } : {}) } });
   // The way from the file to the plan as it is sent, and back. A field of a call that moves is in `sent` by the place it was written at, and in
   // `written` by the place it is sent at.
   const origins: Origin[] = [], written = new Map<string, string>(), sent = new Map<string, string>();
   const moved = (from: string, to: string): void => { if (from !== to) { sent.set(from, to); written.set(to, from); } };
-  const deriveCleanups = (entries: ReadonlyArray<Cleanup & { ptr: string }>) => {
-    const out: Array<Cleanup & { origin: Origin }> = [];
+  /** calls: the steps or the blocks as they are sent, each with its call. A step that answers a question of the device is no command, and needs no undo. */
+  const deriveCleanups = (entries: ReadonlyArray<Cleanup & { ptr: string }>, calls: readonly unknown[]) => {
+    const out: Undo[] = [];
     const coveredIds = new Set<string>();
-    const device = entries.filter(e => e.line && isCliCall(e.object, e.method) && (ctx.requiredInverses || !e.observed)), first = ctx.requiredInverses?.(device);
+    const sending = calls.flatMap((call, n) => (isRecord(call) ? [n] : [])), answers = new Set([...(ctx.dialogue?.answers(sending.map((n) => calls[n] as SentCall)) ?? [])].map((n) => sending[n]));
+    const isAnswer = (e: { ptr: string }): boolean => answers.has(sentIndex[Number(e.ptr.split('/')[2])]);
+    const device = entries.filter(e => e.line && !isAnswer(e) && isCliCall(e.object, e.method) && (ctx.requiredInverses || !e.observed)), first = ctx.requiredInverses?.(device);
     const isUnread = (undo: unknown): boolean => isRecord(undo) && 'unread' in undo;
-    // What the tree does not read in an observation is left for the check of the commands, which tells the answer to a confirmation from a command. It keeps no other command from its undo.
+    // What the tree does not read in an observation is left for the check of the commands. It keeps no other command from its undo.
     const cli = device.filter(e => !(e.observed && isUnread(first?.get(e.ptr)))), required = cli.length < device.length ? ctx.requiredInverses!(cli) : first;
     // Whether an undo by hand is sent for a command that needs none in the plan: where it undoes what the executor would clear, and where the tree does not read it, which the check of the commands then says. One that finds
     // nothing to undo, or undoes another command, is left out: it stood in the place of the undo of that one, which the check then called missing, also when the writer wrote it by hand.
@@ -898,11 +906,12 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     const isSent = (undo: CleanupSource): boolean => {
       const before = ctx.requiredInverses!(replayed, true), after = ctx.requiredInverses!([...replayed, undo], true), gone = [...before.keys()].filter((ptr) => !after.has(ptr));
       if (isUnread(after.get(undo.ptr))) return true;
-      if (after.has(undo.ptr) || !gone.length || gone.some((ptr) => required?.has(ptr))) return false;
+      if (after.has(undo.ptr) || !gone.length || gone.some((ptr) => typeof required?.get(ptr) === 'string')) return false;
       replayed.push(undo);
       return true;
     };
     if (cleanupMode === 'manual') {
+      const last = new Map<string, { call: IrCall; isSent: boolean }>();
       for (const [i, m] of (ir.manual_cleanup_blocks ?? []).entries()) {
         const ptr = `/manual_cleanup_blocks/${i}/call`, call = sub(m.call, ptr);
         const stepId = m.step_or_block_id.replace(/^cleanup_/, '');
@@ -918,11 +927,14 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
           session = same[0];
         }
         const needsNone = required !== undefined && targets.length > 0 && targets.every(e => cli.includes(e) && !required.has(e.ptr));
-        if (needsNone && isCliCall(call.object, call.method) && !isSent({ object: call.object, method: call.method, line: call.args[0] ?? '', ptr, session })) continue;
+        // The answer to a question of an undo is sent where that undo is.
+        const before = last.get(m.step_or_block_id), goes = before && ctx.dialogue?.answers([before.call, call]).has(1) ? before.isSent : !needsNone || !isCliCall(call.object, call.method) || isSent({ object: call.object, method: call.method, line: call.args[0] ?? '', ptr, session });
+        last.set(m.step_or_block_id, { call, isSent: goes });
+        if (!goes) continue;
         const cleanId = m.step_or_block_id.startsWith('cleanup_') ? m.step_or_block_id : `cleanup_${m.step_or_block_id}`;
         coveredIds.add(m.step_or_block_id);
         coveredIds.add(stepId);
-        out.push({ id: cleanId, object: call.object, method: call.method, line: call.args[0] ?? '', refs: m.author_step_refs, session, origin: { at: `/manual_cleanup_blocks/${i}` } });
+        out.push({ id: cleanId, of: targets.length ? entries.indexOf(targets[0]!) : -1, object: call.object, method: call.method, line: call.args[0] ?? '', more: call.args.slice(1), keywords: call.keywords, refs: m.author_step_refs, session, origin: { at: `/manual_cleanup_blocks/${i}` } });
       }
     }
     for (let i = cli.length - 1; i >= 0; i--) {
@@ -937,7 +949,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         if (isRecord(undo) && 'no_undo' in undo) {
           problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id} (${e.line}): ${undo.forms.length > 1
             ? `its undo command has more than one form in the locked tree, such as ${undo.forms.map((form) => JSON.stringify(form)).join(' and ')}, and the program does not choose. Write the one that undoes this line into manual_cleanup_blocks, with cleanup_mode "manual"`
-            : `${undo.no_undo}. A plan with this command is refused in every cleanup_mode`}` });
+            : undo.by_plan ? undo.no_undo : `${undo.no_undo}. A plan with this command is refused in every cleanup_mode`}` });
           continue;
         }
         if (isRecord(undo)) {
@@ -955,12 +967,11 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       }
       if (cleanupMode === 'none') { problems.push({ code: 'cleanup_mode_invalid', pointer: e.ptr, message: `${e.id} (${e.line}) modifies configuration and requires cleanup; cannot use cleanup_mode: "none"` }); continue; }
       if (!command) { problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id} (${e.line}) has no undo command that the product declares and that may be sent on ${e.object}.${e.method}` }); continue; }
-      out.push({ id: `cleanup_${e.id}`, object: e.object, method: e.method, line: command, refs: e.refs, session: e.session, origin: { at: e.ptr, added: UNDOES, line: command },
-        ...(e.input_register && (command.includes('{}') || command.includes('{0}')) ? { input_register: e.input_register } : {}) });
+      const asked = ctx.dialogue?.asks(e.object, e.method, command), added = (line: string): Undo => ({ id: `cleanup_${e.id}`, of: entries.indexOf(e), object: e.object, method: e.method, line, refs: e.refs, session: e.session, origin: { at: e.ptr, added: UNDOES, line } });
+      out.push({ ...added(command), keywords: asked?.prompt, ...(e.input_register && (command.includes('{}') || command.includes('{0}')) ? { input_register: e.input_register } : {}) }, ...(asked ? [added(asked.answer)] : []));
     }
     // What was set up last is undone first, whoever wrote the undo: written ahead of the others, a right one was refused as missing.
-    const at = new Map(entries.map((entry, n) => [entry.id, n])), place = (one: { id: string }): number => at.get(one.id) ?? at.get(one.id.replace(/^cleanup_/, '')) ?? -1;
-    return out.sort((a, b) => place(b) - place(a));
+    return out.sort((a, b) => b.of - a.of);
   };
   // A step or a block that puts a file on a host becomes the commands that carry it.
   const hostFile = (call: Record<string, unknown>, pointer: string): string[] | null => {
@@ -1051,7 +1062,11 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       }
       return [...(width ? [{ id: `${String(next.id)}_width`, kind: 'STEP', call: width, description: HOST_WIDTH_TEXT }] : []), ...parts.map((line, n) => ({ id: `${String(next.id)}_part${n + 1}`, kind: 'STEP', call: { ...(next.call as Record<string, unknown>), args: [line] }, ...(next.author_step_refs ? { author_step_refs: next.author_step_refs } : {}), ...(typeof next.description === 'string' ? { description: `${next.description}（第 ${n + 1} 段）` } : {}) })), next];
     });
-    for (const c of deriveCleanups(cleanTargets)) { origins.push(c.origin); blocks.push({ id: c.id, kind: 'CONFIG', cleanup: true, ...(c.input_register ? { input_register: c.input_register } : {}), call: { object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c) }, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` }); }
+    for (const c of deriveCleanups(cleanTargets, blocks.map((block) => block.call))) {
+      // One command may be undone by more than one call, such as one that asks and its answer.
+      let id = c.id; for (let n = 2; blocks.some((block) => block.id === id); n++) id = `${c.id}_${n}`;
+      origins.push(c.origin); blocks.push({ id, kind: 'CONFIG', cleanup: true, ...(c.input_register ? { input_register: c.input_register } : {}), call: undoCall(c), ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` });
+    }
     if (ir.block_context) {
       const rawCtx = sub(ir.block_context, '/block_context'), mapRow = (arr: Array<Record<string, unknown>> | undefined, p: string) => arr?.map((row, i) => { const r = { ...row }, q = takeLoc(r, 'locator', `${p}/${i}`); if (q) { delete r.locator; r.quote = q; } return r; }) ?? [];
       blockContext = { preconditions: mapRow(rawCtx.preconditions, '/block_context/preconditions'), causal_links: mapRow(rawCtx.causal_links, '/block_context/causal_links'), responders: mapRow(rawCtx.responders, '/block_context/responders') };
@@ -1075,7 +1090,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
       const own = { ...rest, ...(pre ? { precondition_source: pre } : {}) };
       return [...(width ? [{ ...width, description: HOST_WIDTH_TEXT }] : []), ...(lines ?? []).slice(0, -1).map((line, n) => ({ ...own, args: [line], ...(typeof own.description === 'string' ? { description: `${own.description}（第 ${n + 1} 段）` } : {}) })), own];
     });
-    for (const c of deriveCleanups(cleanTargets)) { origins.push(c.origin); steps.push({ object: c.object, method: c.method, args: [c.line], keywords: cleanupKeywords(c), cleanup: true, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` }); }
+    for (const c of deriveCleanups(cleanTargets, steps)) { origins.push(c.origin); steps.push({ ...undoCall(c), cleanup: true, ...(c.refs ? { author_step_refs: c.refs } : {}), description: `清理 ${c.id}` }); }
     // How often a text stands in the output is asked by a count alone too.
     expects = sub(ir.expects ?? [], '/expects').map((e, ei) => { const { quote, words } = sentenceOf(e.locator, `/expects/${ei}/locator`), op = e.op ?? (e.count === undefined ? undefined : 'found_times'); return { ...(op ? { op } : {}), ...(e.count === undefined ? {} : { count: e.count }), ...(e.min === undefined ? {} : { min: e.min }), ...(e.max === undefined ? {} : { max: e.max }), ...(e.basis ? { basis: e.basis, rationale: e.rationale } : {}), text: e.text ?? words, quote, after: placedAt(e.after, `/expects/${ei}/after`) }; });
   }

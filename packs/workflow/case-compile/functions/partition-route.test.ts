@@ -361,7 +361,7 @@ test('a configuration parsed in its partition cannot bypass cleanup by failing a
   assert.deepEqual(resolved.problems, []);
   assert.equal(resolved.identities.length, 1);
   const gaps = typedAuthorityGaps(contract, profile, slots, undefined, catalog, [], undefined, undefined, undefined, route);
-  assert.ok(gaps.some(g => g.pointer === '/steps/0/args/0' && g.verdict === 'inconc'), JSON.stringify(gaps));
+  assert.ok(gaps.some(g => g.pointer === '/steps/0/args/0' && g.verdict === 'fail' && g.message.startsWith('产品没有给出配置命令 /commands/widget/health/interval 的撤销命令')), JSON.stringify(gaps));
   assert.ok(configuredExpectedSources(contract, profile, slots, catalog, route).problems.some(g => g.pointer === '/steps/0/args/0'));
 
   // The cleanup also belongs to the partition. The inverse has the same leading parameter but the global lexer refuses its value.

@@ -29,8 +29,8 @@ export const LOOKUP_BOUNDS = {
 } as const;
 
 export interface LookupRun { run: string; root: string; version?: string; product?: string; command_policy?: unknown; value_domains?: unknown }
-/** cleared: what a command line begins with that the executor of the run undoes by itself, from its contract. */
-export interface LookupSource { tree: LockedTree; run: LookupRun; blocks?: ReadonlyMap<string, BlockPosition>; cleared?: readonly string[] }
+/** From the contract of the run. cleared: what a command line begins with that the executor undoes by itself. destructive: the commands that are never sent, by their path, the path above them or a word of it. */
+export interface LookupSource { tree: LockedTree; run: LookupRun; blocks?: ReadonlyMap<string, BlockPosition>; cleared?: readonly string[]; destructive?: { exact: readonly string[]; prefixes: readonly string[]; segments: readonly string[] } }
 
 const COMMANDS = '/commands';
 const RETRY = "Re-download this run's full knowledge/nodes.jsonl";
@@ -365,6 +365,12 @@ function commandPlaces(source: LookupSource, index: Index, path: string, head: s
 /** At 44 of the 222 places where the briefs of one compile told the undo of a command there was none in the tree, for four commands in all, and seven writers thought 53,000 characters on whether they had to write one. */
 const CLEARED = 'the executor clears it by itself';
 const isCleared = (source: Pick<LookupSource, 'cleared'>, line: string): boolean => source.cleared?.some((start) => line.startsWith(start)) === true;
+/** Of 26 writers whose plan was refused for such a command, 19 had looked it up before: they had been told OK, or that the tree does not have the undo, and not what follows from it. */
+const BY_PLAN = 'a plan that has to undo it gives an undo of its own in manual_cleanup_blocks, with cleanup_mode "manual"';
+const DESTRUCTIVE = 'the contract declares the command destructive: it is not sent, and a plan with it is refused';
+const isDestructive = ({ destructive }: Pick<LookupSource, 'destructive'>, path: string): boolean => destructive !== undefined && (destructive.exact.includes(path) || destructive.prefixes.some((prefix) => within(path, prefix)) || path.split('/').some((word) => destructive.segments.includes(decodeURIComponent(word))));
+/** Given the two words alone, 7 writers of a compile thought in 43 requests on what a plan does with them. */
+const confirmText = ({ prompt, answer }: { prompt: string; answer: string }): string => `the device asks ${JSON.stringify(prompt)}. A plan gives that text as the prompt parameter of the call, and the very next step, on the same object with the same method, holds only the answer ${JSON.stringify(answer)}`;
 
 function policyLines(source: LookupSource, head: { node: Row; def: Row; words: string[] }, addRef: RefCollector, compact = false): string[] {
   const raw = source.run.command_policy;
@@ -376,24 +382,23 @@ function policyLines(source: LookupSource, head: { node: Row; def: Row; words: s
   const path = String(head.node.path), line = head.words.join(' '), readOnly = policy.read_only.find((prefix) => within(path, prefix));
   const levels = outsideConfigurationLevels(policy, path, head.def);
   const without = noUndoOf(policy, path);
-  if (readOnly !== undefined) out.push(`# Read-only under ${readOnly}; no undo needed.`);
+  if (isDestructive(source, path)) out.push(`# Undo: none; ${DESTRUCTIVE}.`);
+  else if (readOnly !== undefined) out.push(`# Read-only under ${readOnly}; no undo needed.`);
   else if (without !== null) out.push(`# No undo needed; the product declares that it leaves nothing to undo: ${without}`);
   else if (levels !== null) out.push(`# Access level ${levels.join(', ')} is non-configuration; no undo needed.`);
   else {
-    const siblings = alternativeLines(policy, [line]);
+    const siblings = alternativeLines(policy, [line]).filter((sibling) => headAt(source.tree, sibling) !== null);
     for (const sibling of siblings) {
       const swapped = sibling.split(' ').at(-1)!;
       const pair = pairs.find((candidate) => candidate.includes(swapped) && head.words.some((w) => candidate.includes(w)));
       const label = `inverse pair ${pair === undefined ? swapped : pair.join('/')}`;
-      const partner = headAt(source.tree, sibling);
-      if (partner === null) out.push(`# Undo (${label}): ${sibling} not in locked command tree.`);
-      else { out.push(`# Undo (${label}: ${sibling}):`, ...blockLines(source, partner.node, [partner.def])); addRef(String(partner.def.reference), 'inverse'); }
+      const partner = headAt(source.tree, sibling)!;
+      out.push(`# Undo (${label}: ${sibling}):`, ...blockLines(source, partner.node, [partner.def])); addRef(String(partner.def.reference), 'inverse');
     }
     if (siblings.length === 0) {
       const inverse = inverseLine(policy, line), target = inverse === null ? null : headAt(source.tree, inverse);
       if (target === null && isCleared(source, line)) out.push(`# Undo: none; ${CLEARED}.`);
-      else if (inverse === null) out.push('# Undo: no unique product rule declared.');
-      else if (target === null) out.push(`# Undo (rule: ${inverse}): not in locked command tree.`);
+      else if (target === null) out.push(`# Undo: the product gives none (${inverse === null ? 'no unique rule declared' : `its rule makes "${inverse}", which is not in the locked command tree`}); ${BY_PLAN}.`);
       else { out.push(`# Undo (rule: ${inverse}):`, ...blockLines(source, target.node, [target.def])); addRef(String(target.def.reference), 'inverse'); }
     }
     const enumerated = ((Array.isArray(head.def.data.signatures) ? head.def.data.signatures : []) as Row[]).some((sig) => isRecord(sig) && Array.isArray(sig.params) && (sig.params as Row[]).some((p) => isRecord(p) && Array.isArray(p.values) && p.values.some((v: unknown) => pairs.some((pair) => pair.includes(String(v))))));
@@ -401,7 +406,7 @@ function policyLines(source: LookupSource, head: { node: Row; def: Row; words: s
     if (siblings.length > 0 || enumerated) out.push('# Undo precedence: inverse enum value on same command > inverse sibling command > prefix rule.');
   }
   if (globalOnly(policy, head.node)) out.push(`# Scope: ${GLOBAL_ONLY}.`);
-  for (const conf of policy.confirmations ?? []) if (within(path, conf.command_prefix)) out.push(`# Confirm: ${conf.prompt} -> ${conf.answer}`);
+  for (const conf of policy.confirmations ?? []) if (within(path, conf.command_prefix)) out.push(`# Confirm: ${confirmText(conf)}.`);
   return out;
 }
 
@@ -660,6 +665,16 @@ function outsideConfigurationLevels(policy: CommandPolicy, path: string, def: Ro
   return levels.size ? [...levels] : null;
 }
 
+/** The undo of a line by the rule of the product: its forms that the tree reads as a whole command, which has as many of the first arguments as the rule says, or any number of them where it says none. */
+function ruleForms(tree: LockedTree, policy: CommandPolicy, path: string, headWords: readonly string[], line: string): UndoCandidate[] {
+  const head = inverseLine(policy, headWords.join(' ')), target = head === null ? null : headAt(tree, head);
+  if (target === null) return [];
+  const rule = policy.inverse_rules.filter((one) => within(path, one.source_prefix)).sort((a, b) => b.source_prefix.length - a.source_prefix.length)[0]!;
+  const args = (commandTokens(line, policy.lexer) ?? []).slice(headWords.length).map((token) => token.raw), counts = rule.leading_parameters === undefined ? [...args.keys(), args.length] : [rule.leading_parameters];
+  return counts.filter((count) => count <= args.length).map((count) => [head, ...args.slice(0, count)].join(' '))
+    .filter((form) => parseCommandState(indexOf(tree).grammar, form, policy.lexer ? { lexer: policy.lexer } : undefined).status === 'parsed').map((form) => ({ line: form, in_tree: true, reference: String(target.def.reference) }));
+}
+
 function resolveUndo(tree: LockedTree, policy: CommandPolicy | null, path: string, headWords: string[], def: Row, line: string, readOnly: boolean | null, access: string | null = null, cleared = false): VerifyCommandResult['undo'] {
   if (readOnly === true) return { kind: 'none_needed', candidates: [], note: 'read-only prefix' };
   if (policy === null) return { kind: 'unknown', candidates: [], note: 'missing valid command_policy' };
@@ -668,28 +683,15 @@ function resolveUndo(tree: LockedTree, policy: CommandPolicy | null, path: strin
   if (access !== null && !writesConfiguration(policy, path, access)) return { kind: 'none_needed', candidates: [], note: `non-configuration access level ${access}` };
   const pairs = policy.inverse_alternatives ?? [];
   const headLine = headWords.join(' ');
-  const siblings = alternativeLines(policy, [headLine]);
-  if (siblings.length > 0) {
-    return {
-      kind: 'alternative',
-      candidates: siblings.map((candidate) => {
-        const partner = headAt(tree, candidate);
-        return { line: candidate, in_tree: partner !== null, reference: partner ? String(partner.def.reference) : null };
-      }),
-    };
-  }
+  const siblings = alternativeLines(policy, [headLine]).flatMap((candidate) => { const partner = headAt(tree, candidate); return partner === null ? [] : [{ line: candidate, in_tree: true, reference: String(partner.def.reference) }]; });
+  if (siblings.length > 0) return { kind: 'alternative', candidates: siblings };
   const hasEnumPair = ((Array.isArray(def.data.signatures) ? def.data.signatures : []) as Row[]).some((s) => isRecord(s) && Array.isArray(s.params) && (s.params as Row[]).some((p) => isRecord(p) && Array.isArray(p.values) && p.values.some((v: unknown) => pairs.some((pair) => pair.includes(String(v))))));
   if (hasEnumPair) return { kind: 'alternative', candidates: [{ line: headLine, in_tree: true, reference: String(def.reference) }], note: 'toggle inverse enum parameter' };
-  const inverse = inverseLine(policy, line);
-  if (inverse !== null) {
-    const invHead = inverseLine(policy, headLine) ?? inverse;
-    const target = headAt(tree, invHead);
-    if (target === null && cleared) return { kind: 'none_needed', candidates: [], note: CLEARED };
-    return { kind: 'inverse_rule', candidates: [{ line: inverse, in_tree: target !== null, reference: target ? String(target.def.reference) : null }] };
-  }
-  void path;
+  const forms = ruleForms(tree, policy, path, headWords, line), inverse = inverseLine(policy, line);
+  if (forms.length > 0) return { kind: 'inverse_rule', candidates: forms };
   if (cleared) return { kind: 'none_needed', candidates: [], note: CLEARED };
-  return { kind: 'unknown', candidates: [], note: 'no product undo rule' };
+  if (inverse === null) return { kind: 'unknown', candidates: [], note: `the product declares no undo rule for it; ${BY_PLAN}` };
+  return { kind: 'inverse_rule', candidates: [{ line: inverse, in_tree: false, reference: null }], note: `the product gives none: its rule makes "${inverse}", which the locked command tree does not read as a whole command; ${BY_PLAN}` };
 }
 
 export function verifyCommands(source: LookupSource, lines: readonly string[], options?: { segmentScope?: boolean }): VerifyCommandResult[] {
@@ -729,7 +731,7 @@ export function verifyCommands(source: LookupSource, lines: readonly string[], o
     const sigRef = identity ? String(identity.signature) : typeof (def.data.signatures as Row[])[0]?.reference === 'string' ? String((def.data.signatures as Row[])[0]!.reference) : null;
     const readOnly = policy === null ? null : policy.read_only.some((prefix) => within(state.path!, prefix));
     const access = sigRef === null ? null : signatureAccess(definitionsOf(node).flatMap((entry) => (Array.isArray(entry.data.signatures) ? entry.data.signatures : []) as Row[]), sigRef);
-    const undo = resolveUndo(source.tree, policy, state.path, headWords, def, line, readOnly, access, isCleared(source, line));
+    const undo: VerifyCommandResult['undo'] = isDestructive(source, state.path) ? { kind: 'none_needed', candidates: [], note: DESTRUCTIVE } : resolveUndo(source.tree, policy, state.path, headWords, def, line, readOnly, access, isCleared(source, line));
     const confirmations = (policy?.confirmations ?? []).filter((c) => within(state.path!, c.command_prefix)).map((c) => ({ prompt: c.prompt, answer: c.answer }));
     const refs = [...new Set([String(def.reference), ...(sigRef ? [sigRef] : []), ...undo.candidates.flatMap((c) => (c.reference ? [c.reference] : [])), ...valueViolations.map((v) => v.reference)])];
     const valid = valueViolations.length === 0;
@@ -757,12 +759,11 @@ export function formatVerifyReport(results: readonly VerifyCommandResult[]): str
     if (row.matched) {
       const undoText = row.undo.kind === 'none_needed'
         ? (row.read_only === true ? 'none (read-only)' : `none (${row.undo.note ?? 'non-configuration'})`)
-        : row.undo.candidates.length
-          ? row.undo.candidates.map((c) => `${c.line}${c.in_tree ? '' : ' (not in tree)'}`).join(' / ')
-          : `unknown (${row.undo.note ?? 'no rule'})`;
+        : row.undo.kind === 'unknown' ? `unknown (${row.undo.note ?? 'no rule'})`
+        : row.undo.candidates.some((c) => c.in_tree) ? row.undo.candidates.map((c) => c.line).join(' / ') : row.undo.note;
       out.push(`# OK: ${row.line}`, `  path: ${row.path}; undo: ${undoText}; refs: ${row.references.join(', ')}`);
       if (row.global_only) out.push(`  scope: ${GLOBAL_ONLY}`);
-      for (const conf of row.confirmations) out.push(`  confirm: ${conf.prompt} -> ${conf.answer}`);
+      for (const conf of row.confirmations) out.push(`  confirm: ${confirmText(conf)}`);
     } else {
       out.push(`# Invalid (${row.status}): ${row.line}`, `  reason: ${row.diagnostic ?? 'failed command-tree check'}`);
     }

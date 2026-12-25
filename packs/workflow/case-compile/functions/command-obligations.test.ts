@@ -34,8 +34,9 @@ test('a cleanup that is missing, wrong or cannot be written is said to both read
  saidToBoth(gapsOf([POOL,cleanup('')],catalog,{steps:[{},{restore_for:1}]}),['缺同设备、逆序且绑定该配置的捕获恢复守卫']);
  saidToBoth(gapsOf(['demo both on enable'],catalogWith({'demo both':[[native('enum',['on','off']),native('enum',['enable','disable'])]]})),['声明的枚举互逆不能在同一签名中得到唯一完整身份；下一步由产品包作者修正互逆声明或命令树后重核']);
  saidToBoth(gapsOf(['demo feature on']),['配置命令 /commands/demo/feature 缺同设备、逆序的清理操作（声明的枚举互逆：demo feature off）']);
- saidToBoth(gapsOf(['demo lamp dim']),['配置命令 /commands/demo/lamp/dim 缺唯一的产品撤销命令规则；下一步由产品包作者补声明后重检']);
- saidToBoth(gapsOf(['demo lamp dim'],catalogWith({},{inverse_rules:[{source_prefix:'/commands/demo/lamp',inverse_prefix:'/commands/no/demo/lamp'}]})),['配置命令 /commands/demo/lamp/dim 按产品规则的撤销命令 /commands/no/demo/lamp/dim 不在锁定树里，自动化用例写不出这条清理。不猜撤销命令，也不改用范围更大的清除；先换一种在锁定树里有逐对象撤销命令的等价写法，没有这样的写法才照实报告这个缺口；下一步由产品包作者声明这条命令的真实撤销命令，并由管理员重新生成该构建的手册和命令树后重检']);
+ const own=(path:string,why:string,name='',received='')=>`产品没有给出配置命令 ${path} 的撤销命令：${why}。撤销命令由自动化用例给出：同一设备上、放在逆序位置的一条配置命令，锁定命令树能完整解析，${name&&`参数里有${name}，`}并且不是自动化用例里别的命令的撤销命令${received&&`；收到的是“${received}”`}`;
+ saidToBoth(gapsOf(['demo lamp dim']),[own('/commands/demo/lamp/dim','产品没有为它声明唯一的撤销命令规则')]);
+ saidToBoth(gapsOf(['demo lamp dim'],catalogWith({},{inverse_rules:[{source_prefix:'/commands/demo/lamp',inverse_prefix:'/commands/no/demo/lamp'}]})),[own('/commands/demo/lamp/dim','产品规则给出的撤销命令 /commands/no/demo/lamp/dim 不在锁定命令树里')]);
  saidToBoth(gapsOf([POOL]),['配置命令 /commands/demo/pool/add 缺同设备、逆序的清理操作 /commands/no/demo/pool/add（清理命令必须由锁定树完整解析）']);
  // Both undo commands are there, one before the other: only their order is wrong.
  const swapped=gapsOf([POOL,'demo feature on',cleanup('no demo pool add a'),cleanup('demo feature off')]);
@@ -51,7 +52,7 @@ test('a cleanup that is missing, wrong or cannot be written is said to both read
  const several=gapsOf([POOL,cleanup('no demo pool add b')],catalogWith({'no demo pool add':[[native('string')],[native('string'),native('int')]]},open));
  saidToBoth(several,['配置命令 /commands/demo/pool/add 在逆序位置的清理应是下面之一：no demo pool add a；no demo pool add a 1']);
  assert.match(several[0]!.english!,/ has to be one of: "no demo pool add a"; "no demo pool add a 1"$/);
- saidToBoth(gapsOf([POOL,cleanup('no demo pool add 5')],catalogWith({'no demo pool add':[[native('int')]]})),['配置命令 /commands/demo/pool/add 的撤销命令 /commands/no/demo/pool/add 不能按锁定树完整解析；由产品包作者检查规则与命令树']);
+ saidToBoth(gapsOf([POOL,cleanup('no demo pool add 5')],catalogWith({'no demo pool add':[[native('int')]]})),[own('/commands/demo/pool/add','产品规则给出的撤销命令 /commands/no/demo/pool/add 用这条命令的参数写不成完整的命令','“a”','no demo pool add 5')]);
 });
 
 test('a cleanup at the wrong place is said to both readers, and the English one names the other step by its pointer',()=>{

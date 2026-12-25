@@ -218,6 +218,7 @@ function parameterLines(entry: Row, allowed: AllowedCall | undefined, authority:
     else if (role !== undefined) parts.push(`role ${role}`);
     const typed = authority?.parameters[name];
     if (typed !== undefined) parts.push(`type ${typeText(typed.type)}`);
+    if (typed?.type.declaration.name === 'runner_prompt') parts.push('for a command that asks something on the device: the text of its question, at which the executor goes on. The very next step, on the same object with the same method, holds the answer');
     out.push(`#   ${parts.join('; ')}`);
   }
   return out;

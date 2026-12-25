@@ -3,7 +3,7 @@
 // rules keep working beside them. Synthetic commands and values only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkCommandsKnown } from './checks.ts';
+import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { fixture, cleanup } from '../testing/inverse-alternatives.ts';
 
 const policyWithoutPairs = { schema: 'command-policy@1' as const, read_only: ['/commands/show'], inverse_rules: [{ source_prefix: '/commands/demo/pool', inverse_prefix: '/commands/no/demo/pool', leading_parameters: 1 }] };
@@ -22,10 +22,14 @@ test('a cleanup that repeats the same value instead of the paired alternative is
   assert.ok(result.some(row => row.verdict === 'fail' && row.statement.includes('缺同设备、逆序的清理操作')), JSON.stringify(result));
 });
 
-test('an enum pair the product did not declare still refuses: demo mode auto has no declared inverse', () => {
+/** The undo commands that the check takes from the plan alone, for want of one of the product. */
+const byPlan = (value: ReturnType<typeof fixture>) => ((checkContractShape(value)[0]!.data as { undos_of_plan?: Array<{ undo: string }> } | undefined)?.undos_of_plan ?? []).map((row) => row.undo);
+test('an enum pair the product did not declare is no inverse: demo mode auto is refused without an undo, and one that the plan gives counts as the plan\'s', () => {
+  const alone = checkCommandsKnown(fixture(['demo mode auto'], policyWithoutPairs));
+  assert.ok(alone.some(row => row.verdict !== 'pass'), JSON.stringify(alone));
   const value = fixture(['demo mode auto', cleanup('demo mode manual')], policyWithoutPairs);
-  const result = checkCommandsKnown(value);
-  assert.ok(result.some(row => row.verdict !== 'pass'), JSON.stringify(result));
+  assert.ok(checkCommandsKnown(value).every(row => row.verdict === 'pass'), JSON.stringify(checkCommandsKnown(value)));
+  assert.deepEqual([byPlan(value), byPlan(fixture(['demo feature on', cleanup('demo feature off')]))], [['demo mode manual'], []]);
 });
 
 test('declared sibling leaf paths invert by last segment: demo switch on cleans up with demo switch off', () => {
@@ -35,9 +39,11 @@ test('declared sibling leaf paths invert by last segment: demo switch on cleans 
   assert.ok(checkCommandsKnown(reversed).every(row => row.verdict === 'pass'), JSON.stringify(checkCommandsKnown(reversed)));
 });
 
-test('sibling leaves whose pair is not declared still refuse: demo lamp bright has no declared inverse', () => {
+test('sibling leaves whose pair is not declared are no inverse either: demo lamp bright is refused without an undo, and one that the plan gives counts as the plan\'s', () => {
+  assert.ok(checkCommandsKnown(fixture(['demo lamp bright'], policyWithoutPairs)).some(row => row.verdict !== 'pass'));
   const value = fixture(['demo lamp bright', cleanup('demo lamp dim')], policyWithoutPairs);
-  assert.ok(checkCommandsKnown(value).some(row => row.verdict !== 'pass'), JSON.stringify(checkCommandsKnown(value)));
+  assert.ok(checkCommandsKnown(value).every(row => row.verdict === 'pass'), JSON.stringify(checkCommandsKnown(value)));
+  assert.deepEqual(byPlan(value), ['demo lamp dim']);
 });
 
 test('same-signature enum inverses do not require a sibling leaf path', () => {
@@ -69,7 +75,7 @@ test('an enum at another signature or position cannot make a text label invertib
  const entry=catalogOf(value).entries.find(entry=>entry.words.join(' ')==='demo feature')!;
  const base=structuredClone(entry.signatures[0].params[0]);
  entry.signatures=[{...entry.signatures[0],params:[{...base,name:'label',type:'string',values:undefined,native_type:{...base.native_type!,name:'STRING'}},{...base,name:'mode',values:['auto','manual']}]},{...entry.signatures[0],id:'other',reference:entry.signatures[0].reference+'/other',params:[{...base},{...base,name:'extra',type:'int',values:undefined},{...base,name:'tail',type:'int',values:undefined}]}] as typeof entry.signatures;
- assert.ok(obligations(value).some(gap=>gap.verdict==='inconc'),'another overload cannot authorize swapping the text label');
+ assert.deepEqual(obligations(value).map(gap=>gap.verdict),['fail'],'another overload cannot authorize swapping the text label, and the undo of the plan has to name it');
 });
 test('conflicting alternative pairs do not choose the first declaration',()=>{
  assert.equal(readCommandPolicy({...policyWithoutPairs,inverse_alternatives:[['on','off'],['on','auto']]}),null);
@@ -123,7 +129,7 @@ test('a missing cleanup obligation encodes the declared paired literal with the 
 test('a declared sibling pair with no paired leaf cannot authorize repeated cleanup',()=>{
  const value=fixture(['demo switch on',cleanup('demo switch on')]);
  const doc=catalogOf(value);doc.entries=doc.entries.filter(entry=>entry.words.join(' ')!=='demo switch off');
- assert.ok(obligations(value).some(gap=>gap.verdict==='inconc'));
+ assert.deepEqual(obligations(value).map(gap=>gap.verdict),['fail'],'the command itself undoes nothing');
 });
 
 // A union argument type: the product's command-tree producer publishes a native IPADDR argument as one catalog signature

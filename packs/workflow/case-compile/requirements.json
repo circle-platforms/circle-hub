@@ -177,7 +177,7 @@
     {
       "key": "commands_known",
       "name": "命令在目标构建的命令目录里",
-      "description": "自动化用例里的命令行在目标构建的命令目录（commands@1）里存在，参数类型和取值在范围内（catalog@1 解释器检查）。完整解析后的身份须在合约 command_scope 与可选 commands 的交集中；作者命令按定义身份计次数，可以改参数，不可以删命令，缺失次数留作义务；未由正文净抵消且未命中 contract.cleanup 执行器自动清理的改配置命令必须有同设备、逆序的声明清理操作（命中 contract.cleanup 执行器自动清理的正用步骤免写恢复，且 cleanup:true 不要放置由执行器自己执行的清理/存盘命令）。",
+      "description": "自动化用例里的命令行在目标构建的命令目录（commands@1）里存在，参数类型和取值在范围内（catalog@1 解释器检查）。完整解析后的身份须在合约 command_scope 与可选 commands 的交集中；作者命令按定义身份计次数，可以改参数，不可以删命令，缺失次数留作义务；未由正文净抵消且未命中 contract.cleanup 执行器自动清理的改配置命令必须有同设备、逆序的清理操作：产品声明的撤销命令，产品没有给出的由自动化用例给出（命中 contract.cleanup 执行器自动清理的正用步骤免写恢复，且 cleanup:true 不要放置由执行器自己执行的清理/存盘命令）。",
       "target": "item",
       "required": true,
       "done_rule": "bookkeeping",

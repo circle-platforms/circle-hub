@@ -15,7 +15,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "检查原始执行器签名、执行器规则启用与本轮允许的交集、显式值和命令拒绝表；不复制默认值；同时检查并披露 contract.cleanup（清配对象上命中其规则的正用步骤免写撤销命令，cleanup:true 段不要放入执行器自己执行的清理/存盘命令）",
+      "basis": "检查原始执行器签名、执行器规则启用与本轮允许的交集、显式值和命令拒绝表；不复制默认值；同时检查并披露 contract.cleanup（清配对象上命中其规则的正用步骤免写撤销命令，cleanup:true 段不要放入执行器自己执行的清理/存盘命令），以及自动化用例替产品给出的撤销命令",
       "catalog": "commands@1",
       "catalog_select": {
         "module": "functions/subject.ts",

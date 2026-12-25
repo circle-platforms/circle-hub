@@ -37,8 +37,9 @@ for (const [shape, policy] of shapes) {
 test('an inverse the product never declared for the command that follows is not a removal of it', () => {
   const none = { ...(directed as object), inverse_rules: [] };
   const text = statements(fixture(['no demo pool add one', 'demo pool add one 10', cleanup('no demo pool add one')], none));
-  assert.match(text, /缺唯一的产品撤销命令规则/);
-  assert.deepEqual(named(text).sort(), ['/commands/demo/pool/add', '/commands/no/demo/pool/add']);
+  assert.match(text, /产品没有为它声明唯一的撤销命令规则/);
+  // The plan gives an undo for the command that follows, and none for the removal, which is owed one like any other.
+  assert.deepEqual(named(text), ['/commands/no/demo/pool/add']);
 });
 
 test('a removal the locked tree cannot parse is refused as before, however it is placed', () => {
