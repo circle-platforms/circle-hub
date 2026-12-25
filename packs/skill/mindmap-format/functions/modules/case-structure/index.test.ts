@@ -13,6 +13,19 @@ test('a label in the full-width brackets of a Chinese keyboard is read like one 
   assert.deepEqual(read('【', '】').slice(2), [['a3', 'expectation', '第一条', ['check1'], ['a1']], ['a4', 'expectation', '第二条', ['check2'], ['a2']]]);
   assert.deepEqual(view(caseNode('动作', [node('e', '【提示】第一行\n【check1]第二行')])).cases[0].atoms.filter((a) => a.kind === 'expectation').map((a) => a.text), ['【提示】第一行\n【check1]第二行'], 'words and a pair that does not match are text');
 });
+test('an address at the beginning of a line is no list number, and a number before one is', () => {
+  const contents = (text: string, kind: string) => view(caseNode('1.动作甲\n2.动作乙', [node('e', '1.期望')])) && view(kind === 'action' ? caseNode(text, [node('e', '期望')]) : caseNode('动作', [node('e', text)])).cases[0].atoms.filter((a) => a.kind === kind).map((a) => [a.content, a.number_label]);
+  for (const kind of ['action', 'expectation']) {
+    assert.deepEqual(contents('192.0.2.9 分别通过tcp和udp请求', kind), [['192.0.2.9 分别通过tcp和udp请求', null]], kind);
+    assert.deepEqual(contents('1.192.0.2.9 可以访问\n2.192.0.2.0/24 有路由', kind), [['192.0.2.9 可以访问', '1'], ['192.0.2.0/24 有路由', '2']], kind);
+    assert.deepEqual(contents('1.200 OK\n2.404', kind), [['200 OK', '1'], ['404', '2']], kind);
+  }
+});
+test('an expected node with blanks alone asks for nothing beside another one, and is an empty sentence where it is the only one', () => {
+  const read = (...texts: string[]) => { const model = parse(node('root', 'ORBIT', [caseNode('合成标题', [node('s', '步骤', texts.map((text, n) => node('e' + n, text)))])])), [c] = readMindmapCases({ model, sha256: 'a'.repeat(64) }).cases; return [c!.expected_nodes.map((one) => one.text), c!.missing]; };
+  assert.deepEqual(read('期望', ' \n'), [['期望'], []]);
+  assert.deepEqual(read(' ')[1], ['存在空的用例原句；作者补完整原文']);
+});
 test('title steps expectations retains multiline unnumbered expectations as one atom', () => { const r = view(caseNode('合成标题', [node('s', '执行动作', [node('e', '第一行\n第二行')])])); assert.equal(r.cases[0].layout, 'title_steps_expectations'); assert.equal(r.cases[0].atoms.length, 3); assert.equal(r.cases[0].atoms[0].kind, 'intent'); assert.equal(r.cases[0].atoms[2].text, '第一行\n第二行'); });
 test('explicit nonautomatic fields are excluded and a spelling outside the closed set stays unknown', () => { const no = view(caseNode('动作', [node('e', '期望')], { auto: 'NO' })); assert.equal(no.cases[0].eligible, false); assert.equal(no.cases[0].excluded.length, 1); const unknown = view(caseNode('动作', [node('e', '期望')], { auto: 'yes' })); assert.ok(unknown.cases[0].missing.some(v => v.includes('auto'))); });
 test('autoid without review tags qualifies and missing ids are reported rather than silently skipped', () => { assert.equal(view(caseNode('动作', [node('e', '期望')])).cases[0].eligible, true); const r = view(node('c', '动作', [node('e', '期望')], { priority: 2 })); assert.ok(r.unclassified.length); });
