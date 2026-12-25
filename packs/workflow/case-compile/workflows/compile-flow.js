@@ -667,7 +667,9 @@ const cameBack = (s, waited) => bookOf(s) + '的测试执行已结束：' + verd
 async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted = () => false, asks = true) {
   phase('测试执行')
   const slices = waitSlices(s)
+  // How often the Hub has sent nothing of it counts for the whole wait: between two refusals it is at its checks again.
   let seen = false, quiet = 0
+  const refused = { times: 0, facts: [] }
   now('device', executing(s))
   for (let slice = 1; slice <= slices; slice++) {
     const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(run) + ' --out ' + q(outDir) + ' --wait ' + WAIT_SLICE + (s.returns.last === undefined ? '' : ' --beside ' + q(s.returns.last)) + ' ' + ONE(), '正在等设备执行' + bookOf(s))
@@ -682,7 +684,7 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted 
     if (ran.rejected || ran.timedOut || ran.code !== EX.TEMPFAIL || !running) {
       const lost = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.outcome_unknown) ? metadata.outcome_unknown : []
       const noJob = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.ended) && metadata.ended.length === 0
-      if (noJob && asks && resubmittable(s) && !halted() && (++quiet % quietWaits(s) !== 0 || await stillSending(s))) { now('device', '正在等 Hub 做完' + bookOf(s) + '执行前的检查'); continue }
+      if (noJob && asks && resubmittable(s) && !halted() && (++quiet % quietWaits(s) !== 0 || await stillSending(s, refused))) { now('device', '正在等 Hub 做完' + bookOf(s) + '执行前的检查'); continue }
       const line = String(failureIn(ran.output)?.english || op?.error?.message || firstLine(ran.output) || 'exit code ' + ran.code)
       const stop = lost.length ? stopOf('outcome_unknown', { detail: 'The Hub does not know what came of the job ' + lost.join(', ') + ' of the run ' + run + '. An administrator settles it on the Hub.' }) : noJob ? stopOf('not_started', { detail: 'The Hub has no job of the run ' + run + ': ' + clip(line, 800) }) : toolStop(ran, 'download-returns.ts')
       stop.lost = lost.length > 0
@@ -697,7 +699,13 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted 
     seen = true
     now('device', executing(s, Math.round((slice * WAIT_SLICE) / 60)))
   }
-  const minutes = Math.round((slices * WAIT_SLICE) / 60), stop = stopOf('still_running', { facts: { minutes }, detail: 'The test execution of the run ' + run + ' had not ended after ' + minutes + ' minutes. Its device output is not here yet.' })
+  const minutes = Math.round((slices * WAIT_SLICE) / 60)
+  if (!seen) {
+    const stop = stopOf('not_started', { detail: 'The Hub had made no job of the run ' + run + ' after ' + quiet + ' waits.' + (refused.times ? ' It had sent nothing ' + refused.times + ' times before that: ' + clip(whyUnsent(refused.facts).why, 600) : '') })
+    stop.noJob = true; stop.over = stop.result.detail
+    throw stop
+  }
+  const stop = stopOf('still_running', { facts: { minutes }, detail: 'The test execution of the run ' + run + ' had not ended after ' + minutes + ' minutes. Its device output is not here yet.' })
   stop.usedUp = true; stop.over = stop.result.detail
   throw stop
 }
@@ -721,13 +729,14 @@ const waitsToResubmit = (s, nth) => now('device', '正在等 ' + UNSENT_WAIT / 6
 const quietWaits = (s) => Math.max(1, Math.ceil(((s.merge.cases ?? 1) * 9) / 300))
 /**
  * There is no job of what was handed in, after all that time. The same plans once more ask the Hub why, which costs it minutes where there are many cases, and begin nothing anew while it is at its checks. True while it is, or where there is a job by now; false where its answer says nothing of that. Where it has sent
- * nothing they go in again, as often and as far apart as after a refused job, and then this ends with its reasons.
+ * nothing they go in again, as often and as far apart as after a refused job, and then this ends with its reasons. `refused`: how often they went in again for that in this wait, and what the Hub said last.
  */
-async function stillSending(s) {
+async function stillSending(s, refused) {
   let said = await resubmitPlans(s, 0, '正在向 Hub 查询' + bookOf(s) + '有没有发到设备')
-  for (let nth = 1; said?.sending === 'refused'; nth++) {
-    if (nth > UNSENT_TRIES) throw Object.assign(notSent(s.merge.run, undefined, UNSENT_TRIES, whyUnsent(said.missing_facts ?? [])), { noJob: true, refused: true })
-    waitsToResubmit(s, nth)
+  while (said?.sending === 'refused') {
+    if (said.missing_facts?.length) refused.facts = said.missing_facts
+    if (refused.times === UNSENT_TRIES) throw Object.assign(notSent(s.merge.run, undefined, UNSENT_TRIES, whyUnsent(refused.facts)), { noJob: true, refused: true })
+    waitsToResubmit(s, ++refused.times)
     said = await resubmitPlans(s, UNSENT_WAIT)
   }
   return said?.sending === 'checking' || said?.sending === 'job'

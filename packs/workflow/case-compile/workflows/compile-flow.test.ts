@@ -337,7 +337,9 @@ test('while the Hub is at its checks before it sends a workbook the flow waits f
     const w = await makeWorld({ cases: 40, batchSize: 40, intercept: (tool, argv) => (tool === 'download-returns.ts' && waits++ < quiet ? noJob(argv[argv.indexOf('--run') + 1]!) : undefined), submitPlans: () => ({ code: 0, output: JSON.stringify({ sending: 'job' }) }) });
     assert.deepEqual([(await w.run(startArgs())).status, w.resubmits.length], ['done', quiet - 1]);
   }
-  for (const [answers, resubmits, ends] of [[['checking', 'checking', 'job'], 3, 'done'], [['refused', 'checking'], 2, 'done'], [['refused', 'refused', 'refused', 'refused'], 4, 'stopped']] as const) {
+  for (const [answers, resubmits, ends] of [[['checking', 'checking', 'job'], 3, 'done'], [['refused', 'checking'], 2, 'done'], [['refused', 'refused', 'refused', 'refused'], 4, 'stopped'],
+    // Checks that outlast one hand-in stand between two refusals, and those count together: a launch began them anew for hours and told nobody why nothing was sent.
+    [['refused', 'checking', 'refused', 'checking', 'refused', 'checking', 'refused'], 7, 'stopped']] as const) {
     let asked = 0;
     const w = await makeWorld({ intercept: (tool, argv) => (tool === 'download-returns.ts' && asked < answers.length ? noJob(argv[argv.indexOf('--run') + 1]!) : undefined),
       submitPlans: () => ({ code: 0, output: '1 份自动化用例已交给 Hub 做脚本合并\n' + JSON.stringify({ sending: answers[asked++], ...(answers[asked - 1] === 'refused' ? { missing_facts: [BASELINE_MISSING] } : {}) }) }) });
@@ -347,6 +349,9 @@ test('while the Hub is at its checks before it sends a workbook the flow waits f
     if (ends === 'stopped') assertStopped(result, 'not_sent', /^The Hub did not send the test execution of the run run_\w+\. The same plans were handed in again 3 times\./);
     assert.equal(w.logs.some((line) => line.includes('正在等 Hub 做完自动化用例执行前的检查')), answers.some((one) => one === 'checking'), w.logs.join('\n'));
   }
+  // Nothing was ever at work on the devices: the launch does not end as one whose test execution goes on.
+  const never = await makeWorld({ intercept: (tool, argv) => (tool === 'download-returns.ts' ? noJob(argv[argv.indexOf('--run') + 1]!) : undefined), submitPlans: () => ({ code: 0, output: JSON.stringify({ sending: 'checking' }) }) });
+  assertStopped(await never.run(startArgs()), 'not_started', /^The Hub had made no job of the run run_\w+ after \d+ waits\.$/);
 });
 
 // The Hub keeps the refusal of a dispatch it did not send: reading the returns again says it again until the plans are submitted again, and a submission made after the cause was handled is sent to the
