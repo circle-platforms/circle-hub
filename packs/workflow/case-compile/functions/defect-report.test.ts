@@ -169,6 +169,12 @@ test('the report says how many delivered cases have a check for a text that no o
   assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).absent_only), [alone, alone, undefined]);
 });
 
+test('the report says how many cases have a command that nothing undoes, and delivery.json which command on which device', () => {
+  const left = [{ pointer: '/steps/2', object: 'dut1', line: 'widget stays c' }], input = report([outcome('a', 'accepted'), outcome('b', 'failed'), outcome('c', 'accepted')], { left_on_device: { a: left, b: left } }), text = deliveryReport(input);
+  assert.deepEqual([/2 条用例有命令没有东西撤销，执行以后留在设备上/.test(text), text.includes('widget stays c'), deliveryReport(report([outcome('a', 'accepted')])).includes('没有东西撤销')], [true, false, false]);
+  assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).left_on_device), [left, left, undefined]);
+});
+
 test('what the writers of the plans could not settle stands whole in delivery.json, whatever became of the case, and the report says for how many', () => {
   const input = report([outcome('a', 'accepted'), outcome('b', 'failed'), outcome('c', 'accepted')], { unsettled: { a: ['缺事实一。', '缺事实二'], b: ['缺事实三'] } }), text = deliveryReport(input);
   assert.deepEqual([/2 条用例还有事情没有定下来/.test(text), /缺事实/.test(text)], [true, false]);

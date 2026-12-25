@@ -472,25 +472,36 @@ export interface OutOfScopeCase { autoid: string; title: string }
 export interface ScopeSummary { words: string; cases: string[]; outOfScope: OutOfScopeCase[]; totalCases: number }
 
 export interface ModelCheckpoint { expectation: string; literal?: string; count?: number; number?: NumberCheck; rationale: string }
-export function modelCheckpointsOf(result: unknown, id: string): ModelCheckpoint[] {
+/** What the checks that passed recorded of one plan, with the requirement each of them is for. */
+function passedDataOf(result: unknown, id: string): Array<{ requirement: unknown; data: Record<string, unknown> }> {
   if (!isRecord(result) || !isRecord(result.partitions)) return [];
+  return Object.values(result.partitions).flatMap((entries) => (Array.isArray(entries) ? entries : []))
+    .flatMap((entry) => (isRecord(entry) && entry.item === id && Array.isArray(entry.requirements) ? entry.requirements : []))
+    .flatMap((one) => (isRecord(one) && Array.isArray(one.claims) ? one.claims.flatMap((claim: unknown) =>
+      (isRecord(claim) && isRecord(claim.statement) && claim.statement.verdict === 'pass' && isRecord(claim.statement.data) ? [{ requirement: one.requirement, data: claim.statement.data }] : [])) : []));
+}
+export function modelCheckpointsOf(result: unknown, id: string): ModelCheckpoint[] {
   const found = new Map<string, ModelCheckpoint>();
-  for (const entries of Object.values(result.partitions)) for (const entry of Array.isArray(entries) ? entries : []) {
-    if (!isRecord(entry) || entry.item !== id || !Array.isArray(entry.requirements)) continue;
-    for (const requirement of entry.requirements) {
-      if (!isRecord(requirement) || requirement.requirement !== 'expected_grounded' || !Array.isArray(requirement.claims)) continue;
-      for (const claim of requirement.claims) {
-        const data = isRecord(claim) && isRecord(claim.statement) && claim.statement.verdict === 'pass' && isRecord(claim.statement.data) ? claim.statement.data : null;
-        if (!data) continue;
-        for (const row of [...(Array.isArray(data.model_criteria) ? data.model_criteria : []), ...(Array.isArray(data.model_expectations) ? data.model_expectations : [])]) {
-          if (!isRecord(row) || row.op === 'not_found' || !isRecord(row.quote) || typeof row.quote.text !== 'string' || typeof row.rationale !== 'string') continue;
-          const literal = typeof row.literal === 'string' ? row.literal : typeof row.text === 'string' ? row.text : undefined;
-          const number = numberCheck({ op: String(row.operator ?? row.op), min: Number(row.min), max: Number(row.max) });
-          const checkpoint: ModelCheckpoint = { expectation: row.quote.text, ...(literal !== undefined ? { literal } : {}), ...(typeof row.count === 'number' && Number.isSafeInteger(row.count) ? { count: row.count } : {}), ...(number ? { number } : {}), rationale: row.rationale };
-          found.set(JSON.stringify(checkpoint), checkpoint);
-        }
-      }
+  for (const { requirement, data } of passedDataOf(result, id)) {
+    if (requirement !== 'expected_grounded') continue;
+    for (const row of [...(Array.isArray(data.model_criteria) ? data.model_criteria : []), ...(Array.isArray(data.model_expectations) ? data.model_expectations : [])]) {
+      if (!isRecord(row) || row.op === 'not_found' || !isRecord(row.quote) || typeof row.quote.text !== 'string' || typeof row.rationale !== 'string') continue;
+      const literal = typeof row.literal === 'string' ? row.literal : typeof row.text === 'string' ? row.text : undefined;
+      const number = numberCheck({ op: String(row.operator ?? row.op), min: Number(row.min), max: Number(row.max) });
+      const checkpoint: ModelCheckpoint = { expectation: row.quote.text, ...(literal !== undefined ? { literal } : {}), ...(typeof row.count === 'number' && Number.isSafeInteger(row.count) ? { count: row.count } : {}), ...(number ? { number } : {}), rationale: row.rationale };
+      found.set(JSON.stringify(checkpoint), checkpoint);
     }
+  }
+  return [...found.values()];
+}
+export interface LeftOnDevice { pointer: string; object: string; line: string }
+/** The commands of a plan that nothing undoes. `undos_of_plan` of the check has a row for each command that the program has no undo for: one with `undo` has an undo that the plan gives itself, one with `object_of` goes with the object that the case made, and any other stays on the device. */
+export function leftOnDeviceOf(result: unknown, id: string): LeftOnDevice[] {
+  const found = new Map<string, LeftOnDevice>();
+  for (const { data } of passedDataOf(result, id)) for (const row of Array.isArray(data.undos_of_plan) ? data.undos_of_plan : []) {
+    if (!isRecord(row) || row.undo !== undefined || row.object_of !== undefined || typeof row.line !== 'string') continue;
+    const left = { pointer: String(row.pointer ?? ''), object: String(row.object ?? ''), line: row.line };
+    found.set(JSON.stringify(left), left);
   }
   return [...found.values()];
 }
@@ -638,6 +649,8 @@ export interface ReportInput {
   unsettled?: Record<string, string[]>;
   /** By case, the checks of its plan that a text is absent from an output that the plan never shows to have it (PlanDisclosures). */
   absent_only?: Record<string, AbsentOnly[]>;
+  /** By case, the commands of its plan that nothing undoes (leftOnDeviceOf). */
+  left_on_device?: Record<string, LeftOnDevice[]>;
   /** By case, what the auditor of its plan wrote for people (auditSaidOf). */
   audit_said?: Record<string, string>;
   /** For a case whose plan went to the devices with what an audit had found against it, for no round was left to put it right (functions/fidelity.ts, isAdvice): that, in the words of the auditor. */
@@ -852,7 +865,7 @@ function trustLines(input: ReportInput): string[] {
     ...(input.passAudit?.markers === null && input.assembly.cases.some((outcome) => outcome.history.length) ? ['设备输出里可能有没被发现的执行失败提示：这套测试环境没有登记要检查哪些提示。'] : []),
     ...(rewritten.length ? [`${rewritten.length} 条通过的用例，步骤和作者写的不完全一样：模型改了写法或取值，或者换成了测试环境的地址和账号。`] : []),
     ...(unmet.length ? [`${unmet.length} 条通过的用例，有前提条件没有在测试环境里核实。`] : []),
-    ...absentLine(input),
+    ...absentLine(input), ...leftLine(input),
     ...(all.length ? [`请您复核这些用例：${all.join('、')}。`] : []),
     ...laterReadLine(input), ...failedBeforeLines(input),
   ];
@@ -861,6 +874,11 @@ function trustLines(input: ReportInput): string[] {
 function absentLine(input: ReportInput): string[] {
   const n = acceptedOf(input).filter(({ autoid }) => input.absent_only?.[autoid]?.length).length;
   return n ? [`${n} 条通过的用例，有检查只看输出里没有某段文字，而同一份自动化用例没有用这条命令查到过它：单看这份用例，证明不了这条命令本来看得到它。是哪几处，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`absent_only\`。`] : [];
+}
+/** The cases with a command that stays on the device. */
+function leftLine(input: ReportInput): string[] {
+  const n = input.assembly.cases.filter(({ autoid }) => input.left_on_device?.[autoid]?.length).length;
+  return n ? [`${n} 条用例有命令没有东西撤销，执行以后留在设备上。是哪几条命令，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`left_on_device\`。`] : [];
 }
 /** How the delivered cases passed: in one test execution, or in as many as there are workbooks. */
 export const passedTogether = (cases: number, workbooks: number): string => (workbooks > 1 ? `通过的 ${cases} 条用例分在 ${workbooks} 份里，每一份各执行一次` : `${cases} 条在同一次测试执行里全部通过`);
@@ -965,7 +983,7 @@ export const outputTail = (text: string): string => text.slice(-LOG_TAIL);
 export function caseRecord(input: ReportInput, outcome: CaseOutcome): Record<string, unknown> {
   const { autoid } = outcome, suspected = input.suspected?.[autoid];
   const before = input.failed_before?.[autoid], counted = input.counted?.[autoid], notAgain = input.not_again?.[autoid], advice = input.audit_advice?.[autoid] === undefined ? {} : { audit_advice: input.audit_advice[autoid], ...(input.went_back?.[autoid] === undefined ? {} : { went_back: input.went_back[autoid] }) };
-  const apart = { ...(input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {}), ...(input.unsettled?.[autoid]?.length ? { unsettled: input.unsettled[autoid] } : {}), ...(input.absent_only?.[autoid]?.length ? { absent_only: input.absent_only[autoid] } : {}), ...(input.audit_said?.[autoid] === undefined ? {} : { audit_said: input.audit_said[autoid] }) };
+  const apart = { ...(input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {}), ...(input.unsettled?.[autoid]?.length ? { unsettled: input.unsettled[autoid] } : {}), ...(input.absent_only?.[autoid]?.length ? { absent_only: input.absent_only[autoid] } : {}), ...(input.left_on_device?.[autoid]?.length ? { left_on_device: input.left_on_device[autoid] } : {}), ...(input.audit_said?.[autoid] === undefined ? {} : { audit_said: input.audit_said[autoid] }) };
   if (outcome.status === 'accepted') return { ...apart, ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}), ...advice };
   const cause = rootCause(input, outcome), steps = input.originals[autoid]?.lines ?? [], log = input.logs[autoid];
   return {
