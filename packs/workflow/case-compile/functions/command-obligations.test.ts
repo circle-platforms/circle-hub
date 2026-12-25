@@ -67,6 +67,19 @@ test('a removal under another name takes back the earlier command on the same ob
  for(const lines of [['no demo key a 1'],['demo note a','demo key import b 1','no demo key a 1'],['no demo key a 1','demo key import a 1'],['demo speed fast','no demo key a 1']])assert.match(gapsOf(lines,raw).map(gap=>gap.english).join(' | '),/^the product gives no undo command for \/commands\/no\/demo\/key: /,lines.join(' | '));
 });
 
+test('a word that the product puts in front of a name to undo it takes away whatever it stands in front of, and is not let through as a command without an undo',()=>{
+ const one=[[native('string')]],rules={inverse_rules:[{source_prefix:'/commands',inverse_prefix:'/commands/no'},{source_prefix:'/commands/no',inverse_prefix:'/commands'},{source_prefix:'/commands/demo/host/make',inverse_prefix:'/commands/wipe/demo/host',leading_parameters:1}]};
+ const raw=catalogWith({'demo host make':[[native('string'),native('string')]],'no demo host make':[[native('string')],[native('string'),native('string')]],'wipe demo host':one,'wipe demo vlan':[[]],'demo host level':one,'demo vlan':[[native('int')]],'no demo vlan':[[native('int')]]},rules),make='demo host make h v',wipe=cleanup('wipe demo host h');
+ for(const lines of [['wipe demo vlan'],['demo vlan 5','wipe demo vlan',cleanup('no demo vlan 5')]])assert.deepEqual(gapsOf(lines,raw).map(gap=>/^the product gives no undo command for (\S+): .* Where this line takes back what the plan has set before it, it needs no undo\. Else the plan gives one: /.exec(gap.english)?.[1]),['/commands/wipe/demo/vlan'],lines.join(' | '));
+ for(const lines of [[make,'wipe demo host h'],[make,wipe]])assert.deepEqual(gapsOf(lines,raw),[]);
+ // To take the plan's own host away by its general name owes no undo that would make it again, and the undo of the closer rule stays: it removes what may be left.
+ for(const removal of ['no demo host make h','no demo host make h v']){
+  const undos:UndoOfPlan[]=[];assert.deepEqual([gapsOf([make,'demo host level h',removal,wipe],raw,{undos}),undos.map(({line,object_of})=>[line,object_of])],[[],[['demo host level h',make]]]);
+  assert.deepEqual(gapsOf([make,removal],raw).map(gap=>gap.english.includes('/commands/wipe/demo/host')),[true],removal);
+ }
+ assert.ok(gapsOf([make,'no demo host make other',wipe],raw).length,'the host of another');
+});
+
 test('a cleanup at the wrong place is said to both readers, and the English one names the other step by its pointer',()=>{
  const origins=[{origin:'/blocks/4/call'},{origin:'/blocks/5/call'},{origin:'/blocks/6/call'}];
  for(const [steps,at] of [[undefined,'/steps/0'],[origins,'/blocks/4/call']] as const){
