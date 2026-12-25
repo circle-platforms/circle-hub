@@ -810,7 +810,15 @@ test('a sentence for people with a word of the compile goes back once with that 
   assert.deepEqual([own.asked.length, own.kept.root_cause], [1, '脚本没有执行。']);
   const silent = await failing(['本轮没有执行。', null]);
   assert.deepEqual([silent.asked.length, silent.kept.root_cause], [2, '本轮没有执行。']);
-  assert.ok(silent.logs.some((line) => line.includes(casesNamed(0) + ' 的失败原因没有改写成，用原来的句子')), silent.logs.join('\n'));
+  assert.ok(silent.logs.some((line) => line.includes(casesNamed(0) + ' 的失败分析没有改写成，用原来的话')), silent.logs.join('\n'));
+  // The report gives the user how a defect of the device is seen again: that goes back in the same way, and both in one hand-in.
+  const both: Asked[] = [], finding = { expected: '合成', actual: 'state down' };
+  const w = await atPlace((nth) => nth === 1, { attributor: ({ prompt, schema }) => (both.push({ prompt, schema: schema as Asked['schema'] }) === 1 ? { ...conclusion, evidence: 'state down', attribution: 'target_side', root_cause: '本轮没有生效。', defect_candidate: { ...finding, repro: '重跑第 3 轮的脚本。' } } : { root_cause: '打开以后没有生效。', repro: '打开窗口后查看。' }) });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual([both.length, both[1]!.schema.required], [2, ['root_cause', 'repro']]);
+  assert.match(both[1]!.prompt, /"repro": "重跑第 3 轮的脚本。"[\s\S]*\n\nIts root_cause has 本轮\. Its repro has 第 3 轮, 脚本\. Hand back root_cause and repro without these words; the rest of the conclusion is kept\.\n\n/);
+  const { root_cause, defect_candidate, remedy } = readJson(join('notes', '01.json')).cases[autoidOf(1)];
+  assert.deepEqual([root_cause, defect_candidate, remedy], ['打开以后没有生效。', { ...finding, repro: '打开窗口后查看。', in_force: 'widget is on' }, conclusion.remedy]);
 });
 
 test('an analysis that got no answer is not recorded as made: a round in which none was answered stops the launch once, and the next launch asks again', async () => {

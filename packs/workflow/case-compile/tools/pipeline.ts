@@ -1,7 +1,7 @@
 import { withoutDefaults } from '../functions/plan-defaults.ts';
 import { failedChecksOfLog } from '../functions/failure-packet.ts';
 import { misreadChecks } from '../functions/host-reply.ts';
-import { settleNoteParts, shownInForce, type NoteSources } from '../functions/note-parts.ts';
+import { IN_FORCE, settleNoteParts, shownInForce, type NoteSources } from '../functions/note-parts.ts';
 import { NOTE_MAX, quotesSpecification } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { commandsDescribedAt, specificationsOf } from '../functions/specification.ts';
 import { spawn } from 'node:child_process';
@@ -2436,7 +2436,8 @@ async function backToWriters(state: PipelineState, cases: readonly CaseState[], 
     c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending;
     await giveBackRun(state, c);
     const facts = from.noticed.get(c) ?? [], hints = notes ? await readJson(join(dirname(notes), 'analysis', `${c.plan.index}.hints.json`)).catch(() => null) : null;
-    const left = isRecord(hints) && Array.isArray(hints.left_out) ? hints.left_out.filter((line): line is string => typeof line === 'string') : [];
+    // That a finding names no line which shows the function at work is no matter of the plan.
+    const left = isRecord(hints) && Array.isArray(hints.left_out) ? hints.left_out.filter((line): line is string => typeof line === 'string' && !line.startsWith(`${IN_FORCE}: `)) : [];
     c.carry = `${[await from.said(c), await sameAgain(state, c, from.ruled?.(c), known)].filter(Boolean).join('. ')}${left.length ? `. Left out of the failure analysis because it did not hold: ${left.join('; ')}` : ''}${facts.length ? `. Plan check observations: ${facts.join('; ')}` : ''}`.slice(0, NOTE_CHARS);
   }
 }
@@ -3997,8 +3998,8 @@ async function noteSources(input: { autoid: string; item?: string; run?: string 
   };
 }
 
-/** `own`: the words of the compile's own workings that the sentence for people has (functions/own-words.ts). The note is kept with them; whether another sentence is asked for is for the flow. */
-export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string; item?: string; run?: string }): Promise<{ file: string; note: CaseNote; left: string[]; own: string[] }> {
+/** `own`: the words of the compile's own workings that the parts for people have, by the part (functions/own-words.ts). The note is kept with them; whether other words are asked for is for the flow. */
+export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string; item?: string; run?: string }): Promise<{ file: string; note: CaseNote; left: string[]; own: Partial<Record<'root_cause' | 'repro', string[]>> }> {
   if (!/^[0-9]{1,4}$/.test(input.index)) throw new NoteValidationError(`Invalid --index "${String(input.index).slice(0, 40)}": expected a 1-4 digit plan index.`, 'Pass the plan index from pipeline state (e.g. 00).', SYSEXITS.EX_USAGE);
   if (!Number.isInteger(input.round) || input.round < 1) throw new NoteValidationError(`Invalid --round "${String(input.round)}": expected an integer >= 1.`, 'Pass the 1-based test execution round.', SYSEXITS.EX_USAGE);
   if (!isRecord(input.result)) throw new NoteValidationError('Conclusion must be a JSON object.', 'Return judged, remedy, and optional cause, root_cause, evidence, attribution, defect_candidate, author_conflict.');
@@ -4021,8 +4022,8 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
   }
   const file = join(input.dir, `${input.index}.json`);
   await replaceFile(file, JSON.stringify({ round: input.round, cases: { [input.autoid]: note } }, null, 2) + '\n');
-  const item: unknown = input.item === undefined ? null : await readJson(input.item).catch(() => null);
-  return { file, note, left, own: ownWordsOf(note.root_cause ?? '', isRecord(item) ? wordsOfAuthor(fieldsOf(item)) : []) };
+  const item: unknown = input.item === undefined ? null : await readJson(input.item).catch(() => null), author = isRecord(item) ? wordsOfAuthor(fieldsOf(item)) : [];
+  return { file, note, left, own: Object.fromEntries(Object.entries({ root_cause: note.root_cause, repro: note.defect_candidate?.repro }).flatMap(([part, text]) => { const has = ownWordsOf(text ?? '', author); return has.length ? [[part, has]] : []; })) };
 }
 
 /**
@@ -4326,10 +4327,13 @@ export async function comparePlans(state: PipelineState, k: string, answers?: un
     const { file, prompt, schema, subagent_type } = await writeComparisonTask(c, two, { author, path: Array.isArray(fields.path) ? fields.path.map(String) : [], decided: decisionsOn(c, await scopeCard()), dir: join('tasks', 'compare', `${c.k}-${(await comparisonsOf(c)).length + 1}`), workDir: process.cwd(), type: `case-compile:${PLAN_READER.agentName}` });
     return { k, autoid: c.autoid, title: c.title, file, prompt, schema, subagent_type };
   }
+  const item = await itemOf(state, c), author = isRecord(item?.fields) ? wordsOfAuthor(item.fields) : [];
   const read = await Promise.all([0, 1].map(async (n) => {
     const said: unknown = Array.isArray(answers) ? answers[n] : undefined, text = (key: string): Record<string, string> => { const value = isRecord(said) ? said[key] : undefined; return typeof value === 'string' && value.trim() ? { [key]: value.trim() } : {}; };
     const verdict: 'still_tested' | 'no_longer_tested' | undefined = !isRecord(said) ? undefined : said.verdict === 'still_tested' || said.verdict === 'no_longer_tested' ? said.verdict : undefined, words = { ...text('step'), ...text('quote'), ...text('reason') } as Pick<Comparison, 'step' | 'quote' | 'reason'>;
-    return { verdict, words, problem: !isRecord(said) ? NO_ANSWER : verdict === undefined ? 'verdict is neither still_tested nor no_longer_tested' : await comparisonProblem(two, { verdict, ...words }) };
+    // The report gives the user the reason with a defect. The second time the answer counts as it is, and a reason with such words is left out there.
+    const own = last || verdict !== 'no_longer_tested' ? [] : ownWordsOf(words.reason ?? '', author);
+    return { verdict, words, problem: !isRecord(said) ? NO_ANSWER : verdict === undefined ? 'verdict is neither still_tested nor no_longer_tested' : await comparisonProblem(two, { verdict, ...words }) ?? (own.length ? `reason, which the user reads, has ${own.join(', ')}` : null) };
   }));
   const settled = read.find((one) => one.problem === null && one.verdict === 'still_tested') ?? (read.every((one) => one.problem === null) ? read[0] : undefined);
   if (settled === undefined && !last) return { k, autoid: c.autoid, again: read.map((one) => one.problem) };
@@ -4512,7 +4516,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       try { decoded = JSON.parse(Buffer.from(a.result, 'base64').toString('utf8')) as unknown; }
       catch { throw new NoteValidationError('--result is not valid base64-encoded JSON.', 'Encode the conclusion JSON object as base64.', SYSEXITS.EX_USAGE); }
       const written = await recordNote({ dir: a.dir, autoid: a.autoid, index: a.index, round: Number(a.round), result: decoded, ...(a.returns === undefined ? {} : { returns: a.returns }), ...(a.item === undefined ? {} : { item: a.item }), ...(a.run === undefined ? {} : { run: a.run }) });
-      process.stdout.write(JSON.stringify({ written: written.file, autoid: a.autoid, round: Number(a.round), ...(written.left.length ? { left_out: written.left } : {}), ...(written.own.length ? { own_words: written.own } : {}) }) + '\n');
+      process.stdout.write(JSON.stringify({ written: written.file, autoid: a.autoid, round: Number(a.round), ...(written.left.length ? { left_out: written.left } : {}), ...(Object.keys(written.own).length ? { own_words: written.own } : {}) }) + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'left-open') {

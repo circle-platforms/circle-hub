@@ -427,18 +427,18 @@ export function printedLines(file: string, text: string, sent: ReadonlySet<strin
  */
 export function evidenceOf(packet: unknown, ref: unknown, noteChars?: number, printed = false): { text: string } | { problem: string; next: string } {
   const p = packet as FailurePacket | null, r = ref as { excerpt?: unknown; file?: unknown; from_line?: unknown; to_line?: unknown } | null;
-  if (!p || p.schema !== FAILURE_PACKET_SCHEMA || !Array.isArray(p.excerpts)) return { problem: 'evidence names lines, and this case has no material packet', next: 'hand the evidence back as one passage copied from a device output file of this round' };
+  if (!p || p.schema !== FAILURE_PACKET_SCHEMA || !Array.isArray(p.excerpts)) return { problem: 'this case has no material packet whose lines can be named', next: 'hand the evidence back as one passage copied from a device output file of this round' };
   const names = p.excerpts.map((e) => e.id + ' (' + e.source.file + ', lines 1-' + e.source.lines + ')').join(', ');
   // Two of 38 conclusions of a trial gave the name with its ending, or as the path. A path that is none of these is refused, for it can be the log of another case.
   const asked = typeof r?.file === 'string' ? r.file : r?.excerpt, e = p.excerpts.find((have) => have.source.file === asked || typeof asked === 'string' && !asked.includes('/') && have.id === nameIn(asked));
-  if (!e) return { problem: '/evidence names ' + JSON.stringify(asked ?? null) + ', which is not a device output of this case in this round', next: 'name one of: ' + names };
+  if (!e) return { problem: 'names ' + JSON.stringify(asked ?? null) + ', which is not a device output of this case in this round', next: 'name one of: ' + names };
   const from = r?.from_line, to = r?.to_line, int = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
-  if (!int(from) || !int(to) || from < e.from_line || to > e.to_line || to < from) return { problem: '/evidence lines ' + String(from) + '-' + String(to) + ' are not inside ' + e.id, next: 'give from_line and to_line within ' + e.from_line + '-' + e.to_line };
+  if (!int(from) || !int(to) || from < e.from_line || to > e.to_line || to < from) return { problem: 'lines ' + String(from) + '-' + String(to) + ' are not inside ' + e.id, next: 'give from_line and to_line within ' + e.from_line + '-' + e.to_line };
   const first = from - e.from_line + 1, last = to - e.from_line + 1, stretches: Array<[number, number]> = printed ? [] : [[first, last]];
   if (printed) for (const [at, is] of printedLines(e.source.file, e.text, sentIn(p.excerpts.map((one) => one.text).join('\n'))).entries()) if (is && at + 1 >= first && at < last) { const open = stretches.at(-1); if (open?.[1] === at) open[1] = at + 1; else stretches.push([at + 1, at + 1]); }
   if (!stretches.length) return { problem: 'lines ' + from + '-' + to + ' of ' + e.id + ' are the executor\'s own, the words of a step, a command that it sent or the result of a check, and no device or test host printed them', next: 'name lines that a device or a test host printed' };
   const pieces = stretches.flatMap(([a, b]) => linesAsWritten(e.text, a, b).split(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/)).filter((piece) => /\S/.test(piece));
-  if (!pieces.length) return { problem: '/evidence lines ' + from + '-' + to + ' of ' + e.id + ' hold nothing but control codes', next: 'name lines that carry the text of the failure' };
+  if (!pieces.length) return { problem: 'lines ' + from + '-' + to + ' of ' + e.id + ' hold nothing but control codes', next: 'name lines that carry the text of the failure' };
   let text = pieces.reduce((longest, piece) => (piece.length > longest.length ? piece : longest)).replace(/^\n+|\n+$/g, '');
   if (noteChars !== undefined && text.length > noteChars) { const cut = text.lastIndexOf('\n', noteChars); text = cut > 0 ? text.slice(0, cut) : text.slice(0, noteChars); }
   return { text };

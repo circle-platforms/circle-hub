@@ -32,7 +32,7 @@ What you say rests on these files. A quote is copied word for word from one plac
 const QUESTION = [
   'Two plans of this test case ran one after the other on the same build, and up to the place in question they differ in what they send the devices or in what they check. In the run of the first one the checks named below did not hold. In the run of the second one every check held. Does the second plan still do, at that place, what the author asks for?',
   '- `still_tested`: it does, and what came back there is what the author expects. What the author did not give and the first plan had chosen, such as a name or a value, can be another one.',
-  '- `no_longer_tested`: it does not. The step of the first plan is gone, or it was changed, or the second plan does something before it, so that the device does not have to do any more what the author asks of it.',
+  '- `no_longer_tested`: it does not. The step of the first plan is gone, or it was changed, or the second plan does something before it, so that the device does not have to do any more what the author asks of it, or its check no longer asks for what the author expects.',
 ];
 export const COMPARISON_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['verdict', 'reason'],

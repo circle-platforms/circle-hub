@@ -2469,7 +2469,9 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
   const okNote = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', returnsDir, '--result', b64], []);
   assert.deepEqual([okNote.code, JSON.parse(okNote.out), okNote.err], [0, { written: join('notes-cli', '00.json'), autoid, round: 1 }, '']);
   const ownWords = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', returnsDir, '--result', Buffer.from(JSON.stringify({ ...result, root_cause: '第 3 轮的脚本没有等应答。' })).toString('base64')], []);
-  assert.deepEqual([ownWords.code, JSON.parse(ownWords.out).own_words], [0, ['第 3 轮', '脚本']], 'a conclusion is kept, and the words of the compile in its sentence for people are named');
+  assert.deepEqual([ownWords.code, JSON.parse(ownWords.out).own_words], [0, { root_cause: ['第 3 轮', '脚本'] }], 'a conclusion is kept, and the words of the compile in its sentence for people are named');
+  const found = await recordNote({ dir: 'notes', autoid, index: '00', round: 2, result: { ...result, root_cause: '设备不认这条命令。', attribution: 'target_side', defect_candidate: { expected: '合成', actual: line, repro: '重跑第 3 轮的计划。' } }, returns: returnsDir });
+  assert.deepEqual([found.own, found.note.defect_candidate?.repro], [{ repro: ['第 3 轮', '计划'] }, '重跑第 3 轮的计划。'], 'so are those of how a defect is seen again, which the report gives too');
   const badB64 = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', '%%%%'], []);
   assert.equal(badB64.code, 64); assert.match(badB64.err, /^Invalid parameters:/); assert.doesNotMatch(badB64.err, /[\u4e00-\u9fff]/);
   const badRound = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '0', '--result', b64], []);
