@@ -32,7 +32,7 @@ test('S12 whole flow: the commands of the product change while a batch is on the
     commands.push(command);
   } });
   assert.deepEqual([second.result.status, second.result.totals], ['done', all(3)], JSON.stringify(second.result).slice(0, 1500));
-  assert.deepEqual(commands.slice(0, 7), ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts renew']);
+  assert.deepEqual(commands.slice(0, 8), ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts plan-fault', 'pipeline.ts renew']);
   const agents = second.agents.map((label) => label.split(' ').slice(0, 2).join(' '));
   assert.deepEqual([agents[0], agents.filter((label) => label.startsWith('编写 ')), agents.filter((label) => label.startsWith('重组 '))], ['失败分析 01', ['编写 01'], []], 'the two that passed keep their plans: ' + agents.join(', '));
   const state = json(join(first.folder, 'pipeline.json')) as { renewed: number; cases: Array<{ autoid: string; k: string; prior?: Array<{ returns: string; notes?: string }> }> };
