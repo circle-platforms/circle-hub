@@ -34,8 +34,11 @@ test('a fault counts where its step has that name and one of its lines stands in
     assert.deepEqual(await kept(said('1', [line])), { step: '1', lines: [line], why: 'The rule is not hit.', root_cause: '规则的条件写错了。' }, line);
   for (const [step, lines] of [[null, []], ['', ['rule r1 hits 0']], ['9', ['rule r1 hits 0']], ['the first', ['rule r1 hits 0']], [1, ['rule r1 hits 0']], ['1', []], ['1', ['rule r2 hits 0']], ['1', ['up']], ['1', 'rule r1 hits 0'], ['1', [7]]] as const)
     assert.deepEqual(await kept(said(step, lines)), none, JSON.stringify([step, lines]));
-  // One that is copied wrong takes nothing from one that is there.
+  // One that is copied wrong takes nothing from one that is there. A quotation mark can have the sign before it that the file of the plan has.
   assert.deepEqual((await kept(said('Step 2', ['rule r2 hits 0', 'state "down"']))).lines, ['state "down"']);
+  assert.equal((await kept(said('2', ['state \\"down\\"']))).step, '2');
+  // The name can come back with the rest of its line.
+  for (const name of ['step 1', '1  0 s  dut0.cmd_config: widget rule "r1" fast', '1:', 'Step 1, the rule']) assert.equal((await kept(said(name, ['rule r1 hits 0']))).step, '1', name);
   for (const answer of [null, 'no fault', [], 7]) assert.deepEqual(await kept(answer), { why: '' });
 });
 
