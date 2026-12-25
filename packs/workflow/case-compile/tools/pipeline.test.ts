@@ -5109,6 +5109,77 @@ test('where the plan that was put back does not fail at the place again the late
   }
 });
 
+/** The same tools, with every plan that is taken along checked again. `refuses`: what the self-check says against a plan. */
+const checkedAgain = (run: RunTool, refuses: (plan: string) => Record<string, unknown> | undefined, more?: (tool: string, args: string[]) => ToolRun | undefined): RunTool => async (skill, tool, args, stdin) => {
+  if (tool === 'check-plan.ts') { const said = refuses(readFileSync(flagOf(args, '--file')!, 'utf8')); return { code: said?.problems ? 65 : 0, stdout: JSON.stringify({ mode: 'plan', ok: !said?.problems, ...said }), stderr: '' }; }
+  const own = more?.(tool, args); if (own) return own;
+  const out = await run(skill, tool, args, stdin);
+  if (tool !== 'carry-plans.ts' || out.code !== 0) return out;
+  const parsed = JSON.parse(out.stdout) as { carried: Array<{ fidelity?: string }> };
+  for (const row of parsed.carried) row.fidelity = 'stripped';
+  return { ...out, stdout: JSON.stringify(parsed) };
+};
+const written = (calls: Array<{ tool: string; args: string[] }>): number => calls.filter((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write')).length;
+
+// A renewal of a copy of a compile of 156 cases, 2026-12-25: both plans that were put back named the record of the version before, the check refused them, and their writers were given the log of the later plan as the last run.
+test('a plan that was put back runs as it is or not at all: where a check, an audit or the Hub sends it back no writer gets it, nothing is confirmed, and the later plan is taken along', async () => {
+  const problem = { problems: [{ code: 'synthetic_rule', pointer: '/steps/0', message: 'synthetic: a rule that is newer than the plan' }] };
+  const changed = { ready: false, merged: [], skipped: [], attention: [{ file: '01.json', state: '未确认', message: '合成：审计判步骤 a2 改了场景' }], rows: [{ file: '01.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成理由' }] };
+  for (const way of ['a check in a renewal', 'a check in a round', 'its audits', 'the Hub at the merge']) {
+    const { state, t, b, at, planOf, failed, later, says } = await goneRound(), audit = join('cases', '01', 'audit'), open = way === 'its audits' ? { ...OPENED, judge: 'model' } : OPENED;
+    b.leaves_out = '没有测 IPv6。'; await says();
+    if (way === 'its audits') state.judge = 'model';
+    const run = checkedAgain(t.run, (plan) => (way.startsWith('a check') && plan === failed ? problem : undefined), (tool, args) => {
+      const plans = tool.startsWith('fidelity-') ? flagOf(args, '--plans') : undefined, sentBack = way === 'its audits' && plans === join('cases', '01', 'plan') && readFileSync(join(plans, '01.json'), 'utf8') === failed;
+      if (tool === 'fidelity-brief.ts' && sentBack) writeFileSync(join(audit, '01.aaaa1111.brief.json'), '{}');
+      return tool === 'fidelity-apply.ts' ? ok(JSON.stringify(sentBack ? changed : { ready: true, merged: [], attention: [], skipped: [] })) : undefined;
+    });
+    let step: Awaited<ReturnType<typeof next>>;
+    if (way === 'a check in a renewal') { step = await renew(state, OPENED, {}, gates(run)); assert.deepEqual([cameOf(step).runs_again, cameOf(step).carried, cameOf(step).passed_before], [undefined, 3, 3], way); }
+    else step = await rework(state, open, 'returns-1', 'notes', gates(run));
+    if (way === 'its audits') for (const _ of [1, 2]) {
+      assert.deepEqual([step.actions.map((action) => action.label), b.confirms?.passed], [['审计 01'], 'returns-1'], way);
+      await writeFile(join(audit, '01.aaaa1111.verdict.json'), '{}'); step = await next(state, '审计 01', gates(run));
+    }
+    if (way === 'the Hub at the merge') {
+      assert.deepEqual([b.stage, planOf() === failed, step.came], ['ready', true, [{ what: 'runs_again', cases: someOf(1) }]]);
+      await writeFile('refused.json', JSON.stringify({ plan_run: state.plan_run, cases: [{ item: b.plan.item, words: '合成：Hub 判为错误', english: 'synthetic: judged wrong' }] }));
+      await reopen(state, writtenOpen(state), 'refused.json', gates(run));
+      assert.deepEqual([inRunOf(state), state.volume], [['00', '01', '02'], { n: 1 }], 'each of the three has passed, and what comes next is the run for delivery');
+    } else assert.deepEqual([b.passed_before, step.came?.some(({ what }) => what === 'runs_again') ?? false], ['returns-1', false], way);
+    assert.deepEqual([b.stage, b.confirms, b.device_passed, b.leaves_out, b.stopped, b.carry, b.audit_note, b.hub_refused, planOf() === later, written(t.calls)], ['ready', undefined, true, '没有测 IPv6。', undefined, undefined, undefined, undefined, true, 0], way);
+    assert.equal(b.review?.some((line) => line.includes('又写了一次')) ?? false, false, 'nobody has written it again');
+    assert.equal((await at(true)).findings, undefined, way);
+  }
+
+  // That no device had printed what it looks for is why it runs again, and is no question for a writer.
+  const seen = await goneRound(); await seen.says();
+  const step = await renew(seen.state, OPENED, {}, gates(checkedAgain(seen.t.run, (plan) => (plan === seen.failed ? { past_outputs: ['None of the 40 outputs of "show widget" in the earlier runs has it.'] } : undefined))));
+  assert.deepEqual([seen.b.stage, seen.b.confirms?.passed, cameOf(step).runs_again, written(seen.t.calls)], ['ready', 'returns-1', someOf(1), 0]);
+  // What the user has written since comes first.
+  const decided = await goneRound(); await decided.says();
+  await rework(decided.state, OPENED, 'returns-1', 'notes', gates(decided.t.run));
+  await writeFile('scope.md', `# 使用者原话，由主会话记录\n\n## 用例 ${decided.b.autoid}\n\n用户决定：关掉缓存再测。\n`);
+  await renew(decided.state, writtenOpen(decided.state), {}, gates(checkedAgain(decided.t.run, (plan) => (plan === decided.failed ? problem : undefined))));
+  assert.deepEqual([decided.b.stage, decided.b.confirms, written(decided.t.calls)], ['writing', undefined, 1]);
+});
+
+test('a plan that is put back is of the record that the Hub has accepted now and under the tree that is read now, as the later one is where it stands again; nothing else of it changes', async () => {
+  const { state, t, b, planOf, says } = await goneRound(), ready = join('cases', '01', 'ready', '01.json'), key = `manual/widget/state@${'d'.repeat(64)}`, of = (letter: string) => ({ receipt: `rec:${letter.repeat(64)}`, record_sha256: letter.repeat(64) });
+  // A plan of the first tree and the first record, and one of what came after them. The text that both quote stands in both trees.
+  const plans = new Map([['a', join('round-1', 'plans-1', '01.json')], ['b', join('plans-1', '01.json')]].map(([letter, file]) => { const plan = JSON.parse(readFileSync(file!, 'utf8')), { data } = plan.slots.plan[0]; data.recomposition = { ...of(letter!), case_id: b.autoid, slots: [], rebindings: [] }; data.quotes = [{ reference: `tree:${letter!.repeat(64)}/${key}`, quote: '合成手册原文' }]; writeFileSync(file!, JSON.stringify(plan)); return [letter!, plan]; }));
+  const treeAt = async (dir: string, letter: string) => { const file = join(dir, 'run.json'), run = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { run: 'run_01planofround01' }, root = letter.repeat(64); await put(file, { ...run, root }); await put(join(dir, 'knowledge', 'nodes.jsonl'), [{ schema: 'run-knowledge@1', run: run.run, root, nodes: 1 }, { path: '/manual/widget/state', children: [], entries: [{ reference: `tree:${root}/${key}`, kind: 'statement', statement: '合成手册原文', data: {} }] }].map((row) => JSON.stringify(row)).join('\n') + '\n'); };
+  await treeAt(join('round-1', 'plan-run'), 'a'); await treeAt('plan-run', 'b');
+  await writeFile(ready, JSON.stringify(plans.get('b')));
+  const under = (letter: string, record: string, tree = letter) => { const plan = structuredClone(plans.get(letter)); Object.assign(plan.slots.plan[0].data.recomposition, of(record)); plan.slots.plan[0].data.quotes[0].reference = `tree:${tree.repeat(64)}/${key}`; return plan; };
+  await says(); await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  assert.deepEqual([JSON.parse(planOf()), readFileSync(join('cases', '01', 'plan', '01.json'), 'utf8') === planOf()], [under('a', 'b', 'b'), true]);
+  // The record is accepted once more while it runs: a renewal has its plan name that one.
+  const back = await comesBack(state, [[b, { passes: true }]]); await writeFile(ready, JSON.stringify(under('a', 'c', 'b'))); await treeAt(state.plan_dir, 'b');
+  await rework(state, ...back, gates(t.run));
+  assert.deepEqual([b.confirms, JSON.parse(planOf())], [undefined, under('b', 'c')]);
+});
+
 test('a plan that runs again to confirm goes along with the cases that are written again, and a run that says nothing of it is made once more, twice at most', async () => {
   const { state, t, b, planOf, failed, later, says } = await goneRound(), [a] = state.cases as [CaseState];
   await says();
