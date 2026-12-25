@@ -2131,7 +2131,7 @@ test('a pack published anew while a batch is on the devices: its job is waited f
   assert.equal((await w.run(startArgs())).status, 'stopped');
   assert.deepEqual([existsSync('returns-1'), existsSync('returns-1-b2'), w.merges.size], [true, false, 2]);
   updated = true;
-  const mark = w.commands.length, begun = w.started.length, briefs = w.pipelineCalls.length, done = await w.run(startArgs());
+  const mark = w.commands.length, begun = w.started.length, briefs = w.pipelineCalls.length, lines = w.logs.length, done = await w.run(startArgs());
   assert.equal(done.status, 'done', String(done.reason ?? ''));
   assertMatchesWorkflowCommands(w.commands);
   const second = w.commands.slice(mark), waited = second.find((c) => toolOf(c) === 'download-returns.ts')!;
@@ -2140,6 +2140,9 @@ test('a pack published anew while a batch is on the devices: its job is waited f
   assert.deepEqual(w.started.slice(begun).map((label) => label.split(' ').slice(0, 2).join(' ')), ['失败分析 01', '编写 01'], 'the two cases that did not fail go on with their plans');
   assert.match(writersBriefs(w.pipelineCalls.slice(briefs))[0]!, /--prior-returns returns-1-b2 --prior-notes notes/);
   assert.ok(w.logs.some((line) => /^编译工作流已更新；先等上一份测试执行的结果，再按更新后的继续。正在做测试执行：第 2 份/.test(line)), w.logs.join('\n'));
+  // In a rehearsal with a real compile the screen went on saying that all 136 cases were at the devices, through 18 analyses and the renewal itself.
+  const said = w.logs.slice(lines), over = said.findIndex((line) => line.startsWith('第 2 份的测试执行已结束：')), renewed = said.findIndex((line) => line.startsWith('编译工作流已更新：'));
+  assert.ok(over > 0 && over < renewed && !said.slice(over, renewed + 1).some((line) => line.includes('正在做测试执行')), said.join('\n'));
 });
 
 test('what a launch with a newer pack finds of the batch that went to the devices: a job that ended meanwhile is collected, and one that gives nothing holds the renewal up for one command at most', async () => {
