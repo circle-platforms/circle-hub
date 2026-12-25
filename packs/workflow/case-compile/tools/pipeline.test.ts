@@ -5362,3 +5362,45 @@ test('a renewal for documents that say the same leaves a plan that runs again as
   const step = await renew(state, writtenOpen(state), { documents: true }, gates(same));
   assert.deepEqual([step.kept, b.stage, b.again, state.plan_history!.length], [true, 'ready', {}, 1]);
 });
+
+/** One case alone in its compile, with these runs of it on record. `now`: a writer hands in another plan. */
+async function alone(runs: RanOnce[]) {
+  const { state, t } = await afterDevice(([a]) => [{ item: a, verdict: 'fail' }], { count: 1 }), b = state.cases[0]!;
+  await writeFile('open-compile.json', JSON.stringify(OPENED));
+  await onRecord(state, b, runs);
+  for (const dir of ['ready', 'plan']) await writeFile(join('cases', '00', dir, '00.json'), readFileSync(join('plans-1', '00.json'), 'utf8'));
+  return {
+    state, t, b, back: async (run: RanOnce) => rework(state, ...await comesBack(state, [[b, run]]), gates(t.run)),
+    now: async (sends: string) => { const plan = readFileSync(join('cases', '00', 'ready', '00.json'), 'utf8').replace(/widget [^"]*/, sends); for (const dir of ['ready', 'plan']) await writeFile(join('cases', '00', dir, '00.json'), plan); b.stage = 'ready'; },
+    at: async () => { await writeFile('pipeline.json', JSON.stringify(state)); return (await positionOf({ state: 'pipeline.json', open: state.open ?? 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' }, {})).state!; },
+  };
+}
+// From the third review of 3.46.0 (2026-12-25): the mark stayed with the case. Position said that a run was still due, the rework that all had passed, and no launch came to an end; without a verdict one plan went to the devices more than a hundred times.
+test('a plan runs again as it is only for as long as a run of it was laid on the device: another plan of a writer ends that, and a case that has the mark without such a run is one like any other', async () => {
+  const problem = { problems: [{ code: 'synthetic_rule', pointer: '/steps/0', message: 'synthetic: a rule that is newer than the plan' }] };
+  const { state, t, b, back, now, at } = await alone([{}]);
+  await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  assert.deepEqual([b.stage, b.again], ['ready', {}]);
+  await renew(state, writtenOpen(state), {}, gates(checkedAgain(t.run, (plan) => (/widget on"/.test(plan) ? problem : undefined))));
+  assert.deepEqual([b.stage, b.again], ['writing', undefined], 'the checks of a newer pack refuse the plan');
+  await now('widget cache on'); await back({ passes: true });
+  const { returns, counts } = await at();
+  assert.deepEqual([b.stage, b.again, returns.all_passed, counts.runs_again], ['ready', undefined, true, undefined]);
+  // As a state of before can have it.
+  const lone = await alone([{ attribution: 'producer_error' }]); lone.b.again = {};
+  await renew(lone.state, OPENED, {}, gates(lone.t.run));
+  if (lone.b.stage !== 'ready') await lone.now('widget cache on');
+  lone.b.again = {}; await lone.back({ passes: true });
+  assert.deepEqual([lone.b.stage, lone.b.again, (await lone.at()).returns.all_passed], ['ready', undefined, true]);
+});
+
+test('the runs of a plan before do not decide on the one that a case has now: the first run of a plan written by a decision of the user comes to no verdict, and no defect ends the case', async () => {
+  const { state, t, b, back, now } = await alone([{}, {}, {}]);
+  await writeFile('scope.md', `# 使用者原话，由主会话记录\n\n## 用例 ${b.autoid}\n\n用户决定：间隔改用 60。\n`);
+  await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  assert.deepEqual([b.stage, b.told], ['writing', ['用户决定：间隔改用 60。']]);
+  await now('widget second plan');
+  assert.equal((await askPlanFaults(state, t.run)).length, 0, 'nobody is asked of the plan before');
+  await back({ silent: true });
+  assert.deepEqual([b.excluded, b.device_defect, readFileSync(join('cases', '00', 'ready', '00.json'), 'utf8').includes('widget second plan')], [undefined, undefined, true]);
+});

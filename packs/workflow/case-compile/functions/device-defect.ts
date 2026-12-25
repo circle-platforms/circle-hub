@@ -95,7 +95,7 @@ function failedSo(seen: Seen, finding: DefectCandidate & { in_force: string }, c
 
 /**
  * What the runs of a plan say. `defect`: what was found, with the check that failed most often, and `complete` where a finding there has all three quotes. `failures`: how many runs failed at all. `outside`: one of the failures at that check came
- * in no run for delivery. `behind`: how many runs count since the first of them, or since the last where all came in runs for delivery, for each of those starts the runs again. `sent`: how often the plan went to the devices since the first of them,
+ * in no run for delivery. `behind`: how many runs count since the first of them, or since the last where all came in runs for delivery, for each of those starts the runs again. `sent`: how often the plan went to the devices since the first finding on it, at whatever check,
  * also where that says nothing. `last`: what the newest run says.
  */
 export interface Count { defect: DeviceDefect; complete: boolean; outside: boolean; failures: number; behind: number; sent: number; passed?: Run; work: string; last: 'passed' | 'failed' | 'left_out' | 'elsewhere' }
@@ -121,7 +121,7 @@ export async function countOf(state: State, c: Case, of?: string): Promise<Count
   const failed = at(check), outside = failed.some((one) => !seen[one]!.run.delivery), first = laid.find((one) => one.checks.includes(check))!.n, passed = seen.filter((_, one) => said[one] === 'passed'), { returns, plan } = seen[n]!.run, told = counts(0), all = await sentSince(state, c, undefined, work!);
   return {
     defect: { expected: finding.expected, actual: finding.actual, ...(holds(finding) ? { in_force: finding.in_force } : {}), repro: finding.repro, runs: told, failed: failed.length, ...(all > told ? { runs_in_all: all } : {}), returns, plan },
-    complete: holds(finding), outside, failures: said.filter((one) => one === 'failed').length, behind: counts((outside ? first : failed.at(-1) ?? first) + 1), sent: await sentSince(state, c, seen[first]!.run.round, work!), ...(passed.length ? { passed: passed.at(-1)!.run } : {}), work: work!, last: said.at(-1)!,
+    complete: holds(finding), outside, failures: said.filter((one) => one === 'failed').length, behind: counts((outside ? first : failed.at(-1) ?? first) + 1), sent: await sentSince(state, c, seen[laid[0]!.n]!.run.round, work!), ...(passed.length ? { passed: passed.at(-1)!.run } : {}), work: work!, last: said.at(-1)!,
   };
 }
 /**
@@ -129,13 +129,14 @@ export async function countOf(state: State, c: Case, of?: string): Promise<Count
  * other, as before there was a finding. That is so where the analysis of the newest run lays it elsewhere, or does not name all three quotes and none before did, and where the runs show neither of the two. Failures that came in runs for delivery alone
  * show no defect, however many there are: what another case left behind can have caused them.
  */
-export function nextOf({ defect, complete, outside, failures, behind, sent, passed, last }: Count): 'again' | 'defect' | 'passed' | 'as_ever' {
+export function nextOf({ defect, complete, outside, behind, sent, passed, last }: Count): 'again' | 'defect' | 'passed' | 'as_ever' {
   if (last === 'elsewhere' || last === 'failed' && !complete) return 'as_ever';
   const shown = complete && outside;
   if (shown && defect.failed >= DEFECT_FAILURES) return 'defect';
   if (behind < RUNS_BEHIND && sent + 1 < RUNS_IN_ALL) return 'again';
   if (shown && defect.failed > 1) return 'defect';
-  return passed && failures === defect.failed && (failures === 1 || behind >= RUNS_BEHIND) ? 'passed' : 'as_ever';
+  // No check failed twice, or nothing shows that the device was at fault where one did. The passes count then, also where two checks failed once each.
+  return passed && last !== 'failed' && (defect.failed === 1 || behind >= RUNS_BEHIND) ? 'passed' : 'as_ever';
 }
 /** Whether the program can say of a failed run what it says of the device without an analysis: the plan failed before with a finding, and failed so again. */
 export async function failedAgain(state: State, c: Case, returns: string): Promise<boolean> {

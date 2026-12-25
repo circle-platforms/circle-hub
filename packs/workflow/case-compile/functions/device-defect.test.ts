@@ -115,10 +115,20 @@ test('three failures at one check end the case; with fewer at most four runs cou
   assert.deepEqual([next(2, { behind: 4, sent: 4, last: 'passed', passed: PASSED }), next(1, { behind: 4, sent: 4, last: 'passed', passed: PASSED })], ['defect', 'passed'], 'it comes and goes, or it came once');
   // Seven more were sent, and most of them said nothing.
   assert.deepEqual([next(1, { behind: 1, sent: 6, last: 'passed', passed: PASSED }), next(1, { behind: 1, sent: 7, last: 'left_out', passed: PASSED }), next(2, { behind: 1, sent: 7, last: 'left_out' }), next(1, { behind: 0, sent: 7, last: 'left_out' })], ['again', 'passed', 'defect', 'as_ever']);
-  // One failure at each of two checks shows neither.
-  assert.equal(next(1, { failures: 2, behind: 4, sent: 4, last: 'passed', passed: PASSED }), 'as_ever');
+  // One failure at each of two checks shows no defect, and passes behind them are passes. A failure is not the last word.
+  assert.deepEqual([next(1, { failures: 2, behind: 4, sent: 4, last: 'passed', passed: PASSED }), next(1, { failures: 2, behind: 0, sent: 7, passed: PASSED })], ['passed', 'as_ever']);
   assert.deepEqual([next(3, { last: 'elsewhere' }), next(3, { complete: false })], ['as_ever', 'as_ever']);
 });
+// From the third review of 3.46.0 (2026-12-25): each new check that failed began the count anew, and one plan went to the devices fourteen times.
+test('the limits hold for the plan and not for each check: a finding at another check begins no new eight runs', async (t) => {
+  const also = (holds: boolean) => ({ also: { seeks: 'mode fast', holds } }), F: Round = { ...DOWN, ...also(true) }, G: Round = { ...DOWN, ...also(false) }, P: Round = { ...UP, ...also(true) }, N: Round = { ...AGAIN, ...also(true), verdict: 'inconc' };
+  assert.deepEqual(await said(t, F, P, P, P, G, P, P), [1, 7, 2, 6, 'passed', 'again']);
+  assert.deepEqual(await said(t, F, P, P, P, G, P, P, P), [1, 8, 3, 7, 'passed', 'passed']);
+  assert.deepEqual(await said(t, F, G, P, P, P, P), [1, 6, 4, 5, 'passed', 'passed']);
+  assert.deepEqual(await said(t, F, N, N, N, N, N, G, N), [1, 2, 0, 7, 'left_out', 'as_ever']);
+  assert.deepEqual((await said(t, F, G, F, P, P, P, P))!.slice(-1), ['defect'], 'the first check failed twice');
+});
+
 test('failures that came in runs for delivery alone show no defect, and count with the others once the plan fails in a run of its own', async (t) => {
   assert.deepEqual([next(5, { outside: false, behind: 4, last: 'passed', passed: PASSED }), next(2, { outside: false, behind: 1, sent: 7, last: 'passed', passed: PASSED })], ['passed', 'as_ever']);
   const TOGETHER: Round = { ...AGAIN, together: true };
