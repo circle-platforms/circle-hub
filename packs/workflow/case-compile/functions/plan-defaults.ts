@@ -6,8 +6,12 @@ import { rangeStandsIn } from './number-check.ts';
 import type { PlanLoweringProblem } from './generated/skills/command-tools/plan-lowering/index.ts';
 
 type Row = Record<string, unknown>;
-/** An expected result of the author: its reference, its sentence, the id of its atom, and whether the author declared a text and an op for it. */
-interface Expected { reference: string; text: string; atom: string | null; declared: boolean }
+/**
+ * An expected result of the author: its reference, its sentence, the id of its atom, and whether the author declared a text and an op for it. One cell of the source may have several sentences, each an expected
+ * result with a slot of its own (`shared`). They have the reference of the cell in common, so only the atom says which of them is meant, or the part of the cell that is picked: `cell` is the text of the whole
+ * cell, and `start` is where the sentence begins in it. In 25 of the 173 cases of one map a cell had two or three.
+ */
+interface Expected { reference: string; text: string; atom: string | null; declared: boolean; shared: boolean; cell: string; start: number }
 
 const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(isRecord) : []);
 const word = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
@@ -16,11 +20,18 @@ const sorted = (value: unknown): string => JSON.stringify(value, (_, one: unknow
 const same = (a: unknown, b: unknown): boolean => a === b || sorted(a) === sorted(b);
 const setOf = (value: unknown): string => JSON.stringify([...new Set(Array.isArray(value) ? value.map(String) : [])].sort());
 
+const slotsOf = (record: unknown): Row[] => rows(isRecord(record) && isRecord(record.expected_results) ? record.expected_results.slots : null);
 function expectedOf(item: unknown, record: unknown): Expected[] {
-  const fields = isRecord(item) && isRecord(item.fields) ? item.fields : {};
-  const atoms = [...rows(fields.source_atoms), ...rows(isRecord(record) && isRecord(record.traceability) ? record.traceability.source_atoms : null)];
-  const atomOf = (reference: string): string | null => { const atom = atoms.find((one) => (one.reference ?? one.quote_ref) === reference); return word(atom?.id) ? atom.id : null; };
-  return rows(fields.expected_nodes).flatMap((node) => (word(node.reference) && typeof node.text === 'string' ? [{ reference: node.reference, text: node.text, atom: atomOf(node.reference), declared: node.declaration !== undefined }] : []));
+  const fields = isRecord(item) && isRecord(item.fields) ? item.fields : {}, bound = new Set(slotsOf(record).map((slot) => slot.atom_id)), atoms = new Map<string, Row>();
+  for (const one of [...rows(fields.source_atoms), ...rows(isRecord(record) && isRecord(record.traceability) ? record.traceability.source_atoms : null)]) if (word(one.id) && !atoms.has(one.id)) atoms.set(one.id, one);
+  return rows(fields.expected_nodes).flatMap((node): Expected[] => {
+    const { reference, text: cell } = node, declared = node.declaration !== undefined;
+    if (!word(reference) || typeof cell !== 'string') return [];
+    const held = [...atoms].filter(([, one]) => (one.reference ?? one.quote_ref) === reference), sentences = held.length > 1 ? held.filter(([id, one]) => bound.has(id) && word(one.text)) : [];
+    if (!sentences.length) return [{ reference, text: cell, atom: held[0]?.[0] ?? null, declared, shared: false, cell, start: 0 }];
+    let from = 0;
+    return sentences.map(([atom, one]) => { const text = String(one.text), start = Math.max(cell.indexOf(text, from), 0); from = start + text.length; return { reference, text, atom, declared, shared: true, cell, start }; });
+  });
 }
 
 const HASH = /[0-9a-f]{8,64}/g;
@@ -29,24 +40,30 @@ const names = (short: string, whole: string): boolean => {
   const cut = short.match(HASH) ?? [], full = whole.match(HASH) ?? [];
   return short === whole || cut.length > 0 && short.replace(HASH, '#') === whole.replace(HASH, '#') && full.every((hash, i) => hash.startsWith(cut[i] ?? '-'));
 };
+/** Whether a locator by reference can mean this one of a cell: where the cell has several, the part it picks lies in the sentence. */
+const picks = ({ span }: Row, one: Expected): boolean => !one.shared || Array.isArray(span) && Number(span[0]) >= one.start && Number(span[1]) <= one.start + one.text.length;
 const nodeOf = (locator: unknown, expected: readonly Expected[]): Expected | undefined => {
   if (!isRecord(locator)) return undefined;
-  const found = expected.filter((one) => (word(locator.reference) ? names(locator.reference, one.reference) : word(locator.atom_id) && one.atom === locator.atom_id));
+  const found = expected.filter((one) => (word(locator.reference) ? names(locator.reference, one.reference) && picks(locator, one) : word(locator.atom_id) && one.atom === locator.atom_id));
   return found.length === 1 ? found[0] : undefined;
 };
-/** The words of the expected result that a locator picks. */
-const wordsOf = (locator: unknown, node: Expected): string => (isRecord(locator) && Array.isArray(locator.span) ? node.text.slice(Number(locator.span[0]), Number(locator.span[1])) : node.text);
+/** The words of the expected result that a locator picks: a part of the cell by reference, a part of the sentence by atom. */
+const wordsOf = (locator: unknown, node: Expected): string => (isRecord(locator) && Array.isArray(locator.span) ? (word(locator.reference) ? node.cell : node.text).slice(Number(locator.span[0]), Number(locator.span[1])) : node.text);
 const nameOf = (one: Expected): string => `${one.atom ?? one.reference} (${JSON.stringify(one.text.length > 60 ? `${one.text.slice(0, 60)}...` : one.text)})`;
 const locatorOf = (one: Expected): Row => (one.atom === null ? { reference: one.reference } : { atom_id: one.atom });
 
 /** The slots of the recomposed record, each with the assertions of the expected result it stands for. */
-function slotsFrom(record: unknown, served: ReadonlyMap<string, string[]>, expected: readonly Expected[]): Array<{ slot: string; assertions: string[] }> {
+function slotsFrom(record: unknown, served: ReadonlyMap<Expected, string[]>, expected: readonly Expected[]): Array<{ slot: string; assertions: string[] }> {
   const atoms = rows(isRecord(record) && isRecord(record.traceability) ? record.traceability.source_atoms : null);
-  return rows(isRecord(record) && isRecord(record.expected_results) ? record.expected_results.slots : null).flatMap((slot) => {
-    const atom = atoms.find((one) => one.id === slot.atom_id), reference = word(atom?.quote_ref) ? atom.quote_ref : word(atom?.reference) ? atom.reference : expected.find((one) => one.atom === slot.atom_id)?.reference;
-    return word(slot.slot_id) ? [{ slot: slot.slot_id, assertions: served.get(reference ?? '') ?? [] }] : [];
+  return slotsOf(record).flatMap((slot) => {
+    const atom = atoms.find((one) => one.id === slot.atom_id), reference = word(atom?.quote_ref) ? atom.quote_ref : atom?.reference;
+    const one = expected.find(({ atom: id }) => id === slot.atom_id) ?? expected.find((other) => !other.shared && other.reference === reference);
+    return word(slot.slot_id) ? [{ slot: slot.slot_id, assertions: one && served.get(one) || [] }] : [];
   });
 }
+/** What the plan owes to each cell of the source: the assertions of all its sentences. */
+const owedFrom = (served: ReadonlyMap<Expected, string[]>, expected: readonly Expected[]): Array<{ expectation: string; status: string; assertions: string[] }> =>
+  [...new Set(expected.map((one) => one.reference))].map((reference) => ({ expectation: reference, status: 'asserted', assertions: expected.flatMap((one) => (one.reference === reference ? served.get(one) ?? [] : [])) }));
 
 const isDraft = (draft: Row): boolean => draft.handling === 'handled';
 const hasBlocks = (draft: Row): boolean => Array.isArray(draft.blocks) && draft.blocks.length > 0;
@@ -56,20 +73,21 @@ export function withDefaults(draft: Row, item: unknown, record: unknown): { plan
   const expected = expectedOf(item, record), problems: PlanLoweringProblem[] = [];
   // Criteria that the executor measures take the place of assertions, and the expected results are bound there.
   if (!isDraft(draft) || !expected.length || draft.execution_requirements !== undefined) return { plan: draft, problems };
-  const only = expected.length === 1 ? expected[0] : undefined, served = new Map<string, string[]>(), plan: Row = { ...draft };
-  const serves = (node: Expected | undefined, id: string): void => { if (node) served.set(node.reference, [...(served.get(node.reference) ?? []), id]); };
+  const only = expected.length === 1 ? expected[0]!.shared ? locatorOf(expected[0]!) : { reference: expected[0]!.reference } : undefined, served = new Map<Expected, string[]>(), plan: Row = { ...draft };
+  const serves = (node: Expected | undefined, id: string): void => { if (node) served.set(node, [...(served.get(node) ?? []), id]); };
   // Without this the id of a step went on to the form of the record, which then missed a field that the writer is told to leave out.
-  const unnamed = (pointer: string, given?: unknown): void => { problems.push({ code: 'invalid_ir', pointer: `${pointer}/locator`, message: `${given === undefined ? 'this check does not say which expected result it serves' : `${JSON.stringify(given)} is no expected result of the case`}. The case has ${expected.map(nameOf).join(', ')}: write locator {"atom_id": "<id>"} with ${expected.length > 1 ? 'one of these ids' : 'this id, or leave it out'}` }); };
-  const isStep = (locator: unknown, node: Expected | undefined): boolean => node === undefined && isRecord(locator) && word(locator.atom_id);
+  const unnamed = (pointer: string, given?: unknown): void => { problems.push({ code: 'invalid_ir', pointer: `${pointer}/locator`, message: `${given === undefined ? 'this check does not say which expected result it serves' : isRecord(given) && word(given.reference) ? 'this locator names a cell of the source with several expected results, and not one of them' : `${JSON.stringify(given)} is no expected result of the case`}. The case has ${expected.map(nameOf).join(', ')}: write locator {"atom_id": "<id>"} with ${expected.length > 1 ? 'one of these ids' : 'this id, or leave it out'}` }); };
+  /** A locator that has the id of a step, or the reference of a cell with several expected results and not which of them. */
+  const isNone = (locator: unknown, node: Expected | undefined): boolean => node === undefined && isRecord(locator) && (word(locator.reference) ? expected.some((one) => one.shared && names(String(locator.reference), one.reference)) : word(locator.atom_id));
   const reason = (pointer: string, text: unknown, { min, max }: Row): void => { problems.push({ code: 'invalid_ir', pointer: `${pointer}/rationale`, message: `the text ${JSON.stringify(text)}${min === undefined ? '' : ` with a number from ${String(min)} to ${String(max)}`} does not stand in the expected result, so the check needs a rationale: one Chinese sentence that says why this text shows the expected result` }); };
   if (hasBlocks(draft)) {
     const criteria = rows(draft.criteria), ids = new Set(criteria.map((one) => String(one.id)));
     plan.blocks = (draft.blocks as unknown[]).map((block, at) => {
       if (!isRecord(block)) return block;
       const fill = (row: Row, pointer: string): { row: Row; node?: Expected } => {
-        const locator = row.locator ?? (word(row.expectation) ? { reference: row.expectation } : only && { reference: only.reference }), node = nodeOf(locator, expected);
+        const locator = row.locator ?? (word(row.expectation) ? { reference: row.expectation } : only), node = nodeOf(locator, expected);
         if (locator === undefined) { unnamed(pointer); return { row }; }
-        if (isStep(locator, node)) { unnamed(pointer, locator); return { row }; }
+        if (isNone(locator, node)) { unnamed(pointer, locator); return { row }; }
         return { row: { ...row, locator, ...(row.expectation === undefined && node ? { expectation: node.reference } : {}) }, ...(node ? { node } : {}) };
       };
       if (block.kind === 'EXPECT_FROM' || block.kind === 'CAPTURE_COMPARE') { const { row, node } = fill(block, `/blocks/${at}`); serves(node, String(block.id)); return row; }
@@ -93,17 +111,17 @@ export function withDefaults(draft: Row, item: unknown, record: unknown): { plan
       }) };
     });
     if (criteria.length) plan.criteria = criteria;
-    if (draft.obligations === undefined) plan.obligations = expected.map((one) => ({ expectation: one.reference, status: 'asserted', assertions: served.get(one.reference) ?? [] }));
+    if (draft.obligations === undefined) plan.obligations = owedFrom(served, expected);
   } else if (Array.isArray(draft.expects)) {
     const steps = rows(draft.steps), bindings = isRecord(draft.address_bindings) ? draft.address_bindings : {};
     // An address of the environment stands in the text where the sentence of the author has the author's own.
     const asSaid = (text: string): string => text.replace(/\$\{addr:([a-zA-Z0-9_]+)\}/g, (all, key: string) => { const one = bindings[key]; return isRecord(one) && word(one.author_case_literal) ? one.author_case_literal : all; });
     plan.expects = draft.expects.map((given, at) => {
       if (!isRecord(given)) return given;
-      const locator = given.locator ?? (only && { reference: only.reference }), node = nodeOf(locator, expected);
+      const locator = given.locator ?? only, node = nodeOf(locator, expected);
       serves(node, word(given.id) ? given.id : String(at + 1));
       if (locator === undefined) { unnamed(`/expects/${at}`); return given; }
-      if (isStep(locator, node)) { unnamed(`/expects/${at}`, locator); return given; }
+      if (isNone(locator, node)) { unnamed(`/expects/${at}`, locator); return given; }
       const own = given.op !== 'not_found' && node !== undefined && (word(given.text) && !node.text.includes(asSaid(given.text)) || !rangeStandsIn(node.text, given)), basis = given.basis ?? (own ? 'model_judgment' : undefined);
       if (basis === undefined) return { ...given, locator };
       const said = given.rationale ?? steps[Number(given.after) - 1]?.description;
@@ -112,7 +130,7 @@ export function withDefaults(draft: Row, item: unknown, record: unknown): { plan
     });
   } else return { plan, problems };
   // A table of the draft may bind an expected result to something this module does not read as its assertion; what it says is for the checks.
-  if (draft.obligations === undefined && draft.slot_bindings === undefined && !problems.length) for (const one of expected) if (!served.has(one.reference))
+  if (draft.obligations === undefined && draft.slot_bindings === undefined && !problems.length) for (const one of expected) if (!served.has(one))
     problems.push({ code: 'expectation_unchecked', pointer: hasBlocks(draft) ? '/blocks' : '/expects', message: `nothing in the plan checks the expected result ${nameOf(one)}. Each expected result has at least one check whose locator names it` });
   if (draft.slot_bindings === undefined) { const slots = slotsFrom(record, served, expected); if (slots.length) plan.slot_bindings = slots; }
   return { plan, problems };
@@ -146,12 +164,12 @@ export function withoutDefaults(draft: Row, item: unknown, record: unknown): Row
 function withoutCopies(draft: Row, item: unknown, record: unknown): Row {
   const expected = expectedOf(item, record);
   if (!expected.length || draft.execution_requirements !== undefined) return draft;
-  const only = expected.length === 1, plan: Row = { ...draft }, served = new Map<string, string[]>();
+  const only = expected.length === 1, plan: Row = { ...draft }, served = new Map<Expected, string[]>();
   /** The check without its locator and expectation where they follow, and with the short one where they do not. */
   const shorter = (row: Row, id: string): Row => {
     const node = nodeOf(row.locator, expected), { locator, expectation, ...rest } = row;
     if (!node || expectation !== undefined && expectation !== node.reference) return row;
-    served.set(node.reference, [...(served.get(node.reference) ?? []), id]);
+    served.set(node, [...(served.get(node) ?? []), id]);
     const part = isRecord(locator) && (locator.span !== undefined || locator.line_range !== undefined);
     return part ? { ...rest, locator } : only ? rest : { ...rest, locator: locatorOf(node) };
   };
@@ -177,8 +195,8 @@ function withoutCopies(draft: Row, item: unknown, record: unknown): Row {
     });
     const left = criteria.filter((one) => !gone.has(String(one.id)));
     if (left.length) plan.criteria = left; else delete plan.criteria;
-    const owed = rows(draft.obligations);
-    if (owed.length === expected.length && expected.every((node) => owed.some((one) => one.expectation === node.reference && one.status === 'asserted' && one.missing === undefined && one.next_action === undefined && setOf(one.assertions) === setOf(served.get(node.reference))))) delete plan.obligations;
+    const owed = rows(draft.obligations), derived = owedFrom(served, expected);
+    if (owed.length === derived.length && derived.every((cell) => owed.some((one) => one.expectation === cell.expectation && one.status === cell.status && one.missing === undefined && one.next_action === undefined && setOf(one.assertions) === setOf(cell.assertions)))) delete plan.obligations;
   } else if (Array.isArray(draft.expects)) {
     plan.expects = draft.expects.map((given, at) => (isRecord(given) ? shorter(given, word(given.id) ? given.id : String(at + 1)) : given));
     const again = withDefaults({ ...plan, expects: rows(plan.expects).map(({ basis: _basis, ...rest }) => rest) }, item, record).plan;

@@ -259,3 +259,13 @@ describe('the quotes of a plan, and the place of each',()=>{
     assert.deepEqual(frozenQuoteView({root:ROOT,items:[]},TREE).texts.size,0);
   });
 });
+
+test('a cell with several sentences can be quoted with each of them, and with a part that goes over two',()=>{
+  const cell=`src:${'a'.repeat(64)}/kityminder@1/n/cell`,title=`src:${'a'.repeat(64)}/kityminder@1/n/title`,atom=(id:string,reference:string,text:string)=>({id,reference,text});
+  const item={id:'doc:1',fields:{expected_nodes:[{reference:cell,text:'1. in step\n2. answers'}],source_atoms:[atom('a1',title,'1. set up\n'),atom('a2',title,'2. ask'),atom('a3',cell,'1. in step\n'),atom('a4',cell,'2. answers')]}};
+  // Two cases below one title have its atoms each: its text is not put together twice.
+  const texts=frozenSourceTexts({items:[item,{...item,id:'doc:2'}]});
+  assert.deepEqual([texts.get(cell),texts.get(title)],['1. in step\n2. answers','1. set up\n2. ask']);
+  const places=['1. in step\n','2. answers','step\n2.'].map((text,n):QuotePlace=>({quote:{reference:cell,text},place:`/expects/${n}/quote`}));
+  assert.deepEqual(quoteVerdicts('doc:1',places,{root:null,texts}).outcomes.map(one=>one.verdict),['pass','pass','pass']);
+});

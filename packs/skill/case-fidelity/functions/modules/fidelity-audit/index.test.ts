@@ -315,6 +315,17 @@ test('a brief has the length of a long name, the address that stands for one of 
   assert.deepEqual(brief.blocks[0], { index: 1, host: 'dut0', method: 'cmd', commands: step.args, asserts: [{ op: 'found', text: LONG_NAME, for: 'e2' }], author_steps: ['a2'] });
 });
 
+test('of a cell with several sentences an assertion is for the one that it quotes', () => {
+  const cell = (rows: Array<[string, string]>) => ({ ...RECORD, traceability: { source_atoms: [...RECORD.traceability.source_atoms.filter((atom) => atom.kind === 'action'), ...rows.map(([id, text]) => ({ id, kind: 'expectation', text, quote_ref: 'src:cell' }))] } });
+  const plan = (quotes: string[]) => ({ steps: [{ object: 'dut0', method: 'cmd', args: ['show pair'], keywords: {}, author_step_refs: ['a1', 'a2'] }], expects: quotes.map((text, n) => ({ after: 1, text: `line ${n}`, quote: { reference: 'src:cell', text } })) });
+  const served = (rows: Array<[string, string]>, quotes: string[]) => fidelityBrief('r-1', cell(rows), plan(quotes))!.blocks[0]!.asserts!.map((one) => one.for);
+  assert.deepEqual(served([['e1', '1.配置同步\n'], ['e2', '2.通信正常']], ['1.配置同步\n', '2.通信正常', '通信正常', '1.配置同步\n2.通信正常']), ['e1', 'e2', 'e2', undefined], 'and for none in particular where it quotes the whole cell');
+  assert.deepEqual(served([['e1', '1.正常\n'], ['e2', '11.正常\n']], ['1.正常\n', '11.正常\n']), ['e1', 'e2'], 'words that stand in another sentence as well');
+  // The releases up to 1.8.0 named the last sentence for each, and a judgment that was recorded with such a brief is found by the digest of it.
+  const [rows, quotes] = [[['e1', '1.配置同步\n'], ['e2', '2.通信正常']] as Array<[string, string]>, ['1.配置同步\n', '2.通信正常']];
+  assert.notEqual(earlierBriefDigest('1.8.0', 'r-1', cell(rows), plan(quotes)), fidelityBrief('r-1', cell(rows), plan(quotes))!.brief_sha256);
+});
+
 test('an assertion on a device whose every word the plan wrote itself, in a log format or a request, says which blocks wrote it', () => {
   const block = (id: string, kind: string, object: string, line: string, literal?: string) => ({ id, kind, call: { object, method: 'cmd', args: [line], keywords: {} }, ...(literal ? { output: id, assertions: [{ id: `${id}-a`, output: id, op: 'found', literal }] } : {}) });
   const reads = (literal: string) => fidelityBrief('r-1', RECORD, { blocks: [block('f', 'CONFIG', 'dut0', 'log query custom "probe %c %n"'), block('r', 'CONFIG', 'dut0', 'filter rule "rule1" drop'), block('q', 'STEP', 'host0', 'lookup www.example.com'), block('l', 'OBSERVE_ASSERT', 'dut0', 'show log', literal)] })!.blocks[3]!.asserts;

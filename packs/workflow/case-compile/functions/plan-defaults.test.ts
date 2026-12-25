@@ -56,3 +56,38 @@ test('with several expected results a check names its own, and one that nothing 
   assert.deepEqual(open!.slice(0, 2), ['expectation_unchecked', '/blocks']);
   assert.match(open![2]!, /a3 \("three hits"\)/);
 });
+
+test('each sentence of a cell with several is an expected result of its own, with its own checks', () => {
+  const CELL = `src:${hex(1)}/n/cell`, FIRST = '1. the pair is in step\n', SECOND = '2. the widget answers';
+  // The cell stands once in expected_nodes. Its sentences are atoms and slots, each with the reference of the cell.
+  const both = caseOf([['a4', CELL, FIRST], ['a5', CELL, SECOND]]) as { item: Rows; record: Rows };
+  both.item.fields.expected_nodes = [{ reference: CELL, text: FIRST + SECOND }];
+  const lower = (draft: Rows, { item, record }: { item: Rows; record: Rows } = both) => withDefaults({ schema: 'plan-ir@1', item: 'doc:01', handling: 'handled', ...draft }, item, record) as { plan: Rows; problems: Array<{ code: string; pointer: string; message: string }> };
+  const steps = [{ ...call, description: '查看同步' }, { ...call, description: '查看部件' }], sync = { after: 1, text: 'in step' }, up = { after: 2, text: 'state: up' };
+
+  const flat = lower({ steps, expects: [{ ...sync, locator: { atom_id: 'a4' } }, { ...up, locator: { atom_id: 'a5' } }, { ...up, text: 'answers', locator: { reference: CELL, span: [FIRST.length, (FIRST + SECOND).length] } }] });
+  assert.deepEqual([flat.problems, flat.plan.slot_bindings], [[], [{ slot: 'e1', assertions: ['1'] }, { slot: 'e2', assertions: ['2', '3'] }]]);
+  assert.deepEqual(flat.plan.expects.map((one: Rows) => one.basis), [undefined, 'model_judgment', undefined], 'the words of the author are looked for in the sentence that the check serves');
+
+  const blocks = lower({ blocks: [{ id: 'look', kind: 'OBSERVE_ASSERT', description: '查看两处', call, assertions: [{ literal: 'in step', locator: { atom_id: 'a4' } }, { literal: 'state: up', locator: { atom_id: 'a5' } }] }] });
+  assert.deepEqual([blocks.problems, blocks.plan.slot_bindings], [[], [{ slot: 'e1', assertions: ['look_1'] }, { slot: 'e2', assertions: ['look_2'] }]]);
+  assert.deepEqual(blocks.plan.obligations, [{ expectation: CELL, status: 'asserted', assertions: ['look_1', 'look_2'] }], 'a cell is owed once, by the checks of all its sentences');
+  const short = withoutDefaults(blocks.plan, both.item, both.record) as Rows;
+  assert.deepEqual([Object.keys(short).sort(), short.blocks[0].assertions.map((one: Rows) => one.locator)], [['blocks', 'handling', 'item', 'schema'], [{ atom_id: 'a4' }, { atom_id: 'a5' }]]);
+  assert.deepEqual(withDefaults(short, both.item, both.record).plan, blocks.plan);
+
+  // A check that names no sentence is told which there are, and a sentence that nothing checks is named.
+  for (const locator of [undefined, { reference: CELL }, { reference: CELL, span: [3, 30] }, { atom_id: 'a1' }]) {
+    const [problem] = lower({ steps, expects: [{ ...sync, ...(locator ? { locator } : {}) }] }).problems;
+    assert.deepEqual([problem!.code, problem!.pointer], ['invalid_ir', '/expects/0/locator']);
+    assert.match(problem!.message, /The case has a4 \("1\. the pair is in step\\n"\), a5 \("2\. the widget answers"\): write locator \{"atom_id": "<id>"\} with one of these ids/);
+  }
+  const [open] = lower({ steps, expects: [{ ...sync, locator: { atom_id: 'a4' } }] }).problems;
+  assert.deepEqual([open!.code, /expected result a5 \("2\. the widget answers"\)/.test(open!.message)], ['expectation_unchecked', true]);
+
+  // Where the record has a slot for one of the sentences alone, that one is what a check serves unless it says otherwise.
+  const one = structuredClone(both);
+  one.record.expected_results.slots = [{ slot_id: 'e1', atom_id: 'a5' }];
+  const single = lower({ steps, expects: [up] }, one);
+  assert.deepEqual([single.problems, single.plan.expects[0].locator, single.plan.slot_bindings], [[], { atom_id: 'a5' }, [{ slot: 'e1', assertions: ['1'] }]]);
+});

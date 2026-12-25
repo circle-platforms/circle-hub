@@ -300,11 +300,13 @@ interface NormalizedCase {
   intent: string;
   steps: AuthorStep[];
   expectations: Array<{ expectation_id: string; text: string }>;
-  /** The id of an expectation by the reference that an assertion of the plan names it with. */
-  cited: ReadonlyMap<string, string>;
+  /** The expectations with the reference that an assertion of the plan names them with: the sentences of one cell of the source have one reference. */
+  cited: readonly CitedExpectation[];
   preconditions: Record<string, unknown>[];
   bindings: unknown[];
 }
+
+interface CitedExpectation { reference: string; text: string; id: string }
 
 function normalizeRecord(raw: unknown, legacy: boolean): NormalizedCase | null {
   if (!isRecord(raw)) return null;
@@ -343,7 +345,7 @@ function normalizeRecord(raw: unknown, legacy: boolean): NormalizedCase | null {
     // The objective may quote an action already present in the steps: the audit keeps the author's own title.
     const title = legacy ? undefined : sourceAtoms.find(atom => atom.kind === 'intent');
     const intent = text(title?.text) || (isRecord(raw.test_objective) ? text(raw.test_objective.text) : '');
-    const cited = new Map(sourceAtoms.flatMap((atom) => (atom.kind === 'expectation' && typeof atom.id === 'string' && text(atom.quote_ref) ? [[text(atom.quote_ref), atom.id] as const] : [])));
+    const cited = sourceAtoms.flatMap((atom) => (atom.kind === 'expectation' && typeof atom.id === 'string' && text(atom.quote_ref) ? [{ reference: text(atom.quote_ref), text: text(atom.text), id: atom.id }] : []));
     return { intent, steps, expectations, cited, preconditions: Array.isArray(raw.preconditions) ? raw.preconditions.filter(isRecord) : [], bindings };
   }
   const rawSteps = Array.isArray(raw.author_steps) ? raw.author_steps : Array.isArray(raw.steps) ? raw.steps : null;
@@ -360,7 +362,7 @@ function normalizeRecord(raw: unknown, legacy: boolean): NormalizedCase | null {
     else if (isRecord(e) && typeof e.text === 'string' && e.text.trim()) expectations.push({ expectation_id: text(e.expectation_id) || text(e.id) || `e${i + 1}`, text: legacy ? cut(e.text.trim(), LEGACY_CUTS.expectation) : e.text });
   });
   const intent = typeof raw.intent === 'string' ? raw.intent : isRecord(raw.intent) ? text(raw.intent.text) : '';
-  return { intent, steps, expectations, cited: new Map(expectations.map((one) => [one.expectation_id, one.expectation_id])), preconditions: Array.isArray(raw.preconditions) ? raw.preconditions.filter(isRecord) : [], bindings: [] };
+  return { intent, steps, expectations, cited: expectations.map(({ expectation_id: id, text: said }) => ({ reference: id, text: said, id })), preconditions: Array.isArray(raw.preconditions) ? raw.preconditions.filter(isRecord) : [], bindings: [] };
 }
 
 function evidence(raw: Record<string, unknown>): Record<string, unknown> {
@@ -463,19 +465,28 @@ const rangeOf = (e: Record<string, unknown>): { min?: number; max?: number } => 
 /** How an assertion looks for its text, as it stands in front of the text: "found_times 2", "number_before from 45 to 60". */
 const howShown = (e: Record<string, unknown>): string => [...[e.op, e.count].filter((value) => typeof value === 'string' || typeof value === 'number'), ...(rangeOf(e).min === undefined ? [] : [`from ${String(e.min)} to ${String(e.max)}`])].join(' ');
 /** One assertion of a plan: `at` is the block or step that carries it, `reads` the one whose output it reads, null where the plan has no such output. */
-interface PlanCheck { at: number; reads: number | null; op: string; text: string; count?: number; min?: number; max?: number; expectation: string; cited: string; own: ReadonlyArray<{ word: string; block: number }> }
+interface PlanCheck { at: number; reads: number | null; op: string; text: string; count?: number; min?: number; max?: number; expectation: string; cited: string; quoted: string; own: ReadonlyArray<{ word: string; block: number }> }
+/**
+ * The expectation that an assertion is for. A cell of the source may have several sentences, each an expectation, and then the one whose words the assertion quotes: an auditor that was told the last one of the
+ * cell for every assertion found the others checked by nothing. Undefined where the plan does not say which. recorded: as the releases up to 1.8.0 wrote it.
+ */
+function servedBy({ cited, quoted }: PlanCheck, expectations: readonly CitedExpectation[], recorded: boolean): string | undefined {
+  const cell = expectations.filter((one) => one.reference === cited), whole = cell.filter((one) => one.text === quoted);
+  const said = recorded || cell.length < 2 ? cell.slice(-1) : whole.length ? whole : cell.filter((one) => quoted && one.text.includes(quoted));
+  return said.length === 1 ? said[0]!.id : undefined;
+}
 function planChecks(blocks: ReadonlyArray<Record<string, unknown>>, expects: ReadonlyArray<Record<string, unknown>>, checks: AuditScope['checks']): PlanCheck[] {
   const sent = blocks.map((block, k): SentCommand => { const call = isRecord(block.call) ? block.call : null, args = call ? call.args : block.cmds; return { block: k + 1, object: text(call ? call.object : block.host), configures: configures(block.kind, call?.method), text: Array.isArray(args) ? args.map(String).join('\n') : '' }; });
   const row = (value: Record<string, unknown>, shown: unknown, at: number, reads: number | null): PlanCheck => ({
     at, reads, op: text(value.op) || 'found', text: text(shown), ...(typeof value.count === 'number' ? { count: value.count } : {}), ...rangeOf(value), expectation: text(value.expectation),
-    cited: text(value.expectation) || (isRecord(value.quote) ? text(value.quote.reference) : ''), own: value.op === 'not_found' || rangeOf(value).min !== undefined ? [] : ownText(text(shown), reads, sent),
+    cited: text(value.expectation) || (isRecord(value.quote) ? text(value.quote.reference) : ''), quoted: isRecord(value.quote) ? text(value.quote.text) : '', own: value.op === 'not_found' || rangeOf(value).min !== undefined ? [] : ownText(text(shown), reads, sent),
   });
   const outputs = new Map<string, number>();
   blocks.forEach((block, k) => { for (const name of [block.output, block.register, block.id]) if (typeof name === 'string' && name && !outputs.has(name)) outputs.set(name, k + 1); });
   return [
     ...expects.map((e) => row(e, e.text, typeof e.after === 'number' ? e.after : 0, typeof e.after === 'number' ? e.after : null)),
     ...blocks.flatMap((block, k) => (Array.isArray(block.assertions) ? block.assertions.filter(isRecord).map((a) => row(a, a.literal, k + 1, (typeof a.output === 'string' ? outputs.get(a.output) : k + 1) ?? null)) : [])),
-    ...[...(checks ?? [])].flatMap(([index, list]) => list.map((check): PlanCheck => ({ at: index, reads: index, op: 'registered', text: check.text, expectation: check.expectation ?? '', cited: check.expectation ?? '', own: [] }))),
+    ...[...(checks ?? [])].flatMap(([index, list]) => list.map((check): PlanCheck => ({ at: index, reads: index, op: 'registered', text: check.text, expectation: check.expectation ?? '', cited: check.expectation ?? '', quoted: '', own: [] }))),
   ];
 }
 /** Which output an assertion reads, as scenario-fidelity-brief@3 listed it. */
@@ -491,7 +502,7 @@ function assertionReads140(blocks: ReadonlyArray<Record<string, unknown>>, expec
   const itself = blocks.flatMap((block, k): Array<{ check: PlanCheck; how: Record<string, unknown> }> => {
     if (Array.isArray(block.assertions) || block.kind !== 'EXPECT_FROM' && block.kind !== 'CAPTURE_COMPARE') return [];
     const own = block.kind === 'EXPECT_FROM', reads = own ? k + 1 : blocks.findIndex((one) => [one.output, one.register, one.id].includes(text(block.output) || null)) + 1 || null;
-    return [{ check: { at: k + 1, reads, op: '', text: own ? `the text captured as ${text(block.expected_from)}` : `${text(block.left)} and ${text(block.right)}: ${text(block.relation)}`, expectation: text(block.expectation), cited: '', own: [] }, how: own ? lookedFor(block) : {} }];
+    return [{ check: { at: k + 1, reads, op: '', text: own ? `the text captured as ${text(block.expected_from)}` : `${text(block.left)} and ${text(block.right)}: ${text(block.relation)}`, expectation: text(block.expectation), cited: '', quoted: '', own: [] }, how: own ? lookedFor(block) : {} }];
   });
   const steps = checks.slice(0, expects.length).map((check, n) => ({ check, how: lookedFor(expects[n]!) })), rest = checks.slice(expects.length).map((check) => ({ check, how: {} }));
   const ofBlocks = [...rest.filter(({ check }) => check.op !== 'registered'), ...itself].sort((a, b) => a.check.at - b.check.at);
@@ -532,7 +543,7 @@ export interface AuditScope {
 }
 
 /** The state of a plan with what the brief of an auditor takes besides: the author's title, the assertions with all they say, and which expectation a reference names. */
-interface Read { state: FidelityState; title: string; checks: PlanCheck[]; cited: ReadonlyMap<string, string>; readings: ReadonlyMap<string, string> }
+interface Read { state: FidelityState; title: string; checks: PlanCheck[]; cited: readonly CitedExpectation[]; readings: ReadonlyMap<string, string> }
 /** What a record says of an atom that its model had nothing to say of. */
 const NOTHING_SAID = '模型没有提出缺口';
 /** What the recomposition says of each atom, by its id: the words of a source that a row quotes, where it quotes any, and those of the recomposer. A row without words of its own has the quote as its summary. */
@@ -655,10 +666,10 @@ function briefBlocks(data: Record<string, unknown>, scope: AuditScope, { checks,
       if (block.kind === 'CAPTURE_COMPARE') return [{ op: text(block.relation), left: text(block.left), right: text(block.right) }];
       return block.kind === 'EXPECT_FROM' ? [{ op: text(block.op), text_kept_as: text(block.expected_from) }] : [];
     })();
-    const asserts = [...own, ...checks.filter((check) => (check.reads ?? check.at) === index).map((check): BriefAssertion => ({
+    const asserts = [...own, ...checks.filter((check) => (check.reads ?? check.at) === index).map((check): BriefAssertion => { const serves = many ? servedBy(check, cited, recorded) : undefined; return {
       op: check.op, text: check.text, ...(check.count === undefined ? {} : { count: check.count }), ...(check.min === undefined ? {} : { min: check.min, max: check.max }), ...(check.reads === null ? { reads: 'no output of this plan' } : {}),
-      ...(many && cited.has(check.cited) ? { for: cited.get(check.cited) } : {}), ...(check.own.length ? { printed_for_every_request: check.own.map(({ word, block: from }) => `${word} (block ${from})`) } : {}),
-    }))];
+      ...(serves === undefined ? {} : { for: serves }), ...(check.own.length ? { printed_for_every_request: check.own.map(({ word, block: from }) => `${word} (block ${from})`) } : {}),
+    }; })];
     return [{
       index, ...(text(block.id) ? { id: text(block.id) } : {}), host: text(call.object), method: text(call.method),
       ...(file ? { writes: file.path, text: written(file, index) } : block.kind === 'SELECT_CELL' || !args.length ? {} : { commands: args }),
