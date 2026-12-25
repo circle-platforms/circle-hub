@@ -18,12 +18,13 @@ import { writerTools } from '../functions/writer-task.ts';
 import { AS_A_NOTE, executorFactLines } from '../functions/executor-rules.ts';
 import { ATTRIBUTION, labelOf } from '../functions/generated/vocabulary.ts';
 import { expandText } from '../functions/length-literals.ts';
-import { CONTRACT_DOC } from '../functions/test-support.ts';
+import { CONTRACT_DOC, MANIFEST_DOC } from '../functions/test-support.ts';
 import { CallFailure, formatCallError, PROSE_WRAP_MAX_CHARS } from '../functions/text.ts';
 import { stage } from '../pack-files.ts';
 import { loadCasePriorRounds } from './rework-inputs.ts';
 import { resolveCwdRoots } from './workspace-path.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
+import { profileDocument } from '../testing/runtime.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { main as lookupMain } from '../../../skill/command-tools/tools/cmd-lookup.ts';
 import {
@@ -1167,6 +1168,25 @@ test('what the rules of the executor say that it does by itself stands word for 
       const section = executorFactLines(facts, ...(who === 'auditor' ? [AS_A_NOTE] : []));
       assert.equal(task.replace(`\n\n${section.join('\n')}`, ''), before[who], who);
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the commands that the contract of a run declares as never sent stand in the task of the writer beside the calls of that run', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cc-task-brief-never-'));
+  try {
+    const packDir = realpathSync(await stage(join(root, 'skill'))), workDir = join(root, 'work'), runDir = join(workDir, 'plan-run');
+    await writeLookupDownload(runDir, lookupFixture());
+    for (const dir of [join(runDir, 'sources'), join(workDir, 'briefs')]) await mkdir(dir, { recursive: true });
+    await writeFile(join(workDir, 'scope.md'), '只做 101 一条用例。', 'utf8');
+    await writeFile(join(workDir, 'briefs', '01.md'), '# 合成编写简报\n', 'utf8');
+    const contract = signTypedRuntime({ ...CONTRACT_DOC, destructive: { source: 'fixture/destructive.json', sha256: 'e'.repeat(64), segments: ['reboot'] } });
+    const rows = Object.entries({ contract, profile: profileDocument(contract), inventory: MANIFEST_DOC }).map(([slot, document]) => ({ slot, file: `sources/${slot}.json`, bytes: JSON.stringify(document) }));
+    for (const { file, bytes } of rows) await writeFile(join(runDir, file), bytes);
+    await writeFile(join(runDir, 'sources.json'), JSON.stringify(rows.map(({ slot, file, bytes }) => ({ slot, file, reference: `src:${createHash('sha256').update(bytes).digest('hex')}` }))));
+    const task = await buildTaskBrief({ caseRef: 'case-101', cwd: realpathSync(workDir), packRoot: packDir, role: 'write', briefPath: 'briefs/01.md', outPath: 'plans/01.json', runDir: 'plan-run' });
+    assert.ok(task.includes('\n- a line on the command line of a device: widget-seat: configure\n- never sent to a device: every command with the word reboot in its name\n'), task);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

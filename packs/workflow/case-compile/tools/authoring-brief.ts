@@ -28,7 +28,7 @@ import type { ManagedSession } from '../functions/managed-sessions.ts';
 import { parseProfile, type AllowedCall, type ResponderService, type RuntimeProfile } from '../functions/profile.ts';
 import { buildCaseIdSet, type PriorAttributionItem, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { extractScopeUserRulings } from '../functions/scope.ts';
-import type { RunnerCleanup } from '../functions/runtime-contract.ts';
+import type { DestructiveCommands, RunnerCleanup } from '../functions/runtime-contract.ts';
 import { parseRuntimeContract } from '../functions/runtime-contract.ts';
 import { CallFailure, isRecord } from '../functions/text.ts';
 import { checkFrozenItem, recompositionOf, readLateFile, withLate, type RunLate } from '../functions/late.ts';
@@ -247,6 +247,7 @@ export interface RunStructuredContext {
   failureMarkers: string[];
   /** What the rules of the executor say that it does by itself (RuntimeContract.facts). */
   executorFacts: string[];
+  destructive?: DestructiveCommands;
   runnerCleanup: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
   certification?: Certification;
@@ -276,6 +277,7 @@ async function loadOptionalBoundSources(
   triggerTypes: string[];
   failureMarkers: string[];
   executorFacts: string[];
+  destructive?: DestructiveCommands;
   runnerCleanup: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
   certification?: Certification;
@@ -335,6 +337,7 @@ async function loadOptionalBoundSources(
     triggerTypes: [...triggerSet].sort(),
     failureMarkers,
     executorFacts: contract?.facts ?? [],
+    destructive: contract?.destructive,
     runnerCleanup: contract?.cleanup ?? null,
     sessions: profile?.execution_contexts,
     certification: profile?.certification,
@@ -360,7 +363,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
   const bedHint =
     groups.map((g) => (typeof g.bed === 'string' ? g.bed : isRecord(g.profile) && typeof g.profile.bed === 'string' ? g.profile.bed : null)).find((v) => v !== null) ?? null;
 
-  const { bedFactsData, triggerTypes, failureMarkers, executorFacts, runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts, maxWaitSeconds } = await loadOptionalBoundSources(directory, bedHint);
+  const { bedFactsData, triggerTypes, failureMarkers, executorFacts, destructive, runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts, maxWaitSeconds } = await loadOptionalBoundSources(directory, bedHint);
   const params = isRecord(runRec.parameters) ? runRec.parameters : {};
   const exclusions = Array.isArray(params.exclude) ? params.exclude.filter((v): v is string => typeof v === 'string') : [];
   const runMeta = {
@@ -384,7 +387,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
     late: readLateFile(directory, runMeta.run || undefined),
     bedFactsData,
     triggerTypes,
-    failureMarkers, executorFacts,
+    failureMarkers, executorFacts, destructive,
     runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts, maxWaitSeconds,
   };
 }

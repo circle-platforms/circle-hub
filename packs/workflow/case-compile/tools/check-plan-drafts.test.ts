@@ -132,6 +132,55 @@ test('an expected result stated as unmet is refused with the one file the flow t
   assert.deepEqual(refusals(w.check(blocks({ obligations: [{ expectation: EXPECTED_REF, status: 'asserted', assertions: ['shown'], missing: '合成' }] }))), ['/obligations/0/missing'], 'a gap beside assertions would be read by nobody');
 });
 
+/** Two devices, each with one method for its whole command line and one for a partition. `scope`: what the record says of the session that the case runs in. */
+const twoDevices = (scope?: Record<string, unknown>) => {
+  const source_atoms = [{ id: 'a1', kind: 'action', text: '合成动作', quote_ref: 'src:x' }, { id: 'e', kind: 'expectation', text: EXPECTED, quote_ref: EXPECTED_REF }];
+  const record = { schema: 'recompose-record@2', test_case_identifier: { id: 'SYN-BLOCK-1' }, traceability: { source_atoms }, test_inputs: { actions: [] }, expected_results: { slots: [] }, preconditions: [], open_issues: [], ...(scope ? { execution_context: scope } : {}) };
+  const f = fixture(), calls = ['ORBIT_0', 'ORBIT_1'].flatMap((object) => ['cmd_config', 'cmd_seg_config'].map((method) => ({ object, method })));
+  f.profileDoc.seats.push({ object: 'ORBIT_1', device: 'dut1', ordinal: 1 });
+  f.profileDoc.allowed.push(...calls.map((call) => ({ ...call, reviewed: true, parameters: { line: 'device_cli' } })));
+  return world((contract) => {
+    contract.objects.push({ e: 'ORBIT_1', status: 'enabled' });
+    contract.entries.push(...calls.map(({ object, method }) => ({ ...structuredClone(contract.entries.find((row: { f: string }) => row.f === 'command')), e: object, f: method })));
+    contract.runtime.block_model.output_methods.push(...calls.map((call) => ({ ...call, output: 'raw_text' })));
+  }, undefined, { source_atoms, recomposition: { receipt: `rec:${'9'.repeat(64)}`, record } }, f);
+};
+
+// Of the 173 records of one mind map five place their case in the global session. One of these cases is on two devices, and every command of the second one was refused, whatever the plan was (2026-12-26).
+test('a record that places the case in the global session holds each device to its own global methods, and does not keep a plan to one device', () => {
+  const on = (object: string, line: string, method = 'cmd_config', more = {}) => ({ object, method, args: [line], keywords: {}, ...more }), GLOBAL = { segment: null, identity: { from_plan: true }, depth: 1, quote: '合成分组' };
+  type Call = ReturnType<typeof on> & { author_step_refs?: string[] };
+  const forms: Array<[(at: number) => string, (calls: Call[]) => Record<string, unknown>]> = [
+    [(at) => `/steps/${at}/method`, (calls) => draft({ steps: calls, expects: [{ after: calls.length, locator: LOCATOR }] })],
+    [(at) => `/blocks/${at}/call/method`, (calls) => blocks({ blocks: calls.map(({ author_step_refs, ...call }, i) => (i < calls.length - 1 ? { id: `set${i}`, kind: 'CONFIG', call, ...(author_step_refs ? { author_step_refs } : {}) } : { ...blocks().blocks[0]!, call })), block_context: { preconditions: [], causal_links: calls.slice(1).map((_, i) => ({ from: `set${i}`, to: 'seen', locator: LOCATOR })), responders: [] } })],
+  ];
+  const calls = (second = 'cmd_config', first: Record<string, unknown> = { author_step_refs: ['a1'] }): Call[] => [on('ORBIT_0', 'demo set 5', 'cmd_config', first), on('ORBIT_1', 'demo set 6', second), on('ORBIT_1', 'demo show')];
+  for (const [at, plan] of forms) {
+    for (const scope of [undefined, GLOBAL]) assert.deepEqual(refusals(twoDevices(scope).check(plan(calls()))), [], `${at(1)}, scope ${JSON.stringify(scope)}`);
+    const w = twoDevices(GLOBAL), inside = w.check(plan(calls('cmd_seg_config'))).problems.filter((row) => row.pointer === at(1));
+    assert.deepEqual(inside.map((row) => row.message), ['Received ORBIT_1.cmd_seg_config. The registered global methods of ORBIT_1 are ORBIT_1.cmd_config.']);
+    assert.ok(refusals(w.check(plan(calls('cmd_primary')))).includes(at(1)), 'a method that is not registered');
+    assert.ok(refusals(w.check(plan(calls('cmd_config', {})))).includes('/execution_contexts'), 'no global call carries out an action of the author');
+  }
+});
+
+// "the value is not one of the declared values" was the whole answer. Of 22 writers that gave such a value, a path, six wrote its first word alone, and five of them were sent back for it, one twice (2026-12-26).
+test('a value that a parameter does not take is told with what came and what the parameter takes, and a plan with a value of that kind is accepted', () => {
+  const f = fixture(), names = ['host', 'file', 'index', 'tag'];
+  f.profileDoc.allowed.push({ object: 'ORBIT_0', method: 'load', reviewed: true, parameters: Object.fromEntries(names.map((name) => [name, 'material'])) });
+  const w = world((contract) => {
+    const like = contract.types.text, source = contract.roles.device_cli.source, kind = (name: string, catalog_type: string, more: Record<string, unknown>) => ({ ...like, declaration: { ...like.declaration, name, catalog_type }, ...more });
+    Object.assign(contract.types, { host: kind('host', 'string', { pattern: '^[a-z][a-z0-9]{0,9}$' }), file: kind('file', 'enum', { values: ['pool/keys/node.pem'] }), index: kind('index', 'int', { minimum: 1, maximum: 3 }), tag: kind('tag', 'string', { maxLength: 4 }) });
+    contract.roles.material = { source };
+    contract.effects.material = { source, roles: ['material'], budget: 9, allowed_literals: [], command_roles: [] };
+    contract.entries.push({ ...structuredClone(contract.entries[0]), f: 'load', dispatch: 'direct_method_call', signature: { parameters: names.map((name) => ({ name, kind: 'positional_only', required: true, default: null })), required: names, optional: [], text: '(fixture)' }, typed_authority: { source, parameters: Object.fromEntries(names.map((name) => [name, { type: name, role: 'material' }])), effects: ['material'] } });
+  }, undefined, undefined, f);
+  const check = (args: string[]) => w.check(draft({ steps: [{ ...device, method: 'load', args }, device], expects: [{ after: 2, locator: LOCATOR }] })), refused = check(['node 1', 'pool', '9', 'large']);
+  assert.deepEqual(refusals(refused), names.map((_, i) => `/steps/0/args/${i}`));
+  assert.deepEqual(refused.problems.map((row) => /\((got .*)\)$/.exec(row.message)?.[1]), ['got "node 1"; allowed: characters that match ^[a-z][a-z0-9]{0,9}$', 'got "pool"; allowed: "pool/keys/node.pem"', 'got "9"; allowed: 1 to 3', 'got "large"; allowed: at most 4 characters']);
+  assert.deepEqual(refusals(check(['node1', 'pool/keys/node.pem', '3', 'tiny'])), []);
+});
+
 test('a count of a plan in steps stands in the workbook as the executor reads it, and the auditor sees it', () => {
   const w = world();
   for (const expect of [{ ...judged, count: 3 }, { ...judged, op: 'found_times', count: 3 }]) {

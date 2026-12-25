@@ -123,6 +123,14 @@ test('the calls of a step stand by what they send; those of a partition only for
   assert.match(partition, /CLI_LEVEL_ENABLE, sent with cmd_seg_config:/, 'the only method there is inside');
 });
 
+test('the commands that are never sent stand with the calls of a step, and none of them among the commands that a method sends', () => {
+  const destructive = { source: 'fixture', sha256: hash('e'), exact: ['/commands/widget/reset'], prefixes: ['/commands/clear/all'], segments: ['on'] }, task = (more = {}): string => writerTask({ brief: briefOf(), knowledge, lines: ['widget on w1'], ...more }), text = task({ destructive });
+  assert.ok(text.includes('SEAT_0: cmd_enable, cmd_config\n- never sent to a device: `widget reset`; `clear all` and the commands under it; every command with the word on in its name\n- a line in the shell of a test host: '), text);
+  assert.deepEqual([text.includes('\n- show widget '), text.includes('\n- widget on ')], [true, false]);
+  assert.deepEqual([task().includes('never sent'), task().includes('\n- widget on ')], [false, true]);
+  assert.ok(!task({ destructive, calls: CALLS.filter((call) => call.object !== 'SEAT_0') }).includes('never sent'), 'without a call that sends such a line');
+});
+
 test('what a check can ask stands with the calls, and by itself what only blocks can', () => {
   const said = (checks: RunChecks): string => /^- a check, .*$/m.exec(writerTask({ brief: briefOf(), knowledge, checks }))![0];
   const absent = 'with op not_found, that a piece of the expected result does not, or a parameter that the plan configured and removed before', any = 'with op not_found, that any text does not, beside a check that finds something in the same output for the same expected result';

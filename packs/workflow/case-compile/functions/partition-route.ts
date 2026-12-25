@@ -95,46 +95,36 @@ function authorAction(step: PlanStep, actions: ReadonlySet<string>): boolean {
   const refs = step.author_step_refs;
   return !step.cleanup && !!refs?.length && refs.every(id => actions.has(id));
 }
-/** Select a real global DUT action linked to an action of the frozen author case. */
-function selectedGlobalDevice(contract: RuntimeContract, profile: RuntimeProfile, steps: readonly PlanStep[], actions: ReadonlySet<string>): string | undefined {
-  for (const step of steps) {
-    if (!authorAction(step, actions)) continue;
-    const route = legacyCall(contract, profile, step);
-    if (route && !route.partition) return route.device;
-  }
-}
-
+/** Whether a real global call carries out an action of the frozen author case. */
 export function legacyGlobalSelected(contract: RuntimeContract, profile: RuntimeProfile, steps: readonly PlanStep[], sourceAtoms: unknown): boolean {
-  return selectedGlobalDevice(contract, profile, steps, authorActions(sourceAtoms)) !== undefined;
+  const actions = authorActions(sourceAtoms);
+  return steps.some(step => authorAction(step, actions) && legacyCall(contract, profile, step)?.partition === false);
 }
 
-/** Keep every device call on the selected global device, with only independently checked engineering reads supplementing its ordinary methods. */
+/**
+ * Hold every device call against the registered global methods of its own device, with only independently checked engineering reads supplementing them. The global session is a scope and no choice of a device:
+ * until 3.47.0 a case with this scope was kept to the device of its first global call, and on 2026-12-26 no plan on two devices could pass.
+ */
 export function legacyGlobalGaps(contract: RuntimeContract | undefined, profile: RuntimeProfile, steps: readonly PlanStep[], sourceAtoms: unknown, engineeringReads: ReadonlySet<number> = new Set()): AuthorityGap[] {
-  const actions = authorActions(sourceAtoms);
-  const device = contract && selectedGlobalDevice(contract, profile, steps, actions);
-  if (!contract || device === undefined) return [{
+  if (!contract || !legacyGlobalSelected(contract, profile, steps, sourceAtoms)) return [{
     document: 'profile', pointer: '/execution_contexts', verdict: 'inconc',
     message: '测试用例没有写明用哪个身份操作全局配置，要有一个登记过的全局调用对应作者的动作，而且不能走受管会话；自动化用例里没有这样的调用',
     english: 'An unnamed global actor requires a registered legacy global call bound to an author action, with no managed-session authorization or certification.',
   }];
-  const allowed = profile.allowed.flatMap(call => {
-    const declared = declaredRoute(contract, profile, call.object, call.method);
-    return declared?.device === device && !declared.partition ? [{ object: call.object, method: call.method }] : [];
-  });
-  const gaps: AuthorityGap[] = [];
+  const actions = authorActions(sourceAtoms), gaps: AuthorityGap[] = [];
   for (const [index, step] of steps.entries()) {
     if (!deviceCall(contract, profile, step)) continue;
     // Engineering reads can only supplement an already selected global route; they never select it.
     // One that the writer added carries out no action of the author and names none.
     const engineeringRead = engineeringReads.has(index) && step.method === 'cmd_eng' && !step.cleanup && (step.author_step_refs ?? []).every(id => actions.has(id));
-    const route = legacyCall(contract, profile, step, engineeringRead);
-    if (route?.device === device && !route.partition) continue;
+    if (legacyCall(contract, profile, step, engineeringRead)?.partition === false) continue;
+    const allowed = profile.allowed.filter(({ object, method }) => object === step.object && declaredRoute(contract, profile, object, method)?.partition === false).map(({ object, method }) => ({ object, method }));
     const names = allowed.map(call => `${call.object}.${call.method}`), received = `${step.object}.${step.method}`;
     gaps.push({
       document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail',
-      requested: { object: step.object, method: step.method }, allowed_calls: allowed, allowed_seats: [device],
-      message: `收到 ${received}；选定的设备 ${device} 上登记过的全局方法是 ${listed(names)}`,
-      english: `Received ${received}. The registered global methods on selected device ${device} are ${listedEnglish(names)}.`,
+      requested: { object: step.object, method: step.method }, allowed_calls: allowed,
+      message: `收到 ${received}；${step.object} 登记过的全局方法是 ${listed(names)}`,
+      english: `Received ${received}. The registered global methods of ${step.object} are ${listedEnglish(names)}.`,
     });
   }
   return gaps;
