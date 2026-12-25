@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { earlierBriefDigest, fidelityBrief, fidelityScope, fidelityState, partitionFidelityBlocks, renderFidelityStepState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, placedAddresses, servicesReached, type FidelityBrief } from './fidelity.ts';
+import { adviceIn, auditHolds, earlierBriefDigest, isJudged, fidelityBrief, fidelityScope, fidelityState, partitionFidelityBlocks, renderFidelityStepState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, placedAddresses, servicesReached, type FidelityBrief } from './fidelity.ts';
 import { serviceFacts } from './bed.ts';
 import { planSubject } from './subject.ts';
 import { checkScenarioFidelity } from './checks.ts';
@@ -99,8 +99,16 @@ test('the check recomputes the brief from the frozen record and the submitted pl
   input.subject.recomposition = { record: RECORD };
   assert.deepEqual(checkScenarioFidelity(input).map((o) => o.code), ['case-compile.fidelity_missing']);
   const brief = fidelityBrief('doc-1:c-1', RECORD, data)!;
-  data.fidelity = verdict(brief, [['a2', 'preserved', [1]], ['a3', 'changed', [2]]]);
-  assert.deepEqual(checkScenarioFidelity(input).map((o) => o.code), ['case-compile.scenario_changed']);
+  // What an audit found is recorded and refuses nothing, in whatever number (the owner, 2026-12-25). A judgment that does not say where a step is carried out is none.
+  for (const found of [[['a3', 'changed', [2]]], [['a3', 'unrealized', []]]] as Array<Parameters<typeof verdict>[1]>) {
+    data.fidelity = verdict(brief, [['a2', 'preserved', [1]], ...found]);
+    const [said, ...more] = checkScenarioFidelity(input), row = (data.fidelity as { steps: Array<{ n: string; verdict: string; rationale: string }> }).steps[1]!;
+    assert.deepEqual([said!.verdict, more.length, (said as unknown as { data: { audit_advice: unknown } }).data.audit_advice], ['pass', 0, [{ n: 'a3', verdict: row.verdict, rationale: row.rationale }]]);
+    assert.match(said!.statement, /^测试步骤 2 条原句由审核逐条判断，对其中 1 条提了意见（测试步骤 a3）；审核只提意见，不拒绝自动化用例；/);
+    assert.deepEqual([isJudged(brief, data.fidelity), auditHolds(brief, data.fidelity), adviceIn(data)], [true, false, `测试步骤 3${row.verdict === 'unrealized' ? '（自动化用例里没有对应的步骤）' : '（设备做错了，自动化用例也会通过）'}：${row.rationale}`]);
+  }
+  data.fidelity = verdict(brief, [['a2', 'preserved', []], ['a3', 'changed', [2]]]);
+  assert.deepEqual([checkScenarioFidelity(input).map((o) => o.code), isJudged(brief, data.fidelity)], [['case-compile.author_step_unbound'], false]);
   data.fidelity = verdict(brief, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]);
   const kept = checkScenarioFidelity(input);
   assert.equal(kept[0].verdict, 'pass');

@@ -100,6 +100,20 @@ export const authoredCommands = (record: unknown): string[] => (isRecord(record)
 export const auditHolds = (brief: FidelityBrief, fidelity: unknown): boolean =>
   isRecord(fidelity) && fidelity.brief_sha256 === brief.brief_sha256 && fidelityProblems(brief, fidelity).problems.length === 0;
 
+/**
+ * What an audit finds against a plan is advice: the auditor is a model, and only what a program can be sure of refuses a plan (the owner's decision of 2026-12-25). The writer gets it while the case has a round left. After that the plan goes to the
+ * devices with what was found in it, and the report says so.
+ */
+const FOUND: ReadonlySet<string> = new Set(['scenario_changed', 'author_step_unrealized']);
+export const isAdvice = ({ code }: { code: string }): boolean => FOUND.has(code);
+/** Whether a plan has the judgment of an audit of today in it, whatever that found: it has the right form and is of the very brief that an auditor would be given now. */
+export const isJudged = (brief: FidelityBrief, fidelity: unknown): boolean => isRecord(fidelity) && fidelity.brief_sha256 === brief.brief_sha256 && fidelityProblems(brief, fidelity).problems.every(isAdvice);
+/** What the audit in a plan found against it, for people: each test step with the reason in the auditor's own words. Undefined where it found nothing. */
+export function adviceIn(plan: unknown): string | undefined {
+  const fidelity = isRecord(plan) && isRecord(plan.fidelity) ? plan.fidelity : {}, against = (Array.isArray(fidelity.steps) ? fidelity.steps.filter(isRecord) : []).filter((row) => row.verdict === 'changed' || row.verdict === 'unrealized');
+  return against.map((row) => `测试步骤 ${String(row.n).replace(/^a(?=\d)/, '')}${row.verdict === 'unrealized' ? '（自动化用例里没有对应的步骤）' : row.model_judgment === undefined ? '（设备做错了，自动化用例也会通过）' : ''}：${String(row.rationale ?? '').trim()}`).join('；') || undefined;
+}
+
 /** The record and the scope of a case as the generic module takes them. Only the sessions selected by actual calls enter the audit. A claim in the recomposition is not an author's declaration. */
 function asked(original: unknown, plan: unknown, scope: FidelityScope): [unknown, AuditScope] {
   const data = isRecord(plan) ? plan : {};

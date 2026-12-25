@@ -22,7 +22,7 @@ function calls(run: FlowRun, stage: string, autoid: string): number {
   return run.agents.filter(one => one.startsWith(stage + ' ') && one.endsWith(autoid)).length;
 }
 
-test('S12 a refused record, a skipped plan and a plan the audit refuses in every round end their own cases with what they left; a plan its own check refuses is repaired by one more writer, and an audit without a verdict is asked for once more', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
+test('S12 a refused record and a skipped plan end their own cases with what they left; a plan its own check refuses is repaired by one more writer, an audit without a verdict is asked for once more, and a plan that the audit refuses in every round runs in the end, in one workbook with the others, and is delivered with what the audit found', { skip: COMPILE_SKIP, timeout: 900_000 }, async () => {
   const [recompose, plan, skipped, missingAudit, changed, ready] = autoids(6) as [string, string, string, string, string, string];
   const ids = [recompose, plan, skipped, missingAudit, changed, ready];
   const run = await runCompileFlow(bed, {
@@ -37,19 +37,21 @@ test('S12 a refused record, a skipped plan and a plan the audit refuses in every
   });
   assert.equal(run.result.status, 'done', JSON.stringify(run.result));
   // A plan goes back to its writer when two auditors refuse it, the second without knowing of the first. It is written once more with the reasons of both and audited in the same way:
-  // what they name is new to the writer, so this is no repeat of a failed task (decision 396). The second plan sent back ends the round for the case, and it leaves when its three rounds
-  // are used up: six plans, twelve audits. A plan its own check refuses goes to one more writer in the same way, who mends it here. An auditor that ends without its verdict has judged
+  // what they name is new to the writer, so this is no repeat of a failed task (decision 396). The second plan sent back ends the round for the case. In its third round the last plan goes to
+  // the devices all the same, for an audit advises and refuses nothing (the owner, 2026-12-25): six plans, twelve audits. A plan its own check refuses goes to one more writer in the same way, who mends it here. An auditor that ends without its verdict has judged
   // nothing: one more is asked, and the case ends when that one leaves none either. Nothing else is asked twice.
   assert.deepEqual(ids.map(id => [calls(run, '重组', id), calls(run, '编写', id), calls(run, '审计', id)]), [
     [1, 0, 0], [1, 2, 1], [1, 1, 0], [1, 1, 2], [1, 6, 12], [1, 1, 1],
   ]);
-  assert.deepEqual(run.result.totals, { cases: 6, accepted: 3, failed: 0, unsettled: 0, unrun: 3 });
-  assert.deepEqual(run.sent.map(one => one.ids), [[plan, missingAudit, ready]]);
+  assert.deepEqual(run.result.totals, { cases: 6, accepted: 4, failed: 0, unsettled: 0, unrun: 2 });
+  // The Hub takes the workbook of all with that plan in it: its check records what the audit found, and the others are merged and run as if it were not there. No plan of the rounds before went to it.
+  assert.deepEqual([run.sent.map(one => one.ids), run.mergeRefusals], [[[plan, missingAudit, ready], [changed], [plan, missingAudit, changed, ready]], []]);
   const state = stateOf(run);
   const rows = ids.map(id => state.cases.find((row: { autoid: string }) => row.autoid === id));
-  assert.deepEqual(rows.map(row => row.stage), ['excluded', 'ready', 'excluded', 'ready', 'excluded', 'ready']);
-  const ended = [recompose, skipped, changed];
-  assert.ok(rows.filter(row => ended.includes(row.autoid)).every(row => row.excluded && row.attempts.recompose === 1 && row.attempts.write <= (row === rows[4] ? 6 : 1)));
+  assert.deepEqual(rows.map(row => row.stage), ['excluded', 'ready', 'excluded', 'ready', 'ready', 'ready']);
+  const ended = [recompose, skipped];
+  assert.ok(rows.filter(row => ended.includes(row.autoid)).every(row => row.excluded && row.attempts.recompose === 1 && row.attempts.write <= 1));
+  assert.match(rows[4].audit_advice, /^测试步骤 \d+（设备做错了，自动化用例也会通过）：合成审计：计划改变了作者这一步/);
   assert.deepEqual(['又请了第二位审核', '没有通过审核，带着原因又写了一次', '这一轮带着原因重新编写'].map(words => rows[4].review.filter((line: string) => line.includes(words)).length), [6, 3, 2]);
   const record = json(join(run.folder, state.records_dir, rows[0].recompose.index + '.json'));
   assert.deepEqual(record.method.sources, []);
@@ -66,13 +68,15 @@ test('S12 a refused record, a skipped plan and a plan the audit refuses in every
   }
   const receipt = json(join(deliveryOf(run), 'delivery.json'));
   // The report tells people in a sentence of ours why each stopped; what the tool or the model said is kept beside it, whole.
-  const kinds = new Map<string, StopKind>([[recompose, 'record_refused'], [skipped, 'writer_skipped'], [changed, 'audit_refused']]);
+  const kinds = new Map<string, StopKind>([[recompose, 'record_refused'], [skipped, 'writer_skipped']]);
   for (const id of ended) {
     const row = receipt.cases.find((one: { autoid: string }) => one.autoid === id), said = rows.find(one => one.autoid === id).stopped, kind = kinds.get(id)!;
     assert.deepEqual([row.status, row.dispatches, row.stopped], ['unrun', [], { kind, said }]);
     assert.ok(said && row.model_claims.cause.includes(stopWords(kind, said)), JSON.stringify([said, row.model_claims]));
   }
-  assert.deepEqual([plan, missingAudit, ready].map(id => receipt.cases.find((one: { autoid: string }) => one.autoid === id).status), ['accepted', 'accepted', 'accepted']);
+  assert.deepEqual([plan, missingAudit, changed, ready].map(id => receipt.cases.find((one: { autoid: string }) => one.autoid === id)).map(row => [row.status, row.audit_advice]), [['accepted', undefined], ['accepted', undefined], ['accepted', rows[4].audit_advice], ['accepted', undefined]]);
+  const report = readFileSync(join(deliveryOf(run), 'delivery_report.md'), 'utf8');
+  assert.ok(report.includes('\n## 审核提了意见、没有改掉的 1 条\n') && report.includes(`\n- ${changed} 合成健康检查 4：${rows[4].audit_advice}\n`), report);
   assert.ok(existsSync(join(deliveryOf(run), 'case.xlsx')));
 });
 

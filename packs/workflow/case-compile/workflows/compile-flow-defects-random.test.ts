@@ -1,10 +1,10 @@
-// Random compiles in which devices are wrong always or now and then, and plans are wrong or lack a switch that others set. Analyses and readers err or say nothing, launches are cut, and packs are published anew, the first of them with cases
+// Random compiles in which devices are wrong always or now and then, and plans are wrong or lack a switch that others set. Analyses and readers err or say nothing, some auditors never agree to a plan, launches are cut, and packs are published anew, the first of them with cases
 // that an older version, or somebody's hand, had closed. Whatever comes together, a compile ends, no plan is sent again and again, and no case uses more rounds than it has. After the reviewer of 3.45.0, whose compiles of this kind found that one could stop for
 // good (2026-12-25).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { cutAt, power } from '../testing/power.ts';
 import { autoidOf, makeWorld, startArgs } from '../testing/flow-bench.ts';
@@ -12,7 +12,7 @@ import { assemble, leftAsDefect, leftUnsolved, MAX_ROUNDS, neverReachedBed, pars
 import { RUNS_IN_ALL, type DeviceDefect } from '../functions/device-defect.ts';
 import { usedRounds } from '../functions/round-position.ts';
 
-interface Case { k: string; autoid: string; stage: string; excluded?: string; again?: object; device_defect?: DeviceDefect; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; stop_kind?: string }
+interface Case { audit_advice?: string; k: string; autoid: string; stage: string; excluded?: string; again?: object; device_defect?: DeviceDefect; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; stop_kind?: string }
 interface State { cases?: Case[]; plan_dir?: string; volume?: { result?: string }; whole_aside?: string[] }
 const readJson = <T,>(path: string): T | null => { try { return JSON.parse(readFileSync(path, 'utf8')) as T; } catch { return null; } };
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex'), labelOf = (n: number): string => String(n).padStart(2, '0'), caseOf = (autoid: string): string => labelOf(Number(autoid.slice(-4)) - 1000);
@@ -32,6 +32,10 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const calm = seed === 0, trouble = (list: readonly number[], what: string): number => (calm ? 0 : of(list, what)), n = calm ? 2 : int(1, 5, 'cases'), older = !calm && seed % 3 === 0, renewals = calm ? 0 : int(older ? 1 : 0, 2, 'renewals'), cuts = calm ? [] : [1, 2, 3, 4].map((at) => (drawn('cut', at) < 0.3 ? int(1, 60 + 25 * n, 'cut at ' + at) : 0));
   const silentRuns = trouble([0, 0, 0.15, 0.4], 'silent runs'), silentModels = trouble([0, 0, 0.2], 'silent'), wrongReaders = trouble([0, 0.1, 0.4], 'readers'), wrongAnalyses = trouble([0, 0.15, 0.4], 'analyses'), refused = trouble([0, 0, 0.2], 'refused'), together = trouble([0, 0, 0.3], 'together'), decides = trouble([0, 0, 0.1], 'decides'), passing = trouble([0, 0, 0.2], 'passing');
   const all = Array.from({ length: n }, (_, at) => labelOf(at)), kinds = new Map<string, (typeof KINDS)[number]>(all.map((k) => [k, calm ? (k === '00' ? 'sometimes' : 'good') : of(KINDS, 'kind', k)])), ranAt = new Map<string, number>(), wrong: string[] = [], met = new Set<string>(), trace: string[] = [], passed = new Map(all.map((k) => [k, new Set<string>()])), again = new Map<string, number>();
+  // The auditors of these cases find something against every plan and never agree to one.
+  const stubborn = new Set(all.filter((k) => drawn('auditor', k) < trouble([0, 0, 0.6], 'auditors')));
+  // The question of the audit is another one in some versions: every plan taken along is judged anew then.
+  const asksAnew = trouble([0, 0.4], 'questions');
   let version = 1, launch = 0, commands = 0, ended = '', card = '';
   const kept = (): State => readJson<State>('pipeline.json') ?? {}, stateOf = (k: string): Case | undefined => kept().cases?.find((c) => c.k === k), wholes = new Set<string>();
   const stepsIn = (plan: string): string[] => ((JSON.parse(plan) as { slots?: { plan?: Array<{ data?: { steps?: Array<{ args: string[] }> } }> } }).slots?.plan?.[0]?.data?.steps ?? []).map((step) => step.args[0]!), linesOf = (plan: string): string[] => stepsIn(plan).filter((line) => !line.startsWith('show '));
@@ -63,10 +67,20 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       }
     }
   };
-  const look = (): void => { for (const c of kept().cases ?? []) { if (c.again === undefined) again.delete(c.k); else met.add('a plan runs again as it is'); if (usedRounds(c) > MAX_ROUNDS) wrong.push(`${c.k} has used ${usedRounds(c)} rounds`); } };
+  const advised = new Set<string>();
+  const look = (): void => {
+    for (const c of kept().cases ?? []) {
+      if (c.again === undefined) again.delete(c.k); else met.add('a plan runs again as it is');
+      if (usedRounds(c) > MAX_ROUNDS) wrong.push(`${c.k} has used ${usedRounds(c)} rounds`);
+      // A plan that an audit has found something in goes on with that only where nobody writes it again.
+      if (c.audit_advice === undefined) advised.delete(c.k);
+      else if (!advised.has(c.k)) { advised.add(c.k); if (c.again === undefined && usedRounds(c) + 1 < MAX_ROUNDS) wrong.push(`${c.k} goes on with what an audit found after ${usedRounds(c)} rounds`); }
+    }
+  };
   const w = await makeWorld({
     cases: n, batchSize: int(1, 3, 'batch'), quoted: { author: '打开窗口 widget rule 以后查看', root: 'a'.repeat(64), entries: [] }, pack: () => `x@${version}`, inputs: () => ({ changed: readJson<{ pack?: string }>(join(kept().plan_dir ?? 'plan-run', 'run.json'))?.pack === `x@${version}` ? [] : ['pack'] }),
     documents: () => ({ contract: { schema: 'runtime-contract@2', runtime: { runner_sha256: sha256('release'), block_model: { facts: [] } } }, profile: { schema: 'runtime-profile@1', allowed: ['cmd', 'cmd_config'].map((method) => ({ object: 'dut0', method, parameters: { cmd: 'device_cli' } })) } as never }),
+    stripped: () => kept().cases !== undefined && version > 1 && drawn('question', version) < asksAnew && readJson<{ pack?: string }>(join(kept().plan_dir ?? 'plan-run', 'run.json'))?.pack !== `x@${version}` && (met.add('an audit asks another question'), true),
     writes: (label, start) => {
       const [kind, k] = label.split(' ') as [string, string];
       if (kind !== '编写') return true;
@@ -76,7 +90,19 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       return false;
     },
     ends: async (label, start) => { const mine = launch; await wait(drawn('slow', label, start) < 0.15 ? 12 : 1); return mine === launch && !power.off && !(launch < 3 && drawn('silent', label, start, launch) < silentModels); },
+    gate: (tool, args) => {
+      if (tool !== 'fidelity-apply.ts') return undefined;
+      const plans = args[args.indexOf('--plans') + 1]!, k = basename(dirname(plans)), into = args[args.indexOf('--into') + 1]!, row = { n: 'a1', verdict: 'changed', step_indices: [1], rationale: '合成理由' };
+      if (!stubborn.has(k)) return undefined;
+      const plan = readJson<{ slots: { plan: Array<{ data: Record<string, unknown> }> } }>(join(plans, k + '.json'))!;
+      plan.slots.plan[0]!.data.fidelity = { brief_sha256: 'b'.repeat(64), steps: [row], disclosure: '合成' };
+      mkdirSync(into, { recursive: true }); writeFileSync(join(into, k + '.json'), JSON.stringify(plan));
+      return { code: 0, stdout: JSON.stringify({ ready: false, attention: [{ file: k + '.json', state: '未确认', message: '合成：审核退回', english: 'synthetic finding' }], rows: [row] }), stderr: '' };
+    },
     verdict: (_run, autoid, plan, merge) => {
+      const found = plan.includes('"verdict":"changed"');
+      if (found !== (stateOf(caseOf(autoid))?.audit_advice !== undefined) || stubborn.has(caseOf(autoid)) && !found) wrong.push(`${caseOf(autoid)} runs ${found ? 'with' : 'without'} what an audit found, and its state has ${String(stateOf(caseOf(autoid))?.audit_advice)}`);
+      if (found) met.add('a plan runs with what an audit found');
       const k = caseOf(autoid), lines = linesOf(plan), fails = does(k, lines, merge), verdict = drawn('no conclusion', merge, k) < silentRuns ? 'none' : fails === null ? 'pass' : 'fail';
       last.set(k, { steps: stepsIn(plan), fails });
       if (verdict === 'pass') passed.get(k)!.add(lines.join('; '));
@@ -143,6 +169,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     const plan = existsSync(join('cases', c.k, 'ready', c.k + '.json')) ? linesOf(readFileSync(join('cases', c.k, 'ready', c.k + '.json'), 'utf8')).join('; ') : '';
     if (ended === 'done' && (c.stage !== 'ready' && c.stage !== 'excluded' || c.again !== undefined)) wrong.push(`${c.k} is ${c.stage} at the end${c.again === undefined ? '' : ', and its plan is to run again'}`);
     if (ended === 'done' && c.stage === 'ready' && !passed.get(c.k)!.has(plan)) wrong.push(`${c.k} is delivered with a plan that never passed: ${plan}`);
+    if (ended === 'done' && c.stage === 'ready' && (c.audit_advice !== undefined) !== stubborn.has(c.k)) wrong.push(`${c.k} is delivered ${stubborn.has(c.k) ? 'without' : 'with'} what an audit found`);
     if (c.stage !== 'excluded') { met.add(`delivered: ${kinds.get(c.k)}`); continue; }
     met.add(`out: ${leftAsDefect(c.excluded) ? 'a defect of the device' : leftUnsolved(c.excluded) ? 'no solution' : 'another reason'}`);
     const { device_defect: defect } = c;
@@ -166,5 +193,5 @@ test('whatever the device, the plans, the analyses and the readers do, a compile
   if (process.env.RANDOM_COMPILES !== undefined) console.log([...met].sort().map(([what, times]) => `${times}  ${what}`).join('\n'));
   assert.deepEqual(wrong, []);
   // Of numbers that someone asks for nothing is asked but that nothing is wrong.
-  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a plan runs again as it is', 'out: a defect of the device', 'out: no solution', 'a defect that comes and goes', 'the last question finds a fault', 'the last question finds none', 'nobody answers the last question', 'a case is closed by hand', 'the pack is published anew', 'a launch is cut', 'delivered: sometimes']) assert.ok(met.has(what), 'no compile met: ' + what);
+  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a plan runs again as it is', 'out: a defect of the device', 'out: no solution', 'a defect that comes and goes', 'the last question finds a fault', 'the last question finds none', 'nobody answers the last question', 'a case is closed by hand', 'the pack is published anew', 'a launch is cut', 'delivered: sometimes', 'a plan runs with what an audit found', 'an audit asks another question']) assert.ok(met.has(what), 'no compile met: ' + what);
 });

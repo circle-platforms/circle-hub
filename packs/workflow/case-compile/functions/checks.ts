@@ -33,7 +33,7 @@ import { readonlyLinuxRefusal } from './readonly-linux.ts';
 import {identityOf} from './typed-contract.ts';
 import { replacedQuote } from './addresses.ts';
 import { citedCriterion, type FrozenItemCriterion } from './subject.ts';
-import { authorPath, authorStepCoverage, fidelityBrief, fidelityScope, fidelityProblems, fidelityState, uncoveredAuthorStep, type FidelityScope } from './fidelity.ts';
+import { authorPath, authorStepCoverage, fidelityBrief, fidelityScope, fidelityProblems, fidelityState, isAdvice, uncoveredAuthorStep, type FidelityScope } from './fidelity.ts';
 interface CheckSubject {
   path?: string[];
   branch_notes?: unknown;
@@ -518,7 +518,10 @@ export function checkScenarioFidelity(input: unknown): Outcome[] {
   const awaiting = awaitingRecomposition(s); if (awaiting) return [awaiting];
   const { given, fidelity } = auditedOf(s), brief = fidelityBrief(...given);
   if (!brief) return [support(s, '这条用例没有重组记录里的作者动作原句，场景保真不适用')];
-  const judged = fidelityProblems(brief, fidelity);
-  if (judged.problems.length) return judged.problems.map((p) => refute(s, p.code, p.message, null, p.pointer));
-  return [support(s, `测试步骤 ${judged.rows.length} 条原句逐条判为保留，判断针对这份自动化用例的简报 ${brief.brief_sha256.slice(0, 12)}…；审计由客户端新开的会话做出，Hub 只检查格式和简报摘要`, { brief_sha256: brief.brief_sha256, steps: judged.rows, disclosure: (fidelity as { disclosure: string }).disclosure })];
+  // A plan without an audit, with one of another plan or of another question, or with one in a wrong form is refused. What an audit found is recorded and refuses nothing (isAdvice).
+  const judged = fidelityProblems(brief, fidelity), refused = judged.problems.filter((p) => !isAdvice(p));
+  if (refused.length) return refused.map((p) => refute(s, p.code, p.message, null, p.pointer));
+  const against = judged.rows.filter((row) => row.verdict !== 'preserved'), of = `判断针对这份自动化用例的简报 ${brief.brief_sha256.slice(0, 12)}…；审核由客户端新开的会话做出，Hub 只检查格式和简报摘要`;
+  return [support(s, against.length ? `测试步骤 ${judged.rows.length} 条原句由审核逐条判断，对其中 ${against.length} 条提了意见（测试步骤 ${against.map((row) => row.n).join('、')}）；审核只提意见，不拒绝自动化用例；${of}` : `测试步骤 ${judged.rows.length} 条原句逐条判为保留，${of}`,
+    { brief_sha256: brief.brief_sha256, steps: judged.rows, disclosure: (fidelity as { disclosure: string }).disclosure, ...(against.length ? { audit_advice: against.map(({ n, verdict, rationale }) => ({ n, verdict, rationale })) } : {}) })];
 }

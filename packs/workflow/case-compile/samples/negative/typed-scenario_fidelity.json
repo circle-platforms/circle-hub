@@ -94,10 +94,8 @@
         "steps": [
           {
             "n": "a2",
-            "verdict": "changed",
-            "step_indices": [
-              1
-            ],
+            "verdict": "preserved",
+            "step_indices": [],
             "rationale": "合成理由：第 1 步配置了作者写的间隔"
           }
         ],
@@ -203,7 +201,7 @@
   "expect": [
     {
       "verdict": "fail",
-      "code": "case-compile.scenario_changed",
+      "code": "case-compile.author_step_unbound",
       "item": "doc-1:c-1",
       "tier": "blocking"
     }

@@ -44,6 +44,19 @@ async function workspace() {
 }
 const VERDICT = { steps: [{ n: 'a2', verdict: 'preserved', step_indices: [1], rationale: '合成理由：第 1 步配置了名字' }], disclosure: '合成说明：作者的一步由第 1 步实现。' };
 
+test('a plan in which an audit finds something is kept with that judgment where it is asked for, and the brief tool says of it that it is judged and not that it is released', async () => {
+  const w = await workspace(), into = join(w.dir, 'advised');
+  await w.runBrief();
+  await writeFile(await w.verdictPath(), JSON.stringify({ ...VERDICT, steps: [{ ...VERDICT.steps[0], verdict: 'changed' }] }));
+  const out = await applyFidelityBriefs({ run: w.dir, plans: w.plans, briefs: w.briefs, into });
+  assert.deepEqual([out.ready, out.rows.map((row) => row.verdict)], [false, ['changed']]);
+  const kept = JSON.parse(await readFile(join(into, '00.json'), 'utf8')) as { slots: { plan: Array<{ data: { fidelity: { steps: Array<{ verdict: string }> } } }> } };
+  assert.equal(kept.slots.plan[0]!.data.fidelity.steps[0]!.verdict, 'changed');
+  await writeFile(join(w.plans, '00.json'), JSON.stringify(kept));
+  const [row] = (await buildFidelityBriefs({ run: w.dir, plans: w.plans, out: join(w.dir, 'briefs-2') })).briefs as Array<{ judged?: true; released?: true }>;
+  assert.deepEqual([row!.judged, row!.released], [true, undefined]);
+});
+
 test('--run is the run directory like task-brief.ts: the run.json file is refused by the brief and the merge helpers with the one-line correct form, and nothing is written', async () => {
   const w = await workspace();
   const runFile = join(w.dir, 'run.json');

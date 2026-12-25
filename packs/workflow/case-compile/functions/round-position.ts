@@ -70,6 +70,8 @@ export interface CaseView {
   failed_in?: string;
   /** Rounds that ended for the case without a run: the audit had sent its plan back twice, or no writer had left a new one that the checks take. `next_round`: this one did, or a call for the case brought no answer in it, and the next one has the case in it again. */
   audit_rounds?: number; unwritten_rounds?: number; next_round?: true;
+  /** What an audit found against the plan that the case went to the devices with (tools/pipeline.ts, goesWithAdvice). */
+  audit_advice?: string;
   after_record?: { taken?: true }; hand_in?: unknown;
   /** It waits for a place: its audit has not been handed to anybody, or its record goes to the Hub with those of others. */
   audit_waits?: boolean; deferred_record?: unknown;

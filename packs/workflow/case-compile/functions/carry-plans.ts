@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { canonicalJson } from './canonical-json.ts';
-import { fidelityScope, fidelityBrief, fidelityProblems, fidelityJudgmentProblems } from './fidelity.ts';
+import { fidelityScope, fidelityBrief, fidelityProblems, fidelityJudgmentProblems, isJudged } from './fidelity.ts';
 import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
 import { planDataOf } from './subject.ts';
 import { overlayOf, readLateFile, recompositionRecordOf } from './late.ts';
@@ -27,6 +27,8 @@ export interface CarryPlansOptions {
   sourceBriefs?: string;
   rework?: readonly string[];
   exclude?: readonly string[];
+  /** The cases (by autoid) whose plan goes on with what its audit found against it: that judgment is reused as one that found nothing is. */
+  advised?: readonly string[];
 }
 
 export interface CarryManifest {
@@ -467,7 +469,7 @@ export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}):
       let fidelityOk =
         isRecord(embeddedFidelity) &&
         embeddedFidelity.brief_sha256 === brief.brief_sha256 &&
-        fidelityProblems(brief, embeddedFidelity).problems.length === 0;
+        (fidelityProblems(brief, embeddedFidelity).problems.length === 0 || targetItem.autoid !== null && input.advised?.includes(targetItem.autoid) === true && isJudged(brief, embeddedFidelity));
 
       let briefPair: Awaited<ReturnType<typeof verifySourceBriefPair>> = null;
       if (fidelityOk && sourceBriefs) {
