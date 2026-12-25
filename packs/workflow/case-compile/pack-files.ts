@@ -155,11 +155,13 @@ async function agentFiles(): Promise<Array<{ path: string; text: string }>> {
     renderAgentDefinition,
     renderCaseWriterPromptBlock,
   } = await import('./functions/subagent-roles.ts');
+  const { PLAN_READER } = await import('./functions/plan-comparison.ts');
   const files: Array<{ path: string; text: string }> = [];
   for (const role of SUBAGENT_ROLES) {
     if (role.packId !== undefined && role.packId !== PACK_ID) continue;
     files.push({ path: `agents/${role.agentName}.md`, text: renderAgentDefinition(role) });
   }
+  files.push({ path: `agents/${PLAN_READER.agentName}.md`, text: renderAgentDefinition(PLAN_READER) });
   const extensionRel = 'tools/case-writers/extension.ts';
   const extensionSource = await readFile(join(PACK_DIR, extensionRel), 'utf8');
   const start = extensionSource.indexOf(CASE_PLAN_WRITER_BEGIN);

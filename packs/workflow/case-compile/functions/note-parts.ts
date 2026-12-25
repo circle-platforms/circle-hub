@@ -10,6 +10,8 @@ import { isRecord } from './text.ts';
 
 const OPTIONAL = ['cause', 'root_cause', 'evidence', 'attribution', 'defect_candidate', 'author_conflict'] as const;
 const LINE_MIN = 4;
+/** What the reasons name the part of a finding by that shows that the function took effect. The flow asks for it once more by this name (workflows/compile-flow.js). */
+const IN_FORCE = 'defect_candidate.in_force';
 
 /** The words of a source a quote stands for: the quote as it is where a line holds it, otherwise the longest line the quote holds whole. A line joined to the next one, or given a remark, is still that line. */
 export function sourceLine(quote: string, lines: readonly string[]): string | null {
@@ -63,6 +65,13 @@ export async function settleNoteParts(given: Record<string, unknown>, from: Note
   if (isRecord(kept.defect_candidate) && isRecord(kept.defect_candidate.actual)) {
     const got = passage(kept.defect_candidate.actual);
     if (typeof got === 'string') kept.defect_candidate = { ...kept.defect_candidate, actual: got }; else drop('defect_candidate', got.problem);
+  }
+  // Without the lines that show that the function took effect the finding stands, and it closes no case (functions/device-defect.ts).
+  if (isRecord(kept.defect_candidate) && kept.defect_candidate.in_force !== undefined && kept.defect_candidate.in_force !== null) {
+    const ref = kept.defect_candidate.in_force, got = isRecord(ref) ? evidenceOf(from.packet, ref, from.noteMax, true) : { problem: 'names no lines of a device output' };
+    const why = 'problem' in got ? got.problem : from.deviceTexts?.length && !from.deviceTexts.some((output) => deviceQuoteMatches(output, got.text)) ? 'is not in the device output of this round' : undefined;
+    kept.defect_candidate = { ...kept.defect_candidate, in_force: why === undefined ? (got as { text: string }).text : null };
+    if (why !== undefined) left.push(`${IN_FORCE}: ${why}`);
   }
   /** Keeps a part as a note holds it. One that a note does not take, a passage of a file that is too long for it as well, is left out like any other and does not cost the whole conclusion. */
   const keep = (part: (typeof OPTIONAL)[number], value: unknown): void => {

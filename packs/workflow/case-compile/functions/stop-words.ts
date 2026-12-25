@@ -1,3 +1,4 @@
+import type { DeviceDefect } from './device-defect.ts';
 import { stopCause, stopJudged } from './root-cause.ts';
 
 /**
@@ -58,6 +59,7 @@ export const stopWords = (kind: StopKind | undefined, said?: string): string =>
  * A case that is left out, as a position, the result of a launch and the index of the scopes hold it: the reason people are told, and what the tool, the Hub or the model said where one stopped the case.
  * `cause`: the sentence a last reply gives for it where nothing is delivered. `judged`: that sentence is a model's. `compile_fault`: what stopped it is a fault of the compile itself.
  */
-export interface LeftOut { autoid: string; title: string; reason: string; cause?: string; judged?: true; compile_fault?: true; kind?: StopKind; said?: string }
+/** `ran`: the case was on the devices, and did not pass. `device_defect`: what its runs showed of the device, or that the user has ruled so. */
+export interface LeftOut { ran?: true; device_defect?: DeviceDefect | true; autoid: string; title: string; reason: string; cause?: string; judged?: true; compile_fault?: true; kind?: StopKind; said?: string }
 export const leftOut = (c: { autoid: string; title?: string; excluded?: string; stopped?: string; stop_kind?: StopKind }): LeftOut =>
   ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '', ...(c.stopped === undefined ? {} : { cause: stopCause(c.stop_kind, c.stopped), ...(stopJudged(c.stop_kind, c.stopped) ? { judged: true as const } : {}), ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}), ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped }) });

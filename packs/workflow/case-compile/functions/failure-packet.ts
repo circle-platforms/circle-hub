@@ -394,13 +394,34 @@ export function factLines(packet: FailurePacket, nameOf: StepName = (name) => ({
   return out.length ? ['## What the program computed from this run', ...out] : [];
 }
 
+/** The prompt of a device or a host, with the echo of a command or alone. */
+const PROMPTED = /^\s*(?:\[[^\]]{1,80}\]|[\w.@:~/*-]{1,60}(?:\([^)]{0,40}\))?)\s?[#$>]/;
+/** The commands that the log of a run says were sent. */
+const sentIn = (log: string): Set<string> => new Set(linesOf(log).flatMap((line) => searched(COMMAND_LINE.exec(line)?.[1] ?? '') || []));
+/**
+ * Which lines of an output file a device or a test host printed. In the log of a run the executor writes lines of its own: the heading of a step with the words of the plan, which can take several lines, each command that it sends, and the
+ * result of each check. The words of a step often name what they want to see, and three analyses had taken them for the output that shows it (2026-12-25). The echo of a command (`sent`) is no answer either.
+ */
+export function printedLines(file: string, text: string, sent: ReadonlySet<string> = sentIn(text)): boolean[] {
+  // A log begins with a banner on the case. A session has neither that nor the headings.
+  const lines = linesOf(text), banner = lines.findLastIndex((line) => /\*{3,}\s+case discription/.test(line)), out: boolean[] = [];
+  let own = false;
+  for (const [at, line] of lines.entries()) {
+    const said = lineSaid(line), heading = STEP_LINE.test(line), entry = heading || NEXT_ENTRY.test(line);
+    if (entry) own = heading;
+    // An empty line belongs to what stands before it.
+    out.push(!entry && !own && at > banner && (said.trim() === '' ? out.at(-1) === true : /[^\s#]/.test(said) && !PROMPTED.test(said) && !sent.has(searched(said)) && !(at === 0 && ofOneStep(file))));
+  }
+  return out;
+}
 /**
  * The passage a conclusion names as its evidence: lines of an output file of the run, by the name the task gives it or by its path. The program takes
  * the text. A note carries no terminal control code and what it keeps has to stand in the device output byte for byte, so of the lines named
  * the longest stretch free of control codes is taken, and where the note has a length it may hold (noteChars, the rule of the note itself),
  * the whole lines from its start that fit. Naming many lines is no error: nothing is refused for its length.
+ * `printed`: only what a device or a test host printed counts (printedLines), and of the lines that are named the longest stretch of such is taken.
  */
-export function evidenceOf(packet: unknown, ref: unknown, noteChars?: number): { text: string } | { problem: string; next: string } {
+export function evidenceOf(packet: unknown, ref: unknown, noteChars?: number, printed = false): { text: string } | { problem: string; next: string } {
   const p = packet as FailurePacket | null, r = ref as { excerpt?: unknown; file?: unknown; from_line?: unknown; to_line?: unknown } | null;
   if (!p || p.schema !== FAILURE_PACKET_SCHEMA || !Array.isArray(p.excerpts)) return { problem: 'evidence names lines, and this case has no material packet', next: 'hand the evidence back as one passage copied from a device output file of this round' };
   const names = p.excerpts.map((e) => e.id + ' (' + e.source.file + ', lines 1-' + e.source.lines + ')').join(', ');
@@ -409,7 +430,10 @@ export function evidenceOf(packet: unknown, ref: unknown, noteChars?: number): {
   if (!e) return { problem: '/evidence names ' + JSON.stringify(asked ?? null) + ', which is not a device output of this case in this round', next: 'name one of: ' + names };
   const from = r?.from_line, to = r?.to_line, int = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
   if (!int(from) || !int(to) || from < e.from_line || to > e.to_line || to < from) return { problem: '/evidence lines ' + String(from) + '-' + String(to) + ' are not inside ' + e.id, next: 'give from_line and to_line within ' + e.from_line + '-' + e.to_line };
-  const pieces = linesAsWritten(e.text, from - e.from_line + 1, to - e.from_line + 1).split(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/).filter((piece) => /\S/.test(piece));
+  const first = from - e.from_line + 1, last = to - e.from_line + 1, stretches: Array<[number, number]> = printed ? [] : [[first, last]];
+  if (printed) for (const [at, is] of printedLines(e.source.file, e.text, sentIn(p.excerpts.map((one) => one.text).join('\n'))).entries()) if (is && at + 1 >= first && at < last) { const open = stretches.at(-1); if (open?.[1] === at) open[1] = at + 1; else stretches.push([at + 1, at + 1]); }
+  if (!stretches.length) return { problem: 'lines ' + from + '-' + to + ' of ' + e.id + ' are the executor\'s own, the words of a step, a command that it sent or the result of a check, and no device or test host printed them', next: 'name lines that a device or a test host printed' };
+  const pieces = stretches.flatMap(([a, b]) => linesAsWritten(e.text, a, b).split(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/)).filter((piece) => /\S/.test(piece));
   if (!pieces.length) return { problem: '/evidence lines ' + from + '-' + to + ' of ' + e.id + ' hold nothing but control codes', next: 'name lines that carry the text of the failure' };
   let text = pieces.reduce((longest, piece) => (piece.length > longest.length ? piece : longest)).replace(/^\n+|\n+$/g, '');
   if (noteChars !== undefined && text.length > noteChars) { const cut = text.lastIndexOf('\n', noteChars); text = cut > 0 ? text.slice(0, cut) : text.slice(0, noteChars); }

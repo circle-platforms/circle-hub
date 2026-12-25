@@ -108,7 +108,8 @@ export function readPlaces(knowledge: BriefKnowledge | null, policy: BriefPolicy
 
 const json = async (path: string): Promise<unknown> => { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } };
 const names = (path: string): Promise<string[]> => readdir(path).catch(() => []);
-const buildOf = async (round: string): Promise<unknown> => { const opened = await json(join(round, 'open-compile.json')); return isRecord(opened) ? opened.build : undefined; };
+/** The build that a round was opened for. */
+export const buildOf = async (round: string): Promise<unknown> => { const opened = await json(join(round, 'open-compile.json')); return isRecord(opened) ? opened.build : undefined; };
 
 /** The plan of an item that a round merged: the last collection of its plans that holds one. The file has the number of the item in that round. */
 export async function planIn(round: string, item: string, index: string): Promise<{ file: string; plan: Record<string, unknown> } | null> {

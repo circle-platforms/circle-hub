@@ -72,7 +72,7 @@ export interface GateRefusalItem { round: number; source: 'hub_gate' | 'local_ch
 export interface PriorAttributionItem {
   round: number | null; roundRecorded?: boolean; sourceFile: string; confidence: 'hypothesis'; judged: string; remedy: string; cause?: string; label?: Attribution;
   layer?: string; disposition?: string; fixDirection?: string; evidenceQuotes: string[];
-  defectCandidate?: { repro: string; expected: string; actual: string }; authorConflict?: { author: string; manual: string; reference: string };
+  defectCandidate?: { repro: string; expected: string; actual: string; inForce?: string }; authorConflict?: { author: string; manual: string; reference: string };
 }
 /**
  * label and call name the step to a reader: its place in the plan, and the method it goes through with the host of a script. began: its second in the log. silent: the command ran and nothing came back:
@@ -1648,6 +1648,7 @@ export function parsePriorAttribution(
                 repro: String(entry.defect_candidate.repro ?? ''),
                 expected: String(entry.defect_candidate.expected ?? ''),
                 actual: String(entry.defect_candidate.actual ?? ''),
+                ...(typeof entry.defect_candidate.in_force === 'string' ? { inForce: entry.defect_candidate.in_force } : {}),
               },
             }
           : {}),

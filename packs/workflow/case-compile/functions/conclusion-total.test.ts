@@ -13,7 +13,7 @@ test('every unwritten case gets a pending result without a fabricated closing cr
 test('failed cases preserve unverified attribution and invalid candidates as case-local missing evidence',()=>{
   const cases:CaseOutcome[]=[{autoid:'a',status:'failed',history:[]}];
   const notes={cases:{a:{judged:'model claim',remedy:'model remedy',defect_candidate:{repro:'repro',expected:'not authored',actual:'not observed'}}}};
-  const result=closeFailed(cases,notes,{a:1},{a:['actual author']},{a:['actual output']});assert.deepEqual(result.problems,[]);assert.ok(result.cases[0].pending?.length);assert.equal(result.cases[0].closing,undefined);
+  const result=closeFailed(cases,notes,{a:1},{a:['actual output']});assert.deepEqual(result.problems,[]);assert.ok(result.cases[0].pending?.length);assert.equal(result.cases[0].closing,undefined);
 });
 test('device pass remains an unconfirmed report and output names match the generated volumes',()=>{
   const assembly=assemble(['a'],[dispatch('first','a')]);const input={name:'synthetic',generatedAt:'synthetic',assembly,notes:{cases:{}},originals:{a:{title:'synthetic',lines:[]}},excluded:[],files:{pass:{sha256:'a'.repeat(64)},unsuccessful:null},logs:{}} as unknown as ReportInput;
@@ -37,7 +37,7 @@ test('an audited device pass preserves its original observation and remains unkn
   const d=dispatch('first','a');
   const audited=auditPasses([d],new Map([[auditKey('first','a'),{where:'log',line:'declared failure'}]]));
   const assembly=assemble(['a'],audited);
-  const closed=closeFailed(assembly.cases,{cases:{a:{judged:'model',remedy:'retry'}}},{a:3},{},{}).cases[0];
+  const closed=closeFailed(assembly.cases,{cases:{a:{judged:'model',remedy:'retry'}}},{a:3},{}).cases[0];
   assert.equal(closed.history[0].verdict,'inconc');
   assert.equal(closed.history[0].reported_verdict,'pass');
   assert.equal(closed.history[0].accepted_as_fact,false);

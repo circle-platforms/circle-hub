@@ -213,7 +213,7 @@ export function resolveSubagentRole(roleArg: string): SubagentRoleSpec | null {
   return ROLE_ALIAS_MAP.get(roleArg.trim()) ?? null;
 }
 
-export function renderAgentDefinition(role: SubagentRoleSpec): string {
+export function renderAgentDefinition(role: Pick<SubagentRoleSpec, 'agentName' | 'description' | 'tools' | 'maxTurns' | 'body'>): string {
   return [
     '---',
     `name: ${role.agentName}`,
