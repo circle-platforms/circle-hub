@@ -45,10 +45,21 @@ function lineStarts(text: string) { const out = [0]; for (let i = 0; i < text.le
 const ADDRESS = /\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/y;
 function numberEnd(text: string, start: number) { let at = start; while (white(text[at] ?? '')) at++; ADDRESS.lastIndex = at; if (ADDRESS.test(text)) return null; const first = at; while (text[at] >= '0' && text[at] <= '9') at++; return at > first && POLICY.number_separators.includes(text[at]) ? at + 1 : null; }
 function numberLabel(text: string, start: number) { const end = numberEnd(text, start); if (end === null) return null; let at = start; while (white(text[at] ?? '')) at++; return text.slice(at, end - 1); }
-/** A label stands in brackets, and authors write the full-width ones of a Chinese keyboard as well: with [check1] alone read, two results in one cell behind 【check1】 and 【check2】 were one, and a plan that checked the first of them passed. */
+/**
+ * A label stands in brackets, and authors write the full-width ones of a Chinese keyboard as well: with [check1] alone read, two results in one cell behind 【check1】 and 【check2】 were one, and a plan that checked the first of them passed.
+ * In these a heading such as 【IPv6】 stands too. So a word in them is a label only where the case has it at both ends, behind an action and before an expected result (Counts).
+ */
+type Counts = (open: string, label: string) => boolean;
 const CLOSES: Readonly<Record<string, string>> = { '[': ']', '【': '】' }, OPENS: Readonly<Record<string, string>> = { ']': '[', '】': '【' };
-function leadingLabel(text: string, start: number) { let at = start; while (white(text[at] ?? '')) at++; const close = CLOSES[text[at] ?? '']; if (close === undefined) return null; const end = text.indexOf(close, at + 1); return end >= 0 && ident(text.slice(at + 1, end)) ? { label: text.slice(at + 1, end), end: end + 1 } : null; }
-function trailingLabels(text: string) { const labels: string[] = []; let end = text.length; while (end && white(text[end - 1])) end--; for (let open = OPENS[text[end - 1] ?? '']; open !== undefined; open = OPENS[text[end - 1] ?? '']) { const at = text.lastIndexOf(open, end - 1), label = text.slice(at + 1, end - 1); if (at < 0 || !ident(label)) break; labels.unshift(label); end = at; while (end && white(text[end - 1])) end--; } return { labels, end }; }
+function leadingLabel(text: string, start: number, counts: Counts) { let at = start; while (white(text[at] ?? '')) at++; const close = CLOSES[text[at] ?? '']; if (close === undefined) return null; const end = text.indexOf(close, at + 1); return end >= 0 && ident(text.slice(at + 1, end)) && counts(text[at], text.slice(at + 1, end)) ? { label: text.slice(at + 1, end), end: end + 1 } : null; }
+function trailingLabels(text: string, counts: Counts) { const labels: string[] = []; let end = text.length; while (end && white(text[end - 1])) end--; for (let open = OPENS[text[end - 1] ?? '']; open !== undefined; open = OPENS[text[end - 1] ?? '']) { const at = text.lastIndexOf(open, end - 1), label = text.slice(at + 1, end - 1); if (at < 0 || !ident(label) || !counts(open, label)) break; labels.unshift(label); end = at; while (end && white(text[end - 1])) end--; } return { labels, end }; }
+
+/** Which words in brackets are labels in a case with these texts. */
+function labelsIn(texts: readonly string[]): Counts {
+  const lines = texts.flatMap((text) => text.split('\n')), any: Counts = () => true;
+  const before = new Set(lines.map((line) => leadingLabel(line, 0, any)?.label)), behind = new Set(lines.flatMap((line) => trailingLabels(line, any).labels));
+  return (open, label) => open === '[' || before.has(label) && behind.has(label);
+}
 
 export function rootDocumentId(model: unknown): string {
   const nodes = isRecord(model) && Array.isArray(model.nodes) ? model.nodes.filter(isRecord) : [];
@@ -124,25 +135,26 @@ export function readMindmapCases(input: { model: unknown; sha256?: string; exter
     if (!layout || !POLICY.layouts.includes(layout) || (layout === POLICY.layouts[0] && !allLeaves) || (layout === POLICY.layouts[1] && !allSteps) || (layout === POLICY.layouts[2] && !anyStep)) { missing.push(body.length ? '声明的布局与节点结构不符；作者改 compile_layout 或节点后重读' : '用例节点下没有动作或预期结果；作者在脑图里补节点后重读'); layout = null; }
     const atoms: AuthorAtom[] = [], expectedAtomNodes = new Map<string, { text: string; selector: string | null; declaration?: unknown }>(), sourceRef = (sel: string) => `src:${sha}/kityminder@1/${sel}`;
     let blank = false;
+    const textsOf = (n: any): string[] => [typeof n?.text === 'string' ? n.text : '', ...(Array.isArray(n?.children) ? n.children : []).flatMap((i: number) => textsOf(nodes[i]))], counts = labelsIn(textsOf(node));
     const take = (n: any, kind: AuthorAtom['kind'], after: AuthorAtom[]) => {
       const text = typeof n.text === 'string' ? n.text : '', sel = typeof n.selector === 'string' ? n.selector : '';
       // A node with blanks alone says nothing, and no plan could quote it: where the case has another expected result it asks for none.
       if (kind === 'expectation' && text.length && !/[^ \t\r\n]/.test(text)) { blank = true; return []; }
       if (kind === 'expectation' && !expectedAtomNodes.has(sel)) expectedAtomNodes.set(sel, { text, selector: sel || null, ...(isRecord(n.data) && Object.hasOwn(n.data, 'assertion') ? { declaration: n.data.assertion } : {}) });
       if (!text.length) { missing.push('存在空的用例原句；作者补完整原文'); return []; }
-      const starts = lineStarts(text), cuts = kind === 'intent' ? [0] : kind === 'action' ? ((s) => s.length ? [...new Set([0, ...s])] : starts)(starts.filter((at) => numberEnd(text, at) !== null)) : ((s) => s.length ? [...new Set([0, ...s])] : [0])(starts.filter((at) => leadingLabel(text, at) !== null || numberEnd(text, at) !== null));
+      const starts = lineStarts(text), cuts = kind === 'intent' ? [0] : kind === 'action' ? ((s) => s.length ? [...new Set([0, ...s])] : starts)(starts.filter((at) => numberEnd(text, at) !== null)) : ((s) => s.length ? [...new Set([0, ...s])] : [0])(starts.filter((at) => leadingLabel(text, at, counts) !== null || numberEnd(text, at) !== null));
       const out: AuthorAtom[] = [];
       for (let k = 0; k < cuts.length; k++) {
         const start = cuts[k], end = k + 1 < cuts.length ? cuts[k + 1] : text.length, raw = text.slice(start, end);
         if (!raw.split('').some((ch: string) => !white(ch) && ch !== '\n')) continue;
         let contentStart = start, contentEnd = end;
-        const lead = kind === 'action' ? numberEnd(text, start) : kind === 'expectation' ? (leadingLabel(text, start)?.end ?? numberEnd(text, start)) : null;
+        const lead = kind === 'action' ? numberEnd(text, start) : kind === 'expectation' ? (leadingLabel(text, start, counts)?.end ?? numberEnd(text, start)) : null;
         if (lead !== null && lead !== undefined) contentStart = lead;
         while (contentStart < contentEnd && white(text[contentStart])) contentStart++;
         while (contentEnd > contentStart && (white(text[contentEnd - 1]) || text[contentEnd - 1] === '\n')) contentEnd--;
-        const tail = kind === 'action' ? trailingLabels(text.slice(contentStart, contentEnd)) : null;
+        const tail = kind === 'action' ? trailingLabels(text.slice(contentStart, contentEnd), counts) : null;
         if (tail) contentEnd = contentStart + tail.end;
-        const number = numberLabel(text, start), labels = kind === 'intent' ? [] : kind === 'action' ? [...new Set([...(number ? [number] : []), ...(tail?.labels ?? [])])] : leadingLabel(text, start)?.label ? [leadingLabel(text, start)!.label] : number ? [number] : [];
+        const number = numberLabel(text, start), labels = kind === 'intent' ? [] : kind === 'action' ? [...new Set([...(number ? [number] : []), ...(tail?.labels ?? [])])] : leadingLabel(text, start, counts)?.label ? [leadingLabel(text, start, counts)!.label] : number ? [number] : [];
         const a: AuthorAtom = { id: 'a' + (atoms.length + 1), kind, text: raw, content: text.slice(contentStart, contentEnd), selector: sel, reference: sourceRef(sel), node_id: typeof n.data?.id === 'string' ? n.data.id : null, start, end, labels, explicit_labels: tail?.labels ?? [], number_label: number, after: [] };
         if (kind === 'expectation') {
           const explicit = typeof n.data?.step_ref === 'string' ? n.data.step_ref : null;
