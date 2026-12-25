@@ -28,7 +28,7 @@ test('S12 a case in which the device fails three times at the same check ends as
     const row = rowOf(run, id), text = report(run), book = json(join(delivery(run), 'delivery.json')).unsuccessful_volume.workbooks, { expected, repro, actual, in_force } = row.device_defect;
     assert.deepEqual([caseIn(run, id).excluded, row.status, row.closing, row.closing_label, { expected, repro, actual, in_force }, counted(run, id)], [CLOSING.device_defect, 'failed', 'device_defect', '设备缺陷', FIELDS(id), { runs: 3, failed: 3, not_read: undefined }], JSON.stringify(row));
     assert.equal(caseCause(text, id), CAUSE);
-    for (const words of ['## 设备缺陷', GOOD_EXPECTED, 'synthetic interval was not applied on pool-a ' + id, 'synthetic component is running', '执行了 3 次，其中 3 次在这一处没有通过。', '配置合成的间隔后查看组件。']) assert.ok(text.includes(words), `${words}: ${text}`);
+    for (const words of ['## 设备缺陷', `- 原因：${CAUSE}（没有经过人工确认）`, GOOD_EXPECTED, 'synthetic interval was not applied on pool-a ' + id, 'synthetic component is running', '执行了 3 次，其中 3 次在这一处没有通过。', '配置合成的间隔后查看组件。']) assert.ok(text.includes(words), `${words}: ${text}`);
     assert.doesNotMatch(text + String(run.result.reply), /没有执行 \d|您决定|待/, 'nobody is asked, and a case that ran is none that did not');
     assert.ok(String(run.result.reply).includes(`设备缺陷 1 条：\n- ${id} `), String(run.result.reply));
     if (book) assert.ok(readFileSync(join(delivery(run), book[0].file)).equals(ran), 'the workbook in which it failed, as it ran');

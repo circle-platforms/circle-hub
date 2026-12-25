@@ -580,11 +580,11 @@ export interface CompileBed {
   close(): Promise<void>;
 }
 
-/** The sentence a delivery report has for a case that did not pass: the last cell of its row. Empty where the report has no row for it. */
+/** The sentence a delivery report has for a case that did not pass, without the brackets behind it that say whose word its end is: the third cell of its row. Empty where the report has no row for it. */
 export function caseCause(report: string, autoid: string): string {
   const lines = report.split('\n'), row = lines.find((line) => line.startsWith(`| ${autoid} | `)), own = lines.findIndex((line) => line.startsWith(`### ${autoid} `)), why = '- 原因：';
   // A defect of the device has a part of the report to itself.
-  return row !== undefined ? row.slice(0, -2).split(' | ')[2]! : own < 0 ? '' : lines.slice(own).find((line) => line.startsWith(why))!.slice(why.length);
+  return (row !== undefined ? row.slice(0, -2).split(' | ')[2]! : own < 0 ? '' : lines.slice(own).find((line) => line.startsWith(why))!.slice(why.length)).replace(/（(?:由您认定是设备缺陷|这个结论是手工写入编译记录的|没有经过人工确认)）$/, '');
 }
 
 /** The last line of a printout that is a JSON object, read; null when there is none. */
