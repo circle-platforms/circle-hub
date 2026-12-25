@@ -1491,10 +1491,14 @@ test('one plan that came to no verdict in three runs, one after the other, leave
   assert.deepEqual(state.cases.map((row) => row.unsettled_rounds ?? 0), [0, 1, 0]);
   settle(); await writeFile(join('cases', '02', 'plan', '02.json'), '{"plan":"02 round 2"}');
   state.cases[1]!.unsettled_rounds = 2;
-  await returned('returns-2', [{ item: ids[0], verdict: 'pass' }, { item: ids[1], verdict: 'none' }, { item: ids[2], verdict: 'fail' }]);
+  // The executor stopped in its last run, and says how far it had got.
+  const steps = ['widget on', 'show widget'].map((line) => ({ object: 'dut0', method: 'exec', args: [line], keywords: {} })), begun = (line: string, more = {}) => ({ command_sha256: createHash('sha256').update(line).digest('hex'), ...more });
+  await mkdir(join('cases', '01', 'ready'), { recursive: true });
+  await writeFile(join('cases', '01', 'ready', '01.json'), JSON.stringify({ item: 'doc:01', handling: 'handled', slots: { plan: [{ text: '合成', quotes: [], data: { blocks: [], steps, expects: [], replacements: [] } }] } }));
+  await returned('returns-2', [{ item: ids[0], verdict: 'pass' }, { item: ids[1], verdict: 'inconc', execution_contexts: { checked: false, progress: [begun('widget on', { sent_sha256: 'a', restored_sha256: 'b' }), begun('show widget')] } }, { item: ids[2], verdict: 'fail' }]);
   const out = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
   assert.deepEqual([out.reworked, out.gave_up.map((row) => row.label.slice(0, 2)), state.cases[1]!.stage], [['02'], ['01'], 'excluded']);
-  assert.match(state.cases[1]!.excluded!, /^同一份自动化用例 3 次测试执行都没有得出结论/);
+  assert.match(state.cases[1]!.excluded!, /^同一份自动化用例 3 次测试执行都没有得出结论.*记录到第 2 步“show widget”，这条命令没有发到设备/);
   const other = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'pass' }, { item: c, verdict: 'fail' }]);
   other.state.cases[1]!.unsettled_rounds = 2;
   await rework(other.state, OPENED, 'returns-1', undefined, gates(other.t.run));

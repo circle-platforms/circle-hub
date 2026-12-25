@@ -1,6 +1,7 @@
 // The runs of a case, for the writer of its next plan and for the analysis of its last run (analyst-task.ts). For the writer the last one is given step by step: what was sent, when, and what came back, with the numbers the
 // steps have in the writer's own file. In the drafts of one compile the plan that was sent held up to 26 steps the program had added, and a writer that was told of "step 46"
 // looked for it in a file of 23. Of the runs before that one there is a line each.
+import { createHash } from 'node:crypto';
 import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
 import { searchPattern } from './block-runtime.ts';
 import { rulesSince } from './executor-rules.ts';
@@ -11,6 +12,7 @@ import { quotesSpecification } from './generated/skills/failure-attribution/attr
 import { collapseText } from './length-literals.ts';
 import { numberCheck, numberSaidEnglish } from './number-check.ts';
 import { cutReason, isCutRead } from './repeat-log.ts';
+import { isRecord } from './text.ts';
 import { MISSING_STEP_TRUNCATION_MSG, PRINTED_NOTHING_MSG, type DeviceReturnEvidence, type PlanExpectSummary, type PriorAttributionItem, type PriorPlanSnapshot, type PriorRoundRecord, type StepDeviceExcerpt } from './rework-history.ts';
 
 const COMMAND_CHARS = 220, REPLY_LINES = 30, REPLY_CHARS = 2_600, LINE_CHARS = 260, SECTION_CHARS = 9_000, CAUSE_CHARS = 220, CUT_LINES = 4;
@@ -49,6 +51,21 @@ export function asWritten(plan: PriorPlanSnapshot, findings: readonly string[]):
   const steps = stepsOf(plan), told = [...new Set(findings.flatMap((text) => [...text.matchAll(COUNTED)].flatMap((hit) => ((hit[1] ?? hit[2]!).match(/\d+/g) ?? []).map(Number))))].sort((a, b) => a - b);
   const other = told.flatMap((at) => { const own = steps[at - 1]?.own; return own === undefined || own === null || own === String(at) ? [] : [`${at} is ${plan.isBlocks ? 'the block' : 'step'} ${own} of your file`]; });
   return other.length ? `Its numbers are those of the plan as it was sent: ${other.join(', ')}.` : null;
+}
+
+/**
+ * How far the executor got in a run that has no whole result, by the records it keeps of the managed commands (`progress` of execution_contexts, which the Hub gives of such a run alone): the last one of the case, by its step. `sent`: it went to the
+ * device. `ended`: it came to its end there. `none`: there is no record of the case. Null where the run has none at all, or where they are not of this plan.
+ */
+export type LastManaged = { step: RunStep; sent: boolean; ended: boolean } | 'none';
+export function lastManaged(plan: PriorPlanSnapshot, contexts: unknown): LastManaged | null {
+  const progress: unknown = isRecord(contexts) ? contexts.progress : undefined;
+  if (!Array.isArray(progress)) return null;
+  const steps = stepsOf(plan), digests = steps.map(({ line }) => createHash('sha256').update(line).digest('hex'));
+  let at = -1;
+  for (const row of progress) { at = digests.indexOf(isRecord(row) ? String(row.command_sha256) : '', at + 1); if (at < 0) return null; }
+  const last: unknown = progress.at(-1);
+  return isRecord(last) ? { step: steps[at]!, sent: typeof last.sent_sha256 === 'string', ended: typeof last.restored_sha256 === 'string' } : 'none';
 }
 
 const STEP_LINE = /^(\d{4}-\d\d-\d\d) (\d\d):(\d\d):(\d\d)\S* #{3,}\s+step(\d+):/;

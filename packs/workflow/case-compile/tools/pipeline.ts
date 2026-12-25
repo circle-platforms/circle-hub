@@ -39,7 +39,7 @@ import { absentNote } from '../functions/output-trial.ts';
 import { checksOfRun, isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { gather, isAmong, isPlan, ownFile, planDigest, planText, spread, wholeBytes } from '../functions/plan-files.ts';
 import { extractPriorDeviceRejections, parsePriorPlanSnapshot, rejectedAdaptations, type PriorDeviceRejection } from '../functions/rework-history.ts';
-import { asWritten, type RefusedPass } from '../functions/last-round.ts';
+import { asWritten, lastManaged, type RefusedPass } from '../functions/last-round.ts';
 import { authoredWords, endsForConflict, planOriginal, reworkConflicts } from '../functions/rework-conflicts.ts';
 import { canonicalPath, commandPath, policyOf } from '../functions/authoring-brief.ts';
 import { readBriefCommands, readKnowledge } from './authoring-brief.ts';
@@ -2982,7 +2982,7 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
     restored.push(c); gaveUp.splice(gaveUp.indexOf(c), 1); ran.delete(c.autoid);
     if (c.passed_before !== undefined) c.passed_in = c.passed_before;
   }
-  for (const c of gaveUp) c.gave_up = leaves.get(c) ?? (spent(usedRounds(c)) ? roundsUsedUp(c, verdictLabel(verdictOf(c))) : spent(c.unsent_rounds) ? `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备` : spent(c.misread_rounds) ? `测试执行 ${c.misread_rounds} 次，检查读到的是别的主机命令的输出，没有得到这条用例自己的结果` : noConclusion(c, rows.get(c.autoid)));
+  for (const c of gaveUp) c.gave_up = leaves.get(c) ?? (spent(usedRounds(c)) ? roundsUsedUp(c, verdictLabel(verdictOf(c))) : spent(c.unsent_rounds) ? `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备` : spent(c.misread_rounds) ? `测试执行 ${c.misread_rounds} 次，检查读到的是别的主机命令的输出，没有得到这条用例自己的结果` : await noConclusion(c, rows.get(c.autoid)));
   // Somebody had closed it as a defect of the device, and what has run since does not settle it: his closing stands, with what the runs show.
   for (const c of gaveUp) { const shown = leftAsDefect(leaves.get(c)) ? ways.get(c)?.defect ?? ranAgain.get(c)?.closed?.defect : undefined; if (shown) c.device_defect = shown; }
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
@@ -3117,7 +3117,11 @@ async function refusedCases(state: PipelineState, path: string): Promise<Map<Cas
 }
 
 /** Why a case leaves whose plan ran three times without a conclusion: of 60 real reruns after such a run 52 came to none again, and the two that passed did so at the third. */
-const noConclusion = (c: CaseState, row: Record<string, unknown> | undefined): string => `同一份自动化用例 ${c.unsettled_rounds} 次测试执行都没有得出结论，${row !== undefined && isUnproven(row) ? 'Hub 没能证实最后一次的结果；请管理员检查后' : '执行器没有交齐判定要的结果；执行器更新后'}再编译这一条`;
+async function noConclusion(c: CaseState, row: Record<string, unknown> | undefined): Promise<string> {
+  const ran = row?.execution_contexts === undefined ? null : await readJson(readyFile(c)).catch(() => null), last = isRecord(ran) ? lastManaged(parsePriorPlanSnapshot(ran, new Set()), row!.execution_contexts) : null;
+  const at = last === null ? '' : last === 'none' ? '（最后一次执行里没有这条用例的命令记录）' : `（最后一次执行记录到第 ${last.step.at} 步“${last.step.line.slice(0, 120)}”，这条命令${!last.sent ? '没有发到设备' : last.ended ? '已经执行完' : '发到了设备，没有执行完的记录'}）`;
+  return `同一份自动化用例 ${c.unsettled_rounds} 次测试执行都没有得出结论，${row !== undefined && isUnproven(row) ? 'Hub 没能证实最后一次的结果；请管理员检查后' : `执行器没有交齐判定要的结果${at}；执行器更新后`}再编译这一条`;
+}
 
 export async function reopen(state: PipelineState, open: Record<string, unknown>, refusedFile: string | undefined, g: Gates): Promise<Step> {
   if (state.volume?.result) throw new CallFailure('invalid_parameters', `交付用的测试执行已经结束，不再重开`, '直接组装交付目录');
@@ -3150,7 +3154,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const toRun = here.filter((c) => !passedNow.has(c) && !failedNow.includes(c)), silent = state.volume ? [] : toRun.filter((c) => ran.has(c.autoid) && !hadNoTurn(ran.get(c.autoid)!.row));
   for (const c of silent) c.unsettled_rounds = (c.unsettled_rounds ?? 0) + 1;
   const spent = silent.filter((c) => c.unsettled_rounds! >= MAX_ROUNDS), members = toRun.filter((c) => !spent.includes(c));
-  for (const c of spent) c.gave_up = noConclusion(c, ran.get(c.autoid)?.row);
+  for (const c of spent) c.gave_up = await noConclusion(c, ran.get(c.autoid)?.row);
   const out = state.cases.filter((c) => c.stage === 'stopped' && !sentBack.includes(c) || spent.includes(c)), ready = state.cases.filter((c) => c.stage === 'ready' && !spent.includes(c));
   const why = (c: CaseState): string => (spent.includes(c) ? c.gave_up! : stopWords(c.stop_kind, c.stopped)), list = (rows: readonly CaseState[]): string => rows.map((c) => c.k).join('、');
   const spentSaid = spent.length ? `${spent.length} 条 ${MAX_ROUNDS} 次测试执行都没有得出结论，不再执行（${list(spent)}）` : '', halted = [...out, ...sentBack].filter((c) => !spent.includes(c));

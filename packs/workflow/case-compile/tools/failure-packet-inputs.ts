@@ -12,6 +12,7 @@ import type { AnalysedRun, AskedCommand } from '../functions/analyst-task.ts';
 import { commandPath, nodeBlock, policyOf, type BriefKnowledge } from '../functions/authoring-brief.ts';
 import { plansIn, readPlaces } from '../functions/device-runs.ts';
 import type { DeviceCall } from '../functions/packet-facts.ts';
+import { lastManaged } from '../functions/last-round.ts';
 import { callName, extractCaseDeviceEvidence, parsePriorPlanSnapshot, scriptHost, type DeviceReturnEvidence, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
 import { deviceLineOf, hostShellOf } from '../functions/profile.ts';
@@ -134,7 +135,9 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const rejected = [...rejections('syntax_rejected'), ...rejections('execution_refused')];
   // Both lists are read from the device sessions, the refusals by the markers that the rules of the executor name: the index has neither where there was nothing to read.
   const notLookedFor = !Array.isArray(row.syntax_rejected) ? 'Not known: no device session of this case was returned, and they are read from the sessions.' : !Array.isArray(row.execution_refused) ? 'No rejected line. Whether a command was refused is not known: the markers of a refusal, which the rules of the executor name, were not at hand.' : undefined;
+  const last = snapshot === null ? null : lastManaged(snapshot, row.execution_contexts);
   const reported = 'the executor reported pass, and ', basis = [
+    ...(last === null ? [] : [`the executor did not hand in a whole result; it keeps a record of each command that it sends with a context, and ${last === 'none' ? 'has none of this case' : `the last one of this case is that of ${last.step.own === null ? 'a step that the program added' : `step ${last.step.own}`}, which ${!last.sent ? 'was not sent' : last.ended ? 'was sent and came to its end' : 'was sent, with no record of its end'}`}`]),
     ...(isRecord(row.execution_contexts) && row.execution_contexts.observed === 'fail' ? ['the criteria the plan binds do not hold as the executor measured them, by its records in the sessions below', `the partition and the identity of every managed step were ${row.execution_contexts.checked === true ? '' : 'not '}proved`] : []),
     ...(row.verdict === 'fail' && rejected.length ? [`the device rejected or refused ${rejected.length} command(s), listed below`] : []),
     ...(isRecord(row.pass_review) ? [`${reported}its log has a marker of a failure: ${String(row.pass_review.line)}`] : []),

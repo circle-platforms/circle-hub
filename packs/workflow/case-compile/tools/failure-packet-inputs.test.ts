@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -83,6 +84,13 @@ test('a verdict without a failed check says what it rests on, and the commands t
   // A managed run: its log has the digests of the lines of the framework, and marks no check.
   const digests = ['#######   begin case: 990000000000000001', `framework bytes=258 sha256=${'a'.repeat(64)}`, '#######   end case: 990000000000000001', ''].join('\n');
   assert.deepEqual(await said({ execution_contexts: { checked: true }, runner_verdict: 'fail' }, digests), { basis: undefined, taken: [], open: true });
+  // Where the executor stopped in the middle there is no receipt, and the Hub gives its records of the commands it had begun.
+  const began = { command_sha256: createHash('sha256').update('widget on "w1"').digest('hex'), started_sha256: 'b'.repeat(64) }, sent = { sent_sha256: 'c'.repeat(64) }, stopped = async (...progress: unknown[]) => (await said({ verdict: 'inconc', execution_contexts: { checked: false, progress } }, digests)).basis;
+  assert.match((await stopped(began))!, /is that of step 1, which was not sent$/);
+  assert.match((await stopped({ ...began, ...sent }))!, /is that of step 1, which was sent, with no record of its end$/);
+  assert.match((await stopped({ ...began, ...sent, restored_sha256: 'd'.repeat(64) }))!, /is that of step 1, which was sent and came to its end$/);
+  assert.match((await stopped())!, /has none of this case$/);
+  assert.equal(await stopped({ ...began, command_sha256: 'e'.repeat(64) }), undefined, 'the records are not of this plan');
   assert.deepEqual(await said({ execution_refused: [refusal] }), { basis: 'the device rejected or refused 1 command(s), listed below', taken: ['- The device refused: widget on "w1" (it said no room)', '- In the command of widget on "w1" a name has 71 characters: wwww...xxxx'] });
   assert.equal((await said({ execution_contexts: { checked: true, observed: 'fail' } })).basis, 'the criteria the plan binds do not hold as the executor measured them, by its records in the sessions below; the partition and the identity of every managed step were proved');
   assert.equal((await said({ verdict: 'inconc', pass_review: { where: 'log.txt', line: 'Traceback' }, misread: ['STATUS 200'] })).basis, 'the executor reported pass, and its log has a marker of a failure: Traceback; the executor reported pass, and a check that passed was given the reply to another command: STATUS 200');
