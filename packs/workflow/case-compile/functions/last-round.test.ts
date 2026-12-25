@@ -113,10 +113,10 @@ test('an analysis of an earlier round that is cut names its file, and one that i
 });
 
 test('where the runner counts its steps in another way no second is given, and a block is named by its id', () => {
-  const block = (id: string, kind: string, commandText: string, more: Rows = {}) => ({ id, kind, object: 'SEAT_0', method: 'cmd_enable', commandText, summary: '', ...more }), blocks = [block('look', 'CAPTURE', 'show widget'), block('pick', 'SELECT_CELL', ''), block('ask', 'OBSERVE_ASSERT', 'show widget w1')];
-  const run = (log: string): string[] => lastRoundLines({ log, record: record({ isBlocks: true, blocks, expects: [{ index: 1, text: 'up', output: 'ask', summary: '' }] }, {}) });
-  assert.deepEqual(run([at(1, 2), at(2, 3), at(3, 5)].join('\n')).filter((line) => /^(look|pick|ask) /.test(line)), ['look  0 s  SEAT_0.cmd_enable: show widget', 'pick  1 s  a cell of a kept output', 'ask  2 s  SEAT_0.cmd_enable: show widget w1'], 'the runner checks each cell it takes');
-  assert.deepEqual(run([at(1, 2), at(3, 9)].join('\n')).filter((line) => /^(look|pick|ask) /.test(line)), ['look  SEAT_0.cmd_enable: show widget', 'pick  a cell of a kept output', 'ask  SEAT_0.cmd_enable: show widget w1']);
+  const block = (id: string, kind: string, commandText: string, more: Rows = {}) => ({ id, kind, object: 'SEAT_0', method: 'cmd_enable', commandText, summary: '', ...more }), blocks = [block('look', 'CAPTURE', 'show widget'), block('pick', 'SELECT_CELL', '', { summary: '[block 2] pick:SELECT_CELL SEAT_0.table_cell() from="look" table={"separator":"|","columns":3} column=2 select={"row":1}' }), block('ask', 'OBSERVE_ASSERT', 'show widget w1')];
+  const run = (log: string): string[] => lastRoundLines({ log, record: record({ isBlocks: true, blocks, expects: [{ index: 1, text: 'up', output: 'ask', summary: '' }] }, {}) }), cell = 'from="look" table={"separator":"|","columns":3} column=2 select={"row":1}';
+  assert.deepEqual(run([at(1, 2), at(2, 3), at(3, 5)].join('\n')).filter((line) => /^(look|pick|ask) /.test(line)), ['look  0 s  SEAT_0.cmd_enable: show widget', `pick  1 s  a cell of a kept output, ${cell}`, 'ask  2 s  SEAT_0.cmd_enable: show widget w1'], 'the runner checks each cell it takes');
+  assert.deepEqual(run([at(1, 2), at(3, 9)].join('\n')).filter((line) => /^(look|pick|ask) /.test(line)), ['look  SEAT_0.cmd_enable: show widget', `pick  a cell of a kept output, ${cell}`, 'ask  SEAT_0.cmd_enable: show widget w1']);
 });
 
 test('a cell that was not taken is told by what the plan asked for and by the rule of the field list, not by the words of the runner alone', () => {

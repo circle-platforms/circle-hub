@@ -197,7 +197,7 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun, head?: string): { l
       const at = times.get(step.at), excerpt = placed[n];
       // A command to a test host stands as it was sent. With its blanks pressed into one, a script that a plan writes line by line had no indentation and looked as if it could not run: 164 of 1,875 such commands have blanks in a row.
       const { object = '', method = '' } = (plan!.isBlocks ? plan!.blocks : plan!.steps)[step.at - 1]!, line = withoutPacked(step.line), what = step.file !== null ? `file ${step.file}` : run.onHost?.(object, method) ? collapseText(line).text : clipMiddle(collapseText(oneLine(line)).text, COMMAND_CHARS);
-      out.push(`${step.own}  ${at === undefined ? '' : `${at} s  `}${step.cell !== null ? 'a cell of a kept output' : step.wait ? 'wait' : `${step.call}: ${what}`}`, ...(under.get(step.at - 1) ?? (step.file === null ? [] : ['    Its text is not here: the plan sent it compressed.'])));
+      out.push(`${step.own}  ${at === undefined ? '' : `${at} s  `}${step.cell !== null ? `a cell of a kept output, ${step.cell}` : step.wait ? 'wait' : `${step.call}: ${what}`}`, ...(under.get(step.at - 1) ?? (step.file === null ? [] : ['    Its text is not here: the plan sent it compressed.'])));
       const session = excerpt?.sessionName === undefined ? undefined : rowsOf.get(excerpt.sessionName);
       // The program has the command of such a step sent again until one output has all that its checks look for (repeat-read.ts).
       const again = excerpt?.again, reads = again?.rows ?? [], stood = again && again.end !== 'found' ? waitNumbers(step.checks.map((check) => ({ ...check, text: check.text || check.quoteText || '' }))) : [];

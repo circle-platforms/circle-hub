@@ -200,7 +200,7 @@ export function lastRoundLines({ record, log, sessions = {}, another = false, si
         if (step.own === null) continue;
         const at = times.get(step.at), excerpt = excerptOf(step, evidence.stepExcerpts, plan!.isBlocks);
         const what = step.file !== null ? `file ${step.file}` : commandText(step.line);
-        const rows = [`${step.own}  ${at === undefined ? '' : `${at} s  `}${step.cell !== null ? 'a cell of a kept output' : step.wait ? 'wait' : `${step.call}: ${what}`}`];
+        const rows = [`${step.own}  ${at === undefined ? '' : `${at} s  `}${step.cell !== null ? `a cell of a kept output, ${step.cell}` : step.wait ? 'wait' : `${step.call}: ${what}`}`];
         if (excerpt?.found) {
           const reply = replyOf(excerpt), key = `${step.call} ${step.line}`, same = reply.length > 1 ? before.find((one) => one.reply.join('\n') === reply.join('\n')) : undefined;
           const had = same ?? before.findLast((one) => one.key === key), fresh = had ? reply.filter((line) => !had.reply.includes(line)) : reply;
