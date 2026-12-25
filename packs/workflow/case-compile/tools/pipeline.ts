@@ -3505,6 +3505,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const unsettled = new Set<CaseState>();
   // People read these closings in the words of today, whatever version wrote them.
   for (const c of waiting) if (leftForConflict(c.excluded)) c.excluded = CLOSING.author_conflict; else if (leftAsUnsupported(c.excluded)) c.excluded = CLOSING.unsupported;
+  // The versions up to 3.44.1 wrote of used up rounds without the name of that end, and people closed cases in words of their own. The rounds that tell it begin anew below, and the closing can stand through that.
+  for (const c of state.cases) if (c.stage === 'excluded' && c.gave_up !== undefined && c.gave_up === c.excluded && usedRounds(c) >= MAX_ROUNDS && !settledAs(c.excluded) && !c.excluded.startsWith(CLOSING.authoring_failure)) c.excluded = c.gave_up = `${CLOSING.authoring_failure}：${c.excluded}`;
   for (const c of waiting) if (leftForConflict(c.excluded) && !ruled.has(c)) {
     const last = await lastFailedRun(state, c);
     if (last?.notes === undefined) continue;

@@ -84,8 +84,8 @@
     },
     {
       "path": "agents/plan-fault-reader.md",
-      "sha256": "6e9fddd61c1f9a54e5fdc92c6a3ef34627dade5de677d4cbe08f7acc5d2071f7",
-      "size": 2179
+      "sha256": "6c9c8589dfa83af5e0c296a14d8efb288f775be199d4e2ca6171dd25989afd18",
+      "size": 2526
     },
     {
       "path": "checks.json",
@@ -814,8 +814,8 @@
     },
     {
       "path": "functions/plan-fault.ts",
-      "sha256": "ac2a8ab8f0e90d0b70e1c16fc03d471237e457a21478abcda5e474bf31e9241b",
-      "size": 9832
+      "sha256": "5473f6b31b1f294f491ac4bb1a84b1bbcff8a5ad21cfb5398877a09bd8022865",
+      "size": 10785
     },
     {
       "path": "functions/plan-files.ts",
@@ -1689,8 +1689,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "f2634ae1403bed93176d423f1e731c2873dd1f403816b775bdd542ac2cf61bc2",
-      "size": 424478
+      "sha256": "4a532594e29c31872a7893a3e8e87fd2f9acd2c7da745bec0c4f9d56af888e92",
+      "size": 424989
     },
     {
       "path": "tools/plan-fields.md",

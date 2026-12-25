@@ -5198,7 +5198,7 @@ const checkedAgain = (run: RunTool, refuses: (plan: string) => Record<string, un
   for (const row of parsed.carried) row.fidelity = 'stripped';
   return { ...out, stdout: JSON.stringify(parsed) };
 };
-const CLOSED = '测试执行 3 轮仍未通过（最后一轮判定：未通过）', BY_HAND = '设备缺陷：同一份自动化用例执行 10 次，3 次没有转发。';
+const CLOSED = '测试执行 3 轮仍未通过（最后一轮判定：未通过）', BY_HAND = '设备缺陷：同一份自动化用例执行 10 次，3 次没有转发。', usedUp = (words: string): string => `${CLOSING.authoring_failure}：${words}`;
 /** A compile whose case 01 is out with this closing, and the renewal of it. */
 async function closedCase(runs: RanOnce[], excluded: string, more: Partial<CaseState> = {}, tool = (run: RunTool): RunTool => run) {
   const made = await found(runs);
@@ -5210,13 +5210,13 @@ const OLD: RanOnce = { asked: false };
 
 test('at a renewal the plan of a case that an earlier version had closed after an analysis laid its last failure on the device runs once as it is, and what the new analysis says decides', async () => {
   const used = { gave_up: CLOSED, device_rounds: 3 }, one = await closedCase([OLD, OLD, OLD], CLOSED, used);
-  assert.deepEqual([one.b.stage, one.b.again, one.b.gave_up, one.planOf(), one.written(), one.step.runs_again], ['ready', { closed: { why: CLOSED, gave_up: CLOSED }, spent: CLOSED }, undefined, one.plan, [], someOf(1)]);
+  assert.deepEqual([one.b.stage, one.b.again, one.b.gave_up, one.planOf(), one.written(), one.step.runs_again], ['ready', { closed: { why: usedUp(CLOSED), gave_up: usedUp(CLOSED) }, spent: usedUp(CLOSED) }, undefined, one.plan, [], someOf(1)]);
   await one.back({});
   assert.deepEqual([one.b.excluded, one.b.device_defect?.runs, one.b.device_defect?.failed, one.written()], [CLOSING.device_defect, 4, 4, []], 'with all three quotes the older failures at the check count too');
-  // Its rounds are used up: no writer gets it, and the closing stands in the words that it had.
+  // Its rounds are used up: no writer gets it, and the closing stands.
   for (const [run, why] of [[{ in_force: null }, 'nothing shows the function at work'], [{ attribution: 'producer_error', shows: 'state odd' }, 'the plan is at fault'], [{ noted: false }, 'no analysis']] as Array<[RanOnce, string]>) {
     const other = await closedCase([OLD], CLOSED, used); await other.back(run);
-    assert.deepEqual([other.b.stage, other.b.excluded, other.b.gave_up, other.b.again, other.written()], ['excluded', CLOSED, CLOSED, undefined, []], why);
+    assert.deepEqual([other.b.stage, other.b.excluded, other.b.gave_up, other.b.again, other.written()], ['excluded', usedUp(CLOSED), usedUp(CLOSED), undefined, []], why);
   }
   const passes = await closedCase([OLD], CLOSED, used);
   for (const again of [true, true, true, false]) { await passes.back({ passes: true }); assert.equal(passes.b.again !== undefined, again); }
@@ -5261,15 +5261,15 @@ test('a closing as not supported stands through a renewal where what is on recor
 test('a case that somebody closed although its later plan had passed comes back with the plan that failed, whatever the words of the closing are, and without a writer where its rounds are used up', async () => {
   const words = '测试执行 3 轮未通过（最后一轮判定：未通过）；后来通过的那一份没有测到这一点', LATER: RanOnce = { sends: 'widget cache on', passes: true };
   const one = await closedCase([OLD, OLD, LATER], words, { gave_up: words, device_rounds: 3 }), failed = readFileSync(join('round-2', 'plans-1', '01.json'), 'utf8');
-  assert.deepEqual([one.b.stage, one.b.again, one.planOf(), one.written(), one.step.runs_again], ['ready', { closed: { why: words, gave_up: words }, spent: words }, failed, [], someOf(1)]);
+  assert.deepEqual([one.b.stage, one.b.again, one.planOf(), one.written(), one.step.runs_again], ['ready', { closed: { why: usedUp(words), gave_up: usedUp(words) }, spent: usedUp(words) }, failed, [], someOf(1)]);
   await one.back({});
   assert.deepEqual([one.b.excluded, one.b.device_defect?.runs, one.b.device_defect?.failed, one.written()], [CLOSING.device_defect, 3, 3, []]);
   const other = await closedCase([OLD, LATER], words, { gave_up: words, device_rounds: 3 });
   await other.back({ attribution: 'producer_error', shows: 'state odd' });
-  assert.deepEqual([other.b.stage, other.b.excluded, other.b.gave_up, other.written()], ['excluded', words, words, []]);
+  assert.deepEqual([other.b.stage, other.b.excluded, other.b.gave_up, other.written()], ['excluded', usedUp(words), usedUp(words), []], 'and the report has it among those without a solution, also when the rounds are counted anew');
   // Two more of them: the user had decided that the plan does not count, and no failure was one of the device. There is no plan to run, and the closing stands through one renewal after the other.
   const held = await closedCase([{ attribution: 'producer_error' }, LATER], words, { gave_up: words, device_rounds: 3 });
-  for (const step of [held.step, cameOf(await renew(held.state, writtenOpen(held.state), {}, gates(held.t.run)))]) assert.deepEqual([held.b.stage, held.b.excluded, held.b.gave_up, held.b.again, held.written(), step.runs_again, step.closing_stands], ['excluded', words, words, undefined, [], undefined, someOf(1)]);
+  for (const step of [held.step, cameOf(await renew(held.state, writtenOpen(held.state), {}, gates(held.t.run)))]) assert.deepEqual([held.b.stage, held.b.excluded, held.b.gave_up, held.b.again, held.written(), step.runs_again, step.closing_stands], ['excluded', usedUp(words), usedUp(words), undefined, [], undefined, someOf(1)]);
   await writeFile('scope.md', `# 使用者原话，由主会话记录\n\n## 用例 ${held.b.autoid}\n\n用户决定：再编写一次。\n`);
   await renew(held.state, writtenOpen(held.state), {}, gates(held.t.run));
   assert.notEqual(held.b.stage, 'excluded', 'a decision of the user brings it back');
@@ -5293,7 +5293,7 @@ test('where the plan of such a case cannot run the closing stands, nobody writes
   const problem = { problems: [{ code: 'synthetic_rule', pointer: '/steps/0', message: 'synthetic: a rule that is newer than the plan' }] };
   for (const [closing, more] of [[CLOSED, { gave_up: CLOSED, device_rounds: 3 }], [BY_HAND, { device_defect: { expected: '合成', actual: '合成', repro: '合成', runs: 10, failed: 3, returns: 'returns-1', plan: 'plans-1/01.json' } }]] as const) {
     const { b, step, written } = await closedCase([OLD], closing, structuredClone(more), (run) => checkedAgain(run, (plan) => (plan.includes('widget on') ? problem : undefined)));
-    assert.deepEqual([b.stage, b.excluded, b.not_again, b.again, b.gave_up, b.device_defect, written(), step.runs_again, step.closing_stands], ['excluded', closing, 'plan_refused', undefined, 'gave_up' in more ? CLOSED : undefined, 'device_defect' in more ? more.device_defect : undefined, [], undefined, someOf(1)]);
+    assert.deepEqual([b.stage, b.excluded, b.not_again, b.again, b.gave_up, b.device_defect, written(), step.runs_again, step.closing_stands], ['excluded', closing === CLOSED ? usedUp(CLOSED) : closing, 'plan_refused', undefined, 'gave_up' in more ? usedUp(CLOSED) : undefined, 'device_defect' in more ? more.device_defect : undefined, [], undefined, someOf(1)]);
   }
 });
 

@@ -1,6 +1,7 @@
 // The last question before a case ends as a defect of the device (functions/device-defect.ts): whether its plan has a fault of its own, for which its checks fail on a device that does everything right, too. One reader is asked, once for each plan, and is
 // told nothing of what an analysis found: he reads the plan, its runs and the documents (renderPlanFaultTask of analyst-task.ts). Where he names a fault, and the program finds the lines that he quotes, that takes the place of the finding, and the case
-// goes on as one whose plan is at fault. Everything else that he says is that he found none. The texts here were measured with the real model on plans that were at fault and on plans that were not (2026-12-25).
+// goes on as one whose plan is at fault. Everything else that he says is that he found none. The texts here were measured with the real model on plans that a device had failed and on plans that were at fault (2026-12-25): none of
+// the first was talked down. There the folder of the reader had nothing but the task and its files, and the headings of the log had not the words of the writer.
 import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -27,29 +28,29 @@ Your task file has what the author of the test case wrote, each step as it was s
 
 ## The plan
 
-The words that the task file gives as the author's are right. They speak of a device that is set up for what they ask, and of real clients and servers. A model made the plan from them. What the author did not write is the model's own and can be wrong: a command, a value, an address, the order and the moment of the steps, each line of the clients, servers and scripts that it puts on the test hosts, and the text or the number that a check looks for.
+The words that the task file gives as the author's are right, and the expected result counts as the author wrote it. They speak of a device that is set up for what they ask, and of real clients and servers. A model made the plan from them. What the author did not write is the model's own and can be wrong: a command, a value, an address, the order and the moment of the steps, each line of the clients, servers and scripts that it puts on the test hosts, and the text or the number that a check looks for.
 
 ## A device that does everything right
 
-For exactly what the plan sent, it gives what the author's words, the locked manual with its examples, the command tree, the bound specification and the standards of the protocols ask for. Where these leave room, every output within it is right, also one that a check does not take.
+For exactly what the plan sent, it gives what the author's words, the locked manual with its examples, the command tree, the bound specification and the standards of the protocols say. An output that a document or a standard describes for it is right, also where a check looks for something else. Where the documents and the standards say nothing, the author's expected result holds.
 
 ## A fault of the plan
 
-Where a device that does everything right can have given the output at the failed checks, the plan has a fault, and lines of the plan or of its outputs show it:
+Where a device that does everything right can have given the output at every failed check, the plan has a fault. The fault goes against the author's words, a document, a standard or what real clients and servers do, and lines of the plan or of its outputs show it:
 
 - A step is missing, or a step does not do what the author asks for.
 - A client, a server or a script of the plan does something that the standard of its protocol does not allow, or that a real one does not do.
-- A check looks for something that the device does not have to give there, or not yet.
+- A check looks for something that the author did not write and that the device does not have to give there, or not yet.
 
-Where the author's words, a document or a standard rule that output out, the device did wrong and the plan has no fault. That a plan could be written in another way is no fault.`,
+Where the author's words, a document or a standard rule out the output at one failed check, the device did wrong and the plan has no fault. That another plan could bring this device to the expected result is no fault of this plan.`,
 };
 export const PLAN_FAULT_QUESTION = 'Can a device that does everything right have given this output to this plan? If it can, name the fault of the plan.';
 export const PLAN_FAULT_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['step', 'lines', 'why', 'root_cause'],
   properties: {
-    step: { type: ['string', 'null'], description: 'The name of the step at fault, as the task file shows it. For a missing step, the one it has to come before. null where the plan has no fault.' },
-    lines: { type: 'array', items: { type: 'string' }, description: 'The lines that show the fault, each copied word for word from the plan or from the output of a run. A program looks for them there, and a fault whose lines it does not find does not count. Empty where the plan has no fault.' },
-    why: { type: 'string', description: 'In English, for the model that writes the plan again. With a fault: what is wrong, and why a device that does everything right can give this output to it. Without one: the words of the author, of a document or of a standard that rule out the output at the failed checks, for exactly what the plan sent.' },
+    step: { type: ['string', 'null'], description: 'The name of the step at fault: the first word of its line in the task file, and nothing else. For a missing step, the name of the one it has to come before. null where the plan has no fault.' },
+    lines: { type: 'array', items: { type: 'string' }, description: 'The lines of the plan or of the output of a run that show the fault, each copied word for word. A program looks for them there, and a fault whose lines it does not find does not count. Words of a document stand in why, not here. Empty where the plan has no fault.' },
+    why: { type: 'string', description: 'In English, for the model that writes the plan again. With a fault: what is wrong in the plan, the words that it goes against, and why a device that does everything right can give the output at every failed check. Without one: the words of the author, of a document or of a standard that rule out the output at a failed check, for exactly what the plan sent.' },
     root_cause: { type: 'string', maxLength: 80, description: 'With a fault, for the user: one short Chinese sentence, of about 30 characters, that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there. Empty where the plan has no fault.' },
   },
 } as const;
@@ -70,12 +71,14 @@ function bare(line: string): { text: string; check?: true } {
   if (check) try { return { text: oneLine(String(JSON.parse(check[1]!))), check: true }; } catch { /* It is no check, and stands as it is. */ }
   return { text: oneLine(said) };
 }
+/** The same in the form of a text and not of a file, in which a quotation mark has a sign before it. */
+const unescaped = (text: string): string => text.replaceAll('\\"', '"').replaceAll('\\\\', '\\');
 /** Keeps an answer. `runs`: those of the plan, the last failed one last; `outputs`: what came back in them; `author`: what the author wrote. A name that the program does not find among the steps, and a quote that it finds nowhere, is an answer without a fault. */
 export async function keepFault(c: Case, answer: unknown, { runs, outputs, author }: { runs: readonly Run[]; outputs: readonly string[]; author: readonly string[] }): Promise<PlanFault> {
   const { steps, plan, work } = runs.at(-1)!, sent: unknown = JSON.parse(await readFile(plan, 'utf8')), said = isRecord(answer) ? answer : {}, text = (key: string): string => (typeof said[key] === 'string' ? said[key].trim() : '');
-  const name = text('step').replace(/^step\s+/i, ''), step = steps.find((one) => name !== '' && (one.own ?? one.name) === name);
+  const name = (text('step').replace(/^step\s+/i, '').split(/\s+/)[0] ?? '').replace(/[:,]+$/, ''), step = steps.find((one) => name !== '' && (one.own ?? one.name) === name);
   const all = [...strings(sent), JSON.stringify(sent), ...(parsePriorPlanSnapshot(sent, new Set(), 'the plan that ran').texts ?? []).map((one) => one.text), ...steps.flatMap((one) => [one.line, ...one.checks.map(saysOf)]), ...outputs].map(oneLine);
-  const lines = (Array.isArray(said.lines) ? said.lines : []).filter((line): line is string => typeof line === 'string' && (({ text: own, check }) => (check || own.length > 3) && all.some((one) => one.includes(own)))(bare(line)));
+  const lines = (Array.isArray(said.lines) ? said.lines : []).filter((line): line is string => typeof line === 'string' && (({ text: own, check }) => (check || own.length > 3) && all.some((one) => one.includes(own) || one.includes(unescaped(own))))(bare(line)));
   // The user reads the sentence in the report, and a word of the compile's own workings says nothing there.
   const sentence = text('root_cause'), readable = /\p{Script=Han}/u.test(sentence) && !ownWordsOf(sentence, author).length;
   const fault: PlanFault = { work: digest(work), ...(step && lines.length ? { step: step.own ?? step.name, lines, why: text('why'), root_cause: readable ? sentence : UNSAID } : { why: text('why') }) };
