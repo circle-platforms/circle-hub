@@ -27,7 +27,7 @@ import { isRecord, markers, readObjectByRef, type Outcome, opened } from './text
 import { parseRuntimeContract, runtimeMethod, type ParsedRuntimeContract, type RuntimeContract } from './runtime-contract.ts';
 import { parseProfile, allowedCall, type ParsedProfile, type RuntimeProfile } from './profile.ts';
 import { parseManifest, addressKey, addressRanges, type ManifestBed, type ParsedManifest } from './manifest.ts';
-import { bedFacts, hostReaches, inBlindSegment, interfacesOf, namesBedNetwork, readAddress, serviceFacts, triggerTypesOf, type LeaseRow } from './bed.ts';
+import { hostReaches, inBlindSegment, interfacesOf, namesBedNetwork, readAddress, runAddresses, serviceFacts, triggerTypesOf, type LeaseRow } from './bed.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
 import { bindArguments, hasBalancedCommandText, hasSingleLineValue, hostProgramLine } from './binding.ts';
 import { readonlyLinuxRefusal } from './readonly-linux.ts';
@@ -211,9 +211,9 @@ const ONE_TO_ONE = 'a replacement has to map one address to one address of the s
 const UNREACHABLE = 'the environment cannot be reached, and this workbook will not run its test.', BLIND = 'The address is on a blind segment, one without a trigger device';
 /** The two texts on an address that nobody has. unwritten: it is not the author's either. */
 function unownedAddress(s: CheckSubject, bed: ManifestBed, address: string, unwritten: boolean): [statement: string, english: string] {
-  const own = addressRanges(bedFacts(bed, undefined, { entries: s.leases, now: s.now }).segments.flatMap((segment) => segment.case_addresses ?? [])), some = own.length > 0, registered = s.profile!.case_addresses !== undefined;
-  return [`测试环境里没有机器使用地址 ${address}，它不是本次运行可以给虚拟服务和浮动 IP 用的地址（${some ? listed(own) : registered ? '测试环境登记的这些地址本次运行都不能用' : '测试环境没有登记这样的地址'}）${unwritten ? '，也不是作者在步骤或预期结果里写的地址（作者写的地址照原值保留并披露，只拒自动化用例自己改出来的）' : ''}。下一步：换用${some ? '这些地址中的一个，或者' : ''}被测设备在有触发设备的网段上的接口地址`,
-    `No machine of the environment has the address ${address}, ${unwritten ? '' : 'and '}it is none of those that this run may use for virtual services and floating addresses (${some ? listedEnglish(own) : registered ? 'none of those that the environment registers is free for this run' : 'the environment registers none'})${unwritten ? ', and the author did not write it in the steps or the expected results (an address that the author wrote is kept as it is and disclosed; only one that the plan made is refused)' : ''}. Next: use ${some ? 'one of those addresses, or ' : ''}an interface address of a device under test on a segment that has a trigger device`];
+  const family = addressKey(address)!.split(':')[0]!, own = addressRanges(runAddresses(bed, s.leases, s.now).filter((one) => addressKey(one)?.startsWith(family))), some = own.length > 0;
+  return [`测试环境里没有机器使用地址 ${address}，它不是本次运行可以给虚拟服务和浮动 IP 用的 ${family} 地址（${some ? listed(own) : '本次运行没有这样的地址'}）${unwritten ? '，也不是作者在步骤或预期结果里写的地址（作者写的地址照原值保留并披露，只拒自动化用例自己改出来的）' : ''}。下一步：换用${some ? '这些地址中的一个，或者' : ''}被测设备在有触发设备的网段上的接口地址`,
+    `No machine of the environment has the address ${address}, ${unwritten ? '' : 'and '}it is none of the ${family} addresses that this run may use for virtual services and floating addresses (${some ? listedEnglish(own) : 'this run has none'})${unwritten ? ', and the author did not write it in the steps or the expected results (an address that the author wrote is kept as it is and disclosed; only one that the plan made is refused)' : ''}. Next: use ${some ? 'one of those addresses, or ' : ''}an interface address of a device under test on a segment that has a trigger device`];
 }
 function useMeasured(slots: PlanSlots, row: { slot: string; to: string }): boolean {
   return parameterConfirms(slots, row.slot, row.to);
@@ -255,6 +255,9 @@ function plannedAddresses(s: CheckSubject): Outcome[] {
     const source=addressKey(fromText),target=addressKey(toText);
     if(!source||!target||source.split(':')[0]!==target.split(':')[0]){out.push(refute(s,'replacement_invalid','替换必须是同一声明地址族的一一对应数值映射',ONE_TO_ONE,at));return;}
     if(!sourceValues.has(source)){const told=replacementSourceRefusal({replacement:{case:fromText,bed:toText},index:0,allowed:allowedSources(),record,catalog:s.command_catalog,place});out.push(refute(s,'replacement_invalid',told.message,told.english,at));}
+    // Where every command that has it gives it its mask, a network of the environment takes the place of a network of the author, and no machine has to have it (namesBedNetwork).
+    const places=uses.filter(use=>addressKey(String(use.value))===target);
+    if(places.length&&places.every(use=>namesBedNetwork(bed,String(use.value),use.mask)))return;
     if(readAddress(bed,s.leases,s.now,toText).kind==='off_bed')out.push(refute(s,'address_off_bed',...unownedAddress(s,bed,toText,false),at));
     else if(inBlindSegment(bed,toText,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段。下一步：把自动化用例的地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',`${UNREACHABLE} ${BLIND}. Next: move the address of the plan to a segment that has a trigger device, or add a trigger device to this segment, freeze the inventory again and compile then`,at));
   };

@@ -61,7 +61,7 @@ export interface Problem {
 
 export type ParsedManifest = { ok: true; beds: ManifestBed[] } | { ok: false; problems: Problem[] };
 
-const LIMITS = { beds: 200, devices: 100, addressesPerFamily: 16, range: 4096 };
+const LIMITS = { beds: 200, devices: 100, addressesPerFamily: 16, reserved: 4096 };
 const BED_NAME = /^[a-z0-9-]{1,64}$/;
 const DEVICE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -172,14 +172,13 @@ export function addressRanges(addresses: readonly string[]): string[] {
   });
 }
 
-/** Reads a range, or says what is wrong with it. The inventory writes what it reserves so, and the profile what it gives to the cases: `named` is what the readers know the range by. */
-export function parseRange(item: unknown, named: { chinese: string; english: string }): AddressRange | Omit<Problem, 'pointer'> {
-  const { chinese, english } = named;
-  if (typeof item !== 'string' || !/^[^-\s]+-[^-\s]+$/.test(item)) return { message: `${chinese} ${String(item)} 不是 "起始地址-结束地址"`, english: `the ${english} does not have the form first address-last address (got ${shownEnglish(item)})`, fix: `${chinese}写成 "起始地址-结束地址"` };
+/** Reads a range, or says what is wrong with one that the inventory reserves. The profile writes what it gives to the cases in the same form. */
+export function parseRange(item: unknown): AddressRange | Omit<Problem, 'pointer'> {
+  if (typeof item !== 'string' || !/^[^-\s]+-[^-\s]+$/.test(item)) return { message: `保留段 ${String(item)} 不是 "起始地址-结束地址"`, english: `the reserved range does not have the form first address-last address (got ${shownEnglish(item)})`, fix: '保留段写成 "起始地址-结束地址"' };
   const [startText, endText] = item.split('-', 2) as [string, string], family = startText.includes(':') ? 'ipv6' : 'ipv4', start = addressValue(family, startText), end = addressValue(family, endText);
-  if (start === null || end === null) return { message: `${chinese} ${item} 的地址不是合法的 ${family} 地址`, english: `an address of the ${english} ${shownEnglish(item)} is not a valid ${family} address`, fix: `${chinese}两端写同一地址族的地址` };
-  if (start > end) return { message: `${chinese} ${item} 的起点大于终点`, english: `the ${english} ${item} begins after its end`, fix: `把${chinese}写成正序` };
-  if (end - start + 1n > BigInt(LIMITS.range)) return { message: `${chinese} ${item} 超过 ${LIMITS.range} 个地址`, english: `the ${english} ${item} has more than ${LIMITS.range} addresses`, fix: `把${chinese}划小` };
+  if (start === null || end === null) return { message: `保留段 ${item} 的地址不是合法的 ${family} 地址`, english: `an address of the reserved range ${shownEnglish(item)} is not a valid ${family} address`, fix: '保留段两端写同一地址族的地址' };
+  if (start > end) return { message: `保留段 ${item} 的起点大于终点`, english: `the reserved range ${item} begins after its end`, fix: '把保留段写成正序' };
+  if (end - start + 1n > BigInt(LIMITS.reserved)) return { message: `保留段 ${item} 超过 ${LIMITS.reserved} 个地址`, english: `the reserved range ${item} has more than ${LIMITS.reserved} addresses`, fix: '把保留段划小' };
   return { family, addresses: Array.from({ length: Number(end - start) + 1 }, (_, n) => start + BigInt(n)), text: item };
 }
 
@@ -334,7 +333,7 @@ export function parseManifest(input: unknown): ParsedManifest {
       if (!Array.isArray(rawBed.reserved)) problems.push(problem(`${at}/reserved`, `测试环境 ${rawBed.name} 的 reserved 不是数组`, `reserved of the test environment ${rawBed.name} is not an array`, 'reserved 写 "起始地址-结束地址" 的数组'));
       else {
         for (const [ri, item] of rawBed.reserved.entries()) {
-          const rat = `${at}/reserved/${ri}`, range = parseRange(item, { chinese: '保留段', english: 'reserved range' });
+          const rat = `${at}/reserved/${ri}`, range = parseRange(item);
           if ('message' in range) problems.push({ pointer: rat, ...range });
           else if (!inOneSubnet(range, devices)) problems.push(problem(rat, '保留段不在测试环境任何网段里', 'the reserved range does not lie in one subnet of the test environment', '保留段两端必须在测试环境的同一个网段内'));
           else reserved.push(range);

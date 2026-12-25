@@ -116,14 +116,14 @@ test('a malformed address binding is refused with its place, what stands there a
   }
 });
 
-/** A device that takes two floating addresses, on an environment that registers some for its cases; `held` is what the Hub says of its leases. */
-function floating(registered: string[], held: LeaseRow[]) {
+/** A device that takes floating addresses and routes, on an environment that registers some addresses for its cases; `held` is what the Hub says of its leases. */
+function floating(registered: string[], held: LeaseRow[], more: Record<string, unknown> = {}) {
   const f = fixture(), declared = (name: string, type: string, more = {}) => ({ name, type, native_type: { name: `synthetic-${type}`, grammar: 'synthetic-tree@1', declaration: `src:${BLOCK_ROOT}/json@1/p/types/${name}` }, ...more });
   const command = (words: string[], params: unknown[]) => ({ words, reference: `tree:${BLOCK_ROOT}/commands/${words.join('/')}`, signatures: [{ id: words.join('/'), reference: `src:${BLOCK_ROOT}/xml@1/x/commands/${words.join('/')}/arguments`, params }] }), group = declared('group', 'int', { minimum: 1, maximum: 9 });
-  (f.catalog.entries as unknown[]).push(command(['demo', 'float'], [group, declared('address', 'ipv4')]), command(['no', 'demo', 'float'], [group]));
-  (f.catalog.policy.inverse_rules as unknown[]).push({ source_prefix: '/commands/demo/float', inverse_prefix: '/commands/no/demo/float', leading_parameters: 1 });
+  (f.catalog.entries as unknown[]).push(command(['demo', 'float'], [group, declared('address', 'ip_or_hostname')]), command(['no', 'demo', 'float'], [group]), ...[['demo', 'route'], ['no', 'demo', 'route']].map((words) => command(words, [declared('network', 'ipv4'), declared('prefix', 'int', { minimum: 0, maximum: 32 }), declared('gateway', 'ipv4')])));
+  (f.catalog.policy.inverse_rules as unknown[]).push({ source_prefix: '/commands/demo/float', inverse_prefix: '/commands/no/demo/float', leading_parameters: 1 }, { source_prefix: '/commands/demo/route', inverse_prefix: '/commands/no/demo/route', leading_parameters: 3 });
   f.profileDoc.case_addresses = registered;
-  return world(undefined, undefined, undefined, f, held);
+  return world(undefined, undefined, more, f, held);
 }
 const lease = (name: string, mine = true): LeaseRow => ({ key: `bed/bed-a/${name}`, until: null, mine }), DEVICES = [lease('dut0'), lease('dut1')];
 const floats = (address_bindings: Record<string, unknown>) => draft({ address_bindings, steps: [...Object.keys(address_bindings).map((key, n) => ({ ...device, args: [`demo float ${n + 1} \${addr:${key}}`] })), device], expects: [{ after: Object.keys(address_bindings).length + 1, locator: LOCATOR }] });
@@ -145,15 +145,32 @@ test('a plan gives two floating addresses of the environment to a device, by the
 });
 
 test('an address that nobody has is refused with what is true of it, and the plan that goes a way that the refusal names is taken', () => {
-  const custom = (literal: string) => floats({ fip: { role: 'custom', family: 'ipv4', literal } }), interfaceOf = floats({ fip: { role: 'dut_interface', family: 'ipv4' } });
-  const told = (w: ReturnType<typeof world>): string => { const result = w.check(custom('192.0.2.30')); assert.deepEqual(result.problems.map(({ code, pointer }) => [code, pointer]), [['case-compile.address_off_bed', '/steps/0/args/0/command_parameters/1']]); assert.ok(!/segment of no|leased in this lineage/.test(result.problems[0]!.message), 'the address lies on a subnet of dut0'); return result.problems[0]!.message; };
-  const some = floating(['192.0.2.20-192.0.2.21', '2001:db8:1::20-2001:db8:1::20'], DEVICES);
-  assert.match(told(some), /^No machine of the environment has the address 192\.0\.2\.30, it is none of those that this run may use for virtual services and floating addresses \(192\.0\.2\.20-192\.0\.2\.21, 2001:db8:1::20\), and the author did not write it .* Next: use one of those addresses, or an interface address of a device under test on a segment that has a trigger device$/);
-  assert.deepEqual([custom('192.0.2.21'), floats({ fip: { role: 'leased_ip', family: 'ipv4' } }), interfaceOf].map((plan) => refusals(some.check(plan))), [[], [], []]);
-  const none = floating([], DEVICES);
-  assert.match(told(none), /\(the environment registers none\), and the author did not write it .* Next: use an interface address of a device under test on a segment that has a trigger device$/);
-  assert.deepEqual(refusals(none.check(interfaceOf)), []);
-  assert.match(told(floating(['192.0.2.20-192.0.2.20'], [...DEVICES, lease('ip/192.0.2.20', false)])), /\(none of those that the environment registers is free for this run\)/);
+  const custom = (literal: string, family = 'ipv4') => floats({ fip: { role: 'custom', family, literal } }), by = (role: string, family = 'ipv4', more = {}) => floats({ fip: { role, family, ...more } });
+  const told = (w: ReturnType<typeof world>, plan: unknown, code: string, pointer: string): string => { const { problems } = w.check(plan); assert.deepEqual(problems.map((row) => [row.code, row.pointer]), [[code, pointer]]); assertEnglish(problems[0]!.message); return problems[0]!.message; };
+  const both = floating(['192.0.2.20-192.0.2.21', '2001:db8:1::20-2001:db8:1::20'], DEVICES), four = floating(['192.0.2.20-192.0.2.21'], DEVICES), none = floating([], DEVICES), wide = floating(['192.0.2.20-192.0.2.21', '192.0.2.75-192.0.2.76'], DEVICES);
+  // It names the addresses of the run that can stand there, which one of the other family cannot, and sends the writer to them only where there are any.
+  for (const [w, address, family, own] of [[both, '192.0.2.30', 'ipv4', '192.0.2.20-192.0.2.21'], [both, 'fd00:1::9', 'ipv6', '2001:db8:1::20'], [four, 'fd00:1::9', 'ipv6', null], [none, '192.0.2.30', 'ipv4', null]] as const) {
+    const [facts, next] = told(w, custom(address, family), 'case-compile.address_off_bed', '/steps/0/args/0/command_parameters/1').split(' Next: ') as [string, string];
+    assert.ok(facts.includes(`${family} addresses that this run may use for virtual services and floating addresses (${own ?? 'this run has none'})`) && !/segment of no|leased in this lineage/.test(facts), facts);
+    assert.deepEqual([next.includes('one of those addresses'), next.includes('an interface address of a device under test')], [own !== null, true], next);
+  }
+  assert.deepEqual([custom('192.0.2.21'), by('leased_ip'), by('dut_interface'), by('leased_ip', 'ipv6'), by('dut_interface', 'ipv6')].map((plan) => refusals(both.check(plan))), [[], [], [], [], []]);
+  assert.deepEqual([four.check(by('dut_interface', 'ipv6')), none.check(by('dut_interface'))].map(refusals), [[], []]);
+  // The role that chooses one says the same. Of the 32 bindings of this role that the writers of a compile of 2026-12-26 wrote 22 named a subnet, and were told only that they have no address on it.
+  for (const [w, family, more] of [[none, 'ipv4', {}], [none, 'ipv4', { subnet: '192.0.2.0/26' }], [four, 'ipv6', {}]] as const)
+    assert.ok(told(w, by('leased_ip', family, more), 'address_binding_unresolved', '/address_bindings/fip').includes(`this run has no ${family} address for virtual services and floating addresses`));
+  // Where the subnet is not the one of the binding that it shares a subnet with, either of the two alone is taken.
+  const beside = (more: object) => floats({ lan: { role: 'dut_interface', family: 'ipv4', subnet: '192.0.2.0/26' }, fip: { role: 'leased_ip', family: 'ipv4', ...more } });
+  assert.deepEqual([{ subnet: '192.0.2.64/26', same_subnet_as: 'lan' }, { same_subnet_as: 'lan' }, { subnet: '192.0.2.64/26' }].map((more) => refusals(wide.check(beside(more)))), [['/address_bindings/fip/subnet'], [], []]);
+});
+
+// The task asks a writer to name the address of the author that one of the environment takes the place of. A plan that did so for the network of a route was refused, and the same plan without the name was taken.
+test('a network of the environment takes the place of a network of the author where a command gives it its mask, and is refused as an address', () => {
+  const w = floating([], DEVICES, { steps: [{ text: 'demo route 198.51.100.0 24 198.51.100.1' }] });
+  const route = (prefix: number, more = {}) => draft({ address_bindings: { net: { role: 'custom', family: 'ipv4', literal: '192.0.2.64', ...more }, gw: { role: 'client_host', family: 'ipv4', device: 'router0' } }, steps: [{ ...device, args: [`demo route \${addr:net} ${prefix} \${addr:gw}`] }, device], expects: [{ after: 2, locator: LOCATOR }] });
+  const named = { author_case_literal: '198.51.100.0' };
+  assert.deepEqual([refusals(w.check(route(26))), refusals(w.check(route(26, named))), w.lower(route(26, named)).replacements], [[], [], [{ case: '198.51.100.0', bed: '192.0.2.64' }]]);
+  assert.ok(refusals(w.check(route(32, named))).includes('/address_bindings/net/author_case_literal'));
 });
 
 test('a placeholder that names no binding is refused where it stands, and a variable that the plan sets itself is let be', () => {

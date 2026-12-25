@@ -127,6 +127,8 @@ test('contract and profile refusals retain fixed parser reasons and choose corre
   const profile = parseProfile({ ...profileDocument(raw), bed: 'synthetic-absent' }, parsed.contract, manifest.beds); assert.ok(!profile.ok);
   const diagnosis = parserDiagnostics('runtime-profile', profile.problems, '重新 --check');
   const reason = profile.problems[0]?.message; assert.ok(reason, 'the parser gave its reason'); assert.ok(diagnosis.includes(reason), 'the diagnosis keeps the parser’s own reason'); assert.ok(!diagnosis.includes('synthetic-absent'));
+  const crowded = parseProfile({ ...profileDocument(raw), case_addresses: ['192.0.2.88-192.0.2.92'] }, parsed.contract, manifest.beds); assert.ok(!crowded.ok);
+  const shown = parserDiagnostics('runtime-profile', crowded.problems, '重新 --check'); assert.match(shown, /^runtime-profile \/case_addresses\/0：给用例用的地址段包含测试环境里一台机器的接口地址；/); assert.ok(!/192\.0\.2|server0/.test(shown), shown);
   assert.match(parserDiagnostics('runtime-profile', [{ pointer: '/allowed/0/reviewed', message: '合成固定审阅原因', fix: '合成固定动作' }], '重跑'), /\/reviewed.*合成固定审阅原因/);
   const unknown = signRuntime({ ...raw, entries: raw.entries.map((v, i) => i ? v : { ...v, dispatch: 'synthetic-unknown' }) });
   assert.throws(() => checkContract(Buffer.from(JSON.stringify(unknown)), unknown.contract_sha256), /\/dispatch.*不认识的派发方式.*格式表/);

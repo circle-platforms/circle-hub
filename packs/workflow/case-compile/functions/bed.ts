@@ -152,7 +152,7 @@ export function withCaseAddresses(leases: readonly LeaseRow[], bed: ManifestBed,
 }
 
 /** The addresses of the rows bed/<bed>/ip/<address> that are the run's own and unexpired at the frozen moment. */
-function runAddresses(bed: ManifestBed, leases: readonly LeaseRow[], now: string): string[] {
+export function runAddresses(bed: ManifestBed, leases: readonly LeaseRow[], now: string): string[] {
   const prefix = `bed/${bed.name}/ip/`;
   return leases.flatMap((row) => (row.mine === true && (row.until === null || Date.parse(row.until) > Date.parse(now)) && typeof row.key === 'string' && row.key.startsWith(prefix) ? [row.key.slice(prefix.length)] : []));
 }
