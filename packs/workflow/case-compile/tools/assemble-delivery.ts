@@ -90,7 +90,7 @@ interface NotedEnd { note: CaseNote; ended?: Ended }
 function endOf(c: CaseView): { root_cause: string; ended: Ended } {
   // Nothing stopped a case that is left out without the words of a stop before it ran: its workbook was written and did not get to the device.
   if (c.excluded !== undefined && c.stopped === undefined) return { root_cause: RECORDED_CAUSE.no_environment, ended: { by: 'program' } };
-  return { root_cause: stopCause(c.stop_kind, c.stopped), ended: { by: stopJudged(c.stop_kind, c.stopped) ? 'model' : 'program', ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}) } };
+  return { root_cause: stopCause(c.stop_kind, c.stopped, c.writer_said), ended: { by: stopJudged(c.stop_kind, c.stopped, c.writer_said) ? 'model' : 'program', ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}) } };
 }
 /** How a case that is out is compiled after all: a decision under its heading brings it back (decidedSince), as long as the compile has delivery runs. */
 const AGAIN = '还需要它时，请在 scope.md 里写下您的决定，再启动一次编译。', ALONE = '还需要它时，请换一个工作目录单独编译这一条。';

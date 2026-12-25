@@ -526,10 +526,10 @@ async function writeLoop(g, told) {
       if (refused !== undefined && !usedUp) g.refusedCalls[action.label.split(' ')[1]] = lost.english
       if (action.subagent_type === 'case-compile:compile-writer') {
         // The file tells what the writer left: a plan it finished before its call ended is checked and audited like any other. A file as the writer found it can be the plan of the last
-        // round handed in once more, or nothing at all, and only the writer says which. Its reason goes into no command and no log, for it can hold what the writer has read: Circle shows it with the subagent.
+        // round handed in once more, or nothing at all, and only the writer says which. Its reason goes to the pipeline as an analysis does, for the next writer and the report, and into no line here.
         const blocked = byItself && result.value.outcome === 'blocked', lacking = blocked && action.lacks?.includes(result.value.lacking_check) ? result.value.lacking_check : null
         if (blocked) over(casesOf([action]) + ' 没有写成自动化用例，原因在这个子代理的结果里')
-        step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))) + (blocked ? ' --blocked yes' : '') + (lacking === null ? '' : ' --lacking-check ' + q(lacking)) + (usedUp ? ' --used-up yes' : ''), shownEnd(action.label)))
+        step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))) + (blocked ? ' --blocked yes' : '') + (lacking === null ? '' : ' --lacking-check ' + q(lacking)) + (blocked && String(result.value.reason ?? '').trim() ? ' --reason ' + base64(clip(String(result.value.reason).trim(), 1500)) : '') + (usedUp ? ' --used-up yes' : ''), shownEnd(action.label)))
         if (!step.nothing_left) { if (fact !== null) over(about + '中断了，已写好的内容照常检查'); continue }
       }
       if (fact !== null) { over(about + '没有得到回答，先放下，后面再做'); silent.set(action.label, { ...lost, about, since }); continue }

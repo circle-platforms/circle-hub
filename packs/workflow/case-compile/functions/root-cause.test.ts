@@ -102,6 +102,10 @@ test('a writer that leaves a case out says why itself, where that can be read at
 test('a case that needs a check the executor does not have says which, by the kind of the check, and a kind without a sentence of its own has the general one', () => {
   assert.deepEqual(CHECKS.relations.map((kind) => stopCause('check_lacking', lackingCause(kind))), Array(2).fill('执行器还不能比较前后两次读数。'));
   assert.deepEqual([lackingCause('equals'), lackingCause(undefined), stopCause('check_lacking')], Array(3).fill('执行器还没有这条用例需要的检查。'));
+  // What the writer said itself stands in its place, where people can read it: one had named a check that the executor lacks, and had written that the environment has no free address.
+  const own = '没有可以给虚拟服务用的空闲地址。命令 a 收到 b', unread = '编写自动化用例的模型说这一条写不成，原话在 delivery.json 里。';
+  assert.deepEqual([stopCause('check_lacking', lackingCause('same'), own), stopCause('plan_missing', 'x', own), stopCause('plan_missing', 'x', '计划里第 3 轮的断言写不成'), stopCause('audit_refused', undefined, own)], ['没有可以给虚拟服务用的空闲地址。', '没有可以给虚拟服务用的空闲地址。', unread, stopCause('audit_refused')]);
+  assert.deepEqual([stopJudged('plan_missing', 'x', own), stopJudged('plan_missing', 'x'), stopJudged('plan_refused', 'x', own)], [true, false, false]);
 });
 
 test('no sentence of the program holds a word of the inner workings, a count or a step', () => {

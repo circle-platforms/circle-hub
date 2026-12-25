@@ -65,5 +65,5 @@ export const notAgainWords = (kind: NotAgain): string => (kind === 'not_sent' ? 
  * `cause`: the sentence a last reply gives for it where nothing is delivered. `judged`: that sentence is a model's. `compile_fault`: what stopped it is a fault of the compile itself. `ran`: it was on the devices, and did not pass.
  */
 export interface LeftOut { autoid: string; title: string; reason: string; cause?: string; judged?: true; compile_fault?: true; kind?: StopKind; said?: string; ran?: true }
-export const leftOut = (c: { autoid: string; title?: string; excluded?: string; stopped?: string; stop_kind?: StopKind }): LeftOut =>
-  ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '', ...(c.stopped === undefined ? {} : { cause: stopCause(c.stop_kind, c.stopped), ...(stopJudged(c.stop_kind, c.stopped) ? { judged: true as const } : {}), ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}), ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped }) });
+export const leftOut = (c: { autoid: string; title?: string; excluded?: string; stopped?: string; stop_kind?: StopKind; writer_said?: string }): LeftOut =>
+  ({ autoid: c.autoid, title: c.title ?? '', reason: c.excluded ?? '', ...(c.stopped === undefined ? {} : { cause: stopCause(c.stop_kind, c.stopped, c.writer_said), ...(stopJudged(c.stop_kind, c.stopped, c.writer_said) ? { judged: true as const } : {}), ...(COMPILE_FAULTS.has(c.stop_kind) ? { compile_fault: true as const } : {}), ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped }) });

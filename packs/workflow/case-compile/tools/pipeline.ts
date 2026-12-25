@@ -71,7 +71,7 @@ import { promptAlone } from '../functions/terminal-line.ts';
 import { ownWordsOf } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, leftUnsolved, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, hadNoTurn, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, isUnproven, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type NotAgain, type StopKind } from '../functions/stop-words.ts';
-import { lackingCause } from '../functions/root-cause.ts';
+import { lackingCause, plainSentence } from '../functions/root-cause.ts';
 import { countOf, DEFECT_FAILURES, laidElsewhere, failedAgain, nextOf, noteIn, type Count, type DeviceDefect } from '../functions/device-defect.ts';
 import { passedLast, passedReturns, ranLast, runsOf, type Run } from '../functions/plan-runs.ts';
 import { leftOpen, openFor, witnessesOf } from '../functions/open-settings.ts';
@@ -119,6 +119,8 @@ export interface CaseState {
   carry?: string;
   /** How the last writer ended where it left nothing new: the next one is told so, before `carry`. */
   left_nothing?: string;
+  /** What it said of the obstacle, where it handed back that it was blocked. The report gives it for the cause where the case ends so (stopCause). */
+  writer_said?: string;
   /**
    * Set while the accepted recomposition of the case is handed in again to a new run of its pack (renew). Once the Hub has accepted it there the case goes on where
    * it was: `plan` is the finished plan ('ready') or the one its writer had handed in, which is checked and audited as it is; `carry` is the note for its writer.
@@ -1543,7 +1545,7 @@ async function backToPassed(c: CaseState, why: string): Promise<boolean> {
   await replaceFile(file, await readFile(passedFile(c)));
   await pruneStrayPlanFiles(dirname(file), basename(file), []);
   if (existsSync(passedDraft(c))) await replaceFile(draftFile(c), await readFile(passedDraft(c))); else await rm(draftFile(c), { force: true });
-  for (const key of ['had_passed', 'audit_note', 'audit_before', 'audit_refusal', 'carry', 'left_nothing', 'stopped', 'stop_kind', 'lacks', 'gave_up', 'hub_refused', 'refused_pass', 'unsettled_rounds'] as const) delete c[key];
+  for (const key of ['had_passed', 'audit_note', 'audit_before', 'audit_refusal', 'carry', 'left_nothing', 'writer_said', 'stopped', 'stop_kind', 'lacks', 'gave_up', 'hub_refused', 'refused_pass', 'unsettled_rounds'] as const) delete c[key];
   await setReady(c);
   c.went_back = why; c.device_passed = true;
   if (had.in !== undefined) c.passed_before = had.in;
@@ -1564,7 +1566,7 @@ async function goesWithAdvice(c: CaseState, instead?: string): Promise<boolean> 
   await replaceFile(file, await readFile(advisedFile(c)));
   await pruneStrayPlanFiles(dirname(file), basename(file), []);
   if (existsSync(advisedDraft(c))) await replaceFile(draftFile(c), await readFile(advisedDraft(c))); else await rm(draftFile(c), { force: true });
-  for (const key of ['audit_note', 'audit_refusal', 'carry', 'left_nothing', 'stopped', 'stop_kind'] as const) delete c[key];
+  for (const key of ['audit_note', 'audit_refusal', 'carry', 'left_nothing', 'writer_said', 'stopped', 'stop_kind'] as const) delete c[key];
   await setReady(c);
   const found = itsEnd(c.audit_advice ?? '', NOTE_CHARS);
   (c.review ??= []).push(instead === undefined ? `${advised}还有审核提的意见没有改掉，照样测试执行（${found}）` : `${instead}，改用${advised}测试执行，审核提的意见没有改掉（${found}）`);
@@ -1749,16 +1751,17 @@ function sameAgain(c: CaseState): string | null {
  * says it is blocked did not. A new file is checked and audited as any other, the one of a writer that used all its requests too. A call that ended without a hand-back
  * and left no new file says nothing of the case: nothing of it changes, and no other writer is sent for it (decision 388). A writer that used up its requests (`usedUp`) was answered each time: where it left
  * no new file the round of the case is over, without the one further writer, which would have as many requests for the same task. One that says which check of the executor an expected result lacks (`lacks`) ends the case,
- * whatever is in the file: no writer and no round changes what the executor has.
+ * whatever is in the file: no writer and no round changes what the executor has. `said`: what one that was blocked wrote of the obstacle, for the next writer and for the report.
  */
-async function writerLeft(c: CaseState, notReturned?: string, blocked = false, usedUp = false, lacks?: string): Promise<'plan' | 'nothing' | 'unanswered'> {
+async function writerLeft(c: CaseState, notReturned?: string, blocked = false, usedUp = false, lacks?: string, said?: string): Promise<'plan' | 'nothing' | 'unanswered'> {
+  if (said === undefined) delete c.writer_said; else c.writer_said = said;
   // Undefined: a file that cannot be taken. writeEnded says why.
   const file = writerFile(c), found = await writerPlan(file).catch(() => undefined), bytes = found?.bytes ?? null;
   const asFound = c.draft_sha256 === undefined ? undefined : bytes ? isPlan(c.draft_sha256, bytes) : c.draft_sha256 === '';
   if (asFound === false) { delete c.audit_advice; delete c.went_back; delete c.audit_note; delete c.audit_before; delete c.hub_refused; delete c.unsettled_rounds; delete c.refused_pass?.again; }
   if (notReturned === undefined || usedUp || asFound === false) delete c.taken_up;
-  if (lacks !== undefined && await backToPassed(c, lackingCause(lacks))) return 'nothing';
-  if (lacks !== undefined) { c.lacks = lacks; stop(c, lackingCause(lacks), 'check_lacking'); return 'nothing'; }
+  if (lacks !== undefined && await backToPassed(c, plainSentence(said) ?? lackingCause(lacks))) return 'nothing';
+  if (lacks !== undefined) { c.lacks = lacks; stop(c, said ?? lackingCause(lacks), 'check_lacking'); return 'nothing'; }
   const nothing = async (reason: string, forWriter: string): Promise<'nothing'> => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing')) && !await goesWithAdvice(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
   const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan as it was' : 'wrote no plan file';
   if (notReturned !== undefined) {
@@ -1767,7 +1770,7 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false, u
     noteOnce(c, `${planName(c)}是编写子代理${usedUp ? '用完请求次数' : '中断'}以前写好的，照常检查和审核`);
     return plan();
   }
-  if (blocked && asFound !== false) return nothing(`编写模型交回“没有写成”，${bytes ? '自动化用例没有改动' : '没有写出自动化用例文件'}`, `The writer before you handed back that it was blocked, and ${left}.`);
+  if (blocked && asFound !== false) return nothing(`编写模型交回“没有写成”，${bytes ? '自动化用例没有改动' : '没有写出自动化用例文件'}${said === undefined ? '' : `。它写的原因：${said}`}`, `The writer before you handed back that it was blocked, and ${left}.${said === undefined ? '' : ` What it said of the obstacle: ${JSON.stringify(said)}`}`);
   if (found === null) return nothing(`没有写出 ${file}`, `The writer before you ${left}.`);
   // The draft an audit sent back is not audited again as it is: another auditor's opinion of the same plan is no repair of it.
   if (bytes && asFound && c.audit_note !== undefined) { if (await goesWithAdvice(c)) return 'nothing'; stop(c, `独立审核退回后，编写模型没有改动自动化用例，不再重复审核。退回原因：${c.audit_refusal ?? '见复核记录'}`, 'audit_refused'); return 'nothing'; }
@@ -1780,9 +1783,9 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false, u
  * A finished subagent's label. With defer a recomposer that ended is only checked and its bytes kept: the workflow gives the labels of the recomposers that ended
  * together, all but the last with defer, and the last label without it hands the records of every batch in once (and what the others kept with it).
  * Of a writer: `notReturned`, how its call ended without a hand-back; `blocked`, that it handed back that it left no plan; `usedUp`, that its call ended because it had used up its model requests;
- * `lacks`, the check that it named with `blocked`, which an expected result needs and the executor does not have.
+ * `lacks`, the check that it named with `blocked`, which an expected result needs and the executor does not have; `said`, what it wrote of the obstacle.
  */
-export async function next(state: PipelineState, finished: string, g: Gates, defer = false, notReturned?: string, blocked = false, usedUp = false, lacks?: string): Promise<Step> {
+export async function next(state: PipelineState, finished: string, g: Gates, defer = false, notReturned?: string, blocked = false, usedUp = false, lacks?: string, said?: string): Promise<Step> {
   const match = /^(重组|编写|审计) (\d+)$/.exec(finished.trim());
   if (!match) throw new ExitFailure('invalid_parameters', `--finished 写派发时的标签，形如“重组 03”“编写 03”或“审计 03”（看到 ${finished.slice(0, 40)}）`, '传入正确标签后重试', { exitCode: SYSEXITS.EX_USAGE });
   const c = state.cases.find((row) => row.k === match[2]);
@@ -1798,7 +1801,8 @@ export async function next(state: PipelineState, finished: string, g: Gates, def
     const kinds = await lackedChecks(state.plan_dir);
     if (!blocked || !kinds.includes(lacks)) throw new CallFailure('invalid_parameters', `--lacking-check 收到 ${lacks.slice(0, 40)}${blocked ? '' : '，没有和 --blocked yes 一起写'}；这次编译的执行器没有的检查：${kinds.join('、') || '无'}`, '和 --blocked yes 一起写其中一种，或不写这个选项');
   }
-  const left = expected === 'writing' ? await writerLeft(c, notReturned, blocked, usedUp, lacks) : 'plan';
+  if (said !== undefined && !blocked) throw new CallFailure('invalid_parameters', '--reason 没有和 --blocked yes 一起写', '和 --blocked yes 一起写，或不写这个选项');
+  const left = expected === 'writing' ? await writerLeft(c, notReturned, blocked, usedUp, lacks, said) : 'plan';
   if (left === 'unanswered') return { ...summary(state, []), nothing_left: true };
   const action = left === 'nothing' ? null : grouped && expected === 'recomposing' ? await recomposeEnded(state, c, g, true, true) : await advanceGate(state, c, g, true);
   if (left === 'plan' && notReturned !== undefined && (c.stage as Stage) === 'stopped') c.stopped = `${notReturned}\n${c.stopped}`.slice(0, NOTE_CHARS);
@@ -2113,7 +2117,7 @@ const exclude = (c: CaseState, why: string): void => {
   // The user or its runs have settled what became of the case: no round to come and no call that is waited for brings it back.
   if (why === CLOSING.ruled_defect || why === CLOSING.device_defect) { delete c.stopped; delete c.stop_kind; delete c.next_round; delete c.waits_to_end; delete c.gave_up; }
   // What people are told goes with the closing: it is gone where the record of the case went to a new recomposition run and was accepted there.
-  if (why === STOPS.check_lacking) { c.stopped = lackingCause(c.lacks); c.stop_kind = 'check_lacking'; } else delete c.lacks;
+  if (why === STOPS.check_lacking) { c.stopped = c.writer_said ?? lackingCause(c.lacks); c.stop_kind = 'check_lacking'; } else delete c.lacks;
 };
 const scopeCard = (): Promise<string> => readFile('scope.md', 'utf8').catch(() => '');
 /** The closing a case is left out with, also while its record is on its way to a new recomposition run. */
@@ -4318,10 +4322,12 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await withSettled(state, await resume(state, gates, a.meanwhile === 'yes')));
     }
     if (command === 'next') {
-      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, defer: false, 'not-returned': false, blocked: false, 'used-up': false, 'lacking-check': false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] [--not-returned '<编写没有交回的事实>'] [--blocked yes [--lacking-check <检查>]] [--used-up yes] --hub <MCP地址>") as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, finished: true, hub: true, defer: false, 'not-returned': false, blocked: false, 'used-up': false, 'lacking-check': false, reason: false }, "pipeline.ts next --state <文件> --finished '<标签>' [--defer yes] [--not-returned '<编写没有交回的事实>'] [--blocked yes [--lacking-check <检查>] [--reason <编写写的原因，base64>]] [--used-up yes] --hub <MCP地址>") as Record<string, string>;
       for (const name of ['defer', 'blocked', 'used-up']) if (a[name] !== undefined && a[name] !== 'yes') throw new CallFailure('invalid_parameters', `--${name} 收到 ${a[name]!.slice(0, 40)}，只能写 yes`, `写 --${name} yes，或不写这个选项`);
+      const said = a.reason === undefined ? undefined : Buffer.from(a.reason, 'base64').toString('utf8').replace(/\s+/gu, ' ').trim().slice(0, NOTE_CHARS) || undefined;
       const { state, gates } = await serviceState(a);
-      return reply(a.state, state, await withSettled(state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned'], a.blocked === 'yes', a['used-up'] === 'yes', a['lacking-check'])));
+      // It is kept in the state and goes on to a report: the one secret that this command knows does not.
+      return reply(a.state, state, await withSettled(state, await next(state, a.finished, gates, a.defer === 'yes', a['not-returned'], a.blocked === 'yes', a['used-up'] === 'yes', a['lacking-check'], gates.token ? said?.replaceAll(gates.token, '[REDACTED]') : said)));
     }
     if (command === 'collect') {
       const a = parseCliOptions(rest, { state: true, out: false, meanwhile: false, hub: false }, 'pipeline.ts collect --state <文件> [--out <自动化用例目录> [--meanwhile yes]] [--hub <MCP地址>]') as Record<string, string>;
