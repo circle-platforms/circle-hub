@@ -611,32 +611,26 @@ test('the jev-judge command line is never run directly: installed in the home, e
   }
 });
 
-test('a compile that Plumb does not judge: its commands keep the three standard input lines the declarations count (Hub token, Plumb key, Jev key)', () => {
+test('the commands of a compile read the Hub token alone from standard input, and neither the address nor a key of Plumb or Jev goes with them', () => {
   for (const profile of ['ops', 'skills'] as const) {
     const h = createGuardHarness(profile);
     try {
       const open = `'${h.skillPath('case-compile', 'tools/open-compile.ts')}'`;
       const pipeline = `'${h.skillPath('case-compile', 'tools/pipeline.ts')}'`;
-      const head = `--hub %HUB_URL% --judge model --subject 'agile:mindmap:900001' --product widget --build Build_A --booking ${RUN_ID} --out open-compile.json`;
+      const head = `--hub %HUB_URL% --subject 'agile:mindmap:900001' --product widget --build Build_A --booking ${RUN_ID} --out open-compile.json`;
+      const one = "<<'EOF'\n%HUB_TOKEN%\nEOF", three = "<<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF";
+      h.assertAllowed(h.exec(`node ${open} ${head} ${one}`), `${profile}: open-compile`);
+      h.assertAllowed(h.exec(`node ${open} ${head} --judge model ${one}`), `${profile}: open-compile with the one judge`);
+      const declared = /声明依次读 1 行（%HUB_TOKEN%）/;
+      h.assertRefused3(h.exec(`node ${open} ${head} ${three}`), declared);
+      h.assertRefused3(h.exec(`node ${open} ${head} <<'EOF'\n%PLUMB_API_KEY%\nEOF`), declared);
+      h.assertRefused3(h.exec(`node ${open} ${head} <<'EOF'\n12345\nEOF`), /here-doc 写了 "12345"，每行只能写允许的客户端占位符/);
+      assert.equal(h.exec(`node ${open} ${head} --plumb %PLUMB_URL% ${one}`).decision, 'deny', `${profile}: an address of Plumb`);
 
-      // --judge model and --judge jev do without --plumb, but the declaration counts three lines and the guard holds a command to the count.
-      const three = "<<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF";
-      h.assertAllowed(h.exec(`node ${open} ${head} ${three}`), `${profile}: open-compile without --plumb`);
-      h.assertAllowed(h.exec(`node ${open} ${head.replace('--judge model', '--judge jev')} ${three}`), `${profile}: open-compile for a compile Jev judges`);
-      h.assertAllowed(h.exec(`node ${open} --hub %HUB_URL% --plumb %PLUMB_URL% --subject 'agile:mindmap:900001' --product widget --build Build_A --booking ${RUN_ID} --out open-compile.json ${three}`), `${profile}: open-compile with Plumb`);
-      const declared = /声明依次读 3 行（%HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%）/;
-      h.assertRefused3(h.exec(`node ${open} ${head} <<'EOF'\n%HUB_TOKEN%\nEOF`), declared);
-      h.assertRefused3(h.exec(`node ${open} ${head} <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\nEOF`), declared);
-      h.assertRefused3(h.exec(`node ${open} ${head} <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%HUB_TOKEN%\nEOF`), /声明依次读 3 行/);
-      h.assertRefused3(h.exec(`node ${open} ${head} <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\n%JEV_API_KEY%\nEOF`), /声明依次读 3 行/);
-      h.assertRefused3(h.exec(`node ${open} ${head} <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n12345\nEOF`), /here-doc 写了 "12345"，每行只能写允许的客户端占位符/);
-
-      for (const command of ["resume --state 'pipeline.json'", "next --state 'pipeline.json' --finished '编写 00'", "next --state 'pipeline.json' --finished '重组 00' --defer yes"]) h.assertAllowed(h.exec(`node ${pipeline} ${command} --hub %HUB_URL% ${three}`), `${profile}: ${command.split(' ')[0]} without --plumb`);
-      h.assertAllowed(h.exec(`node ${pipeline} rework --state 'pipeline.json' --open open-compile.json --returns returns-1 --hub %HUB_URL% ${three}`), `${profile}: rework without --plumb`);
-      h.assertAllowed(h.exec(`node ${pipeline} reopen --state 'pipeline.json' --open open-compile.json --hub %HUB_URL% ${three}`), `${profile}: reopen without --plumb`);
-      h.assertRefused3(h.exec(`node ${pipeline} resume --state 'pipeline.json' --hub %HUB_URL% <<'EOF'\n%HUB_TOKEN%\nEOF`), declared);
-      h.assertRefused3(h.exec(`node ${pipeline} resume --state 'pipeline.json' --hub %HUB_URL% <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\nEOF`), declared);
-      h.assertRefused3(h.exec(`node ${pipeline} resume --state 'pipeline.json' --hub %HUB_URL% <<'EOF'\n%HUB_TOKEN%\n-\n%JEV_API_KEY%\nEOF`), /here-doc 写了 "-"，每行只能写允许的客户端占位符/);
+      for (const command of ["resume --state 'pipeline.json'", "next --state 'pipeline.json' --finished '编写 00'", "next --state 'pipeline.json' --finished '重组 00' --defer yes", "rework --state 'pipeline.json' --open open-compile.json --returns returns-1", "reopen --state 'pipeline.json' --open open-compile.json"]) {
+        h.assertAllowed(h.exec(`node ${pipeline} ${command} --hub %HUB_URL% ${one}`), `${profile}: ${command.split(' ')[0]}`);
+        h.assertRefused3(h.exec(`node ${pipeline} ${command} --hub %HUB_URL% ${three}`), declared);
+      }
     } finally {
       h.close();
     }

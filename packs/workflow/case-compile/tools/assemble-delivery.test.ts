@@ -150,7 +150,7 @@ async function outputOf(run: () => Promise<number>) {
 async function notes(cases: Record<string, unknown>) { const dir = await mkdtemp(join(tmpdir(), 'cc-notes-')); const path = join(dir, 'notes.json'); await writeFile(path, JSON.stringify({ cases })); return path; }
 const CANDIDATE = { repro: '合成复现：照第 1 步配置后读第 3 步输出', expected: '合成期望', actual: '第 3 步断言没有命中' };
 const NOTES = { [CASES[1]]: { judged: '合成判断：计划写错', remedy: '合成修法：改计划后重跑', evidence: '第 3 步断言没有命中', defect_candidate: CANDIDATE }, [CASES[3]]: { judged: '合成判断：缺事实', remedy: '合成取舍：等补证' } };
-// Every call names the record that opened the compile (a plain one: no judge field, which means Plumb) unless the test gives its own.
+// Every call names the record that opened the compile (a plain one) unless the test gives its own.
 const PLAIN_OPEN = await (async () => { const dir = await mkdtemp(join(tmpdir(), 'cc-open-')); const path = join(dir, 'open-compile.json'); await writeFile(path, JSON.stringify({ schema: 'open-compile@1', ready: true, recompose_run: RECOMPOSE, plan_run: PLAN1 })); return path; })();
 const run = (h: { url: string }, notesPath: string, out: string, runs = `${WHOLE},${FINAL}`, retry?: Parameters<typeof main>[3], extraArgs: string[] = []) => outputOf(() => main(['--hub', h.url, '--runs', runs, '--recompose', RECOMPOSE, '--notes', notesPath, '--out', out, '--name', '合成批', ...(extraArgs.includes('--open') ? [] : ['--open', PLAIN_OPEN]), ...extraArgs], async () => TOKEN, () => new Date('2026-11-08T08:00:00Z'), {sourceCacheDirectory:false,...retry}));
 
@@ -1200,23 +1200,18 @@ test('two compiles of one mind map under one booking are two lineages: a late-bo
   assert.equal(lineageKeyOf([{ slot: 'subject', reference: SUBJECT }]), SUBJECT);
 });
 
-test('--open says who judged: the report says it plainly in all three modes, and that steps went to an outside service where they did; delivery.json names the judge', async (t) => {
+test('the report names the model as the judge, also of a compile that an earlier version opened for Plumb or Jev; delivery.json does too', async (t) => {
   const h = await hub(); t.after(h.close);
   const dir = await mkdtemp(join(tmpdir(), 'cc-judge-line-'));
   const opened = async (name: string, record: Record<string, unknown>) => { const path = join(dir, `${name}.json`); await writeFile(path, JSON.stringify({ schema: 'open-compile@1', ready: true, recompose_run: RECOMPOSE, plan_run: PLAN1, ...record })); return path; };
-  const lines = {
-    plumb: '判断方式：Plumb',
-    jev: '判断方式：Jev（TypeSafe 的线上判断服务；测试用例的步骤、写出的命令和手册片段发给了 TypeSafe；结论是模型的判断，未经确认，逐条进复核）',
-    model: '判断方式：通用大模型（不经 Plumb；命令验证只做命令树的程序检查，场景保真由独立审核判断）',
-  } as const;
-  for (const [mode, record] of [['plumb', {}], ['jev', { judge: 'jev' }], ['model', { judge: 'model' }]] as const) {
+  for (const [mode, record] of [['none', {}], ['jev', { judge: 'jev' }], ['model', { judge: 'model' }]] as const) {
     const out = join(dir, `out-${mode}`);
     const res = await run(h, await notes(NOTES), out, `${WHOLE},${FINAL}`, undefined, ['--open', await opened(mode, record)]);
     assert.equal(res.code, 0, res.stderr);
     const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
-    assert.deepEqual([report.includes('由模型决定，没有经过人工确认。'), report.includes('测试用例的步骤、写出的命令和手册片段发给了它。')], [mode !== 'jev', mode === 'jev'], report);
+    assert.deepEqual([report.includes('由模型决定，没有经过人工确认。'), report.includes('测试用例的步骤、写出的命令和手册片段发给了它。')], [true, false], report);
     const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
-    assert.deepEqual([summary.judge, summary.judge_line], [mode, lines[mode]]);
+    assert.deepEqual([summary.judge, summary.judge_line], ['model', '判断方式：通用大模型（命令验证只做命令树的程序检查，场景保真由独立审核判断）']);
   }
   // --open is required, so the line cannot be forgotten: a call without it is refused before the Hub is read, and nothing is written.
   const noOpen = join(dir, 'out-no-open'), notesPath = await notes(NOTES), asked = h.requests.length;
@@ -1229,7 +1224,7 @@ test('--open says who judged: the report says it plainly in all three modes, and
   const refuse = async (path: string, said: RegExp) => { const out = join(dir, `out-${basename(path)}`); const res = await run(h, await notes(NOTES), out, `${WHOLE},${FINAL}`, undefined, ['--open', path]); assert.equal(res.code, 65); assert.match(res.stderr, said); await assert.rejects(readdir(out)); };
   const other = join(dir, 'other.json'); await writeFile(other, JSON.stringify({ schema: 'pipeline@1' }));
   await refuse(other, /^参数无效：--open 不是 open-compile\.ts 写的创建运行记录/);
-  await refuse(await opened('gpt', { judge: 'gpt' }), /^参数无效：--open 里的判断方式 "gpt" 不认识（应当是 jev 或 model，没有这一项就是 plumb）/);
+  await refuse(await opened('gpt', { judge: 'gpt' }), /^参数无效：--open 里的判断方式 "gpt" 不认识/);
   // The record has to be this compile's own: one whose runs are none of this compile's would write another compile's judge into this report.
   const ELSEWHERE = { plan_run: 'run_01zzzzzzzzzzzzzzzzzzzzzzzz', recompose_run: 'run_01yyyyyyyyyyyyyyyyyyyyyyyy' };
   await refuse(await opened('elsewhere', { judge: 'jev', ...ELSEWHERE }), /^参数无效：--open 的创建运行记录不是这次编译的（它写的脚本编写运行 run_01zzzzzzzzzzzzzzzzzzzzzzzz、用例重组运行 run_01yyyyyyyyyyyyyyyyyyyyyyyy，都不在 --runs 这些测试执行所属的脚本编写运行里，也不是 --recompose）/);
@@ -1239,7 +1234,7 @@ test('--open says who judged: the report says it plainly in all three modes, and
     const out = join(dir, `out-${name}`);
     const res = await run(h, await notes(NOTES), out, `${WHOLE},${FINAL}`, undefined, ['--open', await opened(name, { judge: 'jev', ...own })]);
     assert.equal(res.code, 0, `${name}: ${res.stderr}`);
-    assert.equal(JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).judge, 'jev', name);
+    assert.equal(JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).judge, 'model', name);
   }
   // Without --recompose only the plan run can show that the record belongs here.
   const bare = await opened('bare', { judge: 'jev', ...ELSEWHERE, recompose_run: RECOMPOSE });

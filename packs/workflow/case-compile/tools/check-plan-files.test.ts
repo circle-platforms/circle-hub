@@ -131,7 +131,7 @@ test('what an audit sends back names the steps by the numbers they have in the f
   await put(BESIDE, FILES);
   const state: PipelineState = { schema: 'compile-pipeline@1', width: 1, model: 'synthetic-model', recompose_run: 'run_r', plan_run: 'run_synthetic', recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', judge: 'model',
     cases: [{ k: '00', autoid: 'SYN-BLOCK-1', title: '合成', recompose: { index: '00', item: 'n/r00' }, plan: { index: '00', item: 'synthetic-case' }, stage: 'writing', attempts: { recompose: 1, write: 1 }, record_accepted: true }] };
-  await next(state, '编写 00', { run, hub: '', plumb: '', token: '', plumbKey: '', jevKey: '' } satisfies Gates);
+  await next(state, '编写 00', { run, hub: '', token: '', jevKey: '' } satisfies Gates);
   assert.match(state.cases[0]!.carry!, /step 6 passes on any answer, and step 1 shows nothing\nIts numbers are those of the plan as it was sent: 6 is step 4 of your file\.$/);
 }));
 
@@ -147,7 +147,7 @@ test('the workbook of a plan that was written with files is that of the same pla
   const made = async (): Promise<{ ready: unknown; workbook: Uint8Array }> => {
     const state: PipelineState = { schema: 'compile-pipeline@1', width: 1, model: 'synthetic-model', recompose_run: 'run_r', plan_run: 'run_synthetic', recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', judge: 'model',
       cases: [{ k: '00', autoid: 'SYN-BLOCK-1', title: '合成', recompose: { index: '00', item: 'n/r00' }, plan: { index: '00', item: 'synthetic-case' }, stage: 'writing', attempts: { recompose: 1, write: 1 }, record_accepted: true }] };
-    await next(state, '编写 00', { run, hub: '', plumb: '', token: '', plumbKey: '', jevKey: '' } satisfies Gates);
+    await next(state, '编写 00', { run, hub: '', token: '', jevKey: '' } satisfies Gates);
     assert.equal(state.cases[0]!.stage, 'ready', state.cases[0]!.stopped ?? state.cases[0]!.carry);
     assert.deepEqual(await readdir(FOLDER), ['00.json'], 'one file with everything in it');
     const ready: unknown = JSON.parse(await readFile(join('cases', '00', 'ready', '00.json'), 'utf8')), sent = await resolvePlanWithRunDir(ready, 'plan-run');

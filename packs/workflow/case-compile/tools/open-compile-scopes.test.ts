@@ -86,11 +86,9 @@ test('the open of a later scope takes what the compile was opened with from its 
   assert.deepEqual(given, {
     subject: first.subject, product: 'widget', build: 'Fixture_Build_A', booking: run('booking'), bookingAcquired: true, version: 'v1',
     contract: 'doc:doc:runner-contract@' + 'a'.repeat(64), inventory: 'doc:doc:bed-topology@' + 'b'.repeat(64), profile: 'doc:doc:runtime-profile@' + 'c'.repeat(64),
-    judge: 'model', scope: { words: '我的范围', cases: cases.slice(3, 6) }, exclude: undefined, spec: undefined, installRun: run('install'), bookingFallback: undefined,
+    scope: { words: '我的范围', cases: cases.slice(3, 6) }, exclude: undefined, spec: undefined, installRun: run('install'), bookingFallback: undefined,
     later: { source: index.source, knowledgeOf: run('plan1'), spec: ['manual:file:规格书.md'], offset: 3 },
   }, 'nothing of the launch is asked again: its mind map and its scope are not the compile\'s, and the installation is the one the first open verified');
-  await opened();
-  assert.equal((await scheduledOpen(later, never)).given.judge, 'plumb', 'a record that names no other judge is a Plumb compile');
 });
 
 test('the open of a later scope is refused for another file than the scope\'s own, and for a folder that holds no compile cut into scopes', async () => {

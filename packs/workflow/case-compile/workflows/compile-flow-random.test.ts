@@ -224,7 +224,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
         const told = readJson(join(flagOf(args, '--run'), 'sources', 'contract.json')).runtime.block_model.facts.length;
         if (told < factsAtStart) wrong.push(`the writer of ${k} is sent with ${told} of the ${factsAtStart} facts that the rules of the executor had when launch ${launch} began`);
       }
-      if (tool === 'fidelity-plumb.ts') { const plans = flagOf(args, '--plans'); for (const name of readdirSync(plans)) if (name.endsWith('.json') && !readJson(join(plans, name))?.fidelity) writeFileSync(join(flagOf(args, '--briefs'), name.replace('.json', '.12345678.brief.json')), '{}'); return done({ ok: true }); }
+      if (tool === 'fidelity-brief.ts') { const plans = flagOf(args, '--plans'); for (const name of readdirSync(plans)) if (name.endsWith('.json') && !readJson(join(plans, name))?.fidelity) writeFileSync(join(flagOf(args, '--out'), name.replace('.json', '.12345678.brief.json')), '{}'); return done({ ok: true }); }
       if (tool === 'fidelity-apply.ts') {
         const plans = flagOf(args, '--plans'), briefs = flagOf(args, '--briefs'), verdict = readdirSync(briefs).find((name) => name.endsWith('.verdict.json')), name = verdict?.replace(/\..*$/, '.json');
         if (name === undefined) return done({ ok: true });

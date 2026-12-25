@@ -140,7 +140,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   const base = join(workRoot, 'pipeline');
   const k = (n: number) => String(n).padStart(2, '0'), autoid = (n: number) => `99000000000000${1000 + n}`;
   const row = (n: number, stage: string, attempts: { recompose: number; write: number }, extra: Record<string, unknown> = {}) => ({ k: k(n), autoid: autoid(n), title: `合成用例 ${k(n)}`, recompose: { index: k(n), item: `n/r${k(n)}` }, plan: { index: k(n), item: `doc:${k(n)}` }, stage, attempts, ...extra });
-  const state = (cases: unknown[], extra: Record<string, unknown> = {}) => JSON.stringify({ schema: 'compile-pipeline@1', width: 6, model: 'synthetic-model', recompose_run: RUN_ID, plan_run: RUN_ID_2, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', cases, ...extra });
+  const state = (cases: unknown[], extra: Record<string, unknown> = {}) => JSON.stringify({ schema: 'compile-pipeline@1', width: 6, model: 'synthetic-model', recompose_run: RUN_ID, plan_run: RUN_ID_2, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', judge: 'model', cases, ...extra });
   const STOPPED = '合成停下原因';
   const dirs = { init: join(base, 'init'), resume: join(base, 'resume'), next: join(base, 'next'), collect: join(base, 'collect'), unread: join(base, 'collect-without-token'), stopping: join(base, 'stopping'), judge: join(base, 'judge'), rework: join(base, 'rework'), apart: join(base, 'apart'), reopen: join(base, 'reopen'), renew: join(base, 'renew'), rebook: join(base, 'rebook'), note: join(base, 'note'), checkpoint: join(base, 'checkpoint'), stop: join(base, 'stop'), aside: join(base, 'aside'), answer: join(base, 'answer'), scope: join(base, 'scope') };
   const initial = [
@@ -218,12 +218,12 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   return [
     { argv: ['init', '--recompose-run', 'recompose-run', '--plan-run', 'plan-run', '--open', 'open-compile.json', '--model', 'synthetic-model', '--state', 'pipeline.json'], cwd: dirs.init, subcommand: 'init', stdinValues: [], complete: { status: 0, stderr: '' } },
     {
-      argv: ['next', '--state', 'pipeline.json', '--finished', '编写 00', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.next, subcommand: 'next', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
+      argv: ['next', '--state', 'pipeline.json', '--finished', '编写 00', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.next, subcommand: 'next', stdinValues: ['synthetic-hub-token'],
       complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [{ label: `00 ${autoid(0)}`, reason: '没有写出 cases/00/plan/00.json' }], queued: 0, all_done: true, message: '就绪 0 条，停下 1 条', pending: { recompose: 0, write: 0, audit: 0 }, progress: { of: 1, recomposed: 1, written: 0 } }), stderr: '' },
       empty: NO_KEY,
     },
     {
-      argv: ['resume', '--state', 'pipeline.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.resume, subcommand: 'resume', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
+      argv: ['resume', '--state', 'pipeline.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.resume, subcommand: 'resume', stdinValues: ['synthetic-hub-token'],
       complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00'], stopped: [], queued: 0, all_done: true, message: '就绪 1 条', pending: { recompose: 0, write: 0, audit: 0 }, progress: { of: 1, recomposed: 1, written: 1 } }), stderr: '' },
       empty: NO_KEY,
     },
@@ -236,7 +236,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
     { argv: ['stop-case', '--state', 'pipeline.json', '--case', '00', '--reason', STOPPED], cwd: dirs.stopping, subcommand: 'stop-case', stdinValues: [], complete: { status: 0, stderr: '' } },
     { argv: ['resume-judge', '--state', 'pipeline.json', '--case', '00'], cwd: dirs.judge, subcommand: 'resume-judge', stdinValues: [], complete: { status: 0, stderr: '' } },
     {
-      argv: ['rework', '--state', 'pipeline.json', '--open', 'open-compile.json', '--returns', 'returns-1', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.rework, subcommand: 'rework', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
+      argv: ['rework', '--state', 'pipeline.json', '--open', 'open-compile.json', '--returns', 'returns-1', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.rework, subcommand: 'rework', stdinValues: ['synthetic-hub-token'],
       complete: { status: 65, stdout: kindLine({ kind: 'fault' }) },
       empty: NO_KEY,
     },
@@ -245,17 +245,17 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
       complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00', '01'], stopped: [], queued: 0, all_done: true, message: '就绪 2 条', pending: { recompose: 0, write: 0, audit: 0 }, progress: { of: 2, recomposed: 2, written: 2 }, came: [{ what: 'split', batch: 1, parts: [{ batch: 2, cases: 1 }, { batch: 3, cases: 1 }] }] }), stderr: '' },
     },
     {
-      argv: ['whole', '--state', 'pipeline.json', '--open', 'open-compile.json', '--end', 'cut', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.apart, subcommand: 'whole', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
+      argv: ['whole', '--state', 'pipeline.json', '--open', 'open-compile.json', '--end', 'cut', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.apart, subcommand: 'whole', stdinValues: ['synthetic-hub-token'],
       complete: { status: 65, stdout: kindLine({ kind: 'fault' }) },
       empty: NO_KEY,
     },
     {
-      argv: ['reopen', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.reopen, subcommand: 'reopen', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
+      argv: ['reopen', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.reopen, subcommand: 'reopen', stdinValues: ['synthetic-hub-token'],
       complete: { status: 0, stdout: line({ actions: [], running: [], ready: [], stopped: [], queued: 0, all_done: true, message: `停下的 1 条（00）不进这次编译，没有就绪的自动化用例可以合并`, pending: { recompose: 0, write: 0, audit: 0 }, progress: { of: 0, recomposed: 0, written: 0 }, excluded: [{ label: `00 ${autoid(0)}`, reason: stopWords('no_session') }] }), stderr: '' },
       empty: NO_KEY,
     },
     {
-      argv: ['renew', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp', '--plumb', 'https://plumb.example.invalid'], cwd: dirs.renew, subcommand: 'renew', stdinValues: ['synthetic-hub-token', 'synthetic-plumb-key', 'synthetic-jev-key'],
+      argv: ['renew', '--state', 'pipeline.json', '--open', 'open-compile.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.renew, subcommand: 'renew', stdinValues: ['synthetic-hub-token'],
       complete: { status: 65, stdout: kindLine({ kind: 'fault' }) },
       empty: NO_KEY,
     },

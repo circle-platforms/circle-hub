@@ -118,7 +118,7 @@ export interface Position {
   downloads: { recompose: boolean; plan: boolean };
   checkpoint?: Record<string, unknown>;
   state: null | {
-    judge: 'plumb' | 'jev' | 'model';
+    judge: 'model';
     recompose_run: string; plan_run: string; plan_dir: string; open: string; round_dir: string;
     /** The booking that the round is under, and the test environment it is written for. */
     booking?: string; bed?: string;
@@ -747,7 +747,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   return {
     ...base,
     state: {
-      judge: state.judge === 'model' || state.judge === 'jev' ? state.judge : 'plumb',
+      judge: 'model',
       recompose_run: state.recompose_run, plan_run: state.plan_run, plan_dir: state.plan_dir, open: state.open ?? '', round_dir: round,
       ...(isRecord(roundRecord) && typeof roundRecord.booking === 'string' ? { booking: roundRecord.booking } : {}), ...(isRecord(profile) && typeof profile.bed === 'string' && profile.bed ? { bed: profile.bed } : {}), ...(state.same_documents ? { same_documents: state.same_documents } : {}),
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },

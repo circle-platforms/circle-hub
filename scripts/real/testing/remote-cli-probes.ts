@@ -60,7 +60,7 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
   await writeFile(join(plans, '01.json'), JSON.stringify({ item: item.id, handling: 'handled', slots: { plan: [{ text: '合成计划', quotes: [], data: {} }] } }));
   await writeFile(join(records, '01.json'), JSON.stringify({ item: item.id, method: { kind: 'declared', text: '合成方法', sources: ['synthetic-reference'], basis: '合成依据' } }));
   const notes = join(workRoot, 'notes.json'); await writeFile(notes, '{"cases":{}}');
-  // The record that opened the compile (a plain one: no judge field, which means Plumb); the delivery tool reads it before it reads the Hub.
+  // The record that opened the compile (a plain one); the delivery tool reads it before it reads the Hub.
   const opened = join(workRoot, 'opened.json');
   await writeFile(opened, JSON.stringify({
     schema: 'open-compile@1', ready: true,
@@ -123,9 +123,9 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
   ];
   await writeFile(join(lateDir, 'knowledge', 'nodes.jsonl'), lateNodes.map((line) => JSON.stringify(line)).join('\n') + '\n');
   const lateReport = { run: LATE, dir: 'late-run', resolved_at: late.resolved_at, inputs: late.late.inputs, accepted: 1, newly_accepted: ['case-0'], waiting: [{ item: 'case-1', state: 'no_result', problem: '合成：还没有已受理提交' }], briefs: 1 };
-  const openArgv = ['--hub', origin + '/mcp', '--plumb', origin, '--subject', 'agile:mindmap:990001', '--product', 'synth-switch', '--build', 'b1', '--booking', PLAN, '--out', join(workRoot, 'open-compile.json')];
+  const openArgv = ['--hub', origin + '/mcp', '--subject', 'agile:mindmap:990001', '--product', 'synth-switch', '--build', 'b1', '--booking', PLAN, '--out', join(workRoot, 'open-compile.json')];
   const openProbe: CliProbe = {
-    argv: openArgv, cwd: workRoot, subcommand: null, stdinValues: [token, 'synthetic-plumb-key', 'synthetic-jev-key'],
+    argv: openArgv, cwd: workRoot, subcommand: null, stdinValues: [token],
     complete: { status: 64, stdout: '无法编译：Hub 答复 400：\n' + kindLine({ kind: 'fault', english: 'the Hub answered with the HTTP status 400' }), stderr: '' },
     empty: { status: 78, stdout: OPEN_EMPTY_STDOUT + NO_TOKEN.stdout, stderr: '' },
   };

@@ -24,7 +24,7 @@ import { parseManifest } from '../functions/manifest.ts';
 export const DEFAULT_DOCS = { contract: 'doc:doc:runner-contract', inventory: 'doc:doc:bed-topology', profile: 'doc:doc:runtime-profile' } as const;
 const CALL_TIMEOUT_MS = 180_000, PLUMB_KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/;
 type CompileDocuments = Record<'contract' | 'inventory' | 'profile', string>;
-const USAGE = "open-compile.ts --hub <MCP地址> [--plumb <Plumb地址>] --subject <脑图外部标识或 src: 引用> --out <新文件> [--schedule <首个创建运行记录>] [--product <产品>] [--build <构建>] [--booking <test-bed 预订号>] [--install-run <装构建运行号>] [--booking-acquired yes] [--version <版本线>] [--autoid <autoid>] [--scope <范围文件>] [--exclude <autoid,...>] [--contract <doc:doc:名字>] [--inventory <doc:doc:名字>] [--profile <doc:doc:名字>] [--recompose-run <重组运行编号> --recompose-record <rec:引用> [--previous-plan <同次编译的脚本编写运行号>]] [--spec <规格书绑定 JSON 文件>] [--judge plumb|jev|model]";
+const USAGE = "open-compile.ts --hub <MCP地址> --subject <脑图外部标识或 src: 引用> --out <新文件> [--schedule <首个创建运行记录>] [--product <产品>] [--build <构建>] [--booking <test-bed 预订号>] [--install-run <装构建运行号>] [--booking-acquired yes] [--version <版本线>] [--autoid <autoid>] [--scope <范围文件>] [--exclude <autoid,...>] [--contract <doc:doc:名字>] [--inventory <doc:doc:名字>] [--profile <doc:doc:名字>] [--recompose-run <重组运行编号> --recompose-record <rec:引用> [--previous-plan <同次编译的脚本编写运行号>]] [--spec <规格书绑定 JSON 文件>] [--judge model]";
 const compact = <T extends Record<string, unknown>>(obj: T) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<T>;
 
 export class NotReady extends Error {
@@ -899,10 +899,8 @@ function scopeFrom(path: string | undefined): OpenOptions['scope'] {
   if (!isScopeFile(value)) throw ofKind({ kind: 'arguments' }, new NotReady(`--scope 文件 ${path} 的形状不对；写成 {"words":"<范围原话>","cases":["<autoid>",...]}`, SYSEXITS.EX_DATAERR));
   return { words: value.words, cases: value.cases };
 }
-function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: string; booking?: string; out: string; autoid?: string; scope?: unknown; exclude?: string[]; reuse?: { run: string; record: string }; previousPlan?: string }): { origin: string; judge: 'plumb' | 'jev' | 'model'; autoid?: string } {
-  const judge = input.judge ?? 'plumb';
-  if (judge !== 'plumb' && judge !== 'jev' && judge !== 'model') throw new NotReady('--judge 只能写 plumb、jev 或 model；不写就是 plumb', SYSEXITS.EX_USAGE);
-  if (judge === 'plumb' && !input.plumbUrl) throw new NotReady('缺 --plumb <Plumb地址>；只有用户明确说这次不经 Plumb 时才写 --judge model 或 --judge jev', SYSEXITS.EX_USAGE);
+function validateOpenInput(input: { hub: string; judge?: string; booking?: string; out: string; autoid?: string; scope?: unknown; exclude?: string[]; reuse?: { run: string; record: string }; previousPlan?: string }): { origin: string; autoid?: string } {
+  if (input.judge !== undefined && input.judge !== 'model') throw new NotReady(`--judge 收到 ${input.judge.slice(0, 40)}，只能写 model，不写也是 model：编译不再使用 Plumb 和 Jev，自动化用例都由通用大模型审核`, SYSEXITS.EX_USAGE);
   if (input.booking !== undefined && !RUN_ID.test(input.booking)) throw new NotReady('--booking 不是运行编号；写 test-bed 预订运行的编号（run_ 开头）', SYSEXITS.EX_USAGE);
   if (input.reuse !== undefined && (!RUN_ID.test(input.reuse.run) || !/^rec:[0-9a-f]{64}$/.test(input.reuse.record))) throw new NotReady('--recompose-run 或 --recompose-record 格式不对', SYSEXITS.EX_USAGE);
   if (input.previousPlan !== undefined && (!RUN_ID.test(input.previousPlan) || input.reuse === undefined || input.booking === undefined)) throw new NotReady(`--previous-plan 收到 ${input.previousPlan}；允许值为同一次用例重组、同一 --booking 下的脚本编写运行号，同时给出 --recompose-run 和 --recompose-record`, SYSEXITS.EX_USAGE);
@@ -910,31 +908,31 @@ function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: stri
   const autoid = input.autoid === undefined ? undefined : input.autoid.trim();
   if (autoid !== undefined && !autoid) throw new NotReady('--autoid 不能为空；填要单条编译的测试用例 autoid', SYSEXITS.EX_USAGE);
   if (autoid !== undefined && (input.scope !== undefined || input.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
-  return { origin: parseHubOrigin(input.hub), judge, autoid };
+  return { origin: parseHubOrigin(input.hub), autoid };
 }
 
-export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; installRun?: string; bookingAcquired?: boolean; bookingFallback?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; previousPlan?: string; whole?: string; spec?: SpecBinding[]; evidence?: string[];
+export async function openCompileToFile(input: { hub: string; bearer: string; judge?: string; subject: string; product?: string; build?: string; booking?: string; installRun?: string; bookingAcquired?: boolean; bookingFallback?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; previousPlan?: string; whole?: string; spec?: SpecBinding[]; evidence?: string[];
   /** The cut of a compile that is cut into scopes, at its first open: the record freezes it and the index of the scopes is written beside it. */
   selection?: Selection;
   /** The frozen mind map of a compile cut into scopes (what the later scopes are opened on); the first open names it for the record. */
   source?: string;
   /** The open of a scope after the first: what it follows, and how many cases of the selection come before it. */
-  later?: NonNullable<OpenOptions['later']> & { offset: number } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
-  const { origin, judge, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : undefined);
+  later?: NonNullable<OpenOptions['later']> & { offset: number } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown> }> {
+  const { origin, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : undefined);
   const opts: OpenOptions = compact({ subject: input.subject, source: input.source, product: input.product, build: input.build, booking: input.booking, installRun: input.installRun, bookingFallback: input.bookingFallback || undefined, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, previousPlan: input.previousPlan, whole: input.whole, spec: input.spec?.length ? input.spec : undefined, evidence: input.evidence?.length ? input.evidence : undefined, later: input.later === undefined ? undefined : { source: input.later.source, knowledgeOf: input.later.knowledgeOf, spec: input.later.spec }, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined,
     readSuccessors: connect === hubTools ? async (id: string) => JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(id)}/successors`, input.bearer)).toString('utf8')) : undefined,
     readJobs: connect === hubTools ? async (id: string) => JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(id)}/jobs`, input.bearer)).toString('utf8')) : undefined,
   }) as OpenOptions;
-  const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '' } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined, reader, wait);
+  const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, undefined, undefined, reader, wait);
   // Against a Hub the batches have to be the Hub's: a compile that guessed them would merge other batches than the Hub judges, and find out after every case is written.
   if (connect === hubTools && !opened.batchesRead) throw ofKind({ kind: 'hub_failed' }, new NotReady(`脚本编写运行 ${opened.planRun} 已经开出，但读不到它的记录，不知道这些用例分几批，创建运行记录没有写。重跑本工具`, SYSEXITS.EX_UNAVAILABLE));
   const bookingAcquired = Boolean(input.bookingAcquired) && (input.booking === undefined || opened.booking === input.booking);
-  const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, install_run: opened.installation?.run, install_job: opened.installation?.job, booking_acquired: bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file) ?? (input.later?.spec.length ? input.later.spec : opts.evidence), judge: judge === 'model' || judge === 'jev' ? judge : undefined, source: input.later?.source ?? input.source, scope_offset: input.later?.offset || undefined, builds_unread: opened.unread, selection: input.selection });
+  const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, install_run: opened.installation?.run, install_job: opened.installation?.job, booking_acquired: bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file) ?? (input.later?.spec.length ? input.later.spec : opts.evidence), judge: 'model', source: input.later?.source ?? input.source, scope_offset: input.later?.offset || undefined, builds_unread: opened.unread, selection: input.selection });
   if (input.later !== undefined) await mkdir(dirname(resolve(input.out)), { recursive: true, mode: 0o700 });
   await createFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n');
   // The record is written first and the index second: a launch killed between the two is told from a plain compile by the record's selection (readSchedule builds the index again from it).
   if (input.selection !== undefined) await saveSchedule(initialSchedule(record, input.selection));
-  return { opened, record, judge };
+  return { opened, record };
 }
 
 export interface AutomationCaseRequirement {
@@ -1172,7 +1170,7 @@ type ReadMindmap = (skillsRoot: string, hub: string, subject: string, bearer: st
  * The same file as `--out` opens the compile: the mind map is read when the selection can be more than one scope holds (the number of subagents Circle runs at once,
  * agentsAtOnce, taken here once; a scope file that names no more cases than that does not start the reader), the cases are cut in mind-map order, and the first scope is
  * opened as a plain compile with its slice as the scope. Any other file opens the scope that is next: everything the compile was opened with (the product, the build,
- * the booking, the documents of the bed, the judge, the specification) is taken from the first record and the index and not found again, the mind map is the frozen one,
+ * the booking, the documents of the bed, the specification) is taken from the first record and the index and not found again, the mind map is the frozen one,
  * and the first plan run of the compile is the knowledge it follows. A selection that fits one scope is a plain compile, and so is one of a single case or of a
  * recomposition that is gone on with (the caller does not ask for a schedule then).
  */
@@ -1202,7 +1200,7 @@ async function scheduledOpenOf(input: Parameters<typeof scheduledOpen>[0], read:
     given: {
       // The booking of the first open is released when a pack is published; a launch after that names the one the compile is on now.
       subject: index.subject, product: index.product, build: index.build, booking: input.booking ?? index.booking, bookingAcquired: input.booking === undefined || input.booking === index.booking ? record.booking_acquired === true : input.bookingAcquired === true,
-      version: text('version'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'), judge: record.judge === 'model' || record.judge === 'jev' ? record.judge : 'plumb',
+      version: text('version'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
       // The installation the first open verified is the one the later scopes are opened on, as a rework names it (pipeline.ts newPlanRun): a booking can have more than one.
       scope: now.scope, exclude: undefined, spec: undefined, installRun: text('install_run'), bookingFallback: undefined,
       later: { source: index.source, knowledgeOf: index.first, spec: Array.isArray(record.spec) ? record.spec.filter((file): file is string => typeof file === 'string') : [], offset: now.offset },
@@ -1213,25 +1211,25 @@ async function scheduledOpenOf(input: Parameters<typeof scheduledOpen>[0], read:
 
 export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinByPosition, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), readRun?: ReadRun, wait?: WaitOptions): Promise<number> {
   let args: Record<string, string>;
-  try { args = parseCliOptions(argv, { hub: true, plumb: false, judge: false, subject: true, product: false, build: false, booking: false, 'install-run': false, 'booking-acquired': false, 'booking-fallback': false, out: true, schedule: false, version: false, autoid: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false, 'previous-plan': false, spec: false }, USAGE) as Record<string, string>; }
+  try { args = parseCliOptions(argv, { hub: true, judge: false, subject: true, product: false, build: false, booking: false, 'install-run': false, 'booking-acquired': false, 'booking-fallback': false, out: true, schedule: false, version: false, autoid: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false, 'previous-plan': false, spec: false }, USAGE) as Record<string, string>; }
   catch (error) { process.stdout.write(`无法编译：创建运行工具的参数不对（${error instanceof Error ? error.message : String(error)}）；写法：${USAGE}\n${kindLine(failureOf(error))}`); return SYSEXITS.EX_USAGE; }
   try {
     if (args['booking-acquired'] !== undefined && args['booking-acquired'] !== 'yes') throw new NotReady('--booking-acquired 只能写 yes：这次编译自己预订了测试环境才写，沿用用户已有的预订就不写这个选项', SYSEXITS.EX_USAGE);
     if (args['booking-fallback'] !== undefined && args['booking-fallback'] !== 'yes') throw new NotReady(`--booking-fallback 只能写 yes，收到 ${args['booking-fallback'].slice(0, 40)}`, SYSEXITS.EX_USAGE);
     if ((args['recompose-run'] === undefined) !== (args['recompose-record'] === undefined)) throw new NotReady('--recompose-run 和 --recompose-record 要一起写（沿用已有重组时），或都不写', SYSEXITS.EX_USAGE);
     const exclude = args.exclude ? args.exclude.split(',').map((v) => v.trim()).filter(Boolean) : undefined, reuse = args['recompose-run'] ? { run: args['recompose-run'], record: args['recompose-record']! } : undefined;
-    validateOpenInput({ hub: args.hub!, plumbUrl: args.plumb, judge: args.judge, booking: args.booking, out: args.out!, autoid: args.autoid, scope: args.scope, exclude, reuse, previousPlan: args['previous-plan'] });
+    validateOpenInput({ hub: args.hub!, judge: args.judge, booking: args.booking, out: args.out!, autoid: args.autoid, scope: args.scope, exclude, reuse, previousPlan: args['previous-plan'] });
     const spec = args.spec ? parseSpecBindings(await readFile(resolve(args.spec), 'utf8').catch(() => { throw new NotReady(`--spec 文件 ${args.spec} 读不到`, SYSEXITS.EX_USAGE); })) : undefined;
     const lines = await readStdin(), bearer = await requireBearerToken(async () => lines[0] ?? ''), scope = args.scope ? scopeFrom(args.scope) : undefined;
     // A single case and a recomposition that is gone on with are plain compiles, whatever --schedule says.
     const scheduled = args.schedule === undefined || args.autoid !== undefined || reuse !== undefined ? null : await scheduledOpen({ schedule: args.schedule, out: args.out!, hub: args.hub!, bearer, scope, exclude, subject: args.subject!, skillsRoot, ...(args.booking ? { booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes' } : {}) });
-    const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, installRun: args['install-run'], bookingAcquired: args['booking-acquired'] === 'yes', bookingFallback: args['booking-fallback'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, previousPlan: args['previous-plan'], spec, ...(scheduled?.given ?? {}) }, connect, skillsRoot, readRun, wait);
+    const { opened, record } = await openCompileToFile({ hub: args.hub!, bearer, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, installRun: args['install-run'], bookingAcquired: args['booking-acquired'] === 'yes', bookingFallback: args['booking-fallback'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, previousPlan: args['previous-plan'], spec, ...(scheduled?.given ?? {}) }, connect, skillsRoot, readRun, wait);
     const batchWords = `，预计时长未知${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
     const scopeWords = scheduled?.plan === undefined ? '' : `；这是第 ${scheduled.plan.number} 个编译范围，共 ${scheduled.plan.total} 个，所选 ${scheduled.plan.cases} 条测试用例`;
     // The cut of the selection is kept in the record and the index; what is printed is the record of this scope.
     const { selection: _cut, ...shown } = record;
     const readySignal = { schema: 'open-compile-ready@1', recompose_run: opened.recomposeRun, plan_run: opened.planRun, cases: opened.items, batches: opened.batches.length, ...(scheduled?.plan === undefined ? {} : { part: { number: scheduled.plan.number, total: scheduled.plan.total } }), ...(opened.unread === undefined ? {} : { notes: [hostsUnread(opened.unread)] }) };
-    process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例，同时最多派 ${agentsAtOnce()} 个子代理${batchWords}${scopeWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令验证只做命令树的程序检查，场景保真由独立审核判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令验证和场景保真由 Jev（TypeSafe 的线上判断服务）判断，测试用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(shown)}\n${JSON.stringify(readySignal)}\n`);
+    process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例，同时最多派 ${agentsAtOnce()} 个子代理${batchWords}${scopeWords}\n${JSON.stringify(shown)}\n${JSON.stringify(readySignal)}\n`);
     return SYSEXITS.EX_OK;
   } catch (error) {
     const said = failureOf(error), kind = kindLine(said.kind === 'fault' && error instanceof NotReady && !('failure' in error) && error.exitCode === SYSEXITS.EX_USAGE ? { kind: 'arguments' } : said);

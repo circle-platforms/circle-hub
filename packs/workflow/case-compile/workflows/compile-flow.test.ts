@@ -10,7 +10,6 @@ import { NOTE_MAX } from '../functions/generated/skills/failure-attribution/attr
 import { CLOSING, MAX_ROUNDS } from '../functions/delivery.ts';
 import { FAILURE_KINDS, kindLine, type Failure } from '../functions/failure.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
-import { plumbGatePayloadError } from '../functions/plumb-cli.ts';
 import { parseRuntimeContract } from '../functions/runtime-contract.ts';
 import { STOPS } from '../functions/stop-words.ts';
 import { fixture as executorFixture } from '../testing/blocks.ts';
@@ -29,7 +28,7 @@ const COMMANDS_DECL = JSON.parse(readFileSync(new URL('./compile-flow.commands.j
   schema: string; workflow: string;
   commands: Array<{ id: string; tool: string; subcommand: string | null; stdin: string[]; options: Record<string, string>; optional?: string[] }>;
 };
-const PLACEHOLDERS = ['%HUB_URL%', '%PLUMB_URL%', '%HUB_TOKEN%', '%PLUMB_API_KEY%', '%JEV_API_KEY%'];
+const PLACEHOLDERS = ['%HUB_URL%', '%HUB_TOKEN%'];
 const ASKS_WHICH = 'This account holds several bookings of test environments. Which one is this compile to use?';
 const quote = (value: string): string => process.platform === 'win32' ? '"' + value + '"' : "'" + value + "'";
 const wordsOf = (line: string): string[] => [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
@@ -59,7 +58,7 @@ function assertMatchesWorkflowCommands(commands: readonly string[]): void {
     assert.ok(scriptMatch, command);
     const tool = scriptMatch[1]!, sub = tool.endsWith('/pipeline.ts') ? tokens[2]! : null, opts = new Set<string>();
     for (let i = sub ? 3 : 2; i < tokens.length; i += 2) { assert.ok(tokens[i]!.startsWith('--'), command); opts.add(tokens[i]!.slice(2)); }
-    const stdin = heredoc ? rest.slice(0, rest.indexOf('EOF')) : first!.includes('(echo ') ? PLACEHOLDERS.filter((name) => name !== '%HUB_URL%' && name !== '%PLUMB_URL%' && first!.includes(name)) : [];
+    const stdin = heredoc ? rest.slice(0, rest.indexOf('EOF')) : first!.includes('(echo ') ? PLACEHOLDERS.filter((name) => name !== '%HUB_URL%' && first!.includes(name)) : [];
     const matched = COMMANDS_DECL.commands.some((spec) => {
       if (spec.tool !== tool || spec.subcommand !== sub || JSON.stringify(spec.stdin) !== JSON.stringify(stdin)) return false;
       const optSet = new Set(spec.optional ?? []), declared = new Set(Object.keys(spec.options));
@@ -198,13 +197,13 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
   assert.deepEqual([cp.schema, cp.node, Boolean(cp.idempotency['compile:open_compile:1']), Boolean(cp.idempotency['compile:deliver:delivery-1'])], ['compile-checkpoint@1', 'deliver', true, true]);
   assert.deepEqual([cp.relaunch_resubmits, cp.stopped_unsent, world.resubmits], [{}, {}, []], 'a compile that never stopped at an unsent dispatch resubmits nothing and records nothing of it');
   const at = (t: string, n = 0) => world.commands.filter((c) => toolOf(c) === t)[n]!;
-  const ONE = process.platform === 'win32' ? '(echo %HUB_TOKEN%) | ' : "<<'EOF'\n%HUB_TOKEN%\nEOF", THREE = process.platform === 'win32' ? '(echo %HUB_TOKEN% & echo %PLUMB_API_KEY% & echo %JEV_API_KEY%) | ' : "<<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF", run = (t: string) => SKILL + '/tools/' + t;
+  const ONE = process.platform === 'win32' ? '(echo %HUB_TOKEN%) | ' : "<<'EOF'\n%HUB_TOKEN%\nEOF", run = (t: string) => SKILL + '/tools/' + t;
   const withStdin = (command: string, stdin: string) => process.platform === 'win32' ? `${stdin}${command}` : `${command} ${stdin}`;
   for (const command of world.commands.filter((line) => shape([line])[0] === 'pipeline.ts next')) {
     const label = word(command, '--finished');
     assert.ok(commandLine(command).includes(`--finished ${quote(label)}`), command);
   }
-  assert.equal(at('open-compile.ts'), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --plumb %PLUMB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')}`, THREE));
+  assert.equal(at('open-compile.ts'), withStdin(`node ${quote(run('open-compile.ts'))} --hub %HUB_URL% --subject ${quote('agile:mindmap:900001')} --product ${quote('widget')} --build ${quote('Fixture_Build_A')} --booking ${quote(BOOKING)} --booking-acquired yes --out ${quote('open-compile.json')}`, ONE));
   assert.equal(at('download-returns.ts', 0), withStdin(`node ${quote(run('download-returns.ts'))} --hub %HUB_URL% --run ${quote('run_01mergemergemergemerge01')} --out ${quote('returns-1')} --wait 420`, ONE));
   assert.equal(at('download-returns.ts', 0), at('download-returns.ts', 1));
   const analysisBrief = world.commands.find((command) => toolOf(command) === 'task-brief.ts')!;
@@ -262,13 +261,18 @@ test('args validation rejects malformed inputs and conflicting autoid/scope befo
   for (const [given, said] of [
     [{ subject: undefined }, /^args\.subject is missing\.$/],
     [{ build: "it's" }, /^args\.build has to be a text without single quotes, backslashes and line breaks\.$/],
-    [{ judge: 'someone' }, /^args\.judge has to be plumb, jev or model\.$/],
     [{ autoid: '100', scope: 'scope.json' }, /^args\.autoid compiles one case/],
     [{ autoid: '100', exclude: '200' }, /^args\.autoid compiles one case/],
   ] as const) {
     const world = await makeWorld({}), result = await world.run(startArgs(given));
     assertStopped(result, 'arguments', said); assert.match(String(result.next), /argument that detail names/); assert.deepEqual(world.commands, []);
   }
+  for (const judge of ['plumb', 'jev', 'someone']) {
+    const world = await makeWorld({}), result = await world.run(startArgs({ judge }));
+    assertStopped(result, 'judge_other', /^args\.judge can only be model/); assert.match(String(result.next), /^Leave args\.judge out/); assert.deepEqual(world.commands, []);
+    assert.equal(result.reason, '编译没有开始：启动参数里的判断方式“' + judge + '”不能用：编译不再使用 Plumb 和 Jev，自动化用例都由通用大模型审核。');
+  }
+  assert.equal((await (await makeWorld({})).run(startArgs({ judge: 'model' }))).status, 'done');
   const minimal = { skill: SKILL, subject: 'agile:mindmap:900001' };
   const autoWorld = await makeWorld({}), autoDone = await autoWorld.run(minimal);
   assertMatchesWorkflowCommands(autoWorld.commands);
@@ -495,47 +499,24 @@ test('a workbook that the executor turned down is handed in again like one the H
   }
 });
 
-test('an unavailable judge pauses with its actual connection failure and an explicit new launch resumes the kept plan', async () => {
-  let unavailable = true, checked = 0;
-  const fact = '合成：判定服务连接失败（ECONNREFUSED）';
-  const world = await makeWorld({ gate: (tool) => {
-    if (tool !== 'cmd-verify-plumb.ts') return;
-    checked++;
-    if (unavailable) return plumbGatePayloadError('temporarily_unavailable', SYSEXITS.EX_UNAVAILABLE, fact);
-  } });
-  const stopped = await world.run(startArgs());
-  assertStopped(stopped, 'judge_down', fact);
-  // Whoever is given the work folder finds there why each launch in it stopped.
-  assert.deepEqual(readFileSync('compile-stops.jsonl', 'utf8').trim().split('\n').map((line) => JSON.parse(line)).map(({ at, ...kept }) => [Number.isNaN(Date.parse(at)), kept]), [[false, { step: 'resume_judge', kind: 'judge_down', reason: withoutHowFar(stopped), detail: stopped.detail, far: { cases: 1, passed: 0, out: 0 } }]]);
-  assert.equal(checked, 1);
-  const state = readJson('pipeline.json');
-  assert.equal(state.cases[0].stage, 'stopped');
-  assert.equal(state.cases[0].stop_kind, 'judge_refused');
-  assert.ok(state.cases[0].judge_gate);
-  unavailable = false;
-  const mark = world.started.length;
-  const done = await world.run(startArgs());
-  assert.equal(done.status, 'done', String(done.reason));
-  assert.deepEqual(world.started.slice(mark).filter(label => label.startsWith('编写 ')), []);
-  assert.equal(checked, 2);
-});
-
-// A gate writes the long names of a plan out in its file before it asks the judge. The plan that was kept for the judge was then another one than the file, and every later start ended there.
-test('a plan its gate rewrote before the judge was found to be down goes on from that gate, and one that was changed since goes through its checks again', async () => {
-  for (const changed of [false, true]) {
-    let down = true;
-    const asked: string[] = [], plan = join('cases', '00', 'plan', '00.json'), rewrite = () => writeFileSync(plan, readFileSync(plan, 'utf8') + '\n');
-    const w = await makeWorld({ gate: (tool) => {
-      asked.push(tool);
-      if (tool !== 'cmd-verify-plumb.ts' || !down) return undefined;
-      rewrite();
-      return plumbGatePayloadError('temporarily_unavailable', SYSEXITS.EX_UNAVAILABLE, '合成：判定服务连接失败');
-    } });
-    assert.equal((await w.run(startArgs())).status, 'stopped');
-    if (changed) rewrite();
-    down = false; asked.length = 0;
-    const done = await w.run(startArgs());
-    assert.deepEqual([done.status, asked.includes('check-plan.ts')], ['done', changed], String(done.reason ?? ''));
+// The owner, 2026-12-25: neither Plumb nor Jev judges a plan any more, and Plumb may be switched off. In the bench whatever asks one of them fails, and it has no key of theirs.
+test('a compile that Plumb or Jev judged is gone on with by the model after the update: the plans that were ready are audited like any other, the user is told once, and the launch after that says nothing of it', async () => {
+  for (const [was, name] of [[undefined, 'Plumb'], ['jev', 'Jev']] as const) {
+    let updated = false, held = true;
+    const world = await makeWorld({ cases: 2, ...twoAuditors(() => false), inputs: () => (updated ? { changed: ['pack'] } : undefined), stripped: () => updated,
+      intercept: (tool) => (tool === 'open-merge.ts' && held ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的停下' } : undefined) });
+    assert.equal((await world.run(startArgs())).status, 'stopped');
+    // As 3.45.0 wrote them: a judge is named where it is not Plumb.
+    const { judge: _state, ...state } = readJson('pipeline.json') as Record<string, unknown>, { judge: _opened, ...opened } = readJson('open-compile.json') as Record<string, unknown>;
+    writeFileSync('pipeline.json', JSON.stringify(was === undefined ? state : { ...state, judge: was })); writeFileSync('open-compile.json', JSON.stringify(was === undefined ? opened : { ...opened, judge: was }));
+    updated = true;
+    const said = '自动化用例不再由 ' + name + ' 判断，改由通用大模型审核', told = () => world.logs.filter((line) => line.includes(said)).length, before = world.started.length;
+    assert.equal((await world.run(startArgs())).status, 'stopped');
+    assert.ok(told() > 0, world.logs.join('\n')); assert.equal(readJson('pipeline.json').judge, 'model');
+    assert.deepEqual(world.started.slice(before).map((label) => label.slice(0, 5)).sort(), ['审计 00', '审计 01']);
+    updated = held = false;
+    const shown = told(), done = await world.run(startArgs());
+    assert.deepEqual([done.status, done.judge, told()], ['done', 'model', shown], String(done.reason ?? ''));
   }
 });
 
@@ -1651,15 +1632,17 @@ const auditor = (back: (k: string, n: number) => boolean): NonNullable<Options['
     return back(k, n) ? { code: 0, stdout: JSON.stringify({ ready: false, attention: [{ file: k + '.json', state: '未确认', message: '合成：第 ' + n + ' 次审核退回', english: 'synthetic finding ' + n + ' on case ' + k }], rows: [{ n: 'a1', verdict: 'changed', step_indices: [1], rationale: '合成理由 ' + n }] }), stderr: '' } : undefined;
   };
 };
-const auditDue: Options = { gate: (tool, args) => { if (tool === 'fidelity-plumb.ts') writeFileSync(join(args[args.indexOf('--briefs') + 1]!, '00.12345678.brief.json'), '{}'); return undefined; } };
+const auditDue: Options = { gate: (tool, args) => { if (tool === 'fidelity-brief.ts') { const out = args[args.indexOf('--out') + 1]!; mkdirSync(out, { recursive: true }); writeFileSync(join(out, '00.12345678.brief.json'), '{}'); } return undefined; } };
 /** The auditor writes its verdict beside the brief, as its task tells it. */
 const verdict = (label: string) => writeFileSync(join('cases', label.split(' ')[1]!, 'audit', '00.12345678.verdict.json'), '{}');
-/** The service leaves the plans to the auditors: `back` says whether the n-th auditor of case k refuses the plan it is given. Two have to before the plan goes back. */
+/** `back` says whether the n-th auditor of case k refuses the plan it is given. Two have to before the plan goes back. */
 const twoAuditors = (back: (k: string, n: number) => boolean): Options => {
   const said = auditor(back);
   return { gate: (tool, args) => auditDue.gate!(tool, args) ?? said(tool, args), ends: (label) => { if (label.startsWith('审计')) verdict(label); return true; } };
 };
 type World = Awaited<ReturnType<typeof makeWorld>>;
+/** What each case says of its checks. */
+const BY_MODEL = '命令写法由程序检查，自动化用例有没有测到作者要测的内容由通用大模型审核，没有经过人工确认';
 const numbersOf = (autoids: readonly string[]): string[] => autoids.map((autoid) => String(Array.from({ length: 10 }, (_, n) => autoidOf(n)).indexOf(autoid)));
 /** The cases of each workbook, in the order they were merged. */
 const workbooks = (w: World): string[] => [...w.merges.values()].map((merge) => numbersOf(merge.cases).join(''));
@@ -1713,7 +1696,7 @@ test('a case whose plan the audit sends back twice is not in the workbook of the
   assert.doesNotMatch(note, /--round /, 'no run on the device is behind it');
   const { stage, stopped, stop_kind, excluded, next_round, device_rounds, audit_rounds, review } = caseOf(1);
   assert.deepEqual([stage, stopped, stop_kind, excluded, next_round, device_rounds, audit_rounds], ['ready', undefined, undefined, undefined, undefined, undefined, 1], 'nothing says any more that it stopped');
-  assert.deepEqual(review, ['审核认为第 1 版自动化用例发现不了设备的错误，又请了第二位审核', '第 1 版自动化用例没有通过审核，带着原因又写了一次', '审核认为第 2 版自动化用例发现不了设备的错误，又请了第二位审核', '上一轮的自动化用例没有通过审核，这一轮带着原因重新编写'].map((line, n) => `${line}（测试步骤 1（设备做错了，自动化用例也会通过）：合成理由 ${n + 1}）`));
+  assert.deepEqual(review, [BY_MODEL, ...['审核认为第 1 版自动化用例发现不了设备的错误，又请了第二位审核', '第 1 版自动化用例没有通过审核，带着原因又写了一次', '审核认为第 2 版自动化用例发现不了设备的错误，又请了第二位审核', '上一轮的自动化用例没有通过审核，这一轮带着原因重新编写'].map((line, n) => `${line}（测试步骤 1（设备做错了，自动化用例也会通过）：合成理由 ${n + 1}）`)]);
   assertMatchesWorkflowCommands(w.commands);
 });
 
@@ -1904,7 +1887,7 @@ test('a plan that the Hub judges wrong at the merge goes back to a writer with t
     assert.deepEqual([workbooks(w), w.deviceRuns.n, leftOutOf(w)], [[...(stage === 'merge' ? ['012'] : []), '02', '1', '012'], 3, ['1', '02', '']], stage);
     assert.match(writersOf(w, 1)[1]!, new RegExp(`--note The checks sent back the plan that is in the plan file: change what they name and keep the rest\\. At the merge the Hub judged the plan wrong: ${REFUSED_ENGLISH.replaceAll('.', '\\.')}(?= --|$)`));
     assert.deepEqual([[0, 1, 2].map((n) => writersOf(w, n).length), caseOf(1).unwritten_rounds, caseOf(1).device_rounds, caseOf(1).stop_kind], [[1, 2, 1], 1, undefined, undefined]);
-    assert.deepEqual(caseOf(1).review, ['上一轮写好的自动化用例没有通过 Hub 检查，这一轮重新编写']);
+    assert.deepEqual(caseOf(1).review, [BY_MODEL, '上一轮写好的自动化用例没有通过 Hub 检查，这一轮重新编写']);
     assertMatchesWorkflowCommands(w.commands);
   }
 });
@@ -2546,7 +2529,7 @@ test('a round whose cases have all been on the devices while others were written
   let updated = false;
   const rests = await makeWorld({ cases: 2, ...early, verdict: (run, autoid) => (autoid === autoidOf(1) && run <= 4 ? 'fail' : 'pass'), inputs: () => (updated ? { changed: ['pack'] } : undefined), stripped: (autoid) => updated && autoid === autoidOf(0),
     ends: async (label) => { if (label.startsWith('审计 00')) { await until(() => existsSync(join('renew-1', 'returns-1-b2', 'index.json'))); writeFileSync(join('cases', '00', 'audit', '00.1.verdict.json'), '{}'); } return true; },
-    gate: (tool, args) => { if (tool === 'fidelity-plumb.ts' && updated && args.join('/').includes('/00/')) writeFileSync(join(args[args.indexOf('--briefs') + 1]!, '00.1.brief.json'), '{}'); return undefined; },
+    gate: (tool, args) => { if (tool === 'fidelity-brief.ts' && updated && args.join('/').includes('/00/')) writeFileSync(join(args[args.indexOf('--out') + 1]!, '00.1.brief.json'), '{}'); return undefined; },
     intercept: (tool, argv) => (tool === 'pipeline.ts' && argv[0] === 'rework' && !updated ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成的停下' } : undefined) });
   assert.equal((await rests.run(startArgs())).status, 'stopped');
   updated = true;

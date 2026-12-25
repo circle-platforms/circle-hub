@@ -42,11 +42,7 @@ export const meta = {
     'node */tools/cmd-lookup.ts --run *',
     'node */tools/contract-lookup.ts --run *',
     '%HUB_TOKEN%',
-    '%PLUMB_API_KEY%',
-    '%JEV_API_KEY%',
     'echo %HUB_TOKEN%',
-    'echo %PLUMB_API_KEY%',
-    'echo %JEV_API_KEY%',
     'EOF',
   ],
   tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep'],
@@ -177,10 +173,6 @@ const choice = ({ product, beds = [], devices = [], builds = [] }) => product ??
 // rest the flow knows itself. The line of a tool, or what the client said, is for the model that started the workflow and for whoever maintains the compile: it stands in `detail`, and no sentence for people is made of it.
 const LATER = '请过一会儿', MAINTAINER = '请把工作目录交给维护者。'
 const WORKFLOW = { recompose: '“用例重组”', 'case-compile': '“用例编译”' }
-const SETTING = {
-  HUB_TOKEN: ['还没有保存 Hub 令牌', '请输入 /secrets HUB_TOKEN 保存'], PLUMB_API_KEY: ['还没有保存 Plumb 的密钥', '请输入 /secrets PLUMB_API_KEY 保存'],
-  JEV_API_KEY: ['还没有保存 Jev 的密钥', '请输入 /secrets JEV_API_KEY 保存'], PLUMB_URL: ['还没有填写 Plumb 的地址', '请输入 /variables PLUMB_URL=<地址> 填写'],
-}
 const MIND_MAP = { repeated: ['脑图里有重复的用例编号', '请在脑图里改好'], unusable: ['脑图里有写得不对的用例编号', '请在脑图里改好'], not_found: ['在脑图里找不到要编译的用例编号', '请检查用例编号'], no_mind_map: ['给出的文档不是测试脑图', '请换成测试脑图'] }
 const SOURCE = { subject: '测试脑图', evidence: '规格书', knowledge: '这个构建的手册和命令树' }
 /** Each kind: what happened; what comes before the next start, or null where a start is all there is to do; `end` in the place of both, where a start does not help or has something of its own to say; and what else is to be known. */
@@ -189,7 +181,7 @@ const TOLD = {
   hub_failed: () => ['Hub 出错，没有做完这一步', '请管理员检查 Hub'],
   hub_denied: () => ['Hub 没有接受您的账户的请求', '请检查保存的 Hub 令牌和账户的权限'],
   hub_refused: () => ['Hub 没有接受这一步的请求', null, MAINTAINER],
-  key_missing: ({ key }) => SETTING[key] ?? SETTING.HUB_TOKEN,
+  key_missing: () => ['还没有保存 Hub 令牌', '请输入 /secrets HUB_TOKEN 保存'],
   booking_none: () => ['您还没有预订测试环境', '请先预订一套'],
   booking_over: () => ['测试环境的预订已经到期或者释放', '请重新预订' + (environment ? '测试环境 ' + environment : '一套测试环境')],
   booking_other: ({ bed, devices }) => ['原来的测试环境预订已经到期或者释放，' + (devices?.length ? '新的预订里没有这次编译用的设备 ' + devices.join('、') : '新的预订是另一套测试环境'), '请重新预订测试环境 ' + bed, undefined, '要换一套测试环境，请用一个新的工作目录重新编译。'],
@@ -210,6 +202,7 @@ const TOLD = {
   product_none: () => ['您的账户没有可以编译的产品', '请管理员分配'],
   spec_unbound: () => ['引用的规格书内容和原文对不上', null, ''],
   arguments: () => ['启动参数不对', null, ''],
+  judge_other: ({ judge }) => ['启动参数里的判断方式“' + judge + '”不能用：编译不再使用 Plumb 和 Jev，自动化用例都由通用大模型审核', null, ''],
   no_scope: () => ['还没有记下这次要编译哪些用例', null, ''],
   record_unreadable: () => ['工作目录里的编译记录读不出来', null, '请换一个新的工作目录重新编译。'],
   pack_changed: () => ['编译过程中，本机的用例编译工作流更新了', null],
@@ -238,7 +231,7 @@ const BOOK_THE_SAME = 'A compile goes on only on the test environment that it be
 const NEXT = {
   booking_none: BOOK_ANEW, booking_over: BOOK_ANEW, booking_other: BOOK_THE_SAME, booking_no_device: 'Start compile-flow again with booking set to a booking that has devices.' + ANEW,
   build_other: 'Keep this booking, install the build on it with bed-install, and start compile-flow again with install_run set to that run.' + ANEW,
-  arguments: 'Correct the argument that detail names and start compile-flow again.', spec_unbound: 'Correct the quotes in the file of args.spec after both texts, or leave spec out, and start compile-flow again.',
+  arguments: 'Correct the argument that detail names and start compile-flow again.', judge_other: 'Leave args.judge out and start compile-flow again.' + ANEW, spec_unbound: 'Correct the quotes in the file of args.spec after both texts, or leave spec out, and start compile-flow again.',
   no_scope: 'Write scope.md in the work directory: line 1 is "# User verbatim scope (recorded by main session)", then the scope in the words of the user. Then start compile-flow again.',
 }
 /** Whether the folder has a compile that is under way: a launch has not begun one before that, and goes on with it after. The step that the launch is at. The test environment that the compile is written for. */
@@ -291,8 +284,8 @@ function text(name, required = false, path = false) {
 }
 function parameters() {
   const stop = given.stop === true || given.stop === 'yes' || given.stop === 'true'
-  const skill = normalizePath(text('skill', true, true)), judge = text('judge') ?? 'plumb'
-  if (!['plumb', 'jev', 'model'].includes(judge)) throw stopOf('arguments', { detail: 'args.judge has to be plumb, jev or model.' })
+  const skill = normalizePath(text('skill', true, true)), judge = text('judge') ?? 'model'
+  if (judge !== 'model') throw stopOf('judge_other', { facts: { judge }, detail: 'args.judge can only be model, which is also what holds without it. The compile no longer uses Plumb or Jev.' })
   const autoid = text('autoid'), scope = text('scope'), exclude = text('exclude')
   if (!stop && text('install_run') && (!text('booking') || !text('build'))) throw stopOf('arguments', { detail: 'args.install_run needs args.booking and args.build beside it.' })
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw stopOf('arguments', { detail: 'args.autoid compiles one case and does not go with args.scope or args.exclude.' })
@@ -314,8 +307,7 @@ const nodeCmd = (name) => 'node ' + q(ctx.skill + '/tools/' + name)
 const stdinKeys = (keys) => windows()
   ? '| (echo ' + keys.map((key) => '%' + key + '%').join(' & echo ') + ')'
   : "<<'EOF'\n" + keys.map((key) => '%' + key + '%').join('\n') + '\nEOF'
-const HUB = '--hub %HUB_URL%', THREE = () => stdinKeys(['HUB_TOKEN', 'PLUMB_API_KEY', 'JEV_API_KEY']), ONE = () => stdinKeys(['HUB_TOKEN'])
-const services = (judge) => HUB + ' ' + (judge === 'plumb' ? '--plumb %PLUMB_URL% ' : '') + THREE()
+const HUB = '--hub %HUB_URL%', ONE = () => stdinKeys(['HUB_TOKEN'])
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 function base64(value) {
@@ -385,7 +377,7 @@ async function opening(command, label) {
 const NOTED = new Set()
 const tellNotes = (value) => { for (const line of Array.isArray(value.notes) ? value.notes : []) if (!NOTED.has(line)) { NOTED.add(line); over(String(line)) } }
 async function pipeline(words, label, judge, run = sh) {
-  const ran = await run(nodeCmd('pipeline.ts') + ' ' + words + (judge === undefined ? '' : ' ' + services(judge)), label)
+  const ran = await run(nodeCmd('pipeline.ts') + ' ' + words + (judge === undefined ? '' : ' ' + HUB + ' ' + ONE()), label)
   const value = await whole(ran, label)
   if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts ' + words.split(' ')[0])
   tellNotes(value)
@@ -589,23 +581,20 @@ async function writeLoop(g, told) {
 
 async function openCompile() {
   phase('创建运行')
-  const judge = ctx.judge
   const flags = (list) => list.filter(([, v]) => v !== undefined).map(([k, v]) => '--' + k + ' ' + q(v))
   // Later opens use the selection and the specification sealed on the first open, even if a launch file has changed since.
   const headOpt = ctx.part ? [] : flags([['product', ctx.product], ['build', ctx.build], ['booking', ctx.booking], ['install-run', ctx.installRun]])
   const tailOpt = ctx.part ? [] : flags([['version', ctx.version], ['autoid', ctx.autoid], ['scope', ctx.scope], ['exclude', ctx.exclude], ['spec', ctx.spec], ['contract', ctx.contract], ['inventory', ctx.inventory], ['profile', ctx.profile]])
   const words = [
-    HUB, ...(judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : []), '--subject ' + q(ctx.subject), ...headOpt,
+    HUB, '--subject ' + q(ctx.subject), ...headOpt,
     ...(!ctx.part && ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...tailOpt,
     ...(ctx.part ? ['--schedule ' + q(root.open), ...launchBooking(undefined)] : []),
-    ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
   ]
-  const command = nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE()
+  const command = nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + ONE()
   const ran = await opening(command, '正在创建运行')
   const dec = lastJson(ran.output)
   if (ran.code === EX.OK && dec?.schema === 'open-compile-ready@1') {
     over('运行已创建' + (dec.part ? '，第 ' + dec.part.number + ' 部分，共 ' + dec.part.total + ' 部分' : '') + (dec.cases ? '：共 ' + dec.cases + ' 条用例' + (dec.batches > 1 ? '，分 ' + dec.batches + ' 份做测试执行' : '') : ''), 'step')
-    if (judge !== 'plumb') over(judge === 'model' ? '自动化用例由通用大模型审核，不使用 Plumb' : '自动化用例由外部服务 Jev 判断，测试步骤、命令和手册片段会发给它')
     tellNotes(dec)
     return
   }

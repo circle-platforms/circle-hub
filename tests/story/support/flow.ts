@@ -51,7 +51,6 @@ export interface FlowOptions {
   /** With refuseLoginAtMerge: that device takes logins again before the plans go in for this time after the refusal. */
   loginBackAtResubmission?: number;
   judge?: 'plumb' | 'model';
-  plumb?: { url?: string; key?: string };
   /** Omit to exercise the client's default. Legacy batch stories name their own width. */
   width?: number;
   /** Start with the records that an earlier version's scheduled opener would have created. */
@@ -295,7 +294,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   let analysing = 0, mostAnalysing = 0, resubmissions = 0, drafts = 0;
   let roots: FlowRun['roots'], revising: Promise<NonNullable<FlowRun['roots']>> | undefined;
   // The pause before the flow hands plans in again is minutes long; a story waits a second of it.
-  const expand = (command: string): string => command.replace(/ --after-sec \d+/, ' --after-sec 1').replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token).replaceAll('%PLUMB_URL%', options.plumb?.url ?? '%PLUMB_URL%').replaceAll('%PLUMB_API_KEY%', options.plumb?.key ?? '%PLUMB_API_KEY%');
+  const expand = (command: string): string => command.replace(/ --after-sec \d+/, ' --after-sec 1').replaceAll('%HUB_URL%', hubUrl).replaceAll('%HUB_TOKEN%', token);
   const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<{ code: number; output: string }> => {
     chooseFailing();
     const label = opts.label ?? '', ran = commandOf(command);
@@ -513,11 +512,10 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     const q = (value: string) => "'" + value + "'";
     const command = [
       'node', q(join(skill, 'tools', 'open-compile.ts')), '--hub %HUB_URL%',
-      ...(args.judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : ['--judge ' + q(args.judge)]),
       '--subject ' + q(subject), '--product ' + q(args.product!), '--build ' + q(args.build),
       '--booking ' + q(booking), '--booking-acquired yes', '--out open-compile.json',
       ...(scopeFile ? ['--scope ' + q(scopeFile)] : []), '--schedule open-compile.json',
-    ].join(' ') + " <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF";
+    ].join(' ') + " <<'EOF'\n%HUB_TOKEN%\nEOF";
     const opened = await execute(command, { label: '正在创建旧版编译范围' });
     assert.equal(opened.code, 0, opened.output);
     assert.ok(schedule() && schedule()!.scopes.length > 1, 'the legacy opener recorded multiple scopes');

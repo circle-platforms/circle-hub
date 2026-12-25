@@ -75,7 +75,7 @@ function tools(script: (tool: string, args: string[], stdin?: string) => ToolRun
   };
   return { run, calls };
 }
-const gates = (run: RunTool): Gates => ({ run, hub: 'http://127.0.0.1:9/mcp', plumb: 'https://127.0.0.1:9', token: 'synthetic-token-1234', plumbKey: 'synthetic-plumb-key', jevKey: 'synthetic-jev-key' });
+const gates = (run: RunTool): Gates => ({ run, hub: 'http://127.0.0.1:9/mcp', token: 'synthetic-token-1234', jevKey: '' });
 const OPEN = { recompose_run: 'run_01recomposerecompose00', plan_run: 'run_01planplanplanplanplan00' };
 /** Cases as people read of them: by the number of the mind map, with the title where they are one or two. */
 const someOf = (...cases: number[]) => ({ n: cases.length, cases: cases.slice(0, 5).map((n) => ({ autoid: stateAutoid(n), title: `合成用例 0${n}` })) });
@@ -119,7 +119,7 @@ test('decision 265: the number of subagents at once is the one Circle runs, its 
 
     const legacy = { ...await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), width: 2, width_given: 2 };
     await writeFile('legacy.json', JSON.stringify(legacy));
-    const resumed = await runPipe(['resume', '--state', 'legacy.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], ['synthetic-token-1234', 'synthetic-plumb-key'], t.run);
+    const resumed = await runPipe(['resume', '--state', 'legacy.json', '--hub', 'http://127.0.0.1:9/mcp'], ['synthetic-token-1234'], t.run);
     assert.equal(resumed.code, 0, resumed.err);
     const nextStep = JSON.parse(resumed.out) as { actions: unknown[]; queued: number };
     const kept = JSON.parse(readFileSync('legacy.json', 'utf8')) as PipelineState;
@@ -150,7 +150,7 @@ test('init queues every case paired by node and starts six recomposers; the seve
   assert.equal(step.queued, 2);
   const asked = async (): Promise<{ actions: Array<{ label: string; subagent_type: string; description: string }>; queued: number }> => {
     const lines: string[] = []; process.stdout.write = ((s: string) => { lines.push(s); return true; }) as typeof process.stdout.write;
-    try { assert.equal(await main(['resume', '--state', 'pipeline.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], async () => ['synthetic-token-1234', 'synthetic-plumb-key'], t.run, undefined, () => 1234), 0, lines.join('')); } finally { process.stdout.write = w; }
+    try { assert.equal(await main(['resume', '--state', 'pipeline.json', '--hub', 'http://127.0.0.1:9/mcp'], async () => ['synthetic-token-1234'], t.run, undefined, () => 1234), 0, lines.join('')); } finally { process.stdout.write = w; }
     return JSON.parse(lines.join(''));
   };
   const first = await asked();
@@ -318,8 +318,8 @@ test('a written case is ready once check-plan, command check, and fidelity audit
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts.write = 1;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
   const done = await next(state, '编写 00', gates(t.run));
-  assert.deepEqual(t.calls.slice(-4).map((x) => x.tool), ['case-compile/check-plan.ts', 'case-compile/cmd-verify-plumb.ts', 'case-compile/fidelity-plumb.ts', 'case-compile/fidelity-apply.ts']);
-  assert.equal(t.calls.find((x) => x.tool === 'case-compile/cmd-verify-plumb.ts')!.stdin, 'synthetic-plumb-key\n');
+  assert.deepEqual(t.calls.slice(-4).map((x) => x.tool), ['case-compile/check-plan.ts', 'case-compile/cmd-verify-plumb.ts', 'case-compile/fidelity-brief.ts', 'case-compile/fidelity-apply.ts']);
+  assert.equal(t.calls.find((x) => x.tool === 'case-compile/cmd-verify-plumb.ts')!.stdin, undefined, 'no key is handed over');
   assert.deepEqual(done.ready, ['00']); assert.equal(done.all_done, true);
   await collect(state, 'plans');
 });
@@ -522,12 +522,9 @@ test('an unconfirmed hand-in is carried only with its receipt and the current la
 });
 
 
-test('a case Plumb cannot judge goes to a blind fidelity review and is ready once its verdict is merged', async () => {
+test('a written plan goes to a blind fidelity review and is ready once its verdict is merged', async () => {
   await world(1);
-  const t = tools((tool) => {
-    if (tool === 'fidelity-plumb.ts') { return bad('参数无效：1 条自动化用例的保真核对题面超过 Plumb 的 2400 token 上限'); }
-    return undefined;
-  });
+  const t = tools(() => undefined);
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
@@ -547,7 +544,7 @@ test('the auditor of a plan reads in its task where a text the plan expects to b
   await world(1);
   const seen = '"r1" stands in 2 of the 3 answers to "show widget log" that other cases of this compile got, most often in the line "rule r1 has been triggered".';
   let found: string[] | undefined = [seen], turned: string[] | undefined, again: string[] | undefined;
-  const t = tools((tool) => tool === 'check-plan.ts' ? ok(JSON.stringify({ mode: 'plan', ok: true, problems: [], ...(found ? { absent_seen: found } : {}), ...(turned ? { turned_networks: turned } : {}), ...(again ? { read_again: again } : {}) })) : tool === 'fidelity-plumb.ts' ? bad('参数无效：1 条自动化用例的保真核对题面超过 Plumb 的 2400 token 上限') : undefined);
+  const t = tools((tool) => tool === 'check-plan.ts' ? ok(JSON.stringify({ mode: 'plan', ok: true, problems: [], ...(found ? { absent_seen: found } : {}), ...(turned ? { turned_networks: turned } : {}), ...(again ? { read_again: again } : {}) })) : undefined);
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), c = state.cases[0]!;
   const audited = async (): Promise<string[]> => {
     c.stage = 'writing'; c.audits = 0; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
@@ -569,7 +566,7 @@ test('the auditor of a plan reads in its task where a text the plan expects to b
 test('a plan no fidelity brief can be made of stops with the tool\'s words; another failure also stops its case', async () => {
   await world(2);
   const said = '参数无效：author_step_refs 要写本条作者步骤的编号（重组记录里作者步骤的 id），这些不是：00.json（doc:00）：/steps/1/author_step_refs/1 写的是 "a5"；本条作者步骤编号：a2、a3';
-  const t = tools((tool, args) => (tool === 'fidelity-plumb.ts' ? (args.join(' ').includes(join('cases', '00')) ? gateErr('invalid_parameters', said) : gateErr('not_found', '不存在：合成的运行目录读不到')) : undefined));
+  const t = tools((tool, args) => (tool === 'fidelity-brief.ts' ? (args.join(' ').includes(join('cases', '00')) ? gateErr('invalid_parameters', said) : gateErr('not_found', '不存在：合成的运行目录读不到')) : undefined));
   const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
   for (const c of state.cases) { c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true; await mkdir(join('cases', c.k, 'plan'), { recursive: true }); await writeFile(join('cases', c.k, 'plan', `${c.k}.json`), '{}'); }
   const step = await next(state, '编写 00', gates(t.run));
@@ -577,7 +574,7 @@ test('a plan no fidelity brief can be made of stops with the tool\'s words; anot
   assert.ok(state.cases[0]!.stopped!.includes(said));
   await next(state, '编写 01', gates(t.run));
   assert.equal(state.cases[1]!.stage, 'stopped');
-  assert.match(state.cases[1]!.stopped!, /^场景保真审计没有做完（Plumb）：不存在：合成的运行目录读不到/);
+  assert.match(state.cases[1]!.stopped!, /^场景保真简报没有生成：不存在：合成的运行目录读不到/);
 });
 
 
@@ -755,44 +752,44 @@ test('what an audit says of a plan is kept before the audit is moved aside: a co
   assert.match(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!, /An independent audit sent the plan of this case back/);
 });
 
-test('a judgment Plumb holds for review goes to a blind auditor, and to a second one before the plan goes back; a plan that had its rewrite stops where Plumb rejects it or both auditors hold changed', async () => {
+test('judge jev: a judgment held for review goes to a blind auditor, and to a second one before the plan goes back; a plan that had its rewrite stops where Jev rejects it or both auditors hold changed', async () => {
   await world(1);
-  const plumbVerdict = (action: string) => JSON.stringify({ steps: [{ n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成：Plumb 判改变', model_judgment: { choice: '改变', confidence: 0.91, gate: { action } } }, { n: 'a3', verdict: 'preserved', step_indices: [2], rationale: '合成' }] });
+  const jevVerdict = (action: string) => JSON.stringify({ steps: [{ n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成：Jev 判改变', model_judgment: { choice: '改变', confidence: 0.91, gate: { action } } }, { n: 'a3', verdict: 'preserved', step_indices: [2], rationale: '合成' }] });
   let ready = false;
   const t = tools((tool) => tool === 'fidelity-apply.ts' ? ok(JSON.stringify(ready ? { ready: true, merged: [], attention: [], skipped: [] } : { ready: false, merged: [], attention: [{ file: '00.json', state: '未确认', message: '审核没有放行测试步骤 a2：合成理由' }], skipped: [] })) : undefined);
-  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true; c.audit_rewrite = 0;
   const audit = join('cases', '00', 'audit');
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
-  await mkdir(audit, { recursive: true }); await writeFile(join(audit, '00.aaaa1111.brief.json'), '{}'); await writeFile(join(audit, '00.aaaa1111.verdict.json'), plumbVerdict('review'));
-  const second = await next(state, '编写 00', gates(t.run));
+  await mkdir(audit, { recursive: true }); await writeFile(join(audit, '00.aaaa1111.brief.json'), '{}'); await writeFile(join(audit, '00.aaaa1111.verdict.json'), jevVerdict('review'));
+  const second = await next(state, '编写 00', jevGates(t.run));
   assert.deepEqual([second.actions.map((a) => [a.label, a.subagent_type]), c.attempts.write], [[['审计 00', 'case-fidelity:fidelity-auditor']], 1], 'a second opinion, not another writer');
-  assert.deepEqual(readdirSync(audit).sort(), ['00.aaaa1111.brief.json', '00.aaaa1111.plumb-review.json'], 'the Plumb judgment is kept beside the brief');
-  assert.equal(c.review![0], '第 1 版自动化用例里有 Plumb 拿不准的步骤，改由通用大模型审核');
-  assert.equal((await readdir(join('cases', '00', 'audit'))).filter((name) => name.endsWith('.plumb-review.json')).length, 1, 'what Plumb had said is kept');
+  assert.deepEqual(readdirSync(audit).sort(), ['00.aaaa1111.brief.json', '00.aaaa1111.jev-review.json'], 'the judgment of Jev is kept beside the brief');
+  assert.equal(c.review![1], 'Jev 对第 1 版自动化用例的判断只作参考，改由通用大模型审核');
+  assert.equal((await readdir(join('cases', '00', 'audit'))).filter((name) => name.endsWith('.jev-review.json')).length, 1, 'what Jev had said is kept');
   await writeFile(join(audit, '00.aaaa1111.verdict.json'), JSON.stringify({ steps: [{ n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成：盲审也判改变' }] }));
-  const other = await next(state, '审计 00', gates(t.run));
+  const other = await next(state, '审计 00', jevGates(t.run));
   assert.deepEqual([other.actions.map((a) => [a.label, a.subagent_type]), c.attempts.write], [[['审计 00', 'case-fidelity:fidelity-auditor']], 1], 'one auditor alone sends nothing back');
-  assert.deepEqual(readdirSync(audit).sort(), ['00.aaaa1111.brief.json', '00.aaaa1111.first-audit.json', '00.aaaa1111.plumb-review.json'], 'the first verdict is kept too, under a name of its own');
+  assert.deepEqual(readdirSync(audit).sort(), ['00.aaaa1111.brief.json', '00.aaaa1111.first-audit.json', '00.aaaa1111.jev-review.json'], 'the first verdict is kept too, under a name of its own');
   await writeFile(join(audit, '00.aaaa1111.verdict.json'), JSON.stringify({ steps: [{ n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成：第二位盲审也判改变' }] }));
-  const back = await next(state, '审计 00', gates(t.run));
+  const back = await next(state, '审计 00', jevGates(t.run));
   assert.deepEqual([back.actions.map((a) => a.label), c.attempts.write], [[], 1]);
   assert.equal(c.stage, 'stopped');
   c.stage = 'writing'; c.audits = 0; delete c.stopped;
   await rm(audit, { recursive: true });
-  await mkdir(audit, { recursive: true }); await writeFile(join(audit, '00.bbbb2222.brief.json'), '{}'); await writeFile(join(audit, '00.bbbb2222.verdict.json'), plumbVerdict('reject'));
-  const rejected = await next(state, '编写 00', gates(t.run));
+  await mkdir(audit, { recursive: true }); await writeFile(join(audit, '00.bbbb2222.brief.json'), '{}'); await writeFile(join(audit, '00.bbbb2222.verdict.json'), jevVerdict('reject'));
+  const rejected = await next(state, '编写 00', jevGates(t.run));
   assert.deepEqual([rejected.actions.map((a) => a.label), c.attempts.write], [[], 1]);
   assert.equal(c.stage, 'stopped');
   c.stage = 'writing'; c.audits = 0; delete c.stopped;
   await rm(audit, { recursive: true });
-  await mkdir(audit, { recursive: true }); await writeFile(join(audit, '00.cccc3333.brief.json'), '{}'); await writeFile(join(audit, '00.cccc3333.verdict.json'), plumbVerdict('review'));
-  assert.deepEqual((await next(state, '编写 00', gates(t.run))).actions.map((a) => a.label), ['审计 00']);
+  await mkdir(audit, { recursive: true }); await writeFile(join(audit, '00.cccc3333.brief.json'), '{}'); await writeFile(join(audit, '00.cccc3333.verdict.json'), jevVerdict('review'));
+  assert.deepEqual((await next(state, '编写 00', jevGates(t.run))).actions.map((a) => a.label), ['审计 00']);
   await writeFile(join(audit, '00.cccc3333.verdict.json'), JSON.stringify({ steps: [{ n: 'a2', verdict: 'preserved', step_indices: [1], rationale: '合成：盲审判保住' }] }));
   ready = true;
-  assert.deepEqual((await next(state, '审计 00', gates(t.run))).ready, ['00']);
+  assert.deepEqual((await next(state, '审计 00', jevGates(t.run))).ready, ['00']);
   const collected = await collect(state, 'plans-reviewed');
-  assert.deepEqual([collected.copied, collected.reviewed?.map((r) => [r.autoid, r.notes.length])], [1, [[c.autoid, 3]]], 'the final report can say where a second opinion was asked for: twice after Plumb, once after an auditor');
+  assert.deepEqual([collected.copied, collected.reviewed?.map((r) => [r.autoid, r.notes.length])], [1, [[c.autoid, 4]]], 'the final report can say that Jev judged, and where a second opinion was asked for: twice after Jev, once after an auditor');
 });
 
 test('a label that is not the one this tool gave, or a case not at that stage, is refused without touching anything', async () => {
@@ -829,7 +826,7 @@ test('what a check, a gate, an audit or the Hub refuses goes to the next model i
   for (const [which, answer, told, note, kept] of cases) {
     await world(1);
     const auditors = which === 'two auditors' ? 2 : 0, audit = join('cases', '00', 'audit');
-    const t = tools((tool) => { if (auditors && tool === 'fidelity-plumb.ts') writeFileSync(join(audit, '00.aaaa1111.brief.json'), '{}'); return tool === (auditors ? 'fidelity-apply.ts' : which) ? answer(tool) : undefined; });
+    const t = tools((tool) => { if (auditors && tool === 'fidelity-brief.ts') writeFileSync(join(audit, '00.aaaa1111.brief.json'), '{}'); return tool === (auditors ? 'fidelity-apply.ts' : which) ? answer(tool) : undefined; });
     const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), c = state.cases[0]!;
     c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
     await mkdir(join('cases', '00', 'plan'), { recursive: true });
@@ -957,7 +954,7 @@ test('a device round is reworked by code: a new plan run, what passed carried, w
   const downloaded = t.calls.filter((c) => c.tool === 'case-compile/download-run.ts');
   assert.deepEqual(downloaded.map((c) => c.args.slice(c.args.indexOf('--run'))), [['--run', NEXT_PLAN, '--out', join('rework-2', 'plan-run'), '--history-reuse', 'history']]);
   const opened = t.calls.find((c) => c.tool === 'case-compile/open-compile.ts')!;
-  assert.deepEqual([opened.args.slice(opened.args.indexOf('--subject')), opened.stdin], [['--subject', 'agile:mindmap:900001', '--product', 'widget', '--build', 'Fixture_Build_A', '--booking', 'run_01bookingbookingbooking0', '--contract', OTHER_BED_DOCS.contract, '--inventory', OTHER_BED_DOCS.inventory, '--profile', OTHER_BED_DOCS.profile, '--exclude', state.cases[0]!.autoid, '--recompose-run', OPEN.recompose_run, '--recompose-record', OPENED.recompose_record, '--out', join('rework-2', 'open-compile.json')], 'synthetic-token-1234\nsynthetic-plumb-key\n%JEV_API_KEY%\n'], 'the same mind map, build, booking and recompose run, and the three stdin lines: the Plumb key of a Plumb compile, the placeholder where a Jev key would be');
+  assert.deepEqual([opened.args.slice(opened.args.indexOf('--subject')), opened.stdin], [['--subject', 'agile:mindmap:900001', '--product', 'widget', '--build', 'Fixture_Build_A', '--booking', 'run_01bookingbookingbooking0', '--contract', OTHER_BED_DOCS.contract, '--inventory', OTHER_BED_DOCS.inventory, '--profile', OTHER_BED_DOCS.profile, '--exclude', state.cases[0]!.autoid, '--recompose-run', OPEN.recompose_run, '--recompose-record', OPENED.recompose_record, '--out', join('rework-2', 'open-compile.json')], 'synthetic-token-1234\n'], 'the same mind map, build, booking and recompose run, and the Hub token alone');
   const task = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').at(-1)!.args, at = (name: string) => task[task.indexOf(name) + 1];
   assert.deepEqual([at('--round'), at('--prior-plans'), at('--prior-returns'), at('--prior-notes'), at('--run'), at('--brief'), at('--task-file')], ['2', join('rework-2', 'prior-plans'), 'returns-1', 'notes', join('rework-2', 'plan-run'), join('rework-2', 'plan-run', 'briefs', '01.md'), join('tasks', 'write', '01-r2-1.md')]);
   assert.match(at('--note')!, /^Its last run on the devices did not pass \(verdict: inconc\)/);
@@ -1838,7 +1835,7 @@ test('a reopen and a delivery volume open the next plan run with the version lin
   assert.deepEqual(NAMES.map((name) => JSON.parse(readFileSync(volume.state.open!, 'utf8'))[name]), pinned);
 });
 
-const withoutPlumb = (run: RunTool): Gates => ({ run, hub: 'http://127.0.0.1:9/mcp', plumb: '', token: 'synthetic-token-1234', plumbKey: '', jevKey: '' });
+const withoutPlumb = (run: RunTool): Gates => ({ run, hub: 'http://127.0.0.1:9/mcp', token: 'synthetic-token-1234', jevKey: '' });
 
 test('judge model: a written case passes the tree-only command check and the blind fidelity audit, Plumb is never asked, and every case says who judged', async () => {
   await world(1);
@@ -1849,7 +1846,7 @@ test('judge model: a written case passes the tree-only command check and the bli
   });
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'model' }, 'synthetic-model');
   assert.equal(state.judge, 'model');
-  assert.equal('judge' in (await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model')), false, 'the default keeps the state as it was');
+  assert.equal((await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model')).judge, 'model', 'so is a record that names no judge');
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
   const step = await next(state, '编写 00', withoutPlumb(t.run));
@@ -1863,7 +1860,7 @@ test('judge model: a written case passes the tree-only command check and the bli
   assert.deepEqual(done.ready, ['00']);
   const collected = await collect(state, 'plans');
   assert.equal(collected.reviewed!.length, 1);
-  assert.match(collected.reviewed![0]!.notes[0]!, /^按您的选择没有使用 Plumb：命令写法由程序检查，.*由通用大模型审核，没有经过人工确认$/);
+  assert.match(collected.reviewed![0]!.notes[0]!, /^命令写法由程序检查，.*由通用大模型审核，没有经过人工确认$/);
   assert.match(collected.reviewed![0]!.notes[1]!, /有 2 步命令，按命令树检查没有得出结论，也没有别的判断/);
 });
 
@@ -1910,6 +1907,7 @@ test('judge model: the note about steps the tree could not settle is written onc
   const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'model' }, 'synthetic-model');
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
+  c.review = ['按您的选择没有使用 Plumb：命令写法由程序检查，自动化用例有没有测到作者要测的内容由通用大模型审核，没有经过人工确认'];
   const notes = () => c.review!.filter((line) => /^第 \d+ 版自动化用例有 \d+ 步命令，按命令树检查没有得出结论/.test(line));
   for (let again = 0; again < 3; again++) { c.stage = 'writing'; await next(state, '编写 00', withoutPlumb(t.run)); }
   assert.equal(notes().length, 1, 'three passes of one plan version through the check: one note');
@@ -1917,7 +1915,7 @@ test('judge model: the note about steps the tree could not settle is written onc
   steps = 1; c.stage = 'writing'; c.attempts.write = 2;
   await next(state, '编写 00', withoutPlumb(t.run));
   assert.deepEqual(notes().map((line) => /^第 (\d+) 版自动化用例有 (\d+) 步/.exec(line)!.slice(1)), [['1', '2'], ['2', '1']]);
-  assert.equal(c.review!.filter((line) => line.startsWith('按您的选择')).length, 1, 'and the judge note stays one');
+  assert.equal(c.review!.filter((line) => line.includes('命令写法由程序检查')).length, 1, 'and the judge note stays one, also where an earlier version wrote it');
 });
 
 // What the tree-only check and the blind audit say in a compile that Plumb does not judge, for a case written again after a device round.
@@ -1941,7 +1939,7 @@ test('judge model: a device round is reworked without Plumb: the new plan run is
   const opened = t.calls.find((c) => c.tool === 'case-compile/open-compile.ts')!;
   assert.deepEqual(opened.args.slice(0, 4), ['--hub', 'http://127.0.0.1:9/mcp', '--judge', 'model']);
   assert.equal(opened.args.includes('--plumb'), false, 'no Plumb address is handed to the new run');
-  assert.equal(opened.stdin, 'synthetic-token-1234\n%PLUMB_API_KEY%\n%JEV_API_KEY%\n', 'the Hub token, and the placeholder where each key would be: nothing is handed over that this compile does not use');
+  assert.equal(opened.stdin, 'synthetic-token-1234\n', 'the Hub token alone');
   assert.equal(state.judge, 'model', 'the new plan run is judged as the first was');
   assert.deepEqual(['00', '02'].map((k) => readFileSync(join('cases', k, 'ready', `${k}.json`), 'utf8')), ['{"plan":"00 round 1"}', '{"plan":"02 round 1"}'], 'what passed stays as it ran');
   await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"01 round 2"}');
@@ -1952,7 +1950,7 @@ test('judge model: a device round is reworked without Plumb: the new plan run is
   assert.deepEqual(t.calls.filter(asksPlumb), [], 'no tool that asks Plumb ran: no wake, no fidelity judgment, no command selection');
   const collected = await collect(state, 'plans-2');
   assert.deepEqual(readdirSync('plans-2').sort().map((name) => readFileSync(join('plans-2', name), 'utf8')), ['{"plan":"01 round 2"}']);
-  assert.deepEqual(collected.reviewed!.map((row) => row.notes.some((note) => /^按您的选择没有使用 Plumb/.test(note))), [true], 'the case judged in this round says who judged');
+  assert.deepEqual(collected.reviewed!.map((row) => row.notes.some((note) => /^命令写法由程序检查/.test(note))), [true], 'the case judged in this round says who judged');
 });
 
 test('judge model: a case that stops again leaves this compile through reopen, which opens the new plan run without Plumb, carries the others and judges the case written again as before', async () => {
@@ -1966,7 +1964,7 @@ test('judge model: a case that stops again leaves this compile through reopen, w
   assert.deepEqual(opened.args.slice(0, 4), ['--hub', 'http://127.0.0.1:9/mcp', '--judge', 'model']);
   assert.equal(opened.args.includes('--plumb'), false);
   assert.equal(opened.args[opened.args.indexOf('--exclude') + 1], b.autoid, 'the case that stopped again stays out');
-  assert.equal(opened.stdin, 'synthetic-token-1234\n%PLUMB_API_KEY%\n%JEV_API_KEY%\n');
+  assert.equal(opened.stdin, 'synthetic-token-1234\n');
   assert.deepEqual([state.judge, state.cases.map((c) => c.stage)], ['model', ['ready', 'excluded', 'ready']]);
   assert.deepEqual(t.calls.filter(asksPlumb), []);
   // A plan that the carry does not take is written again in the new run and goes through the same gates, still without Plumb.
@@ -1978,76 +1976,40 @@ test('judge model: a case that stops again leaves this compile through reopen, w
   assert.deepEqual(t.calls.filter(asksPlumb), []);
 });
 
-test('the command line asks for the Plumb address and key only when Plumb is the judge of this compile', async () => {
-  await world(1);
-  const t = tools(() => undefined);
-  const said = async (argv: string[], stdin: string[]) => {
-    const out: string[] = []; const err: string[] = []; const write = process.stdout.write; const writeErr = process.stderr.write;
-    process.stdout.write = ((text: string) => { out.push(text); return true; }) as typeof process.stdout.write;
-    process.stderr.write = ((text: string) => { err.push(text); return true; }) as typeof process.stderr.write;
-    try { return { code: await main(argv, async () => stdin, t.run), out: out.join(''), err: err.join('') }; } finally { process.stdout.write = write; process.stderr.write = writeErr; }
-  };
-  const save = async (file: string, open: Record<string, unknown>) => { const state = await initState('recompose-run', 'plan-run', open, 'synthetic-model'); state.cases[0]!.stage = 'recomposing'; state.cases[0]!.action = { label: '重组 00', subagent_type: 'x', description: 'y' }; writeFileSync(file, JSON.stringify(state)); };
-  await save('plumb.json', OPEN); await save('model.json', { ...OPEN, judge: 'model' });
-  const refused = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp'], ['synthetic-token-1234']);
-  // Decision 266 and M6-open: missing judge inputs are now a configuration failure.
-  assert.equal(refused.code, 78);
-  const noKey = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], ['synthetic-token-1234']);
-  assert.equal(noKey.code, 78); assert.match(noKey.err, /Plumb 模型未配置（缺密钥 PLUMB_API_KEY）/);
-  const unexpanded = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], ['synthetic-token-1234', '%PLUMB_API_KEY%', 'synthetic-jev-key']);
-  assert.equal(unexpanded.code, 78); assert.match(unexpanded.err, /Plumb 模型未配置（缺密钥 PLUMB_API_KEY）/); assert.doesNotMatch(unexpanded.err, /标准输入要三行/);
-  const blank = await said(['resume', '--state', 'plumb.json', '--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9'], ['synthetic-token-1234', '', 'synthetic-jev-key']);
-  assert.equal(blank.code, 78); assert.match(blank.err, /Plumb 模型未配置（缺密钥 PLUMB_API_KEY）/);
-  const allowed = await said(['resume', '--state', 'model.json', '--hub', 'http://127.0.0.1:9/mcp'], ['synthetic-token-1234']);
-  assert.equal(allowed.code, 0, allowed.out);
-});
-
-test('judge model: a client that does not know %PLUMB_URL% and %PLUMB_API_KEY% leaves them in the loop\'s commands, and resume and next neither need nor hand them to any tool', async () => {
-  await world(2);
-  const t = tools((tool, args) => {
-    if (tool === 'cmd-verify-plumb.ts') return ok(JSON.stringify({ judge: 'tree-only', review_required_count: 0 }));
-    if (tool === 'fidelity-brief.ts') { writeFileSync(join(args[args.indexOf('--out') + 1]!, 'x.abcd1234.brief.json'), '{}'); return ok(); }
-    return undefined;
-  });
-  const said = async (argv: string[], stdin: string[]) => {
-    const out: string[] = []; const write = process.stdout.write;
-    process.stdout.write = ((text: string) => { out.push(text); return true; }) as typeof process.stdout.write;
-    try { return { code: await main(argv, async () => stdin, t.run), out: out.join('') }; } finally { process.stdout.write = write; }
-  };
-  // Both cases have just been written. Resume presents their saved tasks without replaying completed gates.
-  const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'model' }, 'synthetic-model');
-  for (const c of state.cases) {
-    c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
-    await mkdir(join('cases', c.k, 'plan'), { recursive: true }); await writeFile(join('cases', c.k, 'plan', `${c.plan.index}.json`), '{}');
+// The owner, 2026-12-25: neither Plumb nor Jev judges a plan any more, and Plumb may be switched off. A compile that one of them judged goes on.
+test('a compile that Plumb or Jev judged goes on with the model: neither is asked, no key is needed, a case that waited for one of them is audited, and the answer says it once', async () => {
+  for (const [was, name] of [[undefined, 'Plumb'], ['jev', 'Jev']] as const) {
+    await world(3);
+    const t = tools((tool, args, stdin) => {
+      if (asksPlumb({ tool: `/${tool}`, args }) || /plumb|jev/i.test(args.join(' ')) || (stdin ?? '').trim().includes('\n')) throw new Error(`a service that judges is asked: ${tool} ${args.join(' ')}`);
+      if (tool === 'cmd-verify-plumb.ts') return ok(JSON.stringify({ judge: 'tree-only', review_required_count: 0 }));
+      if (tool === 'fidelity-brief.ts') { writeFileSync(join(args[args.indexOf('--out') + 1]!, 'x.abcd1234.brief.json'), '{}'); return ok(); }
+      return undefined;
+    });
+    const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+    // As 3.45.0 left it: nothing in the state where Plumb judges.
+    if (was === undefined) delete state.judge; else state.judge = was;
+    for (const c of state.cases) {
+      c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
+      await mkdir(join('cases', c.k, 'plan'), { recursive: true }); await writeFile(join('cases', c.k, 'plan', `${c.plan.index}.json`), '{}');
+      c.action = { label: `编写 ${c.k}`, subagent_type: 'case-compile:compile-writer', description: '合成任务' };
+    }
+    Object.assign(state.cases[2]!, { stage: 'stopped', stop_kind: 'judge_refused', stopped: `${name} 判定服务暂时不可用，自动化用例没有改：命令验证：合成`, judge_gate: { stage: 'commands', plan_run: state.plan_run, plan_sha256: 'a'.repeat(64), code: 'temporarily_unavailable' } });
+    delete state.cases[2]!.action;
+    writeFileSync('pipeline.json', JSON.stringify(state));
+    const step = async (words: string[]) => { const ran = await runPipe([words[0]!, '--state', 'pipeline.json', ...words.slice(1)], ['synthetic-token-1234'], t.run); assert.equal(ran.code, 0, ran.err); return JSON.parse(ran.out) as { actions: Array<{ label: string }>; notes?: string[] }; };
+    const loop = ['--hub', 'http://127.0.0.1:9/mcp'];
+    await step(['resume-judge', '--case', '02']);
+    const first = await step(['next', '--finished', '编写 00', ...loop]), second = await step(['next', '--finished', '编写 01', ...loop]), third = await step(['resume', ...loop]);
+    assert.deepEqual([first.notes, second.notes, third.notes], [[`自动化用例不再由 ${name} 判断，改由通用大模型审核`], undefined, undefined]);
+    const kept = JSON.parse(readFileSync('pipeline.json', 'utf8')) as PipelineState;
+    assert.deepEqual([kept.judge, kept.judge_was, kept.cases.map((c) => [c.stage, c.judge_gate])], ['model', undefined, [['auditing', undefined], ['auditing', undefined], ['auditing', undefined]]]);
   }
-  state.cases[0]!.action = { label: '编写 00', subagent_type: 'case-compile:compile-writer', description: '合成任务' };
-  state.cases[1]!.action = { label: '编写 01', subagent_type: 'case-compile:compile-writer', description: '合成任务' };
-  writeFileSync('model.json', JSON.stringify(state));
-  const loop = ['--hub', 'http://127.0.0.1:9/mcp', '--plumb', '%PLUMB_URL%'], stdin = ['synthetic-token-1234', '%PLUMB_API_KEY%'];
-  const labels = (out: string) => (JSON.parse(out) as { actions: Array<{ label: string }> }).actions.map((a) => a.label);
-  const resumed = await said(['resume', '--state', 'model.json', ...loop], stdin);
-  assert.equal(resumed.code, 0, resumed.out);
-  assert.deepEqual(labels(resumed.out), ['编写 00', '编写 01']);
-  const nexted = await said(['next', '--state', 'model.json', '--finished', '编写 00', ...loop], stdin);
-  assert.equal(nexted.code, 0, nexted.out);
-  assert.deepEqual(labels(nexted.out), ['审计 00']);
-  const second = await said(['next', '--state', 'model.json', '--finished', '编写 01', ...loop], stdin);
-  assert.equal(second.code, 0, second.out);
-  assert.deepEqual(labels(second.out), ['审计 01']);
-  const verifies = t.calls.filter((call) => call.tool === 'case-compile/cmd-verify-plumb.ts');
-  assert.equal(verifies.length, 2, 'both cases were checked');
-  for (const verify of verifies) {
-    assert.equal(verify.args.at(-1), '--tree-only');
-    assert.equal(verify.args.includes('--base-url'), false);
-    assert.equal(verify.stdin, undefined, 'no key is handed over');
-  }
-  assert.deepEqual(t.calls.filter((call) => call.tool.startsWith('plumb/') || call.tool === 'case-compile/fidelity-plumb.ts' || call.tool === 'case-compile/cmd-select-plumb.ts'), [], 'no Plumb tool is called');
-  assert.deepEqual(t.calls.filter((call) => [...call.args, call.stdin ?? ''].some((text) => text.includes('%PLUMB_'))), [], 'neither unexpanded name reaches any tool');
 });
 
 // ---- Jev as the judge the user chose: the two gates run with --judge jev and the Jev key, nothing is woken, and every Jev answer only advises ----
 
-const jevGates = (run: RunTool, now?: () => number): Gates => ({ run, hub: 'http://127.0.0.1:9/mcp', plumb: '', token: 'synthetic-token-1234', plumbKey: '%PLUMB_API_KEY%', jevKey: 'synthetic-jev-key', ...(now ? { now } : {}) });
+const jevGates = (run: RunTool, now?: () => number): Gates => ({ run, hub: 'http://127.0.0.1:9/mcp', token: 'synthetic-token-1234', jevKey: 'synthetic-jev-key', ...(now ? { now } : {}) });
 // The pipeline's clock in the Jev tests: it stands where the test puts it and moves only when the test says so.
 function clockAt(start = Date.UTC(2026, 10, 23, 4, 0, 0)) {
   let at = start;
@@ -2123,151 +2085,34 @@ async function writingCases(state: PipelineState) {
 
 
 
-test('judge plumb: a call Plumb refuses stops the case at the first answer by the exit class of the tool, not by its words, and an explicit relaunch resumes the failed gate with its plan as it was', async () => {
-  await world(2);
-  let service: 'refused' | 'up' = 'refused';
-  const refusal = '无权限：Authentication failed (key_expired)。请确认网关状态或调整请求大小后重试。';
-  const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? (service === 'refused' ? { code: 77, stdout: '', stderr: refusal } : ok(JSON.stringify({ judge: 'plumb' }))) : undefined));
-  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
-  await writingCases(state);
-  const stopped = await next(state, '编写 00', gates(t.run));
-  const [zero, one] = state.cases;
-  assert.deepEqual(t.calls.map((x) => x.tool.split('/')[1]), ['check-plan.ts', 'cmd-verify-plumb.ts'], 'one try, no wake and no second try');
-  assert.deepEqual([zero!.stage, zero!.attempts.write, stopped.actions.length], ['stopped', 1, 0], 'no attempt was spent and no writer was started');
-  assert.deepEqual([zero!.judge_gate?.code, zero!.judge_gate?.exit_code], ['permission_denied', 77]);
-  assert.equal(zero!.stopped, 'Plumb 没有接受这次调用，自动化用例没有改：命令验证：无权限：Authentication failed (key_expired)', 'what the service said, without the next steps of its line');
-  // the same words under the exit class of an ordinary failure are a fault of the plan, which goes to one more writer
-  const ordinary = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? bad(refusal) : undefined));
-  const mended = await next(state, '编写 01', gates(ordinary.run));
-  assert.deepEqual([one!.stage, one!.attempts.write, mended.actions.map((action) => action.label)], ['writing', 2, ['编写 01']]);
-  service = 'up';
-  const retried = await resumeJudge(state, '00');
-  assert.deepEqual([zero!.stage, retried.actions.length, zero!.attempts.write], ['writing', 0, 1], 'back to its gates, not to a writer');
-  const resumed = await resume(state, gates(t.run));
-  assert.ok(resumed.ready.includes('00'), 'the next pass runs its gates again and the plan goes through');
-});
-
-test('judge jev: a device round, a reopen and a delivery volume open the next plan run as a Jev compile again, with the Jev key and no Plumb address, and the case written again goes through the Jev gates', async () => {
-  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }], { judge: 'jev', more: (tool) => (tool === 'cmd-verify-plumb.ts' ? ok(JSON.stringify({ judge: 'jev', review_required_count: 1 })) : undefined) });
-  // An open file that says another judge is not the file of this compile.
-  await assert.rejects(rework(state, OPENED, 'returns-1', 'notes', jevGates(t.run)), /--open 记的判断方式是 plumb，这次编译的状态文件里是 jev/);
-  const step = await rework(state, { ...OPENED, judge: 'jev' }, 'returns-1', 'notes', jevGates(t.run));
-  assert.deepEqual([step.round, step.carried, step.reworked, step.actions.map((a) => a.label)], [2, [], ['01'], ['编写 01']]);
-  const opened = callsOf(t.calls, 'open-compile.ts')[0]!;
-  assert.deepEqual(opened.args.slice(0, 4), ['--hub', 'http://127.0.0.1:9/mcp', '--judge', 'jev']);
-  assert.equal(opened.args.includes('--plumb'), false);
-  assert.equal(opened.stdin, 'synthetic-token-1234\n%PLUMB_API_KEY%\nsynthetic-jev-key\n', 'three lines, always, read by position');
-  assert.equal(state.judge, 'jev');
-  assert.equal(JSON.parse(readFileSync(join('rework-2', 'open-compile.json'), 'utf8')).judge, 'jev', 'the new record says who judges');
-  await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"01 round 2"}');
-  await next(state, '编写 01', jevGates(t.run));
-  assert.deepEqual(callsOf(t.calls, 'cmd-verify-plumb.ts').map((c) => [c.args.at(-3), c.args.at(-2), c.args.at(-1), c.stdin]), [['--judge', 'jev', '--key-stdin', 'synthetic-jev-key\n']]);
-
-  // A case that stops again leaves through reopen, which keeps the judge too.
-  const second = await afterDevice(() => [], { judge: 'jev', more: (tool) => (tool === 'cmd-verify-plumb.ts' ? ok(JSON.stringify({ judge: 'jev', review_required_count: 0 })) : undefined) });
-  second.state.open = 'open-compile.json';
-  const b = second.state.cases[1]!;
-  b.stage = 'stopped'; b.attempts = { recompose: 1, write: 5 }; b.stopped = '脚本编写 5 次仍未通过：合成原因';
-  await reopen(second.state, { ...OPENED, judge: 'jev' }, undefined, jevGates(second.t.run));
-  const reopened = callsOf(second.t.calls, 'open-compile.ts')[0]!;
-  assert.deepEqual(reopened.args.slice(0, 4), ['--hub', 'http://127.0.0.1:9/mcp', '--judge', 'jev']);
-  assert.equal(second.state.judge, 'jev');
-});
-
-test('judge jev: the command line needs the Jev key on the third line, a placeholder the client did not expand is no key, and Plumb\'s address and key are not asked for', async () => {
-  await world(1);
-  const t = tools(() => undefined);
-  const said = async (argv: string[], stdin: string[]) => {
-    const out: string[] = []; const err: string[] = []; const write = process.stdout.write; const writeErr = process.stderr.write;
-    process.stdout.write = ((text: string) => { out.push(text); return true; }) as typeof process.stdout.write;
-    process.stderr.write = ((text: string) => { err.push(text); return true; }) as typeof process.stderr.write;
-    try { return { code: await main(argv, async () => stdin, t.run), out: out.join(''), err: err.join('') }; } finally { process.stdout.write = write; process.stderr.write = writeErr; }
-  };
-  const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge: 'jev' }, 'synthetic-model');
-  state.cases[0]!.stage = 'recomposing'; state.cases[0]!.action = { label: '重组 00', subagent_type: 'x', description: 'y' };
-  writeFileSync('jev.json', JSON.stringify(state));
-  const loop = ['resume', '--state', 'jev.json', '--hub', 'http://127.0.0.1:9/mcp'];
-  for (const stdin of [['synthetic-token-1234'], ['synthetic-token-1234', 'plumb-key'], ['synthetic-token-1234', 'plumb-key', ''], ['synthetic-token-1234', 'plumb-key', '%JEV_API_KEY%']]) {
-    const refused = await said(loop, stdin);
-    assert.equal(refused.code, 78, JSON.stringify(stdin));
-    assert.match(refused.err, /^无权限：Jev 服务未配置（缺密钥 JEV_API_KEY）/);
-  }
-  const allowed = await said(loop, ['synthetic-token-1234', '%PLUMB_API_KEY%', 'synthetic-jev-key']);
-  assert.equal(allowed.code, 0, allowed.out);
-  const noToken = await said(loop, []);
-  assert.equal(noToken.code, 78);
-  assert.match(noToken.err, /^无权限：缺 Hub 令牌（HUB_TOKEN）/);
-  assert.equal((await said(['unknown-sub'], [])).code, 64);
-});
-
-test('the words 暂时不可用 inside a tool\'s report, a refusal or a case title are no outage; the tool\'s own failure line at the start of its standard error is, for Plumb and for Jev', async () => {
-  for (const judge of ['plumb', 'jev'] as const) {
+test('the words 暂时不可用 inside a tool\'s report, a refusal or a case title are no outage; the tool\'s own failure line at the start of its standard error is', async () => {
+  for (const judge of ['jev'] as const) {
     await world(1);
     const time = clockAt();
-    const g = (run: RunTool): Gates => (judge === 'jev' ? jevGates(run, time) : { ...gates(run), now: time });
+    const g = (run: RunTool): Gates => jevGates(run, time);
     // The command check refuses a plan whose step text says the words: the refusal is the tool's answer, not the service's silence.
     let said: ToolRun = { code: 1, stdout: JSON.stringify({ results: [{ title: '接口暂时不可用时的处理', steps: [] }] }), stderr: '参数无效：命令核验未通过（阻断 1 处）：00.json:/steps/0 命令树核对未通过（widget 暂时不可用）；请改命令' };
     const t = tools((tool) => (tool === 'cmd-verify-plumb.ts' ? said : undefined));
-    const state = await initState('recompose-run', 'plan-run', judge === 'jev' ? { ...OPEN, judge } : OPEN, 'synthetic-model');
+    const state = await initState('recompose-run', 'plan-run', { ...OPEN, judge }, 'synthetic-model');
     await writingCases(state);
     const c = state.cases[0]!;
-    const woken = () => t.calls.filter((x) => x.tool === 'plumb/plumb.ts').length;
 
     const refused = await next(state, '编写 00', g(t.run));
-    assert.deepEqual([refused.actions.length, c.attempts.write, c.stage, c.judge_gate, woken()], [1, 2, 'writing', undefined, 0], judge);
+    assert.deepEqual([refused.actions.length, c.attempts.write, c.stage, c.judge_gate], [1, 2, 'writing', undefined], judge);
 
     // A failure line that is only on standard output, with nothing on standard error, is not the tool's failure line either.
     said = { code: 1, stdout: '暂时不可用：这是报告里的一行', stderr: '' };
     c.stage = 'writing';
     const quoted = await next(state, '编写 00', g(t.run));
-    assert.deepEqual([quoted.actions.length, c.attempts.write, c.stage, c.judge_gate, woken()], [0, 2, 'stopped', undefined, 0], judge);
+    assert.deepEqual([quoted.actions.length, c.attempts.write, c.stage, c.judge_gate], [0, 2, 'stopped', undefined], judge);
 
-    // The tool's own failure line is an outage: the case waits, and Plumb is woken where Plumb is the judge.
+    // The tool's own failure line is an outage: the case waits.
     said = bad('暂时不可用：服务这会儿答不了');
     c.stage = 'writing';
     const outage = await next(state, '编写 00', g(t.run));
-    assert.deepEqual([outage.actions.length, c.stage, c.attempts.write, c.judge_gate?.stage, woken()], [0, 'stopped', 2, 'commands', 0], judge);
+    assert.deepEqual([outage.actions.length, c.stage, c.attempts.write, c.judge_gate?.stage], [0, 'stopped', 2, 'commands'], judge);
     assert.match(c.stopped!, /命令验证：暂时不可用：服务这会儿答不了/);
     assert.equal(c.judge_gate?.code, 'temporarily_unavailable');
-  }
-});
-
-test('each child of the pipeline gets the key its judge uses and the literal placeholder where another key would be: a stored Jev key never travels in a Plumb or model compile, nor a stored Plumb key in a Jev one', async () => {
-  const TOKEN = 'synthetic-token-1234', PLUMB = 'synthetic-plumb-key', JEV = 'synthetic-jev-key';
-  const time = clockAt();
-  const expected = {
-    plumb: { opens: `${TOKEN}\n${PLUMB}\n%JEV_API_KEY%\n`, gates: [`${PLUMB}\n`], other: [JEV] },
-    model: { opens: `${TOKEN}\n%PLUMB_API_KEY%\n%JEV_API_KEY%\n`, gates: [undefined], other: [PLUMB, JEV] },
-    jev: { opens: `${TOKEN}\n%PLUMB_API_KEY%\n${JEV}\n`, gates: [`${JEV}\n`], other: [PLUMB] },
-  } as const;
-  for (const judge of ['plumb', 'model', 'jev'] as const) {
-    // The client expanded both placeholders: both keys are stored, whatever the compile uses.
-    const g = (run: RunTool): Gates => ({ run, hub: 'http://127.0.0.1:9/mcp', plumb: judge === 'plumb' ? 'https://127.0.0.1:9' : '', token: TOKEN, plumbKey: PLUMB, jevKey: JEV, now: time });
-    const more = (tool: string) => (tool === 'cmd-verify-plumb.ts' ? ok(JSON.stringify({ judge, review_required_count: 0, steps_checked: 1, checked: 1 })) : undefined);
-    const option = judge === 'plumb' ? undefined : judge;
-    const heard: Array<{ tool: string; stdin?: string }> = [];
-
-    // A device round: the next plan run is opened, and the case that failed is written again and goes through the gates.
-    const first = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }], { ...(option ? { judge: option } : {}), more });
-    await rework(first.state, { ...OPENED, ...(option ? { judge: option } : {}) }, 'returns-1', 'notes', g(first.t.run));
-    await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"01 round 2"}');
-    await next(first.state, '编写 01', g(first.t.run));
-    heard.push(...first.t.calls);
-
-    // A case that stopped again: the next plan run is opened without it.
-    const second = await afterDevice(() => [], { ...(option ? { judge: option } : {}), more });
-    second.state.open = 'open-compile.json';
-    const b = second.state.cases[1]!;
-    b.stage = 'stopped'; b.attempts = { recompose: 1, write: 5 }; b.stopped = '脚本编写 5 次仍未通过：合成原因';
-    await reopen(second.state, { ...OPENED, ...(option ? { judge: option } : {}) }, undefined, g(second.t.run));
-    heard.push(...second.t.calls);
-
-    const stdinOf = (tool: string) => [...new Set(heard.filter((call) => call.tool.endsWith(`/${tool}`)).map((call) => call.stdin))];
-    assert.deepEqual(stdinOf('open-compile.ts'), [expected[judge].opens], `${judge}: the three lines the open tool reads`);
-    assert.deepEqual(stdinOf('download-run.ts'), [`${TOKEN}\n`], `${judge}: a download needs the Hub token only`);
-    assert.deepEqual(stdinOf('cmd-verify-plumb.ts'), expected[judge].gates, `${judge}: the command check gets its own judge's key alone, or nothing`);
-    for (const call of heard) for (const key of expected[judge].other) assert.ok(!(call.stdin ?? '').includes(key), `${judge}: ${call.tool} was handed a key this compile does not use`);
-    assert.ok(heard.some((call) => call.tool.endsWith('/open-compile.ts')) && heard.some((call) => call.tool.endsWith('/cmd-verify-plumb.ts')), `${judge}: the flow reached the children it is about`);
   }
 });
 
@@ -2524,7 +2369,7 @@ test('T8.1: a plan that sends a command again the device refused is judged as an
   const autoid = `990000000000001000`, sources = Object.entries(OTHER_BED_DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] }));
   await writeFile(join('plan-run', 'run.json'), JSON.stringify({ run: OPEN.plan_run, sources }));
   const t = tools((tool) => {
-    if (tool === 'cmd-verify-plumb.ts' || tool === 'fidelity-brief.ts' || tool === 'fidelity-plumb.ts') gateCalls += 1;
+    if (tool === 'cmd-verify-plumb.ts' || tool === 'fidelity-brief.ts') gateCalls += 1;
     if (tool === 'fidelity-apply.ts') {
       return ok(JSON.stringify({
         ready: fidelityVerdict === 'preserved',
@@ -3305,7 +3150,6 @@ test('renew sends a carried plan with fidelity stripped through re-gating instea
     if (tool === 'check-plan.ts') return ok(JSON.stringify({ mode: 'plan', ok: true }));
     if (tool === 'cmd-verify-plumb.ts') return ok(JSON.stringify({ ok: true }));
     if (tool === 'fidelity-brief.ts') return ok(JSON.stringify({ briefs: 1 }));
-    if (tool === 'fidelity-plumb.ts') return ok(JSON.stringify({ ok: true, passed: true }));
     return out;
   };
   const step = await renew(state, OPENED, {}, gates(run));
@@ -3379,16 +3223,16 @@ test('a plan that passed is not sent back for what its run has shown: that an ou
   assert.deepEqual(state.cases.map((c) => c.stage === 'writing'), [false, true]);
 });
 
-test('a carried plan that is checked again and is too long for Plumb goes to a blind audit, not back to its writer, though its audit of the run before was used', async () => {
+test('a carried plan that is checked again goes to a blind audit, not back to its writer, though its audit of the run before was used', async () => {
   const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
   for (const c of state.cases) { c.device_passed = true; c.audits = 1; }
   // a brief an interrupted renewal left without a verdict is not taken for the audit of this one
   await mkdir(join('cases', '01', 'audit'), { recursive: true }); await writeFile(join('cases', '01', 'audit', '01.00000000.brief.json'), '{}');
   const run: RunTool = async (skill, tool, args, stdin) => {
-    if (tool === 'fidelity-plumb.ts') {
-      const audits = args[args.indexOf('--briefs') + 1]!, k = /cases[\\/](\d\d)/.exec(audits)![1]!;
+    if (tool === 'fidelity-brief.ts') {
+      const audits = args[args.indexOf('--out') + 1]!, k = /cases[\\/](\d\d)/.exec(audits)![1]!;
       await mkdir(audits, { recursive: true }); await writeFile(join(audits, `${k}.abcd1234.brief.json`), '{}');
-      return bad('参数无效：1 条自动化用例的保真检查题面超过 Plumb 的 2400 token 上限');
+      return ok();
     }
     const out = await t.run(skill, tool, args, stdin);
     if (tool !== 'carry-plans.ts' || out.code !== 0) return out;

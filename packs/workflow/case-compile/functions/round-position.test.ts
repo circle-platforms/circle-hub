@@ -51,7 +51,7 @@ test('a state that is not the pipeline\'s is refused, and so is one that is not 
 test('the plan run\'s directory holds what has been done for it: the plans, the merges, the device returns and the notes', async () => {
   world({ cases: [c(0, { device_rounds: 1 }), c(1, { prior: [{ plans: 'rework-2/prior-plans', returns: 'returns-1', notes: 'notes' }] }), c(2, { stage: 'stopped', stopped: '合成：三次没写出' }), c(3, { stage: 'excluded', excluded: '合成：不进卷' }), c(4, { stage: 'writing', review: undefined })] });
   const first = (await ask()).state!;
-  assert.deepEqual([first.judge, first.plan_run, first.plan_dir, first.open, first.round_dir, first.limits, first.volume, first.counts, first.device_rounds], ['plumb', PLAN, 'plan-run', 'open-compile.json', '.', { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES }, null, { cases: 5, in_play: 4, ready: 2, in_run: 4, stopped: 1, excluded: 1, unfinished: 1 }, 1]);
+  assert.deepEqual([first.judge, first.plan_run, first.plan_dir, first.open, first.round_dir, first.limits, first.volume, first.counts, first.device_rounds], ['model', PLAN, 'plan-run', 'open-compile.json', '.', { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES }, null, { cases: 5, in_play: 4, ready: 2, in_run: 4, stopped: 1, excluded: 1, unfinished: 1 }, 1]);
   assert.deepEqual([first.stopped, first.excluded], [[{ k: '02', autoid: autoid(2), reason: '合成：三次没写出' }], [{ autoid: autoid(3), title: '合成用例 03', reason: '合成：不进卷' }]]);
   // The registered causes with their labels go with the position: the flow puts them into the schema of a failure analysis's hand-back.
   assert.deepEqual(first.attribution_codes.map((one) => one.code), [...ATTRIBUTION]);

@@ -34,13 +34,11 @@ function hub(answers: Partial<Record<string, ToolAnswer>>, autoids = SCOPED_REOP
 const packs = (cc = '3.22.0', rc = '1.3.0', rows: unknown[] = [bookingRow()], extra: Record<string, unknown> = {}) => said({ call_result: 'ok', booking_documents: rows, packs: [{ pack: `case-compile@${cc}`, id: 'case-compile', version: cc, products: ['widget'] }, { pack: `recompose@${rc}`, id: 'recompose', version: rc, products: ['widget'] }], ...extra });
 const RECOMPOSED = said({ call_result: 'ok', record: 'rec:' + 'a'.repeat(64), run: { run: RECOMPOSE } });
 const PLANNED = said({ call_result: 'ok', record: 'rec:' + 'b'.repeat(64), run: { run: PLAN } });
-const argv = (out: string, extra: string[] = []) => ['--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9', '--subject', 'agile:mindmap:900001', '--product', 'widget', '--build', 'Fixture_Build_A', '--booking', BOOKING, '--out', out, ...extra];
-const modelArgv = (out: string, extra: string[] = []) => argv(out, ['--judge', 'model', ...extra]).filter((v, n, all) => v !== '--plumb' && all[n - 1] !== '--plumb');
-const jevArgv = (out: string) => argv(out, ['--judge', 'jev']).filter((v, n, all) => v !== '--plumb' && all[n - 1] !== '--plumb');
-const autoArgv = (out: string, extra: string[] = []) => ['--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9', '--subject', 'agile:mindmap:900001', '--out', out, ...extra];
-const JEV_KEY = 'synthetic-jev-key-1234', MISSING_KEY = 'Plumb 模型未配置（缺密钥 PLUMB_API_KEY）', MISSING_JEV_KEY = 'Jev 服务未配置（缺密钥 JEV_API_KEY）；向管理员申请并保存为客户端密钥 JEV_API_KEY 后重跑';
+const argv = (out: string, extra: string[] = []) => ['--hub', 'http://127.0.0.1:9/mcp', '--subject', 'agile:mindmap:900001', '--product', 'widget', '--build', 'Fixture_Build_A', '--booking', BOOKING, '--out', out, ...extra];
+const modelArgv = (out: string, extra: string[] = []) => argv(out, ['--judge', 'model', ...extra]);
+const autoArgv = (out: string, extra: string[] = []) => ['--hub', 'http://127.0.0.1:9/mcp', '--subject', 'agile:mindmap:900001', '--out', out, ...extra];
 
-async function run(args: string[], connect: (o: string, b: string) => CallTool, root: string, stdin: string[] = ['synthetic-token-1234', 'synthetic-plumb-key'], readRun?: ReadRun, wait?: WaitOptions) {
+async function run(args: string[], connect: (o: string, b: string) => CallTool, root: string, stdin: string[] = ['synthetic-token-1234'], readRun?: ReadRun, wait?: WaitOptions) {
   const out: string[] = []; const write = process.stdout.write;
   process.stdout.write = ((text: string) => { out.push(text); return true; }) as typeof process.stdout.write;
   try { return { code: await main(args, async () => stdin, connect, root, readRun, wait), out: out.join('') }; } finally { process.stdout.write = write; }
@@ -196,14 +194,6 @@ test('a round can go on under another booking where its own is over and the othe
   assert.deepEqual(await failed({ old: said({ call_result: 'error', errors: [{ code: 'SOURCE_ABSENT', path: '/booking/workflow', message: '合成：没有分配' }] }, true) }), { kind: 'booking_over' });
 });
 
-// Decision 262 (2026-12-18): a compile asks Plumb for nothing before it opens, as it asks Jev for nothing. The cases that pinned the reading of Plumb's status answer (a service
-// asleep, a model still loading, a status that cannot be asked for, a plumb skill that is not installed) went with that reading; what a judging service needs is its key.
-test('not ready: no Plumb key on stdin stops before any run is opened', async () => {
-  const { root, at } = await setup();
-  const keyless = hub({ list_task_packs: packs() }), noKey = await run(argv(at('b.json')), keyless.connect, root, ['synthetic-token-1234']);
-  assert.equal(noKey.out.split('\n')[0], `无法编译：${MISSING_KEY}`); assert.equal(JSON.parse(noKey.out.trimEnd().split('\n').at(-1)!).code, 'missing_key'); assert.deepEqual(keyless.calls.map((c) => c.name), ['list_task_packs']);
-});
-
 test('a rework plan run reuses the accepted recompose run, and scope/exclude/autoid persist faithfully', async () => {
   const { root, at, read } = await setup();
   const h = hub({ list_task_packs: packs(), 'start_run:case-compile': PLANNED }), result = await run(argv(at('r.json'), ['--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64)]), h.connect, root);
@@ -287,35 +277,22 @@ test('a booking whose executor registers no rule or configuration document is re
   }
 });
 
-test('judge selection: default plumb vs explicit model vs explicit jev and stdin positioning', async () => {
+// The owner, 2026-12-25: neither Plumb nor Jev judges a plan any more.
+test('the model is the one judge: a compile is opened for it with the Hub token alone, and another judge is refused before the Hub is asked', async () => {
   const { root, at, read } = await setup();
   const answers = { list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED };
-  assert.equal((await run(modelArgv(at('m.json')), hub(answers).connect, root, ['synthetic-token-1234'])).code, 0);
-  assert.equal((await read('m.json')).judge, 'model');
-  assert.equal((await run(modelArgv(at('m2.json')), hub(answers).connect, root, ['synthetic-token-1234', '%PLUMB_API_KEY%'])).code, 0);
-
-  const usual = await run(argv(at('p.json')), hub(answers).connect, root);
-  assert.equal(usual.code, 0); assert.equal('judge' in (await read('p.json')), false);
-  const missing = await run(argv(at('a.json')).filter((v, n, all) => v !== '--plumb' && all[n - 1] !== '--plumb'), hub(answers).connect, root);
-  assert.equal(missing.code, 64); assert.equal(missing.out, '无法编译：缺 --plumb <Plumb地址>；只有用户明确说这次不经 Plumb 时才写 --judge model 或 --judge jev\n' + kindLine({ kind: 'arguments' }));
-  assert.equal((await run(argv(at('b.json'), ['--judge', 'gpt']), hub(answers).connect, root)).code, 64);
+  for (const [name, words] of [['m.json', ['--judge', 'model']], ['p.json', []]] as const) {
+    const opened = await run(argv(at(name), [...words]), hub(answers).connect, root);
+    assert.equal(opened.code, 0, opened.out); assert.equal((await read(name)).judge, 'model', name);
+  }
+  for (const judge of ['plumb', 'jev', 'gpt']) {
+    const asked = hub(answers), refused = await run(argv(at('a.json'), ['--judge', judge]), asked.connect, root);
+    assert.deepEqual([refused.code, refused.out, asked.calls.length], [64, `无法编译：--judge 收到 ${judge}，只能写 model，不写也是 model：编译不再使用 Plumb 和 Jev，自动化用例都由通用大模型审核\n` + kindLine({ kind: 'arguments' }), 0]);
+  }
 
   const events: string[] = [], ho = hub(answers);
   const ordered = await run(argv(at('ord.json')), () => async (name, args) => { events.push(`hub ${name}${name === 'start_run' ? ` ${String(args.pack)}` : ''}`); return ho.connect()(name, args); }, root);
   assert.equal(ordered.code, 0); assert.deepEqual(events, ['hub list_task_packs', 'hub start_run recompose', 'hub start_run case-compile']);
-
-  const j = await setup({ 'case-compile': '3.22.0', recompose: '1.3.0' });
-  const jr = await run(jevArgv(j.at('j.json')), hub(answers).connect, j.root, ['synthetic-token-1234', '%PLUMB_API_KEY%', JEV_KEY]);
-  assert.equal(jr.code, 0, jr.out); assert.match(jr.out, /判断方式 jev：命令验证和场景保真由 Jev/);
-  const jRec = await j.read('j.json'); assert.equal(jRec.judge, 'jev'); assert.ok(!JSON.stringify(jRec).includes(JEV_KEY));
-
-  const sOld = await setup({ 'case-compile': '3.21.7' });
-  for (const [n, third] of [[1, undefined], [2, ''], [3, '%JEV_API_KEY%']] as const) {
-    const res = await run(jevArgv(sOld.at(`e${n}.json`)), hub({ list_task_packs: packs() }).connect, sOld.root, third === undefined ? ['synthetic-token-1234', 'p'] : ['synthetic-token-1234', 'p', third]);
-    assert.equal(res.code, 69); assert.ok(res.out.includes(MISSING_JEV_KEY) && !res.out.includes('jev-judge'));
-  }
-  const jOnly = await run(jevArgv(at('jo.json')), hub({ list_task_packs: packs() }).connect, root, ['synthetic-token-1234', 'p', '']);
-  assert.equal(jOnly.out.split('\n')[0], `无法编译：${MISSING_JEV_KEY}`); assert.equal(JSON.parse(jOnly.out.trimEnd().split('\n').at(-1)!).code, 'missing_key');
 
   const mod = new URL('./open-compile.ts', import.meta.url).href;
   const readPos = (input: string) => JSON.parse(spawnSync(process.execPath, ['--input-type=module', '-e', `import { readStdinByPosition } from ${JSON.stringify(mod)}; console.log(JSON.stringify(await readStdinByPosition()));`], { input, encoding: 'utf8' }).stdout) as string[];
@@ -327,7 +304,7 @@ test('not ready preconditions report in deterministic order without running anyt
   const h1 = hub({ list_task_packs: said({ call_result: 'ok', packs: [{ pack: 'case-compile@3.22.0', id: 'case-compile', version: '3.22.0' }] }) });
   const r1 = await run(argv(s1.at('o.json')), h1.connect, s1.root, ['synthetic-token-1234']);
   assert.equal(r1.code, 69);
-  assert.equal(r1.out.split('\n')[0], ['无法编译：当前账户没有分配 recompose 工作流；下一步：请管理员为该账户或所在团队分配 recompose（Hub 上还没有发布时先发布）', '本机 case-compile skill 是 3.21.7，Hub 发布的是 3.22.0；下一步：重装 3.22.0 再开编译', MISSING_KEY].join('；另：'));
+  assert.equal(r1.out.split('\n')[0], ['无法编译：当前账户没有分配 recompose 工作流；下一步：请管理员为该账户或所在团队分配 recompose（Hub 上还没有发布时先发布）', '本机 case-compile skill 是 3.21.7，Hub 发布的是 3.22.0；下一步：重装 3.22.0 再开编译'].join('；另：'));
   assert.equal(JSON.parse(r1.out.trimEnd().split('\n').at(-1)!).code, 'not_ready');
   assert.equal(existsSync(s1.at('o.json')), false);
 
@@ -394,7 +371,7 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
     device_observations: [{ qualifier: { provenance: 'observed', collected_at: '2026-11-26T08:00:00Z' }, statement: { data: { inventory: 'inv_hash', device: '/beds/0/devices/0', build: 'Build_From_Booking' } } }],
   };
   const hAuto = hub({ list_task_packs: packs(undefined, undefined, [bookingRow()], { context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0'), heldRow(BOOKING, 'bed/bed-a/ip/192.0.2.10'), heldRow(BOOKING_B, 'bed/bed-b/dut9', false), heldRow('run_01expiredexpired000', 'bed/bed-c/dut8', true, '2020-01-01T00:00:00Z')]) }), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED });
-  const ok = await run(autoArgv(at('auto.json')), hAuto.connect, root, ['synthetic-token-1234', 'synthetic-plumb-key'], async (r) => (r === BOOKING ? runBody : null));
+  const ok = await run(autoArgv(at('auto.json')), hAuto.connect, root, ['synthetic-token-1234'], async (r) => (r === BOOKING ? runBody : null));
   assert.equal(ok.code, 0, ok.out);
   assert.deepEqual(hAuto.calls.map((c) => c.name), ['list_task_packs', 'list_task_packs', 'start_run', 'start_run']);
   assert.deepEqual([hAuto.calls[2]!.args.product, hAuto.calls[2]!.args.build, 'version' in hAuto.calls[2]!.args, hAuto.calls[3]!.args.predecessor], ['widget', 'Build_From_Booking', false, BOOKING]);
@@ -403,7 +380,7 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
 
   // Fallback to context.observations when readRun returns null, and reuse run supplies product + version cleanly.
   const hObs = hub({ list_task_packs: packs(undefined, undefined, [bookingRow()], { context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0')], [{ label: 'bed-a/dut0', build: 'Build_From_Obs', base: null, observed_at: '2026-11-26T09:00:00Z', packs: [] }]) }), 'start_run:case-compile': PLANNED });
-  const rReuse = await run(autoArgv(at('reuse.json'), ['--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64)]), hObs.connect, root, ['synthetic-token-1234', 'synthetic-plumb-key'], async (r) => (r === RECOMPOSE ? { product: 'reused-prod', version: 'v4' } : null));
+  const rReuse = await run(autoArgv(at('reuse.json'), ['--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64)]), hObs.connect, root, ['synthetic-token-1234'], async (r) => (r === RECOMPOSE ? { product: 'reused-prod', version: 'v4' } : null));
   assert.equal(rReuse.code, 0, rReuse.out);
   assert.deepEqual([hObs.calls[2]!.args.product, hObs.calls[2]!.args.version, hObs.calls[2]!.args.build], ['reused-prod', 'v4', 'Build_From_Obs']);
 
@@ -452,7 +429,7 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
   assert.equal(np.code, 77); assert.match(np.out, /^无权限：当前账户名下没有绑定可用产品线/);
 
   const srcSub = 'src:' + compileMindmap(SCOPED_REOPEN.scope.cases).sha256;
-  const subArgv = (sub: string, outPath: string) => ['--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9', '--subject', sub, '--out', outPath];
+  const subArgv = (sub: string, outPath: string) => ['--hub', 'http://127.0.0.1:9/mcp', '--subject', sub, '--out', outPath];
   const twoPacks = (rows: unknown[] = [{ ...bookingRow(), workflow: 'case-compile', run: BOOKING }]) => packs('3.22.0', '1.3.0', rows, {
     context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0')], [{ label: 'bed-a/dut0', build: 'Build_Obs', base: null, observed_at: '2026-11-26T09:00:00Z', packs: [] }]),
     packs: [{ pack: 'case-compile@3.22.0', id: 'case-compile', version: '3.22.0', products: ['alpha', 'widget'] }, { pack: 'recompose@1.3.0', id: 'recompose', version: '1.3.0', products: ['alpha', 'widget'] }, { pack: 'source-read@1.0.0', id: 'source-read', version: '1.0.0' }],

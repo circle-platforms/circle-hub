@@ -51,6 +51,6 @@ Circle runs the workflow's subagents and applies its general policies for model 
 
 When a recomposition, authoring or audit assignment ends without a usable result, the workflow records the case's stopped state. A failure analysis that returns no usable conclusion leaves the analysis unknown and preserves the actual device observation. The final delivery reports completed test executions and their workbook evidence, along with unfinished or unexecuted cases and the recorded reasons. A new device observation can support a new rework task.
 
-When Plumb or Jev refuses a judging call, the pipeline can keep a `judge_refused` case at its current gate. The correction of the judge configuration and a deliberate new launch permit the same plan to be checked again. The main agent reads the workflow result and decides what further work is appropriate. See `tools/restart.md` for the business-state recovery rules.
+The versions before 3.46.0 could leave a finished plan at a gate where Plumb or Jev had refused the call (`judge_refused`). A new launch checks and audits that plan as it is, without either service. See `tools/restart.md` for the business-state recovery rules.
 
 Earlier completed scopes continue to provide their recorded execution evidence when a subsequent scope stops.

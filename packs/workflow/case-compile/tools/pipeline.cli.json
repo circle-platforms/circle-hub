@@ -4,38 +4,26 @@
   "subcommands": {
     "init": [],
     "resume": [
-      "%HUB_TOKEN%",
-      "%PLUMB_API_KEY%",
-      "%JEV_API_KEY%"
+      "%HUB_TOKEN%"
     ],
     "next": [
-      "%HUB_TOKEN%",
-      "%PLUMB_API_KEY%",
-      "%JEV_API_KEY%"
+      "%HUB_TOKEN%"
     ],
     "collect": [
       "%HUB_TOKEN%"
     ],
     "rework": [
-      "%HUB_TOKEN%",
-      "%PLUMB_API_KEY%",
-      "%JEV_API_KEY%"
+      "%HUB_TOKEN%"
     ],
     "apart": [],
     "whole": [
-      "%HUB_TOKEN%",
-      "%PLUMB_API_KEY%",
-      "%JEV_API_KEY%"
+      "%HUB_TOKEN%"
     ],
     "reopen": [
-      "%HUB_TOKEN%",
-      "%PLUMB_API_KEY%",
-      "%JEV_API_KEY%"
+      "%HUB_TOKEN%"
     ],
     "renew": [
-      "%HUB_TOKEN%",
-      "%PLUMB_API_KEY%",
-      "%JEV_API_KEY%"
+      "%HUB_TOKEN%"
     ],
     "booking": [
       "%HUB_TOKEN%"
@@ -146,14 +134,6 @@
       "multiple": false,
       "placeholder": "%HUB_URL%",
       "type": "hub"
-    },
-    {
-      "name": "plumb",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "%PLUMB_URL%",
-      "type": "plumb"
     },
     {
       "name": "out",

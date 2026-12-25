@@ -26,7 +26,7 @@ import type { PassedCase, WholePlan } from '../functions/whole-run.ts';
 process.env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS = '6';
 export const FLOW = new URL('../workflows/compile-flow.js', import.meta.url);
 export const SKILL = process.platform === 'win32' ? 'C:/synthetic skills/case-compile' : '/synthetic skills/case-compile';
-export const SECRETS = ['synthetic-token-1234', 'synthetic-plumb-key', 'synthetic-jev-key'];
+export const SECRETS = ['synthetic-token-1234'];
 export const RECOMPOSE_RUN = 'run_01recomposerecompose00', WHOLE_RECOMPOSE_RUN = 'run_01wholerecomposewhole00', BOOKING = 'run_01bookingbookingbooking0';
 /** How long a job may run on the executor of the bench: its profile says nothing of it. */
 const JOB_SECONDS = 2400;
@@ -223,6 +223,8 @@ export async function makeWorld(options: Options = {}) {
     const word = (name: string) => at(args, name)!;
     pipelineCalls.push(skill + '/' + tool + ' ' + args.join(' '));
     now += options.takes?.(tool, args) ?? 0;
+    // Neither service is there, and no key of theirs: whatever asks one of them fails.
+    assert.ok(tool !== 'fidelity-plumb.ts' && tool !== 'cmd-select-plumb.ts' && (tool !== 'cmd-verify-plumb.ts' || args.includes('--tree-only')) && !args.includes('--plumb') && !args.includes('--key-stdin'), 'a service that judges is asked: ' + tool + ' ' + args.join(' '));
     const gated = options.gate?.(tool, args);
     if (gated) return gated;
     if (tool === 'task-brief.ts') return ok('派发提示 ' + word('--role') + ' ' + word('--case'));
@@ -280,7 +282,7 @@ export async function makeWorld(options: Options = {}) {
       assert.equal(words[0], 'node');
       const tool = basename(words[1]!), argv = words.slice(2);
       const piped = first!.includes('(echo ');
-      const stdin = heredoc ? rest.slice(0, rest.indexOf('EOF')).map((l) => (l === '%HUB_TOKEN%' ? SECRETS[0]! : l === '%PLUMB_API_KEY%' ? SECRETS[1]! : l === '%JEV_API_KEY%' ? SECRETS[2]! : l)) : piped ? SECRETS.filter((_, index) => first!.includes('%' + ['HUB_TOKEN', 'PLUMB_API_KEY', 'JEV_API_KEY'][index] + '%')) : [];
+      const stdin = heredoc ? rest.slice(0, rest.indexOf('EOF')).map((l) => (l === '%HUB_TOKEN%' ? SECRETS[0]! : l)) : piped ? SECRETS.filter(() => first!.includes('%HUB_TOKEN%')) : [];
       const overridden = await options.intercept?.(tool, argv, tally(tool + ' ' + (tool === 'pipeline.ts' ? argv[0] : '')));
       if (overridden) return overridden;
       if (tool === 'pipeline.ts' && argv[0] === 'inputs') {
@@ -299,9 +301,9 @@ export async function makeWorld(options: Options = {}) {
         if (decided) return decided;
         if (existsSync(out)) return { code: SYSEXITS.EX_TEMPFAIL, output: '已被占用：--out ' + out + ' 已经存在，不覆盖。另给一个新文件名' };
         opens++;
-        const judge = at(argv, '--judge'), booking = at(argv, '--booking') ?? BOOKING, product = at(argv, '--product') ?? 'widget', build = at(argv, '--build') ?? 'Fixture_Build_A';
+        const booking = at(argv, '--booking') ?? BOOKING, product = at(argv, '--product') ?? 'widget', build = at(argv, '--build') ?? 'Fixture_Build_A';
         const unread = options.unread?.();
-        await writeJson(out, record({ builds_unread: unread, product, build, booking, plan_run: planRunOf(opens, digits), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(judge ? { judge } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
+        await writeJson(out, record({ builds_unread: unread, product, build, booking, plan_run: planRunOf(opens, digits), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
         const readySignal = JSON.stringify({ schema: 'open-compile-ready@1', recompose_run: RECOMPOSE_RUN, plan_run: planRunOf(opens, digits), cases: count, batches: totalBatches, ...(unread === undefined ? {} : { notes: [hostsUnread(unread)] }) });
         return { code: 0, output: [...(options.openNotes?.() ?? []), '就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRunOf(opens, digits) + '，共 ' + count + ' 条用例。\n' + readFileSync(out, 'utf8') + '\n' + readySignal].join('\n') };
       }
