@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { commandPath, policyOf, type BriefKnowledge, type BriefPolicy } from './authoring-brief.ts';
 import { SCOPES } from './compile-schedule.ts';
+import { didNotPass } from './delivery.ts';
 import { otherRulesThan } from './executor-rules.ts';
 import { beginningMissing } from './failure-packet.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
@@ -177,7 +178,7 @@ export async function keptBooks(rounds: readonly string[], autoids: readonly str
   const out: KeptBook[] = [];
   for (const autoid of autoids) for (const round of rounds) {
     const ran = roundRows(await roundReturns(round).catch(() => [])).get(autoid);
-    if (ran === undefined || ran.row.not_executed !== undefined || ran.row.verdict === 'pass') continue;
+    if (ran === undefined || ran.row.not_executed !== undefined || !didNotPass(ran.row)) continue;
     const job = (Array.isArray(ran.index.jobs) ? ran.index.jobs : []).filter(isRecord).findLast((one) => Array.isArray(one.rows) && one.rows.some((row) => isRecord(row) && row.item === autoid));
     if (typeof job?.workbook_sha256 === 'string') for (const name of (await names(round)).filter((one) => one.startsWith(MERGE_PREFIX))) {
       const bytes = await readFile(join(round, name, 'case.xlsx')).catch(() => null);

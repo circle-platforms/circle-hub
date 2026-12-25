@@ -2234,8 +2234,10 @@ test('of a case the workbook of the last run in which it did not pass is the one
     // The third passed later, with another plan than the one that failed.
     await back(join('older', 'returns-1'), 'r1', 'one', [[0, 'fail'], [1, 'fail'], [2, 'fail']]); await merged(join('older', 'merge-1'), 'one');
     await back(join('newer', 'returns-1'), 'r2', 'two', [[0, 'fail'], [1, 'none'], [2, 'pass']]); await merged(join('newer', 'merge-1'), 'refused'); await merged(join('newer', 'merge-2'), 'two');
+    // The job of the newest run was lost: its rows have no verdict and nothing that kept them from running. Its plan of the first had passed in others.
+    await back(join('newest', 'returns-1'), 'r4', 'four', [[0, 'inconc'], [1, 'inconc']]); await merged(join('newest', 'merge-1'), 'four'); { const file = join('newest', 'returns-1', 'index.json'), index = JSON.parse(await readFile(file, 'utf8')); index.jobs[0].outcome = 'unknown'; index.jobs[0].rows[0].verdict = 'none'; await writeFile(file, JSON.stringify(index)); }
     await back(join('newer', 'returns-1-b2'), 'r3', 'three', [[3, 'fail']]); await merged(join('newer', 'merge-1-b2'), 'another');
-    const books = await keptBooks(['newer', 'older'], CASES);
+    const books = await keptBooks(['newest', 'newer', 'older'], CASES);
     assert.deepEqual(books.map(({ autoid, run, job, plan_run, bytes }) => [CASES.indexOf(autoid), run, job, plan_run, Buffer.from(bytes).toString()]), [[0, 'r2', 'job-r2', 'plan-r2', 'two'], [1, 'r1', 'job-r1', 'plan-r1', 'one'], [2, 'r1', 'job-r1', 'plan-r1', 'one']]);
   } finally { process.chdir(cwd); }
 });

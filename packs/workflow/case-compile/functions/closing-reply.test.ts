@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { closeFailed, deliveryReport, lastExecuted, readNotes, resultLine, type CaseNote, type CaseOutcome, type Dispatch, type ReportInput, type ScopeSummary } from './delivery.ts';
+import { closeFailed, deliveryReport, lastExecuted, readNotes, resultLine, type CaseNote, type CaseOutcome, type Dispatch, type ReportInput, type RowAudit, type ScopeSummary } from './delivery.ts';
 import { replyText } from '../tools/assemble-delivery.ts';
 
 const FILES = ['case.xlsx', 'delivery_report.md', 'unsuccessful_cases.md', 'delivery.json'];
@@ -74,9 +74,12 @@ test('the cause is kept as it was written, on one line', () => {
 
 test('a case of a managed run that did not pass is delivered with the workbook of the last run in which it did not pass', () => {
   const ran = (run: string, ...rows: Array<[item: string, verdict: string]>): Dispatch => ({ run, job: 'job-' + run, plan_run: 'plan-' + run, sha256: 'd'.repeat(64), items: rows.map(([item]) => item), rows: rows.map(([item, verdict]) => ({ item, verdict, ...(verdict === 'none' ? { not_executed: { aborted_at: 'a', aborted_title: null } } : {}) })) as Dispatch['rows'] });
-  // b was in the second workbook too, which was cut off before its turn, and c passed later with another plan than the one that failed. f passed in every run.
-  const books = lastExecuted(['b', 'c', 'd', 'e', 'f'], [ran('r1', ['a', 'pass'], ['b', 'fail'], ['e', 'inconc']), ran('r2', ['c', 'fail'], ['b', 'none']), ran('r3', ['c', 'pass'], ['f', 'pass'])]);
-  assert.deepEqual(books.map((book) => [book.file, book.plan_run, book.items]), [['unsuccessful-1.xlsx', 'plan-r1', ['b', 'e']], ['unsuccessful-2.xlsx', 'plan-r2', ['c']]]);
+  // b was in the second workbook too, which was cut off before its turn, and c passed later with another plan than the one that failed. f passed in every run. The last run came to no verdict for b, and none of e ever did.
+  const books = lastExecuted(['b', 'c', 'd', 'e', 'f'], [ran('r1', ['a', 'pass'], ['b', 'fail'], ['e', 'inconc']), ran('r2', ['c', 'fail'], ['b', 'none']), ran('r3', ['c', 'pass'], ['f', 'pass']), ran('r4', ['b', 'inconc'], ['e', 'inconc'])]);
+  assert.deepEqual(books.map((book) => [book.file, book.plan_run, book.items]), [['unsuccessful-1.xlsx', 'plan-r1', ['b']], ['unsuccessful-2.xlsx', 'plan-r2', ['c']]]);
+  // A pass in whose output the program found a line of failure is one in which the case did not pass.
+  const marked: Dispatch = ran('r5', ['e', 'inconc']); marked.rows[0]!.audit = {} as RowAudit;
+  assert.deepEqual(lastExecuted(['e'], [marked]).map((book) => book.items), [['e']]);
   const given = input([passed('a'), thrice], { b: { judged: '合成说明', remedy: '合成下一步' } }), failed: ReportInput = { ...given, files: { ...given.files, executed: books }, assembly: { ...given.assembly, unsuccessful: { items: ['b', 'c', 'd', 'e'], sources: {} } } };
   const names = ['unsuccessful-1.xlsx', 'unsuccessful-2.xlsx'], report = deliveryReport({ ...failed, artifacts: [...FILES, ...names] });
   assert.ok(report.includes('- unsuccessful-1.xlsx、unsuccessful-2.xlsx：没有通过的用例最后一次没有通过时用的文件（模型未找到解决方案 1 条）。'), report);

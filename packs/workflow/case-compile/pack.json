@@ -354,8 +354,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "72249db92b92d37ede50250630af5abda4770e8699213de086f6edf4814a82de",
-      "size": 109320
+      "sha256": "5ddca708705fc2115abba158ad58e89e8f071685f4d346af737547995cc3ee78",
+      "size": 111280
     },
     {
       "path": "functions/device-defect.ts",
@@ -374,8 +374,8 @@
     },
     {
       "path": "functions/device-runs.ts",
-      "sha256": "9e3afdf7b9acabd7692f2cb1edb834db34969d225d49073131c22fa76ec22340",
-      "size": 23091
+      "sha256": "cefdec705a9037a9b58ee4676fed1a9ef69527f81917572de644ecd368e6d3ba",
+      "size": 23129
     },
     {
       "path": "functions/device-said.ts",
@@ -1524,8 +1524,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "44ae3ac10f4a8f52ea2ad00aca48a4a915beb07f78543c116c60db580cd63e1c",
-      "size": 103365
+      "sha256": "b813f6a972b44b13414c150f05e54ab68a8e31a71f35d3ad537d8fb39eeb3a53",
+      "size": 103510
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1574,8 +1574,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "3a00cb2832f7a83a9542aeba22a089962b4dec5034732de498aebbab81adde7c",
-      "size": 23441
+      "sha256": "747f77ad19a48ae6c28611ec7c8979f301097d83042eeb41113644feaa77c327",
+      "size": 23486
     },
     {
       "path": "tools/device-read.cli.json",

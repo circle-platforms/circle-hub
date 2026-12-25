@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { replyText } from '../tools/assemble-delivery.ts';
-import { asCounted, assemble, caseRecord, CLOSING, closeUnrun, deliveryReport, leftAsDefect, resultLine, totalsOf, unsuccessfulReport, type CaseOutcome, type Dispatch, type ReportInput } from './delivery.ts';
+import { asCounted, assemble, caseRecord, closeFailed, CLOSING, closeUnrun, deliveryReport, leftAsDefect, leftUnsolved, resultLine, totalsOf, unsuccessfulReport, type CaseOutcome, type Dispatch, type ReportInput } from './delivery.ts';
 import type { DeviceDefect } from './device-defect.ts';
 
 const DEFECT: DeviceDefect = { expected: '窗口打开后状态为 up', actual: 'state down\nsince 10 s', in_force: 'widget is on', repro: '打开窗口后查看状态。', runs: 9, failed: 3, returns: 'rework-3/returns-1', plan: 'rework-3/plans-1/01.json' };
@@ -85,6 +85,26 @@ test('of a case without a solution whose failure an analysis had laid on the dev
   const reply = replyText('/out', ['delivery_report.md'], input.assembly.cases, input), all = [deliveryReport(input), unsuccessfulReport(input), reply, JSON.stringify(input.assembly.cases.map((one) => caseRecord(input, one)))];
   for (const text of all) assert.ok(text.includes(SAID) && !text.includes('设备没有报告新状态。'), 'the sentence of the analysis, which blames the device, stands nowhere: ' + text);
   assert.ok(reply.includes('- d 合成 d：自动化用例写得不对。'));
+});
+
+// The review of 3.46.0 on a real compile: a run whose job the Hub had lost stood among those that did not pass.
+test('a run that came to no verdict is told apart from those that did not pass', () => {
+  const cases = ([['b', { ran: 12, failed: 5, open: 1 }], ['c', { ran: 2, failed: 0, open: 1 }], ['d', { ran: 0, failed: 0, open: 2 }], ['e', { ran: 3, failed: 3 }]] as const).map(([id, runs]) => outcome(id, 'failed', { closing: 'authoring_failure', runs })), text = deliveryReport(report(cases, { notes: { cases: {} } }));
+  assert.deepEqual(cases.map(({ autoid }) => new RegExp(`^\\| ${autoid} \\| .* \\| (.*) \\|$`, 'm').exec(text)?.[1]), ['13 次，5 次没有通过，1 次没有得出结论', '3 次，2 次通过，1 次没有得出结论', '2 次，都没有得出结论', '3 次，都没有通过']);
+});
+
+test('how the state says that a case ended decides, also where its rounds were counted anew since, or the source of a conflict cannot be read any more', () => {
+  const conflict = { author: '上限可以写成 -1', manual: '取值范围 0 到 65535', reference: `src:${'c'.repeat(64)}` }, note = (more: object) => ({ judged: '合成', remedy: '合成', root_cause: '设备没有报告新状态。', ...more }), notes = { cases: { b: note({ attribution: 'target_side' as const }), c: note({ attribution: 'author_input' as const, author_conflict: conflict }), d: note({ attribution: 'producer_error' as const }) } };
+  const ran = ['b', 'c', 'd'].map((id) => outcome(id, 'failed')), left = new Map([['b', { device_rounds: 1 }]]), ends = { b: 'authoring_failure', c: 'author_conflict', d: 'unsupported' } as const;
+  const close = (by?: typeof ends) => closeFailed(ran, notes, { b: 1, c: 1, d: 1 }, {}, undefined, undefined, undefined, left, {}, {}, by).cases.map((one) => [one.closing, one.conflict?.manual, one.pending?.length]);
+  assert.deepEqual(close(ends), [['authoring_failure', undefined, undefined], ['author_conflict', conflict.manual, undefined], ['unsupported', undefined, undefined]]);
+  assert.deepEqual(close(), [[undefined, undefined, 1], [undefined, undefined, 1], [undefined, undefined, 1]], 'without the state they have not ended');
+  const input = report(closeFailed(ran, notes, { b: 1, c: 1, d: 1 }, {}, undefined, undefined, undefined, left, {}, {}, ends).cases, { notes });
+  assert.equal(resultLine(input), '测试脑图共 3 条测试用例：通过 0 条，模型未找到解决方案 1 条，因用例和手册或规格书不一致放弃 1 条，设备不支持 1 条。');
+  assert.ok(deliveryReport(input).includes('| b | 合成 b | 设备的输出和预期结果不同，没有证实是设备缺陷。 |') && deliveryReport(input).includes('  - 规格书：取值范围 0 到 65535\n'), deliveryReport(input));
+  // The same of cases that have not run since the renewal.
+  assert.deepEqual(closeUnrun(ran.map((one) => ({ ...one, status: 'unrun' as const, history: [] })), {}, notes, undefined, undefined, {}, new Set(), {}, ends).cases.map((one) => [one.closing, one.pending]), [['authoring_failure', undefined], ['author_conflict', undefined], ['unsupported', undefined]]);
+  assert.deepEqual(['测试执行 3 轮仍未通过（最后一轮判定：未通过）', '上机 3 轮仍未通过（最后一轮判定：未通过）', '模型未找到解决方案：合成', '设备缺陷'].map(leftUnsolved), [true, true, true, false], 'the words of every version');
 });
 
 test('a case that its runs settled before the compile went on under a newer pack has not passed, and is not one that did not run', () => {
