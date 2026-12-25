@@ -179,8 +179,8 @@
     },
     {
       "path": "functions/authoring-brief.ts",
-      "sha256": "daf4f9b36ad89bb63ca4356d9fae991aecfcdadf5cffd728efe5af12a16a9f3e",
-      "size": 106934
+      "sha256": "036987358063ec96f7ce72bcd8c0e7f17bf429b552e5aa91e9bacce27be541cc",
+      "size": 106876
     },
     {
       "path": "functions/batch-runs.ts",
@@ -209,8 +209,8 @@
     },
     {
       "path": "functions/block-expected.ts",
-      "sha256": "b06ce89a6622a9259240ac8a16dca4f518deef4406765317a2f3e0acd92b843e",
-      "size": 17407
+      "sha256": "908ea49a742c3b81b60d991e2325e74fb87d6b20da4559976ee19541d1e832db",
+      "size": 17918
     },
     {
       "path": "functions/block-restore.ts",
@@ -294,8 +294,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "e9f5a9266276b092a7bc6e83483637815dd1d6a56df28fa7e81880502da5f3d2",
-      "size": 68059
+      "sha256": "7aaac81b75bda8206270093c1d6b8b9a0de0178050ff1b553aac2ffc2bda14b3",
+      "size": 68757
     },
     {
       "path": "functions/client-cli.ts",
@@ -1084,8 +1084,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "d5cb1b0b3e3e028b2e502ed6b292cd9da4f390cd713edda17aae1cac8a6cae07",
-      "size": 36255
+      "sha256": "415f1d62ea1013947edc653759c22ccf56b6577e12c8cbedaa94fd344653ba61",
+      "size": 36282
     },
     {
       "path": "policies/dispatch.json",
@@ -1419,8 +1419,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "4465f92e60d7a97b022fd26f5aa148307caa4157d4b3aed1ec9aaae5eb64703d",
-      "size": 15903
+      "sha256": "b5af703f7378b8093315beb7679c7271c901c7d2e6489af7f4ad276f2022d4a8",
+      "size": 15863
     },
     {
       "path": "tables/quotes.json",
@@ -1619,8 +1619,8 @@
     },
     {
       "path": "tools/pipeline.cli.json",
-      "sha256": "55ae508885a2d49a1d2705dcc401a2e3f568086daef43a9bccf7971fdf8ce146",
-      "size": 9106
+      "sha256": "083401dcd09d7fc13a44c61a456e0f4d81e6d7385aa88d951cf2d7c1178283a4",
+      "size": 8941
     },
     {
       "path": "tools/pipeline.ts",
@@ -1634,8 +1634,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "2db558c3c5bcc16f4041796767782d432596e38c8078ae033684e856f57653e3",
-      "size": 16872
+      "sha256": "2674e356640c14706f176f79636a66c6c5fdea0f09cf29c09c13ad39167d8ecf",
+      "size": 16832
     },
     {
       "path": "tools/restart.md",

@@ -216,7 +216,7 @@ function environment(input: WriterTaskInput): string[] {
 }
 
 /** What each op asks. An executor that finds the number before a text finds the one after it too. */
-const ASKS: Readonly<Record<string, string>> = { not_found: 'not_found, that a piece of the expected result does not, or a parameter that the plan configured and removed before', found_times: 'found_times, that the text stands there exactly `count` times', number_before: 'number_before or number_after, that the number directly before or after the text, read whole, lies from `min` to `max`', equals: 'equals, that the text is the whole output' };
+const ASKS: Readonly<Record<string, string>> = { not_found: 'not_found, that a piece of the expected result does not, or a parameter that the plan configured and removed before on the object that is read', found_times: 'found_times, that the text stands there exactly `count` times', number_before: 'number_before or number_after, that the number directly before or after the text, read whole, lies from `min` to `max`', equals: 'equals, that the text is the whole output' };
 /** Which texts may be absent is another matter in blocks (block-expected.ts). Told as one rule, the narrower one, it cost eight writers and analysts of 3.42.1 51,000 characters of thinking. */
 const ABSENT_IN_BLOCKS = 'with op not_found, that any text does not, beside a check that finds something in the same output for the same expected result';
 /**

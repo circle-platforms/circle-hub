@@ -48,13 +48,13 @@ steps: array — The calls of the plan in their order. A plan has steps with exp
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty) — The author's actions that this step carries out, by their ids, such as ["a1"]. Each action is named by at least one step
   precondition_locator: Quote locator (see section below) — For a step that neither the author nor the recomposition asks for: the place in the manual that does
   file: Host file (see section below) — Puts a text on a test host, with args []: only where the executor runs no scripts, or for a file that is no program
-execution_requirements: array (minItems 1) — Only where the task lists criteria that the executor measures on a managed call: {after: the number of the step, or of the block, which then has output; expectation: a reference of expected_nodes; criterion: its id}, one entry for every such reference. Taken only where each reference has one expected result. Such a plan has expects [] and no assertions; any other plan has an assertion for every expected result, items:
+execution_requirements: array (minItems 1) — Only where the task lists criteria that the executor measures on a managed call: {after: the number of the step, or of the block, which then has output; expectation: the reference of the expected result; criterion: its id}, one entry for every expected result. Such a plan has expects [] and no assertions, items:
   after*: integer (1..)
   expectation*: string (non-empty)
   criterion*: string (non-empty)
 expects: array — The checks of a plan with steps. A check that finds nothing fails the case, and a step without a check decides nothing, items:
   id: string (non-empty)
-  op: "not_found" | "equals" | "found_times" | "number_before" | "number_after" — Left out: the text is found. not_found: the text is absent; here it is a piece of the expected result, or a complete parameter that this plan configured and removed before the query, and in blocks it can be any text. equals: the whole output is the text. found_times, or count alone: the text stands in the output exactly count times. number_before, number_after: a number from min to max stands directly before or after the text
+  op: "not_found" | "equals" | "found_times" | "number_before" | "number_after" — Left out: the text is found. not_found: the text is absent; here it is a piece of the expected result, or a complete parameter that this plan configured and removed before the query on the object that is read, or found on that object between the two, and in blocks it can be any text. equals: the whole output is the text. found_times, or count alone: the text stands in the output exactly count times. number_before, number_after: a number from min to max stands directly before or after the text
   count: integer (1..) — With found_times: how often the text stands in the whole output, as in blocks[].assertions[].count
   min: integer (0..) — With number_before or number_after, and max with it. Both belong to the range, and blanks may stand between the number and the text
   max: integer (0..)
