@@ -128,3 +128,13 @@ test('the report has a part for the delivered cases in whose plans an audit had 
   assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).audit_advice), [found, found, undefined]);
   assert.doesNotMatch(deliveryReport(report([outcome('a', 'accepted')])), /审核提了意见/);
 });
+
+// The decision of the coordinator on the review of the end of the audit (2026-12-25): what goes back to the plan that had passed never counts as passed without the two things that a reader has to know.
+test('a delivered case that has the plan again that had passed says what the audit found and why no plan written for that took its place; a case with advice that did not pass has that under the table of its class', () => {
+  const found = '测试步骤 2（设备做错了，自动化用例也会通过）：合成理由', input = report([outcome('a', 'accepted'), outcome('d', 'failed')], { audit_advice: { a: found, d: found }, went_back: { a: '等待的时间写短了。' } }), text = deliveryReport(input);
+  assert.ok(text.includes(`\n- a 合成 a：${found}。按这条意见重新编写过，没有写出能通过的自动化用例（等待的时间写短了），所以用的还是以前通过的那一份\n`), text);
+  const line = `\n\n- d 的自动化用例，审核提过意见，没有改掉：${found}\n`;
+  assert.ok(text.includes(line) && text.indexOf(line) < text.indexOf('## 审核提了意见'), text);
+  assert.ok(unsuccessfulReport(input).includes(line), unsuccessfulReport(input));
+  assert.deepEqual(input.assembly.cases.map((one) => { const { audit_advice, went_back } = caseRecord(input, one); return [audit_advice, went_back]; }), [[found, '等待的时间写短了。'], [found, undefined]]);
+});

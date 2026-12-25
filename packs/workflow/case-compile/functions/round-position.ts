@@ -72,6 +72,8 @@ export interface CaseView {
   audit_rounds?: number; unwritten_rounds?: number; next_round?: true;
   /** What an audit found against the plan that the case went to the devices with (tools/pipeline.ts, goesWithAdvice). */
   audit_advice?: string;
+  /** Why no plan that was written for that took the place of the one that had passed (tools/pipeline.ts, backToPassed). */
+  went_back?: string;
   after_record?: { taken?: true }; hand_in?: unknown;
   /** It waits for a place: its audit has not been handed to anybody, or its record goes to the Hub with those of others. */
   audit_waits?: boolean; deferred_record?: unknown;

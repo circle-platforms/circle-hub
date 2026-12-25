@@ -1767,7 +1767,66 @@ test('a case that has passed is not lost where the question of a newer pack find
   const before = readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8'), ran = w.merges.size; updated = true;
   const done = await w.run(startArgs());
   assert.deepEqual([done.status, done.excluded, caseOf(1).stage, adviceOn(1), writersOf(w, 1).length, workbooks(w).slice(ran).at(-1)], ['done', [], 'ready', ADVICE + 3, 1 + 2 * MAX_ROUNDS, '01'], String(done.reason ?? ''));
-  assert.deepEqual([NTH(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')), caseOf(1).review.at(-1)], [NTH(before), `编写没有交出新的自动化用例，改用第 1 版自动化用例测试执行，审核提的意见没有改掉（${ADVICE}3）`]);
+  assert.deepEqual([NTH(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')), caseOf(1).review.at(-1), wentBack()], [NTH(before), `编写没有交出新的自动化用例，改用以前通过的第 1 版自动化用例，审核提的意见没有改掉（${ADVICE}3）`, '编写没有交出新的自动化用例']);
+});
+
+const wentBack = () => (readJson('pipeline.json').cases[1] as { went_back?: string }).went_back;
+/** Case 1 passes with its first plan, and under the question of a newer pack both auditors find something in as many of its plans as `audited` says. Its later plans fail on the device where they come there. */
+async function advisedAfterPass(options: Options, audited = 99): Promise<{ w: World; done: Record<string, unknown>; since: string[] }> {
+  let updated = false;
+  const another = () => updated && !readJson('pipeline.json').renewed, audit = twoAuditors((k, n) => updated && k === '01' && n <= 1 + 2 * audited), { gate, writes, writerResult, ...more } = options;
+  const w = await makeWorld({ cases: 3, batchSize: 1, whole: (batches) => ({ workbooks: [{ batches, seconds: 1200 }], apart: {} }), ...audit, inputs: () => (another() ? { changed: ['pack'] } : undefined), stripped: (autoid) => another() && autoid === autoidOf(1), ...(gate ? { gate: (tool, args) => gate(tool, args) ?? audit.gate!(tool, args) } : {}),
+    verdict: (_run, autoid, plan) => (autoid === autoidOf(1) && NTH(plan) > 1 ? 'fail' : 'pass'), attributor: () => ({ judged: '合成', cause: '合成', root_cause: '等待的时间写短了。', remedy: '合成', evidence: '', attribution: 'producer_error' }),
+    ...(writes ? { writes: (label, start) => !updated || writes(label, start) } : {}), ...(writerResult ? { writerResult: (...given) => (updated ? writerResult(...given) : { outcome: 'written', reason: '' }) } : {}), ...more });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  const ran = w.merges.size; updated = true;
+  const done = await w.run(startArgs());
+  return { w, done, since: workbooks(w).slice(ran) };
+}
+// From the review of the end of the audit (2026-12-25). The advice of an audit took cases away that had passed: the later plans took the place of the one that had, and when none of them passed the case was out.
+test('a case that had passed has that plan again where the plans written for the advice of an audit come to nothing, whichever way, and runs with the others for delivery with the advice and the reason', async () => {
+  const skipped = (label: string): boolean => { if (!label.startsWith('编写 01')) return true; writeFileSync(join('cases', '01', 'plan', '01.json'), JSON.stringify({ item: 'doc:01', handling: 'skipped', reason: '测试环境里没有第二台设备' })); return false; };
+  const ways: Array<[string, Options, number, string, number]> = [
+    ['the last plan goes with advice and fails', {}, 99, '等待的时间写短了。', 2 * MAX_ROUNDS],
+    ['the audit lets the later plans go, and they fail', {}, 1, '等待的时间写短了。', 1 + MAX_ROUNDS],
+    ['its writer declares it skipped', { writes: skipped, writerResult: () => ({ outcome: 'written', reason: '' }) }, 99, '测试环境里没有第二台设备', 2],
+    ['its writer names a check that the executor lacks', { bound: () => executorThat(false), writes: (label) => !label.startsWith('编写 01'), writerResult: (label) => (label.startsWith('编写 01') ? CANNOT_COMPARE : { outcome: 'written', reason: '' }) }, 99, NOT_YET, 2],
+    ['the Hub refuses each later plan', { refuse: refusesCaseOne('plan', (nth) => nth > 1) }, 1, 'Hub 没有收下写好的自动化用例', 1 + MAX_ROUNDS],
+  ];
+  for (const [way, options, audited, why, writers] of ways) {
+    const { w, done, since } = await advisedAfterPass(options, audited);
+    assertMatchesWorkflowCommands(w.commands);
+    assert.deepEqual([done.status, done.excluded, caseOf(1).stage, NTH(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')), wentBack(), adviceOn(1)?.startsWith(ADVICE), writersOf(w, 1).length, since.at(-1)], ['done', [], 'ready', 1, why, true, writers, '012'], way + ': ' + String(done.reason ?? '') + ' ' + since.join(' '));
+    // The next launch has nothing left to do for it: no audit, no writer.
+    const audits = labelsOf(w, '审计 01');
+    assert.deepEqual([(await w.run(startArgs())).status, labelsOf(w, '审计 01'), writersOf(w, 1).length], ['done', audits, writers], way);
+  }
+});
+
+test('no case goes back to the plan that had passed once an analysis has laid the failure of a later one on the device, and none that was closed for its own reason', async () => {
+  let failed = 0;
+  const { done, since } = await advisedAfterPass({ assemble: () => assembled(3, 2), attributor: () => ({ judged: '合成', cause: '合成', root_cause: '设备没有报告新状态。', remedy: '合成', evidence: '', attribution: ++failed === 1 ? 'target_side' : 'producer_error' }) }, 1);
+  assert.deepEqual([done.status, caseOf(1).stage, caseOf(1).excluded?.startsWith('模型未找到解决方案'), wentBack(), since.at(-1)], ['done', 'excluded', true, undefined, '02'], String(done.reason ?? ''));
+});
+
+test('where a newer pack comes while writers are at what an audit had found, the plan that had passed is the plan of the case again and is audited under the question of now before any writer', async () => {
+  let version = 1;
+  const packOf = (): string => { const dir = readJson('pipeline.json').plan_dir; return readJson(join(dir, 'run.json')).pack; }, changed = (): boolean => packOf() !== 'x@' + version;
+  const w = await makeWorld({ cases: 2, ...twoAuditors((k, n) => k === '01' && (n === 2 || n === 3)), pack: () => 'x@' + version, inputs: () => (changed() ? { changed: ['pack'] } : undefined), stripped: (autoid) => autoid === autoidOf(1) && changed(), writerResult: (label, start) => (label.startsWith('编写 01') && start > 1 ? null : { outcome: 'written', reason: '' }), writes: (label, start) => !(label.startsWith('编写 01') && start > 1) });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  version = 2; await w.run(startArgs());
+  assert.deepEqual([caseOf(1).stage === 'ready', labelsOf(w, '审计 01'), (readJson('pipeline.json').cases[1] as { had_passed?: { name: string } }).had_passed?.name], [false, 3, '第 1 版自动化用例'], 'the call of its writer brings no answer');
+  const writers = writersOf(w, 1).length;
+  version = 3;
+  const done = await w.run(startArgs());
+  assert.deepEqual([done.status, done.excluded, caseOf(1).stage, NTH(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')), labelsOf(w, '审计 01'), writersOf(w, 1).length, adviceOn(1), wentBack()], ['done', [], 'ready', 1, 4, writers, undefined, undefined], String(done.reason ?? ''));
+});
+
+test('a case that has gone back and fails once in the run of all cases is written again there like any other that had passed', async () => {
+  // Its first plan runs in its batch and with all of them before the newer pack, and with all of them after it.
+  let first = 0;
+  const { w, done, since } = await advisedAfterPass({ verdict: (_run, autoid, plan) => (autoid !== autoidOf(1) ? 'pass' : NTH(plan) === 1 ? (++first === 3 ? 'fail' : 'pass') : NTH(plan) < 2 + MAX_ROUNDS ? 'fail' : 'pass') }, 1);
+  assert.deepEqual([done.status, done.excluded, caseOf(1).stage, NTH(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')), writersOf(w, 1).length, adviceOn(1), since.slice(-2)], ['done', [], 'ready', 2 + MAX_ROUNDS, 2 + MAX_ROUNDS, undefined, ['012', '012']], String(done.reason ?? '') + ' ' + since.join(' '));
 });
 
 test('where such a plan fails on the device the case has no round left, and the state keeps what the audit had found; a newer pack with the same question takes a plan that passed along with its judgment, without an auditor or a writer', async () => {
