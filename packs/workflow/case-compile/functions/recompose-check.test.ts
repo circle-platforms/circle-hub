@@ -591,6 +591,26 @@ test('frozen lexer takes remaining complete signatures that read the command ali
   assert.ok(!result.some(row => row.verdict === 'pass'));
 });
 
+test('a remark of the author behind a command stops only a step that is not adapted, and what an adaptation sends is checked as before', () => {
+  const remarked = (command?: string) => {
+    const f = fixture(), { traceability, preconditions, test_inputs } = f.record, text = 'widget pool add Remark!';
+    const atom = { ...f.entry.atoms[0]!, id: 'a3', text, content: text, selector: 'n/remarked', node_id: 'remarked', reference: f.subject.fields.source_ref + '/kityminder@1/n/remarked', end: text.length };
+    f.subject.fields.atoms.push(atom);
+    traceability.source_atoms.push({ id: atom.id, kind: atom.kind, text, quote_ref: atom.reference, span: [0, atom.end] });
+    traceability.coverage.author_atoms.push(atom.id);
+    traceability.coverage.mapped[atom.id] = ['e1'];
+    preconditions.push({ ...preconditions[0], id: 'pre-a3', atom_id: atom.id, adjudicated_by: null, source_refs: [atom.reference] });
+    test_inputs.actions.push({ atom_id: atom.id, text, quote_ref: atom.reference, parameter_bindings: [], ...(command === undefined ? {} : { adaptation: { ...structuredClone(act0(f).adaptation), commands: [command], adapted_text: command, source_of_value: atom.reference } }) });
+    Object.assign(f.subject.context, { command_policy: { ...frozenLexerPolicy, lexer: { ...frozenLexerPolicy.lexer, unquoted_native_patterns: { 'synthetic-string': { global: '^[a-z0-9]+$', segment: '^[a-z0-9]+$' } } } } });
+    return outcomes(f);
+  };
+  assert.deepEqual(remarked('widget pool add pool1').map((row) => row.verdict), ['pass'], JSON.stringify(remarked('widget pool add pool1')));
+  const verbatim = remarked();
+  assert.ok(verbatim.some((row) => row.verdict === 'inconc' && String(row.data?.english).includes('Remark!')), JSON.stringify(verbatim));
+  const kept = remarked('widget pool add Remark!');
+  assert.ok(kept.some((row) => row.verdict !== 'pass' && row.pointer === '/record/test_inputs/actions/1/adaptation/commands/0'), JSON.stringify(kept));
+});
+
 test('the actual lexer refuses a disallowed argument quote and cannot silently fall back on a malformed frozen policy', () => {
   const f = fixture();
   Object.assign(f.subject.context, { command_policy: frozenLexerPolicy });

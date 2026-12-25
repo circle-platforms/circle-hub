@@ -659,19 +659,22 @@ export function checkRecomposition(input: any): any[] {
     const readCommand = (line: string, atomId: string) =>
         readScopedCommand(grammar, line, policy?.lexer, segmentScopeOf(fields, record, atomId));
     const sourceCommands: Array<{ atom: string; identity: NonNullable<ReturnType<typeof commandIdentity>> }> = [];
+    // An author also writes a command and a remark on one line. What runs for a step that is adapted are the commands of
+    // its adaptation, each checked below; its own line is only read there for a command that may not be left out.
+    const adapted = new Set(actions.filter(a => Array.isArray(a.adaptation?.commands) && a.adaptation.commands.length).map(a => a.atom_id));
     for (const atom of atoms) {
         if (invalidPolicy) break;
-        const parsed = readCommand(atom.content, atom.id);
+        const parsed = readCommand(atom.content, atom.id), runs = !adapted.has(atom.id);
         if (!parsed) {
-            inconc('作者命令 ' + atom.id + ' 的全局和分区词法结论不同，缺执行范围依据', `the command of the author in ${atom.id} reads differently in the global scope and in a partition, and nothing says in which it runs`, '重组模型与产品包作者');
+            if (runs) inconc('作者命令 ' + atom.id + ' 的全局和分区词法结论不同，缺执行范围依据', `the command of the author in ${atom.id} reads differently in the global scope and in a partition, and nothing says in which it runs`, '重组模型与产品包作者');
             continue;
         }
-        if (parsed.state.status === 'parameters_unchecked')
+        if (runs && parsed.state.status === 'parameters_unchecked')
             inconc(parsed.state.missing ?? '作者命令的类型未检查', parsed.state.english ?? `the argument types of the command of the author in ${atom.id} are not checked`, '命令树维护者');
         if (atom.kind !== 'intent') {
             // Natural-language atoms remain author prose. A command recognized
             // by the locked grammar may not disappear when it lacks an identity.
-            if (policy?.lexer && !parsed.identity && (parsed.state.status === 'parsed' ||
+            if (runs && policy?.lexer && !parsed.identity && (parsed.state.status === 'parsed' ||
                 parsed.state.lexer_refusal && parseCommandState(grammar, atom.content).status !== 'not_command'))
                 inconc(parsed.state.lexer_refusal ?? '作者命令 ' + atom.id + ' 缺锁定目录的唯一完整语法身份', (parsed.state.lexer_refusal ? parsed.state.english : undefined) ?? `the locked command tree does not say which command the line of the author in ${atom.id} is`, '重组模型与产品包作者');
             if (parsed.identity)

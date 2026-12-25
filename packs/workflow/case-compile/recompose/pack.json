@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.5.14",
+  "version": "1.5.15",
   "kind": "workflow",
   "title": "用例重组",
   "description": "把测试脑图里的测试用例按锁定命令目录与手册整理为与测试环境解耦的重组记录，检查结构、逐字引文、命令语法与整批封批完整性",
@@ -135,8 +135,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "fe77f3ac83600cfeaacf23de0f0348cbf21107d0e7c7a8cf7200556577137482",
-      "size": 77319
+      "sha256": "2f242043418e72814652a4b9b9c10fb0f6624e5a728d8ea67f6777cd2e4ee434",
+      "size": 77753
     },
     {
       "path": "functions/recompose-evidence.ts",
