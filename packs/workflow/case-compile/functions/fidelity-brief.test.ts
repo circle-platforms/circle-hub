@@ -192,7 +192,7 @@ test('a verdict is merged only for the plan it answered, with the digest the too
   assert.match(gap.message, /没有指出自动化用例里哪几步实现它.*下一步由独立模型重新写出检查结果$/); assert.doesNotMatch(gap.message, /判断错误|编写模型/);
 });
 
-test('the state for a judgment service has added_precondition exemptions from preconditions, plan.precondition_source, and block_context.preconditions, and no prose of the writer', () => {
+test('the state has added_precondition exemptions from preconditions, plan.precondition_source, and block_context.preconditions, and no prose of the writer', () => {
   const recWithStates = {
     ...RECORD,
     preconditions: [

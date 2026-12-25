@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { adviceIn, auditHolds, earlierBriefDigest, isJudged, fidelityBrief, fidelityScope, fidelityState, partitionFidelityBlocks, renderFidelityStepState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, placedAddresses, servicesReached, type FidelityBrief } from './fidelity.ts';
+import { adviceIn, auditHolds, earlierBriefDigest, isJudged, fidelityBrief, fidelityScope, fidelityState, fidelityProblems, fidelityJudgmentProblems, embedFidelity, literalLengths, placedAddresses, servicesReached, type FidelityBrief } from './fidelity.ts';
 import { serviceFacts } from './bed.ts';
 import { planSubject } from './subject.ts';
 import { checkScenarioFidelity } from './checks.ts';
@@ -61,7 +61,7 @@ test('a check registered with the runner stands among the assertions of the bloc
   const bound = { ...plan(), expects: [], execution_requirements: [{ after: 1, expectation: cited, criterion: 'http-small@1' }] }, text = `http-small@1, a check of the runner on the result of this call: ${takes}`;
   const brief = fidelityBrief('doc-1:c-1', record, bound, { execution_criteria: criteria })!;
   assert.deepEqual(brief.blocks[0].asserts, [{ op: 'registered', text }]);
-  assert.deepEqual(fidelityState('doc-1:c-1', record, bound, { execution_criteria: criteria })!.blocks[0].asserts, [text], 'and a judgment service is told of it too');
+  assert.deepEqual(fidelityState('doc-1:c-1', record, bound, { execution_criteria: criteria })!.blocks[0].asserts, [text], 'and the checks of the program have it too');
   // the run carries the checks to the member's side, and the brief is the one the Hub makes from the profile
   const run = { groups: [{ kind: 'case-compile', execution_criteria: criteria }] };
   assert.equal(fidelityBrief('doc-1:c-1', record, bound, fidelityScope({}, run))!.brief_sha256, brief.brief_sha256);
@@ -230,8 +230,6 @@ test('only the context selected by the actual object, method and keyword reaches
   const bound = fidelityBrief('doc-1:c-1', record, { blocks: [{ kind: 'STEP', call }] }, scope)!;
   assert.deepEqual([bound.blocks[0].runs_in, bound.runs_in], [declared, declared]);
   assert.ok(!JSON.stringify(bound).includes('writer-claim') && !JSON.stringify(bound).includes('unused'));
-  const state = fidelityState('doc-1:c-1', record, { blocks: [{ kind: 'STEP', call }] }, scope)!;
-  assert.ok(renderFidelityStepState(state, 0, partitionFidelityBlocks(state)).state.includes(JSON.stringify(declared)));
   const changed = fidelityBrief('doc-1:c-1', record, { blocks: [{ kind: 'STEP', call }] }, { ...scope, execution_contexts: [{ ...session, segment: 'west' }] })!;
   assert.notEqual(bound.brief_sha256, changed.brief_sha256);
   const flat = fidelityBrief('doc-1:c-1', record, { steps: [call] }, scope)!;
@@ -326,7 +324,7 @@ test('optional author_step_refs, model_disclosure and model_judgment are support
   assert.deepEqual(fidelityProblems(annotatedBrief, badConf).problems.map((p) => p.code), ['fidelity_shape']);
 });
 
-test('a judgment service receives the reasons and the evidence of every prerequisite on an action', () => {
+test('the state has the reasons and the evidence of every prerequisite on an action', () => {
   const parts = [
     {atom_id:'a1',status:'missing', summary:'first prerequisite',source_refs:['widget first']},
     {atom_id:'a1',status:'missing', summary:'second prerequisite',source_refs:['widget second']},

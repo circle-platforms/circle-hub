@@ -1,6 +1,6 @@
 ---
 name: case-fidelity
-description: Build the brief of a blind audit that looks for a wrong device an automated test case would still pass, render step prompts for judgment services within token budgets, and validate the verdicts. 场景保真检查、保真审计、检查自动化用例是否保留测试用例场景时使用。
+description: Build the brief of a blind audit that looks for a wrong device an automated test case would still pass, and validate the verdicts. 场景保真检查、保真审计、检查自动化用例是否保留测试用例场景时使用。
 ---
 
 # Scenario-Fidelity Audit (`scenario-fidelity-brief@4`)

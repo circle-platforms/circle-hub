@@ -4,12 +4,12 @@
   "version": "1.9.0",
   "kind": "skill",
   "title": "场景保真检查",
-  "description": "对照测试用例与自动化实现生成场景保真简报、渲染题面并检查独立审核的判断，不依赖任何具体工作流",
+  "description": "对照测试用例与自动化实现生成场景保真简报并检查独立审核的判断，不依赖任何具体工作流",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "31e9e04aa2ef2870ce3a0d512f44178b08edb327445d8aa678fc71d9a8d46f5a",
-      "size": 1370
+      "sha256": "2834d543c4092d334586d5b9b1aa967339ab3c26c7e79fd8140c169c35153539",
+      "size": 1306
     },
     {
       "path": "agents/fidelity-auditor.md",
@@ -23,18 +23,13 @@
     },
     {
       "path": "functions/modules/fidelity-audit/core.ts",
-      "sha256": "2ad16e0284a8ba4f4f2e1c828eeba8528bcf8193a4e34c8ed558e6aaf422203d",
-      "size": 106536
+      "sha256": "4fa8b3cead071fa8c11c08f85a978b8a20edd30b610ddbe70b5171acca1177c4",
+      "size": 106378
     },
     {
       "path": "functions/modules/fidelity-audit/index.ts",
-      "sha256": "e82dc4b47df22ebf2a994be00edf9a6a6fba3785ec529fecd3937d2df26395c4",
-      "size": 117
-    },
-    {
-      "path": "functions/modules/fidelity-audit/render.ts",
-      "sha256": "62225e5f46d4c748e37920ff72080d6f01cd69e2a12d8c0569b6f5c9dd0ae698",
-      "size": 11172
+      "sha256": "32341503b631790257a3ffaf49f0e992b4ba81870d18cbd1a89da789726e84ff",
+      "size": 88
     },
     {
       "path": "functions/modules/fidelity-audit/vocabulary.ts",
@@ -43,8 +38,8 @@
     },
     {
       "path": "skill.json",
-      "sha256": "1326aec806f778d72b2e863ea523c990cee8159f863ce066caa70879883e5e3b",
-      "size": 329
+      "sha256": "99f124a678e1265d1173c337cdcf7cf28100cce811d6d0e95653e8d224080f36",
+      "size": 293
     },
     {
       "path": "tables/fidelity-brief.input.schema.json",

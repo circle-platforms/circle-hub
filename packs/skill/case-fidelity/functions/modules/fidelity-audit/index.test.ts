@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import BRIEF_FORM from '../../../tables/fidelity-brief.output.schema.json' with { type: 'json' };
 import {
-  authorStepCoverage, briefText, earlierBriefDigest, embedFidelity, estimateTokens, FIDELITY_MAX_EST_TOKENS, fidelityBrief, fidelityJudgmentProblems,
-  fidelityProblems, fidelityState, formatBlockForFidelity, isFidelityBrief, literalLengths, partitionFidelityBlocks, renderFidelityStepState,
-  shortenRepeatedLiterals, unknownAuthorStepRefs, uncoveredAuthorStep, uncoveredAuthorStepText, validateModelDisclosure, validateModelJudgment,
+  authorStepCoverage, briefText, earlierBriefDigest, embedFidelity, fidelityBrief, fidelityJudgmentProblems,
+  fidelityProblems, fidelityState, isFidelityBrief, literalLengths,
+  unknownAuthorStepRefs, uncoveredAuthorStep, uncoveredAuthorStepText, validateModelDisclosure, validateModelJudgment,
 } from './index.ts';
 
 const RECORD = {
@@ -26,7 +26,6 @@ const RECORD = {
   preconditions: [],
 };
 const LONG_NAME = ['a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(61)].join('.');
-const JEV_BUDGET = 32_768;
 
 test('fidelityBrief handles both human-written standalone cases and structured records cleanly', () => {
   const given = [{ intent: '人工用例测试', author_steps: ['开启服务', { n: 's2', text: '校验回显' }], expectations: ['状态正常'] }, {
@@ -57,14 +56,9 @@ test('an action chosen as the objective cannot hide a constraint in the authored
   assert.equal(brief.intent, title.text);
   assert.deepEqual(brief.author_steps, withoutTitle.author_steps);
   assert.notEqual(brief.brief_sha256, withoutTitle.brief_sha256);
-  const state = fidelityState('doc:1', record, {})!, blocks = partitionFidelityBlocks(state);
-  const full = renderFidelityStepState(state, 0, blocks);
-  assert.ok(!full.overBudget && full.state.includes(title.text));
-  const tight = renderFidelityStepState(state, 0, blocks, full.estTokensAfter - 1);
-  assert.ok(tight.overBudget && tight.state.includes(title.text));
 });
 
-test('the path, the cited unmet condition and the runtime value chain survive a limited audit budget', () => {
+test('the path and the cited unmet condition are told, and nothing that the writer supposes', () => {
   const path = ['合成', '上级标题下的条件', '取表格中选定的值'];
   const quote = { reference: 'src:synthetic', text: '原始条件' };
   const pre = { state: 'unmet', for: 'use', established_by: [], quote, missing: 'writer hypothesis', next_action: 'writer suggestion' };
@@ -81,26 +75,20 @@ test('the path, the cited unmet condition and the runtime value chain survive a 
   assert.deepEqual(brief.path, path);
   const sample = fidelityBrief('test', RECORD, { blocks: [{ kind: 'STEP', id: 'use', call: { object: 'dut', method: 'set', args: ['set 10'] } }], block_context: plan.block_context }, { path })!;
   assert.notEqual(sample.brief_sha256, brief.brief_sha256);
-  const rendered = renderFidelityStepState(state, 1, partitionFidelityBlocks(state), 1);
-  assert.ok(rendered.overBudget && rendered.state.includes(JSON.stringify(path)) && rendered.state.includes(JSON.stringify(quote)));
-  for (const value of ['table_text', 'selected', 'set {}', JSON.stringify({ row: 3 }), JSON.stringify({ columns: 2 })])
-    assert.ok(rendered.state.includes(value), value);
 });
 
-test('a condition after a long prefix changes the audit and survives the sequence budget', () => {
+test('a condition after a long prefix changes the audit', () => {
   const prefix = '长'.repeat(2000), observed = prefix + '使用本次返回的值', literal = prefix + '使用固定示例';
   const make = <T>(of: (item: string, original: unknown, plan: unknown) => T | null, value: string): T[] => [
     { intent: value, author_steps: [value], expectations: [value] },
     { traceability: { source_atoms: [{ kind: 'action', id: 'a1', text: value }, { kind: 'expectation', id: 'e1', text: value }] } },
     { test_inputs: { actions: [{ atom_id: 'a1', text: value, adaptation: { adapted_text: literal } }] }, expected_results: { statement: { text: value } } },
   ].map(original => of('case', original, {})!);
-  const changed = make(fidelityBrief, literal), states = make(fidelityState, observed);
+  const changed = make(fidelityBrief, literal);
   for (const [i, brief] of make(fidelityBrief, observed).entries()) {
     assert.equal(brief.author_steps[0].text, observed);
     assert.equal(brief.expectations[0].text, observed);
     assert.notEqual(brief.brief_sha256, changed[i].brief_sha256);
-    const rendered = renderFidelityStepState(states[i], 0, partitionFidelityBlocks(states[i]));
-    assert.ok(rendered.overBudget && rendered.state.includes(observed));
   }
 });
 
@@ -123,10 +111,7 @@ test('fidelityBrief populates exemptions, guards unknown refs/shapes/stale diges
   };
   const brief = fidelityBrief('doc:1', RECORD, plan)!, state = fidelityState('doc:1', RECORD, plan)!;
   assert.equal(state.exemptions.length, 2);
-  const part = partitionFidelityBlocks(state);
-  assert.deepEqual(part.candidateBlocks.map((b) => b.index), [1, 2, 3]);
-  const rendered = renderFidelityStepState(state, 1, part);
-  assert.ok(!rendered.overBudget && !rendered.state.includes('内部描述') && rendered.state.includes('block[2]'));
+  assert.ok(!JSON.stringify([brief, state]).includes('内部描述'));
   assert.deepEqual(fidelityProblems(brief, undefined).problems.map((p) => p.code), ['fidelity_missing']);
   assert.deepEqual(fidelityProblems(brief, { brief_sha256: '0'.repeat(64), steps: [{ n: 'a1', verdict: 'preserved', step_indices: [2], rationale: 'ok' }, { n: 'a2', verdict: 'preserved', step_indices: [2], rationale: 'ok' }], disclosure: 'ok' }).problems.map((p) => p.code), ['fidelity_stale']);
   const j = { steps: [{ n: 'a1', verdict: 'changed', step_indices: [], rationale: 'changed' }, { n: 'a2', verdict: 'preserved', step_indices: [], rationale: 'missing idx' }], disclosure: '汇总' };
@@ -147,31 +132,8 @@ test('fidelityBrief populates exemptions, guards unknown refs/shapes/stale diges
   assert.ok(!validateModelJudgment({ status: '已确认', decided_by: '模型', model_version: 'm1', task: 'sequence', choice: '保持', confidence: 0.9 }, '/mj').ok);
 });
 
-test('renderFidelityStepState truncates oldest steps first, folds repeated >=32-char literals, and keeps Jev budget high', () => {
+test('a long literal is measured with its labels, and a missing precondition of the record is an exemption', () => {
   assert.deepEqual(literalLengths([{ a: `cmd "${LONG_NAME}"` }]), [{ literal: LONG_NAME, length: 253, labels: [63, 63, 63, 61] }]);
-  const atoms = Array.from({ length: 35 }, (_, i) => ({ id: String(i + 1), kind: 'action', text: `第 ${i + 1} 步参数 ${'alpha '.repeat(55)}` }));
-  const big = fidelityState('doc:big', { traceability: { source_atoms: atoms }, test_objective: { text: '长流程' } }, { steps: [{ object: 'dut1', method: 'cmd_show', args: ['show run'], keywords: {} }] })!;
-  const res = renderFidelityStepState(big, 34, partitionFidelityBlocks(big));
-  assert.ok(res.truncated && !res.overBudget && res.estTokensAfter <= FIDELITY_MAX_EST_TOKENS);
-
-  const manyAtoms = Array.from({ length: 420 }, (_, i) => ({ id: String(i + 1), kind: 'action', text: `第 ${i + 1} 步参数 ${'alpha '.repeat(55)}` }));
-  const longFlow = fidelityState('doc:flow', { traceability: { source_atoms: manyAtoms } }, { steps: [{ object: 'dut1', method: 'cmd_show', args: ['show run'], keywords: {} }] })!;
-  assert.equal(renderFidelityStepState(longFlow, 99, partitionFidelityBlocks(longFlow), JEV_BUDGET).truncated, false);
-  assert.equal(renderFidelityStepState(longFlow, 419, partitionFidelityBlocks(longFlow), JEV_BUDGET).truncated, true);
-
-  const repSteps = Array.from({ length: 60 }, (_, i) => ({ object: 'dut1', method: 'cmd_config', args: [i % 4 === 0 ? `host "${LONG_NAME}" 60` : `feature ${i} option ${i * 7} profile ${i * 13}`], keywords: {}, author_step_refs: [String((i % 2) + 1)] }));
-  const rep = fidelityState('doc:rep', { traceability: { source_atoms: [{ id: '1', kind: 'action', text: '配域名' }, { id: '2', kind: 'action', text: '启功能' }] } }, { steps: repSteps })!;
-  const folded = renderFidelityStepState(rep, 1, partitionFidelityBlocks(rep));
-  assert.ok(!folded.overBudget && folded.substitutions.length === 1 && folded.state.includes('[Long literal legend]') && folded.state.split(LONG_NAME).length - 1 === 1);
-
-  const huge = fidelityState('doc:huge', RECORD, { steps: [{ object: 'dut1', method: 'cmd_config', args: ['cmd ' + 'longtoken '.repeat(900)], keywords: {} }] })!;
-  const ov = renderFidelityStepState(huge, 0, partitionFidelityBlocks(huge));
-  assert.ok(ov.overBudget && ov.estTokensAfter > FIDELITY_MAX_EST_TOKENS && formatBlockForFidelity(huge.blocks[0]!).length > 0 && estimateTokens(ov.state) > FIDELITY_MAX_EST_TOKENS);
-
-  const sh = shortenRepeatedLiterals([`a "${LONG_NAME}"`, `b ${LONG_NAME}`, 'c short']);
-  assert.equal(sh.substitutions[0]?.occurrences, 2);
-  assert.match(sh.legend, /«L1» = /);
-
   const recWithPre = {
     ...RECORD,
     preconditions: [{ id: 'p1', atom_id: 'a2', summary: '手册要求开启 peer', status: 'missing', source_refs: ['tree:1111/manual#peer'], missing_fact: 'missing' }],
@@ -179,40 +141,6 @@ test('renderFidelityStepState truncates oldest steps first, folds repeated >=32-
   const preState = fidelityState('doc:pre', recWithPre, { steps: [{ object: 'dut0', method: 'cmd_config', args: ['widget peer'], keywords: {} }] })!;
   assert.equal(preState.exemptions[0]?.origin, 'record.preconditions');
   assert.deepEqual(preState.exemptions[0]?.prerequisites, ['tree:1111/manual#peer']);
-});
-
-test('the rendered state keeps a declared binding and the author step a command implements', () => {
-  const command = 'show demo peer "http://192.0.2.200/a.txt"';
-  const record = (bindings: unknown[]) => ({
-    schema: 'recompose-record@2',
-    test_objective: { text: '查看对端' },
-    traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: command }, { id: 'e1', kind: 'expectation', text: 'server ready' }] },
-    test_inputs: { actions: [{ atom_id: 'a1', text: command, parameter_bindings: bindings }] },
-  });
-  const plan = (rebindings: unknown[], refs: string[]) => ({
-    steps: [{ object: 'widget-seat', method: 'configure', args: [command], keywords: {}, author_step_refs: refs }],
-    replacements: [],
-    expects: [{ after: 1, text: 'server ready' }],
-    recomposition: { rebindings },
-  });
-  const stateOf = (state: NonNullable<ReturnType<typeof fidelityState>>) => renderFidelityStepState(state, 0, partitionFidelityBlocks(state)).state;
-  const declared = fidelityState('syn', record([]), plan([{ slot: '192.0.2.200', from: '192.0.2.200', to: '192.0.2.90', source_of_value: 'backend_server' }], ['a1']))!;
-  const none = fidelityState('syn', record([]), plan([], ['a1']))!;
-  const licensed = fidelityState('syn', record([{ slot: 'server', kind: 'seat_address', seat: 'server', address_family: 'ipv4', original_literal: '192.0.2.200' }]), plan([], ['a1']))!;
-  const declaredState = stateOf(declared), noneState = stateOf(none), licensedState = stateOf(licensed);
-  assert.notEqual(declaredState, noneState);
-  assert.notEqual(licensedState, noneState);
-  assert.match(declaredState, /from=192\.0\.2\.200/);
-  assert.match(declaredState, /to=192\.0\.2\.90/);
-  assert.match(licensedState, /original_literal=192\.0\.2\.200/);
-  assert.equal(noneState.includes('from=192.0.2.200'), false);
-  assert.equal(noneState.includes('original_literal=192.0.2.200'), false);
-  assert.match(declaredState, /show demo peer "http:\/\/192\.0\.2\.200\/a\.txt"/);
-  const other = fidelityState('syn', record([]), plan([], ['a2']))!;
-  const otherState = stateOf(other);
-  assert.notEqual(otherState, noneState);
-  assert.match(otherState, /author_step_refs: a2/);
-  assert.match(noneState, /author_step_refs: a1/);
 });
 
 test('a plan in steps and a plan in blocks read alike: what runs where, and each assertion with the block whose output it reads', () => {
@@ -229,7 +157,7 @@ test('a plan in steps and a plan in blocks read alike: what runs where, and each
 });
 
 // A plan in blocks shows the op in its assertions. One in steps showed "DOWN" for a text that must be absent and for one that must be there.
-test('a judgment service is told how a check of a plan in steps looks for its text, and a digest of an earlier brief is not touched by it', () => {
+test('a check of a plan in steps is told with how it looks for its text, and a digest of an earlier brief is not touched by it', () => {
   const step = { object: 'dut0', method: 'cmd', args: ['show interface eth0'], keywords: {} }, bare = [{ text: 'DOWN', after: 1 }, { text: 'UP', after: 1 }, { text: 'eth0', after: 1 }];
   const plan = { steps: [step], expects: [{ ...bare[0], op: 'not_found' }, { ...bare[1], op: 'found_times', count: 2 }, bare[2]] };
   assert.deepEqual(fidelityState('r-1', RECORD, plan)!.blocks[0]!.asserts, ['not_found: DOWN', 'found_times 2: UP', 'eth0']);
@@ -238,7 +166,6 @@ test('a judgment service is told how a check of a plan in steps looks for its te
   const range = { op: 'number_after', min: 1, max: 9 }, log = { object: 'dut0', method: 'cmd_config', args: ['log format "took=%T"'], keywords: {} }, aged = { steps: [log, { ...step, args: ['show log'] }], expects: [{ text: 'took=', after: 2 }, { ...range, text: 'took=', after: 2 }] };
   assert.deepEqual(fidelityBrief('r-1', RECORD, aged)!.blocks[1]!.asserts, [{ op: 'found', text: 'took=', printed_for_every_request: ['took (block 1)'] }, { ...range, text: 'took=' }]);
   assert.deepEqual(fidelityState('r-1', RECORD, aged)!.blocks[1]!.asserts, ['took=', 'number_after from 1 to 9: took=']);
-  assert.ok(formatBlockForFidelity({ index: 1, kind: 'OBSERVE_ASSERT', assertions: [{ ...range, literal: 'took=' }] }).includes('assert: number_after from 1 to 9: took='));
   // How a range is judged is said where a plan has one, and nowhere else.
   const asked = (of: unknown): readonly string[] => fidelityBrief('r-1', RECORD, of)!.question;
   assert.deepEqual(asked(aged).slice(0, -1), asked(plan));

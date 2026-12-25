@@ -5,7 +5,7 @@ import TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {blockSchema} from '../testing/gen-block-schema.ts';
 import {cellFixture,cellPlan,fixture,positiveBlocks} from '../testing/blocks.ts';
 import {coreModel} from '../testing/workbook-model.ts';
-import {fidelityBrief,fidelityState,formatBlockForFidelity,partitionFidelityBlocks,renderFidelityStepState} from './fidelity.ts';
+import {fidelityBrief,fidelityState} from './fidelity.ts';
 import {generateWorkbook,pathCell} from './generate.ts';
 import {readSlots,type PlanSlots} from './slots.ts';
 import {readWorkbook} from './workbook.ts';
@@ -96,13 +96,13 @@ test('a description that would break a workbook cell is refused at its block wit
  if(!flat.ok)assert.deepEqual(flat.problems.map(problem=>problem.pointer),['/steps/0/description']);
 });
 
-test('the audit never sees a block description: not in the brief, not in what Plumb is asked',()=>{
+test('the audit never sees a block description: not in the brief, not in what the program compares',()=>{
  const secrets=new Map<string,string>();
  const plan=described(positiveBlocks().CONFIG,(kind,index)=>{const text=`编写自述${index}：${kind} 的内部说明不应出现在审计里`;secrets.set(kind+index,text);return text;});
  assert.ok(readSlots(plan).ok,'the plan with its descriptions is one the checks accept');
  const brief=fidelityBrief('doc-1:c-1',RECORD,plan)!,state=fidelityState('doc-1:c-1',RECORD,plan)!;
  assert.ok(brief,'the plan has a brief');
- const everywhere=[JSON.stringify([brief,state]),...state.blocks.map(block=>formatBlockForFidelity(block)),renderFidelityStepState(state,0,partitionFidelityBlocks(state)).state].join('\n');
+ const everywhere=JSON.stringify([brief,state]);
  for(const text of secrets.values())assert.equal(everywhere.includes(text),false,text);
  assert.equal(everywhere.includes('编写自述'),false);
  assert.equal(brief.blocks.every(block=>!('description' in block)),true);
