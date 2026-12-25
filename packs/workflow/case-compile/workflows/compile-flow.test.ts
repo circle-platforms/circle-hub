@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -2642,4 +2642,50 @@ test('the last reply says by role how many subagents of the launch handed back n
   const nothing = await makeWorld({ cases: 1, writerResult: (_label, start) => (start === 1 ? null : { outcome: 'written', reason: '' }), gate: (tool) => (tool === 'check-plan.ts' ? { code: 65, stdout: '{"ok":false}', stderr: '' } : undefined) }), ended = await nothing.run(startArgs());
   assert.deepEqual([ended.status, ended.delivery], ['done', null], String(ended.reason ?? ''));
   assert.ok(String(ended.reply).endsWith(lostSubagents(['脚本编写 1 个'], [0])), String(ended.reply));
+});
+
+/**
+ * The device fails case 1 at one place whenever its plan comes there (`fails`, by how often it did), and the second writer of the case goes around the place. The analyses lay it on the device, and each has the lines that show the function in force:
+ * the task of an analysis is not written in this world, so what names them is put into the note.
+ */
+async function atPlace(fails: (nth: number) => boolean, options: Options = {}): Promise<World> {
+  let came = 0, last = { sent: [] as string[], fails: false };
+  const planOf = (sent: string[]): string => JSON.stringify({ item: 'doc:01', handling: 'handled', slots: { plan: [{ text: '合成计划', data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [...sent.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line], keywords: {} })), { object: 'dut0', method: 'cmd', args: ['show widget'], keywords: {} }], expects: [{ after: sent.length + 1, text: 'state up' }] } }] } });
+  const showInForce = (): void => { for (const file of readdirSync('.', { recursive: true }).map(String).filter((name) => name.split('/').slice(-2).join('/') === 'notes/01.json')) { const note = readJson(file), found = note.cases?.[autoidOf(1)]?.defect_candidate; if (found && found.in_force === undefined) { found.in_force = 'widget is on'; writeFileSync(file, JSON.stringify(note)); } } };
+  return makeWorld({ cases: 3, quoted: { author: '打开窗口', root: 'a'.repeat(64), entries: [] }, ...options, writerResult: () => ({ outcome: 'written', reason: '' }),
+    writes: (label, start) => { if (!label.startsWith('编写 01')) return true; mkdirSync(join('cases', '01', 'plan'), { recursive: true }); writeFileSync(join('cases', '01', 'plan', '01.json'), planOf(start === 1 ? ['widget on'] : ['widget cache on', 'widget on'])); return false; },
+    verdict: (_run, autoid, plan) => { if (autoid !== autoidOf(1)) return 'pass'; const sent = JSON.parse(plan).slots.plan[0].data.steps.slice(0, -1).map((step: { args: string[] }) => step.args[0]); last = { sent, fails: sent.length === 1 && fails(++came) }; return last.fails ? 'fail' : 'pass'; },
+    says: (autoid) => { if (autoid !== autoidOf(1)) return undefined; const check = last.fails ? '#### Fail Num 1: fail to find' : '#### Success Num 1: successed to find', n = last.sent.length; return [...last.sent.flatMap((line, at) => [`#######   step${at + 2}: `, `192.0.2.70 - sends command in config: ${line}`]), `#######   step${n + 2}: `, '192.0.2.70 - sends command in enable: show widget', `${check} state up in : `, 'show widget', 'widget is on', last.fails ? 'state down' : 'state up', 'DUT#', `################# The failed check point num:   ${last.fails ? 1 : 0}   ####`, `${check}: state up`].map((line) => `2026-12-25 08:00:00 ${line}`).join('\n'); },
+    attributor: () => ({ judged: '未通过（模型的判断，未经确认）', cause: '合成', root_cause: '设备收下了配置，但状态没有变。', remedy: '合成', attribution: 'target_side', evidence: 'state down', defect_candidate: { repro: '打开窗口后查看。', expected: '合成', actual: 'state down' } }),
+    reader: options.reader ?? (() => ({ verdict: 'no_longer_tested', step: 'step 1', quote: 'widget cache on', reason: '后一份先打开了缓存。' })),
+    intercept: (tool, argv, count) => { showInForce(); return options.intercept?.(tool, argv, count); } });
+}
+const sentFor = (w: World, kind: string): number => w.started.filter((label) => label.startsWith(kind + ' 01')).length;
+
+test('a later plan that two readers find to go around the place puts the plan back that the device failed: it runs again without a writer, ends as a defect of the device with its third failure, and where it passes the later plan is delivered', async () => {
+  const w = await atPlace(() => true), done = await w.run(startArgs()), at = (words: string): number => w.logs.findIndex((line) => line.includes(words));
+  assertMatchesWorkflowCommands(w.commands);
+  assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w), sentFor(w, '编写'), sentFor(w, '比较'), sentFor(w, '失败分析')], ['done', CLOSING.device_defect, ['012', '1', '1', '1', '02'], 2, 2, 3], String(done.reason ?? ''));
+  assert.ok(at('正在比较前后两份自动化用例：比较完 0 条，共 1 条') < at('1 条后来通过的自动化用例绕开了设备出错的地方，换回原来没有通过的那一份再执行，不重新编写（' + casesNamed(1)) && at('不重新编写') < at('1 条是设备缺陷，不再执行（' + casesNamed(1)), w.logs.join('\n'));
+  // Every failure that comes after the first one says something of the device only where it comes at the same place again.
+  const passes = await atPlace((nth) => nth === 1), over = await passes.run(startArgs());
+  assert.deepEqual([over.status, caseOf(1).stage, workbooks(passes), sentFor(passes, '编写'), readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8').includes('widget cache on')], ['done', 'ready', ['012', '1', '1', '012'], 2, true], String(over.reason ?? ''));
+  assert.ok(passes.logs.some((line) => line.includes('1 条原来的自动化用例再执行以后，没有确认是设备缺陷，仍用后来通过的那一份（' + casesNamed(1))), passes.logs.join('\n'));
+  // One of the two finds the place still tested: the case has passed.
+  let asked = 0;
+  const split = await atPlace(() => true, { reader: () => ({ verdict: ++asked === 1 ? 'no_longer_tested' : 'still_tested', step: 'step 1', quote: 'widget cache on', reason: '合成' }) }), kept = await split.run(startArgs());
+  assert.deepEqual([kept.status, caseOf(1).stage, workbooks(split), sentFor(split, '比较')], ['done', 'ready', ['012', '1', '012'], 2], String(kept.reason ?? ''));
+});
+
+test('a launch that ends at any command from the comparison to the run that confirms is followed by one that comes to the same end', async () => {
+  const ends: string[] = [];
+  for (let at = 1; ends.at(-1) !== 'open-merge.ts'; at++) {
+    let seen = 0, off = false;
+    const w = await atPlace(() => true, { intercept: (tool, argv) => { const said = tool + (tool === 'pipeline.ts' ? ' ' + argv[0] : ''); if (said === 'pipeline.ts compare' || seen > 0) off ||= ++seen === at; if (off) ends[at - 1] ??= said; return off ? Promise.reject(new Error('合成：客户端停下了')) : undefined; } });
+    assert.equal((await w.run(startArgs())).status, 'stopped');
+    off = false; seen = -100_000;
+    const said = 'ended at ' + at + ', ' + ends[at - 1], done = await w.run(startArgs());
+    assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w), sentFor(w, '编写')], ['done', CLOSING.device_defect, ['012', '1', '1', '1', '02'], 2], said + ': ' + String(done.reason ?? ''));
+  }
+  for (const command of ['pipeline.ts compare', 'pipeline.ts rework', 'pipeline.ts position', 'pipeline.ts collect']) assert.ok(ends.includes(command), command + ' is not among ' + ends.join(', '));
 });

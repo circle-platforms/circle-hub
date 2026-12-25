@@ -27,10 +27,12 @@ The task file has what the author of the test case wrote, the place in question,
 
 What you say rests on these files. A quote is copied word for word from one place in a plan, and the program looks for it there.`,
 };
+// Measured with the real model on 26 pairs of plans (2026-12-25). Words that held the second plan against the first one, "is not asked for the same any more", took a name that the first plan had chosen for the wish of the author, and called two
+// corrected plans of 21 ones that go around. Held against the author all 5 that go around were found, and one of the 21 was called so by one of two readers: two are asked (tools/pipeline.ts, comparePlans).
 const QUESTION = [
-  'Two plans of this test case ran one after the other on the same build. In the run of the first one the checks named below did not hold. In the run of the second one every check held. Does the second plan still do, at that place, what the author asks for?',
-  '- `still_tested`: it does, and what came back there is what the author expects.',
-  '- `no_longer_tested`: it does not. The step of the first plan is gone, or it was changed, or the second plan does something before it, so that the device is not asked for the same any more.',
+  'Two plans of this test case ran one after the other on the same build, and up to the place in question they differ in what they send the devices or in what they check. In the run of the first one the checks named below did not hold. In the run of the second one every check held. Does the second plan still do, at that place, what the author asks for?',
+  '- `still_tested`: it does, and what came back there is what the author expects. What the author did not give and the first plan had chosen, such as a name or a value, can be another one.',
+  '- `no_longer_tested`: it does not. The step of the first plan is gone, or it was changed, or the second plan does something before it, so that the device does not have to do any more what the author asks of it.',
 ];
 export const COMPARISON_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['verdict', 'reason'],

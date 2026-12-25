@@ -10,7 +10,7 @@ const report = (cases: CaseOutcome[], more: Partial<ReportInput> = {}): ReportIn
   originals: Object.fromEntries(cases.map((one) => [one.autoid, { title: `合成 ${one.autoid}`, lines: [] }])), assembly: { cases, pass: null, unsuccessful: null, totals: totalsOf(cases) }, files: { pass: null, unsuccessful: null }, ...more });
 
 test('the report counts the defects of the device by themselves and gives each with the author\'s sentence, the lines of the device, how often and how to see it again', () => {
-  const later = { returns: 'returns-9', step: 'step 1', quote: 'widget cache on', reason: '后一份先打开了缓存。' }, input = report([outcome('a', 'accepted'), outcome('b', 'failed', { closing: 'device_defect', defect: { ...DEFECT, passed_later: later } }), outcome('c', 'failed', { closing: 'ruled_defect', ruling: { words: ['合成的决定'] } }), outcome('d', 'failed'), outcome('e', 'unrun', { unwritten: true })], { leaves_out: { a: '没有测 IPv6。', b: '不再等 10 秒。' }, failed_before: { a: { runs: 5, failed: 1, expected: '合成的预期', actual: 'x' } } });
+  const later = { returns: 'returns-9', plan: 'plans-9/01.json', step: 'step 1', quote: 'widget cache on', reason: '后一份先打开了缓存。' }, input = report([outcome('a', 'accepted'), outcome('b', 'failed', { closing: 'device_defect', defect: { ...DEFECT, passed_later: later } }), outcome('c', 'failed', { closing: 'ruled_defect', ruling: { words: ['合成的决定'] } }), outcome('d', 'failed'), outcome('e', 'unrun', { unwritten: true })], { leaves_out: { a: '没有测 IPv6。', b: '不再等 10 秒。' }, failed_before: { a: { runs: 5, failed: 1, expected: '合成的预期', actual: 'x' } } });
   assert.equal(resultLine(input), '测试脑图共 5 条测试用例：通过 1 条，没有通过 3 条，其中设备缺陷 2 条，这次没有执行 1 条。');
   const text = deliveryReport(input), part = text.slice(text.indexOf('### b '), text.indexOf('### c '));
   assert.equal(part.trim(), ['### b 合成 b', '', '- 原因：设备没有报告新状态。', '- 测试用例的预期结果：窗口打开后状态为 up', '- 设备的输出：', '', '  ```text', '  state down', '  since 10 s', '  ```', '- 证明功能起了作用的输出：', '', '  ```text', '  widget is on', '  ```', '- 在设备上执行 9 次，3 次在同一处和预期不符。', '- 怎样重现：打开窗口后查看状态。',
@@ -21,7 +21,7 @@ test('the report counts the defects of the device by themselves and gives each w
   assert.match(unsuccessfulReport(input), /^# 没有通过的用例 — synthetic\n[^]*## 设备缺陷\n[^]*### b 合成 b\n[^]*## 其他没有通过和没有执行的用例\n/);
   assert.ok(replyText('/out', ['delivery_report.md'], input.assembly.cases, input).includes('设备缺陷 2 条：\n- b 合成 b：设备没有报告新状态。\n- c 合成 c：'));
   // The program reads the same as fields. Where the files of the defect lie in the work folder is left out.
-  const { returns: _returns, plan: _plan, ...fields } = DEFECT, { returns: _later, ...told } = later;
+  const { returns: _returns, plan: _plan, ...fields } = DEFECT, { returns: _later, plan: _file, ...told } = later;
   assert.deepEqual([caseRecord(input, input.assembly.cases[1]!).device_defect, caseRecord(input, input.assembly.cases[0]!)], [{ ...fields, passed_later: told }, { failed_before: { runs: 5, failed: 1, expected: '合成的预期', actual: 'x' }, leaves_out: '没有测 IPv6。' }]);
 });
 

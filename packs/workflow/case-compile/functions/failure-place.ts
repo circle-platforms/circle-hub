@@ -90,14 +90,17 @@ export async function placeOf(state: Rounds, c: Case, returns: string): Promise<
 }
 /** Whether a plan comes to a place: the devices are sent the same lines, and the same checks are made behind them. */
 export const planComesTo = async (state: Rounds, steps: readonly RunStep[], place: FailurePlace): Promise<boolean> => comesTo(steps, place, await kindsOf(state.plan_dir));
-/** Every run of the case that came to this place, oldest first, without those that failed and cannot be compared. `after`: the returns of a run from which on the count began again; it and those before it are left out. */
-export async function runsAt(state: Rounds, c: Case, place: FailurePlace, after?: string): Promise<RunAt[]> {
-  const kinds = await kindsOf(state.plan_dir), found: RunAt[] = [];
-  let counts = after === undefined;
-  for await (const { returns, passed, steps, log } of runsOf(state, c)) {
-    if (!counts) { counts = join(returns) === join(after!); continue; }
-    const own = passed ? undefined : placeIn(steps, log, kinds), failed = own?.key === place.key;
-    if (own !== null && (failed || comesTo(steps, place, kinds))) found.push({ returns, failed });
+/**
+ * Every run of the case that came to this place, oldest first, without those that failed and cannot be compared. It failed there where none of the checks of the place held, whatever else did not hold in it. `anew`: whether the count begins again
+ * behind a run that failed; that run and those before it are left out.
+ */
+export async function runsAt(state: Rounds, c: Case, place: FailurePlace, anew?: (run: Run) => Promise<boolean>): Promise<RunAt[]> {
+  const kinds = await kindsOf(state.plan_dir);
+  let found: RunAt[] = [];
+  for await (const run of runsOf(state, c)) {
+    if (!run.passed && await anew?.(run)) { found = []; continue; }
+    const own = run.passed ? undefined : placeIn(run.steps, run.log, kinds);
+    if (own !== null && (own?.key === place.key || comesTo(run.steps, place, kinds))) found.push({ returns: run.returns, failed: own !== undefined && place.checks.every((one) => own.checks.includes(one)) });
   }
   return found;
 }

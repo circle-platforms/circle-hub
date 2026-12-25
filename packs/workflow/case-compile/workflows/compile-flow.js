@@ -136,7 +136,7 @@ const CAME = {
   whole_begun: (f) => '第 ' + f.n + ' 次把全部用例合在一起执行：' + f.cases + ' 条用例合成 ' + f.books + ' 份 Excel' + (f.rewritten ? '；上次没有通过的 ' + f.rewritten.n + ' 条先重新编写（' + some(f.rewritten) + '）' : '')
     + (f.left_out ? '；' + f.left_out.n + ' 条不放进（' + some(f.left_out) + '）' : '') + (f.passed ? '；' + f.passed + ' 条所在的 Excel 已经全部通过，不再执行' : ''),
   whole_passed: (f) => f.cases + ' 条用例合在一起执行，全部通过',
-  whole_failed: (f) => '第 ' + f.n + ' 次把全部用例合在一起执行，' + [...(f.failed ? [f.failed.n + ' 条没有通过（' + some(f.failed) + '）'] : []), ...(f.not_proven ? [f.not_proven + ' 条没有得出结论'] : []), ...(f.not_reached ? [f.not_reached + ' 条没有执行到'] : [])].join('，') + '；不再合在一起执行，' + APART(f),
+  whole_failed: (f) => (f.n ? '第 ' + f.n + ' 次把全部用例合在一起执行，' + [...(f.failed ? [f.failed.n + ' 条没有通过（' + some(f.failed) + '）'] : []), ...(f.not_proven ? [f.not_proven + ' 条没有得出结论'] : []), ...(f.not_reached ? [f.not_reached + ' 条没有执行到'] : [])].join('，') + '；' : '') + '不再合在一起执行，' + APART(f),
   whole_ended: (f) => NOT_WHOLE[f.why](f) + '；' + APART(f),
   whole_not_again: (f) => '这些用例以前合在一起执行过 ' + f.times + ' 次，没有一次全部通过；不再合在一起执行，' + APART(f),
   whole_records: () => '全部用例的重组结果已经合到一起',
@@ -150,6 +150,8 @@ const CAME = {
   taken_up: (f) => ['其他用例都已结束', ...(f.waited ? ['先放下的 ' + f.waited.n + ' 条继续处理（' + some(f.waited) + '）'] : []), ...(f.withdrawn ? ['您不再认定是设备缺陷的 ' + f.withdrawn.n + ' 条重新编写（' + some(f.withdrawn) + '）'] : []),
     ...(f.decided ? ['您写了决定的 ' + f.decided.n + ' 条照决定重新编写（' + some(f.decided) + '）'] : [])].join('；'),
   device_defects: (f) => f.cases.n + ' 条是设备缺陷，不再执行（' + some(f.cases) + '）',
+  runs_again: (f) => f.cases.n + ' 条后来通过的自动化用例绕开了设备出错的地方，换回原来没有通过的那一份再执行，不重新编写（' + some(f.cases) + '）',
+  later_stands: (f) => f.cases.n + ' 条原来的自动化用例再执行以后，没有确认是设备缺陷，仍用后来通过的那一份（' + some(f.cases) + '）',
   nothing_to_compile: (f) => '没有需要继续编译的用例：' + [...(f.ruled ? [f.ruled + ' 条您已认定是设备的缺陷'] : []), ...(f.defects ? [f.defects + ' 条是设备缺陷'] : []), ...(f.unsupported ? [f.unsupported + ' 条设备不支持，手册或规格书也这样写明'] : []), ...(f.lacking ? [f.lacking + ' 条要等执行器有需要的检查'] : []),
     ...(f.conflicts ? [f.conflicts + ' 条用例和手册或规格书不一致，已经放弃'] : [])].join('，'),
   same_manuals: () => '手册和命令树没有变化，继续原来的编译',
@@ -161,6 +163,7 @@ const CAME = {
     + (f.passed_before ? '；' + (f.recompose ? f.passed_before + ' 条以前' : f.passed_before === f.carried ? '以前都' : '其中 ' + f.passed_before + ' 条以前') + '已经通过，交付前再执行一次' : '') + (f.back ? '；以前停下或没有放进编译的 ' + f.back + ' 条重新加入' : '') + (f.corrected ? '，其中' + some(f.corrected) + ' 引用的手册原文已经改了' : '')
     + (f.checks_now ? '，其中' + some(f.checks_now) + ' 需要的检查执行器现在有了' : '') + (f.withdrawn ? '，其中' + some(f.withdrawn) + ' 您不再认定是设备的缺陷' : '') + (f.conflicts ? '；' + f.conflicts.n + ' 条用例和手册或规格书不一致，放弃（' + some(f.conflicts) + '）' : '')
     + (f.defects ? '；' + f.defects.n + ' 条是设备缺陷，不再编写（' + some(f.defects) + '）' : '')
+    + (f.runs_again ? '；' + f.runs_again.n + ' 条后来通过的自动化用例绕开了设备出错的地方，换回原来没有通过的那一份再执行（' + some(f.runs_again) + '）' : '')
     + (f.unsupported ? '；' + f.unsupported.n + ' 条设备不支持，手册或规格书也这样写明，不再编写（' + some(f.unsupported) + '）' : '') + (f.ruled ? '；' + f.ruled.n + ' 条您已认定是设备的缺陷，不再重新编写（' + some(f.ruled) + '）' : '')
     + (f.lacking ? '；' + f.lacking.n + ' 条需要执行器还没有的检查，不再编写（' + some(f.lacking) + '）' : '') + (f.to_write ? '；' + f.to_write + ' 条要编写' + (f.rewritten ? '，其中 ' + f.rewritten + ' 条按上次的设备输出和分析重新编写' : '') : ''),
 }
@@ -727,7 +730,7 @@ const ANALYSIS = {
     commands_to_check: { type: 'array', items: { type: 'string' }, description: 'Optional. Commands the next writing round should have the manual entry of, each as it is typed, without its values.' },
     read_beyond_packet: { type: 'array', items: { type: 'string' }, description: 'Optional. The files read besides the task file.' },
     attribution: { type: 'string', description: 'The registered code of the cause, as your instructions explain them.' },
-    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, and only with attribution target_side: the device does otherwise than the author expects, and the manual and the bound specification say the same as the author, or nothing of it.', properties: { repro: { type: 'string', description: 'How to reproduce it, in Chinese.' }, expected: { type: 'string', description: 'One expected result, copied verbatim from the test case.' }, actual: { type: 'object', additionalProperties: false, description: 'What the device answered, named and not copied, as evidence is.', properties: { excerpt: { type: 'string' }, file: { type: 'string' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] }, in_force: { type: ['object', 'null'], additionalProperties: false, description: 'What a device or a test host printed in this run that shows that the function under test took effect, named as evidence is. The words of a step and a command that was sent are not printed by them. null where no line of this run shows it.', properties: { excerpt: { type: 'string' }, file: { type: 'string' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] } }, required: ['repro', 'expected', 'actual', 'in_force'] },
+    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, and only with attribution target_side: the manual or a bound specification says the same as the author, or nothing of it, and the device does otherwise.', properties: { repro: { type: 'string', description: 'How to reproduce it, in Chinese.' }, expected: { type: 'string', description: 'One expected result, copied verbatim from the test case.' }, actual: { type: 'object', additionalProperties: false, description: 'What the device answered, named and not copied, as evidence is.', properties: { excerpt: { type: 'string' }, file: { type: 'string' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] }, in_force: { type: ['object', 'null'], additionalProperties: false, description: 'The lines of this run\'s device output that show the function under test at work, by what it did: named and not copied, as evidence is. A line that sets or lists its configuration shows that it is configured, not that it worked, and the text of a step is no output of the device. null when no line shows it at work.', properties: { excerpt: { type: 'string' }, file: { type: 'string' }, from_line: { type: 'integer' }, to_line: { type: 'integer' } }, required: ['from_line', 'to_line'] } }, required: ['repro', 'expected', 'actual', 'in_force'] },
     author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, when the device follows a line of the manual of the same build, or of a specification bound to this compile, that the test case contradicts.', properties: { author: { type: 'string', description: 'One line, copied verbatim from the test case.' }, manual: { type: 'string', description: 'That line, copied verbatim from the manual entry or the specification.' }, reference: { type: 'string', description: 'The reference alone, without the file name, line number or source printed beside it: tree:…@… of the manual entry, or src:… of the specification.' } }, required: ['author', 'manual', 'reference'] },
   },
   required: ['judged', 'cause', 'root_cause', 'remedy', 'evidence', 'attribution'],
@@ -849,12 +852,12 @@ async function analyze(g, s, rows, meanwhile = false) {
 }
 
 /**
- * A plan passed without coming to the place at which the device had failed in an earlier run of its case. One subagent reads both plans and says whether the later one still tests that; the tool holds the step it quotes against the plans
- * (functions/plan-comparison.ts), and an answer that does not hold is asked for once more. A case can have more than one such place, and the tool gives them one after the other. A case of which nobody gave an answer (`compared`) goes on as one
- * that passed, and the next launch asks again.
+ * A plan passed without coming to the place at which the device had failed in an earlier run of its case. Two subagents beside each other read both plans, and each says whether the later one still tests that: that it does not counts where both say so.
+ * The tool holds the steps they quote against the plans (functions/plan-comparison.ts), and an answer that does not hold is asked for once more. A case can have more than one such place, and the tool gives them one after the other. A case of which
+ * nobody gave an answer (`compared`) goes on as one that passed, and the next launch asks again.
  */
 async function comparePlans(g, s, rows) {
-  phase('失败分析', { total: SENT.失败分析 += rows.length })
+  phase('失败分析', { total: SENT.失败分析 += 2 * rows.length })
   const waiting = [...rows]
   let done = 0
   const tell = () => now('write', done < rows.length ? '正在比较前后两份自动化用例：比较完 ' + done + ' 条，共 ' + rows.length + ' 条' : '')
@@ -863,19 +866,15 @@ async function comparePlans(g, s, rows) {
     for (;;) {
       const task = await pipeline(words, '正在准备比较 ' + k + ' 号的两份自动化用例')
       if (!task.prompt) return
-      let why = '', kept = null
-      for (const last of ['', ' --last yes']) {
-        const { value } = await invokeAgent(task.prompt + why + '\n\n' + HAND_BACK, { agentType: task.subagent_type, label: named('正在比较 ' + k + ' 号的两份自动化用例', autoid), phase: '失败分析', schema: task.schema })
-        if (value === null || value === undefined) continue
-        kept = await pipeline(words + ' --result ' + base64(JSON.stringify(value)) + last, '正在保存 ' + k + ' 号的比较结果')
-        if (kept.kept) break
-        why = '\n\nThe answer that was handed in does not count: ' + kept.again + '.'
-      }
-      if (!kept?.kept) { g.compared.add(k); over(casesOf([{ k, autoid }]) + ' 的两份自动化用例没有比较出结果'); return }
+      const ask = async (n, why) => (await invokeAgent(task.prompt + (why ? '\n\nThe answer that was handed in does not count: ' + why + '.' : '') + '\n\n' + HAND_BACK, { agentType: task.subagent_type, label: named((n ? '正在另外比较 ' : '正在比较 ') + k + ' 号的两份自动化用例', autoid), phase: '失败分析', schema: task.schema })).value ?? null
+      const keep = (answers, last = '') => pipeline(words + ' --result ' + base64(JSON.stringify(answers)) + last, '正在保存 ' + k + ' 号的比较结果')
+      let answers = await Promise.all([0, 1].map((n) => ask(n))), kept = await keep(answers)
+      if (kept.again) { answers = await Promise.all(answers.map((one, n) => (kept.again[n] === null ? one : ask(n, one === null ? '' : kept.again[n])))); kept = await keep(answers, ' --last yes') }
+      if (!kept.kept) { g.compared.add(k); over(casesOf([{ k, autoid }]) + ' 的两份自动化用例没有比较出结果'); return }
     }
   }
   tell()
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(Number(s.width) || 1, rows.length)) }, async () => {
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(Math.floor((Number(s.width) || 1) / 2), rows.length)) }, async () => {
     for (let row = waiting.shift(); row !== undefined; row = waiting.shift()) { try { await one(row) } catch (error) { g.compared.add(row.k); over(casesOf([row]) + ' 的两份自动化用例没有比较成' + why(error)) } done++; tell() }
   }))
 }
@@ -1243,8 +1242,9 @@ async function compile() {
       const todo = [...s.returns.rows, ...(s.returns.so_far ?? [])].filter((r) => r.failed && r.output && !s.notes.have.includes(r.index))
       if (todo.length) await analyze(g, s, todo)
       // The runs on record can end a case with the renewal. What they ask of a model for that is asked before it.
-      const { findings } = (await readPosition(undefined, true)).state
-      if (findings?.analyse.length) await analyze(g, s, findings.analyse)
+      let { findings } = (await readPosition(undefined, true)).state
+      // Two plans are compared only where the finding on the first one holds. An older analysis is asked first what shows that.
+      if (findings?.analyse.length) { await analyze(g, s, findings.analyse); findings = (await readPosition(undefined, true)).state.findings }
       if (findings?.compare.length) await comparePlans(g, s, findings.compare)
       now('step', DOING.renew(g)); g.rewriting = false
       const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), '--opened ' + q(ctx.open), ...(recompose ? ['--recompose yes'] : []), ...(documents ? (g.compare ? ['--documents yes'] : []) : launchBooking(recorded))].join(' '), ALONG + '（' + s.counts.cases + ' 条）', s.judge, opening)

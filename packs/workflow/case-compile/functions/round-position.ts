@@ -20,7 +20,7 @@ import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { checkReturnsFormat } from './returns-format.ts';
 import { jobSeconds } from './profile.ts';
 import { endedAtLimit, MAX_WHOLE_RUNS, wholeBooks, type WholeRun } from './whole-run.ts';
-import type { DeviceDefect } from './device-defect.ts';
+import type { Confirming, DeviceDefect } from './device-defect.ts';
 
 /** The names the artifacts of a plan run carry inside its directory ('.' for the first run, rework-<n>, reopen-<n>, renew-<n>, deliver-<n> after it). */
 export const PLANS_PREFIX = 'plans-';
@@ -74,8 +74,8 @@ export interface CaseView {
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
   /** The user's words by which the failure of the case is a defect of the device: it is out for that (CLOSING.ruled_defect). */
   defect_ruled?: string[];
-  /** What its runs showed of the device where it is out for that (CLOSING.device_defect; functions/device-defect.ts), and the returns of the run from which on the failures are counted again. */
-  device_defect?: DeviceDefect; defect_after?: string;
+  /** What its runs showed of the device where it is out for that (CLOSING.device_defect; functions/device-defect.ts). `confirms`: its plan runs again as it is, to confirm that. */
+  device_defect?: DeviceDefect; confirms?: Confirming;
   /** What a writer handed in as no longer done by the plan the case has, and why. */
   leaves_out?: string;
   /** The user's decisions on the case, from scope.md, that the last subagent sent to recompose or write it was told. */
@@ -88,7 +88,7 @@ export interface StateView {
 
 /**
  * What the runs of the cases ask of a model beside the analysis of a failure (tools/pipeline.ts, withFindings). `compare`: they passed with a plan that does not come to the place at which the device had failed, and nobody has said yet whether it still
- * tests that. `around`: it does not. `analyse`: their runs on record failed often enough at one place, and the analysis of the last one was not asked yet whether the function took effect there.
+ * tests that. `around`: it does not. `analyse`: an analysis laid a run on record on the device before it was asked what shows that the function took effect, and what becomes of the case hangs on that.
  */
 export interface Findings { compare: Array<{ k: string; autoid: string }>; around: string[]; analyse: ReturnRow[] }
 export interface ReturnRow {
@@ -724,8 +724,8 @@ export async function position(input: { state: string; open: string; recomposeDi
   const due = state.whole === undefined && state.volume?.result !== 'failed' && new Set(state.cases.filter((c) => c.stage === 'ready').map((c) => c.part ?? c.batch ?? 1)).size > 1;
   // The cases that passed in an earlier run are delivered with this one only where their workbook has passed as a whole.
   const before = state.cases.filter((c) => c.stage === 'ready' && c.passed_in !== undefined), ranPassed = done !== null && rows.length === 0 && (due && state.volume === undefined || before.every((c) => c.whole === true));
-  // A round in which everything that ran has passed is not the last one while a case has its next round to come.
-  const toCome = state.cases.filter((c) => c.next_round === true).length, allPassed = ranPassed && !toCome;
+  // A round in which everything that ran has passed is not the last one while a case has its next round to come. Nor is it where a plan ran again to confirm a defect and passed: the case goes on with its later plan.
+  const toCome = state.cases.filter((c) => c.next_round === true).length, allPassed = ranPassed && !toCome && (state.volume !== undefined || !state.cases.some((c) => c.confirms !== undefined));
   const profile = await readJson(join(state.plan_dir, 'sources', 'profile.json')), limit = jobSeconds(profile);
   const cut = underWay !== undefined && done !== null && rows.length > 0 && (await Promise.all(returned.map(({ dir }) => endedAtLimit(dir, limit)))).includes(true);
   const everyJob = returned.flatMap((r) => (r.index.jobs as unknown[]).filter(isRecord));
