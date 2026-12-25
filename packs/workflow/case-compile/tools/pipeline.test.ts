@@ -5307,6 +5307,17 @@ test('where a case has gone to the devices with another plan since its last fail
   // The very plan that had failed passed later: it is the one that the closing speaks of.
   const same = await closedCase([OLD, { passes: true }], BY_HAND, { device_rounds: 3 });
   assert.deepEqual([same.b.stage, same.b.again, same.planOf()], ['ready', { closed: { why: BY_HAND }, spent: BY_HAND }, same.plan]);
+  // Somebody says which plan counts by putting it back into the folder of the case: it runs to its third failure, and the pass of the later one is no matter.
+  for (const [closing, more] of [[words, { gave_up: words, device_rounds: 3 }], [BY_HAND, { device_rounds: 3 }]] as const) {
+    const put_back = await found([OLD, LATER]), failed = readFileSync(join('round-1', 'plans-1', '01.json'), 'utf8');
+    Object.assign(put_back.b, { stage: 'excluded', excluded: closing, ...more });
+    await writeFile(join('cases', '01', 'ready', '01.json'), failed);
+    const step = cameOf(await renew(put_back.state, OPENED, {}, gates(put_back.t.run))), back = async (run: RanOnce) => rework(put_back.state, ...await comesBack(put_back.state, [[put_back.b, run]]), gates(put_back.t.run));
+    assert.deepEqual([put_back.b.stage, put_back.b.again !== undefined, put_back.planOf(), step.runs_again, step.closing_stands], ['ready', true, failed, someOf(1), undefined]);
+    for (const c of put_back.state.cases) if (c !== put_back.b) c.passed_in = 'returns-1';
+    await back({}); await back({ noted: false });
+    assert.deepEqual([put_back.b.excluded, put_back.b.device_defect?.runs, put_back.b.device_defect?.failed, put_back.written()], [CLOSING.device_defect, 3, 3, []]);
+  }
   // The user had decided that the later plan does not count, and no failure was one of the device.
   const held = await closedCase([{ attribution: 'producer_error' }, LATER], words, { gave_up: words, device_rounds: 3 });
   for (const step of [held.step, cameOf(await renew(held.state, writtenOpen(held.state), {}, gates(held.t.run)))]) assert.deepEqual([held.b.stage, held.b.excluded, held.b.gave_up, held.b.again, held.written(), step.runs_again, step.closing_stands], ['excluded', usedUp(words), usedUp(words), undefined, [], undefined, someOf(1)]);
