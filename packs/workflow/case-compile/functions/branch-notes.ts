@@ -40,7 +40,7 @@ export function conditionsOf(record: unknown, line: string): BranchCondition[] {
 /** Of the lines of these notes, each once, those of which a record says something, with what it says. */
 export const saidOfLines = (notes: ReadonlyArray<{ text: string }>, record: unknown): Array<{ line: string; rows: BranchCondition[] }> =>
   [...new Set(notes.flatMap(({ text }) => linesOfNote(text)))].flatMap((line) => { const rows = conditionsOf(record, line); return rows.length ? [{ line, rows }] : []; });
-/** The same in a task: the author's line, and below it whose each sentence is. `cite`: how that task writes a reference. Without rows there is nothing to say. */
+/** The same in a task: the author's line, and below it each sentence, marked by whose it is. `cite`: how that task writes a reference. Without rows there is nothing to say. */
 export function branchConditionLines(said: ReturnType<typeof saidOfLines>, cite: (reference: string) => string): string[] {
   const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
   const told = ({ summary, quote, source_refs = [], replaced_by }: BranchCondition): string[] => [

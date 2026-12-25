@@ -577,7 +577,7 @@ export function checkRecomposition(input: any): any[] {
             bad('quote_not_verbatim', `branch_conditions 第 ${i + 1} 行的 replaced_by 不是本用例的原句编号`, `replaced_by is ${shown(row.replaced_by)}, which is no sentence of this case. Allowed: ${listed(ids)}`, `${at}/replaced_by`, {}, '');
         // An auditor gets the sentence of a source and never the summary. All three records that a model wrote on such a line on 2026-12-24 named places for it without a sentence: he would have been told nothing.
         if (row.quote === undefined && row.source_refs?.length)
-            bad('quote_not_verbatim', `branch_conditions 第 ${i + 1} 行写了出处，没有写那里的原句`, 'quote is missing; source_refs stand beside a sentence of one of these places, word for word', `${at}/quote`, {}, '');
+            bad('quote_not_verbatim', `branch_conditions 第 ${i + 1} 行写了出处，没有写那里的原句`, 'quote is missing; beside source_refs it takes a sentence of one of these places, word for word', `${at}/quote`, {}, '');
     }
     // A row keeps the words of a source (quote) apart from the recomposer's own (summary): the quote stands in one of the texts that the row cites.
     const textsOf = (ref: string): string[] => [...(s.evidence ?? []).filter((e: any) => e.reference === ref && e.resolved === true), ...atoms.filter(a => a.reference === ref), ...notes.filter(n => n.reference === ref)].flatMap((one: any) => typeof one.text === 'string' ? [one.text] : []);
