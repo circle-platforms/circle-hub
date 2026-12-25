@@ -13,7 +13,7 @@
   "embeds": [
     {
       "pack": "mindmap-format",
-      "version": "1.0.32",
+      "version": "1.0.33",
       "module": "case-structure"
     },
     {
@@ -95,8 +95,8 @@
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/index.ts",
-      "sha256": "39f2bc2e44479b84ea4f8155696bdba863a5ec69d3b637bfb7a4e98073b327c4",
-      "size": 26265
+      "sha256": "6bc499bc1fdd1867b84f706af1ebee9e6e081390e218c19bf1c9d94a23311fe6",
+      "size": 26769
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/policy.json",
