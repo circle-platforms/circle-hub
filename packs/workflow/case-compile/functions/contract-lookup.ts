@@ -164,7 +164,6 @@ const deviceOf = (source: MethodSource, name: string): { device: ManifestDevice;
   const at = source.beds[bed]!.devices.findIndex((candidate) => candidate.name === name);
   return at < 0 ? null : { device: source.beds[bed]!.devices[at]!, bed, at };
 };
-const buildOf = (device: ManifestDevice): string => (device.installed === null ? '' : `, installed build ${device.installed.build}`);
 
 interface Seat { line: string; cites: string[] }
 function seatOf(source: MethodSource, object: string, method: string | null, cuts: Cuts): Seat[] {
@@ -173,7 +172,7 @@ function seatOf(source: MethodSource, object: string, method: string | null, cut
     const found = deviceOf(source, name);
     if (found === null) return { text: `device ${name}`, cite: null };
     const { device } = found;
-    return { text: `device ${name} (${extra}${device.type}${buildOf(device)}); addresses ${addressesOf(device, cuts)}`, cite: `device ${sourceAt(source.files.inventory, `/beds/${found.bed}/devices/${found.at}`)}` };
+    return { text: `device ${name} (${extra}${device.type}); addresses ${addressesOf(device, cuts)}`, cite: `device ${sourceAt(source.files.inventory, `/beds/${found.bed}/devices/${found.at}`)}` };
   };
   const seat = source.profile.seats.findIndex((row) => row.object === object);
   const hostRows = source.profile.hosts.map((row, at) => ({ row, at })).filter(({ row }) => row.object === object && (method === null || row.method === method));

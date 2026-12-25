@@ -278,11 +278,13 @@ function example(input: WriterTaskInput): string[] {
 /** The commands of the tools that a task gives its writer: the look-ups of the command tree and of the contract, the check, and, where the test environment is booked, a read of a test host. */
 export function writerTools({ skillDir, run, out, host }: { skillDir: string; run: string; out: string; host?: { booking: string; inventory: string; bed?: string } | null }): ToolLines {
   const tool = (skill: string, name: string): string => `node ${quotedPath(join(skill, 'tools', name))}`;
+  // The program knows the reads of a case by the number their names begin with (hostReadNote): 135 reads of 13 first writers had other names, and the writers after them were told of none.
+  const own = /(?:^|[\\/])cases[\\/]([^\\/]+)[\\/]/.exec(out)?.[1];
   return {
     check: `${tool(skillDir, 'check-plan.ts')} --file ${quotedPath(out)} --run ${quotedPath(run)}`,
     command: `${tool(join(dirname(skillDir), 'command-tools'), 'cmd-lookup.ts')} --run ${quotedPath(run)}`,
     contract: `${tool(skillDir, 'contract-lookup.ts')} --run ${quotedPath(run)}`,
-    ...(host ? { host: `${tool(skillDir, 'host-read.ts')} --hub %HUB_URL% --booking ${quotedPath(host.booking)} --inventory ${quotedPath(host.inventory)}${host.bed ? ` --bed ${quotedPath(host.bed)}` : ''} --host '<host>' --line '<line>' --out 'host-reads/<name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF` } : {}),
+    ...(host ? { host: `${tool(skillDir, 'host-read.ts')} --hub %HUB_URL% --booking ${quotedPath(host.booking)} --inventory ${quotedPath(host.inventory)}${host.bed ? ` --bed ${quotedPath(host.bed)}` : ''} --host '<host>' --line '<line>' --out 'host-reads/${own === undefined ? '' : `${own}-`}<name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF` } : {}),
   };
 }
 /** The fields of a plan that a writer fills in and may look up. The look-up was offered without the names there are (17,700 characters of thinking of eight writers and analysts of 3.42.1). */
