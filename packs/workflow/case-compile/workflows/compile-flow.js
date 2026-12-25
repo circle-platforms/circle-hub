@@ -125,7 +125,7 @@ const APART = (f) => (f.passed ? '已经全部通过的 ' + f.passed + ' 份照�
 const NOT_WHOLE = {
   time: (f) => (f.workbooks ? '全部用例要分成 ' + f.workbooks + ' 份，其中一份' : '全部用例合在一起') + '要执行' + (f.more ? ' ' + Math.ceil(f.seconds / 60) + ' 分钟以上' : '约 ' + Math.ceil(f.seconds / 60) + ' 分钟') + '，超过这套测试环境一次执行的时限 ' + Math.floor(f.limit / 60) + ' 分钟',
   cut: (f) => '全部用例合在一起执行，到了这套测试环境一次执行的时限 ' + Math.floor(f.limit / 60) + ' 分钟还没有执行完', rows: () => '一份 Excel 放不下全部用例',
-  refused: () => '全部用例合在一起的 Excel 没有通过检查', unsent: () => '全部用例合在一起的 Excel 没有发到设备',
+  refused: () => '全部用例合在一起的 Excel 没有通过检查',
 }
 const CAME = {
   all_passed: (f) => f.cases + ' 条用例都已经通过' + (f.left_out ? '，' + f.left_out.n + ' 条不再执行（' + some(f.left_out) + '）' : ''),
@@ -666,11 +666,11 @@ const verdictsOf = ({ pass = 0, fail = 0, ...others } = {}) => { const open = Ob
 /** Whether nothing of what was waited for was sent to the devices. */
 const nothingSent = (waited) => Number(waited?.unsent ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
 const cameBack = (s, waited) => bookOf(s) + '的测试执行已结束：' + verdictsOf(waited?.verdicts)
-/** `halted`: whether the launch is ending. It then waits for no further slice (null), and the next launch fetches the returns. */
-async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted = () => false) {
+/** `halted`: whether the launch is ending. It then waits for no further slice (null), and the next launch fetches the returns. `asks`: whether the Hub is asked for a workbook that it has made no job of (stillSending). A renewal does not: it goes on with other plans. */
+async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted = () => false, asks = true) {
   phase('测试执行')
   const slices = waitSlices(s)
-  let seen = false
+  let seen = false, quiet = 0
   now('device', executing(s))
   for (let slice = 1; slice <= slices; slice++) {
     const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(run) + ' --out ' + q(outDir) + ' --wait ' + WAIT_SLICE + (s.returns.last === undefined ? '' : ' --beside ' + q(s.returns.last)) + ' ' + ONE(), '正在等设备执行' + bookOf(s))
@@ -684,7 +684,9 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted 
       metadata.run === run && Array.isArray(metadata.ended) && metadata.ended.includes('running')
     if (ran.rejected || ran.timedOut || ran.code !== EX.TEMPFAIL || !running) {
       const lost = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.outcome_unknown) ? metadata.outcome_unknown : []
-      const noJob = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.ended) && metadata.ended.length === 0, line = String(failureIn(ran.output)?.english || op?.error?.message || firstLine(ran.output) || 'exit code ' + ran.code)
+      const noJob = ran.code === EX.TEMPFAIL && metadata?.run === run && Array.isArray(metadata.ended) && metadata.ended.length === 0
+      if (noJob && asks && resubmittable(s) && !halted() && (++quiet % quietWaits(s) !== 0 || await stillSending(s))) { now('device', '正在等 Hub 做完' + bookOf(s) + '执行前的检查'); continue }
+      const line = String(failureIn(ran.output)?.english || op?.error?.message || firstLine(ran.output) || 'exit code ' + ran.code)
       const stop = lost.length ? stopOf('outcome_unknown', { detail: 'The Hub does not know what came of the job ' + lost.join(', ') + ' of the run ' + run + '. An administrator settles it on the Hub.' }) : noJob ? stopOf('not_started', { detail: 'The Hub has no job of the run ' + run + ': ' + clip(line, 800) }) : toolStop(ran, 'download-returns.ts')
       stop.lost = lost.length > 0
       stop.noJob = noJob
@@ -703,12 +705,35 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted 
   throw stop
 }
 
-// The plans of the merge go to the Hub once more as they are; the merge tool does not run again. The Hub sends a submission it accepts to the devices once, and one it did not send it tries again.
+// The plans of the merge go to the Hub once more as they are; the merge tool does not run again. The Hub sends a submission it accepts to the devices once, and one it did not send it tries again. What it says of sending them is given back (functions/sending.ts).
 const resubmittable = (s) => typeof s.plans.latest === 'string' && s.plans.latest !== ''
-async function resubmitPlans(s, after = 0) {
+async function resubmitPlans(s, after = 0, label = '正在重新提交' + bookOf(s) + '，上次没有发到设备') {
   // The pause and the submission are one command, and together they stay under what a command may take.
-  const ran = await sh(nodeCmd('submit-plans.ts') + ' ' + HUB + ' --run ' + q(s.merge.run) + ' --model ' + q(ctx.model) + ' --plans ' + q(s.plans.latest) + ' --timeout-sec ' + Math.min(MERGE_SUBMIT_WAIT, LIMIT - after - 30) + (after ? ' --after-sec ' + after : '') + ' ' + ONE(), '正在重新提交' + bookOf(s) + '，上次没有发到设备')
+  const ran = await sh(nodeCmd('submit-plans.ts') + ' ' + HUB + ' --run ' + q(s.merge.run) + ' --model ' + q(ctx.model) + ' --plans ' + q(s.plans.latest) + ' --timeout-sec ' + Math.min(MERGE_SUBMIT_WAIT, LIMIT - after - 30) + (after ? ' --after-sec ' + after : '') + ' ' + ONE(), label)
   if (ran.code !== EX.OK) throw toolStop(ran, 'submit-plans.ts')
+  return lastJson(ran.output)
+}
+/** Why the Hub sent nothing, and what is to be done, each fact once: it lists a refused job for every submission of the plans, and each lists its facts. */
+function whyUnsent(raw) {
+  const facts = raw.map((r) => (typeof r === 'string' ? { fact: r, next_action: '' } : { fact: String(r?.fact ?? ''), next_action: String(r?.next_action ?? '') })).filter((r, n, all) => r.fact !== '' && all.findIndex((o) => o.fact === r.fact && o.next_action === r.next_action) === n)
+  return { why: facts.map((f) => f.fact).join('；'), todo: [...new Set(facts.map((f) => f.next_action))].filter(Boolean).join('；') }
+}
+const notSent = (run, job, tries, { why, todo }, more = '') => stopOf('not_sent', { facts: { tries, why, todo }, detail: 'The Hub did not send the test execution of the run ' + run + (job ? ' (job ' + job + ')' : '') + '. The same plans were handed in again ' + tries + ' times. It is no device round, and nothing is written again for it.' + (why ? ' Facts: ' + clip(why, 600) : '') + more })
+const waitsToResubmit = (s, nth) => now('device', '正在等 ' + UNSENT_WAIT / 60 + ' 分钟，然后重新提交' + bookOf(s) + '（第 ' + nth + ' 次，最多 ' + UNSENT_TRIES + ' 次）；上次没有发到设备')
+/** How many waits of download-returns.ts (UNDISPATCHED_MS, five minutes each) a workbook may be without a job: the Hub checks it before it sends it, and 138 cases took more than six minutes beside other work (2026-12-26). */
+const quietWaits = (s) => Math.max(1, Math.ceil(((s.merge.cases ?? 1) * 9) / 300))
+/**
+ * There is no job of what was handed in, after all that time. The same plans once more ask the Hub why, which costs it minutes where there are many cases, and begin nothing anew while it is at its checks. True while it is, or where there is a job by now; false where its answer says nothing of that. Where it has sent
+ * nothing they go in again, as often and as far apart as after a refused job, and then this ends with its reasons.
+ */
+async function stillSending(s) {
+  let said = await resubmitPlans(s, 0, '正在向 Hub 查询' + bookOf(s) + '有没有发到设备')
+  for (let nth = 1; said?.sending === 'refused'; nth++) {
+    if (nth > UNSENT_TRIES) throw Object.assign(notSent(s.merge.run, undefined, UNSENT_TRIES, whyUnsent(said.missing_facts ?? [])), { noJob: true })
+    waitsToResubmit(s, nth)
+    said = await resubmitPlans(s, UNSENT_WAIT)
+  }
+  return said?.sending === 'checking' || said?.sending === 'job'
 }
 
 const ANALYSIS = {
@@ -1225,7 +1250,7 @@ async function compile() {
       const at = g.pos.state, sent = at.merge.run ?? at.merge.started
       if (sent && !at.returns.done && returnsStep(g, at) === 'wait_returns') {
         over(changedWords(g) + '已更新；先等上一份测试执行的结果，再按更新后的继续', 'step')
-        try { const waited = await waitReturns(at, sent); if (nothingSent(waited)) GOING.device = ''; else over(cameBack(at, waited), 'device') }
+        try { const waited = await waitReturns(at, sent, undefined, undefined, false); if (nothingSent(waited)) GOING.device = ''; else over(cameBack(at, waited), 'device') }
         catch (error) {
           // The Hub shows a job it has lost sight of as running, or as one whose outcome it does not know, until an administrator takes it up. A launch that has used up its wait, or is told so, stops as in any round, but only
           // once: no batch measured took more than 34 minutes.
@@ -1389,16 +1414,13 @@ async function compile() {
     async handle_unsent(g) {
       phase('测试执行')
       const s = g.pos.state, raw = s.returns.unsent_facts ?? g.lastUnsent?.missing_facts ?? []
-      // The Hub lists a refused job for every submission of the plans and each lists its facts, so a fact it said again for another submission is told once.
-      const facts = raw.map((r) => (typeof r === 'string' ? { fact: r, next_action: '' } : { fact: String(r?.fact ?? ''), next_action: String(r?.next_action ?? '') })).filter((r, n, all) => r.fact !== '' && all.findIndex((o) => o.fact === r.fact && o.next_action === r.next_action) === n)
-      const factText = facts.map((f) => f.fact).join('；'), nextHint = [...new Set(facts.map((f) => f.next_action))].filter(Boolean).join('；')
       // Decision 219, changed by the owner on 2026-12-23: a reading of the environment can fail for a moment (one did, two hours into a compile nobody watched, and the same
       // plans passed ten minutes later), so the flow hands in again what reached no device, three times at most for a merge run and some minutes apart, whatever reasons the
       // Hub gave. Counted and saved before the plans go out, as in relaunch_resubmit. Only then does it stop with the reasons: starting it again is how the member says they
       // are handled, and that start resubmits the plans once (relaunch_resubmit).
       const run = s.merge.run, before = g.cp.unsent_tries[run], tries = before?.n ?? 0
       if (tries < UNSENT_TRIES && resubmittable(s)) {
-        now('device', '正在等 ' + UNSENT_WAIT / 60 + ' 分钟，然后重新提交' + bookOf(s) + '（第 ' + (tries + 1) + ' 次，最多 ' + UNSENT_TRIES + ' 次）；上次没有发到设备')
+        waitsToResubmit(s, tries + 1)
         g.cp.unsent_tries[run] = { dir: s.returns.dir, n: tries + 1 }; g.dirty = false; await saveCheckpoint(g.cp)
         try { await resubmitPlans(s, UNSENT_WAIT) }
         catch (error) { if (before) g.cp.unsent_tries[run] = before; else delete g.cp.unsent_tries[run]; await saveCheckpoint(g.cp).catch(() => {}); throw error }
@@ -1410,7 +1432,7 @@ async function compile() {
       // be long over, and a launch that ended meanwhile has told its user nothing of it. If the Hub refuses it then too, the launch stops.
       if (g.meanwhile) delete g.cp.unsent_tries[run]; else g.cp.stopped_unsent[run] = s.returns.dir
       g.dirty = false; await saveCheckpoint(g.cp)
-      throw stopOf('not_sent', { facts: { tries: tried, why: factText, todo: nextHint }, detail: 'The Hub did not send the test execution of the run ' + run + (s.returns.unsent_job ? ' (job ' + s.returns.unsent_job + ')' : '') + '. The same plans were handed in again ' + tried + ' times. It is no device round, and nothing is written again for it.' + (factText ? ' Facts: ' + clip(factText, 600) : '') + residueSummary(g, s) })
+      throw notSent(run, s.returns.unsent_job, tried, whyUnsent(raw), residueSummary(g, s))
     },
     async relaunch_resubmit(g) {
       phase('测试执行')

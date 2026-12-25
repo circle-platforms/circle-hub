@@ -116,6 +116,12 @@ test('what a writer could not settle stays in the file of its plan and is not ha
   assert.deepEqual(JSON.parse(await readFile(join(directory, '02.json'), 'utf8')), told, 'the next writer of the case finds it');
 });
 
+test('what the Hub says of sending the workbook is the last line, in fields', async () => {
+  const stub = await hub(said(`检查已完成。\n供模型引用：\n${JSON.stringify({ acceptance: 'accepted', dispatch: [{ text: '合成', ended: null, run: RUN }] })}`)), result = await run(stub.url, await plans({ '01.json': item('doc:a') }));
+  await stub.close();
+  assert.deepEqual([result.code, JSON.parse(result.out.trim().split('\n').at(-1)!)], [0, { sending: 'checking' }]);
+});
+
 test('a skipped case passes through as written', async () => {
   const skipped = { item: 'doc:c', handling: 'skipped', reason: '合成理由' };
   assert.deepEqual(await planItems(await plans({ '01.json': skipped })), [skipped]);

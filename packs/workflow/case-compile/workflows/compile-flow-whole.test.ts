@@ -286,14 +286,19 @@ test('where one workbook does not hold all cases after all, the compile delivers
   assert.equal((await (await world(full('1'))).run(startArgs())).status, 'stopped');
 });
 
-test('a workbook of all cases that the devices never get ends the last step at the second start, and what passed is delivered', async () => {
-  // The Hub does not send it: three times in the first launch, which stops with the reason, and once more in the second.
-  const w = await world({ unsent: (_n, cases) => (cases.length === 4 ? '合成：没有登记基线' : undefined) }), first = await w.run(startArgs());
-  assert.deepEqual([first.status, /合成：没有登记基线/.test(String(first.reason))], ['stopped', true]);
+// 25344 on 2026-12-26: the second start gave the one workbook of 138 cases up because the Hub had not sent it, and went on with seven.
+test('a workbook of all cases that the Hub does not send says nothing against it: each start hands it in again and stops with the reason, and the one after the reason is over delivers it', async () => {
+  let over = false;
+  const w = await world({ unsent: (_n, cases) => (cases.length === 4 && !over ? '合成：没有登记基线' : undefined) }), handedIn: number[] = [];
+  for (let start = 1; start <= 3; start++) {
+    const stopped = await w.run(startArgs());
+    assert.deepEqual([stopped.status, /合成：没有登记基线/.test(String(stopped.reason)), state().whole!.n, state().whole!.result, w.merges.size], ['stopped', true, 1, undefined, 3], 'start ' + start);
+    handedIn.push(w.resubmits.length);
+  }
+  assert.ok(handedIn[0]! < handedIn[1]! && handedIn[1]! < handedIn[2]!, 'each start hands it in again: ' + handedIn.join(', '));
+  over = true;
   assert.equal((await w.run(startArgs())).status, 'done');
-  const { whole, cases } = state();
-  assert.deepEqual([w.deviceRuns.n, whole!.result, whole!.why, whole!.missed, cases.map((c) => c.stage)], [2, 'none', { kind: 'unsent', said: '合成：没有登记基线' }, [], ['ready', 'ready', 'ready', 'ready']]);
-  assert.ok(w.logs.some((line) => line.includes('全部用例合在一起的 Excel 没有发到设备；用各份分开执行时通过的 Excel 交付')), w.logs.join('\n'));
+  assert.deepEqual([w.deviceRuns.n, workbooks(w), state().whole!.result, state().whole!.not_passed], [3, ['01', '23', '0123'], undefined, undefined]);
 });
 
 test('a case that the user brings back after the whole run passes by itself first, and then all cases run in one workbook again, also where that had been given up', async () => {

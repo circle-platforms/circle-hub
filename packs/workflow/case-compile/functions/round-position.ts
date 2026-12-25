@@ -624,9 +624,9 @@ export async function position(input: { state: string; open: string; recomposeDi
   // still ended as not_dispatched is settled as unsent for this round so the remaining batches can proceed instead of deadlocking the compile.
   const relaunchResubmits = isRecord(checkpoint) && isRecord(checkpoint.relaunch_resubmits) ? checkpoint.relaunch_resubmits : {};
   const settledUnsent = new Map<number, { batch: number; dir: string; index: Record<string, unknown> }>();
-  // So is one that is alone in its round while cases that passed in earlier rounds wait for the delivery, or whose cases have all passed in the workbooks before the run of all of them.
-  const underWay = state.whole !== undefined && state.whole.result === undefined ? state.whole : undefined, waiting = underWay !== undefined || inPlay.some((c) => !inRun(c));
-  if (batched && (batchNumbers.length > 1 || waiting)) {
+  // So is one that is alone in its round while cases that passed in earlier rounds wait for the delivery. A workbook of the run of all cases is not: that it was not sent says nothing against it, and it goes in again at each start until it is.
+  const underWay = state.whole !== undefined && state.whole.result === undefined ? state.whole : undefined, waiting = inPlay.some((c) => !inRun(c));
+  if (batched && underWay === undefined && (batchNumbers.length > 1 || waiting)) {
     for (const batch of batchNumbers) {
       if (returned.some((r) => r.batch === batch)) continue;
       const batchMerge = merges.find((m) => m.batch === batch);

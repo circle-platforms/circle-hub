@@ -17,7 +17,8 @@ import { readLateFile } from '../functions/late.ts';
 import { UNJUDGED_FILE } from '../functions/round-position.ts';
 import { cutAs, followedBy, inBatches, readBatchRuns } from '../functions/batch-runs.ts';
 import { replaceFile } from '../functions/whole-file.ts';
-import { envelopeOf, hubTools, readStdinLines, refusalWords, startRunKeyed, type CallTool, type ToolAnswer } from './open-compile.ts';
+import { envelopeOf } from '../functions/envelope.ts';
+import { hubTools, readStdinLines, refusalWords, startRunKeyed, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { failedHandIn, submitPlansDir } from './submit-plans.ts';
 
 const USAGE = "open-merge.ts --hub <MCP地址> --open <open-compile.json> --plans <收拢的自动化用例目录> --model <模型> --out <工作目录> [--batch <批号> [--without <autoid,...>]] [--after-sec <秒>]";

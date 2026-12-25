@@ -52,7 +52,8 @@ import { DOCUMENT_SLOTS, sameDocuments } from '../functions/bed-documents.ts';
 import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
 import { failureOf, kindLine, ofKind, type Failure } from '../functions/failure.ts';
 import { unreadOf } from '../functions/install-readiness.ts';
-import { envelopeOf, givenBookingOf, hostsUnread, hubTools, NotReady, openCompileToFile, openedBooking, OpenWait, releaseBooking, newerDocumentsOf, roundBookingOf, type GivenBooking, type NewerDocument, type Settled } from './open-compile.ts';
+import { envelopeOf } from '../functions/envelope.ts';
+import { givenBookingOf, hostsUnread, hubTools, NotReady, openCompileToFile, openedBooking, OpenWait, releaseBooking, newerDocumentsOf, roundBookingOf, type GivenBooking, type NewerDocument, type Settled } from './open-compile.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
@@ -2888,7 +2889,7 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
   checkOpen(state, open); knowParts(state, open);
   const unsentBatches = await roundUnsentBatches(dirname(returnsDir));
   // Every dispatch of this run was refused, and refused again after a start: its cases leave, and what passed before it, or failed in the round before the rest was opened anew, is gone on with.
-  const nothingRan = unsentBatches.size > 0 && (inPlay.some((c) => !inRun(c)) || wholeUnderWay(state) !== undefined) && (await latestReturns(dirname(returnsDir))) === null;
+  const nothingRan = unsentBatches.size > 0 && inPlay.some((c) => !inRun(c)) && (await latestReturns(dirname(returnsDir))) === null;
   const ran = await withFailedBefore(state, nothingRan ? new Map() : await deviceRows(returnsDir)), elsewhere = new Set(here.filter((c) => c.failed_in !== undefined));
   for (const c of elsewhere) delete c.failed_in;
   // A plan runs again as it is for what its runs say of the device. Where none of them says anything of that, its case is one like any other: a pass ends it, and so does the third run without a conclusion.
@@ -2983,11 +2984,6 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
   const together = wholeUnderWay(state);
   if (together) {
     const notPassed = reachedInPlay.filter((c) => verdictOf(c) !== 'pass'), notProven = notPassed.filter((c) => isUnproven(rows.get(c.autoid)!)), missed = notPassed.filter((c) => hasOutput(rows.get(c.autoid)!) && !notProven.includes(c));
-    if (unsentOut.length) {
-      const why: NotWhole = { kind: 'unsent', said: unsentByCase.get(unsentOut[0]!.autoid)!.slice(0, NOTE_CHARS) };
-      await leaveWhole(state, together.n > 1 ? 'failed' : 'none', why, ran);
-      return asBatches(state, open, g, notWhole(why, { books: wholeBooks(together), passed: together.passed }));
-    }
     if (!notPassed.length) { state.volume!.result = 'passed'; return { ...done(summary(state, []).message), ...brought('whole_passed', { cases: here.length }) }; }
     together.not_passed = (together.not_passed ?? 0) + 1;
     for (const c of missed) if (!together.missed.includes(c.k)) together.missed.push(c.k);

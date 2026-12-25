@@ -134,7 +134,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         schema: 'device-returns-operation@1',
         run: args.run,
         waited_seconds: Math.round(elapsedMs / 1000),
-        ended: jobs.map((job) => job.ended ?? 'running'),
+        ended: jobs.filter((job) => !input.known?.has(job.job)).map((job) => job.ended ?? 'running'),
         ...(outcomeUnknown().length ? { outcome_unknown: outcomeUnknown() } : {}),
         ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
       });
@@ -147,8 +147,8 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         (pendingRetryAfterMs !== null && jobs.every((job) => reachedNoDevice(job.outcome)))
       ) {
         const now = timing.now();
-        if (jobs.length && none() && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) break;
-        if (!jobs.length && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) {
+        // No job of what was handed in: the Hub may still be at its checks, or have sent nothing. Whoever waits asks it (functions/sending.ts). The jobs of attempts before are no answer.
+        if (none() && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) {
           const fact = '尚未开始测试执行，设备输出尚未保存';
           throw new OperationTimeoutError(fact, '原样再做一次脚本合并，查看 Hub 的测试执行说明', {
             name: opName, done: false, metadata: inProgressMeta(now - started), error: { code: SYSEXITS.EX_TEMPFAIL, message: fact },

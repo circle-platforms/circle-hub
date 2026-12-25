@@ -14,6 +14,8 @@ import { describeExpansions, expandValue } from '../functions/length-literals.ts
 import { isPlanIr, lowerIrPlansForSubmit, placeholderRefused, PlanNotLowered } from '../functions/plan-ir.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { replaceFile } from '../functions/whole-file.ts';
+import { sendingOf } from '../functions/sending.ts';
+import { envelopeOf } from '../functions/envelope.ts';
 import { DEFAULT_TIMING, readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, getRetrying, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { hubOrigin, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
@@ -237,6 +239,9 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const clipped = out.text.length > SHOWN_CHARS;
     process.stdout.write(`${out.itemsCount} 份自动化用例已交给 Hub 做脚本合并\n${out.text.slice(0, SHOWN_CHARS)}\n${clipped ? `Hub 答复共 ${out.text.length} 字符，全文在 ${out.answerPath}，请分段读完\n` : `全文在 ${out.answerPath}\n`}`);
     if (out.skippedLabels.length) process.stdout.write(SKIPPED_NOTE(out.skippedLabels));
+    // The workflow reads it in fields, as the last line.
+    const sending = sendingOf(envelopeOf(out.text));
+    if (sending) process.stdout.write(`${JSON.stringify(sending)}\n`);
     if (out.failed) process.stdout.write(kindLine({ kind: 'hub_refused' }));
     return out.failed ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;
   } catch (error) { process.stderr.write(failedHandIn(error)); process.stdout.write(kindLine(failureOf(error))); return clientErrorExitCode(error); }

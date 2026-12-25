@@ -23,7 +23,7 @@ import type { Claim } from '../../contracts/src/claim.ts';
 import type { Submission } from '../../contracts/src/submission.ts';
 import { recordSha256 } from '../../packs/workflow/case-compile/functions/recomposition.ts';
 import { answerStatuses } from '../../packs/workflow/case-compile/functions/answer-statuses.ts';
-import { envelopeOf } from '../../packs/workflow/case-compile/tools/open-compile.ts';
+import { envelopeOf } from '../../packs/workflow/case-compile/functions/envelope.ts';
 import { runCompileFlow } from './support/flow.ts';
 import { coreModel } from '../../packs/workflow/case-compile/testing/workbook-model.ts';
 import DISPATCH from '../../packs/workflow/case-compile/policies/dispatch.json' with { type: 'json' };

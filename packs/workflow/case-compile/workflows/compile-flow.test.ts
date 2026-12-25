@@ -329,6 +329,26 @@ test('what the Hub did not send is handed in again by the flow itself, whatever 
   assert.deepEqual(Object.values(readJson('compile-checkpoint.json').unsent_tries), [{ dir: 'returns-4', n: 3 }]);
 });
 
+// 25344 on 2026-12-26: the checks before 138 cases were sent took six minutes, the flow stopped after five, and somebody had to start it again.
+test('while the Hub is at its checks before it sends a workbook the flow waits for it, however long they take; what it did not send without making a job of it goes in again like a refused job', async () => {
+  // To ask the Hub costs it as much as the hand-in did. A workbook of many cases is waited for as long as so many can take, and only then is it asked.
+  for (const quiet of [1, 2]) {
+    let waits = 0;
+    const w = await makeWorld({ cases: 40, batchSize: 40, intercept: (tool, argv) => (tool === 'download-returns.ts' && waits++ < quiet ? noJob(argv[argv.indexOf('--run') + 1]!) : undefined), submitPlans: () => ({ code: 0, output: JSON.stringify({ sending: 'job' }) }) });
+    assert.deepEqual([(await w.run(startArgs())).status, w.resubmits.length], ['done', quiet - 1]);
+  }
+  for (const [answers, resubmits, ends] of [[['checking', 'checking', 'job'], 3, 'done'], [['refused', 'checking'], 2, 'done'], [['refused', 'refused', 'refused', 'refused'], 4, 'stopped']] as const) {
+    let asked = 0;
+    const w = await makeWorld({ intercept: (tool, argv) => (tool === 'download-returns.ts' && asked < answers.length ? noJob(argv[argv.indexOf('--run') + 1]!) : undefined),
+      submitPlans: () => ({ code: 0, output: '1 份自动化用例已交给 Hub 做脚本合并\n' + JSON.stringify({ sending: answers[asked++], ...(answers[asked - 1] === 'refused' ? { missing_facts: [BASELINE_MISSING] } : {}) }) }) });
+    const result = await w.run(startArgs()), handed = w.commands.filter((c) => toolOf(c) === 'submit-plans.ts');
+    assertMatchesWorkflowCommands(w.commands);
+    assert.deepEqual([result.status, w.resubmits.length, w.merges.size, handed.map((c) => c.includes(' --after-sec '))], [ends, resubmits, 1, answers.map((_, n) => n > 0 && answers[n - 1] === 'refused')], answers.join(', ') + ': ' + String(result.reason ?? ''));
+    if (ends === 'stopped') assertStopped(result, 'not_sent', /^The Hub did not send the test execution of the run run_\w+\. The same plans were handed in again 3 times\./);
+    assert.equal(w.logs.some((line) => line.includes('正在等 Hub 做完自动化用例执行前的检查')), answers.some((one) => one === 'checking'), w.logs.join('\n'));
+  }
+});
+
 // The Hub keeps the refusal of a dispatch it did not send: reading the returns again says it again until the plans are submitted again, and a submission made after the cause was handled is sent to the
 // devices. `handled` is what the administrator or the member does between two launches. A stop ends its launch, so a launch that finds the stop recorded is a start again.
 const BASELINE_MISSING = { fact: '本次测试环境尚未登记所需基线', next_action: '联系管理员登记本次环境所需基线，完成后重新核对本次环境' };
@@ -905,7 +925,8 @@ test('failure analysis notes leave out a passage that is not the device\'s, keep
   const brief = fileURLToPath(new URL('../tools/task-brief.ts', import.meta.url)), asked = wOdd.commands.filter((c) => toolOf(c) === 'task-brief.ts');
   await writeLookupDownload(word(asked[0]!, '--run'), lookupFixture());
   const words = wordsOf(asked[0]!.split('\n')[0]!).slice(2);
-  assert.equal(spawnSync(process.execPath, [brief, ...words], { encoding: 'utf8', cwd: process.cwd() }).status, 0);
+  const made = spawnSync(process.execPath, [brief, ...words], { encoding: 'utf8', cwd: process.cwd() });
+  assert.equal(made.status, 0, made.stderr);
 
   const hint = { autoid: autoidOf(0), missing: '缺失事实', next_action: '补齐', legal_form: '{}' };
   const wHints = await makeWorld({ assemble: () => ({ code: SYSEXITS.EX_DATAERR, out: JSON.stringify({ out: 'delivery-1', hints: [hint] }) }) }), rHints = await wHints.run(startArgs());
@@ -1103,7 +1124,8 @@ test('what goes wrong with a batch while others are written stops neither the wr
 test('a batch that the Hub does not send while others are written stops the launch with the reasons when the writing is over and it is refused as often again, and only the launch after that hands it in once more', async () => {
   // The line beside the writers recorded a stop and did not stop. The same launch then took the record for a start again by the member, and a fifth refusal took the finished cases of the batch out of the compile.
   const refusals = (n: number): { fact: string; next_action: string } | undefined => (n <= 7 ? BASELINE_MISSING : undefined);
-  for (const [way, submitted] of [['refused', 6], ['no job', 0]] as const) {
+  // Of a batch without a job the Hub is asked with the same plans, once by either line.
+  for (const [way, submitted] of [['refused', 6], ['no job', 2]] as const) {
     const slow = held();
     let launch = 1;
     const w = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, ends: async (label, start) => { if (label.startsWith('编写 03') && start === 1) await slow.gate; return true; },
@@ -1172,7 +1194,7 @@ test('a launch whose writing stops waits for no further slice of the batch that 
     launch = 2; broken = false;
     const done = await w.run(startArgs());
     assert.equal(done.status, 'done', String(done.reason ?? ''));
-    assert.deepEqual([existsSync(join('returns-1', 'index.json')), w.deviceRuns.n, w.resubmits.length], [true, 2, 0], 'each batch runs once');
+    assert.deepEqual([existsSync(join('returns-1', 'index.json')), w.deviceRuns.n, w.resubmits.length], [true, 2, job ? 0 : 1], 'each batch runs once, and only of one without a job the Hub is asked');
   }
 });
 

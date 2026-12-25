@@ -718,5 +718,5 @@ test('after a dispatch that did not reach a device the next wait goes on past it
   const timing = clock(), done = await run(h.url, join(dir, 'returns-2'), ['--wait', '600', '--beside', before], timing, answering(3));
   assert.equal(done.code, 0, done.stderr); assert.equal(timing.pauses.length, 3, 'the job of the attempt before is no answer to the plans that were handed in again');
   const quiet = clock(), still = await run(h.url, join(dir, 'returns-3'), ['--wait', '3600', '--beside', before], quiet, answering(1_000));
-  assert.deepEqual([still.code, JSON.parse(still.stdout).outcomes ?? JSON.parse(still.stdout).response?.outcomes, quiet.pauses.reduce((sum, ms) => sum + ms, 0)], [0, { not_dispatched: 1 }, UNDISPATCHED_MS]);
+  assert.deepEqual([still.code, JSON.parse(still.stdout).metadata.ended, quiet.pauses.reduce((sum, ms) => sum + ms, 0)], [75, [], UNDISPATCHED_MS], 'whoever waits asks the Hub why there is none');
 });

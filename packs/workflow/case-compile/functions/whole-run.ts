@@ -16,7 +16,7 @@ export const MAX_WHOLE_RUNS = 3;
 /** Whether there is no further run of all cases after one that did not pass. This is the one place that says so: a limit by the time on the devices takes the place of the number here. */
 export const lastWholeRun = (whole: Pick<WholeRun, 'n'>): boolean => whole.n >= MAX_WHOLE_RUNS;
 /** Why the batches are delivered, or some of them, each in the workbook in which it passed as a whole. `time`: one would take longer than a job may, `seconds` with the fifth more, and `more` than that where it is not known how long one of them took. `cut`: the executor ended the whole run at its time limit. `refused`: the Hub did not judge
- * the workbook of all cases correct, or opened no run for it. `unsent`: it never reached the devices. `workbooks`: how many it takes to hold the cases, where one does not. */
+ * the workbook of all cases correct, or opened no run for it. `unsent`: it never reached the devices; until 3.46 that ended the run of all cases. `workbooks`: how many it takes to hold the cases, where one does not. */
 export type NotWhole = { kind: 'time'; seconds: number; limit: number; workbooks?: number; more?: true } | { kind: 'cut'; limit: number } | { kind: 'rows' } | { kind: 'refused' | 'unsent'; said: string };
 /**
  * Where a case that goes into a whole run had passed before: the returns of that run, the part of its batch, and a copy of its plan. `before`: that was under an earlier version of the pack. `part` is the workbook of the whole run it
