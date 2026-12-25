@@ -1742,6 +1742,34 @@ test('a case whose plan the audit sends back in every round goes to the devices 
   }
 });
 
+// Only an audit had sent that plan back: every check takes it, and an audit advises.
+test('where the writers of the last round leave nothing new, or a plan that the checks refuse, the plan that was audited last goes to the devices with what the audit found; one that has been there since does not go again', async () => {
+  const last = 2 * MAX_ROUNDS - 2, late = (label: string, start: number): boolean => label.startsWith('编写 01') && start > last;
+  const nothing: Options = { writes: (label, start) => !late(label, start), writerResult: (label, start) => (late(label, start) ? { outcome: 'blocked', reason: '合成' } : { outcome: 'written', reason: '' }) };
+  for (const [said, more] of [['编写没有交出新的自动化用例', () => nothing], ['写好的自动化用例没有通过检查', (gate: Options['gate']) => ({ gate: (tool, args) => (tool === 'check-plan.ts' && NTH(readFileSync(args[args.indexOf('--file') + 1]!, 'utf8')) > last ? { code: 65, stdout: '{"ok":false}', stderr: '' } : gate!(tool, args)) })]] as Array<[string, (gate: Options['gate']) => Options]>) {
+    const audit = twoAuditors((k) => k === '01'), w = await makeWorld({ cases: 2, ...audit, ...more(audit.gate) }), done = await w.run(startArgs());
+    assert.deepEqual([done.status, done.excluded, workbooks(w), writersOf(w, 1).length, labelsOf(w, '审计 01'), caseOf(1).stage, adviceOn(1)], ['done', [], ['0', '1', '01'], 2 * MAX_ROUNDS, 2 * last, 'ready', ADVICE + 2 * last], said + ': ' + String(done.reason ?? ''));
+    assert.deepEqual([NTH(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')), caseOf(1).review.at(-1)], [last, `${said}，改用第 ${last} 版自动化用例测试执行，审核提的意见没有改掉（${ADVICE}${2 * last}）`]);
+    assertMatchesWorkflowCommands(w.commands);
+  }
+  // The plan of the second round was let go and failed on the device.
+  const idle = (label: string, start: number): boolean => label.startsWith('编写 01') && start > 3;
+  const ran = await makeWorld({ cases: 2, ...twoAuditors((k, n) => k === '01' && n <= 4), writes: (label, start) => !idle(label, start), writerResult: (label, start) => (idle(label, start) ? { outcome: 'blocked', reason: '合成' } : { outcome: 'written', reason: '' }), verdict: (_run, autoid) => (autoid === autoidOf(1) ? 'fail' : 'pass'), assemble: () => assembled(2, 1) });
+  assert.equal((await ran.run(startArgs())).status, 'done');
+  assert.deepEqual([workbooks(ran).slice(0, 2), workbooks(ran).slice(2).some((cases) => cases.includes('1')), caseOf(1).stop_kind, adviceOn(1)], [['0', '1'], false, 'plan_missing', undefined]);
+});
+
+test('a case that has passed is not lost where the question of a newer pack finds something in its plan and no writer changes it: the plan runs with that and is delivered', async () => {
+  let updated = false;
+  const another = () => updated && !readJson('pipeline.json').renewed, idle = (label: string, start: number): boolean => label.startsWith('编写 01') && start > 1;
+  const w = await makeWorld({ cases: 2, ...twoAuditors((k) => updated && k === '01'), inputs: () => (another() ? { changed: ['pack'] } : undefined), stripped: (autoid) => another() && autoid === autoidOf(1), writes: (label, start) => !idle(label, start), writerResult: (label, start) => (idle(label, start) ? { outcome: 'blocked', reason: '合成' } : { outcome: 'written', reason: '' }) });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  const before = readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8'), ran = w.merges.size; updated = true;
+  const done = await w.run(startArgs());
+  assert.deepEqual([done.status, done.excluded, caseOf(1).stage, adviceOn(1), writersOf(w, 1).length, workbooks(w).slice(ran).at(-1)], ['done', [], 'ready', ADVICE + 3, 1 + 2 * MAX_ROUNDS, '01'], String(done.reason ?? ''));
+  assert.deepEqual([NTH(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')), caseOf(1).review.at(-1)], [NTH(before), `编写没有交出新的自动化用例，改用第 1 版自动化用例测试执行，审核提的意见没有改掉（${ADVICE}3）`]);
+});
+
 test('where such a plan fails on the device the case has no round left, and the state keeps what the audit had found; a newer pack with the same question takes a plan that passed along with its judgment, without an auditor or a writer', async () => {
   const fails = await makeWorld({ cases: 2, ...twoAuditors((k) => k === '01'), verdict: (_run, autoid) => (autoid === autoidOf(1) ? 'fail' : 'pass'), assemble: () => assembled(2, 1) });
   assert.equal((await fails.run(startArgs())).status, 'done');

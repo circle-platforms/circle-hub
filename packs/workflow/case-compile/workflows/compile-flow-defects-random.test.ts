@@ -169,6 +169,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     const plan = existsSync(join('cases', c.k, 'ready', c.k + '.json')) ? linesOf(readFileSync(join('cases', c.k, 'ready', c.k + '.json'), 'utf8')).join('; ') : '';
     if (ended === 'done' && (c.stage !== 'ready' && c.stage !== 'excluded' || c.again !== undefined)) wrong.push(`${c.k} is ${c.stage} at the end${c.again === undefined ? '' : ', and its plan is to run again'}`);
     if (ended === 'done' && c.stage === 'ready' && !passed.get(c.k)!.has(plan)) wrong.push(`${c.k} is delivered with a plan that never passed: ${plan}`);
+    if (ended === 'done' && stubborn.has(c.k) && c.stage === 'excluded' && ['audit_refused', 'plan_missing', 'plan_refused'].includes(c.stop_kind ?? '')) wrong.push(`${c.k} is out for ${c.stop_kind}, and no device had the plan that was audited last`);
     if (ended === 'done' && c.stage === 'ready' && (c.audit_advice !== undefined) !== stubborn.has(c.k)) wrong.push(`${c.k} is delivered ${stubborn.has(c.k) ? 'without' : 'with'} what an audit found`);
     if (c.stage !== 'excluded') { met.add(`delivered: ${kinds.get(c.k)}`); continue; }
     met.add(`out: ${leftAsDefect(c.excluded) ? 'a defect of the device' : leftUnsolved(c.excluded) ? 'no solution' : 'another reason'}`);

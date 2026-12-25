@@ -190,6 +190,8 @@ export interface CaseState {
   audit_note?: string;
   /** What an audit found against the plan that the case has, for people: the plan went to the devices with that, for the case had no round left to put it right (goesWithAdvice). It goes with the plan and not with the case. */
   audit_advice?: string;
+  /** Which plan is kept with what its last audit found in it (advisedFile), as a note for people names it. The checks took it, and no plan of the case has gone to the devices since. */
+  advised?: string;
   /** The plan file holds the plan that the Hub judged wrong at the merge: handed in unchanged, it is not given to the Hub again. */
   hub_refused?: true;
   /** What an audit found before the compile went on under another pack (renew), in the words for a writer. A writer is told it as that, until one has left another plan or an audit of this pack has judged the plan. */
@@ -1403,8 +1405,8 @@ function pastOutputs(run: ToolRun, field: 'past_outputs' | 'absent_seen' | 'turn
 async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished: boolean, passed = false, carried = false): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), plan = join(plans, `${c.plan.index}.json`), audits = join('cases', c.k, 'audit');
   // A rejected artifact is kept with the actual reason.
-  const rejected = (reason: string, forWriter: string, kind: StopKind = 'plan_refused'): null => {
-    if (!carried && writeAgain(c, stopWords(kind), forWriter)) return null;
+  const rejected = async (reason: string, forWriter: string, kind: StopKind = 'plan_refused'): Promise<null> => {
+    if (!carried && (writeAgain(c, stopWords(kind), forWriter) || await goesWithAdvice(c, stopWords(kind)))) return null;
     delete c.judge_gate;
     stop(c, reason, kind);
     c.carry = carried ? forWriter.slice(0, NOTE_CHARS) : sentBackBy(forWriter);
@@ -1412,7 +1414,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   };
   let left: Awaited<ReturnType<typeof writerPlan>>;
   try { left = await writerPlan(writerFile(c)); }
-  catch (error) { delete c.judge_gate; stop(c, error instanceof Error ? error.message : String(error), 'plan_missing'); c.carry = englishFact(error).slice(0, NOTE_CHARS); return null; }
+  catch (error) { delete c.judge_gate; if (!carried && await goesWithAdvice(c, stopWords('plan_missing'))) return null; stop(c, error instanceof Error ? error.message : String(error), 'plan_missing'); c.carry = englishFact(error).slice(0, NOTE_CHARS); return null; }
   if (!left) return finished ? rejected(`没有写出 ${plan}`, `Did not write ${plan}`, 'plan_missing') : null;
   // Whatever reads the plan from here on finds one file with everything in it. A text that could not be put in is missing there too, and the check names its file.
   if (left.apart || left.over.length) await putPlan(plan, left.bytes, [...left.files, ...left.over]);
@@ -1459,9 +1461,9 @@ async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from:
     return null;
   };
   /** The commands of the plan do not hold against the command tree: that is for a writer to change. A gate that could not do its work is not. */
-  const refused = (run: ToolRun): null => {
+  const refused = async (run: ToolRun): Promise<null> => {
     const forWriter = `Command verification failed: ${toldModel(run)}`;
-    return !carried && writeAgain(c, stopWords('plan_refused'), forWriter) ? null : rejected(`命令验证没有通过：${gateText(run)}`, carried ? forWriter : sentBackBy(forWriter), 'plan_refused');
+    return !carried && (writeAgain(c, stopWords('plan_refused'), forWriter) || await goesWithAdvice(c, stopWords('plan_refused'))) ? null : rejected(`命令验证没有通过：${gateText(run)}`, carried ? forWriter : sentBackBy(forWriter), 'plan_refused');
   };
   if (state.judge === 'model') {
     const treeOnly = await g.run('case-compile', 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--tree-only']);
@@ -1639,20 +1641,32 @@ async function setReady(c: CaseState): Promise<null> {
 async function noteAdvice(c: CaseState): Promise<void> {
   const plan = await readJson(readyFile(c)).catch(() => null), found = adviceIn(isRecord(plan) ? planDataOf(plan) : undefined);
   if (found === undefined) delete c.audit_advice; else c.audit_advice = found;
+  delete c.advised;
 }
 const advisedFile = (c: CaseState): string => join('cases', c.k, 'advised', `${c.plan.index}.json`);
+/** The draft of that plan, which a later writer of the case gets back with it (giveBackDraft). */
+const advisedDraft = (c: CaseState): string => join('cases', c.k, 'advised', 'source', `${c.plan.index}.json`);
+async function keepAdvised(c: CaseState): Promise<void> {
+  c.advised = planName(c);
+  await rm(advisedDraft(c), { force: true });
+  if (existsSync(draftFile(c))) { await mkdir(dirname(advisedDraft(c)), { recursive: true }); await replaceFile(advisedDraft(c), await readFile(draftFile(c))); }
+}
 /** Whether an audit that finds something against the plan of a case has no writer to tell it to: its last round is this one, or its plan runs again as it is. */
 const noWriterFor = (c: CaseState): boolean => c.again !== undefined || usedRounds(c) + 1 >= MAX_ROUNDS;
 /**
  * An audit advises and refuses nothing (functions/fidelity.ts). Until 2026-12-25 a case left the compile whose rounds the audits had used up, and its plans had never run. Now the plan that the last audit judged goes to the devices, with that judgment in
- * it. It is the newest one that the checks have passed.
+ * it. It is the newest one that the checks have passed. `instead`: what became of the plan that a writer of the last round was to write after it, in words for people: none came, or the checks refuse it.
  */
-async function goesWithAdvice(c: CaseState): Promise<boolean> {
-  if (!noWriterFor(c) || !existsSync(advisedFile(c))) return false;
-  await replaceFile(writerFile(c), await readFile(advisedFile(c)));
-  for (const key of ['audit_note', 'audit_refusal', 'carry', 'stopped', 'stop_kind'] as const) delete c[key];
+async function goesWithAdvice(c: CaseState, instead?: string): Promise<boolean> {
+  const { advised } = c, file = writerFile(c);
+  if (advised === undefined || !noWriterFor(c) || !existsSync(advisedFile(c))) return false;
+  await replaceFile(file, await readFile(advisedFile(c)));
+  await pruneStrayPlanFiles(dirname(file), basename(file), []);
+  if (existsSync(advisedDraft(c))) await replaceFile(draftFile(c), await readFile(advisedDraft(c)));
+  for (const key of ['audit_note', 'audit_refusal', 'carry', 'left_nothing', 'judge_gate', 'stopped', 'stop_kind'] as const) delete c[key];
   await setReady(c);
-  (c.review ??= []).push(`${planName(c)}还有审核提的意见没有改掉，照样测试执行（${itsEnd(c.audit_advice ?? '', NOTE_CHARS)}）`);
+  const found = itsEnd(c.audit_advice ?? '', NOTE_CHARS);
+  (c.review ??= []).push(instead === undefined ? `${advised}还有审核提的意见没有改掉，照样测试执行（${found}）` : `${instead}，改用${advised}测试执行，审核提的意见没有改掉（${found}）`);
   return true;
 }
 /**
@@ -1717,6 +1731,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     const numbers = existsSync(draftFile(c)) ? await numbersIn(state, plan, [findings, first ?? '']) : null;
     c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest.', ...advice, `- ${findings}`, ...(first === undefined || first === findings ? [] : [`- Another auditor, who judged the same plan apart: ${first}`]), ...(numbers ? [numbers] : [])].join('\n');
     judgedAnew(c, foundIn(c.audit_note));
+    await keepAdvised(c);
     if (c.again !== undefined && await goesWithAdvice(c)) return null;
     if (c.audit_rewrite !== round) {
       c.audit_rewrite = round;
@@ -1856,10 +1871,10 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false, u
   if (asFound === false) { delete c.audit_advice; delete c.audit_note; delete c.audit_before; delete c.hub_refused; delete c.unsettled_rounds; delete c.refused_pass?.again; }
   if (notReturned === undefined || usedUp || asFound === false) delete c.taken_up;
   if (lacks !== undefined) { c.lacks = lacks; stop(c, lackingCause(lacks), 'check_lacking'); return 'nothing'; }
-  const nothing = (reason: string, forWriter: string): 'nothing' => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
+  const nothing = async (reason: string, forWriter: string): Promise<'nothing'> => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing')) && !await goesWithAdvice(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
   const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan as it was' : 'wrote no plan file';
   if (notReturned !== undefined) {
-    if (usedUp && asFound !== false) { c.left_nothing = `The writer before you used up its model requests, and ${left}.`; stop(c, `${notReturned}，没有交出自动化用例`, 'plan_missing'); return 'nothing'; }
+    if (usedUp && asFound !== false) { c.left_nothing = `The writer before you used up its model requests, and ${left}.`; if (!await goesWithAdvice(c, stopWords('plan_missing'))) stop(c, `${notReturned}，没有交出自动化用例`, 'plan_missing'); return 'nothing'; }
     if (asFound !== false) return 'unanswered';
     noteOnce(c, `${planName(c)}是编写子代理${usedUp ? '用完请求次数' : '中断'}以前写好的，照常检查和审核`);
     return plan();
@@ -2305,7 +2320,7 @@ function beginNextRound(c: CaseState): void {
 function newRounds(c: CaseState): void {
   if (c.unsettled_rounds !== undefined) c.unsettled_rounds = 0;
   delete c.device_rounds; delete c.unsent_rounds; delete c.misread_rounds; delete c.audit_rounds; delete c.unwritten_rounds; delete c.volume_fails; delete c.gave_up;
-  delete c.audit_rewrite; delete c.write_again; delete c.first_findings; delete c.left_nothing;
+  delete c.audit_rewrite; delete c.write_again; delete c.first_findings; delete c.left_nothing; delete c.advised;
 }
 type Ran = Awaited<ReturnType<typeof deviceRows>>;
 /** The rows of a round, with those of the cases that had failed in it before the rest was opened anew. */
