@@ -280,8 +280,8 @@
     },
     {
       "path": "tools/record-file.md",
-      "sha256": "3d22eb37e7575fc9b948bd2c3357ccb281ff1c3364cca7d1791269d915da5cec",
-      "size": 7136
+      "sha256": "c64305d757de113c385232f6f0ece8654f87e920baaaa53cb01734d1dac37339",
+      "size": 7140
     },
     {
       "path": "tools/submit-records.cli.json",
