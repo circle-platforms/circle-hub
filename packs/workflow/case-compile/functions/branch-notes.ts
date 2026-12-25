@@ -26,7 +26,7 @@ export const linesOfNote = (text: string): string[] => text.split(/\r\n|\n|\r/).
 export const branchLinesOf = (fields: unknown): Array<{ line: string; below: string; reference: string }> =>
   branchNotesOf(fields).flatMap(({ below, text, reference }) => linesOfNote(text).map((line) => ({ line, below, reference })));
 
-/** What a record says of one of these lines (branch_conditions): quote is a sentence of a source, summary the recomposer's own, replaced_by the sentence of the case that says otherwise. */
+/** What a record says of one of these lines (branch_conditions): quote is a sentence of a source, summary the recomposer's own, replaced_by a sentence of the case that says otherwise. What that one does not speak of still holds. */
 export interface BranchCondition { line: string; summary: string; quote?: string; source_refs?: string[]; replaced_by?: string }
 /** Where the quote of such a row is from, the author's own mind map (`map`, its reference) left out: his words are no source on his line. Empty where the row has no sentence of a source. */
 export function quotedFrom({ quote, source_refs }: { quote?: unknown; source_refs?: unknown }, map: unknown): string[] {
@@ -40,3 +40,13 @@ export function conditionsOf(record: unknown, line: string): BranchCondition[] {
 /** Of the lines of these notes, each once, those of which a record says something, with what it says. */
 export const saidOfLines = (notes: ReadonlyArray<{ text: string }>, record: unknown): Array<{ line: string; rows: BranchCondition[] }> =>
   [...new Set(notes.flatMap(({ text }) => linesOfNote(text)))].flatMap((line) => { const rows = conditionsOf(record, line); return rows.length ? [{ line, rows }] : []; });
+/** The same in a task: the author's line, and below it whose each sentence is. `cite`: how that task writes a reference. Without rows there is nothing to say. */
+export function branchConditionLines(said: ReturnType<typeof saidOfLines>, cite: (reference: string) => string): string[] {
+  const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+  const told = ({ summary, quote, source_refs = [], replaced_by }: BranchCondition): string[] => [
+    `  Its reading: ${oneLine(summary)}`,
+    ...(quote === undefined ? [] : [`  From a source, word for word: “${oneLine(quote)}” (${source_refs.map(cite).join(', ')})`]),
+    ...(replaced_by === undefined ? [] : [`  It judges that ${replaced_by} says otherwise`]),
+  ];
+  return said.length ? ['The author\'s conditions for every case of the branch, line by line:', ...said.flatMap(({ line, rows }) => [`- “${line}”`, ...rows.flatMap(told)])] : [];
+}

@@ -40,8 +40,8 @@
     },
     {
       "path": "functions/branch-notes.ts",
-      "sha256": "4a1baf3630e1285f588c6ee200320fc3d4e4c1c680a6bcef3cf61072d16dfb0d",
-      "size": 4463
+      "sha256": "390c46981d0b732bc84a83c9272b6932a04b55a30e97dfde379810e34a217844",
+      "size": 5431
     },
     {
       "path": "functions/canonical-json.ts",

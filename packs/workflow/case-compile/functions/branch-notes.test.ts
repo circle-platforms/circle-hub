@@ -87,6 +87,28 @@ test('the tasks of a writer and an analyst give it below the path of the case, e
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
+test('a task tool hands what the record of a case says of these lines to its writer and to an analyst of its run', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'cc-branch-rows-')), [line] = WORDS.split('\n');
+  try {
+    for (const dir of ['run/items', 'run/briefs', 'run/knowledge', 'returns']) await mkdir(join(cwd, dir), { recursive: true });
+    await writeFile(join(cwd, 'scope.md'), '编译这一条用例。\n');
+    await writeFile(join(cwd, 'run/run.json'), JSON.stringify({ run: 'run_synthetic', product: 'synthetic', version: '1', build: 'synthetic', groups: [] }));
+    await writeFile(join(cwd, 'run/briefs/00.md'), '# 合成简报\n');
+    await writeFile(join(cwd, 'run/knowledge/nodes.jsonl'), `${JSON.stringify({ schema: 'run-knowledge@1', root: SHA, composition: null, nodes: 0, entries: 0 })}\n`);
+    for (const file of ['commands.txt', 'manual.txt']) await writeFile(join(cwd, 'run/knowledge', file), '');
+    const task = async (role: string, more: object) => {
+      const record = { schema: 'recompose-record@2', test_case_identifier: { id: AUTOID }, traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: 'widget health interval 60' }] }, preconditions: [], expected_results: { slots: [] }, open_issues: [], ...more };
+      await writeFile(join(cwd, 'run/items/00.json'), JSON.stringify({ id: 'doc:one', fields: { autoid: AUTOID, path: ['合成文档', '模块', '合成用例 one'], branch_notes: [NOTE], recomposition: { receipt: `rec:${SHA}`, record } } }));
+      return buildTaskBrief({ role, caseRef: AUTOID, briefPath: role === 'write' ? 'run/briefs/00.md' : 'returns', itemPath: 'run/items/00.json', outPath: 'out/00.json', runDir: 'run', cwd });
+    };
+    for (const role of ['write', 'attribution']) {
+      const text = await task(role, { branch_conditions: [{ line, summary: '合成读法', replaced_by: 'a1' }] });
+      assert.ok(text.includes(`The author's conditions for every case of the branch, line by line:\n- “${line}”\n  Its reading: 合成读法\n  It judges that a1 says otherwise\n`), `${role} ${text}`);
+      assert.ok(!(await task(role, {})).includes('line by line'), role);
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test('the lines of all notes are given in the order of the author with the level and the reference of each, an empty line is none, and what a record says of a line is found by its words', () => {
   const fields = { path: ['文档', '模块', '用例'], branch_notes: [{ text: '\n新建两侧协议相同的服务\r\n\n  再新建一个加密的服务 \n', reference: 'src:a', depth: 0 }, { text: '再新建一个加密的服务', reference: 'src:b', depth: 1 }] };
   assert.deepEqual(branchLinesOf(fields), [{ line: '新建两侧协议相同的服务', below: '文档', reference: 'src:a' }, { line: '再新建一个加密的服务', below: '文档', reference: 'src:a' }, { line: '再新建一个加密的服务', below: '模块', reference: 'src:b' }]);

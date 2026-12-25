@@ -169,8 +169,8 @@
     },
     {
       "path": "functions/analyst-task.ts",
-      "sha256": "6d1166ac708b8c76abda07e54a27feebf8f0033b1e9e4fb5d41bcbf47cd2fe53",
-      "size": 38735
+      "sha256": "f444e5079a151ecbff35ddc184026b97044548d2fc918ac8fa4431ead6008180",
+      "size": 39217
     },
     {
       "path": "functions/answer-statuses.ts",
@@ -244,8 +244,8 @@
     },
     {
       "path": "functions/branch-notes.ts",
-      "sha256": "4a1baf3630e1285f588c6ee200320fc3d4e4c1c680a6bcef3cf61072d16dfb0d",
-      "size": 4463
+      "sha256": "390c46981d0b732bc84a83c9272b6932a04b55a30e97dfde379810e34a217844",
+      "size": 5431
     },
     {
       "path": "functions/call-boundaries.ts",
@@ -1129,8 +1129,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "88e266a25e7dba0f48350ef4f761f8f8abf2a14fde4b68eb4fa5d381c9c63a5c",
-      "size": 36713
+      "sha256": "9a366ce501b7c9f0b140857b48b898c46d08f220f7767568e59d6a8ad927d4c4",
+      "size": 35959
     },
     {
       "path": "policies/dispatch.json",
@@ -1734,8 +1734,8 @@
     },
     {
       "path": "tools/task-brief.ts",
-      "sha256": "a214e874409559d7b11af4efd888ba2e95aec87bae11ece8d92d0da038345150",
-      "size": 67942
+      "sha256": "a27ab25c340e51c50dd091bfc144a542d0c2ebdc0af682d646c99977fd1a89a9",
+      "size": 67957
     },
     {
       "path": "tools/workspace-path.ts",
