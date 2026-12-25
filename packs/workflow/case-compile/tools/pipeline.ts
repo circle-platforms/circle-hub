@@ -1760,7 +1760,7 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false, u
   if (asFound === false) { delete c.audit_advice; delete c.went_back; delete c.audit_note; delete c.audit_before; delete c.hub_refused; delete c.unsettled_rounds; delete c.refused_pass?.again; }
   if (notReturned === undefined || usedUp || asFound === false) delete c.taken_up;
   if (lacks !== undefined && await backToPassed(c, plainSentence(said) ?? lackingCause(lacks))) return 'nothing';
-  if (lacks !== undefined) { c.lacks = lacks; stop(c, said ?? lackingCause(lacks), 'check_lacking'); return 'nothing'; }
+  if (lacks !== undefined) { c.lacks = lacks; stop(c, lackingCause(lacks), 'check_lacking'); return 'nothing'; }
   const nothing = async (reason: string, forWriter: string): Promise<'nothing'> => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing')) && !await goesWithAdvice(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
   const plan = (): 'plan' => { delete c.carry; return 'plan'; }, left = bytes ? 'left the plan as it was' : 'wrote no plan file';
   if (notReturned !== undefined) {
@@ -2116,7 +2116,7 @@ const exclude = (c: CaseState, why: string): void => {
   // The user or its runs have settled what became of the case: no round to come and no call that is waited for brings it back.
   if (why === CLOSING.ruled_defect || why === CLOSING.device_defect) { delete c.stopped; delete c.stop_kind; delete c.next_round; delete c.waits_to_end; delete c.gave_up; }
   // What people are told goes with the closing: it is gone where the record of the case went to a new recomposition run and was accepted there.
-  if (why === STOPS.check_lacking) { c.stopped = c.writer_said ?? lackingCause(c.lacks); c.stop_kind = 'check_lacking'; } else delete c.lacks;
+  if (why === STOPS.check_lacking) { c.stopped = lackingCause(c.lacks); c.stop_kind = 'check_lacking'; } else delete c.lacks;
 };
 const scopeCard = (): Promise<string> => readFile('scope.md', 'utf8').catch(() => '');
 /** The closing a case is left out with, also while its record is on its way to a new recomposition run. */
