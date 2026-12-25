@@ -163,6 +163,18 @@ test('what the auditors of the plans wrote stands whole in delivery.json, and th
   assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).audit_said), ['判为 preserved；branch_notes 里的第二台设备没有检查', '合成说明', undefined], 'delivery.json has it as it was written');
 });
 
+test('the report says how many delivered cases have a check for a text that no output of their plan is shown to have, and delivery.json which', () => {
+  const alone = [{ step: 4, object: 'dut0', command: 'show log', text: 'r1' }], input = report([outcome('a', 'accepted'), outcome('b', 'failed'), outcome('c', 'accepted')], { absent_only: { a: alone, b: alone } }), text = deliveryReport(input);
+  assert.deepEqual([/1 条通过的用例，有检查只看输出里没有某段文字/.test(text), text.includes('show log')], [true, false]);
+  assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).absent_only), [alone, alone, undefined]);
+});
+
+test('the report says how many cases have a command that nothing undoes, and delivery.json which command on which device', () => {
+  const left = [{ pointer: '/steps/2', object: 'dut1', line: 'widget stays c' }], input = report([outcome('a', 'accepted'), outcome('b', 'failed'), outcome('c', 'accepted')], { left_on_device: { a: left, b: left } }), text = deliveryReport(input);
+  assert.deepEqual([/2 条用例有命令没有东西撤销，执行以后留在设备上/.test(text), text.includes('widget stays c'), deliveryReport(report([outcome('a', 'accepted')])).includes('没有东西撤销')], [true, false, false]);
+  assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).left_on_device), [left, left, undefined]);
+});
+
 test('what the writers of the plans could not settle stands whole in delivery.json, whatever became of the case, and the report says for how many', () => {
   const input = report([outcome('a', 'accepted'), outcome('b', 'failed'), outcome('c', 'accepted')], { unsettled: { a: ['缺事实一。', '缺事实二'], b: ['缺事实三'] } }), text = deliveryReport(input);
   assert.deepEqual([/2 条用例还有事情没有定下来/.test(text), /缺事实/.test(text)], [true, false]);

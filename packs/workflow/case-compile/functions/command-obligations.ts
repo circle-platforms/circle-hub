@@ -35,7 +35,8 @@ export interface Operation {line:string;pointer:string;object:string;cleanup:boo
 export interface UnreadLine {unread:string|null}
 /** A command without one undo command: why, and the first forms where the locked tree has more than one, of which whoever wrote the plan takes the right one. */
 export interface NoUndo {no_undo:string;forms:string[]}
-export interface UndoneConfiguration {object:string;configured:number;inverse:number;until?:number;literals:string[];direction_known:boolean}
+/** `one_way`: no undo rule of the product leads to a command such as the configuring one. Of a plan with blocks a removal counts for evidence of an absence only then, as before the direction was read off the rules of the two commands. */
+export interface UndoneConfiguration {object:string;configured:number;inverse:number;until?:number;literals:string[];direction_known:boolean;one_way:boolean}
 export type CatalogCommandDefinition=CommandDefinition&{reference:string};
 function definitions(raw:unknown):CatalogCommandDefinition[]{
  if(!isRecord(raw)||typeof raw.root!=='string'||!/^[a-f0-9]{64}$/.test(raw.root))return [];
@@ -279,7 +280,7 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
      // is declared the undo of the other, and neither stands below what the other's rule leads to.
      const rule=sourceRule(configured.identity!),back=sourceRule(operation.identity!),leadsBack=!!back&&!within(operation.identity!.path,back.inverse_prefix)&&inversePath(operation.identity!,back)===configured.identity!.path;
      const direction_known=!!rule&&!within(configured.identity!.path,rule.inverse_prefix)&&!leadsBack&&!alternatives.ambiguous&&!alternatives.identities.length;
-     removed.push({proof:{object:operation.object,configured:ordinal(configured.pointer),inverse:ordinal(operation.pointer),literals:literalValues(configured.identity!).filter(value=>inverseValues.has(value)),direction_known},inverse:operation});
+     removed.push({proof:{object:operation.object,configured:ordinal(configured.pointer),inverse:ordinal(operation.pointer),literals:literalValues(configured.identity!).filter(value=>inverseValues.has(value)),direction_known,one_way:direction_known&&!policy.inverse_rules.some(rule=>within(configured.identity!.path,rule.inverse_prefix))},inverse:operation});
     }
    }else live.push(operation);
   }
