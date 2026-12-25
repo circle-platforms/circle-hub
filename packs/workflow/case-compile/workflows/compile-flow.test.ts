@@ -2702,6 +2702,14 @@ test('whoever finds a fault in the plan before the case ends sends it to a write
   assert.deepEqual([done.status, caseOf(1).stage, workbooks(w), sentFor(w, '编写'), sentFor(w, '失败分析'), prompts.length], ['done', 'ready', ['012', '1', '1', '1', '012'], 2, 1, 1], String(done.reason ?? ''));
   assert.match(prompts[0]!, /^派发提示 plan-fault \d+\n\nHand the task back with structured_output/);
   assert.ok(w.logs.some((line) => line.includes(casesNamed(1) + ' 的自动化用例本身有错，不算设备缺陷')), w.logs.join('\n'));
+  // A fault that is named without a line that is found: the question is put once more with what was not found, and an answer that stays so counts for nothing.
+  for (const [lines, stage] of [['widget on', 'ready'], ['widget off', 'excluded']] as const) {
+    const twice: string[] = [], again = await atPlace(() => true, { reader: ({ prompt }) => { twice.push(prompt); return { step: '1', lines: [twice.length === 1 ? 'widget off' : lines], why: 'synthetic: it is set too late', root_cause: '设置下发得太晚。' }; } }), over = await again.run(startArgs());
+    assertMatchesWorkflowCommands(again.commands);
+    assert.deepEqual([over.status, caseOf(1).stage, twice.length, sentFor(again, '编写'), (caseOf(1) as { device_defect?: { named_fault?: string } }).device_defect?.named_fault], ['done', stage, 2, stage === 'ready' ? 2 : 1, stage === 'ready' ? undefined : '1'], String(over.reason ?? ''));
+    assert.match(twice[1]!, /^派发提示 plan-fault \d+\n\nThe question was answered:\n\{[^]*"widget off"[^]*\}\n\nThis answer was not taken: none of the lines that it quotes stands in the plan or in an output of its runs: \["widget off"\]\. Hand the whole answer back\.\n\nHand the task back with structured_output/);
+    if (stage === 'excluded') assert.ok(again.logs.some((line) => line.includes(casesNamed(1) + ' 的复查指出自动化用例有错，但是引用的内容找不到，没有采用')), again.logs.join('\n'));
+  }
   const silent = await atPlace(() => true, { reader: () => null }), ended = await silent.run(startArgs());
   assert.deepEqual([ended.status, caseOf(1).excluded, (caseOf(1) as { device_defect?: { not_read?: true } }).device_defect?.not_read, sentFor(silent, '复查'), workbooks(silent)], ['done', CLOSING.device_defect, true, 2, ['012', '1', '1', '02']], String(ended.reason ?? ''));
 });

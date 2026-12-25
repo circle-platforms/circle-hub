@@ -301,15 +301,25 @@ function hosts({ brief, run }: AnalystTaskInput): string[] {
 }
 
 const wrapped = (lines: readonly string[]): string => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)).join('\n');
+const RUNS_OF_PLAN = '## The runs of this plan';
 /**
  * The task of the last question on a plan before its case ends as a defect of the device (plan-fault.ts): the run in the form that an analyst has it, the other runs of the same plan (`runs`, planRunsTold of same-plan.ts), and the documents. Whoever answers
  * is told nothing of what an analysis found, nor how a model read an expected result, nor what the runs of other cases say.
  */
-export function renderPlanFaultTask(input: AnalystTaskInput, runs: readonly string[]): { text: string; files: TextFile[] } {
-  const { run, autoid } = input, told = run ? runLines(input, run, runs.length > 1 ? '## The last run' : '## The run') : { lines: ['## The run', `Not attached: ${input.skipped ?? 'nothing of it can be read here'}.`], files: [] };
-  const sections = [[`# The plan of test case ${autoid}`, '', PLAN_FAULT_QUESTION, '', ...toShow(input, false), '', '## The runs of this plan', ...runs], told.lines, askedCommands(input), input.specifications, hosts(input),
+export function renderPlanFaultTask(input: AnalystTaskInput, runs: { lines: readonly string[]; told: string }): { text: string; files: TextFile[] } {
+  const { run, autoid } = input, told = run ? runLines(input, run, runs.told) : { lines: ['## The run', `Not attached: ${input.skipped ?? 'nothing of it can be read here'}.`], files: [] };
+  const sections = [[`# The plan of test case ${autoid}`, '', PLAN_FAULT_QUESTION, '', ...toShow(input, false), '', RUNS_OF_PLAN, ...runs.lines], told.lines, executorFactLines(input.executorFacts), askedCommands(input), input.specifications, hosts(input),
     ['## Where to look things up', `Relative paths start at ${input.workDir}.`, ...input.files.map((line) => `- ${line}`)]];
   return { text: sections.filter((lines) => lines.some(Boolean)).map((lines) => (lines === told.lines ? lines.join('\n') : wrapped(lines))).join('\n\n') + '\n', files: told.files };
+}
+
+/**
+ * What a task of the last question shows of the plan and of its runs, out of its text. A line that somebody quotes as it stands there is one of the plan or of an output, in whatever form the task has it: with the number of a script line before it, a
+ * long name as the length placeholder it is shown by, a check in words.
+ */
+export function runsShown(task: string): string {
+  const at = task.indexOf(`\n${RUNS_OF_PLAN}\n`);
+  return at < 0 ? '' : task.slice(at + 1).split(/\n\n(?=## )/).slice(0, 2).join('\n');
 }
 
 export function renderAnalystTask(input: AnalystTaskInput): { text: string; files: TextFile[] } {

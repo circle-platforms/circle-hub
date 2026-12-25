@@ -95,16 +95,16 @@ export async function runsOfThisPlan(root: string, runs: readonly CaseRun[], own
   return ['### The runs of this very plan', `This very plan has come to a verdict ${same.length + 1} times on this build, this run included: it passed ${times(passed)} and failed ${times(same.length + 1 - passed)}.`, `- This run: failed. ${readingsSaid(now)}`,
     ...await Promise.all(same.map(async (run) => `- ${dirname(run.returns) === '.' ? 'the first round' : dirname(run.returns)}: ${await line(run)}`))];
 }
-/** The same for the last question on a plan (renderPlanFaultTask of analyst-task.ts): the oldest run first, each with its log. `ran` is the last one that failed, which the task tells step by step. */
-export async function planRunsTold(root: string, runs: readonly CaseRun[], own: ReadonlySet<string>, ran: string): Promise<string[]> {
+/** The same for the last question on a plan (renderPlanFaultTask of analyst-task.ts): the oldest run first, each with its log. `ran` is the last one that failed, which the task tells step by step, under the heading `told`. */
+export async function planRunsTold(root: string, runs: readonly CaseRun[], own: ReadonlySet<string>, ran: string): Promise<{ lines: string[]; told: string }> {
   const beside = await runsBeside(root, runs, own, ran);
-  if (beside === null || !beside.same.length) return ['This plan ran once on this build. The run is told below.'];
+  if (beside === null || !beside.same.length) return { lines: ['This plan ran once on this build. The run is told below.'], told: '## The run' };
   const { here, plan, same } = beside, all = runs.filter((run) => run === here || same.includes(run)).reverse(), passed = same.filter((run) => run.verdict === 'pass').length, now = await readIn(root, plan, here), last = all.at(-1) === here;
   const line = async (run: CaseRun, n: number): Promise<string> => {
     if (run === here) return `- Run ${n}, ${last ? 'the last one' : 'the one that is told below'}: failed. ${readingsSaid(now)}`;
     if (run.verdict === 'pass') return `- Run ${n}: passed, every check held. Its log: ${run.log}.`;
     const theirs = await readIn(root, plan, run);
-    return `- Run ${n}: failed. ${theirs.join() === now.join() ? 'The same readings as in the last run' : readingsSaid(theirs) || 'Its readings are not kept'}. Its log: ${run.log}.`;
+    return `- Run ${n}: failed. ${theirs.join() === now.join() ? `The same readings as in the ${last ? 'last run' : 'run that is told below'}` : readingsSaid(theirs) || 'Its readings are not kept'}. Its log: ${run.log}.`;
   };
-  return [`This plan ran ${all.length} times on this build, unchanged: it passed ${passed ? times(passed) : '0 times'} and failed ${times(all.length - passed)}. ${last ? 'The last run' : 'The last one that failed'} is told below.`, ...await Promise.all(all.map((run, n) => line(run, n + 1)))];
+  return { told: last ? '## The last run' : '## The last run that failed', lines: [`This plan ran ${all.length} times on this build, unchanged: it passed ${passed ? times(passed) : '0 times'} and failed ${times(all.length - passed)}. ${last ? 'The last run' : 'The last one that failed'} is told below.`, ...await Promise.all(all.map((run, n) => line(run, n + 1)))] };
 }

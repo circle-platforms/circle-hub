@@ -72,11 +72,13 @@ test('the analysis of a failed run is told how often the very plan has run on th
   assert.deepEqual([await ask(join('rework-3', 'returns-1')), await ask(join('rework-9', 'returns-1'))], [[title, 'This very plan has come to a verdict once on this build, in this run.'], []]);
   // Whoever is asked the last question on a plan has them in the order of time, each with its log.
   const told = (ran: string) => planRunsTold(root, runs, new Set(['a', 'doc:1']), ran);
-  assert.deepEqual(await told(join('rework-5', 'returns-1')), ['This plan ran 4 times on this build, unchanged: it passed once and failed 3 times. The last run is told below.',
+  assert.deepEqual(await told(join('rework-5', 'returns-1')), { told: '## The last run', lines: ['This plan ran 4 times on this build, unchanged: it passed once and failed 3 times. The last run is told below.',
     `- Run 1: failed. The same readings as in the last run. Its log: ${join('returns-1', 'job', 'a.txt')}.`, `- Run 2: passed, every check held. Its log: ${join('rework-1', 'returns-1', 'job', 'a.txt')}.`,
-    `- Run 3: failed. step 2, "SUM BYTES=12;": not there; step 2, absence of "fault": it is there. Its log: ${join('rework-2', 'returns-1', 'job', 'a.txt')}.`, '- Run 4, the last one: failed. step 2, "SUM BYTES=12;": not there; the output has "SUM BYTES=0;"']);
-  assert.match((await told('returns-1'))[0]!, /The last one that failed is told below\.$/);
-  assert.deepEqual(await told(join('rework-3', 'returns-1')), ['This plan ran once on this build. The run is told below.']);
+    `- Run 3: failed. step 2, "SUM BYTES=12;": not there; step 2, absence of "fault": it is there. Its log: ${join('rework-2', 'returns-1', 'job', 'a.txt')}.`, '- Run 4, the last one: failed. step 2, "SUM BYTES=12;": not there; the output has "SUM BYTES=0;"'] });
+  // Where the last run passed, the one that failed before it is told, and it is called so in each place.
+  const before = await told('returns-1');
+  assert.deepEqual([before.told, before.lines[0]!.endsWith('. The last one that failed is told below.'), before.lines.at(-1)!.startsWith('- Run 4: failed. The same readings as in the run that is told below. ')], ['## The last run that failed', true, true], JSON.stringify(before));
+  assert.deepEqual(await told(join('rework-3', 'returns-1')), { told: '## The run', lines: ['This plan ran once on this build. The run is told below.'] });
   // What stands in the place of a text is shown only where a good part of it is there.
   assert.deepEqual([inItsPlace('SUM BYTES=12;', ['x SUM BYTES=0;, rows']), inItsPlace('SUM BYTES=12;', ['SUM of all']), inItsPlace('state', ['stage'])], ['SUM BYTES=0;', '', '']);
 });

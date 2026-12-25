@@ -72,6 +72,8 @@ export interface PriorDeviceRejection {
 /** A rejection a plan repeats, with the call of the plan that repeats it. */
 export interface RepeatedDeviceRejection extends PriorDeviceRejection { via?: CallTarget }
 export interface GateRefusalItem { round: number; source: 'hub_gate' | 'local_check'; code: string; path: string; message: string; fix: string }
+/** What stands as the proposal of a note, which must have one, where nobody proposed anything (faultNote of plan-fault.ts). A writer is told of none. */
+export const NO_PROPOSAL = '-';
 export interface PriorAttributionItem {
   round: number | null; roundRecorded?: boolean; sourceFile: string; confidence: 'hypothesis'; judged: string; remedy: string; cause?: string; label?: Attribution;
   layer?: string; disposition?: string; fixDirection?: string; evidenceQuotes: string[];
@@ -1645,7 +1647,7 @@ export function parsePriorAttribution(
         sourceFile,
         confidence: 'hypothesis',
         judged: typeof entry.judged === 'string' ? entry.judged.trim() : '',
-        remedy: typeof entry.remedy === 'string' ? entry.remedy.trim() : '',
+        remedy: typeof entry.remedy === 'string' && entry.remedy.trim() !== NO_PROPOSAL ? entry.remedy.trim() : '',
         ...(typeof entry.cause === 'string' && entry.cause.trim() ? { cause: entry.cause.trim() } : {}),
         ...(isAttribution(entry.attribution) ? { label: entry.attribution } : {}),
         evidenceQuotes,
