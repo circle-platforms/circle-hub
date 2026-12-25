@@ -359,8 +359,8 @@
     },
     {
       "path": "functions/device-defect.ts",
-      "sha256": "8fb8015ac942428bb94ba0b9b3db383afd7cb069263327a22ada90be9f417510",
-      "size": 15903
+      "sha256": "1ab7efbe4caf063ca8011dc6460ec138d43eb16fd8cce8eb9123dd6c60c105c9",
+      "size": 16538
     },
     {
       "path": "functions/device-history.ts",
@@ -829,8 +829,8 @@
     },
     {
       "path": "functions/plan-runs.ts",
-      "sha256": "f25c2a887b48f55db932b1708d4ff6ffaa926e72a7c5a62f37c7eba7af1ece5a",
-      "size": 5706
+      "sha256": "079d79b98cd1c8576b2973a5df71deed6b171d7f7c827365088131375efa253d",
+      "size": 6941
     },
     {
       "path": "functions/plan-state.ts",
@@ -1689,8 +1689,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "270b0f2c8f1442e381cf364dc98a789169e2d07ce819d013b8ac87b19495f797",
-      "size": 431489
+      "sha256": "98f38c00ae3168531023081fff3686366c3f1edbd546b3b2550dbb4632c32418",
+      "size": 432998
     },
     {
       "path": "tools/plan-fields.md",
@@ -1704,8 +1704,8 @@
     },
     {
       "path": "tools/restart.md",
-      "sha256": "2b621f24d0f0b8c16af74dab13209e8715e16ece909215eae41b6bdc1dbc3872",
-      "size": 4730
+      "sha256": "e584e218d9127d07044c8c9bd4b90bd5bb1a31178615f0a415a0362319990830",
+      "size": 4915
     },
     {
       "path": "tools/rework-inputs.ts",
