@@ -1581,12 +1581,16 @@ function auditForWriter(applied: ToolRun): { findings: string; advice: string[] 
     advice: [...new Set(rows.flatMap((row) => (Array.isArray(row.advice) ? row.advice.map(String) : [])))],
   };
 }
-/** Which steps of its draft the writer finds under the numbers of an audit, which reads the plan in the form it is sent in. A plan that is sent back stands in its file as the draft it was. */
-async function numbersIn(state: PipelineState, plan: string, findings: readonly string[]): Promise<string | null> {
+/**
+ * Which steps of its draft the writer finds under the numbers of an audit, which reads the plan in the form it is sent in. A plan that is sent back stands in its file as the draft it was, also where the file has it as it was sent: a renewal
+ * takes the finished plan along, and its writer gets the draft again (giveBackDraft). Where no draft is kept the file has the numbers that the audit read.
+ */
+async function numbersIn(state: PipelineState, c: CaseState, findings: readonly string[]): Promise<string | null> {
   try {
-    // A file that holds the plan as it was sent has the numbers that the audit read.
-    const left = await readJson(plan), sent = isPlanIr(left) ? await resolvePlanWithRunDir(left, state.plan_dir) : null;
-    return sent === null || sent.ok === false ? null : asWritten(parsePriorPlanSnapshot(sent.value, new Set()), findings);
+    const left = await readJson(writerFile(c)), kept = isPlanIr(left) ? left : await readJson(draftFile(c)).catch(() => null);
+    if (!isPlanIr(kept) || left !== kept && toolCalls(kept as unknown as Record<string, unknown>).length) return null;
+    const sent = isPlanIr(left) ? await resolvePlanWithRunDir(left, state.plan_dir) : { ok: true as const, value: left };
+    return sent.ok === false ? null : asWritten(parsePriorPlanSnapshot(sent.value, new Set()), findings);
   } catch { return null; }
 }
 /** The words of an auditor for a note among others: too long, they keep their end from the beginning of a sentence on, because an auditor says first what holds, and what does not at the end. For people. */
@@ -1749,7 +1753,7 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     const round = c.prior?.length ?? 0;
     c.audit_refusal = auditFindings(applied, afterAudit);
     // The findings come last and whole: an auditor says first what holds, and what does not at the end. Cut at 1,500 characters, two of four such notes lost that.
-    const numbers = existsSync(draftFile(c)) ? await numbersIn(state, plan, [findings, first ?? '']) : null;
+    const numbers = await numbersIn(state, c, [findings, first ?? '']);
     c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest.', ...advice, `- ${findings}`, ...(first === undefined || first === findings ? [] : [`- Another auditor, who judged the same plan apart: ${first}`]), ...(numbers ? [numbers] : [])].join('\n');
     judgedAnew(c, foundIn(c.audit_note));
     await keepAdvised(c);

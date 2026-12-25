@@ -131,8 +131,16 @@ test('what an audit sends back names the steps by the numbers they have in the f
   await put(BESIDE, FILES);
   const state: PipelineState = { schema: 'compile-pipeline@1', width: 1, model: 'synthetic-model', recompose_run: 'run_r', plan_run: 'run_synthetic', recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', judge: 'model',
     cases: [{ k: '00', autoid: 'SYN-BLOCK-1', title: '合成', recompose: { index: '00', item: 'n/r00' }, plan: { index: '00', item: 'synthetic-case' }, stage: 'writing', attempts: { recompose: 1, write: 1 }, record_accepted: true }] };
+  const c = state.cases[0]!, told = /step 6 passes on any answer, and step 1 shows nothing\nIts numbers are those of the plan as it was sent: 6 is step 4 of your file\.$/;
   await next(state, '编写 00', { run, hub: '', token: '', jevKey: '' } satisfies Gates);
-  assert.match(state.cases[0]!.carry!, /step 6 passes on any answer, and step 1 shows nothing\nIts numbers are those of the plan as it was sent: 6 is step 4 of your file\.$/);
+  assert.match(c.carry!, told);
+  // A renewal takes the finished plan along as it was sent. Its writer gets the draft again, which has the numbers of a draft.
+  const sent = await resolvePlanWithRunDir(structuredClone(WHOLE) as unknown as Parameters<typeof resolvePlanWithRunDir>[0], 'plan-run');
+  assert.ok(sent.ok);
+  await put(sent.value);
+  Object.assign(c, { stage: 'auditing', audits: 2, first_findings: 'step 6 passes on any answer, and step 1 shows nothing', carry: undefined, audit_note: undefined, audit_rewrite: undefined });
+  await next(state, '审计 00', { run, hub: '', token: '', jevKey: '' } satisfies Gates);
+  assert.match(c.audit_note!, told);
 }));
 
 test('the workbook of a plan that was written with files is that of the same plan written inside, through the checks of the pipeline', () => inWork(async ({ f, put, check }) => {
