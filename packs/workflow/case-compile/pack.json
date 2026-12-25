@@ -449,8 +449,8 @@
     },
     {
       "path": "functions/fidelity.ts",
-      "sha256": "32d03489115fd60b6c68f7c055c2b1c8c5b0d0a24dfe091d5979e2cc91b8a7f6",
-      "size": 13652
+      "sha256": "713484be90415a84053a528ef3aff545a5f3653dcd906da555a6e088b9592714",
+      "size": 14321
     },
     {
       "path": "functions/field-homes.ts",
@@ -484,8 +484,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "e9b60941ba147373e68d03bfd5c928d08dcf4e7047864d60344d1b86044f8152",
-      "size": 107326
+      "sha256": "fa02aafbed823cc1c65fcf6f3c4491935830123eeee65b775c299230d12ac59e",
+      "size": 107633
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",

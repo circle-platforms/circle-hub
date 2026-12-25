@@ -510,10 +510,10 @@ type ExecutionScope = ExecutionContext | Array<ExecutionContext & { atom_id: str
 export interface AuditScope {
   path?: readonly string[];
   /**
-   * What the author wrote once for every case below a level of that path. `lines` is what the recomposition has on a line of it: the sentences of the manual, the command tree or a specification that it quotes, and the id
-   * of the sentence of the case that it takes for saying otherwise. What it makes of the line itself is not for an auditor, who would read there that the plan is right.
+   * What the author wrote once for every case below a level of that path. `lines` is what the recomposition has on a line of it: the sentences of the manual, the command tree or a specification that it quotes, each with the
+   * place where it stands, and the ids of the sentences of the case that it takes for saying otherwise. What it makes of the line itself is not for an auditor, who would read there that the plan is right.
    */
-  notes?: ReadonlyArray<{ below: string; text: string; lines?: ReadonlyArray<{ line: string; quotes: readonly string[]; replaced_by?: string }> }>;
+  notes?: ReadonlyArray<{ below: string; text: string; lines?: ReadonlyArray<{ line: string; quotes: readonly string[]; replaced_by?: readonly string[] }> }>;
   declared?: ExecutionScope | null;
   sessions?: ReadonlyMap<number, ExecutionContext>;
   /**
@@ -700,13 +700,13 @@ function withContradictions(expectations: FidelityBrief['expectations'], record:
 
 /**
  * The notes as today's brief has them. On 2026-12-25 nine of 75 plans had another form than such a line names, and passed: the auditors had the note, and not the sentence of the manual that says what a device does
- * where nothing is set.
+ * where nothing is set. A sentence of the case that is said to say otherwise is named and no more: a program checks only that the case has it, and whether it says anything of the line is for the auditor to judge.
  */
 function notesTold(notes: NonNullable<AuditScope['notes']>, { author_steps, expectations }: Pick<FidelityState, 'author_steps' | 'expectations'>): BriefNote[] {
   const shown = new Set([...author_steps.map((step) => step.n), ...expectations.map((one) => one.expectation_id)]);
-  const otherwise = (id: string): string => `The recomposition judges that ${shown.has(id) ? id : 'the title'} says otherwise, so that this line does not hold for this case`;
+  const otherwise = (ids: readonly string[]): string => { const named = [...new Set(ids.map((id) => (shown.has(id) ? id : 'the title')))]; return `The recomposition judges that ${named.join(' and ')} ${named.length > 1 ? 'say' : 'says'} otherwise`; };
   return notes.map(({ below, text, lines = [] }) => {
-    const told = lines.flatMap(({ line, quotes, replaced_by }) => (quotes.length || replaced_by !== undefined ? [{ line, ...(quotes.length ? { sources_say: quotes } : {}), ...(replaced_by === undefined ? {} : { otherwise: otherwise(replaced_by) }) }] : []));
+    const told = lines.flatMap(({ line, quotes, replaced_by = [] }) => (quotes.length || replaced_by.length ? [{ line, ...(quotes.length ? { sources_say: quotes } : {}), ...(replaced_by.length ? { otherwise: otherwise(replaced_by) } : {}) }] : []));
     return { below, text, ...(told.length ? { lines: told } : {}) };
   });
 }
