@@ -1,6 +1,6 @@
 import type { ServiceFact } from './bed.ts';
 import { isRecord } from './text.ts';
-import { branchNotesOf } from './branch-notes.ts';
+import { branchNotesOf, saidOfLines } from './branch-notes.ts';
 import { validContext, validParts, type AuthoredContext } from './execution-context.ts';
 import { managedSession, type ManagedSession } from './managed-sessions.ts';
 import { addressKey } from './manifest.ts';
@@ -100,6 +100,18 @@ export const authoredCommands = (record: unknown): string[] => (isRecord(record)
 export const auditHolds = (brief: FidelityBrief, fidelity: unknown): boolean =>
   isRecord(fidelity) && fidelity.brief_sha256 === brief.brief_sha256 && fidelityProblems(brief, fidelity).problems.length === 0;
 
+/**
+ * The notes with what a record has for an auditor on their lines: the sentences of the sources that it quotes, and the sentence of the case that says otherwise. Its summary of a line is not among it. Neither is a sentence
+ * of the author that it quotes: his words are in the brief as his, and no source says them.
+ */
+function notesWith(notes: AuditScope['notes'], record: unknown): AuditScope['notes'] {
+  const map = isRecord(record) && isRecord(record.test_case_identifier) ? `${String(record.test_case_identifier.source_ref)}/` : '', ofAuthor = (reference: string): boolean => map !== '' && reference.startsWith(map);
+  return notes?.map((note) => ({ ...note, lines: saidOfLines([note], record).map(({ line, rows }) => {
+    const quotes = rows.flatMap(({ quote, source_refs = [] }) => (quote !== undefined && !source_refs.every(ofAuthor) ? [quote.trim()] : [])), replaced_by = rows.find((row) => row.replaced_by !== undefined)?.replaced_by;
+    return { line, quotes: [...new Set(quotes)], ...(replaced_by === undefined ? {} : { replaced_by }) };
+  }) }));
+}
+
 /** The record and the scope of a case as the generic module takes them. Only the sessions selected by actual calls enter the audit. A claim in the recomposition is not an author's declaration. */
 function asked(original: unknown, plan: unknown, scope: FidelityScope): [unknown, AuditScope] {
   const data = isRecord(plan) ? plan : {};
@@ -119,7 +131,7 @@ function asked(original: unknown, plan: unknown, scope: FidelityScope): [unknown
         isRecord(row) && Array.isArray(row.parts) ? row.parts : [row]) }
     : original;
   const commands = blocks.filter(isRecord).flatMap((block) => { const call = isRecord(block.call) ? block.call : block; return Array.isArray(call.args) ? call.args.filter((arg): arg is string => typeof arg === 'string') : []; });
-  return [source, { path: scope.path, notes: scope.notes, declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []), services: servicesReached(scope.services ?? [], commands), placed: placedAddresses(authoredCommands(original), commands) }];
+  return [source, { path: scope.path, notes: notesWith(scope.notes, original), declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []), services: servicesReached(scope.services ?? [], commands), placed: placedAddresses(authoredCommands(original), commands) }];
 }
 export function fidelityBrief(item: string, original: unknown, plan: unknown, scope: FidelityScope = {}): FidelityBrief | null {
   const [source, audited] = asked(original, plan, scope);

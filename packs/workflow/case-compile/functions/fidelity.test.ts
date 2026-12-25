@@ -154,6 +154,24 @@ test('what the author wrote for the branch of a case stands in its brief with on
   assert.deepEqual(codes(earlierBriefDigest('1.4.0', 'doc-1:c-1', RECORD, data, scope)!), ['pass']);
 });
 
+// With "HTTP/1 is enough" of the recomposer in it a brief would tell the auditor that the plan is right.
+test('an auditor is told what the sources say of a line of a note and which step says otherwise, and never what the recomposer makes of it; the Hub makes the same brief of the record', () => {
+  const data = plan(), fields = { path: ['文档', '模块', '用例'], branch_notes: [{ text: '新建两侧协议相同的服务\n第二行', reference: `src:${'a'.repeat(64)}/kityminder@1/n/p`, node_id: 'p', depth: 1 }] }, scope = fidelityScope(fields);
+  const own = '重组模型自己的结论：另一侧用旧协议就够', quote = '合成手册：不设置时另一侧使用旧协议。', row = { line: '新建两侧协议相同的服务', summary: own, quote, source_refs: ['tree:x'] };
+  const of = (branch_conditions?: unknown[]) => fidelityBrief('doc-1:c-1', { ...RECORD, ...(branch_conditions ? { branch_conditions } : {}) }, data, scope)!, brief = of([row, { ...row, summary: '合成' }, { line: '第二行', summary: own, replaced_by: 'a3' }]);
+  assert.deepEqual(brief.branch_notes![0]!.lines, [{ line: '新建两侧协议相同的服务', sources_say: [quote] }, { line: '第二行', otherwise: 'The recomposition judges that a3 says otherwise, so that this line does not hold for this case' }]);
+  assert.ok(!JSON.stringify([brief, fidelityState('doc-1:c-1', { ...RECORD, branch_conditions: [row] }, data, scope)]).includes('自己的结论'));
+  assert.deepEqual([of([{ line: row.line, summary: own }, { line: '第二行', summary: own }]).brief_sha256, Object.hasOwn(of().branch_notes![0]!, 'lines')], [of().brief_sha256, false], 'a record that quotes nothing gives the brief of a record without the list');
+  // His own words are no source on his line. A quote that may stand in the manual as well is told.
+  const map = `src:${'a'.repeat(64)}`, quoting = (...source_refs: string[]) => fidelityBrief('doc-1:c-1', { ...RECORD, test_case_identifier: { source_ref: map }, branch_conditions: [{ ...row, quote: row.line, source_refs }] }, data, scope)!.branch_notes![0]!.lines;
+  assert.deepEqual([quoting(`${map}/kityminder@1/n/p`), quoting(`${map}/kityminder@1/n/p`, 'tree:x')], [undefined, [{ line: row.line, sources_say: [row.line] }]]);
+  // What an auditor judged of a plan under a record without the list says nothing of the same plan under one that quotes a source.
+  const record = { ...RECORD, branch_conditions: [row] }, projected = planSubject({ item: { id: 'doc-1:c-1', fields, late: { recomposition: { record } } } }), input = subjectOf(data) as unknown as { subject: Record<string, unknown> };
+  Object.assign(input.subject, { path: projected.path, branch_notes: projected.branch_notes, recomposition: projected.recomposition });
+  const codes = (sha: string) => { data.fidelity = { ...verdict(brief, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]), brief_sha256: sha }; return checkScenarioFidelity(input).map((one) => one.code ?? one.verdict); };
+  assert.deepEqual([codes(fidelityBrief('doc-1:c-1', record, data, scope)!.brief_sha256), codes(of().brief_sha256)], [['pass'], ['case-compile.fidelity_stale']]);
+});
+
 test('the brief names the services of the inventory that the plan goes to, with what a command has from there; a verdict given before briefs did so still stands', () => {
   const at = (name: string, application: string, ip: string, port: number, more: object = {}) => ({ name, application, ip, port, host: 'console', proto: 'tcp' as const, ...more }), file = { path: '/srv/a.tgz', bytes: 134, sha256: 'a'.repeat(64) };
   const services = serviceFacts({ services: [at('sftp-a', 'sftp', '192.0.2.21', 12022, { auth_ref: 'vault:x', file }), at('scp-a', 'scp', '192.0.2.21', 12022), at('ftp-a', 'ftp', '192.0.2.21', 18021), at('https-a', 'https', '192.0.2.71', 443), at('web', 'http', '192.0.2.21', 18080), { host: 'console', ip: '192.0.2.21', port: 99, proto: 'tcp' }] });

@@ -273,9 +273,11 @@ export interface FidelityState {
 export interface BriefAssertion { op: string; [field: string]: unknown }
 /** A block or a step of a plan as the auditor reads it, the same for both: what runs where, and what of its output decides. */
 export interface BriefBlock { index: number; id?: string; host: string; method: string; asserts?: BriefAssertion[]; [field: string]: unknown }
+/** What the author wrote for a branch. A line of it stands there once more where a source or a sentence of the case says something of it. */
+export interface BriefNote { below: string; text: string; lines?: ReadonlyArray<{ line: string; sources_say?: readonly string[]; otherwise?: string }> }
 export interface FidelityBrief {
   schema: typeof BRIEF_SCHEMA; item: string; question: readonly string[]; an_entry_holds_when?: Record<string, string>;
-  path?: readonly string[]; branch_notes?: AuditScope['notes']; intent?: string; runs_in?: ExecutionScope | null;
+  path?: readonly string[]; branch_notes?: readonly BriefNote[]; intent?: string; runs_in?: ExecutionScope | null;
   /**
    * text has the author's own words. read_as and why are what the recomposition made of them: terse words, such as the size of a header table in a step, are read in two ways without them. The writer of a
    * plan has its reading of the expected results too. On 2026-12-24 all six auditors of three plans, who had only the one of the steps, wanted another number than the plan and sent it back. With this one
@@ -507,8 +509,11 @@ type ExecutionScope = ExecutionContext | Array<ExecutionContext & { atom_id: str
 /** What the audit is told of where the case sits: its original path, the author's declared execution scope and the scope of each session block. */
 export interface AuditScope {
   path?: readonly string[];
-  /** What the author wrote once for every case below a level of that path. */
-  notes?: ReadonlyArray<{ below: string; text: string }>;
+  /**
+   * What the author wrote once for every case below a level of that path. `lines` is what the recomposition has on a line of it: the sentences of the manual, the command tree or a specification that it quotes, and the id
+   * of the sentence of the case that it takes for saying otherwise. What it makes of the line itself is not for an auditor, who would read there that the plan is right.
+   */
+  notes?: ReadonlyArray<{ below: string; text: string; lines?: ReadonlyArray<{ line: string; quotes: readonly string[]; replaced_by?: string }> }>;
   declared?: ExecutionScope | null;
   sessions?: ReadonlyMap<number, ExecutionContext>;
   /**
@@ -693,6 +698,19 @@ function withContradictions(expectations: FidelityBrief['expectations'], record:
   return rows;
 }
 
+/**
+ * The notes as today's brief has them. On 2026-12-25 nine of 75 plans had another form than such a line names, and passed: the auditors had the note, and not the sentence of the manual that says what a device does
+ * where nothing is set.
+ */
+function notesTold(notes: NonNullable<AuditScope['notes']>, { author_steps, expectations }: Pick<FidelityState, 'author_steps' | 'expectations'>): BriefNote[] {
+  const shown = new Set([...author_steps.map((step) => step.n), ...expectations.map((one) => one.expectation_id)]);
+  const otherwise = (id: string): string => `The recomposition judges that ${shown.has(id) ? id : 'the title'} says otherwise, so that this line does not hold for this case`;
+  return notes.map(({ below, text, lines = [] }) => {
+    const told = lines.flatMap(({ line, quotes, replaced_by }) => (quotes.length || replaced_by !== undefined ? [{ line, ...(quotes.length ? { sources_say: quotes } : {}), ...(replaced_by === undefined ? {} : { otherwise: otherwise(replaced_by) }) }] : []));
+    return { below, text, ...(told.length ? { lines: told } : {}) };
+  });
+}
+
 /** What the brief of a plan has, with the texts of a release and what that release knew of addresses, of services and of the reading of the expected results. */
 function briefBodies(item: string, original: unknown, plan: unknown, scope: AuditScope) {
   const read = readPlan(item, original, plan, scope, null);
@@ -704,20 +722,21 @@ function briefBodies(item: string, original: unknown, plan: unknown, scope: Audi
   const names = literalLengths(blocks.flatMap((block) => [...strings(block.commands), ...(block.asserts ?? []).map((one) => text(one.text))]).flatMap((line) => line.match(NAME_RUN) ?? []));
   const words = JSON.stringify([scope.path ?? [], title, author_steps.map((step) => step.text), state.expectations]);
   const read_as = (id: string): { read_as?: string } => { const said = read.readings.get(id); return said === undefined ? {} : { read_as: said }; };
-  const bodyWith = ({ question, ahead, readings, holds, ranges, notes, answer }: Asked, addresses: string[], services: readonly string[], expectations: FidelityBrief['expectations']) => {
+  const bodyWith = ({ question, ahead, readings, holds, ranges, notes, answer }: Asked, addresses: string[], services: readonly string[], expectations: FidelityBrief['expectations'], branch_notes: readonly BriefNote[]) => {
     const asked = [...author_steps, ...expectations].some((one) => 'read_as' in one) ? [...question.slice(0, ahead), readings, ...question.slice(ahead)] : [...question], held = kinds.flatMap((op) => (holds[op] ? [[op, holds[op]] as const] : []));
     return {
-    schema: BRIEF_SCHEMA, item, question: [...asked.slice(0, -1), ...(services.length ? [SERVICES_QUESTION] : []), ...asked.slice(-1), ...(read.checks.some((check) => check.min !== undefined) ? [ranges] : []), ...(scope.notes?.length ? [notes] : [])], ...(held.length ? { an_entry_holds_when: Object.fromEntries(held) } : {}),
-    ...(scope.path?.length ? { path: scope.path } : {}), ...(scope.notes?.length ? { branch_notes: scope.notes } : {}), ...(title && !scope.path?.includes(title) && !author_steps.some((step) => step.text === title) ? { intent: title } : {}),
+    schema: BRIEF_SCHEMA, item, question: [...asked.slice(0, -1), ...(services.length ? [SERVICES_QUESTION] : []), ...asked.slice(-1), ...(read.checks.some((check) => check.min !== undefined) ? [ranges] : []), ...(branch_notes.length ? [notes] : [])], ...(held.length ? { an_entry_holds_when: Object.fromEntries(held) } : {}),
+    ...(scope.path?.length ? { path: scope.path } : {}), ...(branch_notes.length ? { branch_notes } : {}), ...(title && !scope.path?.includes(title) && !author_steps.some((step) => step.text === title) ? { intent: title } : {}),
     ...(scope.declared !== undefined ? { runs_in: scope.declared } : {}),
     author_steps, expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer,
     };
   };
   const addresses = addressLines(state, words, scope.placed ?? []), services = scope.services ?? [], expectations = state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) })), told = withContradictions(expectations, original);
+  const noted = scope.notes ?? [], bare = noted.map(({ below, text }) => ({ below, text }));
   return {
-    today: bodyWith(ASKED, addresses, services, told),
+    today: bodyWith(ASKED, addresses, services, told, notesTold(noted, state)),
     // As those releases wrote them: what an auditor is told from now on goes into today's brief alone, for the judgments that were recorded with these are found by their digests.
-    asked: { '1.7.0': () => bodyWith(ASKED_170, addresses, services, told), '1.6.0': () => bodyWith(ASKED_160, addresses, services, expectations), '1.5.0': () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations) },
+    asked: { '1.7.0': () => bodyWith(ASKED_170, addresses, services, told, bare), '1.6.0': () => bodyWith(ASKED_160, addresses, services, expectations, bare), '1.5.0': () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations, bare) },
     indices: new Set<unknown>(state.blocks.map((block) => block.index)),
   };
 }
