@@ -40,7 +40,7 @@ before(async () => {
   await put('plan-run/knowledge/nodes.jsonl', [JSON.stringify({ schema: 'run-knowledge@1', root: ROOT, composition: null, nodes: 7, entries: 3 }), node('/commands', ['show', 'widget']), node('/commands/show', ['widget']), node('/commands/show/widget', ['stats']), node('/commands/show/widget/stats', [], 'show widget stats'), node('/commands/widget', ['on']), node('/commands/widget/on', [], 'widget on <name>'), node('/manual/part', [], '用“**show widget stats**”查看统计。')].join('\n') + '\n');
   await put('plan-run/knowledge/commands.txt', '# /commands/show/widget/stats\nshow widget stats\n\n# /commands/widget/on\nwidget on <name>\n');
   await put('plan-run/knowledge/manual.txt', '合成手册\n# /manual/part\n用“**show widget stats**”查看统计。\n');
-  await put('cases/00/ready/00.json', PLAN);
+  for (const file of ['cases/00/ready/00.json', 'plans-1/00.json']) await put(file, PLAN);
   await put('returns-1/index.json', { schema: 'device-returns@1', format: 3, run: run('c'), jobs: [{ job: 'j', outcome: 'effective', plan_run: run('b'), rows: [{ item: CASE, verdict: 'fail', log: 'j/00/log.txt', sessions: {}, syntax_rejected: [], execution_refused: [] }] }] });
   await put('returns-1/j/00/log.txt', LOG);
   await put('history/history.json', { schema: DEVICE_HISTORY_SCHEMA, run: run('b'), fetched_at: 't', status: 'fetched', elapsed_ms: 1, returns: [{ run: run('d'), dir: `history/${run('d')}` }], answer: { schema: 'run-history@1', run: run('b'), runs: [{ run: run('d'), started_at: '2026-01-01T01:00:00.000Z', build: '1.0-b0', jobs: [{ job: 'c'.repeat(64), outcome: 'effective', rows: [{ item: OTHER, verdict: 'pass' }] }] }] } });

@@ -26,7 +26,7 @@ async function packetOf(plan: unknown, options: { others?: Record<string, { plan
   const put = async (file: string, text: string) => { await mkdir(dirname(join(cwd, file)), { recursive: true }); await writeFile(join(cwd, file), text); };
   try {
     const cases = [{ item: ITEM, k: '00', plan, log: options.log ?? LOG }, ...Object.entries(options.others ?? {}).map(([item, given], at) => ({ item, k: `0${at + 1}`, ...given }))];
-    for (const one of cases) { await put(`cases/${one.k}/ready/${one.k}.json`, JSON.stringify(one.plan, null, 1)); await put(`round/returns-1/j/${one.k}/log.txt`, one.log); }
+    for (const one of cases) { await put(`round/plans-1/${one.k}.json`, JSON.stringify(one.plan, null, 1)); await put(`round/returns-1/j/${one.k}/log.txt`, one.log); }
     if (options.session !== undefined) await put('round/returns-1/j/00/dut0.txt', options.session);
     await put('round/returns-1/index.json', JSON.stringify({ schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: null, rows: cases.map((one) => ({ item: one.item, verdict: 'fail', log: `j/${one.k}/log.txt`, sessions: options.session !== undefined && one.item === ITEM ? { 'dut0.txt': 'j/00/dut0.txt' } : {}, syntax_rejected: [], execution_refused: [], ...(one.item === ITEM ? options.row : {}) })) }] }));
     const made = await makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set([ITEM]), round: 1, pack: 'case-compile@test', knowledge: null });
@@ -113,7 +113,8 @@ test('the cases of all batches of the round whose checks read the same device co
   const log = (name: string, text: string) => ['####### step3: 查看', `192.0.2.1 - sends command in config: show widget "${name}"`, `#### Fail Num 1: fail to find ${text} in : `, 'idle'].map((line) => `2026-12-23 12:00:00 ${line}`).join('\n');
   try {
     const cases = [['00', 'w1', 'fail', 'returns-1'], ['01', 'w2', 'fail', 'returns-1-b2'], ['02', 'w3', 'pass', 'returns-1-b2'], ['03', 'w4', 'pass', 'returns-1']] as const;
-    for (const [k, name, , dir] of cases) { await put(`cases/${k}/ready/${k}.json`, plan(`doc-1:c-${k}`, name, `up ${name}`)); await put(`round/${dir}/j/${k}/log.txt`, log(name, `up ${name}`)); }
+    // The round merged its plans twice. Since then every case has another plan, which says nothing of this run.
+    for (const [k, name, , dir] of cases) { await put(`round/plans-2/${k}.json`, plan(`doc-1:c-${k}`, name, `up ${name}`)); await put(`round/plans-1/${k}.json`, plan(`doc-1:c-${k}`, name, 'before')); await put(`cases/${k}/ready/${k}.json`, planOf({ steps: [call('dut0', 'exec', ['widget on "later"'])], expects: [] }, `doc-1:c-${k}`)); await put(`round/${dir}/j/${k}/log.txt`, log(name, `up ${name}`)); }
     for (const dir of ['returns-1', 'returns-1-b2']) await put(`round/${dir}/index.json`, { schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: null, rows: cases.filter((one) => one[3] === dir).map(([k, , verdict]) => ({ item: `9000${k}`, verdict, log: `j/${k}/log.txt`, sessions: {}, syntax_rejected: [], execution_refused: [] })) }] });
     await put('round/plan-run/run.json', { items: cases.map(([k]) => ({ id: `doc-1:c-${k}`, fields: { autoid: `9000${k}` } })) });
     const make = () => makeFailurePacket({ cwd, returnsHint: 'round/returns-1', outPath: 'round/analysis/00.json', caseIds: new Set(['900000', 'doc-1:c-00']), round: 1, pack: 'case-compile@test', knowledge: KNOWLEDGE });
@@ -122,6 +123,7 @@ test('the cases of all batches of the round whose checks read the same device co
     assert.deepEqual(made.packet.same_command, [{ kind: 'computed', command: 'show widget', failed: [{ case: '900001', log: 'round/returns-1-b2/j/01/log.txt' }], passed: [{ case: '900003', log: 'round/returns-1/j/03/log.txt' }, { case: '900002', log: 'round/returns-1-b2/j/02/log.txt' }] }]);
     assert.match(toldOf(made).text, /- Over the batches of this round that are back, a failed check reads `show widget` in 1 other case\(s\), 900001 \(round\/returns-1-b2\/j\/01\/log\.txt\); a check that held reads it in 2 that passed, 900003/);
     assert.deepEqual(made.packet.commands.map((one) => one.path), ['/commands/widget/on', '/commands/show/widget'], 'a plan of steps gets the entries of its commands as a plan of blocks does');
+    assert.deepEqual([made.run.record.planSource, toldOf(made).text.includes('widget on "w1"'), /"(?:later|before)"/.test(toldOf(made).text)], ['round/plans-2/00.json', true, false]);
     // A test host has commands of the same names, which are none of the device.
     await put('round/plan-run/sources/profile.json', { allowed: [{ object: 'dut0', method: 'exec', parameters: { line: 'host_shell' } }] });
     const typed = await make();
@@ -140,7 +142,7 @@ test('the replies to a command that only reads are taken from the session of the
   const session = (from = 0): string => [...lines.flatMap((line, at) => (at < from ? [] : [`DUT#${line}`, ...replies[at]!])), 'DUT#'].join('\n');
   const log = ['00 #######   step3: 读一', '04 #######   step6: 读四', '04 192.0.2.1 - sends command in enable: show widget "w1"', '04 #### Fail Num 1: fail to find w1  up in : ', '04 name  state'].map((line) => `2026-12-23 12:00:${line}`).join('\n');
   try {
-    await put('cases/00/ready/00.json', planOf({ steps: lines.map((line, at) => call('dut0', 'exec', [line], {}, `读${'零一二三四五六'[at]}`)), expects: [{ text: 'w1  up', after: 5, quote: QUOTE }] }));
+    await put('round/plans-1/00.json', planOf({ steps: lines.map((line, at) => call('dut0', 'exec', [line], {}, `读${'零一二三四五六'[at]}`)), expects: [{ text: 'w1  up', after: 5, quote: QUOTE }] }));
     await put('round/returns-1/j/00/log.txt', log);
     await put('round/returns-1/index.json', { schema: 'device-returns@1', jobs: [{ job: 'j', plan_run: 'run_x', rows: [{ item: ITEM, verdict: 'fail', log: 'j/00/log.txt', sessions: { 'dut0.txt': 'j/00/dut0.txt' }, syntax_rejected: [{ command: 'show widget 9 9', session: 'dut0.txt' }], execution_refused: [] }] }] });
     await put('round/plan-run/run.json', { items: [], command_policy: { schema: 'command-policy@1', inverse_rules: [], read_only: ['/commands/show'] } });
@@ -156,7 +158,7 @@ test('the replies to a command that only reads are taken from the session of the
     await put('round/plan-run/run.json', { items: [], command_policy: { schema: 'command-policy@1', inverse_rules: [], read_only: ['/commands/show'] } });
     await put('round/plan-run/sources/profile.json', { allowed: [{ object: 'dut0', method: 'exec', parameters: { line: 'device_cli' } }, { object: 'dut0', method: 'pick', parameters: { output: 'cell_source', row: 'cell_selection' } }, { object: 'dut0', method: 'bring', parameters: { file: 'ssl_material' } }, { object: 'clock', method: 'wait', parameters: { seconds: 'wait' } }, { object: 'host1', method: 'shell', parameters: { line: 'host_shell' } }] });
     const between = async (...steps: Array<ReturnType<typeof call>>): Promise<string[] | undefined> => {
-      await put('cases/00/ready/00.json', planOf({ steps: [call('dut0', 'exec', ['show widget "w1"'], {}, '读四'), ...steps, call('dut0', 'exec', ['show widget 100'], {}, '再读')], expects: [{ text: 'w1  up', after: 1, quote: QUOTE }] }));
+      await put('round/plans-1/00.json', planOf({ steps: [call('dut0', 'exec', ['show widget "w1"'], {}, '读四'), ...steps, call('dut0', 'exec', ['show widget 100'], {}, '再读')], expects: [{ text: 'w1  up', after: 1, quote: QUOTE }] }));
       return (await made(['DUT#show widget "w1"', 'name  state', 'DUT#show widget 100', 'name  state', row, 'DUT#'].join('\n'))).packet.divided_replies?.flatMap((one) => one.checks.flatMap((check) => check.in));
     };
     assert.deepEqual(await between(call('clock', 'wait', ['3']), call('host1', 'shell', ['curl -s http://192.0.2.1/']), call('dut0', 'pick', [], { row: 1 })), ['[5]']);

@@ -64,9 +64,9 @@ export interface FlowOptions {
   conflict?: Record<string, 'manual' | 'specification'>;
   /**
    * The analysis of each failure of these cases (by autoid) lays it on the device, with the line that shows that the function took effect. `fails`: every plan of the case sends the devices the same lines. `around`: the plan after a failure takes the
-   * setting away first, and both who compare the two plans say so.
+   * setting away first, and both who compare the two plans say so. `around_unasked`: that plan too, and the analysis names no line that shows the function at work, so that nobody compares the plans.
    */
-  defect?: Record<string, 'fails' | 'around'>;
+  defect?: Record<string, 'fails' | 'around' | 'around_unasked'>;
   skip?: { cases: string[]; reason: string; afterDeviceFailure?: boolean };
   weight?: { record?: number; plan?: number };
   slip?: CasePlace & { times: number };
@@ -419,7 +419,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       // command), which the quote check of the pack reads: the two ways a reference of a real plan is read
       const entry = citedEntry(join(folder, st.plan_dir), step);
       if (entry !== null) { data.steps[2].precondition_source = entry; cited.add(entry.reference.slice(5, 69)); }
-      if (options.defect?.[String(c.autoid)] === 'around' && c.prior?.length) { data.steps.unshift({ object: 'widget-seat', method: 'configure', args: [WITHOUT_INTERVAL], keywords: {}, ...(entry === null ? {} : { precondition_source: entry }) }); data.expects[0].after += 1; }
+      if (options.defect?.[String(c.autoid)]?.startsWith('around') && c.prior?.length) { data.steps.unshift({ object: 'widget-seat', method: 'configure', args: [WITHOUT_INTERVAL], keywords: {}, ...(entry === null ? {} : { precondition_source: entry }) }); data.expects[0].after += 1; }
       // The writer of a plan that an audit sent back, or that failed on the devices, writes another one: the same plan is not audited again and does not run again.
       const anew = options.businessFailures?.[String(c.autoid)] === 'changed_verdict' || c.prior?.length ? ' ' + ++drafts : '';
       const plan: any = { text: '合成计划' + anew + heavy(options.weight?.plan), quotes: [data.expects[0].quote, ...(entry === null ? [] : [entry])], data };
@@ -455,10 +455,12 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       const slipping = options.slip === undefined ? undefined : idOf(options.slip);
       if (slipping === autoid && (slipped.get(autoid) ?? 0) < options.slip!.times) { slipped.set(autoid, (slipped.get(autoid) ?? 0) + 1); throw new AgentEnded("the agent's output did not fit its schema after 1 try: it ended without calling structured_output"); }
       const logs = readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((path) => !path.startsWith('previous-compile-') && path.endsWith(join('cases', autoid, 'log.txt'))).map((path) => join(folder, path));
-      const newest = logs.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+      // An analysis on record is asked for the line that shows the function at work alone, whatever the case has done since the run it was made of.
+      const earlier = /^正在补 /.test(opts.label ?? ''), newest = logs.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs).find((path) => !earlier || readFileSync(path, 'utf8').includes(SAID(autoid)));
       assert.ok(newest, label + '：这条用例有设备输出');
       const at = readFileSync(newest, 'utf8').split('\n').findIndex((line) => line.includes(SAID(autoid)));
       assert.ok(at >= 0, label + '：设备输出里有这条用例没有通过的那一行');
+      if (earlier) return { in_force: { excerpt: 'log', from_line: at, to_line: at } };
       if (failsBusiness(autoid, 'invalid_analysis')) return { judged: '合成失败分析', remedy: ' ' };
       if (failsBusiness(autoid, 'misquoted_analysis')) {
         const beyond = readFileSync(newest, 'utf8').split('\n').length + 1;
@@ -473,7 +475,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       }
       if (options.defect?.[autoid] !== undefined) {
         const line = (n: number) => ({ excerpt: 'log', from_line: n, to_line: n }), spec = options.cases.find((one) => one.autoid === autoid);
-        return { judged: '设备没有让间隔生效（模型的判断，未经确认）', cause: '间隔写进去以后没有生效', root_cause: '设备收下了合成的间隔，但没有生效。', remedy: '按作者写的步骤再执行一次', attribution: 'target_side', evidence: line(at + 1), defect_candidate: { repro: '配置合成的间隔后查看组件。', expected: spec?.expected ?? GOOD_EXPECTED, actual: line(at + 1), in_force: line(at) } };
+        return { judged: '设备没有让间隔生效（模型的判断，未经确认）', cause: '间隔写进去以后没有生效', root_cause: '设备收下了合成的间隔，但没有生效。', remedy: '按作者写的步骤再执行一次', attribution: 'target_side', evidence: line(at + 1), defect_candidate: { repro: '配置合成的间隔后查看组件。', expected: spec?.expected ?? GOOD_EXPECTED, actual: line(at + 1), in_force: options.defect[autoid] === 'around_unasked' ? null : line(at) } };
       }
       const refused = refusedByDevice().has(autoid);
       if (options.fail?.some(one => one.rejected !== undefined && idOf(one) === autoid)) return {

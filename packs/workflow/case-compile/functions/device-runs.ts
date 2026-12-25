@@ -112,16 +112,25 @@ const names = (path: string): Promise<string[]> => readdir(path).catch(() => [])
 /** The build that a round was opened for. */
 export const buildOf = async (round: string): Promise<unknown> => { const opened = await json(join(round, 'open-compile.json')); return isRecord(opened) ? opened.build : undefined; };
 
+/** The collections of plans that a round merged, the last one first. */
+const collectionsOf = async (round: string): Promise<string[]> => { const number = (name: string) => Number(name.slice(PLANS_PREFIX.length)); return (await names(round)).filter((name) => name.startsWith(PLANS_PREFIX) && number(name) > 0).sort((a, b) => number(b) - number(a)).map((name) => join(round, name)); };
+const plansOf = async (dir: string): Promise<string[]> => (await names(dir)).filter((one) => one.endsWith('.json'));
 /** The plan of an item that a round merged: the last collection of its plans that holds one. The file has the number of the item in that round. */
 export async function planIn(round: string, item: string, index: string): Promise<{ file: string; plan: Record<string, unknown> } | null> {
-  const number = (name: string) => Number(name.slice(PLANS_PREFIX.length));
-  for (const dir of (await names(round)).filter((name) => name.startsWith(PLANS_PREFIX) && number(name) > 0).sort((a, b) => number(b) - number(a))) {
-    for (const name of new Set([index + '.json', ...(await names(join(round, dir))).filter((one) => one.endsWith('.json'))])) {
-      const file = join(round, dir, name), plan = await json(file);
-      if (isRecord(plan) && plan.item === item) return { file, plan };
-    }
+  for (const dir of await collectionsOf(round)) for (const name of new Set([index + '.json', ...await plansOf(dir)])) {
+    const file = join(dir, name), plan = await json(file);
+    if (isRecord(plan) && plan.item === item) return { file, plan };
   }
   return null;
+}
+/** The plans of all items that a round merged, by the item, each as planIn finds it, with the text of its file. */
+export async function plansIn(round: string): Promise<Map<string, { file: string; text: string }>> {
+  const found = new Map<string, { file: string; text: string }>();
+  for (const dir of await collectionsOf(round)) for (const name of await plansOf(dir)) {
+    const file = join(dir, name), text = await readFile(file, 'utf8').catch(() => ''), plan = ((): unknown => { try { return JSON.parse(text); } catch { return null; } })();
+    if (isRecord(plan) && typeof plan.item === 'string' && !found.has(plan.item)) found.set(plan.item, { file, text });
+  }
+  return found;
 }
 
 /** The lines a plan sends to its devices, in their order and without its cleanup; null where the plan cannot be read. */
