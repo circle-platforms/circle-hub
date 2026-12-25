@@ -157,7 +157,8 @@ function asked(original: unknown, plan: unknown, scope: FidelityScope): [unknown
         isRecord(row) && Array.isArray(row.parts) ? row.parts : [row]) }
     : original;
   const commands = blocks.filter(isRecord).flatMap((block) => { const call = isRecord(block.call) ? block.call : block; return Array.isArray(call.args) ? call.args.filter((arg): arg is string => typeof arg === 'string') : []; });
-  return [source, { path: scope.path, notes: notesWith(scope.notes, original), declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []), services: servicesReached(scope.services ?? [], commands), placed: placedAddresses(authoredCommands(original), commands) }];
+  return [source, { path: scope.path, notes: notesWith(scope.notes, original), declared: scope.execution_context, sessions, checks: boundChecks(original, data, blocks.filter(isRecord), scope.execution_criteria ?? []), services: servicesReached(scope.services ?? [], commands),
+    services_180: servicesReached((scope.services ?? []).map(({ by_plan: _untold, ...one }) => one), commands), placed: placedAddresses(authoredCommands(original), commands) }];
 }
 export function fidelityBrief(item: string, original: unknown, plan: unknown, scope: FidelityScope = {}): FidelityBrief | null {
   const [source, audited] = asked(original, plan, scope);

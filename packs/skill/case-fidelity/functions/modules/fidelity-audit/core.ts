@@ -5,8 +5,8 @@ export const FIDELITY_VERDICTS = ['preserved', 'changed', 'unrealized'] as const
 export type FidelityVerdict = typeof FIDELITY_VERDICTS[number];
 export const BRIEF_SCHEMA = 'scenario-fidelity-brief@4' as const;
 const BRIEF_SCHEMA_V3 = 'scenario-fidelity-brief@3' as const, BRIEF_SCHEMA_V2 = 'scenario-fidelity-brief@2' as const;
-/** The earlier briefs whose digests are still recomputed: scenario-fidelity-brief@2, @3 as releases 1.3.0 and 1.4.0 of this pack wrote it, and @4 as 1.5.0, 1.6.0 and 1.7.0 did. That of 1.6.1 is the same as that of 1.6.0. */
-export type EarlierBrief = '@2' | '1.3.0' | '1.4.0' | '1.5.0' | '1.6.0' | '1.7.0';
+/** The earlier briefs whose digests are still recomputed: scenario-fidelity-brief@2, @3 as releases 1.3.0 and 1.4.0 of this pack wrote it, and @4 as 1.5.0, 1.6.0, 1.7.0 and 1.8.0 did. That of 1.6.1 is the same as that of 1.6.0. */
+export type EarlierBrief = '@2' | '1.3.0' | '1.4.0' | '1.5.0' | '1.6.0' | '1.7.0' | '1.8.0';
 
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -393,12 +393,15 @@ function hostFiles(): (host: string, args: unknown) => HostFile | null {
 }
 /** A file that a plan of an earlier release sent compressed: its text cannot be read here. */
 const PACKED = 'Its text is not here: the plan sent it compressed.';
-function withHostFiles(blocks: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+/** What the releases up to 1.8.0 said instead, word for word: they took it for the one tool that packs had sent along, which they knew by its digest where it was not compressed. */
+const HOST_TOOL = 'a tool of the pack that sends requests or answers them and prints what it sees', HOST_TOOL_SHA256 = 'df755ef59746b8c0f4f06fc57e1b08904fa0f51dfcff36440ba8c871956c4d67';
+const HOST_TOOL_LINES = 'a tool of the pack that sends requests (request) or answers them (serve) and ends with a SUM block. TX lines are what it sent itself, RX lines what reached it; in the SUM block of request, CONNECTIONS and STREAMS count what it opened itself, the others what came back. request opens one connection, or as many as --connections says, and sends one complete request on each, or as many at once as --streams says; --repeat sends that many rounds on the same connection, one after the other; --open leaves the requests unfinished; --hold keeps the connections open at the end; --pad adds header fields that take up that many bytes of a header table';
+function withHostFiles(blocks: Array<Record<string, unknown>>, recorded: boolean): Array<Record<string, unknown>> {
   const read = hostFiles();
   return blocks.map((block) => {
     const call = isRecord(block.call) ? block.call : null, file = read(text(call ? call.object : block.host), call ? call.args : block.cmds);
     if (!file) return block;
-    const shown = 'part' in file ? `write ${file.path} (a part; the whole text is with the block that completes it)` : 'packed' in file ? `write ${file.path} and print FILE_OK. ${PACKED}` : `write ${file.path} and print FILE_OK. Its text:\n${file.content}`;
+    const shown = 'part' in file ? `write ${file.path} (a part; the whole text is with the block that completes it)` : 'packed' in file ? recorded ? `write ${file.path}, ${HOST_TOOL}, and print FILE_OK` : `write ${file.path} and print FILE_OK. ${PACKED}` : `write ${file.path} and print FILE_OK. Its text:\n${file.content}`;
     return call ? { ...block, call: { ...call, args: [shown] } } : { ...block, cmds: [shown] };
   });
 }
@@ -522,6 +525,8 @@ export interface AuditScope {
   checks?: ReadonlyMap<number, ReadonlyArray<{ text: string; expectation?: string }>>;
   /** The services of the test environment that the plan goes to, a line for each with what a command has from there. */
   services?: readonly string[];
+  /** The same lines as they were up to release 1.8.0, where they are others today. */
+  services_180?: readonly string[];
   /** What a command of the plan has in the place of an address, or of a network, in the same command of the author. */
   placed?: ReadonlyArray<{ from: string; to: string }>;
 }
@@ -552,11 +557,11 @@ function readPlan(item: string, original: unknown, plan: unknown, scope: AuditSc
     ? planBlocks.map((b, k) => ({ index: k + 1, ...evidence(b) }))
     : planSteps.map((s, k) => {
         // A block of a plan has the op in its own assertions. A step has none, and a text that must be absent read like one that must be there.
-        const asserts = expects.filter((e) => e.after === k + 1).map((e) => { const how = recorded === null || recorded === '1.4.0' ? howShown(e) : ''; return `${how ? `${how}: ` : ''}${text(e.text)}`; });
+        const asserts = expects.filter((e) => e.after === k + 1).map((e) => { const how = legacy || recorded === '1.3.0' ? '' : howShown(e); return `${how ? `${how}: ` : ''}${text(e.text)}`; });
         const kw = isRecord(s.keywords) && Object.keys(s.keywords).length ? { keywords: s.keywords } : {};
         const refs = Array.isArray(s.author_step_refs) ? { author_step_refs: s.author_step_refs } : {};
         return { index: k + 1, kind: text(s.method), host: text(s.object), cmds: Array.isArray(s.args) ? s.args : [], ...kw, ...(s.cleanup === true ? { cleanup: true } : {}), ...refs, ...(asserts.length ? { asserts } : {}) };
-      })));
+      }), recorded !== null));
   const intent = [normalized.intent];
   if (scope.path?.length) intent.push(`Original path (root to this case): ${JSON.stringify(scope.path)}`);
   if (scope.declared !== undefined) intent.push(`Execution scope declared by the author: ${JSON.stringify(scope.declared)}`);
@@ -623,7 +628,7 @@ const recorded = (schema: string, { item, intent, author_steps, expectations, bl
 
 /** The digest of the brief that an earlier release made of the same plan. */
 export function earlierBriefDigest(form: EarlierBrief, item: string, original: unknown, plan: unknown, scope: AuditScope = {}): string | null {
-  if (form === '1.5.0' || form === '1.6.0' || form === '1.7.0') { const made = briefBodies(item, original, plan, scope); return made && sha(made.asked[form]()); }
+  if (form === '1.5.0' || form === '1.6.0' || form === '1.7.0' || form === '1.8.0') { const made = briefBodies(item, original, plan, scope, form); return made && sha(made.asked[form]()); }
   // Release 1.3.0 said nothing of the checks registered with the runner, nor how a check of a step looks for its text.
   const read = readPlan(item, original, plan, form === '@2' ? {} : form === '1.3.0' ? { ...scope, checks: undefined } : scope, form);
   return read && (form === '@2' ? digestV2(read.state) : digestV3(read.state, form));
@@ -632,11 +637,15 @@ export function earlierBriefDigest(form: EarlierBrief, item: string, original: u
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 const linesOf = (content: string): string[] => content.replace(/\n$/, '').split('\n');
 /** The blocks or steps of a plan in the one form that the auditor reads. What the program adds, and the parts of a file before its last, are left out. */
-function briefBlocks(data: Record<string, unknown>, scope: AuditScope, { checks, cited, state }: Read): BriefBlock[] {
+function briefBlocks(data: Record<string, unknown>, scope: AuditScope, { checks, cited, state }: Read, recorded: boolean): BriefBlock[] {
   const planBlocks = Array.isArray(data.blocks) ? data.blocks.filter(isRecord) : [], planSteps = Array.isArray(data.steps) ? data.steps.filter(isRecord) : [];
   const calls = withScripts(data.scripts, planBlocks.length ? planBlocks : planSteps.map((step): Record<string, unknown> => ({ ...step, call: { object: step.object, method: step.method, args: step.args, keywords: step.keywords } })));
   const read = hostFiles(), shown = new Map<string, number>(), several = state.author_steps.length > 1, many = state.expectations.length > 1;
   const program = (content: string, index: number): string | string[] => { const before = shown.get(content); if (before === undefined) shown.set(content, index); return before === undefined ? linesOf(content) : `the same as in block ${before}`; };
+  const written = (file: Exclude<HostFile, { part: true }>, index: number): string | string[] => {
+    if (recorded && ('packed' in file || createHash('sha256').update(file.content).digest('hex') === HOST_TOOL_SHA256)) return program(HOST_TOOL_LINES, index);
+    return 'content' in file ? program(file.content, index) : PACKED;
+  };
   return calls.flatMap((block, k): BriefBlock[] => {
     const index = k + 1, call = isRecord(block.call) ? block.call : {}, args = strings(call.args), file = read(text(call.object), call.args), session = scope.sessions?.get(index);
     if (widensTerminal(block) || file && 'part' in file) return [];
@@ -652,7 +661,7 @@ function briefBlocks(data: Record<string, unknown>, scope: AuditScope, { checks,
     }))];
     return [{
       index, ...(text(block.id) ? { id: text(block.id) } : {}), host: text(call.object), method: text(call.method),
-      ...(file ? { writes: file.path, text: 'content' in file ? program(file.content, index) : PACKED } : block.kind === 'SELECT_CELL' || !args.length ? {} : { commands: args }),
+      ...(file ? { writes: file.path, text: written(file, index) } : block.kind === 'SELECT_CELL' || !args.length ? {} : { commands: args }),
       ...(Array.isArray(block.scripts) ? { scripts: block.scripts.filter(isRecord).map((script) => ({ name: text(script.name), text: program(text(script.program), index) })) } : {}),
       ...(Object.keys(keywords).length ? { keywords } : {}), ...(session ? { runs_in: session } : {}), ...(text(block.input_register) ? { fills_in: text(block.input_register) } : {}),
       ...(text(block.register) ? { [block.kind === 'RESTORE_FROM' ? 'restores' : 'keeps_as']: text(block.register) } : {}), ...(asserts.length ? { asserts } : {}),
@@ -711,10 +720,10 @@ function notesTold(notes: NonNullable<AuditScope['notes']>, { author_steps, expe
 }
 
 /** What the brief of a plan has, with the texts of a release and what that release knew of addresses, of services and of the reading of the expected results. */
-function briefBodies(item: string, original: unknown, plan: unknown, scope: AuditScope) {
-  const read = readPlan(item, original, plan, scope, null);
+function briefBodies(item: string, original: unknown, plan: unknown, scope: AuditScope, recorded: EarlierBrief | null) {
+  const read = readPlan(item, original, plan, scope, recorded);
   if (!read) return null;
-  const { state, title } = read, blocks = briefBlocks(isRecord(plan) ? plan : {}, scope, read);
+  const { state, title } = read, blocks = briefBlocks(isRecord(plan) ? plan : {}, scope, read, recorded !== null);
   const author_steps = state.author_steps.map((step) => ({ n: step.n, text: step.author_text ?? step.text, ...(step.author_text === undefined ? {} : { read_as: step.text, ...(step.basis ? { why: step.basis } : {}) }) }));
   const total = Math.max(0, ...(isRecord(plan) ? [plan.blocks, plan.steps] : []).map((list) => (Array.isArray(list) ? list.filter(isRecord).length : 0)));
   const kinds = [...new Set(blocks.flatMap((block) => (block.asserts ?? []).map((one) => one.op)))], left = leftOut(blocks, total);
@@ -730,22 +739,24 @@ function briefBodies(item: string, original: unknown, plan: unknown, scope: Audi
     author_steps, expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer,
     };
   };
-  const addresses = addressLines(state, words, scope.placed ?? []), services = scope.services ?? [], expectations = state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) })), told = withContradictions(expectations, original);
+  const addresses = addressLines(state, words, scope.placed ?? []), services = (recorded === null ? undefined : scope.services_180) ?? scope.services ?? [], expectations = state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) })), told = withContradictions(expectations, original);
   const noted = scope.notes ?? [], bare = noted.map(({ below, text }) => ({ below, text }));
+  const today = bodyWith(ASKED, addresses, services, told, notesTold(noted, state));
   return {
-    today: bodyWith(ASKED, addresses, services, told, notesTold(noted, state)),
+    today,
     // As those releases wrote them: what an auditor is told from now on goes into today's brief alone, for the judgments that were recorded with these are found by their digests.
-    asked: { '1.7.0': () => bodyWith(ASKED_170, addresses, services, told, bare), '1.6.0': () => bodyWith(ASKED_160, addresses, services, expectations, bare), '1.5.0': () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations, bare) },
+    // 1.8.0 asked what is asked today: what differs is what it said of a compressed file and of a service (recorded).
+    asked: { '1.8.0': () => today, '1.7.0': () => bodyWith(ASKED_170, addresses, services, told, bare), '1.6.0': () => bodyWith(ASKED_160, addresses, services, expectations, bare), '1.5.0': () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations, bare) },
     indices: new Set<unknown>(state.blocks.map((block) => block.index)),
   };
 }
 
 /** What an auditor reads: the author's case, the plan in one form, and the question. */
 export function fidelityBrief(item: string, original: unknown, plan: unknown, scope: AuditScope = {}): FidelityBrief | null {
-  const made = briefBodies(item, original, plan, scope);
+  const made = briefBodies(item, original, plan, scope, null);
   if (!made) return null;
   const brief: FidelityBrief = { ...made.today, brief_sha256: sha(made.today) };
-  EARLIER.set(brief, () => ({ digests: (['1.7.0', '1.6.0', '1.5.0', '1.4.0', '1.3.0', '@2'] as const).flatMap((form) => earlierBriefDigest(form, item, original, plan, scope) ?? []), indices: made.indices }));
+  EARLIER.set(brief, () => ({ digests: (['1.8.0', '1.7.0', '1.6.0', '1.5.0', '1.4.0', '1.3.0', '@2'] as const).flatMap((form) => earlierBriefDigest(form, item, original, plan, scope) ?? []), indices: made.indices }));
   return brief;
 }
 

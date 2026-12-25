@@ -197,6 +197,11 @@ test('the brief names the services of the inventory that the plan goes to, with 
   const byPlan = (bed: object[], responders?: Parameters<typeof serviceFacts>[1]): boolean[] => serviceFacts({ services: bed as never }, responders).map((one) => /the plan to set this service up/.test(servicesReached([one], [`fetch "https://${one.ip}/"`])[0]!));
   const tls = at('https-a', 'https', '192.0.2.71', 443), other = at('https-b', 'https', '192.0.2.72', 443);
   assert.deepEqual([byPlan([tls, other], [{ name: 'https-a', temporary_tls_endpoint: true }, { name: 'https-b' }]), byPlan([{ ...tls, temporary_tls_endpoint: true }, { ...other, provisioned_in_task: true }]), byPlan([tls])], [[true, false], [true, true], [false]]);
+  // Release 3.46.0 did not say so. The digest is the one that it computed of this plan, and what was judged under it is known.
+  const goes = { steps: [{ object: 'client0', method: 'cmd', args: ['fetch "https://192.0.2.71/b.txt"'], keywords: {} }, { object: 'dut0', method: 'cmd', args: ['show interface eth0'], keywords: {} }], expects: [{ text: 'UP', after: 2 }] };
+  const setUp = fidelityScope({}, { groups: [{ kind: 'case-compile', services: serviceFacts({ services: [{ ...tls, temporary_tls_endpoint: true }] }) }] }), of346 = '7cebf050279d9d56cdd6a96e745720879c76ecbbfdc3aaf442b462448889f6f4', now = fidelityBrief('doc-1:c-1', RECORD, goes, setUp)!;
+  assert.equal(earlierBriefDigest('1.8.0', 'doc-1:c-1', RECORD, goes, setUp), of346);
+  assert.deepEqual([now.brief_sha256 === of346, fidelityProblems(now, { ...verdict(now, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]), brief_sha256: of346 }).problems], [false, []]);
   // The run record has them for the program that writes the brief, and the Hub takes them from the inventory of the run.
   const data = plan() as { steps: Array<{ args: string[] }> }; data.steps[0]!.args = ['fetch "sftp://192.0.2.21:12022/x"'];
   const run = { groups: [{ kind: 'case-compile', services }] }, told = fidelityBrief('doc-1:c-1', RECORD, data, fidelityScope({}, run))!, untold = fidelityBrief('doc-1:c-1', RECORD, data, fidelityScope({}, {}))!;
