@@ -11,6 +11,7 @@ test('a check that a text is absent is listed where the plan does not show that 
   const steps = [step('widget rule r1'), step('show rule'), step('no widget rule r1'), step('show log'), step('show rule'), step('show rule', 'dut1')];
   assert.deepEqual(of(steps, [4, 'r1', 'not_found']), [[4, 'dut0', 'show log', 'r1']], 'a log that is off has it no more either');
   assert.deepEqual(of(steps, [2, 'r1'], [4, 'r1', 'not_found'], [5, 'r1', 'not_found'], [6, 'r1', 'not_found']), [[4, 'dut0', 'show log', 'r1'], [6, 'dut1', 'show rule', 'r1']], 'the same command on the same object had it before');
+  assert.deepEqual(of([step('show rule'), step('widget rule r1'), step('show rule')], [1, 'r1', 'not_found'], [3, 'r1']), [], 'looked for before the rule was made, and found then');
   assert.deepEqual(of(steps, [4, 'started'], [4, 'r1', 'not_found']), [], 'an empty output does not pass');
   assert.deepEqual(of(steps, [2, 'r2'], [5, 'r1', 'not_found'], [5, 'r1', 'not_found']).length, 2, 'another text says nothing of this one');
 });
