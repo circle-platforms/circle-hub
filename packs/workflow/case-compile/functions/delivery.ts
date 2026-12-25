@@ -562,12 +562,25 @@ export const JUDGE_LINES: Record<JudgeMode, string> = {
 };
 /** Who judged whether a plan keeps what its author asked for: the judge the compile was opened with, or the independent blind audit. A step the judge decided carries its record in the plan. */
 export type FidelityJudges = Record<string, 'judge' | 'blind'>;
-export function fidelityJudgeOf(submission: unknown, id: string): 'judge' | 'blind' | null {
+function fidelityOf(submission: unknown, id: string): Record<string, unknown> | undefined {
   const entry = isRecord(submission) && Array.isArray(submission.items) ? submission.items.find((row) => isRecord(row) && row.item === id) : undefined;
   const plan = isRecord(entry) && isRecord(entry.slots) && Array.isArray(entry.slots.plan) ? entry.slots.plan[0] : undefined;
-  const steps = isRecord(plan) && isRecord(plan.data) && isRecord(plan.data.fidelity) && Array.isArray(plan.data.fidelity.steps) ? plan.data.fidelity.steps.filter(isRecord) : [];
+  return isRecord(plan) && isRecord(plan.data) && isRecord(plan.data.fidelity) ? plan.data.fidelity : undefined;
+}
+export function fidelityJudgeOf(submission: unknown, id: string): 'judge' | 'blind' | null {
+  const judged = fidelityOf(submission, id)?.steps, steps = Array.isArray(judged) ? judged.filter(isRecord) : [];
   return steps.length === 0 ? null : steps.every((step) => isRecord(step.model_judgment)) ? 'judge' : 'blind';
 }
+/**
+ * What the auditor of the plan of a case wrote for people: what came of the audit, and what nothing in the plan checks. Every audit has it, and no field of it says whether something is left unchecked, so it is given whole. None where a judge of
+ * an earlier version had the audit: then the program made it from the answers.
+ */
+export function auditSaidOf(submission: unknown, id: string): string | undefined {
+  const said = fidelityJudgeOf(submission, id) === 'blind' ? fidelityOf(submission, id)!.disclosure : undefined;
+  return typeof said === 'string' && said.trim() ? said.trim() : undefined;
+}
+/** Names of the form that an auditor fills in, as people know them. `changed` is not among them: it can be a word of an output that he quotes. */
+const AUDIT_WORDS: Readonly<Record<string, string>> = { preserved: '保留', unrealized: '没有落实', branch_notes: '分支上的说明' };
 /** The line of a report that says who judged. A compile opened with a judge gives it only the cases it can take, so how many it did judge is counted from the plans and not taken from how the compile was opened. */
 export function judgeLine(mode: JudgeMode, judges: FidelityJudges = {}): string {
   const by = Object.values(judges), blind = by.filter((who) => who === 'blind').length;
@@ -636,6 +649,8 @@ export interface ReportInput {
   counted?: Record<string, PlanRuns & { complete?: boolean }>;
   /** For a case that was closed before a renewal: what kept its plan from running again there, so that the closing stands (tools/pipeline.ts, renew). */
   not_again?: Record<string, string>;
+  /** By case, what the auditor of its plan wrote for people (auditSaidOf). */
+  audit_said?: Record<string, string>;
   /** For a case whose plan went to the devices with what an audit had found against it, for no round was left to put it right (functions/fidelity.ts, isAdvice): that, in the words of the auditor. */
   audit_advice?: Record<string, string>;
   /** Why no plan that was written for that advice took the place of the one that had passed, for people. The case has that one again. */
@@ -903,6 +918,7 @@ export function deliveryReport(input: ReportInput): string {
     ...disagreementLines(input), ...adviceLines(input),
     '', '## 交付的文件', '', ...fileLines(input),
     ...(trust.length ? ['', '## 使用结果前请注意', '', ...trust.map((line) => `- ${line}`)] : []),
+    ...auditSaidLines(input),
   ].join('\n') + '\n';
 }
 
@@ -918,6 +934,12 @@ function adviceLines(input: ReportInput): string[] {
   const rows = acceptedOf(input).filter(({ autoid }) => input.audit_advice?.[autoid] !== undefined);
   return rows.length ? ['', `## 审核提了意见、没有改掉的 ${rows.length} 条`, '', '这些用例执行通过了，已经交付。它们的自动化用例，审核提过意见，到最后也没有改掉。意见是模型提的，没有经过人工确认，请您看一下这些用例有没有测到您要测的内容。', '',
     ...rows.map(({ autoid }) => `- ${autoid} ${cell(title(input, autoid))}：${adviceSaid(input, autoid)}`)] : [];
+}
+/** What the auditors wrote of the plans, a line for each case. It comes last: every case has one. */
+function auditSaidLines(input: ReportInput): string[] {
+  const rows = input.assembly.cases.filter(({ autoid }) => input.audit_said?.[autoid] !== undefined);
+  return rows.length ? ['', '## 审核给每条用例写的说明', '', '自动化用例有没有测到作者要测的内容，由模型审核。下面是审核写的说明，包括哪些内容没有检查，没有经过人工确认。说明里的步骤号和块号是审核时的编号。', '',
+    ...rows.map(({ autoid }) => `- ${autoid} ${cell(title(input, autoid))}：${cell(input.audit_said![autoid]!.replace(/\b(?:preserved|unrealized|branch_notes)\b/g, (word) => AUDIT_WORDS[word]!))}`)] : [];
 }
 /** What an audit found in the plan of a case, and what became of the plans that were written for it where the case has the one again that had passed. */
 const adviceSaid = (input: ReportInput, autoid: string): string => cell(input.audit_advice![autoid]!) + (input.went_back?.[autoid] === undefined ? '' : `。按这条意见重新编写过，没有写出能通过的自动化用例（${cell(input.went_back[autoid].replace(/[。；]$/, ''))}），所以用的还是以前通过的那一份`);
@@ -944,7 +966,7 @@ export const outputTail = (text: string): string => text.slice(-LOG_TAIL);
 export function caseRecord(input: ReportInput, outcome: CaseOutcome): Record<string, unknown> {
   const { autoid } = outcome, suspected = input.suspected?.[autoid];
   const before = input.failed_before?.[autoid], counted = input.counted?.[autoid], notAgain = input.not_again?.[autoid], advice = input.audit_advice?.[autoid] === undefined ? {} : { audit_advice: input.audit_advice[autoid], ...(input.went_back?.[autoid] === undefined ? {} : { went_back: input.went_back[autoid] }) };
-  const apart = input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {};
+  const apart = { ...(input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {}), ...(input.audit_said?.[autoid] === undefined ? {} : { audit_said: input.audit_said[autoid] }) };
   if (outcome.status === 'accepted') return { ...apart, ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}), ...advice };
   const cause = rootCause(input, outcome), steps = input.originals[autoid]?.lines ?? [], log = input.logs[autoid];
   return {
