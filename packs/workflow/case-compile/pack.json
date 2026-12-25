@@ -1489,8 +1489,8 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "0efc55d803911b4a1f98c3c9d36277b0ad62c95828f03024d0063815691b57ba",
-      "size": 557
+      "sha256": "5a02171d3be7292ddc42ce29799484413a266bd52d683acb167af8ae0f7cef40",
+      "size": 545
     },
     {
       "path": "tools/assemble-delivery.cli.json",

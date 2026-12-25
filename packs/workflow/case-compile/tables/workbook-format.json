@@ -9,7 +9,7 @@
   "identity_generator_column": 6,
   "statement_type": 2,
   "preparation_statement": 9000,
-  "preparation_description": "上机前清理：运行环境配置声明的调用，不属于这条原始用例",
+  "preparation_description": "清理：执行前先清理测试环境，不属于这条测试用例",
   "max_rows": 10000,
   "max_cell_chars": 32767,
   "max_contents_bytes": 6291456,

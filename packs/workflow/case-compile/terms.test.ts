@@ -20,7 +20,6 @@ test('no text of the pack says 卷 for an Excel or for a step of the compile', a
 const RETIRED = /「|」|『|』|要求项|原始用例|自动化测试环境|床|上机|运行器|写手(?!册)|审核员|重组员|分析员|返工|裁定|收尾|编译包|任务包|换包|(?<!继)续编|任务书|核对|核验|校验|审校|归因|归责|盲审|结转|重交|开运行|回话|说法|写进|记进|不得|至多|严禁|保住|未运行|无结论|待定问题|使用者|成员|通用技能|自检|交卷|出卷|整卷|计划/g;
 /** Where such a word stays: the file, the top-level declaration it stands in or the very words around it, and why. An entry that nothing needs any more fails the test. */
 const KEPT: ReadonlyArray<readonly [path: string, what: string, why: string]> = [
-  ['tables/workbook-format.json', '上机前清理：运行环境配置声明的调用，不属于这条原始用例', 'golden and recorded workbooks have this text of preparation_description word for word'],
   ['SKILL.md', '使用者决定：', 'the head of a decision in a scope.md of an earlier release, which is still read'],
   ['functions/authoring-brief.ts', 'USER_DECISION_PREFIXES', 'the same head, as the program reads it'],
   ['functions/delivery.ts', 'CONFLICT_CLOSINGS_BEFORE', 'closings as the states of 3.42.0 and before have them'],
