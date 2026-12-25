@@ -16,7 +16,7 @@ import { searchPattern } from '../functions/block-runtime.ts';
 import { numberCheck, numberSaidEnglish } from '../functions/number-check.ts';
 import { readSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
-import { rolesOf, stepsSeen, workbookTexts, type RolesOf } from '../functions/step-text.ts';
+import { callFacts, stepsSeen, textsUnder, type CallFacts } from '../functions/step-text.ts';
 import { hostFileTexts } from '../functions/generated/skills/command-tools/plan-lowering/host-file.ts';
 import { scriptCall } from '../functions/generated/skills/command-tools/plan-lowering/host-script.ts';
 
@@ -25,14 +25,14 @@ export interface FailurePacketBuilt { packet: FailurePacket; run: AnalysedRun; f
 /** Whether a call goes to the shell of a test host. */
 type OnHost = (object: string, method: string) => boolean;
 /** The steps a plan sent and what it expected of them, each step with the host a script runs on; a file it put on a host reads as its first line. The line is that of a device command: a host has a ping and a curl of its own. */
-function planSent(text: string, onHost: OnHost, roles: RolesOf): PlanSent | null {
+function planSent(text: string, onHost: OnHost, facts: CallFacts): PlanSent | null {
   try {
     const read = readSlots(planDataOf(JSON.parse(text) as Record<string, unknown>));
     if (!read.ok) return null;
     const lines = hostFileTexts(read.slots.steps.map((step) => ({ object: callName(step), line: typeof step.args[0] === 'string' ? step.args[0] : '' }))), scripts = read.slots.scripts ?? [];
-    const shown = workbookTexts(stepsSeen(read.slots, roles));
+    const shown = textsUnder(stepsSeen(read.slots), facts);
     const number = (origin: string | undefined, i: number): string => { const block = /^\/blocks\/(\d+)\//.exec(origin ?? '')?.[1]; return block === undefined ? `[${i + 1}]` : `[block ${Number(block) + 1}]`; };
-    return { steps: read.slots.steps.map((step, i) => ({ number: number(step.origin, i), ...(step.description ? { description: step.description, shown: shown[i] } : {}), ...(typeof step.args[0] === 'string' && !onHost(step.object, step.method) ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => { const wants = numberCheck(e); return { text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }), ...(wants ? { number: { says: numberSaidEnglish(wants, JSON.stringify(e.text)), pattern: searchPattern(e), ...wants } } : {}) }; }), ...(read.slots.expects.some((e) => e.register !== undefined) ? { saved: true as const } : {}) };
+    return { steps: read.slots.steps.map((step, i) => ({ number: number(step.origin, i), ...(step.description ? { description: step.description } : {}), shown: shown[i], ...(typeof step.args[0] === 'string' && !onHost(step.object, step.method) ? { line: step.args[0] } : {}), command: `${callName({ ...step, host: scriptHost(step, scripts) })}: ${scriptCall(step, scripts) ?? lines[i]!.split('\n', 1)[0]}` })), expects: read.slots.expects.map((e) => { const wants = numberCheck(e); return { text: e.text, after: e.after, ...(e.count === undefined ? {} : { count: e.count }), ...(wants ? { number: { says: numberSaidEnglish(wants, JSON.stringify(e.text)), pattern: searchPattern(e), ...wants } } : {}) }; }), ...(read.slots.expects.some((e) => e.register !== undefined) ? { saved: true as const } : {}) };
   } catch { return null; }
 }
 /**
@@ -90,10 +90,10 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   }
   const profile = await text(join(dirname(returns), 'plan-run', 'sources', 'profile.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null), allowed = isRecord(profile) && Array.isArray(profile.allowed) ? profile.allowed.filter(isRecord) : [], onHost: OnHost = hostShellOf({ allowed: allowed as never });
   const idle: OnHost = (object, method) => { const roles = Object.values(allowed.find((one) => one.object === object && one.method === method)?.parameters ?? {}).map(String); return roles.length > 0 && roles.every((role) => role === 'wait' || role.startsWith('cell_')); };
-  const roles = rolesOf(allowed as never), sent = plan ? planSent(plan.text, onHost, roles) : null, record = await text(join(dirname(returns), 'plan-run', 'run.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null);
+  const record = await text(join(dirname(returns), 'plan-run', 'run.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null), facts = callFacts(allowed as never, isRecord(record) ? record.command_policy : undefined), sent = plan ? planSent(plan.text, onHost, facts) : null;
   let device_calls: DeviceCall[] = [], evidence: DeviceReturnEvidence | null = null, counted: NonNullable<FailurePacketInput['counted']> = [];
   try {
-    evidence = extractCaseDeviceEvidence({ round: params.round, returnsIndex: index, caseIds: new Set([String(row.item)]), sessionTexts, logText: log?.text ?? null, logPath: log?.file ?? null, ...(params.markers ? { markers: params.markers } : {}), priorPlan: snapshot && { ...snapshot, planRun: typeof job.plan_run === 'string' ? job.plan_run : '' }, deviceLine: deviceLineOf({ allowed: allowed as never }), roles });
+    evidence = extractCaseDeviceEvidence({ round: params.round, returnsIndex: index, caseIds: new Set([String(row.item)]), sessionTexts, logText: log?.text ?? null, logPath: log?.file ?? null, ...(params.markers ? { markers: params.markers } : {}), priorPlan: snapshot && { ...snapshot, planRun: typeof job.plan_run === 'string' ? job.plan_run : '' }, deviceLine: deviceLineOf({ allowed: allowed as never }), facts });
     if (snapshot && sessionTexts.size) counted = evidence?.counted?.map(({ expect, ...found }) => {
       const { text, quoteText = '', op, count, min, max, after, output } = snapshot!.expects[expect - 1]!;
       return { number: after === undefined ? `[block ${snapshot!.blocks.findIndex((block) => block.id === output) + 1}]` : `[${after}]`, check: { text: text || quoteText, op, count, min, max }, found };
@@ -125,7 +125,7 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
     }
     others.delete(String(row.item));
     for (const [autoid, other] of others) {
-      const plan = readyPlans.get(autoid), theirs = plan === undefined ? null : planSent(plan, onHost, roles), file = typeof other.row.log === 'string' ? join(other.dir, other.row.log) : null;
+      const plan = readyPlans.get(autoid), theirs = plan === undefined ? null : planSent(plan, onHost, facts), file = typeof other.row.log === 'string' ? join(other.dir, other.row.log) : null;
       if (theirs === null || file === null) continue;
       if (other.row.verdict === 'pass') {
         for (const path of new Set(theirs.expects.map((e) => placeOf(theirs.steps[e.after - 1])))) if (path !== null) read.get(path)?.passed.push({ case: autoid, log: file });

@@ -33,7 +33,6 @@ const KEPT: ReadonlyArray<readonly [path: string, what: string, why: string]> = 
   ['functions/step-text.ts', 'ROUNDS_AND_RECORD', 'the same for a comment of a program'],
   ['functions/step-text.ts', 'ACTS', 'the verbs by which the act of a step is found in what a plan says of it, whatever words that plan chose'],
   ['functions/step-text.ts', 'LOOKS', 'the verbs of such an act that only looks'],
-  ['functions/step-text.ts', 'GROUND_ENDS', 'the words by which a ground is told that names the workings of a compile'],
   ['functions/step-text.ts', 'QUOTES', 'the quotation marks that a plan of an earlier release has'],
   ['functions/subagent-roles.ts', '保真核对', 'a name of the stage that the task tool takes from its caller'],
   ['tools/task-brief.ts', '保真核对', 'the usage lists the names that the tool takes'],

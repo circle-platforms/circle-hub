@@ -1,7 +1,7 @@
 import { coversOriginals, executionSheet, expectationsOf, type UsedCall } from './runner-version.ts';
 import { REQUIREMENTS_ID, REQUIREMENTS_PART, SCRIPTS_ID, SCRIPTS_PART } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
 import { scriptMethods, scriptRows } from './script-method.ts';
-import { rowTexts } from './step-text.ts';
+import { callFacts, rowTexts } from './step-text.ts';
 import { repeatCall, repeatedReads } from './repeat-read.ts';
 import { isLegacyGlobalRoute, isLegacyRoute } from './partition-route.ts';
 import { executionContextGaps, executionContextProof, requiredContext, type ContextProof } from './managed-sessions.ts';
@@ -198,7 +198,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     for (const gap of captureLifecycleGaps(recipe.contract, profile, plan)) issue('execution', gap.pointer, gap.message);
     for (const gap of isLegacyRoute(recipe.fields.execution_context) ? resolved.problems : resolved.sessionTransitionProblems) issue('execution', gap.pointer, gap.message);
   }
-  const captured = new Map<string,ReadExecution>(), again = repeatedReads(recipe.contract, profile, plan, recipe.fields.command_catalog, recipe.fields.execution_context, resolved), shown = rowTexts(plan, again, profile.allowed, recipe.fields);
+  const captured = new Map<string,ReadExecution>(), again = repeatedReads(recipe.contract, profile, plan, recipe.fields.command_catalog, recipe.fields.execution_context, resolved), shown = rowTexts(plan, again, callFacts(profile.allowed, isRecord(recipe.fields.command_catalog) ? recipe.fields.command_catalog.policy : undefined));
   const prepared = k === 0 && preparation.length > 0;
   if (prepared) for (const [j, call] of preparation.entries()) {
     const actual = executionByRow.get(row); const cells = grid(row);

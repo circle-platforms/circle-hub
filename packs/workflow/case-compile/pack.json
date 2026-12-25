@@ -364,8 +364,8 @@
     },
     {
       "path": "functions/device-runs.ts",
-      "sha256": "acdd1c50ecebccdea079c6cef515e63a53fa2935b5b6b8354edfda952c405249",
-      "size": 21949
+      "sha256": "fd1baf0e6dc1f58831017227e73179e56369ce44b94a4298513cdeaa7d0bcec4",
+      "size": 22011
     },
     {
       "path": "functions/device-said.ts",
@@ -464,8 +464,8 @@
     },
     {
       "path": "functions/generate.ts",
-      "sha256": "0418944bb256d392d4b1e53da6932fc36015c1a758adea6fdba7cf10832ed3ff",
-      "size": 24259
+      "sha256": "fdf90ea70b8997417edd08b68dcac934748e1ddcc47538e24e0d4ba37c72e7ca",
+      "size": 24351
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/agent.ts",
@@ -924,8 +924,8 @@
     },
     {
       "path": "functions/rework-history.ts",
-      "sha256": "42f439bbebe6085b677bf2e774ef17a5dab40c0117b76d463d29a119bc4b2eb5",
-      "size": 154309
+      "sha256": "409d5d90f7618759dc95d234f088fc9d7be91d306c427f6c4192661670badcd6",
+      "size": 154357
     },
     {
       "path": "functions/root-cause.ts",
@@ -1029,8 +1029,8 @@
     },
     {
       "path": "functions/step-text.ts",
-      "sha256": "38a3701abe3a7685b8433009b6d549ef50a2ffd596ff2f525d1bee83399e87f0",
-      "size": 29478
+      "sha256": "e67b88ca24e80808d744467c4496f12792d97ea2f447725a80c6ee2cfbc78f46",
+      "size": 29608
     },
     {
       "path": "functions/stop-words.ts",
@@ -1099,8 +1099,8 @@
     },
     {
       "path": "functions/workbook.ts",
-      "sha256": "514119b2f9a7859e296aa356fc9a0a6b26142117dfb517cf568b8155987df1e5",
-      "size": 41971
+      "sha256": "f0e665aa3e2c4ad2bd44df3f4051191bf98fd1eaf21249b8de50d7fa2576b969",
+      "size": 42070
     },
     {
       "path": "functions/writer-task.ts",
@@ -1204,7 +1204,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "210f7b7e25d3fdc84c11de8a4af07a36b6176440d02f1531dea787848af4c55e",
+      "sha256": "6c62d08c2e4611fabf675d359b36c14c059f27b1513d7e34eb43497bb7f0c9a7",
       "size": 26962
     },
     {
@@ -1244,8 +1244,8 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "d09e63d1c68726f4ffd53ef916e2553723f82b3b072ee3f0e2b77f72df617071",
-      "size": 196607
+      "sha256": "246c42323f75232c462b6327eb930a4ae529351651d6a72b1d838269a376ef14",
+      "size": 196611
     },
     {
       "path": "samples/positive/quote.json",
@@ -1334,7 +1334,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "297cbb4dbe93eff25f7da06784f2133c1824f469ca277401994a86efc69ac596",
+      "sha256": "2d087d9951417571ac8ae6fbbf4e057ed1793c5b1574743ac129e1acb9e5b03b",
       "size": 26915
     },
     {
@@ -1379,8 +1379,8 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "d911d84abe7a9f95bb864e69438f73565789c267792975289e658a13b1202ec0",
-      "size": 196560
+      "sha256": "87f69031132d438f81ac6f48b8fbc10cbbd5ad72631421d653aed40ca57169f6",
+      "size": 196564
     },
     {
       "path": "slots.schema.json",
@@ -1584,8 +1584,8 @@
     },
     {
       "path": "tools/failure-packet-inputs.ts",
-      "sha256": "6b7a44bbabcbf172bc7de28dc9ace5953c2a98be1c42279aa48ecce8161eaf21",
-      "size": 20849
+      "sha256": "de99ef9803c89f67aa73f4fc44f5d9798c6bf25e95cf76c2ac0083d519c9c896",
+      "size": 20905
     },
     {
       "path": "tools/fetch-run.cli.json",
@@ -1684,8 +1684,8 @@
     },
     {
       "path": "tools/rework-inputs.ts",
-      "sha256": "38fb5cbe9b52879690cd98cb832ef3f3cf94a0ec4bf7d47aed0ba124807ed2cd",
-      "size": 20728
+      "sha256": "c5c17a08dc559d5ede48e61a1434791524cd8f06efc2eece1dc0c6c7b0c52ee2",
+      "size": 20849
     },
     {
       "path": "tools/scopes.md",

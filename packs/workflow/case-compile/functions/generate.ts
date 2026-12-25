@@ -21,7 +21,7 @@ import { PATH_SEPARATOR, WorkbookCellError, describedRun as formatDescribedRun, 
 import { volumeOrder } from './channels.ts';
 import { scriptMethods, scriptRows } from './script-method.ts';
 import { repeatedReads } from './repeat-read.ts';
-import { rowTexts } from './step-text.ts';
+import { callFacts, rowTexts } from './step-text.ts';
 export const GENERATOR = FORMAT.generator;
 export { PATH_SEPARATOR, pathCell, stepDescription };
 export const describedRun = (build: string): string => formatDescribedRun(GENERATOR, build);
@@ -203,7 +203,7 @@ function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: 
   const path = pathCell(fields.path); if (path === null || fields.path!.at(-1) !== fields.title) reject(at('/fields/path'), '缺少用例在脑图里的层级路径（从根到本用例的节点原文），或路径末尾不是本用例标题；重新开始运行以取得当前投影');
   if (slots.execution_requirements ? !coversOriginals(slots,profile,fields.expected_nodes,fields.bed_services) : !slots.expects.length) reject(at('/expects'), '至少一条溯源预期结果才可生成');
   const includeBlockCols = Boolean(blockMeta(slots));
-  const steps: WorkbookStepRow[] = [], shown = rowTexts(slots, again, profile.allowed, fields);
+  const steps: WorkbookStepRow[] = [], shown = rowTexts(slots, again, callFacts(profile.allowed, isRecord(fields.command_catalog) ? fields.command_catalog.policy : undefined));
   for (const [i, step] of slots.steps.entries()) {
     const method = runtimeMethod(contract, step.object, step.method); const allowed = allowedCall(profile, step.object, step.method);
     if (!method) reject(at(`/steps/${i}`), '步骤必须是执行器规则启用的调用');

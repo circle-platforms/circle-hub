@@ -15,7 +15,7 @@ import {
 } from '../functions/rework-history.ts';
 import { otherRulesThan } from '../functions/executor-rules.ts';
 import { deviceLineOf } from '../functions/profile.ts';
-import { rolesOf } from '../functions/step-text.ts';
+import { callFacts } from '../functions/step-text.ts';
 import { CallFailure, isRecord } from '../functions/text.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { parsedPlanFile } from './submit-plans.ts';
@@ -193,7 +193,7 @@ async function loadDeviceEvidenceFromDir(
   }
 
   // The calls that the profile of the round allows stand beside its plan run.
-  const profile = await readFile(join(dirname(returnsDir.canonical), 'plan-run', 'sources', 'profile.json'), 'utf8').then((body): unknown => JSON.parse(body)).catch(() => null);
+  const [profile, record] = await Promise.all([join('sources', 'profile.json'), 'run.json'].map((name) => readFile(join(dirname(returnsDir.canonical), 'plan-run', name), 'utf8').then((body): unknown => JSON.parse(body)).catch(() => null)));
   return extractCaseDeviceEvidence({
     round,
     returnsIndex,
@@ -203,7 +203,7 @@ async function loadDeviceEvidenceFromDir(
     logPath,
     priorPlan,
     markers,
-    ...(isRecord(profile) && Array.isArray(profile.allowed) ? { deviceLine: deviceLineOf({ allowed: profile.allowed.filter(isRecord) as never }), roles: rolesOf(profile.allowed.filter(isRecord) as never) } : {}),
+    ...(isRecord(profile) && Array.isArray(profile.allowed) ? { deviceLine: deviceLineOf({ allowed: profile.allowed.filter(isRecord) as never }), facts: callFacts(profile.allowed.filter(isRecord) as never, isRecord(record) ? record.command_policy : undefined) } : {}),
   });
 }
 

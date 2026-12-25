@@ -253,7 +253,7 @@
           },
           {
             "name": "xl/worksheets/sheet1.xml",
-            "size": 22742,
+            "size": 22746,
             "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
           }
         ],
@@ -619,7 +619,7 @@
                   {
                     "reference": "D8",
                     "type": "inlineStr",
-                    "text": "合成文档>合成分组>合成用例\n步骤：在设备上执行 widget health interval 60",
+                    "text": "合成文档>合成分组>合成用例\n查看：在设备上执行 widget health interval 60",
                     "formula": false,
                     "style": 5
                   },
@@ -761,7 +761,7 @@
                   {
                     "reference": "D10",
                     "type": "inlineStr",
-                    "text": "步骤：在测试主机上执行这条命令",
+                    "text": "步骤：在测试主机上执行 echo 192.0.2.90",
                     "formula": false,
                     "style": 5
                   },

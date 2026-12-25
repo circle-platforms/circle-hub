@@ -1,4 +1,4 @@
-import { stepsOfData, textsUnder, type RolesOf, type StepSeen } from './step-text.ts';
+import { stepsOfData, textsUnder, type CallFacts, type StepSeen } from './step-text.ts';
 import { beginningMissing, HIDDEN_PATH, lineSaid, ofOneStep, scriptLogins, sessionCut, stepSeconds, withoutPacked } from './failure-packet.ts';
 import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
@@ -916,8 +916,8 @@ export function extractCaseDeviceEvidence(params: {
   markers?: readonly string[];
   /** Whether a call of the plan types a command into the command line of a device (functions/profile.ts deviceLineOf). */
   deviceLine?: (object: string, method: string) => boolean;
-  /** What the profile of the run gives to the arguments of a call. */
-  roles?: RolesOf;
+  /** The calls by the profile and the policy of the run, for the log names a step by its text in the workbook. */
+  facts?: CallFacts;
 }): DeviceReturnEvidence | null {
   if (!isRecord(params.returnsIndex) || !Array.isArray(params.returnsIndex.jobs)) return null;
 
@@ -1047,7 +1047,7 @@ export function extractCaseDeviceEvidence(params: {
     return tryList(syntaxRejected, 'sr', 'syntax_rejected', () => true) ?? tryList(executionRefused, 'er', 'execution_refused', (er) => er.echo_cut === true);
   };
 
-  const plan = params.priorPlan, seen = plan ? SEEN.get(plan.steps) : undefined, seconds = plan ? stepSeconds(logText, descriptionsOf(plan), seen && params.roles && textsUnder(seen, params.roles)) : new Map<number, number>(), repeated = plan ? placedRuns((plan.isBlocks ? plan.blocks : plan.steps).map((row, at) => ({ command: row.commandText, checks: plan.expects.filter((one) => ('id' in row ? one.output === row.id : one.after === at + 1)).length, cell: 'kind' in row && row.kind === 'SELECT_CELL' })), repeatRuns(logText), beginningMissing(logText)) : new Map<number, RepeatRun>();
+  const plan = params.priorPlan, seen = plan ? SEEN.get(plan.steps) : undefined, seconds = plan ? stepSeconds(logText, descriptionsOf(plan), seen && params.facts && textsUnder(seen, params.facts)) : new Map<number, number>(), repeated = plan ? placedRuns((plan.isBlocks ? plan.blocks : plan.steps).map((row, at) => ({ command: row.commandText, checks: plan.expects.filter((one) => ('id' in row ? one.output === row.id : one.after === at + 1)).length, cell: 'kind' in row && row.kind === 'SELECT_CELL' })), repeatRuns(logText), beginningMissing(logText)) : new Map<number, RepeatRun>();
   for (const [at, row] of (plan ? (plan.isBlocks ? plan.blocks : plan.steps) : []).entries()) {
     // Nothing is looked for where the plan leaves no reply to read: a wait, the line that widens the terminal, a part of a file.
     if (!row.commandText || row.commandText === HOST_WIDTH_LINE || row.sends?.part) continue;
