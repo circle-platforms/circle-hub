@@ -92,7 +92,7 @@ export interface Options {
   writerResult?: (label: string, start: number, written: boolean) => unknown;
   /** What Circle says when it has no subagent of this type: the call is refused, it does not run and fail. */
   refuses?: (agentType: string, label: string) => string | undefined;
-  /** What the reader of two plans of a case answers. Nobody answers unless a test says so. */
+  /** What the reader of a plan answers to the last question before its case ends as a defect of the device. Nobody answers unless a test says so. */
   reader?: (call: { prompt: string; autoid: string }) => unknown;
   attributor?: (call: { prompt: string; autoid: string; run: number; attempt: number; schema: object; maxDurationMs?: number }) => unknown;
   assemble?: (call: { words: string[]; notes: Record<string, unknown> }) => { out: string; code: number } | undefined;
@@ -470,7 +470,7 @@ export async function makeWorld(options: Options = {}) {
       const conclusion = options.attributor?.({ prompt, autoid, run: deviceRuns.n, attempt, schema: opts.schema, maxDurationMs: opts.maxDurationMs });
       return conclusion === undefined ? { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令，命令写法与设备不符', root_cause: '合成的命令在这个版本里没有。', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE, attribution: 'producer_error' } : conclusion;
     }
-    if (opts.agentType === 'case-compile:plan-reader') { started.push(label); assert.ok(opts.schema, 'the answer comes through a schema'); return options.reader?.({ prompt, autoid: autoidOf(Number(label.split(' ')[1])) }) ?? null; }
+    if (opts.agentType === 'case-compile:plan-fault-reader') { started.push(label); assert.ok(opts.schema, 'the answer comes through a schema'); return options.reader?.({ prompt, autoid: autoidOf(Number(label.split(' ')[1])) }) ?? null; }
     const [kind, k] = label.split(' ') as [string, string];
     assert.equal(opts.agentType, kind === '重组' ? 'case-compile:compile-recomposer' : kind === '编写' ? 'case-compile:compile-writer' : 'case-fidelity:fidelity-auditor');
     assert.equal(stageOf(opts.phase!), kind); started.push(label);

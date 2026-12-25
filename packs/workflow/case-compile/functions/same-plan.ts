@@ -104,7 +104,7 @@ export async function planRunsTold(root: string, runs: readonly CaseRun[], own: 
     if (run === here) return `- Run ${n}, ${last ? 'the last one' : 'the one that is told below'}: failed. ${readingsSaid(now)}`;
     if (run.verdict === 'pass') return `- Run ${n}: passed, every check held. Its log: ${run.log}.`;
     const theirs = await readIn(root, plan, run);
-    return `- Run ${n}: failed. ${theirs.join() === now.join() ? 'The same readings as in the last run.' : readingsSaid(theirs) || 'Its readings are not kept.'} Its log: ${run.log}.`;
+    return `- Run ${n}: failed. ${theirs.join() === now.join() ? 'The same readings as in the last run' : readingsSaid(theirs) || 'Its readings are not kept'}. Its log: ${run.log}.`;
   };
   return [`This plan ran ${all.length} times on this build, unchanged: it passed ${passed ? times(passed) : '0 times'} and failed ${times(all.length - passed)}. ${last ? 'The last run' : 'The last one that failed'} is told below.`, ...await Promise.all(all.map((run, n) => line(run, n + 1)))];
 }

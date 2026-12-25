@@ -50,7 +50,10 @@ export async function passedRuns<C extends Case>(state: Rounds & Pick<StateView,
 }
 /** Whether the returns of a round have a row of a case, whatever that says. */
 export const ranIn = async (round: string, c: Pick<Case, 'autoid'>): Promise<boolean> => (await rowsIn(round)).has(c.autoid);
-/** How often a case went to the devices in the rounds behind this one, on the build that the compile is at. */
-export async function sentSince(state: Rounds, c: Pick<Case, 'autoid'>, round: string): Promise<number> { const rounds = await roundsHere(state); return (await Promise.all(rounds.slice(rounds.indexOf(round) + 1).map((one) => ranIn(one, c)))).filter(Boolean).length; }
+/** How often this plan of a case went to the devices in the rounds behind this one, on the build that the compile is at, also where its run came to no verdict. */
+export async function sentSince(state: Rounds, c: Case, round: string, work: string): Promise<number> {
+  const rounds = await roundsHere(state), sent = async (one: string): Promise<boolean> => await ranIn(one, c) && workOf((await planIn(one, c.plan.item, c.plan.index))?.plan) === work;
+  return (await Promise.all(rounds.slice(rounds.indexOf(round) + 1).map(sent))).filter(Boolean).length;
+}
 /** The run with these returns. */
 export const runWith = (c: Case, returns: string): Promise<Run | null> => runIn(dirname(returns), c);

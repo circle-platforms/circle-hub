@@ -5227,6 +5227,15 @@ test('one that somebody closed by hand as a defect runs with the plan of the fai
   assert.deepEqual([byHand.b.stage, byHand.b.again, byHand.written().length], ['writing', undefined, 1]);
 });
 
+// Read by the coordinator of 3.46.0 on 2026-12-25: the rounds in which the later plan had run counted as runs of the older one, and it was not sent again after two failures.
+test('the rounds in which a later plan ran are none of the runs of the older one: it is sent until its third failure ends the case', async () => {
+  const LATER: RanOnce = { sends: 'widget cache on', passes: true }, { b, back, written } = await closedCase([OLD, ...Array<RanOnce>(5).fill(LATER)], BY_HAND, { device_rounds: 1 });
+  await back({});
+  assert.deepEqual([b.stage, b.again !== undefined], ['ready', true]);
+  await back({ noted: false });
+  assert.deepEqual([b.excluded, b.device_defect?.runs, b.device_defect?.failed, written()], [CLOSING.device_defect, 3, 3, []]);
+});
+
 test('where the plan of such a case cannot run the closing stands, nobody writes for it, and the state says what kept it', async () => {
   const problem = { problems: [{ code: 'synthetic_rule', pointer: '/steps/0', message: 'synthetic: a rule that is newer than the plan' }] };
   for (const [closing, more] of [[CLOSED, { gave_up: CLOSED, device_rounds: 3 }], [BY_HAND, { device_defect: { expected: '合成', actual: '合成', repro: '合成', runs: 10, failed: 3, returns: 'returns-1', plan: 'plans-1/01.json' } }]] as const) {

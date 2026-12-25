@@ -188,9 +188,9 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
   assert.deepEqual(shape(world.commands).filter((c) => c !== 'pipeline.ts checkpoint'), [
     'pipeline.ts position', 'open-compile.ts', 'pipeline.ts position', 'download-run.ts', 'download-run.ts', 'pipeline.ts init',
     ...roundShape(['pipeline.ts position', 'pipeline.ts resume', 'pipeline.ts next', 'pipeline.ts next', 'pipeline.ts position']),
-    'task-brief.ts', 'pipeline.ts note', 'pipeline.ts rework',
+    'task-brief.ts', 'pipeline.ts note', 'pipeline.ts plan-fault', 'pipeline.ts rework',
     ...roundShape(['pipeline.ts position', 'pipeline.ts resume', 'pipeline.ts next', 'pipeline.ts position']),
-    'task-brief.ts', 'pipeline.ts note', 'pipeline.ts rework',
+    'task-brief.ts', 'pipeline.ts note', 'pipeline.ts plan-fault', 'pipeline.ts rework',
     ...roundShape(['pipeline.ts position', 'pipeline.ts resume', 'pipeline.ts next', 'pipeline.ts position']),
     'assemble-delivery.ts',
   ]);
@@ -714,7 +714,7 @@ test('a case whose writer names the check that an expected result needs and the 
   compares = true; fields.length = 0;
   assert.deepEqual(await launch(), ['done', Array(3).fill('ready'), [1, 2, 2], '']);
   assert.ok(w.logs.some((line) => line.includes('其中' + casesNamed(1, 2) + ' 需要的检查执行器现在有了')), w.logs.join('\n'));
-  assert.deepEqual([fields.map((field) => Object.keys(field)), [1, 2].map((n) => (caseOf(n) as { lacks?: string }).lacks)], [Array(2).fill(['outcome', 'reason', 'leaves_out']), [undefined, undefined]], 'an executor that has every check leaves the hand-back as it was');
+  assert.deepEqual([fields.map((field) => Object.keys(field)), [1, 2].map((n) => (caseOf(n) as { lacks?: string }).lacks)], [Array(2).fill(['outcome', 'reason']), [undefined, undefined]], 'an executor that has every check leaves the hand-back as it was');
 });
 
 test('a compile of which every case waits for a check of the executor says so, asks a newer pack for it without a writer, and goes on when the executor has it or the user decides otherwise', async () => {
@@ -894,7 +894,7 @@ test('a launch that ends at any command of the failure analyses is followed by o
     assert.deepEqual(analysisAsks(world.started.slice(begun)), ['00', '01', '02'].filter((k) => !recorded.includes(k)), said + ': what was recorded is not sent for again, and nothing twice');
     assert.deepEqual([['00', '01', '02'].map((k) => existsSync(join('notes', k + '.json'))), world.deviceRuns.n], [[true, before, false], 2], said);
   }
-  assert.deepEqual(ends, ['task-brief.ts', 'task-brief.ts', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts checkpoint', 'pipeline.ts rework']);
+  assert.deepEqual(ends, ['task-brief.ts', 'task-brief.ts', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts checkpoint', 'pipeline.ts plan-fault', 'pipeline.ts rework']);
 });
 
 test('failure analysis notes leave out a passage that is not the device\'s, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
@@ -2142,7 +2142,7 @@ test('a pack published anew while a batch is on the devices: its job is waited f
   assert.equal(done.status, 'done', String(done.reason ?? ''));
   assertMatchesWorkflowCommands(w.commands);
   const second = w.commands.slice(mark), waited = second.find((c) => toolOf(c) === 'download-returns.ts')!;
-  assert.deepEqual(beforeRenewal(second), ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'download-returns.ts', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts position']);
+  assert.deepEqual(beforeRenewal(second), ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'download-returns.ts', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts plan-fault']);
   assert.deepEqual([word(waited, '--run'), word(waited, '--out')], ['run_01mergemergemergemerge02', 'returns-1-b2']);
   assert.deepEqual(w.started.slice(begun).map((label) => label.split(' ').slice(0, 2).join(' ')), ['失败分析 01', '编写 01'], 'the two cases that did not fail go on with their plans');
   assert.match(writersBriefs(w.pipelineCalls.slice(briefs))[0]!, /--prior-returns returns-1-b2 --prior-notes notes/);
@@ -2175,7 +2175,7 @@ test('what a launch with a newer pack finds of the batch that went to the device
     updated = true;
     const mark = w.commands.length, begun = w.started.length, sent = w.resubmits.length, done = await w.run(startArgs());
     assert.equal(done.status, 'done', way.name + ': ' + String(done.reason));
-    const analysed = [...(way.used ? ['task-brief.ts', 'pipeline.ts note'] : []), 'pipeline.ts position'];
+    const analysed = way.used ? ['task-brief.ts', 'pipeline.ts note', 'pipeline.ts plan-fault'] : [];
     assert.deepEqual(beforeRenewal(w.commands.slice(mark)), ['pipeline.ts position', 'pipeline.ts inputs', ...(way.reads ? ['download-returns.ts', 'pipeline.ts position'] : []), ...analysed], way.name);
     assert.deepEqual(w.started.slice(begun).filter((label) => label.startsWith('编写 ')).map((label) => label.slice(0, 5)), way.used ? ['编写 01'] : [], way.name);
     assert.equal(w.resubmits.length, sent, way.name + ': the renewal hands nothing of the old round in again');
@@ -2216,7 +2216,7 @@ test('while the job is known to be at work the compile is not renewed without it
     launch = 3; mark = w.commands.length;
     const done = await w.run(startArgs());
     assert.equal(done.status, 'done', name + ': ' + String(done.reason));
-    assert.deepEqual(beforeRenewal(w.commands.slice(mark)).slice(-5), ['download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts position'], name);
+    assert.deepEqual(beforeRenewal(w.commands.slice(mark)).slice(-5), ['download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts plan-fault'], name);
   }
 });
 
@@ -2247,7 +2247,7 @@ test('a launch that ended while the plans of a merge were handed in left a job w
   const mark = w.commands.length, briefs = w.pipelineCalls.length, done = await w.run(startArgs());
   assert.equal(done.status, 'done', String(done.reason ?? ''));
   const second = w.commands.slice(mark);
-  assert.deepEqual(beforeRenewal(second), ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts position']);
+  assert.deepEqual(beforeRenewal(second), ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts plan-fault']);
   assert.equal(word(second.find((c) => toolOf(c) === 'download-returns.ts')!, '--run'), MERGE_RUN);
   assert.match(writersBriefs(w.pipelineCalls.slice(briefs))[0]!, /--prior-returns returns-1 --prior-notes notes/);
 });
@@ -2270,7 +2270,7 @@ test('a launch with a newer pack that ends at any command before the compile is 
     assert.deepEqual([existsSync('returns-1'), existsSync('returns-2'), w.deviceRuns.n, readJson('pipeline.json').renewed], [true, false, 3, 1], said);
     assert.match(writersBriefs(w.pipelineCalls.slice(briefs))[0]!, /--prior-returns returns-1 --prior-notes notes/, said);
   }
-  assert.deepEqual(ends, ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts position', 'pipeline.ts renew']);
+  assert.deepEqual(ends, ['pipeline.ts position', 'pipeline.ts inputs', 'download-returns.ts', 'download-returns.ts', 'pipeline.ts position', 'task-brief.ts', 'pipeline.ts note', 'pipeline.ts plan-fault', 'pipeline.ts renew']);
 });
 
 test('a user who stops the compile while a launch with a newer pack waits for the devices gets the answer of any stop: the job on the devices is named, the booking stays, and nothing was renewed', async (t) => {
@@ -2656,90 +2656,86 @@ test('the last reply says by role how many subagents of the launch handed back n
 });
 
 /**
- * The device fails case 1 at one place whenever its plan comes there (`fails`, by how often it did), and the second writer of the case goes around the place. The analyses lay it on the device, and each has the lines that show the function in force:
- * the task of an analysis is not written in this world, so what names them is put into the note, unless `asked` says that nobody asked for them. A plan run has a command tree that knows none of these commands, unless `tree` says that it has none.
+ * The device fails the first plan of case 1 at one place (`fails`, by how often that plan ran), and a second writer of the case leaves out what it fails at. The analyses lay it on the device, and each has the lines that show the function at work: the task of
+ * an analysis is not written in this world, so what names them is put into the note, unless `asked` says that nobody asked for them. `same`: each writer hands in the plan that he was given. A plan run has a command tree that knows none of these commands. Whoever reads the plan finds no fault in it, unless
+ * `reader` says otherwise.
  */
-async function atPlace(fails: (nth: number) => boolean, options: Options & { tree?: false; asked?: false } = {}): Promise<World> {
+async function atPlace(fails: (nth: number) => boolean, options: Options & { asked?: () => boolean; same?: true } = {}): Promise<World> {
   let came = 0, last = { sent: [] as string[], fails: false };
   const planOf = (sent: string[]): string => JSON.stringify({ item: 'doc:01', handling: 'handled', slots: { plan: [{ text: '合成计划', data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [...sent.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line], keywords: {} })), { object: 'dut0', method: 'cmd', args: ['show widget'], keywords: {} }], expects: [{ after: sent.length + 1, text: 'state up' }] } }] } });
   const complete = (): void => {
     for (const file of readdirSync('.', { recursive: true }).map(String)) {
       const name = file.split('/').slice(-2).join('/');
-      if (name === 'notes/01.json' && options.asked !== false) { const note = readJson(file), found = note.cases?.[autoidOf(1)]?.defect_candidate; if (found && found.in_force === undefined) { found.in_force = 'widget is on'; writeFileSync(file, JSON.stringify(note)); } }
-      if (name === 'plan-run/run.json' && options.tree !== false) {
+      if (name === 'notes/01.json' && options.asked?.() !== false) { const note = readJson(file), found = note.cases?.[autoidOf(1)]?.defect_candidate; if (found && found.in_force === undefined) { found.in_force = 'widget is on'; writeFileSync(file, JSON.stringify(note)); } }
+      if (name === 'plan-run/run.json') {
         const run = readJson(file), nodes = join(dirname(file), 'knowledge', 'nodes.jsonl');
         if (run.command_policy === undefined) { writeFileSync(file, JSON.stringify({ ...run, command_policy: { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [], configuration_access: ['config'] } })); writeFileSync(nodes, [{ schema: 'run-knowledge@1', run: run.run, root: run.root, nodes: 1 }, { path: '/commands', children: [], entries: [] }].map((row) => JSON.stringify(row)).join('\n') + '\n'); }
       }
     }
   };
   return makeWorld({ cases: 3, quoted: { author: '打开窗口', root: 'a'.repeat(64), entries: [] }, ...options, writerResult: () => ({ outcome: 'written', reason: '' }),
-    writes: (label, start) => { if (!label.startsWith('编写 01')) return true; mkdirSync(join('cases', '01', 'plan'), { recursive: true }); writeFileSync(join('cases', '01', 'plan', '01.json'), planOf(start === 1 ? ['widget on'] : ['widget cache on', 'widget on'])); return false; },
+    writes: (label, start) => { if (!label.startsWith('编写 01')) return true; mkdirSync(join('cases', '01', 'plan'), { recursive: true }); writeFileSync(join('cases', '01', 'plan', '01.json'), planOf(start === 1 || options.same ? ['widget on'] : ['widget cache on', 'widget on'])); return false; },
     verdict: (_run, autoid, plan) => { if (autoid !== autoidOf(1)) return 'pass'; const sent = JSON.parse(plan).slots.plan[0].data.steps.slice(0, -1).map((step: { args: string[] }) => step.args[0]); last = { sent, fails: sent.length === 1 && fails(++came) }; return last.fails ? 'fail' : 'pass'; },
     says: (autoid) => { if (autoid !== autoidOf(1)) return undefined; const check = last.fails ? '#### Fail Num 1: fail to find' : '#### Success Num 1: successed to find', n = last.sent.length; return [...last.sent.flatMap((line, at) => [`#######   step${at + 2}: `, `192.0.2.70 - sends command in config: ${line}`]), `#######   step${n + 2}: `, '192.0.2.70 - sends command in enable: show widget', `${check} state up in : `, 'show widget', 'widget is on', last.fails ? 'state down' : 'state up', 'DUT#', `################# The failed check point num:   ${last.fails ? 1 : 0}   ####`, `${check}: state up`].map((line) => `2026-12-25 08:00:00 ${line}`).join('\n'); },
     attributor: (call) => options.attributor?.(call) ?? { judged: '未通过（模型的判断，未经确认）', cause: '合成', root_cause: '设备收下了配置，但状态没有变。', remedy: '合成', attribution: 'target_side', evidence: 'state down', defect_candidate: { repro: '打开窗口后查看。', expected: '合成', actual: 'state down' } },
-    reader: options.reader ?? (() => ({ verdict: 'no_longer_tested', step: 'step 1', quote: 'widget cache on', reason: '后一份先打开了缓存。' })),
+    reader: options.reader ?? (() => ({ step: null, lines: [], why: 'synthetic: the author asks for the state', root_cause: '' })),
     intercept: (tool, argv, count) => { complete(); return options.intercept?.(tool, argv, count); } });
 }
 const sentFor = (w: World, kind: string): number => w.started.filter((label) => label.startsWith(kind + ' 01')).length;
 
-test('a later plan that two readers find to go around the place puts the plan back that the device failed: it runs again without a writer, ends as a defect of the device with its third failure, and where it passes the later plan is delivered', async () => {
+test('a failure that the analysis lays on the device sends the same plan out again without a writer: with the third at the check the case is a defect of the device, and where the four runs behind it pass it has passed', async () => {
   const w = await atPlace(() => true), done = await w.run(startArgs()), at = (words: string): number => w.logs.findIndex((line) => line.includes(words));
   assertMatchesWorkflowCommands(w.commands);
-  assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w), sentFor(w, '编写'), sentFor(w, '比较'), sentFor(w, '失败分析')], ['done', CLOSING.device_defect, ['012', '1', '1', '1', '02'], 2, 2, 1], 'the runs that confirm are compared by the program, and nobody analyses them: ' + String(done.reason ?? ''));
-  assert.ok(at('正在比较前后两份自动化用例：比较完 0 条，共 1 条') < at('1 条后来通过的自动化用例绕开了设备出错的地方，换回原来没有通过的那一份再执行，不重新编写（' + casesNamed(1)) && at('不重新编写') < at('1 条是设备缺陷，不再执行（' + casesNamed(1)), w.logs.join('\n'));
-  // Every failure that comes after the first one says something of the device only where it comes at the same place again.
-  const passes = await atPlace((nth) => nth === 1), over = await passes.run(startArgs());
-  assert.deepEqual([over.status, caseOf(1).stage, workbooks(passes), sentFor(passes, '编写'), readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8').includes('widget cache on')], ['done', 'ready', ['012', '1', '1', '012'], 2, true], String(over.reason ?? ''));
-  assert.ok(passes.logs.some((line) => line.includes('1 条原来的自动化用例再执行以后，没有确认是设备缺陷，仍用后来通过的那一份（' + casesNamed(1))), passes.logs.join('\n'));
-  // Without a command tree nobody can say whether the plan that failed lacks a switch: the case can end by no answer, and nobody is asked.
-  const blind = await atPlace(() => true, { tree: false }), unseen = await blind.run(startArgs());
-  assert.deepEqual([unseen.status, caseOf(1).stage, workbooks(blind), sentFor(blind, '比较')], ['done', 'ready', ['012', '1', '012'], 0], String(unseen.reason ?? ''));
-  // One of the two finds the place still tested: the case has passed.
-  let asked = 0;
-  const split = await atPlace(() => true, { reader: () => ({ verdict: ++asked === 1 ? 'no_longer_tested' : 'still_tested', step: 'step 1', quote: 'widget cache on', reason: '合成' }) }), kept = await split.run(startArgs());
-  assert.deepEqual([kept.status, caseOf(1).stage, workbooks(split), sentFor(split, '比较')], ['done', 'ready', ['012', '1', '012'], 2], String(kept.reason ?? ''));
+  assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w), sentFor(w, '编写'), sentFor(w, '失败分析'), sentFor(w, '复查')], ['done', CLOSING.device_defect, ['012', '1', '1', '02'], 1, 1, 1], 'the program counts the runs behind the finding, and nobody analyses them: ' + String(done.reason ?? ''));
+  assert.ok(at('1 条的失败分析认为是设备的问题：用同一份自动化用例再执行，看设备是不是还这样（' + casesNamed(1)) < at('正在检查自动化用例本身有没有错：检查完 0 条，共 1 条') && at('正在检查自动化用例本身有没有错') < at('1 条是设备缺陷，不再执行（' + casesNamed(1)), w.logs.join('\n'));
+  const once = await atPlace((nth) => nth === 1), over = await once.run(startArgs());
+  assert.deepEqual([over.status, caseOf(1).stage, workbooks(once), sentFor(once, '编写'), sentFor(once, '复查')], ['done', 'ready', ['012', '1', '1', '1', '1', '012'], 1, 0], String(over.reason ?? ''));
+  assert.ok(once.logs.some((line) => line.includes('1 条再执行以后没有再出现那个问题，按通过计（' + casesNamed(1))), once.logs.join('\n'));
+  // It comes and goes.
+  const some = await atPlace((nth) => nth === 1 || nth === 3), ended = await some.run(startArgs());
+  assert.deepEqual([ended.status, caseOf(1).excluded, (caseOf(1) as { device_defect?: object }).device_defect, workbooks(some), sentFor(some, '编写')], ['done', CLOSING.device_defect, { expected: '合成', actual: 'state down', in_force: 'widget is on', repro: '打开窗口后查看。', runs: 5, failed: 2, returns: 'returns-1', plan: join('plans-1', '01.json'), not_compared: true }, ['012', '1', '1', '1', '1', '02'], 1], String(ended.reason ?? ''));
 });
 
-test('a renewal asks an older analysis for the lines that show the function at work and for nothing else, and what hangs on them goes on from there', async () => {
-  for (const seen of [true, false]) {
-    let updated = false;
-    const asked: Array<{ prompt: string; schema: { required: string[] } }> = [], logOf = (argv: string[]): string => argv[argv.indexOf('--brief') + 1]!;
-    const w = await atPlace(() => true, { asked: false, inputs: () => (updated && !readJson('pipeline.json').renewed ? { changed: ['pack'] } : undefined),
-      // The task of an analysis lays the numbered output of the run beside it.
-      intercept: (tool, argv) => { if (tool === 'task-brief.ts' && argv.includes('attribution')) { const log = logOf(argv), text = readFileSync(log, 'utf8'), n = text.split('\n').length, file = argv[argv.indexOf('--out') + 1]!.replace(/\.json$/, '.packet.json'); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify({ schema: 'failure-packet@1', excerpts: [{ id: 'log', kind: 'verbatim', source: { file: log, sha256: '', lines: n }, from_line: 1, to_line: n, text }] })); } return undefined; },
-      attributor: ({ prompt, schema }) => {
-        if (!updated) return undefined;
-        const at = readFileSync(join('returns-1', readJson(join('returns-1', 'index.json')).jobs[0].rows.find((row: { item: string }) => row.item === autoidOf(1)).log), 'utf8').split('\n').findIndex((line) => line.includes('widget is on')) + 1, nth = asked.push({ prompt, schema: schema as (typeof asked)[number]['schema'] });
-        return { in_force: seen ? { excerpt: 'log', from_line: nth === 1 ? 2 : at, to_line: nth === 1 ? 2 : at } : null };
-      } });
-    assert.equal((await w.run(startArgs())).status, 'done');
-    const file = join('notes', '01.json'), before = readFileSync(file, 'utf8');
-    assert.deepEqual([caseOf(1).stage, sentFor(w, '比较')], ['ready', 0], 'it passed later, and nothing shows what the first run was worth');
-    updated = true;
-    const lines = w.logs.length, done = await w.run(startArgs());
-    assert.equal(done.status, 'done', String(done.reason ?? ''));
-    assertMatchesWorkflowCommands(w.commands);
-    // The first answer names the line of a command, and is asked for once more with the reason.
-    assert.deepEqual(asked.map(({ schema }) => schema.required), Array(seen ? 2 : 1).fill(['in_force']));
-    assert.match(asked[0]!.prompt, /The analysis stands as it is:\n\{\n "cause": "合成",\n "expected": "合成",\n "actual": "state down",\n "repro": "打开窗口后查看。"\n\}[\s\S]*Hand back in_force alone\./);
-    if (seen) assert.match(asked[1]!.prompt, /The in_force that was handed in was not taken: lines 2-2 of log are the executor's own/);
-    const kept = JSON.stringify(seen ? '2026-12-25 08:00:00 widget is on' : null);
-    assert.equal(readFileSync(file, 'utf8'), before.replace(/("actual": "state down")/, (one) => one + ',\n        "in_force": ' + kept));
-    assert.ok(w.logs.slice(lines).some((line) => line.startsWith('以前的失败分析已补充：1 条里 ' + (seen ? 1 : 0) + ' 条有证明功能起了作用的设备输出')), w.logs.slice(lines).join('\n'));
-    // Now two readers are asked, and the plan that failed runs until its third failure. Without such lines the case stands as it passed.
-    assert.deepEqual([caseOf(1).excluded, sentFor(w, '比较'), sentFor(w, '编写')], [seen ? CLOSING.device_defect : undefined, seen ? 2 : 0, 2]);
-  }
+test('whoever finds a fault in the plan before the case ends sends it to a writer, and where nobody answers in two calls the case ends without that', async () => {
+  const prompts: string[] = [], w = await atPlace(() => true, { reader: ({ prompt }) => { prompts.push(prompt); return { step: '1', lines: ['widget on'], why: 'synthetic: it is set too late', root_cause: '设置下发得太晚。' }; } }), done = await w.run(startArgs());
+  assert.deepEqual([done.status, caseOf(1).stage, workbooks(w), sentFor(w, '编写'), sentFor(w, '失败分析'), prompts.length], ['done', 'ready', ['012', '1', '1', '1', '012'], 2, 1, 1], String(done.reason ?? ''));
+  assert.match(prompts[0]!, /^派发提示 plan-fault \d+\n\nHand the task back with structured_output/);
+  assert.ok(w.logs.some((line) => line.includes(casesNamed(1) + ' 的自动化用例本身有错，不算设备缺陷')), w.logs.join('\n'));
+  const silent = await atPlace(() => true, { reader: () => null }), ended = await silent.run(startArgs());
+  assert.deepEqual([ended.status, caseOf(1).excluded, (caseOf(1) as { device_defect?: { not_read?: true } }).device_defect?.not_read, sentFor(silent, '复查'), workbooks(silent)], ['done', CLOSING.device_defect, true, 2, ['012', '1', '1', '02']], String(ended.reason ?? ''));
 });
 
-test('a launch that ends at any command from the comparison to the run that confirms is followed by one that comes to the same end', async () => {
+test('a launch that ends at any command behind the first failure is followed by one that comes to the same end, with one writer and one analysis in all', async () => {
   const ends: string[] = [];
-  for (let at = 1; ends.at(-1) !== 'open-merge.ts'; at++) {
+  for (let at = 1; ends.at(-1) !== 'assemble-delivery.ts'; at++) {
     let seen = 0, off = false;
-    const w = await atPlace(() => true, { intercept: (tool, argv) => { const said = tool + (tool === 'pipeline.ts' ? ' ' + argv[0] : ''); if (said === 'pipeline.ts compare' || seen > 0) off ||= ++seen === at; if (off) ends[at - 1] ??= said; return off ? Promise.reject(new Error('合成：客户端停下了')) : undefined; } });
+    const w = await atPlace(() => true, { intercept: (tool, argv) => { const said = tool + (tool === 'pipeline.ts' ? ' ' + argv[0] : ''); if (said === 'pipeline.ts rework' || seen > 0) off ||= ++seen === at; if (off) ends[at - 1] ??= said; return off ? Promise.reject(new Error('合成：客户端停下了')) : undefined; } });
     assert.equal((await w.run(startArgs())).status, 'stopped');
     off = false; seen = -100_000;
     const said = 'ended at ' + at + ', ' + ends[at - 1], done = await w.run(startArgs());
-    assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w), sentFor(w, '编写')], ['done', CLOSING.device_defect, ['012', '1', '1', '1', '02'], 2], said + ': ' + String(done.reason ?? ''));
+    assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w), sentFor(w, '编写'), sentFor(w, '失败分析')], ['done', CLOSING.device_defect, ['012', '1', '1', '02'], 1, 1], said + ': ' + String(done.reason ?? ''));
   }
-  for (const command of ['pipeline.ts compare', 'pipeline.ts rework', 'pipeline.ts position', 'pipeline.ts collect']) assert.ok(ends.includes(command), command + ' is not among ' + ends.join(', '));
+  for (const command of ['pipeline.ts rework', 'pipeline.ts position', 'pipeline.ts collect', 'pipeline.ts plan-fault']) assert.ok(ends.includes(command), command + ' is not among ' + ends.join(', '));
+});
+
+test('under a newer pack the plan of a case that had ended without a solution after such analyses runs once more without a writer, and with what the new analysis asks for the older failures count too', async () => {
+  let updated = false;
+  // The version before did not ask what shows the function at work, so each failure went to a writer, who had nothing else to hand in.
+  const w = await atPlace(() => true, { same: true, asked: () => updated, inputs: () => (updated && !readJson('pipeline.json').renewed ? { changed: ['pack'] } : undefined) });
+  assert.equal((await w.run(startArgs())).status, 'done');
+  assert.deepEqual([caseOf(1).excluded, workbooks(w), sentFor(w, '编写')], ['模型未找到解决方案：测试执行 3 轮仍未通过（最后一轮判定：未通过）', ['012', '1', '1', '02'], 3]);
+  updated = true;
+  const lines = w.logs.length, done = await w.run(startArgs());
+  assertMatchesWorkflowCommands(w.commands);
+  assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w).slice(4), sentFor(w, '编写'), sentFor(w, '复查')], ['done', CLOSING.device_defect, ['1', '02'], 3, 1], String(done.reason ?? ''));
+  assert.ok(w.logs.slice(lines).some((line) => line.includes('；1 条的失败分析认为是设备的问题，用原来那一份自动化用例再执行（' + casesNamed(1) + '）')), w.logs.slice(lines).join('\n'));
+});
+
+test('a pack that is published while a plan runs again as it is changes nothing of that: what is back counts, and no writer or analyst is sent', async () => {
+  let updated = false, off = false;
+  const w: World = await atPlace(() => true, { inputs: () => (updated && !readJson('pipeline.json').renewed ? { changed: ['pack'] } : undefined), intercept: (tool, argv) => { off ||= !updated && tool === 'pipeline.ts' && argv[0] === 'rework' && w.deviceRuns.n === 2; return off && !updated ? Promise.reject(new Error('合成：客户端停下了')) : undefined; } });
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  updated = true;
+  const done = await w.run(startArgs());
+  assert.deepEqual([done.status, readJson('pipeline.json').renewed !== undefined, caseOf(1).excluded, workbooks(w), sentFor(w, '编写'), sentFor(w, '失败分析')], ['done', true, CLOSING.device_defect, ['012', '1', '1', '02'], 1, 1], String(done.reason ?? ''));
 });

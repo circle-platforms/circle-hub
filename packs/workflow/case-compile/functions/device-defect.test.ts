@@ -100,6 +100,13 @@ test('an analysis without all three quotes starts nothing; behind a plan that ra
   assert.equal((await said(t, OLD, AGAIN))!.at(-1), 'as_ever', 'it failed again, and the new analysis never came');
 });
 
+test('what another plan of the case did in between is none of the runs of this one, however many rounds that took', async (t) => {
+  const OLD: Round = { ...DOWN, finding: {} }, OTHER: Round = { ...UP, sends: ['widget cache on', 'widget on'] };
+  assert.deepEqual(await said(t, OLD, ...Array<Round>(5).fill(OTHER), DOWN), [2, 2, 1, 1, 'failed', 'again']);
+  assert.deepEqual(await said(t, OLD, ...Array<Round>(5).fill(OTHER), DOWN, AGAIN), [3, 3, 2, 2, 'failed', 'defect']);
+  assert.deepEqual((await said(t, DOWN, { ...OTHER, verdict: 'inconc' }, { ...AGAIN, verdict: 'inconc' }, UP))!.slice(3, 4), [2], 'of the two runs without a verdict that of the same plan is one of its runs');
+});
+
 const COUNT: Count = { defect: { expected: '', actual: '', repro: '', runs: 1, failed: 1, returns: '', plan: '' }, complete: true, outside: true, failures: 1, behind: 0, sent: 0, work: '', last: 'failed' }, PASSED = {} as Count['passed'];
 const next = (failed: number, more: Partial<Count>) => nextOf({ ...COUNT, failures: failed, ...more, defect: { ...COUNT.defect, failed } });
 test('three failures at one check end the case; with fewer at most four runs count behind the finding, and no plan is sent more than eight times in all', () => {

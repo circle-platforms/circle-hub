@@ -2201,7 +2201,7 @@ test('finalNotes says what kept a case from a result where no analysis does: wha
   try {
     const c = (n: number, extra: Record<string, unknown> = {}) => ({ k: '0' + n, autoid: CASES[n]!, title: `合成用例 0${n}`, recompose: { index: '0' + n, item: 'n/r0' + n }, plan: { index: '0' + n, item: 'doc:0' + n }, stage: 'excluded', excluded: '合成：不放进编译', attempts: { recompose: 1, write: 1 }, ...extra });
     const back = async (dir: string, rows: object[]) => { await mkdir(dir, { recursive: true }); await writeFile(join(dir, 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows }] })); };
-    const plan = async (dir: string, n: number, line: string) => { await mkdir(join(dir, 'plans-1'), { recursive: true }); await writeFile(join(dir, 'plans-1', `0${n}.json`), JSON.stringify({ item: 'doc:0' + n, slots: { plan: [{ data: { steps: [line] } }] } })); };
+    const plan = async (dir: string, n: number, line: string) => { await mkdir(join(dir, 'plans-1'), { recursive: true }); await writeFile(join(dir, 'plans-1', `0${n}.json`), JSON.stringify({ item: 'doc:0' + n, slots: { plan: [{ data: { steps: [{ object: 'dut0', method: 'cmd_config', args: [line], keywords: {} }] } }] } })); };
     await writeFile('open-compile.json', JSON.stringify({}));
     await writeFile('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: join('rework-1', 'plan-run'), open: 'open-compile.json', plan_history: [{ run: PLAN1, dir: 'plan-run' }], cases: [c(0), c(1), c(2), c(3)] }));
     await writeFile('diag.txt', '合成：执行器的诊断');

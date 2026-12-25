@@ -114,7 +114,7 @@ export async function countOf(state: State, c: Case, of?: string): Promise<Count
   const failed = at(check), outside = failed.some((one) => !seen[one]!.run.delivery), first = laid.find((one) => one.checks.includes(check))!.n, passed = seen.filter((_, one) => said[one] === 'passed'), { returns, plan } = seen[n]!.run;
   return {
     defect: { expected: finding.expected, actual: finding.actual, ...(holds(finding) ? { in_force: finding.in_force } : {}), repro: finding.repro, runs: counts(0), failed: failed.length, returns, plan },
-    complete: holds(finding), outside, failures: said.filter((one) => one === 'failed').length, behind: counts((outside ? first : failed.at(-1) ?? first) + 1), sent: await sentSince(state, c, seen[first]!.run.round), ...(passed.length ? { passed: passed.at(-1)!.run } : {}), work: work!, last: said.at(-1)!,
+    complete: holds(finding), outside, failures: said.filter((one) => one === 'failed').length, behind: counts((outside ? first : failed.at(-1) ?? first) + 1), sent: await sentSince(state, c, seen[first]!.run.round, work!), ...(passed.length ? { passed: passed.at(-1)!.run } : {}), work: work!, last: said.at(-1)!,
   };
 }
 /**

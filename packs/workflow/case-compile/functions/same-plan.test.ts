@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { CaseRun } from './device-runs.ts';
-import { inItsPlace, passesOfFailedPlans, runsOfThisPlan, workOf } from './same-plan.ts';
+import { inItsPlace, passesOfFailedPlans, planRunsTold, runsOfThisPlan, workOf } from './same-plan.ts';
 
 const PLAN = (line: string, judged?: string) => ({ item: 'doc:1', slots: { plan: [{ data: { steps: [{ object: 'o', method: 'm', args: [line], keywords: {} }], ...(judged ? { fidelity: { judged } } : {}) } }] } });
 /** The rounds of a compile, each with the plan the case ran with and how it ended. */
@@ -70,6 +70,22 @@ test('the analysis of a failed run is told how often the very plan has run on th
     '- This run: failed. step 2, "SUM BYTES=12;": not there; the output has "SUM BYTES=0;"',
     '- rework-2: failed. step 2, "SUM BYTES=12;": not there; step 2, absence of "fault": it is there', '- rework-1: passed, every check held.', '- the first round: failed. The same readings as in this run.']);
   assert.deepEqual([await ask(join('rework-3', 'returns-1')), await ask(join('rework-9', 'returns-1'))], [[title, 'This very plan has come to a verdict once on this build, in this run.'], []]);
+  // Whoever is asked the last question on a plan has them in the order of time, each with its log.
+  const told = (ran: string) => planRunsTold(root, runs, new Set(['a', 'doc:1']), ran);
+  assert.deepEqual(await told(join('rework-5', 'returns-1')), ['This plan ran 4 times on this build, unchanged: it passed once and failed 3 times. The last run is told below.',
+    `- Run 1: failed. The same readings as in the last run. Its log: ${join('returns-1', 'job', 'a.txt')}.`, `- Run 2: passed, every check held. Its log: ${join('rework-1', 'returns-1', 'job', 'a.txt')}.`,
+    `- Run 3: failed. step 2, "SUM BYTES=12;": not there; step 2, absence of "fault": it is there. Its log: ${join('rework-2', 'returns-1', 'job', 'a.txt')}.`, '- Run 4, the last one: failed. step 2, "SUM BYTES=12;": not there; the output has "SUM BYTES=0;"']);
+  assert.match((await told('returns-1'))[0]!, /The last one that failed is told below\.$/);
+  assert.deepEqual(await told(join('rework-3', 'returns-1')), ['This plan ran once on this build. The run is told below.']);
   // What stands in the place of a text is shown only where a good part of it is there.
   assert.deepEqual([inItsPlace('SUM BYTES=12;', ['x SUM BYTES=0;, rows']), inItsPlace('SUM BYTES=12;', ['SUM of all']), inItsPlace('state', ['stage'])], ['SUM BYTES=0;', '', '']);
+});
+
+test('two plans are the same where the calls, the texts for the hosts and the checks of their writers are, whatever the sentences beside them say and whatever the program has added', () => {
+  const step = (line: string, more: object = {}) => ({ object: 'dut0', method: 'cmd', args: [line], keywords: {}, ...more }), plan = (steps: object[], expects: object[], more: object = {}) => workOf({ item: 'doc:1', slots: { plan: [{ data: { steps, expects, ...more } }] } });
+  const own = plan([step('widget on'), step('show widget')], [{ after: 2, text: 'up' }]);
+  assert.notEqual(own, null);
+  assert.equal(plan([step('widget on', { description: '打开窗口' }), step('show widget'), step('no widget', { cleanup: true })], [{ after: 2, text: 'up', rationale: '合成说明' }], { fidelity: { judged: 'x' } }), own);
+  const others = [plan([step('widget on'), step('show widget', { keywords: { timeout: 30 } })], [{ after: 2, text: 'up' }]), plan([step('widget on'), { object: 'time', method: 'sleep', args: [3], keywords: {} }, step('show widget')], [{ after: 3, text: 'up' }]), plan([step('widget on'), step('show widget')], [{ after: 2, text: 'up', count: 2 }]), plan([step('widget on'), step('show widget')], [{ after: 1, text: 'up' }]), plan([step('widget on', { object: 'dut1' }), step('show widget')], [{ after: 2, text: 'up' }])];
+  assert.deepEqual(others.map((one) => one === null || one === own), Array(others.length).fill(false), 'another time to wait, a wait, a count, another step to check, another device');
 });
