@@ -264,7 +264,6 @@ test('without a declared policy no inverse is stated; without a record there is 
 
 test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains inject bounds/refs while compile-writer logs 0 greps and 0 raw manual/commands reads', async () => {
   const { renderAgentDefinition, SUBAGENT_ROLES } = await import('../functions/subagent-roles.ts');
-  const { WRITER_TOOLS } = await import('./case-writers/extension.ts');
   const { writeTaskBrief } = await import('./task-brief.ts');
   const { main: cmdLookupMain } = await import('../../../skill/command-tools/tools/cmd-lookup.ts');
   const { buildSingleCaseStructuredBrief, loadRunStructuredContext } = authoringBriefTool;
@@ -284,8 +283,8 @@ test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains 
   assert.ok(!('local_corpus' in compiled.materials.commands_and_manual) && compiled.materials.commands_and_manual.named_commands.find((c) => c.words === 'widget sync to')?.value_domains?.[0]?.reference === domainRef);
 
   const role = SUBAGENT_ROLES.find((r) => r.key === 'plan')!, writerTools = new Set(role.tools);
-  // The writer of the extension has the brief alone; the one of the compile looks a section of the manual up by the command that its task prints.
-  assert.ok(!(WRITER_TOOLS as readonly string[]).includes('grep') && !/knowledge\/(?:manual|commands)\.txt/.test(renderAgentDefinition(role)));
+  // The writer looks a section of the manual up by the command that its task prints.
+  assert.ok(!/knowledge\/(?:manual|commands)\.txt/.test(renderAgentDefinition(role)));
   const recordedCalls: Array<{ tool: string; target?: string }> = [];
   const callWriterTool = async (tool: string, args: Record<string, string>) => {
     assert.ok(writerTools.has(tool));

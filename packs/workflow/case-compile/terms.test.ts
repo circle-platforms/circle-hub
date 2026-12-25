@@ -35,7 +35,6 @@ const KEPT: ReadonlyArray<readonly [path: string, what: string, why: string]> = 
   ['functions/step-text.ts', 'QUOTES', 'the quotation marks that a plan of an earlier release has'],
   ['functions/subagent-roles.ts', '保真核对', 'a name of the stage that the task tool takes from its caller'],
   ['tools/task-brief.ts', '保真核对', 'the usage lists the names that the tool takes'],
-  ['tools/case-writers/extension.ts', '返工的规矩', 'the task of a writer, which a model alone reads: it is to be written in English, not in other Chinese words'],
   ['../../skill/case-fidelity/functions/modules/fidelity-audit/core.ts', 'AUDIT_RULES_V2', 'the digest of a scenario-fidelity-brief@2 in a recorded submission is worked out from these very words'],
   ['../../skill/case-fidelity/functions/modules/fidelity-audit/core.ts', 'POLICY_V2', 'the same digest'],
   ['../../skill/case-fidelity/functions/modules/fidelity-audit/core.ts', 'digestV2', 'the same digest'],

@@ -1074,8 +1074,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "3b9fe1e7d03fe7cf15dbd29d8ce792ef5d9de59a1aad5c4751a82aaa18ea97dc",
-      "size": 27437
+      "sha256": "d88faded8c1458660690c1f24b501633935d181c72f745f5d9a1b15ad273cb90",
+      "size": 24799
     },
     {
       "path": "functions/subject.ts",
@@ -1551,16 +1551,6 @@
       "path": "tools/authoring-brief.ts",
       "sha256": "d57e944cd3d1bebff7743dcc914cadc06ba712f83ad709041dcd8f37dc26365d",
       "size": 32972
-    },
-    {
-      "path": "tools/case-writers/extension.json",
-      "sha256": "3a432b670052afe66e4d7839c0d5852567669b16e6a4675264789412eaeb078f",
-      "size": 157
-    },
-    {
-      "path": "tools/case-writers/extension.ts",
-      "sha256": "37c6e243bbd8fdbb3f174454f1cb2002f669342073a2cf6a4b15e5bea68d9faa",
-      "size": 25072
     },
     {
       "path": "tools/check-plan.cli.json",

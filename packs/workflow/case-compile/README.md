@@ -194,12 +194,12 @@
 | `assemble-delivery.ts` | 汇总一个编译范围。`--keep-input yes` 留存报告输入及摘要 |
 | `assemble-scopes.ts` | 核对各编译范围交付的执行依据，组装最终目录并处理预订 |
 
-子代理角色（`agents/*.md`，其中检查自动化用例本身有没有错的 `plan-fault-reader` 写在 `functions/plan-fault.ts`）与独立扩展的编写提示（`tools/case-writers/extension.ts` 内的 `CASE_PLAN_WRITER_SPEC` 区块）均由 `functions/subagent-roles.ts` 统一生成并由 `pack-files.ts` 校验一致；分块结构 schema 由 `testing/gen-block-schema.ts` 生成，子包 `recompose/`（用例重组）、`authority/`（重组规范基线）、`adjudicate/`（重组分歧裁定）、`review/`（编译判据独立复核）的共享规则与 schema 由 `testing/gen-recompose.ts` / `testing/gen-block-schema.ts` 同步并接入 `pack-files.ts`；内嵌 skill 副本在 `functions/generated/skills/`，由 `npm run gen:contracts` 生成。
+子代理角色（`agents/*.md`，其中检查自动化用例本身有没有错的 `plan-fault-reader` 写在 `functions/plan-fault.ts`）由 `functions/subagent-roles.ts` 统一生成并由 `pack-files.ts` 校验一致；分块结构 schema 由 `testing/gen-block-schema.ts` 生成，子包 `recompose/`（用例重组）、`authority/`（重组规范基线）、`adjudicate/`（重组分歧裁定）、`review/`（编译判据独立复核）的共享规则与 schema 由 `testing/gen-recompose.ts` / `testing/gen-block-schema.ts` 同步并接入 `pack-files.ts`；内嵌 skill 副本在 `functions/generated/skills/`，由 `npm run gen:contracts` 生成。
 
 ## 包外需要、发布与测试
 
 - `functions/manifest.ts` 暂留 `test-bed` 清单精简副本，待包间共享模块后合并；`functions/quote.ts`（配 `quote-width.ts` Unicode 17.0.0 表）在沙箱执行 `quote@1` 并用 `hub/rules/quote-vectors.json` 对拍；`tables/runtime-contract-format.json` 与执行器同步。
-- `pack.json` 及派生文件（`agents/*.md`、`tools/case-writers/extension.ts` 提示块、分块与重组 schema、`tools/plan-fields.md`、`tools/plan-ir.md` 与样例工作簿）均由 `node packs/workflow/case-compile/pack-files.ts --write` 维护（`--check` 校验、`--stage` 暂存）；测试只用合成数据，沙箱无系统网络隔离时跳过、跳过不算通过：`node --test "packs/workflow/case-compile/**/*.test.ts"`、`npx tsc --noEmit -p .`。
+- `pack.json` 及派生文件（`agents/*.md`、分块与重组 schema、`tools/plan-fields.md`、`tools/plan-ir.md` 与样例工作簿）均由 `node packs/workflow/case-compile/pack-files.ts --write` 维护（`--check` 校验、`--stage` 暂存）；测试只用合成数据，沙箱无系统网络隔离时跳过、跳过不算通过：`node --test "packs/workflow/case-compile/**/*.test.ts"`、`npx tsc --noEmit -p .`。
 
 ## 受管对象和执行分份
 

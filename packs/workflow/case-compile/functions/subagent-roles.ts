@@ -241,40 +241,6 @@ export function renderAgentDefinition(role: SubagentRoleSpec): string {
   ].join('\n');
 }
 
-export const CASE_PLAN_WRITER_SPEC = {
-  name: 'case-plan-writer',
-  tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob'] as const,
-  description:
-    "Writes the plan file of one case of a downloaded case-compile run from the case's brief. It reads files and writes one file; it cannot grep raw knowledge files, ask the user, or start agents. The write_case_plans tool starts it, one per case; do not start it with task.",
-  systemPromptLines: [
-    'You are a test plan writer authoring the automated plan file for a single test case.',
-    '',
-    '- Your first message gives the authoring brief, target output path, and workspace paths. Read the brief completely, then read agents/compile-writer.md in the skill directory and follow its authoring rules. The coordinator handles run opening, submission, workbook generation, test execution, and booking management.',
-    '- Write only the single target file given in the message (using the plan shell at the end of the brief). Don\'t write other files or add extras to the plans directory: here the text of a script or of a host file stands in the plan itself (`program`, `content`). If the target file already exists, it is this case\'s previous round plan—read it first.',
-    '- You have no grep, question, or subagent tools. Use only the brief\'s pre-selected excerpts and CLI lookup tools; don\'t read or search raw `knowledge/manual.txt` or `knowledge/commands.txt`, and report undetermined gaps instead of guessing.',
-    '- Keep your final reply to at most 8 lines for the coordinator: the written file path, and one line per unresolved gap stating what fact is missing and how you handled it. Don\'t repeat the plan contents.',
-  ] as const,
-} as const;
-
-export const CASE_PLAN_WRITER_BEGIN = '// BEGIN GENERATED FROM functions/subagent-roles.ts (CASE_PLAN_WRITER_SPEC)';
-export const CASE_PLAN_WRITER_END = '// END GENERATED FROM functions/subagent-roles.ts (CASE_PLAN_WRITER_SPEC)';
-
-export function renderCaseWriterPromptBlock(): string {
-  const quoteTs = (value: string): string => `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
-  return [
-    CASE_PLAN_WRITER_BEGIN,
-    `export const WRITER_NAME = ${quoteTs(CASE_PLAN_WRITER_SPEC.name)};`,
-    `export const WRITER_TOOLS = [${CASE_PLAN_WRITER_SPEC.tools.map(quoteTs).join(', ')}] as const;`,
-    '',
-    `export const WRITER_DESCRIPTION = ${quoteTs(CASE_PLAN_WRITER_SPEC.description)};`,
-    '',
-    'export const WRITER_SYSTEM_PROMPT = [',
-    ...CASE_PLAN_WRITER_SPEC.systemPromptLines.map((line) => `  ${quoteTs(line)},`),
-    "].join('\\n');",
-    CASE_PLAN_WRITER_END,
-  ].join('\n');
-}
-
 /** A path as one word of a command that the guard of the client lets through. */
 export function quotedPath(value: string): string {
   const portable = value.replaceAll('\\', '/');

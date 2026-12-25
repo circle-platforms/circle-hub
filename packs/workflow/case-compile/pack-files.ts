@@ -3,9 +3,9 @@
 // listed files (stage). pack.json in the source directory is the manifest of exactly those files:
 //   node packs/workflow/case-compile/pack-files.ts --write   rewrites pack.json after a change, and first all derived files:
 //                                                           block/recompose schemas & stage copies (testing/gen-block-schema.ts,
-//                                                           testing/gen-recompose.ts), agent definitions & writer extension prompt
-//                                                           block (from functions/subagent-roles.ts), the field lists the writer
-//                                                           reads (tools/plan-fields.md, tools/plan-ir.md), the generator in
+//                                                           testing/gen-recompose.ts), agent definitions (from
+//                                                           functions/subagent-roles.ts), the field lists the writer reads
+//                                                           (tools/plan-fields.md, tools/plan-ir.md), the generator in
 //                                                           tables/workbook-format.json, the typed samples, and the golden digest
 //   node packs/workflow/case-compile/pack-files.ts --check   exits 1 when pack.json or one of those files is stale
 //   node packs/workflow/case-compile/pack-files.ts --stage <empty directory>   copies the pack there, ready to publish
@@ -145,30 +145,18 @@ export async function neededProblems(directory = PACK_DIR): Promise<string[]> {
   return problems;
 }
 
-/** The pack's own agent definitions and the writer prompt block embedded in the standalone extension. */
+/** The pack's own agent definitions. */
 async function agentFiles(): Promise<Array<{ path: string; text: string }>> {
   const {
-    CASE_PLAN_WRITER_BEGIN,
-    CASE_PLAN_WRITER_END,
     PACK_ID,
     SUBAGENT_ROLES,
     renderAgentDefinition,
-    renderCaseWriterPromptBlock,
   } = await import('./functions/subagent-roles.ts');
   const files: Array<{ path: string; text: string }> = [];
   for (const role of SUBAGENT_ROLES) {
     if (role.packId !== undefined && role.packId !== PACK_ID) continue;
     files.push({ path: `agents/${role.agentName}.md`, text: renderAgentDefinition(role) });
   }
-  const extensionRel = 'tools/case-writers/extension.ts';
-  const extensionSource = await readFile(join(PACK_DIR, extensionRel), 'utf8');
-  const start = extensionSource.indexOf(CASE_PLAN_WRITER_BEGIN);
-  const end = extensionSource.indexOf(CASE_PLAN_WRITER_END);
-  if (start === -1 || end === -1 || end < start) {
-    throw new Error(`${extensionRel} is missing ${CASE_PLAN_WRITER_BEGIN} .. ${CASE_PLAN_WRITER_END} markers`);
-  }
-  const updated = `${extensionSource.slice(0, start)}${renderCaseWriterPromptBlock()}${extensionSource.slice(end + CASE_PLAN_WRITER_END.length)}`;
-  files.push({ path: extensionRel, text: updated });
   return files;
 }
 
