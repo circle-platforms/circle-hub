@@ -499,12 +499,13 @@ export interface LeftOnDevice { pointer: string; object: string; line: string }
 export interface UndoUnchecked extends LeftOnDevice { undo?: string; object_of?: string }
 /**
  * The commands of a plan for which the program has no undo (`undos_of_plan` of the check). Nothing undoes those of `left`, and they stay on the device. For those of `unchecked` nobody has checked the undo:
- * the plan gives one itself, or the command sets something on an object that the case made, and whether that goes with the object is not known.
+ * the plan gives one itself, or the command sets something on an object that the case made, and whether that goes with the object is not known. One of `in_partition` is neither: it goes with the partition that
+ * the executor makes for the case.
  */
 export function undosOf(result: unknown, id: string): { left: LeftOnDevice[]; unchecked: UndoUnchecked[] } {
   const left = new Map<string, LeftOnDevice>(), unchecked = new Map<string, UndoUnchecked>();
   for (const { data } of passedDataOf(result, id)) for (const row of Array.isArray(data.undos_of_plan) ? data.undos_of_plan : []) {
-    if (!isRecord(row) || typeof row.line !== 'string') continue;
+    if (!isRecord(row) || typeof row.line !== 'string' || row.in_partition === true) continue;
     const one = { pointer: String(row.pointer ?? ''), object: String(row.object ?? ''), line: row.line };
     if (row.undo === undefined && row.object_of === undefined) { left.set(JSON.stringify(one), one); continue; }
     const said = { ...one, ...(row.undo === undefined ? {} : { undo: String(row.undo) }), ...(row.object_of === undefined ? {} : { object_of: String(row.object_of) }) };
