@@ -115,7 +115,7 @@ test('a plan that the audit of an earlier release let go is carried without that
   const w = await setupWorkspace(), prevCwd = process.cwd();
   process.chdir(w.root);
   try {
-    for (const [name, item, form] of [['00.json', 'doc:c1', '1.6.0'], ['03.json', 'doc:c4', '1.5.0']] as const) {
+    for (const [name, item, form] of [['00.json', 'doc:c1', '1.7.0'], ['03.json', 'doc:c4', '1.6.0']] as const) {
       const { plan } = makePlanWithFidelity(item, RECORD_A), data = plan.slots.plan[0]!.data, { fidelity, ...rest } = data;
       fidelity.brief_sha256 = earlierBriefDigest(form, item, RECORD_A, rest)!;
       await writeFile(join(w.sourcePlans, name), JSON.stringify(plan, null, 2) + '\n');

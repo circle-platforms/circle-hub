@@ -55,7 +55,7 @@
     },
     {
       "pack": "case-fidelity",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "module": "fidelity-audit"
     },
     {
@@ -484,8 +484,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "755220077c64a7a96b8d9795be160b57c1a2fedb1ff3e06d743c758dd419f321",
-      "size": 101454
+      "sha256": "f4e34f51b2e45efeff1c373abe08e5f9541b633f3c2b7f9d9a71dd49b1bc60a4",
+      "size": 105365
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
@@ -1244,7 +1244,7 @@
     },
     {
       "path": "samples/negative/typed-scenario_fidelity.json",
-      "sha256": "e0d985f7a721489bed6841d000d1fe7fd08b4b9a46272df101d494a6c8cffecb",
+      "sha256": "157eb8b28318df195f09ecd22661bf6c5e0b3ae6bceabb218a41e3e6019ebf58",
       "size": 26329
     },
     {
@@ -1379,7 +1379,7 @@
     },
     {
       "path": "samples/positive/typed-scenario_fidelity.json",
-      "sha256": "dda1a3eccaa788703f5ab7c92a7bf86f5c0369b98c55125e5d5a899260b7e2b5",
+      "sha256": "d43c2c3366ce696978ed070c00e7eb9fd27eb8439152503d32e4fd31123f472d",
       "size": 26284
     },
     {
@@ -1724,8 +1724,8 @@
     },
     {
       "path": "tools/submit-plans.ts",
-      "sha256": "642f64c2f29434c21bea0cd0f31b6eed20b384ce671dda5c68c4c5a47108ee49",
-      "size": 16745
+      "sha256": "d0fcce95893efd0b800fb3f9b61be924095ad2934007af20093fa37a18d0d84b",
+      "size": 16784
     },
     {
       "path": "tools/task-brief.cli.json",
