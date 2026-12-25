@@ -334,8 +334,8 @@
     },
     {
       "path": "functions/contract-lookup.ts",
-      "sha256": "725a72ddd56df196daea4afbc6a6c27f26c7f66b3266b9f4d0cff91b0d3b2851",
-      "size": 58031
+      "sha256": "0db6cadcd60221b31195c7907d0b16a02c28b15ac41a46f596f698a56303d2b0",
+      "size": 56661
     },
     {
       "path": "functions/delivery.ts",
@@ -354,8 +354,8 @@
     },
     {
       "path": "functions/device-read-lines.ts",
-      "sha256": "acbca882741f1d6280645449ee4876f130a110a42cf61f1537951af46e060595",
-      "size": 10045
+      "sha256": "42afb5bc4fd513a98eab8353c4fef537e9e6655e4d6fd5e16feabf23919a5559",
+      "size": 10051
     },
     {
       "path": "functions/device-runs.ts",
@@ -819,8 +819,8 @@
     },
     {
       "path": "functions/readonly-linux.ts",
-      "sha256": "2696c009579f0dc4781781d806c38eb35dfb1c7ec10edb0b6aba329e599866fb",
-      "size": 29581
+      "sha256": "a4f8c836ea0de87b1b5abf58fcc274ccb02385052113e49c8e1b6b6d8913b1b2",
+      "size": 29729
     },
     {
       "path": "functions/recompose-authority.ts",
@@ -1084,8 +1084,8 @@
     },
     {
       "path": "functions/writer-task.ts",
-      "sha256": "d5cb1b0b3e3e028b2e502ed6b292cd9da4f390cd713edda17aae1cac8a6cae07",
-      "size": 36255
+      "sha256": "f17e259e535269a4f0aa9b7f05a8e9436c6fd29305feec37c0b1604dd44c675e",
+      "size": 36659
     },
     {
       "path": "policies/dispatch.json",
@@ -1419,8 +1419,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "027897e9e657b5be1ba0807ff7ca259892a2872e8478f3b832885ef17275d3d6",
-      "size": 15795
+      "sha256": "7cdf12e4cfdac8d32ee353194e32bfb46ddc4325713ffcef8f933d9d376c659c",
+      "size": 15848
     },
     {
       "path": "tables/quotes.json",
@@ -1634,8 +1634,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "ea28dfdbe90b031b2d4ff0e480558b1e057a58afdf0053e77de1e77b22bdb8b1",
-      "size": 16764
+      "sha256": "7967d96ef8014bf9e3d6d08501932fad6f96c12035e68e13436107768142b0e4",
+      "size": 16817
     },
     {
       "path": "tools/restart.md",

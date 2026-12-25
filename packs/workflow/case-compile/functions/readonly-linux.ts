@@ -654,8 +654,8 @@ function segmentOptionsProblem(bin: string, args: string[]): BothTexts | null {
   }
 }
 
-/** The refusal of a program names what may be run, and how to learn a tool's presence without running it: two rounds lost 226 calls to guessing. */
-const ALLOWED_PROGRAMS = `Allowed programs: ${[...Object.keys(READ_OPTIONS), ...SPECIAL_READONLY].sort().join(', ')}. curl, nghttp and h2load only with --version. Programs may be joined with | ; && or ||. To see whether a tool is there, use which <tool>. A program is never run for that.`;
+/** What a line that only reads may run, and how to learn a tool's presence without running it. The task of a writer has it, and so has the refusal of a program: two rounds lost 226 calls to guessing, and of 197 reads by writers that were told only that the line reads, 58 read nothing. */
+export const ALLOWED_PROGRAMS = `Allowed programs: ${[...Object.keys(READ_OPTIONS), ...SPECIAL_READONLY].sort().join(', ')}. curl, nghttp and h2load only with --version. Programs may be joined with | ; && or ||. To see whether a tool is there, use which <tool>. A program is never run for that.`;
 
 /** program: the one that is not on the list. */
 export interface LinuxRefusal extends BothTexts { program?: string }

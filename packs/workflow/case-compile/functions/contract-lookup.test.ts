@@ -80,18 +80,14 @@ test('a host method states unrestricted single-line balanced Linux root shell ru
   noLine(openHost, 'Contract reference literal commands');
 });
 
-test('every place the answer rests on is cited with the reference of the file and the pointer into it, and the contract\'s own sources are listed', () => {
+test('every place the answer rests on is cited with the reference of the file and the pointer into it, and nothing is offered for copying that no check takes', () => {
   const answer = lookupMethod(source, 'widget-host.shell');
   const at = entryIndex('widget-host', 'shell');
   const allowed = fixture.profile.allowed.findIndex((row: { object: string; method: string }) => row.object === 'widget-host' && row.method === 'shell');
   const device = fixture.inventory.beds[0].devices.findIndex((row: { name: string }) => row.name === 'client0');
   hasLine(answer, `# Ref: contract entry sources/contract.json /entries/${at} (${reference('contract')}/json@1/p/entries/${at}); allowed sources/profile.json /allowed/${allowed} (${reference('profile')}/json@1/p/allowed/${allowed}); host method sources/profile.json /hosts/0 (${reference('profile')}/json@1/p/hosts/0); device sources/inventory.json /beds/0/devices/${device} (${reference('inventory')}/json@1/p/beds/0/devices/${device}).`);
-  hasLine(answer, '# Contract-recorded authority sources (copy verbatim):');
-  const row = fixture.contract.entries[at];
-  hasLine(answer, `#   typed_authority source: ${row.typed_authority.source}`);
-  hasLine(answer, `#   effect effect_1 source: ${fixture.contract.effects.effect_1.source}`);
-  hasLine(answer, `#   role host_shell source: ${fixture.contract.roles.host_shell.source}`);
-  hasLine(answer, `#   type channel declaration: ${fixture.contract.types.channel.declaration.declaration}`);
+  // A writer copied one of them into its plan, as the heading told it to, and no check takes such a reference.
+  assert.doesNotMatch(answer, /copy verbatim| source: | declaration: /);
   hasLine(lookupMethod(methodSource(fixture, { references: false }), 'widget-host.shell'), `# Ref: contract entry sources/contract.json /entries/${at}; allowed sources/profile.json /allowed/${allowed}; host method sources/profile.json /hosts/0; device sources/inventory.json /beds/0/devices/${device}.`);
 });
 

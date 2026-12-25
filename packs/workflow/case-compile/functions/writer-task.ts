@@ -19,6 +19,7 @@ import { scriptGuideLines } from './script-method.ts';
 import { commandWords, specificationLines, type Specification } from './specification.ts';
 import { quotedPath } from './subagent-roles.ts';
 import { wrapProseLine } from './text.ts';
+import { ALLOWED_PROGRAMS } from './readonly-linux.ts';
 
 const PASSAGE_CHARS = 1_400, PASSAGES = 2, STATEMENT_CHARS = 420, STATEMENTS = 12, SIGNATURE_CHARS = 420;
 const clip = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars)}...` : text);
@@ -277,11 +278,13 @@ function example(input: WriterTaskInput): string[] {
 /** The commands of the tools that a task gives its writer: the look-ups of the command tree and of the contract, the check, and, where the test environment is booked, a read of a test host. */
 export function writerTools({ skillDir, run, out, host }: { skillDir: string; run: string; out: string; host?: { booking: string; inventory: string; bed?: string } | null }): ToolLines {
   const tool = (skill: string, name: string): string => `node ${quotedPath(join(skill, 'tools', name))}`;
+  // The program knows the reads of a case by the number their names begin with (hostReadNote): 135 reads of 13 first writers had other names, and the writers after them were told of none.
+  const own = /(?:^|[\\/])cases[\\/]([^\\/]+)[\\/]/.exec(out)?.[1];
   return {
     check: `${tool(skillDir, 'check-plan.ts')} --file ${quotedPath(out)} --run ${quotedPath(run)}`,
     command: `${tool(join(dirname(skillDir), 'command-tools'), 'cmd-lookup.ts')} --run ${quotedPath(run)}`,
     contract: `${tool(skillDir, 'contract-lookup.ts')} --run ${quotedPath(run)}`,
-    ...(host ? { host: `${tool(skillDir, 'host-read.ts')} --hub %HUB_URL% --booking ${quotedPath(host.booking)} --inventory ${quotedPath(host.inventory)}${host.bed ? ` --bed ${quotedPath(host.bed)}` : ''} --host '<host>' --line '<line>' --out 'host-reads/<name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF` } : {}),
+    ...(host ? { host: `${tool(skillDir, 'host-read.ts')} --hub %HUB_URL% --booking ${quotedPath(host.booking)} --inventory ${quotedPath(host.inventory)}${host.bed ? ` --bed ${quotedPath(host.bed)}` : ''} --host '<host>' --line '<line>' --out 'host-reads/${own === undefined ? '' : `${own}-`}<name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF` } : {}),
   };
 }
 /** The fields of a plan that a writer fills in and may look up. The look-up was offered without the names there are (17,700 characters of thinking of eight writers and analysts of 3.42.1). */
@@ -290,7 +293,7 @@ export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 
   return ['## Look-ups and the check', `They run with execute, from ${workDir}, where every relative path of this file begins.`,
     `- A command of the device: \`${tools.command} --param '<command words>'\` gives its parameters, the manual's text with the references that a locator takes, and its undo, \`--heads '<prefix>'\` lists commands, \`--check '<command line>'\` judges a line, \`--text '<words>'\` finds passages of the manual, and \`--node '<path or reference>'\` prints one of its sections.`,
     `- A call, a block, with a whole draft that has it, or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`, such as ${list(PLAN_FIELDS)}, or a field inside one of them.`,
-    ...(tools.host ? ['- A test host as it is now, with a line that only reads:', '```sh', tools.host, '```'] : []),
+    ...(tools.host ? [`- A test host as it is now, with a line that only reads and sends its output nowhere else. ${ALLOWED_PROGRAMS}`, '```sh', tools.host, '```'] : []),
     `- The plan: \`${tools.check}\``,
     'These commands and the file tools are approved; another command may have to wait for the user.'];
 }

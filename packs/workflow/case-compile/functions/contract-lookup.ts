@@ -23,7 +23,6 @@ export const CONTRACT_BOUNDS = {
   literals: 40,
   literalChars: 300,
   addresses: 8,
-  sources: 24,
   unopenedRows: 6,
   reasonChars: 400,
   textChars: 600,
@@ -165,7 +164,6 @@ const deviceOf = (source: MethodSource, name: string): { device: ManifestDevice;
   const at = source.beds[bed]!.devices.findIndex((candidate) => candidate.name === name);
   return at < 0 ? null : { device: source.beds[bed]!.devices[at]!, bed, at };
 };
-const buildOf = (device: ManifestDevice): string => (device.installed === null ? '' : `, installed build ${device.installed.build}`);
 
 interface Seat { line: string; cites: string[] }
 function seatOf(source: MethodSource, object: string, method: string | null, cuts: Cuts): Seat[] {
@@ -174,7 +172,7 @@ function seatOf(source: MethodSource, object: string, method: string | null, cut
     const found = deviceOf(source, name);
     if (found === null) return { text: `device ${name}`, cite: null };
     const { device } = found;
-    return { text: `device ${name} (${extra}${device.type}${buildOf(device)}); addresses ${addressesOf(device, cuts)}`, cite: `device ${sourceAt(source.files.inventory, `/beds/${found.bed}/devices/${found.at}`)}` };
+    return { text: `device ${name} (${extra}${device.type}); addresses ${addressesOf(device, cuts)}`, cite: `device ${sourceAt(source.files.inventory, `/beds/${found.bed}/devices/${found.at}`)}` };
   };
   const seat = source.profile.seats.findIndex((row) => row.object === object);
   const hostRows = source.profile.hosts.map((row, at) => ({ row, at })).filter(({ row }) => row.object === object && (method === null || row.method === method));
@@ -380,14 +378,12 @@ function methodLines(source: MethodSource, index: Index, object: ObjectRow, meth
   out.push(`# Dispatch: ${String(entry.dispatch)}; implementation ${String(entry.python_symbol)} (${String(entry.source?.path)} line ${String(entry.source?.line)}).`);
   out.push(`# ${column(6, 'G')}: ${clip(String(entry.g_syntax), CONTRACT_BOUNDS.textChars)}`, `# ${column(7, 'H')}: ${clip(String(entry.h_semantics), CONTRACT_BOUNDS.textChars)}`, `# ${column(8, 'I')}: ${clip(String(entry.i_semantics), CONTRACT_BOUNDS.textChars)}`);
   out.push(...parameterLines(entry, allowed.call, authority, cuts));
-  const used = new Set<string>(), usedTypes = new Set<string>();
   if (authority === null) out.push('# Contract has no typed_authority for this method.');
   else {
     out.push('# Typed authority (contract typed_authority):');
     const effects = authority.effects.slice(0, CONTRACT_BOUNDS.effects);
     if (authority.effects.length > effects.length) cuts.note(`effects: ${authority.effects.length}, showing ${effects.length}`);
-    for (const effect of effects) { out.push(...effectLines(source, effect, cuts)); for (const role of effect.roles) used.add(role); }
-    for (const parameter of Object.values(authority.parameters)) { used.add(parameter.role); usedTypes.add(parameter.type.declaration.name); }
+    for (const effect of effects) out.push(...effectLines(source, effect, cuts));
   }
   if (authority?.effects.some((effect) => effect.roles.includes('script_name'))) out.push(...scriptGuideLines(scriptGuide(source.contract, source.profile)).map((line) => `# ${line}`));
   out.push(...blockModelLines(doc, method, ((Array.isArray(signature.parameters) ? signature.parameters : []) as Row[]).find((row) => row.kind === 'positional_only' || row.kind === 'positional_or_keyword')?.name));
@@ -398,16 +394,6 @@ function methodLines(source: MethodSource, index: Index, object: ObjectRow, meth
   cites.push(`allowed ${sourceAt(source.files.profile, `/allowed/${allowed.index}`)}`);
   for (const seat of seats) cites.push(...seat.cites);
   out.push(`# Ref: ${cites.join('; ')}.`);
-  if (authority !== null) {
-    const rows: string[] = [];
-    if (typedSource !== null) rows.push(`#   typed_authority source: ${typedSource}`);
-    for (const effect of authority.effects) rows.push(`#   effect ${effect.id} source: ${effect.source}`);
-    for (const role of used) { const declared = authority.roles[role]; if (declared !== undefined) rows.push(`#   role ${role} source: ${declared.source}${declared.bed_member === true ? '; bed_member=true' : ''}`); }
-    for (const parameter of Object.values(authority.parameters)) if (usedTypes.delete(parameter.type.declaration.name)) rows.push(`#   type ${parameter.type.declaration.name} declaration: ${parameter.type.declaration.declaration}`);
-    const kept = rows.slice(0, CONTRACT_BOUNDS.sources);
-    if (rows.length > kept.length) cuts.note(`sources: ${rows.length}, showing ${kept.length}`);
-    out.push('# Contract-recorded authority sources (copy verbatim):', ...kept);
-  }
   out.push(...truncationLines(cuts));
   return out;
 }
