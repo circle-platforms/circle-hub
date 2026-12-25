@@ -233,8 +233,9 @@ test('the cause of a case comes from the one who knows it: the analysis of its l
     // What the run before came to is not why the case has no plan now.
     const lacking = await deliver('delivery-10', { excluded: STOPS.check_lacking, stopped: lackingCause('same'), stop_kind: 'check_lacking', lacks: 'same' });
     assert.deepEqual([lacking.causes[0], lacking.rows[1].compile_fault], [['执行器还不能比较前后两次读数。', 'model'], undefined]);
-    const unread = await deliver('delivery-unread', { excluded: STOPS.check_lacking, stopped: lackingCause('same'), stop_kind: 'check_lacking', lacks: 'same', writer_said: '合成：计划里第 3 轮的断言写不成' });
+    const unread = await deliver('delivery-unread', { excluded: STOPS.check_lacking, stopped: '合成：计划里第 3 轮的断言写不成', stop_kind: 'check_lacking', lacks: 'same', writer_said: '合成：计划里第 3 轮的断言写不成' });
     assert.deepEqual(unread.causes[0], ['执行器还不能比较前后两次读数。', 'model']);
+    assert.ok((await readFile(join('delivery-unread', 'delivery.json'), 'utf8')).includes('合成：计划里第 3 轮的断言写不成'), 'what the writer said stands there word for word');
     const settled = await deliver('delivery-9', unjudged);
     assert.deepEqual([settled.causes[0], settled.rows[1].compile_fault], [['合成的命令在这个版本里没有。', 'model'], undefined]);
     // Three runs that say nothing of the case ended it: that is the compile's fault, and what an analysis had said of a run before them is not why. Once its rounds are used up, it is.

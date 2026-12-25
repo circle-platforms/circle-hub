@@ -50,7 +50,7 @@ export const SET_ASIDE_PREFIX = 'previous-compile-';
 /** What this module reads of a pipeline state; the types of tools/pipeline.ts satisfy it. */
 export interface CaseView {
   k: string; autoid: string; title: string; plan: { index: string; item: string }; recompose?: { item: string }; stage: string;
-  stopped?: string; stop_kind?: StopKind; /** What the last writer said of the obstacle, where it handed back that it was blocked. */ writer_said?: string; excluded?: string; run_index?: string; device_rounds?: number; review?: string[];
+  stopped?: string; stop_kind?: StopKind; /** What the last writer said of the obstacle, where it handed back that it was blocked. */ writer_said?: string; /** The kind of check that it named as lacking. */ lacks?: string; excluded?: string; run_index?: string; device_rounds?: number; review?: string[];
   /** The case is not in the run the compile is at: it passed in the run with these returns. `whole`: its workbook passed as a whole there, and is what is delivered. */
   passed_in?: string; whole?: true;
   /** The batch of the compile the case is in, and the part of it, where the batch was taken apart or its cases run with those of others. */
