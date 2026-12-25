@@ -28,7 +28,7 @@ import { runCheckPlan } from './check-plan.ts';
 import { collect, compileInputs, hostsLeft, initState, main, next, onlyMissingSession, pruneStrayPlanFiles, recordNote, recordStatus, rebook, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, stopCase, summary, takeApart, takeUp, type Came, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 import { shortReference } from '../functions/plan-defaults.ts';
 import { MANIFEST_DOC } from '../functions/test-support.ts';
-import { ATTRIBUTION_CAUSE, lackingCause } from '../functions/root-cause.ts';
+import { ATTRIBUTION_CAUSE, lackingCause, stopCause } from '../functions/root-cause.ts';
 import { STOPS } from '../functions/stop-words.ts';
 import { HOST_PACKAGES_LINE } from '../functions/device-read-lines.ts';
 import { packageLines } from '../functions/package-names.ts';
@@ -1140,7 +1140,7 @@ test('a case that failed in its batch before the rest of the batch was opened an
   await writeFile(join(round, 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', ended: 'done', missing_facts: [{ fact: '合成：工程师身份未核实' }], rows: [] }] }));
   await returned(join(round, 'returns-1-b2'), [{ item: c.autoid, verdict: 'pass' }]);
   await rework(state, openBatched, join(round, 'returns-1-b2'), undefined, gates(t.run));
-  assert.deepEqual([a.excluded, b.excluded, c.stage], ['测试执行 3 轮仍未通过（最后一轮判定：未通过）', '测试执行没有发到设备（合成：工程师身份未核实）', 'ready']);
+  assert.deepEqual([a.excluded, b.excluded, c.stage], ['模型未找到解决方案：测试执行 3 轮仍未通过（最后一轮判定：未通过）', '测试执行没有发到设备（合成：工程师身份未核实）', 'ready']);
 });
 
 test('a case that used its last round leaves the delivery volume, which is opened by code: the others are carried as they are, collected alone and verified as one workbook', async () => {
@@ -1149,11 +1149,11 @@ test('a case that used its last round leaves the delivery volume, which is opene
   const [a, b, c] = state.cases.map((row) => row.autoid);
   const ended = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   assert.deepEqual([ended.gave_up.map((g) => g.label.slice(0, 2)), ended.actions.length, ended.carried, ended.all_done], [['01'], 0, ['00', '02'], true]);
-  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定：未通过）'], ['ready', undefined]]);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '模型未找到解决方案：测试执行 3 轮仍未通过（最后一轮判定：未通过）'], ['ready', undefined]]);
   assert.deepEqual([state.volume, state.plan_run, state.plan_dir, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 1 }, NEXT_PLAN, join('deliver-1', 'plan-run'), [0, 3, 0]]);
   assert.equal(state.open, join('deliver-1', 'open-compile.json'));
   assert.match(ended.message, /^第 1 次交付用的测试执行：1 条不放进自动化用例 Excel（01），2 条已原样沿用到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1[\\/]open-compile\.json）。就绪 2 条，1 条不放进自动化用例 Excel$/);
-  assert.deepEqual(ended.excluded, [{ label: `01 ${b}`, reason: '测试执行 3 轮仍未通过（最后一轮判定：未通过）' }]);
+  assert.deepEqual(ended.excluded, [{ label: `01 ${b}`, reason: '模型未找到解决方案：测试执行 3 轮仍未通过（最后一轮判定：未通过）' }]);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.deepEqual(opened.slice(opened.indexOf('--exclude'), opened.indexOf('--exclude') + 2), ['--exclude', b], 'the new plan run is opened without the case that did not pass');
   const carry = t.calls.find((call) => call.tool === 'case-compile/carry-plans.ts')!.args;
@@ -1163,7 +1163,7 @@ test('a case that used its last round leaves the delivery volume, which is opene
   assert.deepEqual(download.slice(-2), ['--history-reuse', 'history'], 'the history of the compile is reused, the Hub is not asked again');
   assert.equal(t.calls.some((call) => call.tool === 'case-compile/task-brief.ts'), false, 'nothing is written again');
   const collected = await collect(state, 'plans-v1');
-  assert.deepEqual([collected.copied, collected.excluded, readdirSync('plans-v1').sort()], [2, [{ autoid: b, reason: '测试执行 3 轮仍未通过（最后一轮判定：未通过）' }], ['00.json', '02.json']]);
+  assert.deepEqual([collected.copied, collected.excluded, readdirSync('plans-v1').sort()], [2, [{ autoid: b, reason: '模型未找到解决方案：测试执行 3 轮仍未通过（最后一轮判定：未通过）' }], ['00.json', '02.json']]);
   await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'pass' }]);
   const calls = t.calls.length;
   const verified = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
@@ -1175,7 +1175,7 @@ test('a case that used its last round leaves the delivery volume, which is opene
 test('a case that used its last round leaves alone: a case that failed beside it and has rounds left is written again, and the volume is opened when none is left to write', async () => {
   const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'fail' }]);
   state.cases[1]!.device_rounds = 2;
-  const [a, b, c] = state.cases.map((row) => row.autoid), why = '测试执行 3 轮仍未通过（最后一轮判定：未通过）';
+  const [a, b, c] = state.cases.map((row) => row.autoid), why = '模型未找到解决方案：测试执行 3 轮仍未通过（最后一轮判定：未通过）';
   const again = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   assert.deepEqual([again.reworked, again.carried, again.gave_up], [['02'], [], [{ label: `01 ${b}`, reason: why }]]);
   assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', why], ['writing', undefined]]);
@@ -1499,7 +1499,7 @@ test('a case without a round left that fails in a delivery volume runs once more
   await returned('returns-3', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'fail' }, { item: d, verdict: 'fail' }]);
   const third = await rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run));
   assert.match(third.message, /^第 3 次交付用的测试执行：1 条不放进自动化用例 Excel（02），1 条第一次没有通过，连同它那一份再执行一次（03），2 条已原样沿用到新开的脚本编写运行 run_01planplanplanplanplan03（deliver-3[\\/]open-compile\.json）/);
-  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定：未通过）'], ['excluded', '交付用的测试执行里两次没有通过，最后一次是第 2 次（判定：未通过）'], ['ready', undefined]]);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '模型未找到解决方案：测试执行 3 轮仍未通过（最后一轮判定：未通过）'], ['excluded', '交付用的测试执行里两次没有通过，最后一次是第 2 次（判定：未通过）'], ['ready', undefined]]);
   const opened = t.calls.filter((call) => call.tool === 'case-compile/open-compile.ts').at(-1)!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], [b, c].join(','), 'both cases outside the volume are excluded from the new run');
   assert.deepEqual(readdirSync(join('deliver-3', 'source-plans')).sort(), ['00.json', '03.json']);
@@ -3583,7 +3583,7 @@ test('once the others have ended a case whose ruling is gone from scope.md is wr
     if (words) {
       assert.deepEqual([c.stage, c.excluded, c.gave_up, c.defect_ruled, c.device_rounds, c.told], ['writing', undefined, undefined, undefined, undefined, [words]]);
       assert.match(noteOf(c), /^The user has decided on this case since it was last worked on/);
-    } else assert.deepEqual([c.stage, c.excluded, c.gave_up, c.defect_ruled], ['excluded', '测试执行 3 轮仍未通过（最后一轮判定：未通过）', c.excluded, undefined]);
+    } else assert.deepEqual([c.stage, c.excluded, c.gave_up, c.defect_ruled], ['excluded', '模型未找到解决方案：测试执行 3 轮仍未通过（最后一轮判定：未通过）', c.excluded, undefined]);
     assert.deepEqual(cameOf(step), { what: 'taken_up', withdrawn: someOf(1), ...(words ? { decided: someOf(2) } : {}) });
   }
 });
@@ -3602,7 +3602,7 @@ test('a case that is out for a conflict is written again once scope.md has a dec
   state.volume = { n: 1, result: 'passed' }; for (const row of [a, d]) { await returned(`whole-${row.k}`, [{ item: row.autoid, verdict: 'pass' }]); Object.assign(row, { passed_in: `whole-${row.k}`, whole: true }); }
   const at = async () => { await writeFile('pipeline.json', JSON.stringify(state)); return (await position({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' })).state!; };
   const card = (words: string) => writeFile('scope.md', `# 使用者原话，由主会话记录\n\n## 用例 ${b.autoid}\n\n${words}\n`);
-  assert.deepEqual([(await at()).waiting, (await at()).undecided], [undefined, undefined], 'one case of the compile has passed: the launch has something to deliver');
+  assert.equal((await at()).waiting, undefined, 'nobody waits for the user');
   await card('用户决定（设备缺陷）：合成'); assert.equal((await at()).waiting, undefined, 'that is another word, and has a step of its own');
   await card('用户决定：按用例原句测试。');
   assert.deepEqual((await at()).waiting, [{ k: '01', autoid: b.autoid, reason: '用户已经写了决定', decided: true }]);
@@ -3611,10 +3611,12 @@ test('a case that is out for a conflict is written again once scope.md has a dec
   assert.deepEqual([b.stage, b.excluded, b.device_rounds, b.unwritten_rounds, b.told, a.stage, c.excluded], ['writing', undefined, undefined, undefined, ['用户决定：按用例原句测试。'], 'ready', c.excluded]);
   assert.deepEqual([flagOf(task, '--prior-returns'), flagOf(task, '--prior-notes'), b.prior!.map((one) => [one.returns, one.notes, one.attribution])], ['returns-1', join(round, 'notes'), [['returns-1', join(round, 'notes'), 'author_input']]]);
   assert.match(flagOf(task, '--note')!, /^The user has decided on this case since it was last worked on, and it begins its rounds anew\. The decision is in the task file/);
-  // What everybody waits for is told case by case, where no case is left that does not wait.
-  Object.assign(b, { stage: 'excluded', excluded: CLOSING.author_conflict }); for (const row of [a, c, d]) { row.stage = 'excluded'; row.excluded = CLOSING.author_conflict; }
-  assert.deepEqual((await at()).undecided!.map(({ autoid, cause, decided }) => [autoid, cause, decided]), [[a.autoid, ATTRIBUTION_CAUSE.author_input, undefined], [b.autoid, '合成的原因。', true], [c.autoid, ATTRIBUTION_CAUSE.author_input, undefined], [d.autoid, ATTRIBUTION_CAUSE.author_input, undefined]]);
-  c.excluded = '合成：别的原因'; assert.equal((await at()).undecided, undefined);
+  // Where every case is out the compile delivers nothing, and the position says how each ended. Case 2 had stopped before it ran.
+  for (const row of [a, b, d]) Object.assign(row, { stage: 'excluded', excluded: CLOSING.author_conflict });
+  const { excluded, undelivered } = await at(), line = (row: CaseState, cause: string) => `- ${row.autoid} ${row.title}：${cause}`;
+  assert.deepEqual(excluded.map(({ autoid, cause }) => [autoid, cause]), [[a.autoid, ATTRIBUTION_CAUSE.author_input], [b.autoid, '合成的原因。'], [c.autoid, stopCause('no_session')], [d.autoid, ATTRIBUTION_CAUSE.author_input]]);
+  assert.deepEqual(undelivered, ['通过 0 条，因用例和手册或规格书不一致放弃 3 条，没有执行 1 条。', '', '用例和手册或规格书不一致，放弃 3 条：', line(a, ATTRIBUTION_CAUSE.author_input), line(b, '合成的原因。'), line(d, ATTRIBUTION_CAUSE.author_input), '', '这些原因没有经过人工确认。',
+    '', '没有执行的 1 条：', line(c, stopCause('no_session')), '']);
 });
 
 test('a ruling on a case that is out for another reason is taken in at the next launch too, when the others have ended and no step opens a run', async () => {
@@ -3766,7 +3768,7 @@ test('a renewal before the rework of the round that is back leaves a conflict wi
   };
   const waits = await settled('## Global\nUser decision: compile all cases', { of: spec, rounds: 1, before: author });
   assert.deepEqual([waits.stages, waits.left], [[['ready', undefined], ['excluded', CLOSING.author_conflict], ['writing', undefined]], waits.b.autoid]);
-  assert.deepEqual(cameOf(waits.step).undecided, someOf(1));
+  assert.deepEqual(cameOf(waits.step).conflicts, someOf(1));
   const ruled = await settled('## Case <case>\nUser decision: test it as the author wrote it', { of: spec, rounds: 1, before: author });
   assert.deepEqual([ruled.stages.map(([stage]) => stage), ruled.left], [['ready', 'writing', 'writing'], undefined]);
   // The manual is a reference, and the test case decides (decision 254): nobody has to rule on such a conflict while the case has rounds, however many analyses name it.
@@ -4327,7 +4329,7 @@ test('a case that waits for a ruling: its record goes along, a corrected manual 
     for (const row of all.cases) await waiting(row);
     const kept = await renew(all.state, all.open, recompose ? { recompose } : {}, all.g);
     assert.deepEqual([kept.kept, all.state.plan_run, all.cases.every((row) => row.stage === 'excluded'), openCalls(all.calls).length, existsSync('renew-1')], [true, plan, true, recompose ? 1 : 0, false]);
-    assert.deepEqual(cameOf(kept), { what: 'nothing_to_compile', undecided: 5 });
+    assert.deepEqual(cameOf(kept), { what: 'nothing_to_compile', conflicts: 5 });
   }
 });
 

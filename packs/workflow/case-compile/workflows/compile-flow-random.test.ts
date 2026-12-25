@@ -319,14 +319,12 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     else if (said.status === 'done') {
       look(); ended = 'done';
       if (said.delivery !== null) await delivered();
-      const request = /没有别的用例可以接着编译，(\d+) 条测试用例都要您决定。.*?“## 用例 (\d+)”/s.exec(String(said.reply));
-      if (request) {
-        // Every case waits, and of those the reply speaks of the user had decided on none. Sooner or later the user does what it says, with the heading and the line it asks for.
-        const state = kept(), open = state.cases!.filter((c) => !decidedAtStart.get(c.k)?.length);
-        met.add('every case waits for a decision');
-        for (const c of state.cases!) if (!leftForConflict(c.stage === 'excluded' ? c.excluded : undefined)) wrong.push(`launch ${launch} asks for a decision, and ${c.k} is ${c.stage} (${c.excluded})`);
-        if (Number(request[1]) > open.length || !open.some((c) => c.autoid === request[2])) wrong.push(`launch ${launch} asks for ${request[1]} decisions, of ${request[2]} first, and only ${open.map((c) => c.k).join(', ')} had none`);
-        if (drawn('answers', launch) < 0.5) { answered = true; for (const { k } of open) card.push({ k, words: `合成答复 ${launch}`, plain: true }); writeCard(); met.add('the user answers a request'); }
+      // Nobody is asked, also where every case is out for a conflict. Sooner or later the user decides on them all the same.
+      if (String(said.reply).includes('您决定')) wrong.push(`launch ${launch} asks the user to decide: ${String(said.reply)}`);
+      const cases = kept().cases ?? [], open = cases.length && cases.every((c) => leftForConflict(c.stage === 'excluded' ? c.excluded : undefined)) ? cases.filter((c) => !decidedAtStart.get(c.k)?.length) : [];
+      if (open.length) {
+        met.add('every case is out for a conflict');
+        if (drawn('answers', launch) < 0.5) { answered = true; for (const { k } of open) card.push({ k, words: `合成答复 ${launch}`, plain: true }); writeCard(); met.add('the user decides on cases that are out'); }
       }
     } else {
       look(); ended = `${said.status}: ${String(said.reason)}`;
@@ -366,5 +364,5 @@ test('whatever the user writes in scope.md of the failure of a case, and wheneve
   }
   assert.deepEqual(wrong, []);
   // Of numbers that someone asks for nothing is asked but that nothing is wrong.
-  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'all cases pass in one workbook', 'the run of all cases is given up', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a request', 'a writer has a plan that is silent', 'a case is out although the user has decided on it', 'the pack is published anew', 'the manuals are published anew', 'what a renewal took along goes on beside the subagents', 'a booking runs out', 'a round goes on under a new booking', 'a launch ends while records are with the Hub', 'the rules of the executor are registered anew', 'a compile goes on under newer rules', 'a release that says nothing new', 'a workbook that is bound to earlier rules is not sent']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
+  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'all cases pass in one workbook', 'the run of all cases is given up', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case is out for a conflict', 'the user decides on cases that are out', 'a writer has a plan that is silent', 'a case is out although the user has decided on it', 'the pack is published anew', 'the manuals are published anew', 'what a renewal took along goes on beside the subagents', 'a booking runs out', 'a round goes on under a new booking', 'a launch ends while records are with the Hub', 'the rules of the executor are registered anew', 'a compile goes on under newer rules', 'a release that says nothing new', 'a workbook that is bound to earlier rules is not sent']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
 });

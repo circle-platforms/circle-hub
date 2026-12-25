@@ -147,16 +147,16 @@ const CAME = {
   none_waiting: () => '没有先放下的用例',
   taken_up: (f) => ['其他用例都已结束', ...(f.waited ? ['先放下的 ' + f.waited.n + ' 条继续处理（' + some(f.waited) + '）'] : []), ...(f.withdrawn ? ['您不再认定是设备缺陷的 ' + f.withdrawn.n + ' 条重新编写（' + some(f.withdrawn) + '）'] : []),
     ...(f.decided ? ['您写了决定的 ' + f.decided.n + ' 条照决定重新编写（' + some(f.decided) + '）'] : [])].join('；'),
-  nothing_to_compile: (f) => '没有需要继续编译的用例：' + [...(f.ruled ? [f.ruled + ' 条您已认定是设备的缺陷'] : []), ...(f.unsupported ? [f.unsupported + ' 条设备不支持，手册或规格书也这样写明'] : []), ...(f.lacking ? [f.lacking + ' 条要等执行器有需要的检查'] : []),
-    ...(f.undecided ? [f.undecided + ' 条等您决定'] : [])].join('，'),
+  nothing_to_compile: (f) => '没有需要继续编译的用例：' + [...(f.ruled ? [f.ruled + ' 条您已认定是设备的缺陷'] : []), ...(f.defects ? [f.defects + ' 条是设备缺陷'] : []), ...(f.unsupported ? [f.unsupported + ' 条设备不支持，手册或规格书也这样写明'] : []), ...(f.lacking ? [f.lacking + ' 条要等执行器有需要的检查'] : []),
+    ...(f.conflicts ? [f.conflicts + ' 条用例和手册或规格书不一致，已经放弃'] : [])].join('，'),
   same_manuals: () => '手册和命令树没有变化，继续原来的编译',
   same_documents: () => '测试环境的规则和配置只换了编号，内容没有变化，继续原来的编译',
   rebooked: () => '原来的测试环境预订已经到期或者释放，改用新的预订',
   renewed: (f) => (f.recompose
     ? '手册、命令树或用例重组工作流已更新：' + (f.taken ?? 0) + ' 条用例沿用重组结果并重新检查，其中 ' + (f.plans ?? 0) + ' 条的自动化用例也沿用' + (f.recomposed_again ? '；' + f.recomposed_again + ' 条重新做用例重组' : '')
     : (f.documents ? '测试环境的' + (f.documents.map((slot) => DOCUMENTS[slot]).join('、') || '规则或配置') + '有了新版本：' : '编译工作流已更新：') + (f.carried ?? 0) + ' 条写好的自动化用例沿用' + (f.audited_again && f.audited_again === f.carried ? '，重新检查和审核' : '并重新检查' + (f.audited_again ? '，其中 ' + f.audited_again + ' 条重新审核' : '')))
-    + (f.passed_before ? '；' + (f.recompose ? f.passed_before + ' 条以前' : f.passed_before === f.carried ? '以前都' : '其中 ' + f.passed_before + ' 条以前') + '已经通过，交付前再执行一次' : '') + (f.back ? '；以前停下或没有放进编译的 ' + f.back + ' 条重新加入' : '') + (f.corrected ? '，其中' + some(f.corrected) + ' 引用的手册原文已经改了，不再等决定' : '')
-    + (f.checks_now ? '，其中' + some(f.checks_now) + ' 需要的检查执行器现在有了' : '') + (f.withdrawn ? '，其中' + some(f.withdrawn) + ' 您不再认定是设备的缺陷' : '') + (f.undecided ? '；' + f.undecided.n + ' 条等作者或您决定，不再编写（' + some(f.undecided) + '）' : '')
+    + (f.passed_before ? '；' + (f.recompose ? f.passed_before + ' 条以前' : f.passed_before === f.carried ? '以前都' : '其中 ' + f.passed_before + ' 条以前') + '已经通过，交付前再执行一次' : '') + (f.back ? '；以前停下或没有放进编译的 ' + f.back + ' 条重新加入' : '') + (f.corrected ? '，其中' + some(f.corrected) + ' 引用的手册原文已经改了' : '')
+    + (f.checks_now ? '，其中' + some(f.checks_now) + ' 需要的检查执行器现在有了' : '') + (f.withdrawn ? '，其中' + some(f.withdrawn) + ' 您不再认定是设备的缺陷' : '') + (f.conflicts ? '；' + f.conflicts.n + ' 条用例和手册或规格书不一致，放弃（' + some(f.conflicts) + '）' : '')
     + (f.unsupported ? '；' + f.unsupported.n + ' 条设备不支持，手册或规格书也这样写明，不再编写（' + some(f.unsupported) + '）' : '') + (f.ruled ? '；' + f.ruled.n + ' 条您已认定是设备的缺陷，不再重新编写（' + some(f.ruled) + '）' : '')
     + (f.lacking ? '；' + f.lacking.n + ' 条需要执行器还没有的检查，不再编写（' + some(f.lacking) + '）' : '') + (f.to_write ? '；' + f.to_write + ' 条要编写' + (f.rewritten ? '，其中 ' + f.rewritten + ' 条按上次的设备输出和分析重新编写' : '') : ''),
 }
@@ -909,9 +909,9 @@ const STOOD = {
 const onDevices = ({ active_remote_jobs: active = [], lost_remote_jobs: lost, active_remote_jobs_unknown: unread }) => (active.length ? '设备上还有 ' + active.length + ' 个测试执行没有做完。它们结束以后再启动一次编译，会取回结果并继续。'
   : lost ? '有 ' + lost + ' 个测试执行的结果不明，请管理员在 Hub 上处理。' : unread ? '没能向 Hub 查清设备上还有没有测试执行在做。' : '设备上没有正在做的测试执行。')
 /** How far the compile is, in one sentence: what a stop, by the user or by an error, says of its cases (functions/round-position.ts, howFar). */
-const howFar = ({ cases, passed, out, undecided, together }) => {
-  const left = cases - passed - out - undecided
-  return '共 ' + cases + ' 条用例：' + [passed ? '已经通过 ' + passed + ' 条' : '还没有用例通过', ...(undecided ? ['等您决定 ' + undecided + ' 条'] : []), ...(out ? ['不再编译 ' + out + ' 条'] : []), ...(left ? ['还有 ' + left + ' 条没有做完'] : [])].join('，')
+const howFar = ({ cases, passed, out, together }) => {
+  const left = cases - passed - out
+  return '共 ' + cases + ' 条用例：' + [passed ? '已经通过 ' + passed + ' 条' : '还没有用例通过', ...(out ? ['不再编译 ' + out + ' 条'] : []), ...(left ? ['还有 ' + left + ' 条没有做完'] : [])].join('，')
     + (together && !left ? '；全部用例合在一起的测试执行还没有通过' : '') + '。'
 }
 async function stopCompile() {
@@ -935,29 +935,14 @@ async function stopCompile() {
 // Nothing was delivered and the compile is over: its bookings are settled as a delivery settles them, and the reply says what became of each. There is no delivery.json then:
 // what the tool, the Hub or the model said of a case that stopped is in `excluded` alone.
 async function nothingDelivered(pos) {
-  // A case that a fault of the compile itself kept from a result is told apart from the others, as in a delivery (causeLists of functions/delivery.ts). No workbook has gone
-  // out since the compile was opened or last went on under a newer pack: a delivery calls such cases not executed.
-  const s = pos.state, n = s.excluded.length, faults = s.excluded.filter((r) => r.compile_fault), own = s.excluded.filter((r) => !r.compile_fault)
-  const list = (name, rows) => (rows.length ? ['', name + ' ' + rows.length + ' 条：', ...rows.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + r.cause), ...(rows.some((r) => r.judged) ? ['', '这些原因没有经过人工确认。'] : [])] : [])
+  // How the cases ended is said as in a delivery (functions/delivery.ts), and the position has the sentences. No workbook has gone out since the compile was opened or last went on under a newer pack: a case can have run before that.
+  const s = pos.state, n = s.excluded.length, [counts, ...lists] = s.undelivered
   const closed = await settleBookings('nothing_delivered')
   return {
-    status: 'done', delivery: null, reply: ['这次编译了 ' + n + ' 条测试用例：通过 0 条' + (own.length ? '，没有执行 ' + own.length + ' 条' : '') + (faults.length ? '，因为编译工作流的问题没有做完 ' + faults.length + ' 条' : '') + '。', '没有用例通过，所以没有自动化用例 Excel。',
-      ...list('没有执行的', own), ...list('编译工作流的问题', faults), ...(closed.lines.length ? ['', ...closed.lines] : [])].join('\n'),
+    status: 'done', delivery: null, reply: ['这次编译了 ' + n + ' 条测试用例：' + counts, '没有用例通过，所以没有自动化用例 Excel。', ...lists, ...(lists.at(-1) === '' ? [] : ['']), ...closed.lines].join('\n').trimEnd(),
     totals: { cases: n, accepted: 0, failed: 0, unsettled: 0, unrun: n }, files: [], judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
     ...(closed.booking ? { booking: closed.booking, bookings: closed.bookings } : {}), ...(closed.detail ? { detail: closed.detail } : {}),
   }
-}
-
-// Every case of the compile is out until the user decides on it. The delivery says why each did not pass, and its reply where the workflow reads a decision, in which two forms, and what becomes of the case by each.
-function withRequest(result, all) {
-  const cases = all.filter((c) => !c.decided), released = ['released', 'released_before'].includes(result.booking?.state)
-  if (!cases.length) return result
-  return { ...result, reply: [result.reply, '',
-    '没有别的用例可以接着编译，' + cases.length + ' 条测试用例都要您决定。请在工作目录的 scope.md 里给每条用例单独写一节：标题写“## 用例 ' + cases[0].autoid + '”，编号换成那条用例的；下面另起一行，写其中一种：',
-    '- “用户决定：”加上您的决定。这条用例照您的决定重新编写，再做测试执行。',
-    '- “用户决定（设备缺陷）：”加上您的说明。这条用例没有通过算作设备的缺陷，不再重新编写。',
-    released ? '写好后先重新预订测试环境，再启动一次编译。' : '写好后再启动一次编译。',
-  ].join('\n') }
 }
 
 const pendingResidueChecks = (g, s) => (s.residue_checks?.checks ?? []).filter((c) => !g.cp.idempotency[idemKey(s.merge.run ?? s.plan_run, 'residue_check', c.device + ':' + c.line)])
@@ -1409,17 +1394,16 @@ async function compile() {
       const s = g.pos.state
       const empty = s.counts.ready === 0 && s.merge_runs.length === 0
       // Nothing can be delivered. What the user has decided on has been taken up before this step, unless no run could be opened for it: then the user is told why.
-      if ((empty || s.undecided) && !ctx.part && g.notTakenUp && s.waiting?.some((c) => c.decided)) throw g.notTakenUp
-      const said = (result) => (s.undecided && !ctx.part ? withRequest(result, s.undecided) : result)
+      if (s.counts.ready === 0 && !ctx.part && g.notTakenUp && s.waiting?.some((c) => c.decided)) throw g.notTakenUp
       // Nothing can be delivered, and some cases wait for a judgement: the compile is not over, and it keeps its booking for the launch that takes them up. A scope gives way to the next one.
       const refusedCall = (s.waiting ?? []).map((c) => g.refusedCalls[c.k]).find(Boolean)
       if (empty && s.waiting?.length && !ctx.part) throw stopOf('nothing_yet', { facts: { n: s.waiting.length }, detail: 'The first of the cases that wait: ' + clip(s.waiting[0].reason, 400) + (refusedCall ? '. ' + clip(refusedCall, 300) : '') })
-      if (empty && !ctx.part) return { terminal: said(await nothingDelivered(g.pos)) }
+      if (empty && !ctx.part) return { terminal: await nothingDelivered(g.pos) }
       const result = empty ? null : await deliver(g.pos)
       if (result) {
         g.cp.idempotency[idemKey('compile', 'deliver', s.delivery.dir)] = 'done'; g.cp.node = 'deliver'; g.dirty = false; await saveCheckpoint(g.cp)
       }
-      if (!ctx.part) return { terminal: said(result) }
+      if (!ctx.part) return { terminal: result }
       await pipeline('finish-scope --state ' + q(ctx.state) + ' --open ' + q(root.open) + (empty ? '' : ' --out ' + q(s.delivery.dir) + ' --result ' + q(result.receipt)), '正在登记这个编译范围的交付')
       g.cpSynced = false; g.dirty = false; g.lastMark = ''; g.lastUnsent = null; g.waitingAsked = false; g.takenUp = new Set(); g.booking = null; g.newer = []
       return { event: 'next' }

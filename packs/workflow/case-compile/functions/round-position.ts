@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { CLOSING, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsUnsupported, leftForConflict, ranJob, reachedNoDevice, readNotes, rootCause, isUnproven, unjudged, type Notes } from './delivery.ts';
+import { CLOSING, countsSaid, defectWritten, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, listLines, ranJob, reachedNoDevice, readNotes, rootCause, isUnproven, unjudged, unpassedRow, type CaseOutcome, type Notes, type RootCause, type Unpassed } from './delivery.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { leftOut, WAITS, type LeftOut, type StopKind } from './stop-words.ts';
 import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, readableSentence } from './root-cause.ts';
@@ -130,6 +130,8 @@ export interface Position {
     attribution_codes: Array<{ code: string; label: string }>;
     /** The cases that are out of the compile, with the reason each was left out. */
     excluded: LeftOut[];
+    /** Where a compile delivers nothing: how its cases ended, as a delivery would say it (countsSaid and listLines of delivery.ts). */
+    undelivered?: string[];
     /** The review notes of the cases still in play (collect puts them in the final report). */
     reviewed: Array<{ autoid: string; notes: string[] }>;
     /** Where the plans are collected to next: a collection never goes into a directory that holds one. */
@@ -142,8 +144,6 @@ export interface Position {
     unjudged?: string;
     /** The cases that wait for a judgement with what is finished of them (WAITS), those whose ruling is gone from scope.md (rulingGone), and those the user has decided on since they were left out (decidedSince). They are among the excluded: the round goes on without them. */
     waiting?: Array<{ k: string; autoid: string; reason: string; decided?: true }>;
-    /** Every case of the compile, where each of them is out until the user decides on its conflict: with why it waits, and whether scope.md has a decision on it now. */
-    undecided?: Array<{ autoid: string; title: string; cause: string; decided?: true }>;
     /** The excluded cases whose failure the user has ruled a defect of the device since they were left out (ruledSince). */
     ruled_since?: string[];
     delivery: { dir: string };
@@ -205,7 +205,7 @@ async function ruledSince(state: StateView, card: string): Promise<CaseView[]> {
   for (const round of out.length ? roundDirectories(state).reverse() : []) for (const [autoid, { row }] of roundRows(await roundReturns(round))) if (!last.has(autoid) && row.not_executed === undefined) last.set(autoid, String(row.verdict));
   return out.filter((c) => last.get(c.autoid) === 'fail');
 }
-/** Why a case waits for the user, in the sentence of the analysis that set its test case against the manual or a specification. */
+/** Why a case is out for a conflict, in the sentence of the analysis that set its test case against the manual or a specification. */
 async function conflictOf(state: StateView, c: CaseView): Promise<string> {
   for (const round of roundDirectories(state).reverse()) {
     const kept = await readJson(join(round, NOTES_DIRECTORY, `${c.plan.index}.json`)), note = isRecord(kept) && isRecord(kept.cases) ? kept.cases[c.autoid] : undefined;
@@ -213,10 +213,17 @@ async function conflictOf(state: StateView, c: CaseView): Promise<string> {
   }
   return ATTRIBUTION_CAUSE.author_input;
 }
-/** A case that is out of a compile that delivers nothing. Where no stop ended it, its cause is the sentence that a delivery would give (rootCause of delivery.ts), from its newest analysis or its closing. */
-async function outWithCause(state: StateView, c: CaseView): Promise<LeftOut> {
-  if (c.stopped !== undefined) return leftOut(c);
-  if (leftForConflict(c.excluded)) return { ...leftOut(c), cause: await conflictOf(state, c), judged: true };
+/**
+ * A case that is out of a compile that delivers nothing, and how a delivery would have it. Where no stop ended it, its cause is the sentence that a delivery would give (rootCause of delivery.ts), from its newest analysis or its closing. It can have
+ * run before the compile went on under a newer pack.
+ */
+async function outWithCause(state: StateView, c: CaseView): Promise<{ out: LeftOut; row: Unpassed }> {
+  const out = leftOut(c), ran = (await Promise.all(roundDirectories(state).map(async (round) => roundRows(await roundReturns(round).catch(() => [])).get(c.autoid)))).filter((found) => found !== undefined && found.row.not_executed === undefined).length, written = defectWritten(c.excluded);
+  const closing = leftForConflict(c.excluded) ? 'author_conflict' as const : leftAsUnsupported(c.excluded) ? 'unsupported' as const : c.excluded === CLOSING.ruled_defect ? 'ruled_defect' as const : leftAsDefect(c.excluded) ? 'device_defect' as const : usedRounds(c) >= MAX_ROUNDS ? 'authoring_failure' as const : undefined;
+  const outcome: CaseOutcome = { autoid: c.autoid, status: 'unrun', history: [], ...(ran ? { ran_before: ran } : {}), ...(closing ? { closing } : {}), ...(written === undefined ? {} : { written }), ...(closing === 'ruled_defect' ? { ruling: { words: c.defect_ruled ?? [] } } : {}) };
+  const said = (cause: RootCause) => ({ out: { ...out, cause: cause.sentence, ...(cause.by === 'model' ? { judged: true as const } : {}) }, row: unpassedRow(outcome, cause, c.title) });
+  if (c.stopped !== undefined) return { out, row: unpassedRow(outcome, { sentence: out.cause!, by: out.judged ? 'model' : 'program', ...(out.compile_fault ? { compile_fault: true } : {}) }, c.title) };
+  if (closing === 'author_conflict') return said({ sentence: await conflictOf(state, c), by: 'model' });
   let notes: Notes = { cases: {} };
   for (const round of roundDirectories(state).reverse()) {
     const kept = await readJson(join(round, NOTES_DIRECTORY, `${c.plan.index}.json`)), note = isRecord(kept) && isRecord(kept.cases) ? kept.cases[c.autoid] : undefined;
@@ -224,9 +231,7 @@ async function outWithCause(state: StateView, c: CaseView): Promise<LeftOut> {
     try { notes = readNotes({ cases: { [c.autoid]: note } }, [c.autoid]); } catch { /* A note that a delivery cannot read says nothing in a reply either. */ }
     break;
   }
-  const closing = leftAsUnsupported(c.excluded) ? 'unsupported' as const : c.excluded === CLOSING.ruled_defect ? 'ruled_defect' as const : undefined;
-  const { sentence, by } = rootCause({ notes }, { autoid: c.autoid, status: 'unrun', history: [], ...(closing ? { closing } : {}) });
-  return { ...leftOut(c), cause: sentence, ...(by === 'model' ? { judged: true as const } : {}) };
+  return said(rootCause({ notes }, outcome));
 }
 /** Whether a case runs in this round: its plan is ready, it is in the run, and it has not passed before a renewal. */
 const runsNow = (c: CaseView): boolean => c.stage === 'ready' && inRun(c) && c.passed_before === undefined;
@@ -356,18 +361,18 @@ export async function wholeMerges(state: Pick<StateView, 'plan_run' | 'plan_dir'
   return new Set((await Promise.all(rounds.map(({ run, dir }) => mergesOf(roundDirectory(dir), run)))).flat().flatMap((merge) => (merge.run === null ? [] : [merge.run])));
 }
 /**
- * How far a compile is, for the people who read why it stopped: its cases, those that have passed with the plan they have, those that are out, and those of them that the user has to decide on first. A case that waits for an answer is not out,
+ * How far a compile is, for the people who read why it stopped: its cases, those that have passed with the plan they have, and those that are out. A case that waits for an answer is not out,
  * nor is one that comes back because the user has decided on it or has withdrawn a ruling.
  * `together`: all cases are to pass in one workbook, or in as few as hold them, and have not yet.
  */
-export interface HowFar { cases: number; passed: number; out: number; undecided: number; together?: true }
+export interface HowFar { cases: number; passed: number; out: number; together?: true }
 export async function howFar(state: StateView): Promise<HowFar> {
   const card = await readFile('scope.md', 'utf8').catch(() => ''), ran = roundRows(await roundReturns(roundDirectory(state.plan_dir))), whole = state.whole !== undefined && state.whole.result === undefined ? state.whole : undefined;
   // What the run says that the case is in stands before what an earlier one said of the same plan.
   const passed = (c: CaseView): boolean => c.stage === 'ready' && c.failed_in === undefined && (c.passed_in !== undefined || (ran.has(c.autoid) ? ran.get(c.autoid)!.row.verdict === 'pass' : c.passed_before !== undefined || whole?.apart[c.k] !== undefined && !whole.written.includes(c.k)));
-  const out = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round && !WAITS.has(c.stop_kind) && !rulingGone(c, card) && !decidedSince(c, card)), undecided = out.filter((c) => leftForConflict(c.excluded)).length, ready = state.cases.filter((c) => c.stage === 'ready');
+  const out = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round && !WAITS.has(c.stop_kind) && !rulingGone(c, card) && !decidedSince(c, card)).length, ready = state.cases.filter((c) => c.stage === 'ready');
   const together = state.whole === undefined ? state.volume?.result === undefined && new Set(ready.map((c) => c.part ?? c.batch ?? 1)).size > 1 : whole !== undefined && !(ready.length > 0 && ready.every((c) => c.passed_in !== undefined || ran.get(c.autoid)?.row.verdict === 'pass'));
-  return { cases: state.cases.length, passed: state.cases.filter(passed).length, out: out.length - undecided, undecided, ...(together ? { together: true as const } : {}) };
+  return { cases: state.cases.length, passed: state.cases.filter(passed).length, out, ...(together ? { together: true as const } : {}) };
 }
 /** Where the work folder keeps the workbooks that went to the devices, by the run of the merge, which is that of their test execution. */
 export async function sentWorkbooks(state: Pick<StateView, 'plan_dir' | 'plan_history'>): Promise<Map<string, string>> {
@@ -724,9 +729,9 @@ export async function position(input: { state: string; open: string; recomposeDi
   // A batch of which no case is left in the run is not taken apart.
   const unjudgedFile = run === null && latest !== undefined && !nothingLeft ? join(latest.dir, UNJUDGED_FILE) : undefined;
   const card = await readFile('scope.md', 'utf8').catch(() => ''), gone = state.cases.filter((c) => rulingGone(c, card)), decided = state.cases.filter((c) => decidedSince(c, card)), since = await ruledSince(state, card), waits = [...state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind)), ...gone, ...decided];
-  const undecided = state.cases.length > 0 && state.cases.every((c) => c.stage === 'excluded' && leftForConflict(c.excluded)) ? await Promise.all(state.cases.map(async (c) => ({ autoid: c.autoid, title: c.title, cause: await conflictOf(state, c), ...(decided.includes(c) ? { decided: true as const } : {}) }))) : undefined;
   const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length, out = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round);
   const already = state.cases.filter((c) => c.stage === 'ready' && c.passed_in === undefined && c.passed_before !== undefined).length;
+  const nothing = count('ready') || everyRun.length ? undefined : await Promise.all(out.map((c) => outWithCause(state, c)));
   return {
     ...base,
     state: {
@@ -743,12 +748,12 @@ export async function position(input: { state: string; open: string; recomposeDi
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, ...(c.judge_gate?.code === undefined ? {} : { code: c.judge_gate.code }), resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),
       // Where nothing can be delivered, no report says why a case is out.
-      excluded: count('ready') || everyRun.length ? out.map(leftOut) : await Promise.all(out.map((c) => outWithCause(state, c))),
+      ...(nothing === undefined ? { excluded: out.map(leftOut) } : { excluded: nothing.map((one) => one.out), undelivered: [countsSaid(0, nothing.map((one) => one.row)), ...listLines(nothing.map((one) => one.row))] }),
       reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
       merge: { dir: inProgress ? latest!.dir : dirOfBatch(round, MERGE_PREFIX, (latest?.n ?? 0) + 1, at), run, refused, ...(inProgress ? { in_progress: true, ...(started ? { started } : {}) } : {}), ...(batched ? { batch: at } : {}), cases: state.cases.filter((c) => runsNow(c) && (!batched || casesOfRow(listed, at).includes(c.autoid))).length, ...(busy && input.batch !== undefined && without(at) !== undefined ? { can_go: true as const } : {}), ...(without(at)?.length ? { without: without(at)!, ...(unwritten(at).length ? { unwritten: unwritten(at) } : {}) } : {}), ...(ahead !== undefined && latestPlanDir !== undefined ? { ahead: { dir: dirOfBatch(round, MERGE_PREFIX, 1, ahead), batch: ahead, ...(without(ahead)?.length ? { without: without(ahead)! } : {}) } } : {}) },
       merge_runs: everyRun,
-      ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: gone.includes(c) ? '用户不再认定是设备的缺陷' : decided.includes(c) ? '用户已经写了决定' : c.excluded ?? '', ...(gone.includes(c) || decided.includes(c) ? { decided: true as const } : {}) })) } : {}), ...(undecided ? { undecided } : {}), ...(since.length ? { ruled_since: since.map((c) => c.k) } : {}),
+      ...(unjudgedFile !== undefined && existsSync(unjudgedFile) ? { unjudged: unjudgedFile } : {}), ...(waits.length ? { waiting: waits.map((c) => ({ k: c.k, autoid: c.autoid, reason: gone.includes(c) ? '用户不再认定是设备的缺陷' : decided.includes(c) ? '用户已经写了决定' : c.excluded ?? '', ...(gone.includes(c) || decided.includes(c) ? { decided: true as const } : {}) })) } : {}), ...(since.length ? { ruled_since: since.map((c) => c.k) } : {}),
       delivery: { dir: join(input.dir ?? '', `${DELIVERY_PREFIX}${((await numbered(input.dir || '.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}`) },
       returns: { dir: dirOfBatch(round, RETURNS_PREFIX, (ownAttempts.at(-1)?.n ?? 0) + 1, at), done: done?.dir ?? null, ...(input.batch !== undefined && isBack(input.batch) ? { back: true as const } : {}), ...(soFar.length ? { so_far: soFar } : {}), ...(batched ? { batches: { all: batchNumbers.length, back: batchNumbers.filter(isBack).length } } : {}), ...(unsent ? { unsent: true, last: ownAttempts.at(-1)!.dir } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), ...(unsentJob === undefined ? {} : { unsent_job: unsentJob }), passed, ...(before.length ? { passed_before: before.length } : {}), all_passed: allPassed, rows },
       ...(residueChecks ? { residue_checks: residueChecks } : {}),

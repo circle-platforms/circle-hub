@@ -44,7 +44,7 @@ Pass `booking_acquired:true` only when this compile created the booking (kept ac
 
 If the mind map cites a requirement ID, check `manual:spec-list:configured` via `source-read`, read candidate `manual:file:<path>`, match the header ID, write `spec.json` (`[{"file":"manual:file:<path>","requirement":"<id>","spec_quote":"<spec line>","subject_quote":"<mindmap segment>"}]`, up to 3), and pass `spec: "spec.json"`; omit if unmatched.
 
-Omit `contract`/`inventory`/`profile` normally (derived from booking). Rework, reopen, and delivery stay pinned to initial digests even if republished. After a document mismatch or an incomplete registration don't start again before an administrator has acted: `detail` of the result has the document or the command for them.
+Omit `contract`/`inventory`/`profile` normally (derived from booking). A start takes up newer rules of the executor and a newer configuration of the test environment where they say something new (`tools/restart.md`). After a document mismatch or an incomplete registration don't start again before an administrator has acted: `detail` of the result has the document or the command for them.
 
 Default judge is Plumb. Pass `"judge":"jev"` or `"judge":"model"` only on explicit user request. Jev sends steps, commands, and manual excerpts to TypeSafe; its answers are unconfirmed model judgments for reference only (steps flagged for review, command-tree failures block, fidelity uses blind audit). `model` checks commands against the command tree only and uses blind audit. Client expands stdin keys; don't touch keys.
 
@@ -52,7 +52,7 @@ Default judge is Plumb. Pass `"judge":"jev"` or `"judge":"model"` only on explic
 
 - `needs_decision`: Present `question` and `options[].label` verbatim without choosing; restart with chosen `booking`/`product` per `pass_back` keeping other args unchanged.
 - `stopped`: Report `reason` verbatim and keep the recorded results. `reason` is written for the user; `detail` has the words of the tool, the client or the model service, for you and for a maintainer. `next`, here or beside `reply`, says what is left for you to do or what the next launch needs.
-- `done`: Send `reply` verbatim (counts, Excel path, one sentence of root cause per case that did not pass, report path, booking result) without extra tables or per-case repeats; if judge isn't Plumb, include `reviewed` notes. Empty `delivery` means no case reached execution and `reply` states why; the own words of the tool, the Hub or the model that stopped a case are in `excluded[].said` (with a delivery, also in `stopped` of the case in `delivery.json`).
+- `done`: Send `reply` verbatim (counts, Excel path, one sentence of root cause per case that did not pass, report path, booking result) without extra tables or per-case repeats; if judge isn't Plumb, include `reviewed` notes. Empty `delivery` means that no workbook went to the devices since the compile was opened or went on under a newer version, and `reply` says what became of each case; the own words of the tool, the Hub or the model that stopped a case are in `excluded[].said` (with a delivery, also in `stopped` of the case in `delivery.json`).
 
 Outside `needs_decision`, don't call `question`; subagents don't ask either—they look up what they can, decide the rest, and record decisions.
 

@@ -376,7 +376,7 @@ test('S12-5 上机没跑通，原因是自动化用例写错了：设备输出�
 test('S12-6 上机没跑通，原因是原始用例本身有问题：不硬改，报告写明用例和手册不一致，delivery.json 里有依据（原始用例原句、手册原话）', T, async () => {
   const m = await mixed();
   const one = failedCase(m, m.original);
-  assert.equal(one?.closing, 'author_conflict', '标成原始用例与手册冲突，等裁定：' + JSON.stringify(one?.closing));
+  assert.equal(one?.closing, 'author_conflict', '标成原始用例与手册冲突：' + JSON.stringify(one?.closing));
   assert.equal(one?.dispatches?.length, 1, '不硬改，没有为它再上机：' + JSON.stringify(one?.dispatches));
   assert.equal(caseCause(m.delivery.report ?? '', m.original), '测试用例的要求和手册不一致。');
   assert.ok(one?.conflict?.author.includes(OUT_OF_RANGE) && one.conflict.manual.includes('arg2:int 1..60'), '依据是原始用例原句和手册原话：' + JSON.stringify(one?.conflict));
@@ -387,7 +387,7 @@ test('S12-6 上机没跑通，原因是原始用例本身有问题：不硬改�
 test('S12-7 上机没跑通，原因是设备的问题：报告写明，delivery.json 里有设备输出', T, async () => {
   const m = await mixed();
   const one = failedCase(m, m.device);
-  assert.equal(one?.closing, 'device_defect', '标成设备的问题，待仲裁：' + JSON.stringify(one?.closing));
+  assert.equal(one?.closing, 'device_defect', '标成设备缺陷：' + JSON.stringify(one?.closing));
   assert.equal(caseCause(m.delivery.report ?? '', m.device), '设备的表现和预期不一致。');
   assert.ok(one?.device_output?.end?.includes(DEVICE_LOG.device), 'delivery.json 里有设备输出');
   assert.ok(m.deviceOutput.get(m.device)?.includes(DEVICE_LOG.device), '这段设备输出就是 Hub 里留着的那一份');
