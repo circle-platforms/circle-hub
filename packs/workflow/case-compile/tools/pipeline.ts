@@ -2703,6 +2703,8 @@ async function waysOf(state: PipelineState, cases: readonly CaseState[]): Promis
       const said = await faultSaid(c, count.work);
       if (said === undefined) way.defect = { ...way.defect, not_read: true }; else if (said.step !== undefined) { way.next = 'as_ever'; way.fault = said; } else if (said.named !== undefined) way.defect = { ...way.defect, named_fault: said.named };
     }
+    // Behind a run of all cases it may run again as it is: what another case left behind can have made it fail there.
+    if (state.volume) delete way.settled;
     ways.set(c, way);
   }
   return ways;

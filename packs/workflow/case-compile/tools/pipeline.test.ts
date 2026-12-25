@@ -5134,6 +5134,9 @@ test('while a passed plan of the same kind sets a switch that the plan lacks, th
     return made;
   };
   for (const runs of [[{}], [{}, {}, {}]]) { const open = await lacking(runs); await open.play(); assert.deepEqual([open.b.stage, open.b.again, open.b.device_defect, open.b.prior!.at(-1)!.settled], ['writing', undefined, undefined, true], `${runs.length} failures`); assert.doesNotMatch(open.written()[0]!, /handed in as it is|switch|gadget/, 'neither an offer nor what the plan lacks'); }
+  // Behind a run of all cases its writer may hand in the plan as it is: what another case left behind can have made it fail.
+  const whole = await lacking([{}, {}]); whole.state.volume = { n: 1 }; whole.b.volume_fails = 1; await whole.play();
+  assert.deepEqual([whole.b.stage, whole.b.prior!.at(-1)!.settled, whole.written().map((text) => /handed in as it is/.test(String(text)))], ['writing', undefined, [true]]);
   // The same with a passed plan that sets nothing more: there is something to compare with, and the plan lacks nothing.
   const none = await lacking([{}, {}, {}], { ...SWITCH, sends: 'widget on' }); await none.play();
   assert.deepEqual([none.b.excluded, none.b.device_defect], [CLOSING.device_defect, DEFECT(3, 3, 'returns-1', { not_read: true })]);
