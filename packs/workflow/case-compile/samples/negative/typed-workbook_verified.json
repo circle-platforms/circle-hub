@@ -253,7 +253,7 @@
           },
           {
             "name": "xl/worksheets/sheet1.xml",
-            "size": 22591,
+            "size": 22742,
             "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
           }
         ],
@@ -548,7 +548,7 @@
                   {
                     "reference": "D7",
                     "type": "inlineStr",
-                    "text": "Author         : case-compile@3.44.1\n脚本编写运行 run_00000000000000000000000000；构建 Fixture_Build_A",
+                    "text": "Author         : case-compile@3.44.1\n构建 Fixture_Build_A",
                     "formula": false,
                     "style": 5
                   },
@@ -619,7 +619,7 @@
                   {
                     "reference": "D8",
                     "type": "inlineStr",
-                    "text": "合成文档>合成分组>合成用例",
+                    "text": "合成文档>合成分组>合成用例\n步骤：在设备上执行 widget health interval 60",
                     "formula": false,
                     "style": 5
                   },
@@ -760,8 +760,8 @@
                   },
                   {
                     "reference": "D10",
-                    "type": "n",
-                    "text": "",
+                    "type": "inlineStr",
+                    "text": "步骤：在测试主机上执行这条命令",
                     "formula": false,
                     "style": 5
                   },
@@ -831,8 +831,8 @@
                   },
                   {
                     "reference": "D11",
-                    "type": "n",
-                    "text": "",
+                    "type": "inlineStr",
+                    "text": "等待：1 秒",
                     "formula": false,
                     "style": 5
                   },

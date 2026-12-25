@@ -37,7 +37,7 @@ test('rows read like the reference: statement types count up, id and priority on
   const value = (number: number, column: string) => rows.find((row) => row.number === number)?.cells.find((cell) => cell.reference === `${column}${number}`)?.text ?? '';
   const first = TEMPLATE_HEADER_ROW + 2;
   assert.equal(value(TEMPLATE_HEADER_ROW + 1, 'C'), '0');
-  assert.match(value(TEMPLATE_HEADER_ROW + 1, 'D'), new RegExp(`^Author {9}: ${GENERATOR}\\n脚本编写运行 `));
+  assert.match(value(TEMPLATE_HEADER_ROW + 1, 'D'), new RegExp(`^Author {9}: ${GENERATOR}\\n构建 \\S+$`));
   assert.deepEqual([0, 1, 2, 3].map((k) => value(first + k, 'C')), ['2', '3', '4', '5']);
   assert.deepEqual([0, 1, 2, 3].map((k) => value(first + k, 'A')), [input.fields.autoid, '', '', '']);
   assert.deepEqual([0, 1, 2, 3].map((k) => value(first + k, 'B')), ['P1', '', '', '']);
@@ -59,9 +59,9 @@ test('a closing case that calls something, as the reference writes it, is read a
 });
 
 test('a step description reads back; a changed one no longer matches the plan', () => {
-  const input = generationFixture(); input.slots.steps[1].description = '第二步描述';
+  const input = generationFixture(); input.slots.steps[1].description = '读取第二个状态';
   const bytes = generateWorkbook(input); assert.ok(readWorkbook(coreModel(bytes), input).ok);
-  const other = structuredClone(input); other.slots.steps[1].description = '另一句';
+  const other = structuredClone(input); other.slots.steps[1].description = '读取另一个状态';
   const read = readWorkbook(coreModel(bytes), other); assert.equal(read.ok, false); if (!read.ok) assert.ok(read.problems.some((row) => row.rule === 'step'), JSON.stringify(read.problems));
 });
 

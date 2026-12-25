@@ -1,3 +1,4 @@
+import { stepsOfData, textsUnder, type RolesOf, type StepSeen } from './step-text.ts';
 import { beginningMissing, HIDDEN_PATH, lineSaid, ofOneStep, scriptLogins, sessionCut, stepSeconds, withoutPacked } from './failure-packet.ts';
 import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
@@ -37,6 +38,8 @@ export interface PlanStepSummary { index: number; object: string; method: string
 /** logged: the description of the block, by which the runner's log names its step. The summary has only the name of the block. */
 export interface PlanBlockSummary { id: string; kind: string; object?: string; method?: string; host?: string; target?: string; logged?: string; commandText?: string; sends?: FileSent; summary: string; isCleanup?: boolean }
 export interface PlanExpectSummary { index: number; text: string; after?: number; output?: string; op?: string; count?: number; min?: number; max?: number; basis?: string; quoteText?: string; summary: string }
+/** The steps of a plan as the workbook sees them (functions/step-text.ts), by the list of its steps: a snapshot is written into briefs, and this is for the reader of a log alone. */
+const SEEN = new WeakMap<readonly unknown[], StepSeen[]>();
 export interface PriorPlanSnapshot { item: string; planRun?: string; handling: string; text: string; isBlocks: boolean; replacementsCount: number; steps: PlanStepSummary[]; blocks: PlanBlockSummary[]; expects: PlanExpectSummary[]; texts?: PlanText[] }
 export interface PlanDiffSummary { fromRound: number; toRound: number; handlingChanged?: { from: string; to: string }; replacementsChanged?: { from: number; to: number }; added: string[]; removed: string[]; modified: string[]; unchanged: boolean; lines: string[] }
 export interface SyntaxRejectionItem { session?: string; command: string; token?: string; prompt?: string; runner_own?: true; unlogged?: true }
@@ -458,6 +461,8 @@ export function parsePriorPlanSnapshot(
     };
   });
 
+  const seen = stepsOfData(sent);
+  if (seen) SEEN.set(steps, seen);
   return {
     item,
     ...(planRun ? { planRun } : {}),
@@ -911,6 +916,8 @@ export function extractCaseDeviceEvidence(params: {
   markers?: readonly string[];
   /** Whether a call of the plan types a command into the command line of a device (functions/profile.ts deviceLineOf). */
   deviceLine?: (object: string, method: string) => boolean;
+  /** What the profile of the run gives to the arguments of a call. */
+  roles?: RolesOf;
 }): DeviceReturnEvidence | null {
   if (!isRecord(params.returnsIndex) || !Array.isArray(params.returnsIndex.jobs)) return null;
 
@@ -1040,7 +1047,7 @@ export function extractCaseDeviceEvidence(params: {
     return tryList(syntaxRejected, 'sr', 'syntax_rejected', () => true) ?? tryList(executionRefused, 'er', 'execution_refused', (er) => er.echo_cut === true);
   };
 
-  const plan = params.priorPlan, seconds = plan ? stepSeconds(logText, descriptionsOf(plan)) : new Map<number, number>(), repeated = plan ? placedRuns((plan.isBlocks ? plan.blocks : plan.steps).map((row, at) => ({ command: row.commandText, checks: plan.expects.filter((one) => ('id' in row ? one.output === row.id : one.after === at + 1)).length, cell: 'kind' in row && row.kind === 'SELECT_CELL' })), repeatRuns(logText), beginningMissing(logText)) : new Map<number, RepeatRun>();
+  const plan = params.priorPlan, seen = plan ? SEEN.get(plan.steps) : undefined, seconds = plan ? stepSeconds(logText, descriptionsOf(plan), seen && params.roles && textsUnder(seen, params.roles)) : new Map<number, number>(), repeated = plan ? placedRuns((plan.isBlocks ? plan.blocks : plan.steps).map((row, at) => ({ command: row.commandText, checks: plan.expects.filter((one) => ('id' in row ? one.output === row.id : one.after === at + 1)).length, cell: 'kind' in row && row.kind === 'SELECT_CELL' })), repeatRuns(logText), beginningMissing(logText)) : new Map<number, RepeatRun>();
   for (const [at, row] of (plan ? (plan.isBlocks ? plan.blocks : plan.steps) : []).entries()) {
     // Nothing is looked for where the plan leaves no reply to read: a wait, the line that widens the terminal, a part of a file.
     if (!row.commandText || row.commandText === HOST_WIDTH_LINE || row.sends?.part) continue;

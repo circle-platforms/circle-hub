@@ -135,8 +135,8 @@ test('each case carries its mind-map path from the root, and the workbook shows 
   const inputs = twoCases(); inputs[1].fields = { ...inputs[1].fields, path: ['合成文档', '合成分组', '合成用例二'] };
   const bytes = generateWorkbookSet(inputs); const sheet = coreModel(bytes).sheets[0];
   const d = (row: number) => sheet.rows.find((r) => r.number === row)?.cells.find((c) => c.reference === `D${row}`)?.text;
-  assert.equal(d(8), '合成文档>合成分组>合成用例'); assert.equal(d(13), '合成文档>合成分组>合成用例二');
-  assert.equal(d(10) ?? '', ''); assert.equal(d(15) ?? '', '');
+  assert.equal(d(8)?.split('\n')[0], '合成文档>合成分组>合成用例'); assert.equal(d(13)?.split('\n')[0], '合成文档>合成分组>合成用例二');
+  assert.ok(!d(10)?.includes('合成文档')); assert.ok(!d(15)?.includes('合成文档'));
   assert.ok(readWorkbook(coreModel(bytes), inputs).ok);
   const other = structuredClone(inputs); other[1].fields.path = ['合成文档', '合成用例二'];
   const read = readWorkbook(coreModel(bytes), other); assert.ok(!read.ok);

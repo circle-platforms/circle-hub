@@ -15,6 +15,7 @@ import {
 } from '../functions/rework-history.ts';
 import { otherRulesThan } from '../functions/executor-rules.ts';
 import { deviceLineOf } from '../functions/profile.ts';
+import { rolesOf } from '../functions/step-text.ts';
 import { CallFailure, isRecord } from '../functions/text.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { parsedPlanFile } from './submit-plans.ts';
@@ -202,7 +203,7 @@ async function loadDeviceEvidenceFromDir(
     logPath,
     priorPlan,
     markers,
-    ...(isRecord(profile) && Array.isArray(profile.allowed) ? { deviceLine: deviceLineOf({ allowed: profile.allowed.filter(isRecord) as never }) } : {}),
+    ...(isRecord(profile) && Array.isArray(profile.allowed) ? { deviceLine: deviceLineOf({ allowed: profile.allowed.filter(isRecord) as never }), roles: rolesOf(profile.allowed.filter(isRecord) as never) } : {}),
   });
 }
 

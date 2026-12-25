@@ -12,6 +12,7 @@ import { methodSource } from '../testing/contract-lookup-fixture.ts';
 import { assertion, BLOCK_ROOT, EXPECTED, EXPECTED_REF, fixture, plan } from '../testing/blocks.ts';
 import { coreModel } from '../testing/workbook-model.ts';
 import { COUNT, HELPER, SCRIPT_HEADER, SCRIPT_SHEET, SERVER, scriptFixture } from '../testing/scripts.ts';
+import { purposeText } from './step-text.ts';
 
 const run = (script: string, args?: string, keywords: Record<string, string | number> = {}, host = 'client0') => ({ object: 'bench', method: 'launch', args: [host, script, ...(args === undefined ? [] : [args])], keywords });
 const read = (script: string, keywords: Record<string, string | number> = {}, host = 'client0') => ({ object: 'bench', method: 'printed', args: [host, script], keywords });
@@ -110,12 +111,12 @@ test('the check of a plan refuses a script it cannot run, at the block that asks
   assert.match(check(scripted([run('none.py', '3 x')], [COUNT])).join('\n'), /scripts 里没有“none\.py”/);
 });
 
-test('the workbook carries each case\'s scripts as written, and the check of the workbook reads them back', () => {
+test('the workbook carries each case\'s programs as written, says in one clause what each is for, and the check of the workbook reads them back', () => {
   const f = scriptFixture(), other = { ...COUNT, program: "print('another case')\n" };
   const inputs = [input(f, scripted([run('count.py', "3 'a, b'")], [COUNT])), input(f, scripted([run('answer.py', '1', { background: 1, timeout: 60 }), run('count.py')], [SERVER, HELPER, other]), 'SYN-BLOCK-2'), input(f, scripted([{ object: 'ORBIT_0', method: 'command', args: ['demo show'], keywords: {} }], undefined), 'SYN-BLOCK-3')];
   const model = coreModel(generateWorkbookSet(inputs)), sheet = model.sheets[1]!;
   assert.deepEqual([model.sheets.length, sheet.name, sheet.state], [2, SCRIPT_SHEET, 'visible']);
-  assert.deepEqual(sheet.rows.map((row) => row.cells.map((cell) => cell.text)), [SCRIPT_HEADER, ...[['SYN-BLOCK-1', COUNT], ['SYN-BLOCK-2', SERVER], ['SYN-BLOCK-2', HELPER], ['SYN-BLOCK-2', other]].map(([id, script]) => { const { name, purpose, program } = script as typeof COUNT; return [id, name, purpose, program]; })]);
+  assert.deepEqual(sheet.rows.map((row) => row.cells.map((cell) => cell.text)), [SCRIPT_HEADER, ...[['SYN-BLOCK-1', COUNT], ['SYN-BLOCK-2', SERVER], ['SYN-BLOCK-2', HELPER], ['SYN-BLOCK-2', other]].map(([id, script]) => { const { name, purpose, program } = script as typeof COUNT; return [id, name, purposeText(purpose, name), program]; })]);
   const ran = readWorkbook(model, inputs); assert.ok(ran.ok, JSON.stringify(ran));
   assert.deepEqual(ran.ok && ran.executions.filter((row) => row.object === 'bench').map((row) => [row.method, ...row.args]), [['launch', 'client0', 'count.py', "3 'a, b'"], ['launch', 'client0', 'answer.py', '1'], ['launch', 'client0', 'count.py']]);
   for (const [name, change] of Object.entries({
