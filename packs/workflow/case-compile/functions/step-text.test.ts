@@ -18,7 +18,10 @@ test('the text says what the step does, without its reasons, what is in brackets
     ['客户端座位以 IPv4 源地址经 TCP 查询同名域名，确认能取到应答', '步骤：客户端主机以 IPv4 源地址经 TCP 查询同名域名', host],
     ['核对：按记录名回显本条记录（命令树第 3 行）', '查看：按记录名回显本条记录', { line: 'show record r1', looks: true }],
     ['前置门控：删除后台主机上一轮残留的日志，避免旧日志混入', '前置：删除后台主机以前残留的日志', host],
-    ['前置：启用虚拟服务vs1后客户端才以该协议建立连接', '前置：启用虚拟服务vs1', { line: 'virtual enable "vs1"' }],
+    ['被测动作（第三组合）发送并读取应答：以 UDP 查询同名域名', '步骤：以 UDP 查询同名域名', host],
+    // Which of two acts is this one's cannot be told by the words between them, so the clause stays whole.
+    ['诊断：删除记录之后再重发同一条查询，对照两端的应答', '步骤：删除记录之后再重发同一条查询', { ...host, line: 'dig @192.0.2.1 a.example' }],
+    ['门控：确认端口已进入监听状态后再下发配置', '查看：确认端口已进入监听状态后再下发配置', { ...host, line: 'ss -tln', looks: true }],
     ['把密钥发布到根区：密钥标识段取设备输出', '步骤：把密钥发布到根区'],
     ['按作者原句创建记录 record1：类型5为名称，取值 192.0.2.7', '步骤：创建记录 record1', { line: 'record add record1 5 192.0.2.7' }],
     ['前置：在后台主机把终端设宽，长命令不折行', '前置：在后台主机把终端设宽', host],
@@ -48,6 +51,9 @@ test('no clause stands in for the one with the act: the program says what the st
   assert.equal(text('加宽终端，后面的检查不会读错位', host), '步骤：在测试主机上执行 python3 /tmp/peer.py serve 18601');
   assert.equal(text('记录对端已有的节点，确认节点 n1 由本用例新增', { line: 'show peer n1', looks: true }), '查看：在设备上执行 show peer n1');
   assert.equal(text('前置：手册写明该功能默认禁用，启用后该服务同时支持两种协议'), '前置：在设备上执行 service add "rs1" 192.0.2.10 80');
+  assert.equal(text('手册载该动作仅在请求为 UDP 时执行，本组合不受限'), call);
+  assert.equal(text('本次读取即该命令自身的应答原文'), call);
+  assert.equal(text('在绑定该分区的管理会话内'), call);
   assert.equal(text('前置：按编写选定的 cfg_real 建链（重组前置pre-a1-1）'), '前置：在设备上执行 service add "rs1" 192.0.2.10 80');
   assert.equal(text('前置：监听地址取本机地址 192.0.2.7', { line: 'listener 192.0.2.7' }), '前置：在设备上执行 listener 192.0.2.7');
   assert.equal(text('Add the real service'), call);
@@ -73,6 +79,7 @@ test('the label is one of six, by the call, the act or the label of the plan', (
   // Whether a step only looks is said by its command, whatever a plan calls it.
   const show = { line: 'show listener', looks: true };
   for (const label of ['', '前置核对：', '被测动作：', '清理：']) assert.equal(text(`${label}正向读取监听地址`, show), '查看：正向读取监听地址');
+  assert.equal(text('等待后读取监听地址', show), '查看：等待后读取监听地址');
   assert.equal(text('查看被测设备与查询主机之间的监听'), '步骤：查看被测设备与查询主机之间的监听');
   // A command on a host that a plan calls an observation, and that reads or is checked, prepares nothing.
   assert.equal(text('观察：读取抓包里的请求行', { ...host, setsUp: true }), '查看：读取抓包里的请求行');
@@ -93,7 +100,7 @@ test('a wait says what it waits for, or how long it takes', () => {
   assert.equal(wait('等待被测记录加载生效，再发起查询'), '等待：被测记录加载生效');
   assert.equal(wait('等待使该连接进入不再接受新请求的状态'), '等待：使该连接进入不再接受新请求的状态');
   assert.equal(wait('等待110个流全部建立'), '等待：110个流全部建立');
-  for (const one of [undefined, '两次查询之间等待', '再等待二十秒，用于分辨日志是否迟到', '等待 20 秒，再创建记录', '第一组合后间隔20秒再回读日志']) assert.equal(wait(one), '等待：20 秒');
+  for (const one of [undefined, '两次查询之间等待', '再等待二十秒，用于分辨日志是否迟到', '等待 20 秒，再创建记录', '第一组合后间隔20秒再回读日志', '读取日志后再留等待，供下一次读取']) assert.equal(wait(one), '等待：20 秒');
 });
 
 test('a name of a field or an id stands only where a command of the plan has it', () => {

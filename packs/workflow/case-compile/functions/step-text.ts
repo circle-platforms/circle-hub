@@ -24,9 +24,9 @@ const NUMBER = '[0-9０-９一二三四五六七八九十两几]+';
 /** Words of the workings of a compile: its rounds, its record, its stages and roles, its statements to an auditor. 轮询 is a method, and 三轮 is no round of a compile: only one that is counted or pointed at is meant. */
 const WORKINGS = new RegExp([
   `第\\s*${NUMBER}(?:\\s*[、，,/和与至到~-]\\s*${NUMBER})*\\s*轮(?!询)`, `[上前此]\\s*(?:面|述)?\\s*(?:${NUMBER})?\\s*轮(?!询)`, '本\\s*轮(?!询)', '历轮', '轮内', '轮次', '返工', '修订', '整改',
-  '重组(?!包|报文|成)', '未解决(?:的)?问题', '未决(?:问题|项)?', '待定问题', '缺口', '归因', '失败分析', '(?:审核|审计|复核|保真|盲审)', '裁定', '真机', '上机',
-  '契约', '编译(?:包|流水线|工作流|流程|规则|任务)', '(?:编写|写手|模型|子代理|运行器)', '(?:本|该|此)?\\s*计划(?!任务|备份|重启|维护|停机)', '断言', '判定(?:点|行|取数|步)', '标记行', '判据', '检查点', '锚点', '留证', '留档', '留底', '旁证', '佐证', '辅证', '取证', '门控', '孪生', '落盘', '在册',
-  '不改写', '原句', '(?:用例|作者)[^，]{0,6}原文', '用例的?(?:句子|语句)', '作者', '结构补全', '适配(?!器)', '座位', '席位', '下沉', '树签名', '命令树', '同树', '互逆', '逆(?:操作|命令|取值)', '占位', '脚本机制', '规范(?:要求|来源)',
+  '重组', '未解决(?:的)?问题', '未决(?:问题|项)?', '待定问题', '缺口', '归因', '失败分析', '(?:审核|审计|复核|保真|盲审)', '裁定', '真机', '上机',
+  '契约', '编译(?:包|流水线|工作流|流程|规则|任务)', '(?:编写|写手|模型|子代理|运行器)', '(?:本|该|此)?\\s*计划', '断言', '判定(?:点|行|取数|步)', '标记行', '判据', '检查点', '锚点', '留证', '留档', '留底', '旁证', '佐证', '辅证', '取证', '门控', '孪生', '落盘', '在册',
+  '不改写', '原句', '(?:用例|作者)[^，]{0,6}原文', '用例的?(?:句子|语句)', '作者', '结构补全', '适配', '座位', '席位', '下沉', '树签名', '命令树', '同树', '互逆', '逆(?:操作|命令|取值)', '占位', '脚本机制', '规范(?:要求|来源)',
 ].join('|'), 'u');
 /** Those of them that no comment of a program needs: a program may well say 计划 or 断言 of its own work. */
 const ROUNDS_AND_RECORD = new RegExp(`第\\s*${NUMBER}(?:\\s*[、，,/和与至到~-]\\s*${NUMBER})*\\s*轮(?!询)(?=[^次]{0,12}(?:修|改|按|拆|重写|编写|失败|实测|教训|新增|返工))|[上前]\\s*(?:${NUMBER})?\\s*轮(?!询)|返工|重组(?:前置|适配|记录)|未解决问题|归因(?:建议|意见)|(?:审核|审计|检查器?)(?:意见|要求)|pre-[a-z]\\d`, 'u');
@@ -53,11 +53,11 @@ const GROUND_ENDS = /(?:示例|序列|说明|要求|条文|写法|方式|步骤|
 /** A clause that says when or where, and leaves the act to the next one. */
 const WHEN = /(?:以?前|之前|以?后|之后|时|期间|过程中|的?同时|完毕后?|就绪后|窗口内|情况下|条件下)$|^在.*[内中上下里侧处]$/u;
 /** A clause that leads on to the act behind it: what a document or a default says, and what is not. */
-const SAID = ['^[^，；。]{0,2}(?:手册|规格书?|文档|说明书|条文|标准|协议|命令(?:定义|说明)?|用例)[^，；。]{0,30}(?:说明|注明|写明|标明|规定|要求|声明|记载|指出|给出|未|没有|限定|默认)', '默认(?:为|是|情况|不|仅|只|禁用|启用|值|关闭|开启)', '^(?:否则|不(?!带|加|指定)|未)'], LEADS_ON = new RegExp(SAID.join('|'), 'u');
+const SAID = ['^(?:产品|本|该)?(?:手册|规格|文档|说明书|条文)', '^[^，；。]{0,2}(?:标准|协议|命令(?:定义|说明)?|用例)[^，；。]{0,30}(?:说明|注明|写明|标明|规定|要求|声明|记载|指出|给出|未|没有|限定|默认)', '^默认|默认(?:为|是|情况|不|仅|只|禁用|启用|值|关闭|开启)', '^(?:否则|不(?!带|加|指定)|未)'], LEADS_ON = new RegExp(SAID.join('|'), 'u');
 /** A clause that gives a reason, a rule, a state, a result or a chosen value, and no act. */
 const REASON = new RegExp([
   ...SAID, '否则|才能|因为|由于|必须|不支持|即证明|即说明|即表明|应(?:列出|出现|为|返回|显示|包含)|才会|才以', '[未不](?:改动|改变|改写|变|作|做|设|影响|涉及|执行|下发|配置|发送|修改|调整|启用|添加|提供|加载)',
-  `^(?!${LEADS}|${ACTS}).*(?:示例|序列|说明|要求|条文|写法|规定|规则|原则|口径|声明)$`, '^对应', '生效$', '^被', `^[^，]{1,14}?${LATER}(?:该|此|其|这)`,
+  `^(?!${LEADS}|${ACTS}).*(?:示例|序列|说明|要求|条文|写法|规定|规则|原则|口径|声明)$`, '生效$', '^[^，]{1,14}(?<![立随])即(?![将时使刻便可])',
   // A ground that did not go: where it ends cannot be told.
   '^(?:先|再|并|仍|继续|随后|然后|同样|严格|统一)?\\s*(?:按照|按|依照|依据|根据|参照|仿照|遵照|比照|沿用|照)[^，]{0,4}(?:手册|规格|文档|说明书|条文|标准|协议)',
   // How something is read, and not what.
@@ -70,10 +70,8 @@ const REASON = new RegExp([
 const STATE = new RegExp(`^(?!(?:${LEADS})|.{0,40}?(?:${LOOKS}|过滤|提取|打印|执行|运行|启动))[^，]{1,24}?(?:已(?:经)?(?![^，、]{0,14}的)|不再|尚未)`, 'u');
 /** What follows an act to say what it is for or what becomes of it. It ends the clause, so what stands before it is whole. */
 const PURPOSE = /(?:以便|以免|以防|从而|(?<![迫促即致驱假])使得|(?<![迫促即致驱假])使(?![用能])|(?<!提)供(?!应|电|给)|(?<![适应作通专])用于|用来|(?<!以)便于|确保|保证|避免|防止|作为|留作|(?<![加可难得足])以(?=确认|核对|观察|观测|证明|验证|区分|排除|避免|免|满足|保证|确保|防)|(?<![起出进回下上])来(?=确认|核对|观察|证明|验证|区分|排除)|(?<![合兼])(?:并且?|且)(?=确保|保证|避免|使(?![用能]))).*$/u;
-/** What the next step does, or what then holds, is not this one's act: "启用X后客户端才…", "确认端口监听后再下发配置". */
-const THEN = new RegExp(`${LATER}(?:[^，]{0,16}?(?<![刚方])才|再(?!次)).*$`, 'u');
-const FILED = /(?<![合兼])(?:并且?|且)?(?:以|作|只读|整段|注册|登记)*(?:留证|留档|留底|备查|取证)$/u;
-const LABEL = /^((?:[^，。；：:（(“‘]|“[^”，。；：]{1,20}”){1,24}?)\s*(?:（[^（）]*(?:（[^（）]*）[^（）]*)*）\s*)?(?:：|:(?=\s|\p{Script=Han}))\s*/u;
+const FILED = /(?<![合兼])(?:并且?|且)?(?:以|作|只读|整段|原样|注册|登记)*(?:留证|留档|留底|备查|取证)$/u;
+const LABEL = /^((?:[^，。；：:（(“‘]|“[^”，。；：]{1,20}”){1,24}?)\s*(?:（[^（）]*(?:（[^（）]*）[^（）]*)*）[^，。；：（）]{0,20})?(?:：|:(?=\s|\p{Script=Han}))\s*/u;
 const MOST = 80, LEAST = 4;
 
 /** The text without what stands in round brackets of Chinese; those of a command, such as 80(a), stay. */
@@ -96,8 +94,8 @@ function clausesOf(text: string): string[] {
 }
 /** Ids and names of fields: snake case, a path of a record, a letter with a number, an id of several parts. */
 const NAMES = /[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+|[A-Za-z]+(?:-[A-Za-z]*\d+)+|(?<![A-Za-z0-9./:_-])[a-z]\d{1,2}(?![A-Za-z0-9./:_-])|(?<![A-Za-z0-9/._-])[a-z]+(?:\.[a-z_]+)+(?![A-Za-z0-9/._-])/gu;
-/** The verb of a clause: the first one that no quotation has, and that is not part of the name of a thing (…的执行形式, …的测试动作). */
-const verbOf = (clause: string): string => { const own = clause.replace(/[“‘《「『][^”’》」』]*[”’》」』]/gu, ''); return ACT.exec(own.replace(/的(?:(?!的).){0,14}(?:形式|动作|内容|结果|方式|步骤|写法|操作|作用)$/u, '') || own)?.[0] ?? ''; };
+/** The verb of a clause: the first one that no quotation has. */
+const verbOf = (clause: string): string => ACT.exec(clause.replace(/[“‘《「『][^”’》」』]*[”’》」』]/gu, ''))?.[0] ?? '';
 /** Whether a clause has an act. One that begins with 把 or 将 is an act by its form, whatever its verb is. */
 const acts = (clause: string): boolean => verbOf(clause) !== '' || /^(?:在[^，把将]{1,24})?(?:把|将(?![要会被来在于]))/u.test(clause);
 /** Whether a text may stand: in length, with no word of the workings, no name that the commands do not have, and nothing that begins or ends in the middle of something. */
@@ -113,18 +111,16 @@ function bare(clause: string): string {
 /** An act as it may stand. null: it may not. */
 function actOf(clause: string, known: string): string | null {
   const ended = (text: string, end: RegExp): string => { const kept = text.replace(end, '').trim(); return kept.length >= LEAST && verbOf(kept) !== '' ? kept : text; };
-  const said = ended(ended(ended(clause, FILED), PURPOSE), THEN);
+  const said = ended(ended(clause, FILED), PURPOSE);
   return stands(said, known) && acts(said) && !REASON.test(said) ? said : null;
 }
-/** A clause whose thing was named by the one before. */
-const nounLess = /^[^，]{0,6}(?:其(?![他它余中实])|它|该|上述)/u;
 /**
  * The act of a description: its first clause that does not only lead on to another one. null: that clause has no act, or one that may not stand. No clause behind it stands in then, for it says why, or what comes of it: of 139
  * texts from such clauses a good many told a purpose or a result.
  */
 function actIn(body: string, known: string): string | null {
-  const clauses = clausesOf(body).map(bare).filter((clause) => clause.length >= LEAST), at = clauses.findIndex((clause, i) => !LEADS_ON.test(clause) && !(WHEN.test(clause) && i < clauses.length - 1)), clause = clauses[at] ?? '';
-  return !acts(clause) || STATE.test(clause) || at > 0 && (!ACT_FROM.test(clause) || nounLess.test(clause)) ? null : actOf(clause, known);
+  const clauses = clausesOf(body).map(bare).filter((clause) => clause.length >= LEAST), at = clauses.findIndex((clause, i) => !LEADS_ON.test(clause) && !WHEN.test(clause)), clause = clauses[at] ?? '';
+  return !acts(clause) || STATE.test(clause) || at > 0 && !ACT_FROM.test(clause) ? null : actOf(clause, known);
 }
 /** What a part of a file is said by: the clause that puts the file somewhere. */
 function putIn(body: string, known: string): string | null {
@@ -133,13 +129,13 @@ function putIn(body: string, known: string): string | null {
 }
 /** What a step that takes a value out of an output is said by: the clause that takes it. */
 function takeIn(body: string, known: string): string | null {
-  const taking = clausesOf(body).map(bare).findLast((one) => /(?:取出|取得|取回|取到|读出|提取|摘出|选出|选中)/u.test(one) && !REASON.test(one) && !/取不到/u.test(one));
+  const taking = clausesOf(body).map(bare).findLast((one) => /(?:取出|取得|取回|取到|读出|提取|摘出|选出|选中)/u.test(one) && !REASON.test(one));
   return taking === undefined ? null : actOf(taking.replace(/(?<!合)(?:并且?|，)?(?:存入|转存|写入|保存到)[^，]{0,16}寄存器.*$/u, ''), known);
 }
 /** What a wait is said by: what it waits for, in the first clause. null: that clause says only when the wait is, or how long. */
 function waitIn(body: string, known: string): string | null {
   const first = clausesOf(body)[0] ?? '', rest = bare(first.replace(new RegExp(`^(?:短暂|再|继续|加长)?等待\\s*(?:约?\\s*${NUMBER}\\s*(?:秒|分钟|毫秒))?|^留出[^，让]{0,8}(?=让)`, 'u'), '').replace(new RegExp(`(?:${LATER}(?:(?:再|才)[^，]*)?|(?<!不)(?:再(?!次)|才)[^，]*)$`, 'u'), ''));
-  return stands(rest, known) && !REASON.test(first.replace(/生效$/u, '')) && !/(?:等待|等候|停留|间隔|暂停)(?:约?\s*\d+\s*\S{1,2})?$/u.test(rest) ? rest : null;
+  return stands(rest, known) && !REASON.test(first.replace(/生效$/u, '')) && ![first, rest].some((text) => /(?:等待|等候|停留|间隔|暂停)(?:约?\s*\d+\s*\S{1,2})?$/u.test(text)) ? rest : null;
 }
 /** Whether a text states a length that the command contradicts: a word of it comes near that length, and none has it. All 11 such lengths in 11,944 steps were wrong. */
 function misstates(text: string, line: string): boolean {
@@ -156,8 +152,8 @@ function labelOf(step: StepSeen, label: string, act: string, own: boolean): stri
   if (step.does === 'wait') return '等待';
   if (step.does === 'pick') return '取值';
   const family = FAMILIES.find(([, words]) => words.test(label))?.[0], verb = own ? verbOf(act) : '', reads = LOOK.test(verb) && !/^[把将]/u.test(act);
-  if (/^(?:再|短暂|继续)?等待/u.test(act) || family === '等待' && /停留|休眠|暂停/u.test(act)) return '等待';
   if (step.looks) return '查看';
+  if (/^(?:再|短暂|继续)?等待/u.test(act) || family === '等待' && /停留|休眠|暂停/u.test(act)) return '等待';
   if (/^(?:清理|撤销)|^(?:删除|移除|清除|停止|结束|终止)[^，]*(?:残留|遗留|暂存|临时|进程|日志)/u.test(act) && family !== '前置' && family !== '步骤') return '清理';
   if (/^(?:暂存|放置|部署)$/u.test(verb)) return '前置';
   if (step.does !== 'device' && family === '查看' && (reads || step.checked)) return '查看';
