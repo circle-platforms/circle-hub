@@ -2,6 +2,7 @@ import { executionCriteria, observationFor, unboundOriginals } from './runner-ve
 import { requiredContext } from './managed-sessions.ts';
 import {recompositionGaps} from './recomposition.ts';
 import {PLAN_DATA,refusalEnglish,refusalText} from './refusal-form.ts';
+import {absentOnly} from './absent-only.ts';
 import {checkBlockExpected} from './block-expected.ts';
 import type {Told} from './block-checks.ts';
 import {commandEchoIsolated,timesInCommand} from './block-runtime.ts';
@@ -482,10 +483,11 @@ function expectedSources(s: CheckSubject): Outcome[] {
     : accepted.length === 0
     ? `${slots.expects.length} 个预期结果都有逐字来源，文字出自替换后引文且判断的步骤合式`
     : `${slots.expects.length} 个预期结果都有逐字来源：${slots.expects.length - byCriterion.length} 条出自替换后引文，${byCriterion.length} 条逐字取自冻结的已受理判据声明（${accepted.map((row) => `声明 ${row.declaration}，复核 ${row.review}，复核人 ${row.reviewer}，预期结果 ${row.expects.map((at) => at + 1).join('/')} 条`).join('；')}）；新判据的引文在本次运行边界上另行逐字检查`;
-  const configuredData=configured.length?{configured_expectations:configured.map(row=>({expect:row.at+1,configured_step:row.source.configured+1,inverse_step:row.source.inverse+1,object:row.source.object}))}:{};
+  const alone=absentOnly(slots),only=alone.length?`；有 ${alone.length} 处检查只看输出里没有某段文字，以前没有用同一条命令查到过它，输出为空也算通过`:'';
+  const configuredData={...(alone.length?{absent_unshown:alone}:{}),...(configured.length?{configured_expectations:configured.map(row=>({expect:row.at+1,configured_step:row.source.configured+1,inverse_step:row.source.inverse+1,object:row.source.object}))}:{})};
   const judgments=slots.expects.flatMap((expect,index)=>expect.basis==='model_judgment'?[{index,...expect}]:[]);
-  if(judgments.length){const result=support(s,`${judgments.length} 条模型主张的来源引文、步骤与取值规则已检查：${labelOf('expectation_basis','model_judgment')}，${labelOf('qualifier_mark','conditional_on_judgment')}；Hub 不判断所选文字是否正确`,{model_expectations:judgments,replacements:slots.replacements,...(accepted.length?{accepted_criteria:accepted}:{}),...configuredData});result.grounds=[...new Set([...result.grounds,...judgments.map(expect=>expect.quote.reference)])];result.judgment_sources=judgments.map(expect=>`/plan/0/data/expects/${expect.index}`);return [result];}
-  return [support(s, told, { replacements: slots.replacements, ...(accepted.length ? { accepted_criteria: accepted } : {}),...configuredData })];
+  if(judgments.length){const result=support(s,`${judgments.length} 条模型主张的来源引文、步骤与取值规则已检查：${labelOf('expectation_basis','model_judgment')}，${labelOf('qualifier_mark','conditional_on_judgment')}；Hub 不判断所选文字是否正确${only}`,{model_expectations:judgments,replacements:slots.replacements,...(accepted.length?{accepted_criteria:accepted}:{}),...configuredData});result.grounds=[...new Set([...result.grounds,...judgments.map(expect=>expect.quote.reference)])];result.judgment_sources=judgments.map(expect=>`/plan/0/data/expects/${expect.index}`);return [result];}
+  return [support(s, told + only, { replacements: slots.replacements, ...(accepted.length ? { accepted_criteria: accepted } : {}),...configuredData })];
 }
 
 export function checkCommandsKnown(input:unknown):Outcome[]{

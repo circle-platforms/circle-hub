@@ -1,10 +1,12 @@
 import { confirmedAddresses, executableParameterTexts, parameterConfirms, positionalSlot, replacementApplied, sameAddress } from './address-position.ts';
 import { clip, isRecord, failCall, inEnglish, localMinute } from './text.ts';
+import { absentOnly, type AbsentOnly } from './absent-only.ts';
 import type { Disagreement } from './open-issues.ts';
 import { confirmedUnsupported, shownUnsupported, statedUnsupported } from './unsupported.ts';
 import type { MovedCase } from './channels.ts';
 import type { DeviceDefect, FailedBefore } from './device-defect.ts';
 import type { PassedToo } from './same-plan.ts';
+import { readSlots } from './slots.ts';
 import { STOPS } from './stop-words.ts';
 import { placeIn, type QuotePlace } from './specification-quote.ts';
 import { numberCheck, type NumberCheck } from './number-check.ts';
@@ -510,7 +512,8 @@ export function authorRewritesOf(record: unknown): AuthorRewrite[] {
  * What the plan of a case discloses beside its result (decision 228): the preconditions it declared unmet, which the environment gave nothing
  * to prove and which therefore did not hold the case back, the author's addresses a confirmed position actually replaced, and replacement rows the commands do not show.
  */
-export interface PlanDisclosures { unmet: string[]; replacements: Array<{ case: string; bed: string }>; claims: Array<{ case: string; bed: string }> }
+/** `absent`: the checks that a text is absent, where nothing in the plan shows that the output could have had it (absent-only.ts). */
+export interface PlanDisclosures { absent: AbsentOnly[]; unmet: string[]; replacements: Array<{ case: string; bed: string }>; claims: Array<{ case: string; bed: string }> }
 export function planDisclosuresOf(submission: unknown, id: string): PlanDisclosures {
   const entry = isRecord(submission) && Array.isArray(submission.items) ? submission.items.find((row) => isRecord(row) && row.item === id) : undefined;
   const plans = isRecord(entry) && isRecord(entry.slots) && Array.isArray(entry.slots.plan) ? entry.slots.plan : [];
@@ -540,7 +543,8 @@ export function planDisclosuresOf(submission: unknown, id: string): PlanDisclosu
     if (listed(from, to)) continue;
     replacements.push({ case: from, bed: to });
   }
-  return { unmet, replacements, claims };
+  const read = data === null ? null : readSlots(data);
+  return { absent: read?.ok ? absentOnly(read.slots) : [], unmet, replacements, claims };
 }
 /**
  * The accounts of the author that the plan logs in with, and whose password it leaves to the executor: the author wrote `scheme://account:password@`, and no command of the plan has a password for that account
@@ -632,6 +636,8 @@ export interface ReportInput {
   not_again?: Record<string, string>;
   /** By case, what the writer of its plan could not settle, in his words (`unsettled` of the plan as he handed it in). */
   unsettled?: Record<string, string[]>;
+  /** By case, the checks of its plan that a text is absent from an output that the plan never shows to have it (PlanDisclosures). */
+  absent_only?: Record<string, AbsentOnly[]>;
   /** By case, what the auditor of its plan wrote for people (auditSaidOf). */
   audit_said?: Record<string, string>;
   /** For a case whose plan went to the devices with what an audit had found against it, for no round was left to put it right (functions/fidelity.ts, isAdvice): that, in the words of the auditor. */
@@ -846,9 +852,15 @@ function trustLines(input: ReportInput): string[] {
     ...(input.passAudit?.markers === null && input.assembly.cases.some((outcome) => outcome.history.length) ? ['设备输出里可能有没被发现的执行失败提示：这套测试环境没有登记要检查哪些提示。'] : []),
     ...(rewritten.length ? [`${rewritten.length} 条通过的用例，步骤和作者写的不完全一样：模型改了写法或取值，或者换成了测试环境的地址和账号。`] : []),
     ...(unmet.length ? [`${unmet.length} 条通过的用例，有前提条件没有在测试环境里核实。`] : []),
+    ...absentLine(input),
     ...(all.length ? [`请您复核这些用例：${all.join('、')}。`] : []),
     ...laterReadLine(input), ...failedBeforeLines(input),
   ];
+}
+/** The delivered cases with a check that a text is absent from an output that the plan never shows to have it. */
+function absentLine(input: ReportInput): string[] {
+  const n = acceptedOf(input).filter(({ autoid }) => input.absent_only?.[autoid]?.length).length;
+  return n ? [`${n} 条通过的用例，有检查只看输出里没有某段文字，而同一份自动化用例没有用这条命令查到过它，证明不了这条命令本来看得到它。是哪几处，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`absent_only\`。`] : [];
 }
 /** How the delivered cases passed: in one test execution, or in as many as there are workbooks. */
 export const passedTogether = (cases: number, workbooks: number): string => (workbooks > 1 ? `通过的 ${cases} 条用例分在 ${workbooks} 份里，每一份各执行一次` : `${cases} 条在同一次测试执行里全部通过`);
@@ -953,7 +965,7 @@ export const outputTail = (text: string): string => text.slice(-LOG_TAIL);
 export function caseRecord(input: ReportInput, outcome: CaseOutcome): Record<string, unknown> {
   const { autoid } = outcome, suspected = input.suspected?.[autoid];
   const before = input.failed_before?.[autoid], counted = input.counted?.[autoid], notAgain = input.not_again?.[autoid], advice = input.audit_advice?.[autoid] === undefined ? {} : { audit_advice: input.audit_advice[autoid], ...(input.went_back?.[autoid] === undefined ? {} : { went_back: input.went_back[autoid] }) };
-  const apart = { ...(input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {}), ...(input.unsettled?.[autoid]?.length ? { unsettled: input.unsettled[autoid] } : {}), ...(input.audit_said?.[autoid] === undefined ? {} : { audit_said: input.audit_said[autoid] }) };
+  const apart = { ...(input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {}), ...(input.unsettled?.[autoid]?.length ? { unsettled: input.unsettled[autoid] } : {}), ...(input.absent_only?.[autoid]?.length ? { absent_only: input.absent_only[autoid] } : {}), ...(input.audit_said?.[autoid] === undefined ? {} : { audit_said: input.audit_said[autoid] }) };
   if (outcome.status === 'accepted') return { ...apart, ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}), ...advice };
   const cause = rootCause(input, outcome), steps = input.originals[autoid]?.lines ?? [], log = input.logs[autoid];
   return {

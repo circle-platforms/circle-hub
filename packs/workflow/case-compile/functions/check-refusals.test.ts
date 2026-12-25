@@ -8,10 +8,8 @@ import { RECOMPOSE_RUN } from '../testing/late-binding.ts';
 import { bothTexts, refusalsOf } from '../testing/two-readers.ts';
 import { addressInput, hostInput, signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { checkAddresses, checkCommandsKnown, checkContractShape, checkExpectedSources } from './checks.ts';
-import { checkBlockExpected } from './block-expected.ts';
 import { problemsOf } from './plan-boundary.ts';
 import { PROTOCOL } from './runner-version.ts';
-import { readSlots } from './slots.ts';
 import { CONTRACT_DOC, goodData, QUOTE, subjectOf } from './test-support.ts';
 import type { Outcome } from './text.ts';
 
@@ -142,14 +140,6 @@ test('a check of absence without its source, or of a text that the plan did not 
   says(pair([set, unset, peer()]), '不存在检查的文字必须来自原始预期结果');
   assert.deepEqual(refusalsOf(pair([set, peer(), unset, peer()], 2)), []);
   for (const [steps, found] of [[[set, call(), unset, peer()], 2], [[peer(), set, unset, peer()], 1], [[set, unset, peer(), peer()], 3]] as const) says(pair([...steps], found), '不存在检查的文字必须来自原始预期结果');
-  // In blocks a text that is absent stands alone unless the same command had shown it before the undo. A log that is off never shows it.
-  const alone = (look: string | null) => {
-    const check = (id: string, op: string, line = 'demo show') => ({ kind: 'OBSERVE_ASSERT', id, call: call(line), assertions: [{ id: `${id}Row`, output: id, op, literal: 'record', quote, expectation: EXPECTED_REF }] });
-    const read = readSlots(plan([{ kind: 'CONFIG', id: 'configure', call: set }, ...(look === null ? [] : [check('seen', 'found', look)]), { kind: 'CONFIG', id: 'undo', call: unset }, check('gone', 'not_found')])); assert.ok(read.ok, JSON.stringify(read));
-    const outcomes = checkBlockExpected(read.slots, [quote], undefined, 'synthetic-case', () => [{ object: 'ORBIT_0', configured: 0, inverse: look === null ? 1 : 2, literals: ['record'], direction_known: true }]);
-    return outcomes.flatMap((one) => (one.data as { absent_only?: string[] } | undefined)?.absent_only ?? []).length;
-  };
-  assert.deepEqual([alone('demo show'), alone('demo show all'), alone(null)], [0, 1, 1]);
 });
 
 test('the self-check gives the writer the English text in the place of the Chinese one, and the rest of the refusal as it was', () => {

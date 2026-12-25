@@ -81,9 +81,7 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
     (source.until===undefined||atStep<source.until)&&(captured
      ?captured.object===object&&source.configured<captured.step-1&&captured.step-1<source.inverse&&
        sameObservation(slots.steps[captured.step-1],slots.steps[atStep])
-     // An output that has never shown the text shows nothing by its absence: of eleven plans of one map that had removed a rule and then looked for its name in the log, none had found it there before, and a log that is off has it no more either.
-     :source.direction_known&&source.literals.includes(expect.text)&&slots.expects.some(other=>other.operator!=='not_found'&&other.text===expect.text&&
-       other.after-1>source.configured&&other.after-1<source.inverse&&slots.steps[other.after-1]?.object===object&&sameObservation(slots.steps[other.after-1],slots.steps[atStep]))));
+     :source.one_way&&source.literals.includes(expect.text)));
    if(removal)continue;
   }
 
