@@ -206,11 +206,18 @@ function readOnlyForm(knowledge: BriefKnowledge, prefix: string, path: string): 
 export function planShell(item: unknown, observed = false): Record<string, unknown> | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   if (!isRecord(item) || typeof item.id !== 'string' || !fields) return null;
-  const references = observed ? [] : expectedNodes(fields).map((node) => node.reference);
   return {
     schema: 'plan-ir@1', item: item.id, handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', steps: [],
-    expects: references.map((reference) => ({ locator: { reference } })),
+    expects: (observed ? [] : expectedResults(fields)).map(({ locator }) => ({ locator })),
   };
+}
+/** The expected results of a case, each with the locator that names it and its text. The sentences of one cell of the source have one reference, and only their ids tell them apart (plan-defaults.ts). */
+function expectedResults(fields: Record<string, unknown>): Array<{ locator: { reference: string } | { atom_id: string }; text: string }> {
+  const atoms = (Array.isArray(fields.source_atoms) ? fields.source_atoms : []).filter(isRecord).filter((atom) => atom.kind === 'expectation' && typeof atom.id === 'string' && typeof atom.text === 'string');
+  return expectedNodes(fields).flatMap(({ reference, text }): ReturnType<typeof expectedResults> => {
+    const sentences = atoms.filter((atom) => atom.reference === reference);
+    return sentences.length > 1 ? sentences.map((atom) => ({ locator: { atom_id: String(atom.id) }, text: String(atom.text) })) : [{ locator: { reference }, text }];
+  });
 }
 
 const expectedNodes = (fields: Record<string, unknown>): Array<{ reference: string; text: string }> =>
@@ -219,9 +226,12 @@ const expectedNodes = (fields: Record<string, unknown>): Array<{ reference: stri
 const observedCalls = (execution: ReturnType<typeof executionFacts>): boolean => Boolean(execution?.calls?.some((call) => call.observations?.length));
 
 const PLAN_SHELL_HEADING = '## Plan file shell for this test case';
-function planShellLines(shell: Record<string, unknown>, nodes: ReadonlyArray<{ reference: string; text: string }>, bed: string | null): string[] {
-  const expects = (Array.isArray(shell.expects) ? shell.expects : []) as Array<{ locator: { reference: string } }>;
-  const said = expects.map((row, at) => [String(at + 1), ...nodes.filter((node) => node.reference === row.locator.reference).slice(0, 1).map((node) => JSON.stringify(node.text))].join(' '));
+/** The same texts out of the atoms of a structured brief. */
+const resultsIn = (shell: Record<string, unknown>, atoms: readonly CompileBriefAtom[]): string[] =>
+  (Array.isArray(shell.expects) ? shell.expects : []).filter(isRecord).map(({ locator }) => (isRecord(locator) ? atoms.find((atom) => (locator.atom_id === undefined ? atom.quote_ref === locator.reference : atom.atom_id === locator.atom_id))?.text : undefined) ?? '');
+/** `results`: the texts of the expected results in the order of the entries of the shell. */
+function planShellLines(shell: Record<string, unknown>, results: readonly string[], bed: string | null): string[] {
+  const said = (Array.isArray(shell.expects) ? shell.expects : []).map((_, at) => `${at + 1}${results[at] === undefined ? '' : ` ${JSON.stringify(results[at])}`}`);
   return [
     `One JSON file per item: a draft in the format plan-ir@1 (fields in tools/plan-ir.md). check-plan.ts makes of it the plan that the Hub takes and writes bucket (the test environment${bed === null ? '' : ` ${bed}`}), recomposition, replacements, quote.text and cleanup into that; a draft with one of these fields is refused.${
       said.length ? ` Filled in are the item and one entry of expects for each expected result (${said.join(', ')}). Still empty are text (one sentence on the plan), address_bindings and steps, and an entry of expects needs after, the number of the step whose output it checks.` : ' Filled in is the item; text is one sentence on the plan.'
@@ -746,7 +756,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   }
   if (missing.length) out.push('', '## Cited paths absent from locked root', ...missing.map((path) => `- ${decodeURI(path)}`));
   const shell = planShell(item, observedCalls(execution));
-  if (shell) out.push('', PLAN_SHELL_HEADING, '', ...planShellLines(shell, expectedNodes(fields), bed));
+  if (shell) out.push('', PLAN_SHELL_HEADING, '', ...planShellLines(shell, expectedResults(fields).map(({ text }) => text), bed));
   return { text: out.join('\n') + '\n', commands, words: commandWords, others, missing };
 }
 
@@ -1579,6 +1589,6 @@ export function renderCompileBriefMd(brief: CompileBriefV1): string {
     out.push(`Undo (${cmd.inverse.kind}: ${cmd.inverse.detail}):`, ...cmd.inverse.node_block);
   }
 
-  if (materials.bed_facts.plan_envelope) out.push('', PLAN_SHELL_HEADING, '', ...planShellLines(materials.bed_facts.plan_envelope, materials.original_case.atoms.map((atom) => ({ reference: atom.quote_ref, text: atom.text })), materials.bed_facts.bed_name));
+  if (materials.bed_facts.plan_envelope) out.push('', PLAN_SHELL_HEADING, '', ...planShellLines(materials.bed_facts.plan_envelope, resultsIn(materials.bed_facts.plan_envelope, materials.original_case.atoms), materials.bed_facts.bed_name));
   return out.join('\n') + '\n';
 }

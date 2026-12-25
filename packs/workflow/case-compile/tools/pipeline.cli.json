@@ -415,14 +415,6 @@
       "type": "text"
     },
     {
-      "name": "reason",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "<base64>",
-      "type": "text"
-    },
-    {
       "name": "used-up",
       "required": false,
       "kind": "string",

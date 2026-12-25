@@ -54,7 +54,7 @@ execution_requirements: array (minItems 1) — Only where the task lists criteri
   criterion*: string (non-empty)
 expects: array — The checks of a plan with steps. A check that finds nothing fails the case, and a step without a check decides nothing, items:
   id: string (non-empty)
-  op: "not_found" | "equals" | "found_times" | "number_before" | "number_after" — Left out: the text is found. not_found: the text is absent; here it is a piece of the expected result, or a complete parameter that this plan configured and removed before the query, and in blocks it can be any text. equals: the whole output is the text. found_times, or count alone: the text stands in the output exactly count times. number_before, number_after: a number from min to max stands directly before or after the text
+  op: "not_found" | "equals" | "found_times" | "number_before" | "number_after" — Left out: the text is found. not_found: the text is absent; here it is a piece of the expected result, or a complete parameter that this plan configured and removed before the query on the object that is read, or found on that object between the two, and in blocks it can be any text. equals: the whole output is the text. found_times, or count alone: the text stands in the output exactly count times. number_before, number_after: a number from min to max stands directly before or after the text
   count: integer (1..) — With found_times: how often the text stands in the whole output, as in blocks[].assertions[].count
   min: integer (0..) — With number_before or number_after, and max with it. Both belong to the range, and blanks may stand between the number and the text
   max: integer (0..)

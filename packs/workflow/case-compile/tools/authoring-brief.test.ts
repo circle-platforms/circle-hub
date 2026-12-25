@@ -245,6 +245,11 @@ test('the brief ends with the shell of the draft: the format a writer hands in, 
   assert.match(text, /## Plan file shell for this test case\n\nOne JSON file per item: a draft in the format plan-ir@1 /);
   assert.ok(text.includes('(1 "合成期望一", 2 "合成期望二")') && text.includes('the test environment bed-a'), text.slice(text.indexOf('## Plan file shell')));
   for (const lowered of ['"slots"', '"bucket"', '"recomposition"', '"replacements"', '"quotes"', 'slot_bindings']) assert.ok(!text.slice(text.indexOf('## Plan file shell')).includes(lowered), lowered);
+  // A cell with two sentences has two expected results, and only their ids tell them apart: an entry with the reference of the cell is refused.
+  const cell = `src:${digest(8)}/kityminder@1/n/e-1`, two = structuredClone(ITEM) as any;
+  two.fields.expected_nodes[0].text = '1.合成期望甲\n2.合成期望乙'; two.fields.source_atoms = [{ id: 'a4', kind: 'expectation', reference: cell, text: '1.合成期望甲\n' }, { id: 'a5', kind: 'expectation', reference: cell, text: '2.合成期望乙' }];
+  assert.deepEqual(planShell(two)!.expects, [{ locator: { atom_id: 'a4' } }, { locator: { atom_id: 'a5' } }, { locator: { reference: `src:${digest(8)}/kityminder@1/n/e-2` } }]);
+  assert.ok(authoringBrief(two, '00', knowledge, policyOf(POLICY), 'bed-a')!.text.includes('(1 "1.合成期望甲\\n", 2 "2.合成期望乙", 3 "合成期望二")'));
   assert.deepEqual(planShell(ITEM, true)!.expects, [], 'where the managed calls carry the criteria, the program binds the expected results');
   assert.equal(planShell({ fields: {} }), null, 'an item without an id has no file to name');
 });
