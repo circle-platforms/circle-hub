@@ -4397,7 +4397,7 @@ async function forAnalysts<T extends LaunchPosition>(at: T, stateFile: string): 
   for (const row of rows) {
     const c = state.cases.find((one) => one.autoid === row.autoid)!;
     // A plan that failed so again as a finding of it says: the program counts it, and no analysis is asked. Nor is one of a run without a verdict, where the plan runs again as it is (functions/device-defect.ts).
-    if (c.again !== undefined && row.verdict !== 'fail' || (c.again !== undefined || state.volume !== undefined) && await failedAgain(state, c, row.returns)) { row.counted = true; continue; }
+    if (c.again !== undefined && (row.verdict !== 'fail' || await failedAgain(state, c, row.returns))) { row.counted = true; continue; }
     const found = await passed(c, row.returns);
     if (found?.log === undefined) continue;
     row.passed_log = found.log;

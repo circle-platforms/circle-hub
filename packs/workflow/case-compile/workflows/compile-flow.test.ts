@@ -2840,6 +2840,12 @@ async function atPlace(fails: (nth: number) => boolean, options: Options & { ask
 }
 const sentFor = (w: World, kind: string): number => w.started.filter((label) => label.startsWith(kind + ' 01')).length;
 
+// From the review of 3.46.0 (2026-12-25): the second failure was counted without an analysis, the writer was not told that the first had been laid on the device, and the plan that he rightly left as it was took the case away.
+test('each failure of a case that had passed is analysed in the runs of all cases, also one at the same check with the same output, and the plan that its writer leaves as it is runs again', async () => {
+  const w = await atPlace((nth) => nth === 2 || nth === 3, { same: true, batchSize: 1, whole: (batches) => ({ workbooks: [{ batches, seconds: 1200 }], apart: {} }) }), done = await w.run(startArgs());
+  assert.deepEqual([done.status, done.excluded, caseOf(1).stage, workbooks(w), sentFor(w, '失败分析')], ['done', [], 'ready', ['0', '1', '2', '012', '012', '012'], 2], String(done.reason ?? '') + ' ' + String(caseOf(1).excluded ?? ''));
+});
+
 test('a failure that the analysis lays on the device sends the same plan out again without a writer: with the third at the check the case is a defect of the device, and where the four runs behind it pass it has passed', async () => {
   const w = await atPlace(() => true), done = await w.run(startArgs()), at = (words: string): number => w.logs.findIndex((line) => line.includes(words));
   assertMatchesWorkflowCommands(w.commands);
