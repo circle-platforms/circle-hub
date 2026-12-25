@@ -417,13 +417,13 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   assert.ok(JSON.parse(await readFile(join(dir,'d','delivery.json'),'utf8')).cases[1].pending.some((fact:string)=>fact.includes('执行过 1 版自动化用例')));
 
   // One run on the device and two rounds that an audit ended use up the rounds of a case, by the state of the compile that left it out.
-  await writeFile(join(dir, 'pipeline.json'), JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: 'plan-run', open: PLAIN_OPEN, cases: [{ autoid: CASES[1], stage: 'excluded', audit_rounds: 2 }] }));
+  await writeFile(join(dir, 'pipeline.json'), JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: 'plan-run', open: PLAIN_OPEN, cases: [{ k: '01', autoid: CASES[1], plan: { index: '01', item: 'doc:01' }, stage: 'excluded', audit_rounds: 2 }] }));
   const sentBack = await run(once, await notes(judgedOnly), join(dir, 'left'), undefined, undefined, ['--state', join(dir, 'pipeline.json')]);
   assert.equal(sentBack.code, 0, sentBack.stderr);
   const [, used] = JSON.parse(await readFile(join(dir, 'left', 'delivery.json'), 'utf8')).cases;
   assert.deepEqual([used.closing, used.rounds, used.audit_rounds, used.pending], ['authoring_failure', 1, 2, undefined]);
   // So do three rounds on the device, of which one had the plan of the one before.
-  await writeFile(join(dir, 'pipeline.json'), JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: 'plan-run', open: PLAIN_OPEN, cases: [{ autoid: CASES[1], stage: 'excluded', device_rounds: 3 }] }));
+  await writeFile(join(dir, 'pipeline.json'), JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN2, plan_dir: 'plan-run', open: PLAIN_OPEN, cases: [{ k: '01', autoid: CASES[1], plan: { index: '01', item: 'doc:01' }, stage: 'excluded', device_rounds: 3 }] }));
   assert.equal((await run(rerun, await notes(judgedOnly), join(dir, 'ran-again'), `${WHOLE},${AGAIN},${FINAL}`, undefined, ['--state', join(dir, 'pipeline.json')])).code, 0);
   const [, again] = JSON.parse(await readFile(join(dir, 'ran-again', 'delivery.json'), 'utf8')).cases;
   assert.deepEqual([again.closing, again.rounds, again.pending], ['authoring_failure', 1, undefined]);

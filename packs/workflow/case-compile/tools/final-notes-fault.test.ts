@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { countOf } from '../functions/device-defect.ts';
 import { keepFault } from '../functions/plan-fault.ts';
 import { runsOf } from '../functions/plan-runs.ts';
-import { finalNotes } from './assemble-delivery.ts';
+import { finalNotes, unsettledOf } from './assemble-delivery.ts';
 
 const AUTOID = '990000000000001000', PLAN = { item: 'doc:1', slots: { plan: [{ data: { steps: [{ object: 'dut0', method: 'cmd_config', args: ['widget on'], keywords: {} }, { object: 'dut0', method: 'cmd', args: ['show widget'], keywords: {} }], expects: [{ after: 2, text: 'state up' }] } }] } };
 const LOG = ['#######   step2: ', '192.0.2.70 - sends command in config: widget on', '#######   step3: ', '192.0.2.70 - sends command in enable: show widget', '#### Fail Num 1: fail to find state up in : ', 'show widget', 'widget is on', 'state down', 'DUT#', '################# The failed check point num:   1   ####', '#### Fail Num 1: fail to find: state up'].map((line) => `2026-12-25 08:00:00 ${line}`).join('\n');
@@ -29,4 +29,12 @@ test('of a case without a solution the report has the fault that the last questi
   assert.deepEqual(await noted(), ['设备没有报告新状态。', 'target_side', '窗口打开后状态为 up']);
   await answer('1', ['widget on']);
   assert.deepEqual(await noted(), ['少了打开窗口的那一步。', 'producer_error', undefined]);
+});
+
+test('what a writer could not settle is read from the plan as he handed it in, for the finished one that goes to the Hub has it no more', async (t) => {
+  const home = process.cwd(), root = await mkdtemp(join(tmpdir(), 'unsettled-')), put = async (file: string, value: unknown) => { await mkdir(dirname(file), { recursive: true }); await writeFile(file, JSON.stringify(value)); };
+  t.after(async () => { process.chdir(home); await rm(root, { recursive: true, force: true }); });
+  process.chdir(root);
+  await put('cases/00/plan/000.json', { ...PLAN, unsettled: ['没有写明等多久', ' '] }); await put('cases/00/ready/000.json', PLAN); await put('cases/01/plan/001.json', PLAN);
+  assert.deepEqual(await unsettledOf(['00', '01', '02'].map((k) => ({ k, autoid: k, plan: { index: `0${k}`, item: k } }))), { '00': ['没有写明等多久'] });
 });

@@ -649,6 +649,8 @@ export interface ReportInput {
   counted?: Record<string, PlanRuns & { complete?: boolean }>;
   /** For a case that was closed before a renewal: what kept its plan from running again there, so that the closing stands (tools/pipeline.ts, renew). */
   not_again?: Record<string, string>;
+  /** By case, what the writer of its plan could not settle, in his words (`unsettled` of the plan as he handed it in). */
+  unsettled?: Record<string, string[]>;
   /** By case, what the auditor of its plan wrote for people (auditSaidOf). */
   audit_said?: Record<string, string>;
   /** For a case whose plan went to the devices with what an audit had found against it, for no round was left to put it right (functions/fidelity.ts, isAdvice): that, in the words of the auditor. */
@@ -915,7 +917,7 @@ export function deliveryReport(input: ReportInput): string {
   return [
     `# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}${input.build ? `，构建 ${input.build}` : ''}`, '', resultLine(input), ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     ...causeLists(unpassedRows(input)).flatMap((list) => ['', `## ${list.heading}`, '', ...bodyOf(input, list)]),
-    ...disagreementLines(input), ...adviceLines(input),
+    ...disagreementLines(input), ...adviceLines(input), ...unsettledLines(input),
     '', '## 交付的文件', '', ...fileLines(input),
     ...(trust.length ? ['', '## 使用结果前请注意', '', ...trust.map((line) => `- ${line}`)] : []),
     ...auditSaidLines(input),
@@ -934,6 +936,12 @@ function adviceLines(input: ReportInput): string[] {
   const rows = acceptedOf(input).filter(({ autoid }) => input.audit_advice?.[autoid] !== undefined);
   return rows.length ? ['', `## 审核提了意见、没有改掉的 ${rows.length} 条`, '', '这些用例执行通过了，已经交付。它们的自动化用例，审核提过意见，到最后也没有改掉。意见是模型提的，没有经过人工确认，请您看一下这些用例有没有测到您要测的内容。', '',
     ...rows.map(({ autoid }) => `- ${autoid} ${cell(title(input, autoid))}：${adviceSaid(input, autoid)}`)] : [];
+}
+/** What the writers could not settle, a line for each case that has something. */
+function unsettledLines(input: ReportInput): string[] {
+  const rows = input.assembly.cases.filter(({ autoid }) => input.unsettled?.[autoid]?.length);
+  return rows.length ? ['', `## 脚本编写时有事情没有定下来的 ${rows.length} 条`, '', '这些是编写自动化用例的模型写下的，没有经过人工确认。', '',
+    ...rows.map(({ autoid }) => `- ${autoid} ${cell(title(input, autoid))}：${input.unsettled![autoid]!.map((one) => cell(one).replace(/[。；;]+$/u, '')).join('；')}。`)] : [];
 }
 /** What the auditors wrote of the plans, a line for each case. It comes last: every case has one. */
 function auditSaidLines(input: ReportInput): string[] {
@@ -966,7 +974,7 @@ export const outputTail = (text: string): string => text.slice(-LOG_TAIL);
 export function caseRecord(input: ReportInput, outcome: CaseOutcome): Record<string, unknown> {
   const { autoid } = outcome, suspected = input.suspected?.[autoid];
   const before = input.failed_before?.[autoid], counted = input.counted?.[autoid], notAgain = input.not_again?.[autoid], advice = input.audit_advice?.[autoid] === undefined ? {} : { audit_advice: input.audit_advice[autoid], ...(input.went_back?.[autoid] === undefined ? {} : { went_back: input.went_back[autoid] }) };
-  const apart = { ...(input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {}), ...(input.audit_said?.[autoid] === undefined ? {} : { audit_said: input.audit_said[autoid] }) };
+  const apart = { ...(input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {}), ...(input.unsettled?.[autoid]?.length ? { unsettled: input.unsettled[autoid] } : {}), ...(input.audit_said?.[autoid] === undefined ? {} : { audit_said: input.audit_said[autoid] }) };
   if (outcome.status === 'accepted') return { ...apart, ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}), ...advice };
   const cause = rootCause(input, outcome), steps = input.originals[autoid]?.lines ?? [], log = input.logs[autoid];
   return {

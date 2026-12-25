@@ -162,3 +162,9 @@ test('what the auditor of a plan wrote of it is in the report for every case tha
   assert.deepEqual([lines.length, lines[0]!.startsWith('- a '), lines[1]!.startsWith('- b '), /preserved|branch_notes/.test(lines[0]!)], [2, true, true, false]);
   assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).audit_said), ['判为 preserved；branch_notes 里的第二台设备没有检查', '合成说明', undefined], 'delivery.json has it as it was written');
 });
+
+test('what the writer of a plan could not settle is in the report, whatever became of the case', () => {
+  const input = report([outcome('a', 'accepted'), outcome('b', 'failed'), outcome('c', 'accepted')], { unsettled: { a: ['缺事实一。', '缺事实二'], b: ['缺事实三'] } }), text = deliveryReport(input);
+  assert.ok(/\n- a [^\n]*缺事实一；缺事实二。\n- b [^\n]*缺事实三。\n/.test(text), text);
+  assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).unsettled), [['缺事实一。', '缺事实二'], ['缺事实三'], undefined]);
+});
