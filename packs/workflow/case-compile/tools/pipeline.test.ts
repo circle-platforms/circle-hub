@@ -4075,6 +4075,8 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.deepEqual([b.after_record, d.after_record], [{ plan: 'ready', passed: true }, { plan: 'ready', passed: true }]);
   const made = await next(state, '重组 01', g);
   assert.deepEqual([b.stage, b.after_record, b.device_passed, made.actions.map((action) => action.label).includes('编写 01')], ['ready', undefined, true, false], JSON.stringify([b, made]).slice(0, 900));
+  // What was accepted before need not have what a page of the recomposition has asked for since. What a recomposer has written now does.
+  assert.deepEqual(calls.filter((call) => call.tool === 'recompose/check-record.ts').map((call) => [flagOf(call.args, '--file')!.slice(-7), flagOf(call.args, '--new')]), [...[a, c, d, e].map((row) => [`${row.recompose.index}.json`, undefined]), [`${b.recompose.index}.json`, 'yes']]);
 
   // Set aside later, the records from before the renewal go along with the rest.
   await writeFile('pipeline.json', JSON.stringify(state));

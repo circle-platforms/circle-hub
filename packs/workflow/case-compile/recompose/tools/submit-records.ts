@@ -16,9 +16,9 @@ const list = (value: unknown): Row[] => Array.isArray(value) ? value as Row[] : 
 
 const onward = (atom: string) => ({ action: '进入编写', object: atom, owner: '编写模型', due: '编写提交之前' });
 
-const ALLOWED_RECOMPOSE_FILE_KEYS = new Set(['item', 'method', 'slots', 'preconditions', 'adapted', 'parameter_bindings', 'postconditions', 'open_issues', 'intent', 'expectation', 'candidates', 'execution_context', 'execution_parts']);
+const ALLOWED_RECOMPOSE_FILE_KEYS = new Set(['item', 'method', 'slots', 'preconditions', 'branch_conditions', 'adapted', 'parameter_bindings', 'postconditions', 'open_issues', 'intent', 'expectation', 'candidates', 'execution_context', 'execution_parts']);
 const FULL_SCHEMA_KEYS = new Set(['schema', 'test_case_identifier', 'test_objective', 'traceability', 'test_inputs', 'expected_results', 'case', 'contract', 'atoms', 'expectation_slots', 'coverage', 'ledgers', 'sources']);
-const LISTS = ['slots', 'preconditions', 'adapted', 'parameter_bindings', 'postconditions', 'open_issues', 'candidates'] as const;
+const LISTS = ['slots', 'preconditions', 'branch_conditions', 'adapted', 'parameter_bindings', 'postconditions', 'open_issues', 'candidates'] as const;
 const RECOMPOSE_METHOD_KINDS: readonly string[] = RECOMPOSE_FORMAT.method_kinds;
 const METHOD_FORM = `It takes an object with kind (${RECOMPOSE_METHOD_KINDS.join(', ')}), text, sources and basis`;
 
@@ -238,6 +238,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
       ...atoms.map(a => combinedPrecondition(a.id, preByAtom.get(a.id) ?? [], usedPreIds)),
       ...extraPre,
     ],
+    ...(file.branch_conditions !== undefined ? { branch_conditions: file.branch_conditions } : {}),
     test_inputs: {
       actions: actionAtoms.map((a) => ({
         atom_id: a.id,
@@ -299,7 +300,7 @@ export function boundEvidenceSources(run?: Row): ReadonlyMap<string, string> {
 
 function citedEvidence(data: Row, sources: ReadonlyMap<string, string>): string[] {
   const refs = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
-  const conditions = list(data.preconditions).flatMap((row) => (Array.isArray(row.parts) ? list(row.parts) : [row]));
+  const conditions = [...list(data.preconditions).flatMap((row) => (Array.isArray(row.parts) ? list(row.parts) : [row])), ...list(data.branch_conditions)];
   // The manual is read for a quote alone. A ground that cannot be read has the whole hand-in refused, and the rows without a quote cite many places.
   const quoted = conditions.filter((row) => row.quote !== undefined).flatMap((row) => refs(row.source_refs)).filter((ref): ref is string => typeof ref === 'string' && ref.startsWith('tree:'));
   const cited: unknown[] = [

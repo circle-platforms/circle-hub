@@ -5,11 +5,11 @@ import { authorityOf, reviewedAtom, acceptedPair, object } from './recompose-evi
 import { compileGrammar, commandIdentity, commandTokens, parseCommandState, type CommandDefinition, type CommandGrammar, type CommandGrammarOptions, type CommandLexer } from './generated/skills/command-tools/command-check/grammar.ts';
 import type { AuthorAtom } from './generated/skills/mindmap-format/case-structure/index.ts';
 import SHAPE from '../tables/recompose-record.schema.json' with { type: 'json' };
-import { authorTexts, branchNotesOf } from './branch-notes.ts';
+import { authorTexts, branchLinesOf, branchNotesOf, conditionsOf, type BranchCondition } from './branch-notes.ts';
 import { citesContext, claimFault, unnamedSegment, validContext, validParts } from './execution-context.ts';
 import { readCommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { schema } from './schema.ts';
-import { quotedIn } from './specification-quote.ts';
+import { quotedIn, sameWords } from './specification-quote.ts';
 import type { BothTexts } from './text.ts';
 import CODES from '../tables/recompose-codes.json' with { type: 'json' };
 const text = (v: any) => typeof v === 'string' && v.length > 0;
@@ -563,19 +563,36 @@ export function checkRecomposition(input: any): any[] {
         if (row.parts && !matchesPrerequisite(row))
             bad('atom_dropped', '预置条件的原句编号或汇总状态与明细不一致', `the row of preconditions for the atom ${row.atom_id} does not agree with its parts`);
     }
+    // Each line that the author wrote for a branch is a condition of the case, with a row that says what becomes of it. A record without the list was accepted before there was one and is handed in again: nothing is asked of it. A new
+    // record that leaves the list out looks the same here. Its self-check, which is told that it is new, puts an empty list in the place of none (check-record.ts, --new).
+    const conditions: BranchCondition[] = record.branch_conditions ?? [], lines = [...new Set(branchLinesOf(fields).map(one => one.line))];
+    const dropped = record.branch_conditions === undefined ? [] : lines.filter(line => !conditionsOf(record, line).length);
+    if (dropped.length)
+        bad('atom_dropped', `重组记录没有说明作者写给整个分支的条件：${dropped.map(line => `“${line}”`).join('、')}`, `branch_conditions has no row for ${dropped.map(shown).join(', ')}, which the author wrote for the branch; it takes at least one row for each line of fields.branch_notes`, '/record/branch_conditions', {}, '');
+    for (const [i, row] of conditions.entries()) {
+        const at = `/record/branch_conditions/${i}`;
+        if (!lines.some(line => sameWords(line, row.line)))
+            bad('quote_not_verbatim', `branch_conditions 第 ${i + 1} 行的 line 不是作者写给整个分支的原话`, `line is ${shown(row.line)}, which is no line of fields.branch_notes. Allowed: ${lines.length ? `one of ${lines.map(shown).join(', ')}` : 'no row, because this case has no fields.branch_notes'}`, `${at}/line`, {}, '');
+        if (row.replaced_by !== undefined && !ids.includes(row.replaced_by))
+            bad('quote_not_verbatim', `branch_conditions 第 ${i + 1} 行的 replaced_by 不是本用例的原句编号`, `replaced_by is ${shown(row.replaced_by)}, which is no sentence of this case. Allowed: ${listed(ids)}`, `${at}/replaced_by`, {}, '');
+    }
     // A row keeps the words of a source (quote) apart from the recomposer's own (summary): the quote stands in one of the texts that the row cites.
     const textsOf = (ref: string): string[] => [...(s.evidence ?? []).filter((e: any) => e.reference === ref && e.resolved === true), ...atoms.filter(a => a.reference === ref), ...notes.filter(n => n.reference === ref)].flatMap((one: any) => typeof one.text === 'string' ? [one.text] : []);
     // The self-check says of a place that the locked tree does not have it (resolved false). The Hub refuses the whole hand-in for one, also where the quote stands in another place of the row: 21 of 2,868 such
     // references in 190 real records were copied wrong.
     const isAbsent = (ref: string): boolean => typeof ctx.root === 'string' && ref.startsWith('tree:' + ctx.root + '/') && (s.evidence ?? []).some((e: any) => e.reference === ref && e.resolved === false);
-    for (const [i, whole] of preconditions.entries()) for (const [k, row] of (whole.parts ?? [whole]).entries()) {
+    const quoting: Array<{ row: any; at: string; name: string }> = [
+        ...preconditions.flatMap((whole: any, i: number) => (whole.parts ?? [whole]).map((row: any, k: number) => ({ row, at: `/record/preconditions/${i}${whole.parts ? `/parts/${k}` : ''}`, name: `预置条件 ${row.id} ` }))),
+        ...conditions.map((row, i) => ({ row, at: `/record/branch_conditions/${i}`, name: `作者写给整个分支的条件“${row.line}”` })),
+    ];
+    for (const { row, at, name } of quoting) {
         if (row.quote === undefined) continue;
-        const at = `/record/preconditions/${i}${whole.parts ? `/parts/${k}` : ''}`, refs: string[] = row.source_refs, texts = refs.map(textsOf), unread = texts.findIndex(found => !found.length);
-        for (const [n, ref] of refs.entries()) if (isAbsent(ref)) bad('quote_not_verbatim', `预置条件 ${row.id} 引用的位置，本次运行锁定的手册和命令树里没有`, `source_refs[${n}] is ${shown(ref)}, and the locked tree of this run has no such place. Allowed: the reference of an entry of the manual or the command tree as its line \`· Ref\` has it`, `${at}/source_refs/${n}`, {}, '');
+        const refs: string[] = row.source_refs ?? [], texts = refs.map(textsOf), unread = texts.findIndex(found => !found.length);
+        for (const [n, ref] of refs.entries()) if (isAbsent(ref)) bad('quote_not_verbatim', `${name}引用的位置，本次运行锁定的手册和命令树里没有`, `source_refs[${n}] is ${shown(ref)}, and the locked tree of this run has no such place. Allowed: the reference of an entry of the manual or the command tree as its line \`· Ref\` has it`, `${at}/source_refs/${n}`, {}, '');
         if (refs.some(isAbsent) || texts.flat().some(text => standsIn(text, row.quote))) continue;
-        if (!refs.length) bad('quote_not_verbatim', `预置条件 ${row.id} 的引文没有写出处`, 'source_refs is []; a quote stands beside the reference of the text that it is from', `${at}/source_refs`, {}, '');
-        else if (unread >= 0) inconc(`没有读到预置条件 ${row.id} 引用的原文`, `source_refs[${unread}] is ${shown(refs[unread])}, whose text could not be read, so the quote of the row is not compared with it. Allowed: the reference of a sentence of the author, of an entry of the manual or the command tree as its line \`· Ref\` has it, or of a specification that is bound to this run`, '重组模型', `${at}/source_refs/${unread}`);
-        else bad('quote_not_verbatim', `预置条件 ${row.id} 的引文不在它引用的原文里`, `quote is ${shown(row.quote)}, and these words stand in none of the source_refs of the row`, `${at}/quote`, {}, 'Quote the source as it stands there; your own words go into summary');
+        if (!refs.length) bad('quote_not_verbatim', `${name}的引文没有写出处`, `source_refs is ${shown(row.source_refs)}; a quote stands beside the reference of the text that it is from`, `${at}/source_refs`, {}, '');
+        else if (unread >= 0) inconc(`没有读到${name}引用的原文`, `source_refs[${unread}] is ${shown(refs[unread])}, whose text could not be read, so the quote of the row is not compared with it. Allowed: the reference of a sentence of the author, of an entry of the manual or the command tree as its line \`· Ref\` has it, or of a specification that is bound to this run`, '重组模型', `${at}/source_refs/${unread}`);
+        else bad('quote_not_verbatim', `${name}的引文不在它引用的原文里`, `quote is ${shown(row.quote)}, and these words stand in none of the source_refs of the row`, `${at}/quote`, {}, 'Quote the source as it stands there; your own words go into summary');
     }
     const reviews: any[] = [], sourceRun = ctx.predecessor ?? ctx.run ?? null;
     for (const atom of atoms) {

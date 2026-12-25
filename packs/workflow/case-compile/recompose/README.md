@@ -4,6 +4,17 @@
 
 `tools/record-file.md` 是用例重组记录的唯一说明，和检查在同一个工作流里发布。用例重组子代理读的就是本机装的这一份，不会拿旧说明对着新检查。
 
+作者写给整个分支的条件（条目里的 `branch_notes`）按行算，每一行和用例自己的步骤一样，都是这条用例的条件。1.5.14 起，重组记录在 `branch_conditions` 里逐行说明：
+
+- `line` 是作者的原话，每一行至少有一条说明。
+- `summary` 由模型写：这一行对这条用例要求什么，靠什么做到。
+- `quote` 和 `source_refs` 是手册、命令树或规格书里说明这一点的原句，和 `preconditions` 里的一样逐字比较；不需要出处时不写。
+- `replaced_by` 是本用例里另有说明的那一句的编号，这时这一行对这条用例不成立。
+
+编写子代理读到全部内容，放在重组记录的其他内容旁边。审核子代理只读到引用的原句和另有说明的那一句，读不到 `summary`：里面如果写着“换一种做法也行”，就等于告诉审核这份自动化用例是对的。75 条真实用例里有 9 条就是这样通过的：用例重组自己认为换一种做法也行，编写照着做，审核看不出来。
+
+以前接受过的记录没有 `branch_conditions`，再次提交时照样接受，编写和审核读到的内容也和以前一样。一份记录是新写的还是以前接受过的，从记录和运行里都看不出来，只有安排检查的一方知道。所以 `check-record.ts` 收到 `--new yes` 时，把没有写的 `branch_conditions` 当作空的来检查：用例重组子代理的检查命令带它，流水线检查新写的记录时也带它，检查沿用的记录时不带。Hub 上的检查不知道记录是谁写的，没有这一栏就不要求，有就逐行检查。
+
 ## 发布新版本对正在进行的编译有什么影响
 
 发布新的用例重组工作流以后，正在进行的编译在下次启动时接着做，不从头来（`../tools/pipeline.ts` 的 `renew --recompose yes`）。只有分成几个编译范围的旧编译例外，它会收起来重新编译（`../README.md`，决定 261）。
@@ -30,7 +41,7 @@
 
 case-compile 用例重组子包，副本由 `../testing/gen-recompose.ts` 生成、`../testing/stage-recompose.ts` stage：
 - `tools/download-run.ts`：下载运行与锁定知识树（带 `run_reference` 时写 `references.json`）。
-- `tools/check-record.ts`：用冻结下载离线自检 `record`、`full_set` 与 `data` 形状（`quote@1` 与未接线检查留在 `hub_checks.not_run`）。
+- `tools/check-record.ts`：用冻结下载离线自检 `record`、`full_set` 与 `data` 形状（`quote@1` 与未接线检查留在 `hub_checks.not_run`）。新写的记录加 `--new yes`。
 - `tools/submit-records.ts`：交 `recompose-record@2`；`--partial yes` 留 `run.items` 全序并给未写条目填 `slots.record: []`（`W07 R[3]`）。
 限制与测试：本地缺少 `catalog-entry@1` 过滤、产出者与实时租约，`bad('')` 在 `hubOutcomes` 转为 `check_error` 未知；测试：`node --test "packs/workflow/case-compile/recompose/**/*.test.ts"`。
 

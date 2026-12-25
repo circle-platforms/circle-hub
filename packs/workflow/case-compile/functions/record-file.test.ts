@@ -17,10 +17,12 @@ test('the example of the page is a record that the whole check takes, with nothi
   const file = JSON.parse(example.replace('src:<64 hex>/', `src:${map}/`).replaceAll('src:<64 hex>', `src:${specification}`).replaceAll('<root>', ROOT).replaceAll('<digest>', digest).replaceAll('<chapter>', 'widget'));
   const atom = (id: string, kind: string, text: string, node: string, after: string[] = []) => ({ id, kind, text, content: text, reference: `src:${map}/kityminder@1/n/${node}`, start: 0, end: [...text].length, after });
   const path = ['合成脑图', '全局下的健康检查', '探测间隔'], atoms = [atom('a1', 'action', 'widget health probe pool 1 192.0.2.10 5', 'case-1'), atom('a2', 'expectation', 'show health 里 pool 1 的 interval 是 5', 'expected-1', ['a1'])];
-  const item = { id: 'n/case-1', label: 'case-0001', fields: { case_id: 'case-0001', source_ref: `src:${map}`, node: 'n/case-1', path, path_nodes: path.map((text, i) => ({ selector: `n/${i}`, text })), atoms, missing: [] } };
+  const branch_notes = [{ text: '探测发到 8081 端口', reference: `src:${map}/kityminder@1/n/note`, node_id: 'note', depth: 1 }];
+  const item = { id: 'n/case-1', label: 'case-0001', fields: { case_id: 'case-0001', source_ref: `src:${map}`, node: 'n/case-1', path, path_nodes: path.map((text, i) => ({ selector: `n/${i}`, text })), branch_notes, atoms, missing: [] } };
   const param = (name: string, type: string) => ({ name, type, native_type: { name: `synthetic-${type}`, declaration: `src:${ROOT}/xml@1/x/arg`, grammar: 'synthetic-tree@1' } });
   const entry = { words: ['widget', 'health', 'probe'], signatures: [{ id: 'widget/health/probe', reference: `src:${ROOT}/xml@1/x/probe`, params: [param('pool', 'string'), param('address', 'ipv4'), param('seconds', 'int')] }] };
-  const nodes = new Map(knowledgeNodes(ROOT, run, [entry]).trim().split('\n').slice(1).map((line) => JSON.parse(line)).map((node) => [node.path, node]));
+  const manual = { path: '/manual/widget', reference: `tree:${ROOT}/manual/widget`, entries: [{ reference: `tree:${ROOT}/manual/widget@${digest}`, statement: 'port：默认与业务端口相同。' }] };
+  const nodes = new Map([...knowledgeNodes(ROOT, run, [entry]).trim().split('\n').slice(1).map((line) => JSON.parse(line)), manual].map((node) => [node.path, node]));
   const frozen = { run, predecessor: null, root: ROOT, items: [item], sources: [{ slot: 'evidence', role: 'expected', reference: `src:${specification}`, media_type: 'text/markdown' }], groups: [{ kind: 'recompose-scope@1', items: [item.id], inputs: [{ slot: 'evidence', parser: 'markdown@1', sha256: specification }] }] };
   const boundEvidence = new Map([[`src:${specification}`, { reference: `src:${specification}`, resolved: true as const, source: specification, role: 'expected' as const, text: 'interval：两次探测之间的秒数' }]]);
   assert.equal(assertValidRecomposeShape(file, 'the example', true).item, item.id);

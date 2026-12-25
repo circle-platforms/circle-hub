@@ -214,6 +214,7 @@ const LITE_FIELD: ReadonlyArray<readonly [string, string]> = [
   ['/expected_results/method', 'method'],
   ['/expected_results/slots', 'slots'],
   ['/preconditions', 'preconditions'],
+  ['/branch_conditions', 'branch_conditions'],
   ['/traceability/candidates', 'candidates'],
   ['/test_inputs/actions', 'adapted'],
   ['/open_issues', 'open_issues'],

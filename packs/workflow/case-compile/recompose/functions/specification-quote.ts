@@ -20,6 +20,9 @@ export function quotedIn(text: string, quote: string): string | null {
   return from < 0 ? null : text.slice(source.at[from]!, source.at[from + said.length - 1]! + 1);
 }
 
+/** Whether two texts are the same by the rule that a quote goes by. */
+export const sameWords = (one: string, other: string): boolean => wordsOf(one).words === wordsOf(other).words;
+
 /** Where a passage begins in its file: the line, counted from 1, and the heading it stands under. A sentence on the problem that a specification solves says something else than one on what it asks for. */
 export interface QuotePlace { line: number; heading?: string }
 export function placeIn(text: string, passage: string): QuotePlace | null {

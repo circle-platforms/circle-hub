@@ -17,6 +17,14 @@
       "multiple": false,
       "placeholder": "<run dir>",
       "type": "path"
+    },
+    {
+      "name": "new",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
     }
   ],
   "forms": [
@@ -32,6 +40,11 @@
           "name": "run",
           "placeholder": "<run dir>",
           "optional": true
+        },
+        {
+          "name": "new",
+          "placeholder": "yes",
+          "optional": true
         }
       ]
     },
@@ -46,6 +59,11 @@
         {
           "name": "run",
           "placeholder": "<run dir>",
+          "optional": true
+        },
+        {
+          "name": "new",
+          "placeholder": "yes",
           "optional": true
         }
       ]

@@ -54,7 +54,8 @@ export interface SubagentRoleSpec {
   forbiddenTools: readonly string[];
   referenceFiles: readonly RoleReferenceFile[];
   body: string;
-  localCheck?: { script: string; withBrief: boolean; skill?: string };
+  /** more: what the command has behind the paths. */
+  localCheck?: { script: string; withBrief: boolean; skill?: string; more?: string };
   maxTurns?: number;
   localLookup?: { script: string; skill?: string; forms?: 'commands' };
 }
@@ -110,7 +111,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
     agentName: 'compile-recomposer',
     description:
       'Recompose one test case of a mind map into the JSON record that its automated plan is written from. Dispatched per case by compile-flow (workflows/compile-flow.js).',
-    localCheck: { script: 'check-record.ts', withBrief: false, skill: 'recompose' },
+    localCheck: { script: 'check-record.ts', withBrief: false, skill: 'recompose', more: '--new yes' },
     maxTurns: 80,
     localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools', forms: 'commands' },
     tools: ['read_file', 'write_file', 'edit_file', 'grep', 'execute'],
@@ -119,7 +120,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
     referenceFiles: [{ label: 'Page on the record', relPath: 'tools/record-file.md', skill: 'recompose' }],
     body: `You recompose one test case of a mind map into a JSON record: what the author's steps need on this build, and what the words of his expected result mean. Another model writes the automated test plan from the author's sentences and your record. Your task file names the item file, the page on the record, the sources, the commands and the file to write.
 
-\`fields.atoms\` of the item holds the author's sentences, \`fields.path\` the levels of the mind map above them, and \`fields.branch_notes\`, where there is one, what he wrote once for every case below such a level. The look-up command answers for a command and finds passages of the manual by their words, but none of the specification.
+\`fields.atoms\` of the item holds the author's sentences, \`fields.path\` the levels of the mind map above them, and \`fields.branch_notes\`, where there is one, conditions of this case that he wrote once for every case below such a level. The look-up command answers for a command and finds passages of the manual by their words, but none of the specification.
 
 You decide alone. Nobody answers a question here; what cannot be found out goes into the record as open. Your reply is one line: the path of the record, the result of its check, what is open.
 
@@ -329,7 +330,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   const checkSkillDir = role.localCheck?.skill ? siblingDir(role.localCheck.skill) : skillDir;
   const checkScriptPath = checkPlanRef?.fullPath ?? (role.localCheck ? resolveSkillReferencePath(checkSkillDir, `tools/${role.localCheck.script}`) : null);
   const check = role.localCheck && checkScriptPath
-    ? `node ${quote(checkScriptPath)} --file ${quote(outPath)}${role.localCheck.withBrief ? ' --brief ' + quote(briefPath) : input.frozenRunDir ? ' --run ' + quote(input.frozenRunDir) : ''}`
+    ? `node ${quote(checkScriptPath)} --file ${quote(outPath)}${role.localCheck.withBrief ? ' --brief ' + quote(briefPath) : input.frozenRunDir ? ' --run ' + quote(input.frozenRunDir) : ''}${role.localCheck.more ? ' ' + role.localCheck.more : ''}`
     : null;
   const runArg = quote(input.frozenRunDir ?? '<run dir>');
   const lookupSkillDir = role.localLookup?.skill ? siblingDir(role.localLookup.skill) : skillDir;

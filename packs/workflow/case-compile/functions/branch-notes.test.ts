@@ -7,7 +7,7 @@ import { kityminderParser } from '../../../skill/mindmap-format/api.ts';
 import projectRecompose from '../recompose/functions/project.ts';
 import { fixture } from '../testing/recompose.ts';
 import { buildTaskBrief } from '../tools/task-brief.ts';
-import { branchNotesOf } from './branch-notes.ts';
+import { branchLinesOf, branchNotesOf, saidOfLines } from './branch-notes.ts';
 import { shortReference } from './plan-defaults.ts';
 import { collectKnowledgeTexts } from './plan-ir.ts';
 import { projectItems } from './project.ts';
@@ -85,6 +85,24 @@ test('the tasks of a writer and an analyst give it below the path of the case, e
       assert.ok(!(await task(role, {})).includes('Written by the author'), role);
     }
   } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test('the lines of all notes are given in the order of the author with the level and the reference of each, an empty line is none, and what a record says of a line is found by its words', () => {
+  const fields = { path: ['文档', '模块', '用例'], branch_notes: [{ text: '\n新建两侧协议相同的服务\r\n\n  再新建一个加密的服务 \n', reference: 'src:a', depth: 0 }, { text: '再新建一个加密的服务', reference: 'src:b', depth: 1 }] };
+  assert.deepEqual(branchLinesOf(fields), [{ line: '新建两侧协议相同的服务', below: '文档', reference: 'src:a' }, { line: '再新建一个加密的服务', below: '文档', reference: 'src:a' }, { line: '再新建一个加密的服务', below: '模块', reference: 'src:b' }]);
+  assert.deepEqual([branchLinesOf({ branch_notes: [{ text: ' \n', reference: 'src:a', depth: 0 }] }), branchLinesOf({})], [[], []]);
+  const rows = [{ line: '再新建一个 “加密”的服务', summary: '合成一' }, { line: '再新建一个加密的服务', summary: '合成二' }, { line: '再新建一个服务', summary: '合成三' }];
+  assert.deepEqual(saidOfLines(branchNotesOf(fields), { branch_conditions: rows }), [{ line: '再新建一个加密的服务', rows: rows.slice(0, 2) }], 'a line that stands in two notes is one condition');
+  assert.deepEqual([saidOfLines(branchNotesOf(fields), {}), saidOfLines(branchNotesOf(fields), undefined)], [[], []]);
+});
+
+// The Hub does not know who wrote a record. What it finds in one that has the list it says to people in Chinese.
+test('the Hub takes a record without the list, as one that was accepted before there was it, and one that has the list only with a row for each line', () => {
+  const judged = (branch_conditions?: unknown[]) => { const f = fixture(); Object.assign(f.subject.fields, { branch_notes: [NOTE] }); Object.assign(f.record, branch_conditions ? { branch_conditions } : {}); return checkRecomposition({ subject: f.subject }).map((row) => [row.verdict, row.code, row.pointer, row.statement.split('；')[0]]); };
+  const [one, two] = WORDS.split('\n').map((line) => ({ line, summary: '合成' })), passed = judged();
+  assert.deepEqual([passed.map(([verdict]) => verdict), judged([one, two])], [['pass'], passed]);
+  assert.deepEqual(judged([two]), [['fail', 'recompose.atom_dropped', '/record/branch_conditions', '重组记录没有说明作者写给整个分支的条件：“新建两侧协议相同的服务”']]);
+  assert.deepEqual(judged([one, two, { ...two, quote: '合成引文', source_refs: [fixture().subject.fields.atoms[0].reference] }]), [['fail', 'recompose.quote_not_verbatim', '/record/branch_conditions/2/quote', '作者写给整个分支的条件“再新建一个加密的服务”的引文不在它引用的原文里']]);
 });
 
 test('an item of a run that was opened before there were notes has none, and a row that is no note is passed over', () => {
