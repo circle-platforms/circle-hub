@@ -9,7 +9,7 @@ import { blockChecks } from './block-runtime.ts';
 import { isNumberOp } from './number-check.ts';
 import { CELL_FORMATS_UNLISTED } from './cell-selection.ts';
 import { isRepeatMethod } from './repeat-method.ts';
-import { parseRuntimeContract, refusedAccess, runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
+import { destructiveNames, parseRuntimeContract, refusedAccess, runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
 import { commandLine, type Authority, type Effect, type ValueType } from './typed-contract.ts';
 import { planText } from './plan-files.ts';
 import { CallFailure, clip, isRecord } from './text.ts';
@@ -194,8 +194,8 @@ function seatOf(source: MethodSource, object: string, method: string | null, cut
 function typeText(type: ValueType): string {
   const kind = type.address_kind ?? type.declaration.catalog_type;
   const parts: string[] = [];
-  if (type.values !== undefined) parts.push(type.values.join('|'));
-  if (type.literal !== undefined) parts.push(`literal ${type.literal}`);
+  if (type.values !== undefined) parts.push(type.values.map((value) => JSON.stringify(value)).join(' | '));
+  if (type.literal !== undefined) parts.push(`literal ${JSON.stringify(type.literal)}`);
   if (type.minimum !== undefined || type.maximum !== undefined) parts.push(`${type.minimum ?? ''}..${type.maximum ?? ''}`);
   if (type.minLength !== undefined || type.maxLength !== undefined) parts.push(`length ${type.minLength ?? ''}..${type.maxLength ?? ''}`);
   if (type.pattern !== undefined) parts.push(`pattern ${type.pattern}`);
@@ -234,7 +234,7 @@ function effectLines(source: MethodSource, effect: Effect, cuts: Cuts): string[]
     const destructive = source.contract.destructive;
     out.push(destructive === undefined
       ? '#     No command_scope and no destructive-command declaration: device commands cannot be authorized via command tree.'
-      : `#     No command_scope in this contract: beyond the declared destructive commands (exact ${destructive.exact.length}, prefixes ${destructive.prefixes.length}, segments ${destructive.segments.length}) it sets no limit. For managed calls the executor has a list of its own of the commands it sends, which is not in the contract: another command comes back as not_sent and does not reach the device.`);
+      : `#     No command_scope in this contract: it sets no limit beyond the commands that are never sent: ${destructiveNames(destructive)}. For managed calls the executor has a list of its own of the commands it sends, which is not in the contract: another command comes back as not_sent and does not reach the device.`);
   }
   if (effect.roles.includes('host_shell')) {
     out.push('#     Host shell (host_shell): accepts a single-line Linux root shell command with balanced quotes and no trailing backslash (pipes, redirections, connectors, subshells, and background syntax allowed; not restricted to literals or program allowlists; no call cap).');

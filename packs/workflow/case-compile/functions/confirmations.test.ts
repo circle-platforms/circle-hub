@@ -58,6 +58,5 @@ test('a host load and start tear down in reverse order: stop, then the confirmed
 test('a declared text shape refuses values outside the anchored expression', () => {
   const type = { declaration: { name: 'host_name', catalog_type: 'string', declaration: 'src:' + 'd'.repeat(64), grammar: 'runtime-contract@2' }, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$' } as any;
   assert.equal(valueProblem(type, 'sslhost_1'), null);
-  assert.equal(valueProblem(type, 'a b')?.message, '不符合声明的文字形状');
-  assert.equal(valueProblem(type, '"quoted"')?.message, '不符合声明的文字形状');
+  for (const value of ['a b', '"quoted"']) assert.match(valueProblem(type, value)!.message, /^不符合声明的文字形状；/, value);
 });

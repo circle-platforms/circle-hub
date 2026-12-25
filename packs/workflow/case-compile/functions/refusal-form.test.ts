@@ -9,12 +9,14 @@ test('a refusal names what, where, what was seen, what is allowed, anything else
   assert.equal(refusalText({what:'W',place:'/p',seen:'"s"',allowed:['a','b'],also:['X','Y'],next:'N'}),'W；位置：/p；看到："s"；允许：a、b；X；Y；下一步：N');
   assert.equal(refusalText({what:'W',next:'N'}),'W；下一步：N');
   assert.equal(refusalText({what:'W',allowed:[],next:'N'}),'W；允许：无；下一步：N');
+  assert.equal(refusalText({what:'W',seen:'"s"'}),'W；看到："s"','a next step stands only where there is one');
 });
 
 test('the same form in English has the same parts in the same order', () => {
   assert.equal(refusalEnglish({what:'W',place:'/p',seen:'"s"',allowed:['a','b'],also:['X.','Y'],next:'N.'}),'W (at /p; got "s"; allowed: a, b). X. Y. Next: N','a part that ends in a full stop gets no second one');
   assert.equal(refusalEnglish({what:'W',next:'N'}),'W. Next: N');
   assert.equal(refusalEnglish({what:'W',allowed:[],next:'N'}),'W (allowed: none). Next: N');
+  assert.equal(refusalEnglish({what:'W',seen:'"s"'}),'W (got "s")');
 });
 
 test('a closed set is listed in full up to the limit and counted after it', () => {

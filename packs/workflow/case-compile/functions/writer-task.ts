@@ -15,6 +15,7 @@ import { PLAN_FAULT_DIRECTORY } from './plan-fault.ts';
 import type { RunChecks } from './plan-ir.ts';
 import type { AllowedCall } from './profile.ts';
 import type { PriorAttributionItem, PriorRoundRecord } from './rework-history.ts';
+import { destructiveHit, destructiveNames, type DestructiveCommands } from './runtime-contract.ts';
 import { scriptGuideLines } from './script-method.ts';
 import { commandWords, specificationLines, type Specification } from './specification.ts';
 import { quotedPath } from './subagent-roles.ts';
@@ -51,6 +52,8 @@ export interface WriterTaskInput {
   specifications: readonly Specification[]; reads: HostReads;
   /** What the rules of the executor say that it does by itself (RuntimeContract.facts). */
   executorFacts?: readonly string[];
+  /** The commands that its contract declares as never sent (RuntimeContract.destructive). */
+  destructive?: DestructiveCommands;
   calls: readonly AllowedCall[]; checks: RunChecks | null; references: readonly string[]; tools: ToolLines; workDir: string; scope: string;
   /** Command lines beside those of the recomposition whose signature the writer may need: those of the last plan, and those an analysis asked to be looked at. */
   lines: readonly string[];
@@ -176,7 +179,7 @@ function commandLines(input: WriterTaskInput, commandOf: (line: string) => strin
   const paths = [...new Set([...named, ...[...cited(input).flatMap((entry) => examples(entry.statement)), ...input.lines].flatMap((line) => commandOf(line) ?? [])])], levels = new Map<string, string[]>();
   for (const path of paths) {
     const node = knowledge.nodes.get(path), tree = node?.entries.find((entry) => LEVEL.test(entry.statement));
-    if (!node) continue;
+    if (!node || destructiveHit(input, path)) continue;
     const first = (tree ?? node.entries[0])?.statement.split('\n', 1)[0] ?? '', signature = tree ? statedSignature(tree.statement) : first, manual = node.entries.find((entry) => entry !== tree && !entry.statement.includes('\n') && entry.statement.trim() !== first)?.statement.trim();
     const level = LEVEL.exec(tree?.statement ?? '')?.[0] ?? 'no level given', line = clip(`${signature}${manual && /[<[{]/.test(manual) ? `   manual: ${manual}` : ''}`, SIGNATURE_CHARS);
     levels.set(level, [...(levels.get(level) ?? []), line]);
@@ -249,11 +252,13 @@ function callLines(input: WriterTaskInput): string[] {
   const rest = calls.filter((call) => !kinds.some(([, is]) => is(call)));
   // Objects that take the same methods stand together, and so do the hosts behind one object.
   const named = (rows: readonly AllowedCall[]): string => { const by = new Map<string, string[]>(); for (const call of rows) by.set(call.object, [...(by.get(call.object) ?? []), call.method]); const sets = new Map<string, string[]>(); for (const [object, methods] of by) sets.set(methods.join(', '), [...(sets.get(methods.join(', ')) ?? []), object]); return [...sets].map(([methods, objects]) => `${list(objects)}: ${methods}`).join('; '); };
-  const lines = kinds.flatMap(([what, is]) => { const rows = calls.filter(is); return rows.length ? [`- ${what}: ${named(rows)}`] : []; });
+  const told = (some: typeof kinds): string[] => some.flatMap(([what, is]) => { const rows = calls.filter(is); return rows.length ? [`- ${what}: ${named(rows)}`] : []; }), onDevice = told(kinds.slice(0, 2));
+  // A writer learned of these from the refusal alone, in the last part of the check: of three whose case shuts a device down two ended with a plan that restarts it (2026-12-26).
+  const never = onDevice.length && input.destructive ? [`- never sent to a device: ${destructiveNames(input.destructive)}`] : [];
   const facts = input.brief?.materials.bed_facts, managed = input.brief?.materials.original_case.execution?.calls ?? [];
   // The role and the list of fields speak of scripts that a step runs by name. That this executor has no call for that was said nowhere (16,700 characters of thinking of eight writers and analysts of 3.42.1).
   const noScripts = calls.some(has('host_shell')) && !calls.some(has('script_name')) ? ['- a Python script: no call of this executor runs one by its name, so `scripts` has no use here. `file` on a step puts a program on a test host, and a line in its shell runs it'] : [];
-  return ['## The calls of a step (object: methods)', ...lines, ...noScripts, ...(rest.length ? [`- others: ${named(rest)}`] : []), ...checkLines(input.checks), ...(managed.length ? ['Calls with an execution context that fit this case:', ...managedCallLines(managed)] : []), ...captureLines(facts?.capture_objects), ...scriptGuideLines(facts?.scripts)];
+  return ['## The calls of a step (object: methods)', ...onDevice, ...never, ...told(kinds.slice(2)), ...noScripts, ...(rest.length ? [`- others: ${named(rest)}`] : []), ...checkLines(input.checks), ...(managed.length ? ['Calls with an execution context that fit this case:', ...managedCallLines(managed)] : []), ...captureLines(facts?.capture_objects), ...scriptGuideLines(facts?.scripts)];
 }
 
 type Segments = CompileBriefV1['materials']['bed_facts']['segments'];

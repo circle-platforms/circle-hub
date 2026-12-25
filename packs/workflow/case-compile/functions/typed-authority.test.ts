@@ -41,26 +41,33 @@ test('a frozen legacy workbook cannot acquire verification or dispatch support',
   missingAuthority(checkDispatch(input));
 });
 
-test('each value that does not fit its declared type is refused in the words of both readers', () => {
+test('each value that does not fit its declared type is refused with the value received and with what the type takes, in the words of both readers', () => {
   const type = (catalog_type: string | undefined, more: Partial<ValueType> = {}) => ({ declaration: { name: 't', catalog_type, declaration: 'd', grammar: 'g' }, ...more }) as unknown as ValueType;
-  const cases: Array<[ValueType, unknown, string]> = [
-    [type(undefined), 'x', '类型未声明'],
-    [type('int', { address_kind: 'ipv4_prefix' }), '2x', '前缀不是完整十进制字段'],
-    [type('ipv4', { address_kind: 'ipv4' }), 'x', '不符合已声明地址类型'],
-    [type('mask', { address_kind: 'mask' }), '192.0.2.1', '掩码不连续'],
-    [type('int'), '1.5', '不是声明的十进制安全整数'],
-    [type('port'), '70000', '整数超出声明范围'],
-    [type('string'), 5, '声明的文字参数不是字符串'],
-    [type('enum', { values: ['on'] }), 'up', '不在已声明枚举中'],
-    [type('keyword', { literal: 'all' }), 'any', '不等于声明字面量'],
-    [type('string', { maxLength: 2 }), 'abc', '文字长度超出声明范围'],
-    [type('string', { pattern: '^[a-z]+$' }), 'A', '不符合声明的文字形状'],
-    [type('hostname'), '192.0.2.1', 'hostname 不能代替已声明 IP 类型'],
-    [type('hostname'), '-a', '不符合声明的 DNS 标签语法'],
-    [type('some-other-type'), 'x', '未实现该声明类型的完整检查'],
+  const cases: Array<[ValueType, unknown, string, string]> = [
+    [type(undefined), 'x', '类型未声明', 'the type of this parameter is not declared'],
+    [type('int', { address_kind: 'ipv4_prefix' }), '2x', '前缀不是完整十进制字段；看到："2x"；允许：0 到 32', 'the prefix length is not a complete decimal number (got "2x"; allowed: 0 to 32)'],
+    [type('int', { address_kind: 'ipv6_prefix' }), '129', '不符合已声明地址类型 ipv6_prefix；看到："129"；允许：0 到 128', 'the value is not an address of the declared type ipv6_prefix (got "129"; allowed: 0 to 128)'],
+    [type('ipv4', { address_kind: 'ipv4' }), 'x', '不符合已声明地址类型 ipv4；看到："x"', 'the value is not an address of the declared type ipv4 (got "x")'],
+    [type('mask', { address_kind: 'mask' }), '192.0.2.1', '掩码不连续；看到："192.0.2.1"', 'the mask is not contiguous (got "192.0.2.1")'],
+    [type('int'), '1.5', '不是声明的十进制安全整数；看到："1.5"', 'the value is not a decimal integer in the safe range, as the declared type asks (got "1.5")'],
+    [type('int', { minimum: 1 }), 'two', '不是声明的十进制安全整数；看到："two"；允许：不小于 1', 'the value is not a decimal integer in the safe range, as the declared type asks (got "two"; allowed: at least 1)'],
+    [type('int', { minimum: 1, maximum: 600 }), 900, '整数超出声明范围；看到：900；允许：1 到 600', 'the integer is outside the declared range (got 900; allowed: 1 to 600)'],
+    [type('port'), '70000', '整数超出声明范围；看到："70000"；允许：0 到 65535', 'the integer is outside the declared range (got "70000"; allowed: 0 to 65535)'],
+    [type('string'), 5, '声明的文字参数不是字符串；看到：5', 'the parameter is declared as text, and the value is not a string (got 5)'],
+    [type('enum', { values: ['pool/one/a.pem', 'on'] }), 'pool', '不在已声明枚举中；看到："pool"；允许："pool/one/a.pem"、"on"', 'the value is not one of the declared values (got "pool"; allowed: "pool/one/a.pem", "on")'],
+    [type('keyword', { literal: 'all' }), 'any', '不等于声明字面量；看到："any"；允许："all"', 'the value is not the declared literal (got "any"; allowed: "all")'],
+    [type('string', { maxLength: 2 }), 'abc', '文字有 3 个字符，超出声明范围；看到："abc"；允许：不大于 2 个字符', 'the text has 3 character(s), which is outside the declared range (got "abc"; allowed: at most 2 characters)'],
+    [type('string', { pattern: '^[a-z]+$' }), 'A', '不符合声明的文字形状；看到："A"；允许：文字，整段符合 ^[a-z]+$', 'the text does not have the declared form (got "A"; allowed: characters that match ^[a-z]+$)'],
+    [type('string', { minLength: 1, maxLength: 4, pattern: '^[a-z]+$' }), 'A', '不符合声明的文字形状；看到："A"；允许：1 到 4 个字符，整段符合 ^[a-z]+$', 'the text does not have the declared form (got "A"; allowed: 1 to 4 characters that match ^[a-z]+$)'],
+    [type('hostname'), '192.0.2.1', 'hostname 不能代替已声明 IP 类型；看到："192.0.2.1"', 'the parameter is declared as a hostname, and the value is an IP address (got "192.0.2.1")'],
+    [type('hostname'), '-a', '不符合声明的 DNS 标签语法；看到："-a"', 'the value does not have the declared syntax of DNS labels (got "-a")'],
+    [type('some-other-type'), 'x', '未实现该声明类型的完整检查', 'there is no complete check for values of the declared type'],
   ];
-  saidToBoth(cases.map(([declared, value]) => valueProblem(declared, value)!), cases.map((row) => row[2]));
-  assert.equal(valueProblem(type('hostname'), '192.0.2.1')!.english, 'the parameter is declared as a hostname, and the value is an IP address');
+  const refusals = cases.map(([declared, value]) => valueProblem(declared, value)!);
+  saidToBoth(refusals, cases.map((row) => row[2]));
+  assert.deepEqual(refusals.map((row) => row.english), cases.map((row) => row[3]));
+  const long = `pool/${'k'.repeat(200)}`;
+  assert.ok(valueProblem(type('enum', { values: [long] }), 'pool')!.english.includes(`allowed: "${long}")`), 'a value that is accepted is given whole, for it is there to be written');
 });
 
 test('each fact that the contract, the profile or the case lacks for a call is said to both readers', () => {
@@ -80,7 +87,10 @@ test('each fact that the contract, the profile or the case lacks for a call is s
   saidToBoth(gapsOf(({ call }) => { call.unsupplied = ['line']; }), ['参数 line 已声明永不传入']);
   saidToBoth(gapsOf(({ authority }) => { delete authority.parameters.line; }), ['参数 line 的原合约类型与角色未声明']);
   saidToBoth(gapsOf(({ call }) => { call.parameters.line = 'host_shell'; }), ['参数 line 的配置角色不等于合约闭集声明']);
-  saidToBoth(gapsOf(({ authority }) => { delete authority.roles.device_cli!.bed_member; authority.parameters.line!.type = { declaration: { name: 't', catalog_type: 'ipv4', declaration: 'd', grammar: 'g' }, address_kind: 'ipv4' } as ValueType; }), ['地址角色缺 bed_member 用途声明', '不符合已声明地址类型']);
+  saidToBoth(gapsOf(({ authority }) => { delete authority.roles.device_cli!.bed_member; authority.parameters.line!.type = { declaration: { name: 't', catalog_type: 'ipv4', declaration: 'd', grammar: 'g' }, address_kind: 'ipv4' } as ValueType; }), ['地址角色缺 bed_member 用途声明', '不符合已声明地址类型 ipv4；看到："widget health interval 60"']);
+  // A masked credential is refused before its value is held against a type, and no refusal has the value.
+  const masked = gapsOf(({ slots, authority }) => { slots.steps[0]!.keywords.auth_token = 'synthetic-placeholder'; authority.parameters.auth_token!.type = { ...authority.parameters.auth_token!.type, pattern: '^[0-9]+$' }; });
+  assert.ok(masked.length > 0 && !JSON.stringify(masked).includes('synthetic-placeholder'), JSON.stringify(masked));
   saidToBoth(gapsOf(() => {}, [{}]), ['用例声明身份结构未检查；修正 case_index 的明确声明后重检']);
   saidToBoth(gapsOf(() => {}, [address]), ['自动化用例的命令与测试用例明确声明的命令身份不一致（已计入显式类型化替换）']);
   const none: DestructiveCommands = { source: 'fixture/destructive.json', sha256: 'e'.repeat(64), exact: [], prefixes: [], segments: [] };
@@ -96,7 +106,7 @@ test('each fact that the contract, the profile or the case lacks for a call is s
   saidToBoth(gapsOf(({ slots, authority }) => { slots.steps[0]!.args = ['widget peer 192.0.2.10']; authority.roles.peer = { source: 'd' }; for (const effect of authority.effects) { delete effect.commands; effect.command_scope = ['/commands/widget']; effect.command_roles = [{ signature: address.signature, position: 0, role: 'peer' }]; } }, undefined, catalogFor([address])), ['命令参数位置 0 的合约角色 peer 缺 bed_member 用途声明']);
   saidToBoth(gapsOf((world) => { const at = world.contract.enabled.find((entry) => entry.authority === world.checks)!; at.authority = null; }), ['断言方法缺类型、角色或效果依据']);
   saidToBoth(gapsOf(({ checks }) => { for (const parameter of Object.values(checks.parameters)) if (parameter.role === 'literal_assertion') parameter.role = 'wait'; }), ['断言角色不等于原合约声明']);
-  saidToBoth(gapsOf(({ checks }) => { for (const parameter of Object.values(checks.parameters)) if (parameter.role === 'literal_assertion') parameter.type = { ...parameter.type, maxLength: 1 }; }), ['文字长度超出声明范围']);
+  saidToBoth(gapsOf(({ checks }) => { for (const parameter of Object.values(checks.parameters)) if (parameter.role === 'literal_assertion') parameter.type = { ...parameter.type, maxLength: 1 }; }), ['文字有 10 个字符，超出声明范围；看到："健康检查间隔设置成功"；允许：不大于 1 个字符']);
 });
 
 test('a command with a selected cell that the contract allows only with listed values is said to both readers', () => {
