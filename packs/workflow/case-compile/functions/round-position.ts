@@ -30,6 +30,8 @@ export const ANALYSIS_DIRECTORY = 'analysis';
 export const MERGE_PREFIX = 'merge-';
 export const RETURNS_PREFIX = 'returns-';
 export const DELIVERY_PREFIX = 'delivery-';
+/** A run for delivery: cases that have passed run there once more, all in one workbook or in as few as hold them. */
+export const DELIVER_PREFIX = 'deliver-';
 /** What a round had merged under a booking that is over and that had not run (tools/pipeline.ts, rebook), numbered from 1. */
 export const BOOKING_PREFIX = 'booking-';
 /** The plans as they passed in the workbooks before the whole run, by the number of the case (tools/pipeline.ts, openWhole): those are delivered where no whole run passes. */
@@ -39,7 +41,7 @@ export const WHOLE_PLANS_DIRECTORY = 'whole-plans';
  * pipeline by name, and those of its rounds by prefix. A delivery is not among them: it is what the member was handed, and it stays where it was made.
  */
 export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, ANALYSIS_DIRECTORY, READS_DIRECTORY, HOST_READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY, WHOLE_PLANS_DIRECTORY];
-export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, BOOKING_PREFIX, 'rework-', 'reopen-', 'renew-', 'deliver-'];
+export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, BOOKING_PREFIX, 'rework-', 'reopen-', 'renew-', DELIVER_PREFIX];
 /** What the Hub said of a merge it judged none of the cases of against, nor all of them, when their plans had gone in twice (tools/open-merge.ts writes it into the directory of the merge). */
 export const UNJUDGED_FILE = 'unjudged.json';
 /** Where a compile that is no longer gone on with is kept, numbered from 1. */
@@ -106,6 +108,7 @@ export interface ReturnRow {
   /** Of the run of all cases in one workbook: how many ran in it, and how many stood in the workbook in which this plan passed before, unless it was written since. */ whole?: { cases: number; before?: number };
   /** Of a failed run without an analysis (tools/pipeline.ts, forAnalysts): the log of the case in another run of the compile, in which the same plan passed. */ passed_log?: string;
   /** That run was made under other rules of the executor than this one (executor-rules.ts). */ passed_other_rules?: true;
+  /** Its plan ran again to confirm a defect of the device: the program compares the run, and nobody analyses it (functions/device-defect.ts, confirmation). */ confirms?: true;
 }
 export interface ResidueCheck { device: string; line: string; out: string }
 export interface Position {
@@ -676,7 +679,7 @@ export async function position(input: { state: string; open: string; recomposeDi
     }
   }
   let passed = 0;
-  const rows: ReturnRow[] = [];
+  const rows: ReturnRow[] = [], card = await readFile('scope.md', 'utf8').catch(() => '');
   const byCase = roundRows(returned), blamed = culprits([...byCase.values()].map((found) => found.row));
   // The cases of the workbook in which each plan of the whole run had passed before.
   const casesIn = new Map(await Promise.all([...new Set(Object.values(underWay?.apart ?? {}).map((one) => one.passed_in))].map(async (dir) => { const index = await readIndex(dir).catch(() => null); return [dir, reached(index) ? (ranJob((index.jobs as unknown[]).filter(isRecord))!.rows as unknown[]).length : 0] as const; })));
@@ -688,7 +691,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const rowOf = (c: CaseView, row: Record<string, unknown>, dir: string, of?: { plan_dir: string; item_file: string }): ReturnRow => ({
     k: c.k, autoid: c.autoid, title: c.title, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row), ...(isUnproven(row) ? { unproven: true as const } : {}),
     output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
-    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(state.plan_dir, c), ...of, round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })), ...standing(c, dir),
+    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(state.plan_dir, c), ...of, round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })), ...standing(c, dir), ...(c.confirms !== undefined && state.volume === undefined && !decidedOn(c, CLOSING.device_defect, card) ? { confirms: true as const } : {}),
   });
   const earlier = (await Promise.all(failedBefore.map(async (c) => {
     const found = (await rowsOfRound(c.failed_in!))?.get(c.autoid), planDir = (state.plan_history ?? []).findLast((one) => roundDirectory(one.dir) === dirname(c.failed_in!))?.dir;
@@ -734,7 +737,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const have = (await readdir(notesDir).catch(() => [] as string[])).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort();
   // A batch of which no case is left in the run is not taken apart.
   const unjudgedFile = run === null && latest !== undefined && !nothingLeft ? join(latest.dir, UNJUDGED_FILE) : undefined;
-  const card = await readFile('scope.md', 'utf8').catch(() => ''), gone = state.cases.filter((c) => rulingGone(c, card)), decided = state.cases.filter((c) => decidedSince(c, card)), since = await ruledSince(state, card), waits = [...state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind)), ...gone, ...decided];
+  const gone = state.cases.filter((c) => rulingGone(c, card)), decided = state.cases.filter((c) => decidedSince(c, card)), since = await ruledSince(state, card), waits = [...state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind)), ...gone, ...decided];
   const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length, out = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round);
   const already = state.cases.filter((c) => c.stage === 'ready' && c.passed_in === undefined && c.passed_before !== undefined).length;
   return {

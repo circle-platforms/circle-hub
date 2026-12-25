@@ -6,7 +6,7 @@
 // such failures or more, and of the 21 that passed later one had, whose later plan went around the place at which the device fails.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { policyOf } from './authoring-brief.ts';
 import { buildOf, planIn } from './device-runs.ts';
 import { cutRead, failuresOf, loggedAs, stepsOf, type RunStep } from './last-round.ts';
@@ -14,7 +14,7 @@ import { concludes } from './delivery.ts';
 import { misreadChecks } from './host-reply.ts';
 import { hostShellOf } from './profile.ts';
 import { parsePriorPlanSnapshot } from './rework-history.ts';
-import { roundDirectories, roundReturns, roundRows, type CaseView, type StateView } from './round-position.ts';
+import { DELIVER_PREFIX, roundDirectories, roundReturns, roundRows, type CaseView, type StateView } from './round-position.ts';
 import { isRecord } from './text.ts';
 
 /** `checks`: what the checks that did not hold look for. `before`: what the devices had been sent before the last of them. `key`: the digest of both. */
@@ -103,15 +103,17 @@ export async function idleSteps({ round }: Pick<Run, 'round'>): Promise<(step: R
 export const planComesTo = async (state: Rounds, steps: readonly RunStep[], place: FailurePlace): Promise<boolean> => comesTo(steps, place, await kindsOf(state.plan_dir));
 /**
  * Every run of the case that came to this place, oldest first, without those that failed and cannot be compared. It failed there where none of the checks of the place held, whatever else did not hold in it. `anew`: whether the count begins again
- * behind a run that failed; that run and those before it are left out.
+ * behind a run that failed; that run and those before it are left out. So are the failures of a place that holds where the case runs in its own round, and did not hold in runs for delivery alone: what another case of the workbook left on the
+ * devices can be why (decided 2026-12-25).
  */
 export async function runsAt(state: Rounds, c: Case, place: FailurePlace, anew?: (run: Run) => Promise<boolean>): Promise<RunAt[]> {
-  const kinds = await kindsOf(state.plan_dir);
+  const kinds = await kindsOf(state.plan_dir), forDelivery = (run: RunAt): boolean => basename(dirname(run.returns)).startsWith(DELIVER_PREFIX);
   let found: RunAt[] = [];
   for await (const run of runsOf(state, c)) {
     if (!run.passed && await anew?.(run)) { found = []; continue; }
     const own = run.passed ? undefined : placeIn(run.steps, run.log, kinds);
     if (own !== null && (own?.key === place.key || comesTo(run.steps, place, kinds))) found.push({ returns: run.returns, failed: own !== undefined && place.checks.every((one) => own.checks.includes(one)) });
   }
-  return found;
+  const alone = found.filter((run) => !forDelivery(run));
+  return alone.length && !alone.some((run) => run.failed) ? found.filter((run) => !run.failed) : found;
 }

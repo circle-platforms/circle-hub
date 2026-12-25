@@ -754,8 +754,8 @@ const inForceBack = (prompt, candidate, why) => prompt + '\n\nThis run was analy
 const PARTS = { cause: '原因', root_cause: '根本原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', 'defect_candidate.in_force': '功能起了作用的设备输出', author_conflict: '测试用例与手册或规格书的冲突' }
 const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
 
-/** The rows of a run that an analyst is sent for: they hold output to read and are not analysed yet. What the runner had reported and the Hub could not prove says nothing of the plan (functions/delivery.ts, isUnproven). */
-const toAnalyse = (s, rows) => rows.filter((r) => r.output && !r.unproven && !s.notes.have.includes(r.index))
+/** The rows of a run that an analyst is sent for: they hold output to read and are not analysed yet. What the runner had reported and the Hub could not prove says nothing of the plan (functions/delivery.ts, isUnproven), and a run that confirms a defect of the device is compared by the program (functions/device-defect.ts). */
+const toAnalyse = (s, rows) => rows.filter((r) => r.output && !r.unproven && !r.confirms && !s.notes.have.includes(r.index))
 /** `meanwhile`: others are still written. Whether the model service answers nobody is then left for the end of the round, which stops the launch. */
 async function analyze(g, s, rows, meanwhile = false) {
   phase('失败分析')
@@ -1242,7 +1242,7 @@ async function compile() {
       }
       const s = g.pos.state, recorded = (g.pos.opened.record ?? {}).booking, recompose = g.changed.some((c) => !Object.hasOwn(DOCUMENTS, c.what) && (c.what !== 'pack' || c.run !== s.plan_run)), documents = g.changed.every((c) => c.what === 'contract' || c.what === 'profile')
       // The failures of the round that is back, whole or in part, are analysed first, as a rework would have done: their writers are given what the analysis kept.
-      const todo = [...s.returns.rows, ...(s.returns.so_far ?? [])].filter((r) => r.failed && r.output && !s.notes.have.includes(r.index))
+      const todo = toAnalyse(s, [...s.returns.rows, ...(s.returns.so_far ?? [])]).filter((r) => r.failed)
       if (todo.length) await analyze(g, s, todo)
       // The runs on record can end a case with the renewal. What they ask of a model for that is asked before it.
       let { findings } = (await readPosition(undefined, true)).state

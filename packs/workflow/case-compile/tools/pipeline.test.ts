@@ -4980,7 +4980,7 @@ async function leaves(c: CaseState, round: string, { sends = 'widget on', seeks 
   return { item: c.autoid, verdict: passes ? 'pass' : 'fail', log: join(c.k, 'log.txt'), sessions: {} };
 }
 /** The plan run that the compile is at has a command tree to look for open switches in. It knows none of the commands of these plans, so none is open. */
-async function withTree({ plan_dir }: PipelineState): Promise<void> {
+async function withTree({ plan_dir }: Pick<PipelineState, 'plan_dir'>): Promise<void> {
   const run = { ...JSON.parse(readFileSync(join(plan_dir, 'run.json'), 'utf8')), root: 'r'.repeat(64), command_policy: { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [], configuration_access: ['config'] } };
   await put(join(plan_dir, 'run.json'), run);
   await put(join(plan_dir, 'knowledge', 'nodes.jsonl'), [{ schema: 'run-knowledge@1', run: run.run, root: run.root, nodes: 1 }, { path: '/commands', children: [], entries: [] }].map((row) => JSON.stringify(row)).join('\n') + '\n');
@@ -5038,6 +5038,37 @@ test('a case ends as a defect of the device with its third failure at the same p
   assert.deepEqual([one.stage, one.device_defect], ['writing', undefined]);
 });
 
+// The review of 3.45.0 (2026-12-25): after each of three failures a writer was told that the case ends as a defect of the device, also while a switch was open for its plan, with too few rounds left, and where the user had just taken a ruling back.
+test('a writer is promised the end as a defect of the device only where the case can still come to it', async () => {
+  const ENDS = /the case can end as a defect of the device, and the plan and the expected result are kept/, AS_BEFORE = /at the device\. The plan may be handed in as it is and then runs once more, or it may be changed$/;
+  const noteOf = (calls: Array<{ tool: string; args: string[] }>, { autoid }: CaseState): string => flagOf(calls.findLast((call) => call.tool === 'case-compile/task-brief.ts' && call.args.includes('write') && call.args.includes(autoid))!.args, '--note')!;
+  // The run that is opened for the next round has a command tree as well.
+  const treed = (run: RunTool): RunTool => async (skill, tool, args, stdin) => { const out = await run(skill, tool, args, stdin); if (tool === 'download-run.ts') await withTree({ plan_dir: flagOf(args, '--out')! }); return out; };
+  const told = async (runs: RanOnce[], used = 0, blind = false): Promise<string> => {
+    const { state, t } = await failing(), b = state.cases[1]!;
+    await writeFile('open-compile.json', JSON.stringify(OPENED)); await onRecord(state, b, runs); b.device_rounds = used;
+    await rework(state, OPENED, 'returns-1', 'notes', gates(blind ? t.run : treed(t.run)));
+    return noteOf(t.calls, b);
+  };
+  assert.match(await told([{}]), ENDS, 'one failure, and two rounds are left');
+  assert.match(await told([{}, {}], 1), ENDS, 'two failures, and one round is left');
+  assert.match(await told([{ in_force: null }]), AS_BEFORE, 'nothing shows the function in force');
+  assert.match(await told([{ attribution: 'producer_error' }, {}], 1), AS_BEFORE, 'two failures are missing, and one round is left');
+  assert.match(await told([{}], 0, true), AS_BEFORE, 'nobody can look for a switch');
+
+  // The user had ruled that it is a defect, and has taken that back.
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), b = state.cases[1]!;
+  await writeFile('open-compile.json', JSON.stringify(OPENED)); await onRecord(state, b, [{}]); ruledOn(b);
+  await rework(state, OPENED, 'returns-1', 'notes', gates(treed(t.run)));
+  const volume = join(dirname(state.plan_dir), 'returns-1');
+  await returned(volume, [state.cases[0]!, state.cases[2]!].map(({ autoid }) => ({ item: autoid, verdict: 'pass' })));
+  await rework(state, writtenOpen(state), volume, undefined, gates(treed(t.run)));
+  assert.deepEqual([b.excluded, state.volume?.result], [CLOSING.ruled_defect, 'passed']);
+  await writeFile('scope.md', '# 使用者原话，由主会话记录\n');
+  await takeUp(state, writtenOpen(state), gates(treed(t.run)));
+  assert.match(noteOf(t.calls, b), /has withdrawn that\. .* puts the cause at the device\. The plan may be handed in as it is and then runs once more/);
+});
+
 test('in a run for delivery the third failure at the same place ends the case at once, and the others run again without it', async () => {
   const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }, { item: c, verdict: 'pass' }]), [a, b, c] = state.cases as [CaseState, CaseState, CaseState];
   await onRecord(state, b, [{}, { passes: true }, {}, { passes: true }, {}]);
@@ -5083,7 +5114,7 @@ test('a later plan that passes without testing the place any more puts the plan 
   const second = await rework(state, ...await comesBack(state, [[b, {}]]), gates(t.run));
   assert.deepEqual([b.stage, planOf() === failed, second.came, second.carried, b.device_rounds], ['ready', true, undefined, ['01'], undefined], 'the second failure there, and no round of a writer is used up');
   const third = await rework(state, ...await comesBack(state, [[b, {}]]), gates(t.run)), ran = join(dirname(state.plan_history!.at(-1)!.dir), 'returns-1');
-  assert.deepEqual([b.excluded, b.confirms, b.device_defect], [CLOSING.device_defect, undefined, { ...DEFECT(3, 3, ran), plan: join(dirname(ran), 'plans-1', '01.json'), passed_later: LATER }]);
+  assert.deepEqual([b.excluded, b.confirms, b.device_defect], [CLOSING.device_defect, undefined, { ...DEFECT(3, 3, ran), plan: join(dirname(ran), 'plans-1', '01.json'), analysed: join('round-1', 'returns-1'), passed_later: LATER }]);
   assert.deepEqual([third.came![0], t.calls.some((call) => call.tool === 'case-compile/task-brief.ts')], [{ what: 'device_defects', cases: someOf(1) }, false], 'nobody has written it again');
 
   // It stays out under a newer pack, and a decision of the user brings it back.
@@ -5095,7 +5126,7 @@ test('a later plan that passes without testing the place any more puts the plan 
 });
 
 test('where the plan that was put back does not fail at the place again the later one stands, whatever the reader had said, and nobody is asked of the two again', async () => {
-  for (const [run, why] of [[{ passes: true as const }, 'it passed'], [{ seeks: 'state ready' }, 'it failed at another place'], [{ attribution: 'producer_error' as const }, 'its analysis laid the failure on the plan']] as Array<[RanOnce, string]>) {
+  for (const [run, why] of [[{ passes: true as const }, 'it passed'], [{ seeks: 'state ready' }, 'it failed at another place']] as Array<[RanOnce, string]>) {
     const { state, t, b, at, planOf, later, says } = await goneRound();
     b.leaves_out = '没有测 IPv6。'; await says();
     await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
@@ -5125,19 +5156,19 @@ const written = (calls: Array<{ tool: string; args: string[] }>): number => call
 test('a plan that was put back runs as it is or not at all: where a check, an audit or the Hub sends it back no writer gets it, nothing is confirmed, and the later plan is taken along', async () => {
   const problem = { problems: [{ code: 'synthetic_rule', pointer: '/steps/0', message: 'synthetic: a rule that is newer than the plan' }] };
   const changed = { ready: false, merged: [], skipped: [], attention: [{ file: '01.json', state: '未确认', message: '合成：审计判步骤 a2 改了场景' }], rows: [{ file: '01.json', n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成理由' }] };
-  for (const way of ['a check in a renewal', 'a check in a round', 'its audits', 'the Hub at the merge']) {
-    const { state, t, b, at, planOf, failed, later, says } = await goneRound(), audit = join('cases', '01', 'audit'), open = way === 'its audits' ? { ...OPENED, judge: 'model' } : OPENED;
+  for (const way of ['a check in a renewal', 'a check in a round', 'its audits', 'its audits in a renewal', 'the Hub at the merge']) {
+    const { state, t, b, at, planOf, failed, later, says } = await goneRound(), audit = join('cases', '01', 'audit'), audited = way.startsWith('its audits'), open = audited ? { ...OPENED, judge: 'model' } : OPENED;
     b.leaves_out = '没有测 IPv6。'; await says();
-    if (way === 'its audits') state.judge = 'model';
+    if (audited) state.judge = 'model';
     const run = checkedAgain(t.run, (plan) => (way.startsWith('a check') && plan === failed ? problem : undefined), (tool, args) => {
-      const plans = tool.startsWith('fidelity-') ? flagOf(args, '--plans') : undefined, sentBack = way === 'its audits' && plans === join('cases', '01', 'plan') && readFileSync(join(plans, '01.json'), 'utf8') === failed;
+      const plans = tool.startsWith('fidelity-') ? flagOf(args, '--plans') : undefined, sentBack = audited && plans === join('cases', '01', 'plan') && readFileSync(join(plans, '01.json'), 'utf8') === failed;
       if (tool === 'fidelity-brief.ts' && sentBack) writeFileSync(join(audit, '01.aaaa1111.brief.json'), '{}');
       return tool === 'fidelity-apply.ts' ? ok(JSON.stringify(sentBack ? changed : { ready: true, merged: [], attention: [], skipped: [] })) : undefined;
     });
     let step: Awaited<ReturnType<typeof next>>;
-    if (way === 'a check in a renewal') { step = await renew(state, OPENED, {}, gates(run)); assert.deepEqual([cameOf(step).runs_again, cameOf(step).carried, cameOf(step).passed_before], [undefined, 3, 3], way); }
+    if (way.endsWith('in a renewal')) { step = await renew(state, open, {}, gates(run)); assert.deepEqual([cameOf(step).runs_again, cameOf(step).carried, cameOf(step).passed_before], audited ? [someOf(1), 3, 2] : [undefined, 3, 3], way); }
     else step = await rework(state, open, 'returns-1', 'notes', gates(run));
-    if (way === 'its audits') for (const _ of [1, 2]) {
+    if (audited) for (const _ of [1, 2]) {
       assert.deepEqual([step.actions.map((action) => action.label), b.confirms?.passed], [['审计 01'], 'returns-1'], way);
       await writeFile(join(audit, '01.aaaa1111.verdict.json'), '{}'); step = await next(state, '审计 01', gates(run));
     }

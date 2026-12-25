@@ -806,7 +806,7 @@ export function unsuccessfulReport(input: ReportInput): string {
 }
 
 /** The fields of a defect in delivery.json. Where its files lie in the work folder is no matter of the delivery. */
-function defectRecord({ returns: _returns, plan: _plan, passed_later, ...defect }: DeviceDefect): Record<string, unknown> {
+function defectRecord({ returns: _returns, plan: _plan, analysed: _analysed, passed_later, ...defect }: DeviceDefect): Record<string, unknown> {
   const { returns: _later, plan: _file, ...later } = passed_later ?? { returns: '', plan: '' };
   return { ...defect, ...(passed_later ? { passed_later: later } : {}) };
 }

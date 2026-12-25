@@ -2677,7 +2677,7 @@ const sentFor = (w: World, kind: string): number => w.started.filter((label) => 
 test('a later plan that two readers find to go around the place puts the plan back that the device failed: it runs again without a writer, ends as a defect of the device with its third failure, and where it passes the later plan is delivered', async () => {
   const w = await atPlace(() => true), done = await w.run(startArgs()), at = (words: string): number => w.logs.findIndex((line) => line.includes(words));
   assertMatchesWorkflowCommands(w.commands);
-  assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w), sentFor(w, '编写'), sentFor(w, '比较'), sentFor(w, '失败分析')], ['done', CLOSING.device_defect, ['012', '1', '1', '1', '02'], 2, 2, 3], String(done.reason ?? ''));
+  assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w), sentFor(w, '编写'), sentFor(w, '比较'), sentFor(w, '失败分析')], ['done', CLOSING.device_defect, ['012', '1', '1', '1', '02'], 2, 2, 1], 'the runs that confirm are compared by the program, and nobody analyses them: ' + String(done.reason ?? ''));
   assert.ok(at('正在比较前后两份自动化用例：比较完 0 条，共 1 条') < at('1 条后来通过的自动化用例绕开了设备出错的地方，换回原来没有通过的那一份再执行，不重新编写（' + casesNamed(1)) && at('不重新编写') < at('1 条是设备缺陷，不再执行（' + casesNamed(1)), w.logs.join('\n'));
   // Every failure that comes after the first one says something of the device only where it comes at the same place again.
   const passes = await atPlace((nth) => nth === 1), over = await passes.run(startArgs());

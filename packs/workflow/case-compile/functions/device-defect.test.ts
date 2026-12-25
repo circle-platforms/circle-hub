@@ -12,7 +12,7 @@ const HOME = process.cwd(), AUTOID = '990000000000001000', INDEX = '00', ITEM = 
 interface Round {
   /** What the plan configures before it reads, whether it waits, what it looks for, and what the device showed. `also`: a second text it looks for in the same output, and whether that was there. */
   sends: string[]; wait?: true; seeks?: string; also?: { seeks: string; holds: boolean }; shows: string; described?: string; read?: string;
-  verdict?: 'pass' | 'fail' | 'inconc'; build?: string; unproven?: true; late?: true;
+  verdict?: 'pass' | 'fail' | 'inconc'; build?: string; unproven?: true; late?: true; /** The round is a run for delivery. */ together?: true;
   finding?: { in_force?: string | null }; attribution?: string;
 }
 const plan = ({ sends, wait, seeks = 'state up', also, described = '', read = 'show widget' }: Round) => ({ item: ITEM, slots: { plan: [{ data: { steps: [
@@ -36,7 +36,7 @@ const EXPECTED = '窗口打开后状态为 up', note = ({ finding, attribution, 
   : { judged: '合成判断', remedy: '合成下一步', attribution: (attribution ?? 'target_side') as never, ...(finding ? { defect_candidate: { repro: '合成复现', expected: EXPECTED, actual: shows, ...finding } } : {}) });
 /** The rounds of a compile, each with what it ran and what its analysis kept, in a work folder that is the working directory for as long as the test runs. */
 async function compile(t: TestContext, rounds: Round[]) {
-  const root = await mkdtemp(join(tmpdir(), 'device-defect-')), dir = (n: number) => (n === 0 ? '.' : `rework-${n}`), returns = (n: number) => join(dir(n), 'returns-1');
+  const root = await mkdtemp(join(tmpdir(), 'device-defect-')), dir = (n: number) => (n === 0 ? '.' : `${rounds[n]!.together ? 'deliver' : 'rework'}-${n}`), returns = (n: number) => join(dir(n), 'returns-1');
   t.after(async () => { process.chdir(HOME); await rm(root, { recursive: true, force: true }); });
   process.chdir(root);
   const put = async (file: string, value: unknown) => { await mkdir(dirname(file), { recursive: true }); await writeFile(file, typeof value === 'string' ? value : JSON.stringify(value)); };
@@ -72,6 +72,13 @@ test('a run that passed at the place counts among those that came there, and one
   assert.deepEqual(await failures(made, 5), [[made.returns(1), true], [made.returns(2), false], [made.returns(5), true]]);
   assert.equal((await newestRun(made.state, made.c))?.returns, made.returns(5));
   assert.equal((await newestRun({ ...made.state, whole_aside: ['run_m5'] }, made.c))?.returns, made.returns(2), 'what a run of all cases that was given up says is left aside');
+});
+
+test('what fails only in runs for delivery, while the case passes in its own rounds, is no failure at the place; where it has failed there by itself too, each of them is one', async (t) => {
+  const PASSES: Round = { ...DOWN, verdict: 'pass', shows: 'state up', finding: undefined }, TOGETHER: Round = { ...DOWN, together: true };
+  const beside = await compile(t, [PASSES, TOGETHER, TOGETHER, TOGETHER]), shown = async (...rounds: Round[]) => { const made = await compile(t, rounds); return (await defectOf(made.state, made.c, made.returns(rounds.length - 1), note(DOWN)))?.failed; };
+  assert.deepEqual(await failures(beside, 3), [[beside.returns(0), false]]);
+  assert.deepEqual([await shown(PASSES, TOGETHER, TOGETHER, TOGETHER), await shown(DOWN, PASSES, TOGETHER, TOGETHER), await shown(TOGETHER, TOGETHER, TOGETHER)], [undefined, 3, 3], 'the last plan has never passed by itself');
 });
 
 test('the third failure at the same place ends the case, with a finding that shows the function in force, and an analysis that lays it elsewhere begins the count anew', async (t) => {
@@ -115,7 +122,7 @@ test('two plans are compared only where the finding on the first one shows the f
   assert.deepEqual([await answered([DOWN, AROUND]), await answered([{ ...DOWN, finding: { in_force: null } }, AROUND]), await answered([{ ...DOWN, finding: {} }, AROUND]), await answered([{ ...DOWN, verdict: 'pass', shows: 'state up' }, DOWN, AROUND])], [[true, 1], [undefined, undefined], [false, undefined], [undefined, undefined]]);
 });
 
-test('a plan that runs again to confirm a defect ends the case with its third failure at the place, and where it does not fail there, or its analysis lays the failure elsewhere, the later plan stands', async (t) => {
+test('a plan that runs again to confirm a defect ends the case with its third failure at the place, whatever anybody says of these runs, and where it does not fail there the later plan stands', async (t) => {
   const AROUND: Round = { ...DOWN, sends: ['widget cache on', 'widget on'], verdict: 'pass', shows: 'state up' }, says = async (...then: Round[]) => {
     const made = await compile(t, [DOWN, AROUND, ...then]), again = { failed: made.returns(0), passed: made.returns(1), plan: join('rework-1', 'plans-1', '00.json') };
     await keepComparison(made.c, { failed: again.failed, passed: again.passed, plan: 'p', verdict: 'no_longer_tested', step: 'step 1', quote: 'widget cache on', reason: '合成说明' });
@@ -124,9 +131,10 @@ test('a plan that runs again to confirm a defect ends the case with its third fa
     return said;
   };
   assert.equal(await says(DOWN), 'again');
-  assert.deepEqual(await says(DOWN, DOWN), { expected: EXPECTED, actual: 'state down', in_force: 'widget is on', repro: '合成复现', runs: 3, failed: 3, returns: join('rework-3', 'returns-1'), plan: join('rework-3', 'plans-1', '00.json'), passed_later: { returns: join('rework-1', 'returns-1'), plan: join('rework-1', 'plans-1', '00.json'), step: 'step 1', quote: 'widget cache on', reason: '合成说明' } });
-  // What its analysis says this time decides nothing but where it lays the failure elsewhere.
-  assert.deepEqual([await says({ ...DOWN, finding: undefined }), await says({ ...DOWN, attribution: 'producer_error' }), await says({ ...DOWN, verdict: 'pass', shows: 'state up' }), await says({ ...DOWN, seeks: 'state ready' })], ['again', undefined, undefined, undefined]);
+  assert.deepEqual(await says(DOWN, DOWN), { expected: EXPECTED, actual: 'state down', in_force: 'widget is on', repro: '合成复现', runs: 3, failed: 3, returns: join('rework-3', 'returns-1'), plan: join('rework-3', 'plans-1', '00.json'), analysed: 'returns-1', passed_later: { returns: join('rework-1', 'returns-1'), plan: join('rework-1', 'plans-1', '00.json'), step: 'step 1', quote: 'widget cache on', reason: '合成说明' } });
+  // The same checks failed behind the same lines: an analysis that takes the setting of the later plan for the one that this plan lacks changes nothing of that.
+  assert.deepEqual([await says({ ...DOWN, finding: undefined }), await says({ ...DOWN, attribution: 'producer_error' }), (await says({ ...DOWN, attribution: 'producer_error' }, DOWN) as { failed: number }).failed], ['again', 'again', 3]);
+  assert.deepEqual([await says({ ...DOWN, verdict: 'pass', shows: 'state up' }), await says({ ...DOWN, seeks: 'state ready' })], [undefined, undefined]);
   assert.deepEqual([await says({ ...DOWN, verdict: 'inconc' }), await says({ ...DOWN, unproven: true })], ['silent', 'silent'], 'a run without a verdict, and one that the Hub cannot prove');
 });
 

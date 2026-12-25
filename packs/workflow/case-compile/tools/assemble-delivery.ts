@@ -197,7 +197,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     const earlierRuns = c && before.length && !(await ranIn(rounds, autoid)) ? await ranIn(before, autoid) : 0, own = earlierRuns ? whole_compile : rounds;
     if (earlierRuns) ranBefore[autoid] = earlierRuns;
     // What a case ended with as a defect of the device was found in one run, which need not be its last one: a later plan can have passed. The quote and the number of its round are left to the defect itself.
-    const found = c?.stage === 'excluded' && leftAsDefect(c.excluded) && c.device_defect ? await noteOf(dirname(c.device_defect.returns), c) : null;
+    const found = c?.stage === 'excluded' && leftAsDefect(c.excluded) && c.device_defect ? await noteOf(dirname(c.device_defect.analysed ?? c.device_defect.returns), c) : null;
     if (found) { const { evidence: _quote, round: _round, ...kept } = found; candidates.push({ autoid, source: 'analysis', analysis: found, note: kept }); continue; }
     if (c) for (const round of own) {
       const note = await noteOf(round, c), row = (await rowsInRound(round)).get(autoid)?.row;

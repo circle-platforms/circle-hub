@@ -88,7 +88,7 @@ function heldWords(input: WriterTaskInput): string {
  * What a writer is told, behind the cause, of a case whose last analysis laid the failure on the device with all that shows it (functions/device-defect.ts). Without it writers took such a failure for one of their plan, and looked for a plan that
  * passes: three that had gone around a defect of the device kept every line to it with these words, and one whose plan was at fault put it right all the same (measured with the real model, 2026-12-25).
  */
-export const HONEST_FAILURE = 'A plan that does what the author says and shows the device doing otherwise is a right result: the case ends as a defect of the device, and the plan and the expected result are kept. A plan that passes because it no longer does the step at which the device failed does not count as passed. The plan may be handed in as it is, or changed where it is at fault';
+export const HONEST_FAILURE = 'A plan that does what the author says and shows the device doing otherwise is a right result: the case can end as a defect of the device, and the plan and the expected result are kept. A plan that passes because it no longer does the step at which the device failed does not count as passed. The plan may be handed in as it is, or changed where it is at fault';
 /** Whether the case passed in its last run: the rounds in its history, which failed, all came before. */
 const passedLast = ({ held, passed }: WriterTaskInput): boolean => held?.was === 'passed' || Boolean(passed?.length);
 function lastRun(input: WriterTaskInput): string[] {
