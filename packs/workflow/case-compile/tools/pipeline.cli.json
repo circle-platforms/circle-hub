@@ -48,6 +48,7 @@
       "%HUB_TOKEN%"
     ],
     "plan-fault": [],
+    "left-open": [],
     "note": [],
     "checkpoint": [],
     "stop": [

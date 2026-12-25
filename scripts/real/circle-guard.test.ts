@@ -739,8 +739,8 @@ test('compile-flow starts by its name in the ops profile only, and every command
         }
         assert.deepEqual([...seen].sort(), [
           'assemble-delivery.ts', 'download-returns.ts', 'download-run.ts', 'open-compile.ts', 'open-merge.ts',
-          'pipeline.ts checkpoint', 'pipeline.ts collect', 'pipeline.ts init', 'pipeline.ts next', 'pipeline.ts note',
-          'pipeline.ts position', 'pipeline.ts reopen', 'pipeline.ts resume', 'pipeline.ts rework', 'pipeline.ts stop-case', 'task-brief.ts',
+          'pipeline.ts checkpoint', 'pipeline.ts collect', 'pipeline.ts init', 'pipeline.ts left-open', 'pipeline.ts next', 'pipeline.ts note',
+          'pipeline.ts plan-fault', 'pipeline.ts position', 'pipeline.ts reopen', 'pipeline.ts resume', 'pipeline.ts rework', 'pipeline.ts stop-case', 'task-brief.ts',
         ], profile + ': the replay covers the device rounds, a rejected plan and an agent with no return');
       } finally {
         h.close();
