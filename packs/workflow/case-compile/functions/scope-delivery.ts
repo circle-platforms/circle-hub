@@ -311,6 +311,7 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   unsettled: (c) => unionPer(c.inputs, (input) => input.unsettled),
   absent_only: (c) => unionPer(c.inputs, (input) => input.absent_only),
   left_on_device: (c) => unionPer(c.inputs, (input) => input.left_on_device),
+  undo_unchecked: (c) => unionPer(c.inputs, (input) => input.undo_unchecked),
   audit_said: (c) => unionPer(c.inputs, (input) => input.audit_said),
   audit_advice: (c) => unionPer(c.inputs, (input) => input.audit_advice),
   went_back: (c) => unionPer(c.inputs, (input) => input.went_back),
