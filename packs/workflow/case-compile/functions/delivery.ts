@@ -687,12 +687,12 @@ const ENDS: Readonly<Record<End, readonly [heading: string, said: string, counte
   failed: ['没有通过的用例', '没有通过的', '没有通过'], idle: ['没有执行的用例', '没有执行的', '没有执行'], fault: ['编译工作流的问题', '编译工作流的问题', '因为编译工作流的问题没有做完'],
 };
 const END_OF: Readonly<Partial<Record<Closing, End>>> = { device_defect: 'device_defect', ruled_defect: 'device_defect', authoring_failure: 'unsolved', author_conflict: 'conflict', unsupported: 'unsupported' };
-/** A case that did not pass, as a list has it. `ruling`: the user's own words, where he has ruled that the device is at fault. */
-export interface Unpassed { autoid: string; title: string; sentence: string; judged: boolean; end: End; ruling?: string[]; runs?: Runs }
+/** A case that did not pass, as a list has it. `ruled`: the user has ruled himself that the device is at fault. */
+export interface Unpassed { autoid: string; title: string; sentence: string; judged: boolean; end: End; ruled?: true; runs?: Runs }
 export function unpassedRow(outcome: CaseOutcome, { sentence, by, compile_fault }: RootCause, title: string): Unpassed {
   // That the same plan passed in another run speaks against a finding of an analysis, and its sentence says that the cause is open.
   const open = outcome.closing === 'device_defect' && outcome.passed_too !== undefined && outcome.written === undefined, end = open ? undefined : END_OF[outcome.closing!];
-  return { autoid: outcome.autoid, title, sentence, judged: by === 'model' && outcome.ruling === undefined, end: compile_fault ? 'fault' : end ?? (outcome.status !== 'unrun' || outcome.ran_before ? 'failed' : 'idle'), ...(outcome.ruling ? { ruling: outcome.ruling.words } : {}), ...(outcome.runs?.ran ? { runs: outcome.runs } : {}) };
+  return { autoid: outcome.autoid, title, sentence, judged: by === 'model' && outcome.ruling === undefined, end: compile_fault ? 'fault' : end ?? (outcome.status !== 'unrun' || outcome.ran_before ? 'failed' : 'idle'), ...(outcome.ruling ? { ruled: true as const } : {}), ...(outcome.runs?.ran ? { runs: outcome.runs } : {}) };
 }
 export const unpassedRows = (input: ReportInput, cases: readonly CaseOutcome[] = input.assembly.cases): Unpassed[] => unpassed({ assembly: { cases } }).map((outcome) => unpassedRow(outcome, rootCause(input, outcome), title(input, outcome.autoid)));
 /** Every class that has cases, in the order of the classes, with what makes of it. */
@@ -700,21 +700,25 @@ const byEnd = <T>(rows: readonly Unpassed[], make: (rows: Unpassed[], of: (typeo
 const endsSaid = (rows: readonly Unpassed[]): string => byEnd(rows, (own, [, , counted]) => `${counted} ${own.length} 条`).join('，');
 /** How many cases passed, and how the others ended. */
 export const countsSaid = (passed: number, rows: readonly Unpassed[]): string => `通过 ${passed} 条，${endsSaid(rows) || '没有通过 0 条'}。`;
-/** That nobody has confirmed these causes, where one of them is a model's. What the user has ruled himself is not among them. */
-const unconfirmed = (rows: readonly Unpassed[]): string[] => { const ruled = rows.filter((row) => row.ruling).length; return rows.some((row) => row.judged) ? [`${ruled ? `除了您认定是设备缺陷的 ${ruled} 条，` : ''}${CAUSE_BY_MODEL}`] : []; };
+/** Whose word the ends of these cases are: that nobody has confirmed the causes, where one of them is a model's, and which cases the user has ruled on himself. A reader of 2026-12-25 found such a case under “这些原因没有经过人工确认。”. */
+function whoseWord(rows: readonly Unpassed[]): string[] {
+  const ruled = rows.filter((row) => row.ruled), judged = rows.some((row) => row.judged);
+  if (!ruled.length) return judged ? [CAUSE_BY_MODEL] : [];
+  return [`${ruled.length === rows.length ? '这些' : `用例 ${ruled.map((row) => row.autoid).join('、')} `}由您认定是设备缺陷${judged ? '，其余的原因没有经过人工确认' : ''}。`];
+}
 interface CauseList { heading: string; said: string; rows: Unpassed[] }
 const causeLists = (rows: readonly Unpassed[]): CauseList[] => byEnd(rows, (own, [heading, said]) => ({ heading, said: `${said} ${own.length} 条`, rows: own }));
-/** The lists as a reply has them: a line for each case, and behind the last list with a cause of a model, once for all, that nobody has confirmed them. */
+/** The lists as a reply has them: a line for each case, and whose word they are once for all, behind the last list that has something to say of that. */
 export function listLines(rows: readonly Unpassed[]): string[] {
-  const lists = causeLists(rows), last = lists.findLastIndex((list) => list.rows.some((row) => row.judged));
-  return lists.flatMap(({ said, rows: own }, n) => ['', `${said}：`, ...own.map(({ autoid, title: name, sentence }) => `- ${autoid} ${name}：${sentence}`), ...(n === last ? ['', ...unconfirmed(rows)] : n === lists.length - 1 ? [''] : [])]);
+  const lists = causeLists(rows), last = lists.findLastIndex((list) => whoseWord(list.rows).length);
+  return lists.flatMap(({ said, rows: own }, n) => ['', `${said}：`, ...own.map(({ autoid, title: name, sentence }) => `- ${autoid} ${name}：${sentence}`), ...(n === last ? ['', ...whoseWord(rows)] : n === lists.length - 1 ? [''] : [])]);
 }
 const cell = (text: string): string => text.replace(/\s+/gu, ' ').trim().replace(/[\\|<]/gu, '\\$&');
 const timesSaid = (runs: Runs | undefined): string => (!runs ? '没有执行过' : `${runs.ran} 次，${runs.failed === 0 ? '都通过了' : runs.failed < runs.ran ? `${runs.failed} 次没有通过` : runs.ran > 1 ? '都没有通过' : '没有通过'}`);
 /** How often a case ran is known where the compile has kept its rounds. */
 function causeTable({ rows }: CauseList): string[] {
   const counted = rows.some((row) => row.runs);
-  return [`| 编号 | 标题 | 原因 |${counted ? ' 执行次数 |' : ''}`, `| --- | --- | --- |${counted ? ' --- |' : ''}`, ...rows.map(({ autoid, title: name, sentence, ruling, runs }) => `| ${autoid} | ${cell(name)} | ${cell(sentence + (ruling ? `您的决定：${ruling.join('；')}` : ''))} |${counted ? ` ${timesSaid(runs)} |` : ''}`)];
+  return [`| 编号 | 标题 | 原因 |${counted ? ' 执行次数 |' : ''}`, `| --- | --- | --- |${counted ? ' --- |' : ''}`, ...rows.map(({ autoid, title: name, sentence, runs }) => `| ${autoid} | ${cell(name)} | ${cell(sentence)} |${counted ? ` ${timesSaid(runs)} |` : ''}`)];
 }
 
 export function resultLine(input: ReportInput): string {
@@ -788,14 +792,14 @@ export function deliveryReport(input: ReportInput): string {
   const trust = trustLines(input);
   return [
     `# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}${input.build ? `，构建 ${input.build}` : ''}`, '', resultLine(input), ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
-    ...causeLists(unpassedRows(input)).flatMap((list) => ['', `## ${list.heading}`, '', ...causeTable(list), ...unconfirmed(list.rows).flatMap((line) => ['', line])]),
+    ...causeLists(unpassedRows(input)).flatMap((list) => ['', `## ${list.heading}`, '', ...causeTable(list), ...whoseWord(list.rows).flatMap((line) => ['', line])]),
     '', '## 交付的文件', '', ...fileLines(input),
     ...(trust.length ? ['', '## 使用结果前请注意', '', ...trust.map((line) => `- ${line}`)] : []),
   ].join('\n') + '\n';
 }
 
 export function unsuccessfulReport(input: ReportInput): string {
-  const lists = causeLists(unpassedRows(input)), [only] = lists.length === 1 ? lists : [], table = (list: CauseList): string[] => [...unconfirmed(list.rows).flatMap((line) => [line, '']), ...causeTable(list)];
+  const lists = causeLists(unpassedRows(input)), [only] = lists.length === 1 ? lists : [], table = (list: CauseList): string[] => [...whoseWord(list.rows).flatMap((line) => [line, '']), ...causeTable(list)];
   return [
     `# ${only?.heading ?? '没有通过的用例'} — ${input.name}`, `> 生成 ${input.generatedAt}`, '',
     ...(only ? table(only) : lists.length ? [resultLine(input), ...lists.flatMap((list) => ['', `## ${list.heading}`, '', ...table(list)])] : ['这次交付的用例全部通过。']),

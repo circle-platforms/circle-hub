@@ -583,7 +583,7 @@ export interface CompileBed {
 /** The sentence a delivery report has for a case that did not pass: the last cell of its row. Empty where the report has no row for it. */
 export function caseCause(report: string, autoid: string): string {
   const row = report.split('\n').find((line) => line.startsWith(`| ${autoid} | `));
-  return row === undefined ? '' : row.slice(0, -2).split(' | ').at(-1)!;
+  return row === undefined ? '' : row.slice(0, -2).split(' | ')[2]!;
 }
 
 /** The last line of a printout that is a JSON object, read; null when there is none. */

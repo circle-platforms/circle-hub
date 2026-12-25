@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { caseAnomalyClassification, caseDisposition, CLOSING, closeFailed, closeUnrun, deliveryReport, unsuccessfulReport, type CaseOutcome, type DefectRuling, type Notes, type ReportInput } from './delivery.ts';
 import { STOPS } from './stop-words.ts';
+import { replyText } from '../tools/assemble-delivery.ts';
 
 // The user has ruled that the failure of a case is a defect of the device. The case closes with that whatever its analysis says, and the report has the cause in one sentence.
 const WORDS = '按 A 处理，整理原文报研发', SAID = 'synthetic device answers with 61', RULING: DefectRuling = { words: [WORDS] };
@@ -22,14 +23,13 @@ test('a case that failed closes with the ruling of the user before anything its 
   assert.equal(STOPS.defect_ruled, CLOSING.ruled_defect);
 });
 
-const causeOf = (report: string): string => { const said = report.split('\n').find((line) => line.startsWith('| c1 |'))!.split(' | ')[2]!.replace(/ \|$/, '').split('您的决定：'); assert.deepEqual([said.length, said[1]], [2, WORDS]); return said[0]!; };
+const causeOf = (report: string): string => report.split('\n').find((line) => line.startsWith('| c1 |'))!.slice(0, -2).split(' | ')[2]!;
 
-// A reader of 2026-12-25 found such a case under "这些原因没有经过人工确认。", and what the user had decided nowhere, although SKILL.md says that the report has it.
-test('the reports have one sentence for it, that of the analysis, unless it lays the failure elsewhere than the user, and the words of the user behind it', () => {
+test('the reports have one sentence for it: that of the analysis, unless it lays the failure elsewhere than the user, and that the user has ruled so, without his words', () => {
   const said = (given: Notes): string => {
     const [closed] = closeFailed([outcome()], given, { c1: 1 }, {}, { c1: [SAID] }, undefined, undefined, undefined, new Map(), { c1: RULING }).cases, input = reportOf(closed!, given);
     assert.deepEqual([caseDisposition(closed!), caseAnomalyClassification(closed!, notes()).map((row) => row.attribution)], ['rejected', ['target_side']]);
-    for (const report of [deliveryReport(input), unsuccessfulReport(input)]) assert.ok(!report.includes('没有经过人工确认') && report.includes(CLOSING.device_defect), report);
+    for (const report of [deliveryReport(input), unsuccessfulReport(input)]) assert.ok(!report.includes(WORDS) && !report.includes('没有经过人工确认') && report.includes('\n这些由您认定是设备缺陷。\n'), report);
     assert.equal(causeOf(unsuccessfulReport(input)), causeOf(deliveryReport(input)));
     return causeOf(deliveryReport(input));
   };
@@ -42,4 +42,12 @@ test('a case whose runs were all before the compile went on under a newer pack c
   const without = notes({ evidence: undefined, root_cause: '设备回的间隔比写进去的大 1。' }), [closed] = closeUnrun([outcome({ status: 'unrun', history: [], ran_before: 3, said_before: SAID })], {}, without, undefined, new Set(['c1']), { c1: RULING }).cases;
   assert.deepEqual([closed!.closing, closed!.unwritten, closed!.said_before, caseDisposition(closed!)], ['ruled_defect', undefined, SAID, 'quarantined']);
   assert.equal(causeOf(deliveryReport(reportOf(closed!, without))), '设备回的间隔比写进去的大 1。');
+});
+
+test('beside other causes the case is named that the user has ruled on, once in a reply for all lists', () => {
+  const other = outcome({ autoid: 'c2', closing: 'device_defect' }), third = outcome({ autoid: 'c3', closing: 'authoring_failure' }), ruled = outcome({ closing: 'ruled_defect', ruling: RULING }), given: Notes = { cases: { ...notes({ root_cause: '甲。' }).cases, c2: { judged: 'x', remedy: 'y', attribution: 'target_side', root_cause: '乙。' }, c3: { judged: 'x', remedy: 'y', attribution: 'producer_error', root_cause: '丙。' } } };
+  const input = { ...reportOf(ruled, given), assembly: { cases: [ruled, other, third], pass: null, unsuccessful: null, totals: { cases: 3, accepted: 0, failed: 3, unsettled: 0, unrun: 0 } } }, SAID_ONCE = '用例 c1 由您认定是设备缺陷，其余的原因没有经过人工确认。';
+  const report = deliveryReport(input), reply = replyText('/out', ['delivery_report.md'], input.assembly.cases, input);
+  assert.ok(report.includes(`\n\n${SAID_ONCE}\n\n## 模型未找到解决方案\n`) && report.includes('| c3 | 标题未知 | 丙。 |\n\n这些原因没有经过人工确认。\n'), report);
+  assert.deepEqual([reply.split('没有经过人工确认').length, reply.includes(`- c3 标题未知：丙。\n\n${SAID_ONCE}\n`)], [2, true], reply);
 });
