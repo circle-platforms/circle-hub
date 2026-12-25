@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { changeLine } from './analyst-task.ts';
 import type { Comparison, TwoPlans } from './device-defect.ts';
 import type { Original } from './delivery.ts';
-import type { Run } from './failure-place.ts';
+import { idleSteps, type Run } from './failure-place.ts';
 import { lineSaid, searchedText, withoutPacked } from './failure-packet.ts';
 import { clip, clipMiddle, failuresOf, hadInstead, oneLine, saysOf, type RunStep } from './last-round.ts';
 import { diffPlanSnapshots, parsePriorPlanSnapshot, type PriorPlanSnapshot } from './rework-history.ts';
@@ -39,7 +39,7 @@ export const COMPARISON_SCHEMA = {
   properties: {
     verdict: { type: 'string', enum: ['still_tested', 'no_longer_tested'], description: 'As the task file explains them.' },
     step: { type: 'string', description: 'With no_longer_tested: the step that makes the difference, by the name it has in the file of its plan: the one of the first plan that is gone or was changed, or the one that the second plan added.' },
-    quote: { type: 'string', description: 'With no_longer_tested: that step or a part of it, copied word for word from the file of its plan. It does not stand so in the other plan.' },
+    quote: { type: 'string', description: 'With no_longer_tested: that step or a part of it, copied word for word from the file of its plan. It does not stand so in the other plan. A step that only waits or reads counts only where the first plan has it with a check.' },
     reason: { type: 'string', description: 'For the user, in one or two Chinese sentences: what the first plan does at that place, and what the second one does there. A plan is called 自动化用例 there.' },
   },
 } as const;
@@ -49,11 +49,11 @@ const nameOf = (step: RunStep): string => `step ${step.own ?? step.name}`;
 const sends = (step: RunStep): string => (step.cell !== null ? `a cell of a kept output: ${step.cell}` : step.wait ? 'wait' : `${step.call}: ${step.file === null ? step.line : `file ${step.file}`}`);
 /** What the writer of a plan put into it, a step after the other, with the texts that it puts on a test host. */
 const own = (steps: readonly RunStep[]): RunStep[] => steps.filter((step) => step.own !== null);
-function planLines(steps: readonly RunStep[], plan: PriorPlanSnapshot): string[] {
-  // How long a wait is stands in the call alone.
-  const rows = plan.isBlocks ? plan.blocks : plan.steps, wait = (step: RunStep): string => /\w[\w.]*\(.*\)/.exec(rows[step.at - 1]?.summary.split('\n', 1)[0] ?? '')?.[0] ?? 'wait';
-  return [...own(steps).flatMap((step) => [`${nameOf(step)}  ${step.wait && step.cell === null ? wait(step) : sends(step)}`, ...step.checks.map((check) => `    check ${saysOf(check)}`)]),
-    ...(plan.texts ?? []).flatMap((one) => ['', `The text ${one.name}${one.at === null ? '' : `, of step ${steps[one.at]?.own ?? one.at + 1}`}:`, ...one.text.split('\n')])];
+function planRows(steps: readonly RunStep[], plan: PriorPlanSnapshot): { line: string; step?: RunStep }[] {
+  // How long a wait is, and what a block without a call compares, stands in the summary alone. Behind the call of a step are the words of its writer.
+  const rows = plan.isBlocks ? plan.blocks : plan.steps, does = (step: RunStep): string => { const line = rows[step.at - 1]!.summary.split('\n', 1)[0]!; return step.call ? /\w[\w.]*\(.*\)/.exec(line.split(' // ', 1)[0]!)?.[0] ?? 'wait' : line.replace(/^\[block \d+\] [^ :]*:/, ''); };
+  return [...own(steps).flatMap((step) => [`${nameOf(step)}  ${step.wait && step.cell === null ? does(step) : sends(step)}`, ...step.checks.map((check) => `    check ${saysOf(check)}`)].map((line) => ({ line, step }))),
+    ...(plan.texts ?? []).flatMap((one) => ['', `The text ${one.name}${one.at === null ? '' : `, of step ${steps[one.at]?.own ?? one.at + 1}`}:`, ...one.text.split('\n')]).map((line) => ({ line }))];
 }
 /** The log of a run without what the writer says of a step. */
 const outputLines = (log: string): string[] => {
@@ -73,7 +73,7 @@ export async function writeComparisonTask(c: { k: string; autoid: string }, { fi
   const plans = [await snapshot(first), await snapshot(second)] as const, file = `${from.dir}.md`, at = (name: string): string => join(from.dir, name);
   await mkdir(from.dir, { recursive: true });
   const written = await Promise.all(([['first', first, plans[0]], ['second', second, plans[1]]] as const).map(async ([name, run, plan]) => {
-    const texts = [[at(`${name}-plan.txt`), planLines(run.steps, plan)], [at(`${name}-output.txt`), outputLines(run.log)]] as const;
+    const texts = [[at(`${name}-plan.txt`), planRows(run.steps, plan).map(({ line }) => line)], [at(`${name}-output.txt`), outputLines(run.log)]] as const;
     for (const [path, lines] of texts) await writeFile(path, lines.join('\n') + '\n');
     return texts.map(([path, lines]) => `${path} (${lines.length} lines)`);
   }));
@@ -100,14 +100,20 @@ export async function writeComparisonTask(c: { k: string; autoid: string }, { fi
   return { file, prompt: `Answer the question of the task file \`${file}\`. Read it with \`read_file\` first.`, schema: COMPARISON_SCHEMA, subagent_type: from.type };
 }
 
-/** Why an answer does not count, in words for whoever is asked again; null where it does. A plan that is said to test the place no longer has to differ from the other at a step that the answer quotes. */
+/**
+ * Why an answer does not count, in words for whoever is asked again; null where it does. A plan that is said to test the place no longer has to differ from the other at a step that the answer quotes, and not only by a step that changes nothing
+ * of what the device is asked for: one reader had taken a wait of two seconds between two queries for the difference, where the first run had failed by the way the test was set up (2026-12-25).
+ */
 export async function comparisonProblem({ first, second }: TwoPlans, answer: Pick<Comparison, 'verdict' | 'quote'>): Promise<string | null> {
   if (answer.verdict !== 'no_longer_tested') return null;
   const quote = oneLine(answer.quote ?? '');
   if (!quote) return 'quote is empty: it names the step that makes the difference, copied from the file of its plan';
-  const rows = await Promise.all([first, second].map(async (run) => planLines(run.steps, await snapshot(run)))), key = (line: string): string => oneLine(line).replace(/^step \S+ /, '');
-  const holding = rows.map((lines) => lines.map(oneLine).filter((line) => line !== '' && (line.includes(quote) || line.length > 8 && quote.includes(line)))), whole = rows.map((lines) => oneLine(lines.join('\n')));
-  if (!whole.some((text) => text.includes(quote))) return 'quote does not stand so in either of the two plans';
-  const others = rows.map((lines) => new Set(lines.map(key)));
-  return holding.some((lines, n) => lines.some((line) => !others[1 - n]!.has(key(line)))) || whole.filter((text) => text.includes(quote)).length === 1 ? null : 'quote stands in both plans, so it shows no difference between them';
+  const rows = await Promise.all([first, second].map(async (run) => planRows(run.steps, await snapshot(run)).map(({ line, step }) => ({ line: oneLine(line), step })))), key = (line: string): string => line.replace(/^step \S+ /, '');
+  const holding = rows.filter((own) => oneLine(own.map(({ line }) => line).join('\n')).includes(quote)).length, has = rows.map((own) => new Set(own.map(({ line }) => key(line))));
+  if (!holding) return 'quote does not stand so in either of the two plans';
+  const differ = rows.flatMap((own, n) => own.filter(({ line }) => line !== '' && (line.includes(quote) || line.length > 8 && quote.includes(line)) && !has[1 - n]!.has(key(line))).map(({ step }) => ({ step, n })));
+  if (!differ.length) return holding === 1 ? null : 'quote stands in both plans, so it shows no difference between them';
+  // A read of the first plan with its check is what was tested there. One that the second plan added tests something else beside it.
+  const idle = await idleSteps(second), counts = (step: RunStep, n: number): boolean => (n === 0 ? step.checks.length > 0 : has[0]!.has(key(rows[1]!.find((row) => row.step === step)!.line)));
+  return differ.some(({ step, n }) => step === undefined || !idle(step) || counts(step, n)) ? null : 'quote is a step that only waits or reads, which changes nothing of what the device is asked for; such a step counts only where the first plan has it with a check';
 }

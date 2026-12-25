@@ -25,6 +25,16 @@ test('the report counts the defects of the device by themselves and gives each w
   assert.deepEqual([caseRecord(input, input.assembly.cases[1]!).device_defect, caseRecord(input, input.assembly.cases[0]!)], [{ ...fields, passed_later: told }, { failed_before: { runs: 5, failed: 1, expected: '合成的预期', actual: 'x' }, leaves_out: '没有测 IPv6。' }]);
 });
 
+test('under a case without a solution whose failure an analysis had laid on the device stands where the output differs, and what plans of its kind that passed set and it does not', () => {
+  const note = { judged: '合成', remedy: '合成', root_cause: '设备没有报告新状态。', attribution: 'target_side' as const, defect_candidate: { repro: '合成', expected: DEFECT.expected, actual: DEFECT.actual } }, open = [{ line: 'widget extra on', objects: ['dut0', 'dut1'], set_by: ['a'] }];
+  const input = report([outcome('b', 'failed', { closing: 'authoring_failure' }), outcome('c', 'failed', { closing: 'authoring_failure' }), outcome('d', 'failed', { closing: 'authoring_failure' })], { notes: { cases: { b: note, c: note, d: { judged: '合成', remedy: '合成', attribution: 'producer_error' } } }, open_settings: { b: open, c: null } });
+  const said = ['', '其中 2 条的设备输出和预期结果不同，没有证实是设备缺陷：', '', '- b 合成 b：测试用例的预期结果是“窗口打开后状态为 up”，设备的输出是“state down since 10 s”。同类已通过的自动化用例还设置了：widget extra on（dut0、dut1）；这一条没有设，没有排除。', '- c 合成 c：测试用例的预期结果是“窗口打开后状态为 up”，设备的输出是“state down since 10 s”。这次没有命令树可查，没能和已通过的自动化用例比较设置。', ''].join('\n');
+  assert.ok(deliveryReport(input).includes(said) && unsuccessfulReport(input).includes(said), deliveryReport(input));
+  assert.equal(resultLine(input), '测试脑图共 3 条测试用例：通过 0 条，没有通过 3 条。');
+  assert.deepEqual([caseRecord(input, input.assembly.cases[0]!).open_settings, caseRecord(input, input.assembly.cases[1]!).open_settings, caseRecord(input, input.assembly.cases[2]!).open_settings], [open, null, undefined]);
+  assert.ok(!replyText('/out', ['delivery_report.md'], input.assembly.cases, input).includes('widget extra on'), 'the reply passes through a model');
+});
+
 test('a case that its runs settled before the compile went on under a newer pack has not passed, and is not one that did not run', () => {
   const ran = { ran_before: 3 }, closed = asCounted(closeUnrun([outcome('b', 'unrun', ran), outcome('c', 'unrun', ran), outcome('d', 'unrun')], {}, undefined, undefined, new Set(['b', 'c', 'd']), {}, new Set(), { b: DEFECT }).cases);
   assert.deepEqual([closed.map((one) => [one.status, one.closing, one.defect]), totalsOf(closed)], [[['failed', 'device_defect', DEFECT], ['unrun', undefined, undefined], ['unrun', undefined, undefined]], { cases: 3, accepted: 0, failed: 1, unsettled: 0, unrun: 2 }]);

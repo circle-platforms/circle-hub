@@ -141,7 +141,7 @@ export async function confirmation(state: State, c: Case, { failed, passed, plan
   return { ...told(finding), ...count, returns, plan: run.plan, passed_later: laterPlan({ returns: passed, plan }, (await comparisonsOf(c)).findLast((one) => join(one.failed) === join(failed) && join(one.passed) === join(passed))) };
 }
 /** Notes that the later of two plans stands after all, so that nobody acts on the answer again. */
-export async function notConfirmed(c: Pick<Case, 'k'>, { failed, passed }: Confirming): Promise<void> {
+export async function notConfirmed(c: Pick<Case, 'k'>, { failed, passed }: Pick<Confirming, 'failed' | 'passed'>): Promise<void> {
   const answer = (await comparisonsOf(c)).findLast((one) => join(one.failed) === join(failed) && join(one.passed) === join(passed));
   if (answer) await keepComparison(c, { ...answer, verdict: 'not_confirmed' });
 }

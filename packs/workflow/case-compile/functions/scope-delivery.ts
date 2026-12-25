@@ -307,6 +307,7 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   suspected: (c) => unionPer(c.inputs, (input) => input.suspected),
   failed_before: (c) => unionPer(c.inputs, (input) => input.failed_before),
   leaves_out: (c) => unionPer(c.inputs, (input) => input.leaves_out),
+  open_settings: (c) => unionPer(c.inputs, (input) => input.open_settings),
   replacements: (c) => unionPer(c.inputs, (input) => input.replacements),
   claims: (c) => unionPer(c.inputs, (input) => input.claims),
   logins: (c) => unionPer(c.inputs, (input) => input.logins),

@@ -130,6 +130,14 @@ test('a plan that runs again to confirm a defect ends the case with its third fa
   assert.deepEqual([await says({ ...DOWN, verdict: 'inconc' }), await says({ ...DOWN, unproven: true })], ['silent', 'silent'], 'a run without a verdict, and one that the Hub cannot prove');
 });
 
+test('a wait or a read that the later plan has shows no difference, and a read that the first one checked does', async (t) => {
+  const made = await compile(t, [{ ...DOWN, read: 'show gadget' }, { ...DOWN, sends: ['widget on', 'widget fast'], wait: true, verdict: 'pass', shows: 'state up' }]), two = (await twoPlans(made.state, made.c))!;
+  const problem = (quote: string) => comparisonProblem(two, { verdict: 'no_longer_tested', quote }), waits = /only waits or reads/;
+  assert.match((await problem('time.sleep'))!, waits);
+  assert.match((await problem('dut0.cmd: show widget'))!, waits);
+  assert.deepEqual([await problem('dut0.cmd: show gadget'), await problem('dut0.cmd_config: widget fast')], [null, null]);
+});
+
 test('a plan that passes at the place itself went around nothing, and the report has how often it had failed there', async (t) => {
   const made = await compile(t, [DOWN, { ...DOWN, attribution: 'producer_error' }, { ...DOWN, verdict: 'pass', shows: 'state up' }]);
   assert.deepEqual([await twoPlans(made.state, made.c), await failedThere(made.state, made.c)], [undefined, { runs: 3, failed: 2, expected: EXPECTED, actual: 'state down' }]);
