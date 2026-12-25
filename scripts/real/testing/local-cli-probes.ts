@@ -153,7 +153,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   // A round has run, and a plan of it named a file on a test host: with the token collect asks the Hub what of it still runs there, and without one it refuses the call.
   await writeFile(join(dirs.collect, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 }), row(1, 'stopped', { recompose: 1, write: 1 }, { stopped: STOPPED })], { host_reads: { booking: RUN_ID, inventory: 'doc:doc:synthetic-inventory@' + 'e'.repeat(64), hosts: ['client-a'], files: {}, asked: {} } }));
   await mkdir(join(dirs.collect, 'plan-run', 'sources'), { recursive: true });
-  await writeFile(join(dirs.collect, 'plan-run', 'sources', 'profile.json'), JSON.stringify({ allowed: [{ object: 'HostA', method: 'run', parameters: { line: 'host_shell' } }], seats: [{ object: 'HostA', device: 'client-a' }] }));
+  await writeFile(join(dirs.collect, 'plan-run', 'sources', 'profile.json'), JSON.stringify({ allowed: [{ object: 'HostA', method: 'run', parameters: { line: 'host_shell' } }], hosts: [{ object: 'HostA', method: 'run', device: 'client-a' }] }));
   await mkdir(join(dirs.collect, 'plans-1'), { recursive: true });
   await writeFile(join(dirs.collect, 'plans-1', '00.json'), JSON.stringify({ item: 'doc:00', slots: { plan: [{ data: { blocks: [], steps: [{ object: 'HostA', method: 'run', args: ['bash /tmp/synthetic_loop.sh &'] }] } }] } }));
   await mkdir(join(dirs.collect, 'returns-1'), { recursive: true });
