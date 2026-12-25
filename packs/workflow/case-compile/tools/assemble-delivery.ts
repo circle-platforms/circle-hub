@@ -33,6 +33,7 @@ import { keptBooks, passShowsNothing } from '../functions/device-runs.ts';
 import { analysisOf, countOf, failedBefore as failedBeforeOf, nextOf as comesNext } from '../functions/device-defect.ts';
 import { openAtEnd } from '../functions/open-settings.ts';
 import { faultNote, faultSaid } from '../functions/plan-fault.ts';
+import { isPlanIr } from '../functions/plan-ir.ts';
 import { laterReads, type LaterRead } from '../functions/repeat-log.ts';
 import { passesOfFailedPlans, type PassedToo } from '../functions/same-plan.ts';
 import { misreadChecks } from '../functions/host-reply.ts';
@@ -292,10 +293,11 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
   }
   return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })), suspected, failed_before: failedBefore, rulings, said_before: saidBefore, ends, runs, silent, unsupported: new Set(state.cases.flatMap((c) => (leftAsUnsupported(c.excluded) ? [c.autoid] : []))), ran_before: ranBefore, ended: Object.fromEntries(candidates.flatMap((row) => (row.ended ? [[row.autoid, row.ended]] : []))), passed_too: passedToo, claims_by_program: Object.fromEntries(candidates.map((row) => [row.autoid, programTexts(row.note, row.analysis).filter((text) => text !== 'root_cause' || row.ended?.by !== 'model')] as const).filter(([, texts]) => texts.length)), stopped: Object.fromEntries(state.cases.filter((c) => c.stopped !== undefined && wanted.includes(c.autoid)).map((c) => [c.autoid, { ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped! }])) };
 }
-/** What the writers of the plans could not settle, by case. What goes to the Hub has that field no more (submit-plans.ts), so it is read from the plan as its writer handed it in. */
+/** What the writers of the plans could not settle, by case, from the plan as its writer handed it in: what goes to the Hub has that field no more (submit-plans.ts), and the audit puts the converted plan in the place of a draft that it accepts. The draft is in source/ then (draftFile of pipeline.ts). */
 export async function unsettledOf(cases: ReadonlyArray<Pick<CaseView, 'k' | 'autoid' | 'plan'>>): Promise<Record<string, string[]>> {
   return Object.fromEntries((await Promise.all(cases.map(async ({ k, autoid, plan }) => {
-    const written = await readJsonOrNull(join('cases', k, 'plan', `${plan.index}.json`));
+    const file = (folder: string): Promise<unknown> => readJsonOrNull(join('cases', k, folder, `${plan.index}.json`)), sent = await file('plan');
+    const written = isRecord(sent) && sent.unsettled === undefined && !isPlanIr(sent) ? await file('source') : sent;
     return [autoid, isRecord(written) && Array.isArray(written.unsettled) ? written.unsettled.filter((one): one is string => typeof one === 'string' && one.trim() !== '') : []] as const;
   }))).filter(([, said]) => said.length));
 }

@@ -35,6 +35,9 @@ test('what a writer could not settle is read from the plan as he handed it in, f
   const home = process.cwd(), root = await mkdtemp(join(tmpdir(), 'unsettled-')), put = async (file: string, value: unknown) => { await mkdir(dirname(file), { recursive: true }); await writeFile(file, JSON.stringify(value)); };
   t.after(async () => { process.chdir(home); await rm(root, { recursive: true, force: true }); });
   process.chdir(root);
-  await put('cases/00/plan/000.json', { ...PLAN, unsettled: ['没有写明等多久', ' '] }); await put('cases/00/ready/000.json', PLAN); await put('cases/01/plan/001.json', PLAN);
-  assert.deepEqual(await unsettledOf(['00', '01', '02'].map((k) => ({ k, autoid: k, plan: { index: `0${k}`, item: k } }))), { '00': ['没有写明等多久'] });
+  // 00: a draft that no audit has accepted yet. 01: one that has been accepted, so that the converted plan stands in its place. 03: a plan written in the form that is sent, beside a draft of an earlier round.
+  const draft = { schema: 'plan-ir@1', item: 'doc:00', handling: 'handled' };
+  await put('cases/00/plan/000.json', { ...draft, unsettled: ['没有写明等多久', ' '] }); await put('cases/00/source/000.json', { ...draft, unsettled: ['上一轮的话'] }); await put('cases/01/plan/001.json', PLAN); await put('cases/01/source/001.json', { ...draft, unsettled: ['没有写明端口'] });
+  await put('cases/03/plan/003.json', { ...PLAN, unsettled: [] }); await put('cases/03/source/003.json', { ...draft, unsettled: ['上一轮的话'] });
+  assert.deepEqual(await unsettledOf(['00', '01', '02', '03'].map((k) => ({ k, autoid: k, plan: { index: `0${k}`, item: k } }))), { '00': ['没有写明等多久'], '01': ['没有写明端口'] });
 });

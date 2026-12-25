@@ -898,10 +898,10 @@ export function deliveryReport(input: ReportInput): string {
   return [
     `# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}${input.build ? `，构建 ${input.build}` : ''}`, '', resultLine(input), ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     ...causeLists(unpassedRows(input)).flatMap((list) => ['', `## ${list.heading}`, '', ...bodyOf(input, list)]),
-    ...disagreementLines(input), ...adviceLines(input), ...unsettledLines(input),
+    ...disagreementLines(input), ...adviceLines(input),
     '', '## 交付的文件', '', ...fileLines(input),
     ...(trust.length ? ['', '## 使用结果前请注意', '', ...trust.map((line) => `- ${line}`)] : []),
-    ...auditSaidLines(input),
+    ...unsettledLine(input), ...auditSaidLines(input),
   ].join('\n') + '\n';
 }
 
@@ -918,11 +918,10 @@ function adviceLines(input: ReportInput): string[] {
   return rows.length ? ['', `## 审核提了意见、没有改掉的 ${rows.length} 条`, '', '这些用例执行通过了，已经交付。它们的自动化用例，审核提过意见，到最后也没有改掉。意见是模型提的，没有经过人工确认，请您看一下这些用例有没有测到您要测的内容。', '',
     ...rows.map(({ autoid }) => `- ${autoid} ${cell(title(input, autoid))}：${adviceSaid(input, autoid)}`)] : [];
 }
-/** What the writers could not settle, a line for each case that has something. */
-function unsettledLines(input: ReportInput): string[] {
-  const rows = input.assembly.cases.filter(({ autoid }) => input.unsettled?.[autoid]?.length);
-  return rows.length ? ['', `## 脚本编写时有事情没有定下来的 ${rows.length} 条`, '', '这些是编写自动化用例的模型写下的，没有经过人工确认。', '',
-    ...rows.map(({ autoid }) => `- ${autoid} ${cell(title(input, autoid))}：${input.unsettled![autoid]!.map((one) => cell(one).replace(/[。；;]+$/u, '')).join('；')}。`)] : [];
+/** What the writers could not settle is said to the next one of them as much, with the numbers and the words of the compile: the report says for how many cases there is any, and where it stands. */
+function unsettledLine(input: ReportInput): string[] {
+  const n = input.assembly.cases.filter(({ autoid }) => input.unsettled?.[autoid]?.length).length;
+  return n ? ['', `编写自动化用例时，${n} 条用例还有事情没有定下来，是模型写下的，没有经过人工确认。全文在 \`${REPORT_FILES.summary}\` 里每条用例的 \`unsettled\`。`] : [];
 }
 /** What the auditors wrote of the plans is long, and every case has it: the report says for how many, and where it stands. */
 function auditSaidLines(input: ReportInput): string[] {
