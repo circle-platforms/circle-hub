@@ -1,31 +1,40 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {checkCommandsKnown} from './checks.ts';
+import {checkCommandsKnown,checkContractShape} from './checks.ts';
 import {selectCommandCatalog} from './subject.ts';
 import {inverseLine,inverseLines,readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {ROOT,policy,fixture,cleanup} from '../testing/authority-scope.ts';
 import {caseGroup} from '../testing/frozen-run.ts';
+import {runtimeDigest} from './runtime-contract.ts';
+import {editSubjectDoc} from './test-support.ts';
 
 const withoutInverse=(lines:Parameters<typeof fixture>[0])=>{
  const value=fixture(lines);const catalog=value.input.subject.command_catalog as {entries:Array<{words:string[]}>};
  catalog.entries=catalog.entries.filter(entry=>entry.words[0]!=='no');return value;
 };
 
-test('an inverse path the locked tree lacks is unknown and names the product author, never a cleanup the plan should add',()=>{
- const rows=checkCommandsKnown(withoutInverse(['demo pool add one 10']).input);
- const row=rows.find(value=>value.statement.includes('不在锁定树里'));
- assert.ok(row,JSON.stringify(rows));
- assert.equal(row.verdict,'inconc');
- assert.match(row.statement,/\/commands\/no\/demo\/pool\/add/);
- assert.match(row.statement,/产品包作者/);
- assert.match(row.statement,/不猜撤销命令，也不改用范围更大的清除；先换一种在锁定树里有逐对象撤销命令的等价写法，没有这样的写法才照实报告这个缺口/);
- assert.ok(!rows.some(value=>value.statement.includes('缺同设备、逆序的清理操作')),JSON.stringify(rows));
+// Such a command was refused, first whatever the plan had, then until the plan gave an undo of its own: the way the manual sets up a secure host could not be written, and nothing in the answer said how else.
+test('a command whose undo the locked tree lacks is not refused, and what is known of its undo is said: that nothing undoes it, or the one that the plan gives',()=>{
+ const line='demo pool add one 10',undo='demo poolish add one 1',given=(...lines:Parameters<typeof fixture>[0])=>editSubjectDoc(withoutInverse(lines).input,'contract',doc=>{doc.effects.effect_0.command_scope.push('/commands/demo/poolish');doc.contract_sha256=runtimeDigest(doc);});
+ for(const [plan,row,said] of [
+  [given(line),{},'没有东西撤销它，用例结束后留在设备上'],
+  [given(line,cleanup(undo)),{undo,undo_pointer:'/steps/1/args/0'},`用自动化用例自己给出的“${undo}”撤销，程序检查了设备、位置、命令树和对象名，没有检查它是否真的撤销了这条配置`],
+ ] as const){
+  assert.ok(checkCommandsKnown(plan).every(value=>value.verdict==='pass'),JSON.stringify(checkCommandsKnown(plan)));
+  const [shape]=checkContractShape(plan);
+  assert.deepEqual((shape!.data as {undos_of_plan?:unknown}).undos_of_plan,[{pointer:'/steps/0/args/0',object:'widget-seat',line,...row}]);
+  assert.ok(shape!.statement.includes(`；产品没有给出 1 条配置命令的撤销命令：widget-seat 的“${line}”${said}（`),shape!.statement);
+ }
+ // Where the product gives the undo, that one is asked for as before, and nothing of the kind is said.
+ const [known]=checkContractShape(fixture([line,cleanup('no demo pool add one')]).input);
+ assert.equal((known!.data as {undos_of_plan?:unknown}).undos_of_plan,undefined);assert.doesNotMatch(known!.statement,/产品没有给出/);
+ for(const lines of [[line,cleanup(undo)],[line]] as const)assert.ok(checkCommandsKnown(editSubjectDoc(fixture([...lines]).input,'contract',doc=>{doc.effects.effect_0.command_scope.push('/commands/demo/poolish');doc.contract_sha256=runtimeDigest(doc);})).some(value=>value.statement.includes('缺同设备、逆序的清理操作 /commands/no/demo/pool/add')));
 });
 
 test('a cleanup left out of a plan is still the plan\'s to write when the tree has the inverse',()=>{
  const rows=checkCommandsKnown(fixture(['demo pool add one 10']).input);
  assert.ok(rows.some(value=>value.verdict==='fail'&&value.statement.includes('缺同设备、逆序的清理操作')),JSON.stringify(rows));
- assert.ok(!rows.some(value=>value.statement.includes('不在锁定树里')),JSON.stringify(rows));
+ assert.ok(!rows.some(value=>value.statement.includes('不在锁定命令树里')),JSON.stringify(rows));
 });
 
 test('the declared inverse is accepted as before',()=>{

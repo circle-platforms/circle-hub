@@ -14,6 +14,7 @@ import { isLegacyGlobalRoute, isPartitionRoute, legacyCall, legacyGlobalGaps, le
 import { saidToBoth } from '../testing/both-readers.ts';
 import { planCommands } from './plan-commands.ts';
 import { typedAuthorityGaps, typedAddressUses } from './typed-authority.ts';
+import type { UndoOfPlan } from './command-obligations.ts';
 import { configuredExpectedSources } from './flat-expected.ts';
 import { volumeOrder } from './channels.ts';
 import { generateWorkbook } from './generate.ts';
@@ -364,9 +365,10 @@ test('a configuration parsed in its partition cannot bypass cleanup by failing a
   const resolved = planCommands(contract, profile, slots, catalog, route);
   assert.deepEqual(resolved.problems, []);
   assert.equal(resolved.identities.length, 1);
-  const gaps = typedAuthorityGaps(contract, profile, slots, undefined, catalog, [], undefined, undefined, undefined, route);
-  assert.ok(gaps.some(g => g.pointer === '/steps/0/args/0' && g.verdict === 'inconc'), JSON.stringify(gaps));
-  assert.ok(configuredExpectedSources(contract, profile, slots, catalog, route).problems.some(g => g.pointer === '/steps/0/args/0'));
+  // The product gives no undo command for it here, which the check has to see and to say.
+  const left: UndoOfPlan[] = [];
+  assert.deepEqual(typedAuthorityGaps(contract, profile, slots, undefined, catalog, [], undefined, undefined, undefined, route, undefined, left), []);
+  assert.deepEqual(left.map(row => [row.pointer, row.undo, row.object_of]), [['/steps/0/args/0', undefined, undefined]]);
 
   // The cleanup also belongs to the partition. The inverse has the same leading parameter but the global lexer refuses its value.
   const signature = structuredClone(catalog.entries[0].signatures[0]);

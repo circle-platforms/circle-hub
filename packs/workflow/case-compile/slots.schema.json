@@ -78,7 +78,7 @@
                     },
                     "cleanup": {
                       "type": "boolean",
-                      "description": "Only in the lowered plan; a plan-ir@1 draft has no cleanup field, because the program writes the undo of device commands. True marks a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse product-declared undo order; don't guess undo commands from prose, and don't mark executor tail commands such as save as cleanup:true."
+                      "description": "Only in the lowered plan; a plan-ir@1 draft has no cleanup field, because the program writes the undo of device commands. True marks a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse order: the undo command that the product declares, or one of the plan's own where the product gives none. Don't mark executor tail commands such as save as cleanup:true."
                     },
                     "input_register": {
                       "type": "string",
@@ -921,7 +921,7 @@
                     },
                     "cleanup": {
                       "type": "boolean",
-                      "description": "Only in the lowered plan; a plan-ir@1 draft has no cleanup field, because the program writes the undo of device commands. True marks a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse product-declared undo order; don't guess undo commands from prose, and don't mark executor tail commands such as save as cleanup:true."
+                      "description": "Only in the lowered plan; a plan-ir@1 draft has no cleanup field, because the program writes the undo of device commands. True marks a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse order: the undo command that the product declares, or one of the plan's own where the product gives none. Don't mark executor tail commands such as save as cleanup:true."
                     },
                     "input_register": {
                       "type": "string",
@@ -1163,7 +1163,7 @@
                 },
                 "cleanup": {
                   "type": "boolean",
-                  "description": "Set true to mark a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse product-declared undo order; don't guess undo commands from prose, and don't mark executor tail commands such as save as cleanup:true."
+                  "description": "Set true to mark a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse order: the undo command that the product declares, or one of the plan's own where the product gives none. Don't mark executor tail commands such as save as cleanup:true."
                 },
                 "precondition_source": {
                   "type": "object",

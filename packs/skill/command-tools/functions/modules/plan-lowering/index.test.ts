@@ -659,13 +659,13 @@ test('automatic inverses keep only the registered context of each operation and 
   for (const c of [ctx(), noRegistration]) assert.equal(lowerPlanIr({ ...base, steps: [managed('widget health p 5')] }, c).ok, false);
 });
 
-test('manual inverses use the destination method’s unique registration for the original device, segment and identity', () => {
+test('manual inverses use the destination method’s unique registration for the original device, segment and identity, and keep what their writer gave beside the line', () => {
   const call = managed('widget custom example');
   const lower = (blocks: boolean, method: string, context?: string, env = managedContext()) => lowerPlanIr({
     ...base, cleanup_mode: 'manual',
     ...(blocks ? { blocks: [{ kind: 'CONFIG', id: 'change', call }] } : { steps: [{ id: 'change', ...call }] }),
     manual_cleanup_blocks: [{ step_or_block_id: 'change', reason: 'synthetic', rationale: 'synthetic',
-      call: { object: 'seat0', method, args: ['clear example'], keywords: { option: 'not-copied', ...(context ? { context } : {}) } } }],
+      call: { object: 'seat0', method, args: ['clear example'], keywords: { option: 'given', ...(context ? { context } : {}) } } }],
   }, env);
   for (const blocks of [false, true]) {
     for (const [method, expected] of [['managed', 'seat-a'], ['remove', 'cleanup-a']]) {
@@ -673,7 +673,7 @@ test('manual inverses use the destination method’s unique registration for the
         const result = lower(blocks, method, value);
         assert.ok(result.ok);
         const cleanup = (result.payload.slots!.plan[0].data[blocks ? 'blocks' : 'steps'] as Record<string, any>[])[1];
-        assert.deepEqual((cleanup.call ?? cleanup).keywords, { context: expected });
+        assert.deepEqual((cleanup.call ?? cleanup).keywords, { option: 'given', context: expected });
         if (blocks) assert.notEqual(cleanup.id, 'change');
       }
     }
@@ -1304,9 +1304,10 @@ test('an address that did not resolve is refused once; a line outside the comman
   const unread = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget ad pool1'] }] }), ctx(inverses({ unread: null })));
   assert.deepEqual(unread.ok ? [] : unread.problems.map((p) => p.code), ['command_not_in_tree']);
   // A writer is sent to manual_cleanup_blocks where one of the forms is taken there, and told that nothing helps where none is.
-  const owed = (undo: { no_undo: string; forms: string[] }) => { const got = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget add pool1'] }] }), ctx({ requiredInverses: (operations: readonly { ptr: string }[]) => new Map(operations.map((operation) => [operation.ptr, undo])) })); return got.ok ? [] : got.problems.map((p) => [p.code, p.message]); };
+  const owed = (undo: { no_undo: string; forms: string[]; by_plan?: boolean }) => { const got = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget add pool1'] }] }), ctx({ requiredInverses: (operations: readonly { ptr: string }[]) => new Map(operations.map((operation) => [operation.ptr, undo])) })); return got.ok ? [] : got.problems.map((p) => [p.code, p.message]); };
   assert.deepEqual(owed({ no_undo: 'x', forms: ['no widget add', 'no widget add pool1'] }), [['cleanup_inverse_unknown', 'set (widget add pool1): its undo command has more than one form in the locked tree, such as "no widget add" and "no widget add pool1", and the program does not choose. Write the one that undoes this line into manual_cleanup_blocks, with cleanup_mode "manual"']]);
-  assert.deepEqual(owed({ no_undo: 'the undo command /commands/no/widget/add is not in the locked tree', forms: [] }), [['cleanup_inverse_unknown', 'set (widget add pool1): the undo command /commands/no/widget/add is not in the locked tree. A plan with this command is refused in every cleanup_mode']]);
+  assert.deepEqual(owed({ no_undo: 'the declared pair gives no single command', forms: [] }), [['cleanup_inverse_unknown', 'set (widget add pool1): the declared pair gives no single command']]);
+  assert.deepEqual(owed({ no_undo: 'the product gives none. The plan gives it', forms: [], by_plan: true }), [], 'the plan can give one, and is not refused without it');
   // Where the tree knows the command and leaves the line open, the reason is said and not that the tree has no such command.
   const open = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget add pool1'] }] }), ctx(inverses({ unread: '/commands/widget/add reads its arguments in 2 ways: a | b' })));
   assert.deepEqual(open.ok ? [] : open.problems.map((p) => [p.code, p.message]), [['command_not_settled', 'set (widget add pool1): /commands/widget/add reads its arguments in 2 ways: a | b. So nothing can be said of its undo command']]);

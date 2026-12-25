@@ -13,7 +13,7 @@ import {managedSession} from './managed-sessions.ts';
 import type {RuntimeProfile} from './profile.ts';
 import type {PlanSlots,PlanStep} from './slots.ts';
 import {identityOf,identityKey} from './typed-contract.ts';
-import {isGlobalOnlyCommand,isSessionTransitionCommand,readCommandPolicy,pathSegments,signatureAccess,within,writesConfiguration,type CommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
+import {isGlobalOnlyCommand,isSessionTransitionCommand,readCommandPolicy,pathSegments,signatureAccess,within,writesConfiguration,type CommandPolicy,type Confirmation} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {readValueDomainClaims,valueDomainRefusals,TEXT_PARAMETER_TYPES,type ValueDomainClaim} from './generated/skills/command-tools/command-check/value-domain.ts';
 import {clip} from './text.ts';
 import type {Refusal} from './generated/skills/command-tools/command-check/grammar.ts';
@@ -32,29 +32,45 @@ export function deviceCommandLines(contract:RuntimeContract,profile:RuntimeProfi
  for(const [index,step]of slots.steps.entries()){if(answers.has(index))continue;const entry=runtimeMethod(contract,step.object,step.method),allowed=profile.allowed.find(call=>call.object===step.object&&call.method===step.method);if(!entry||!allowed)continue;for(const value of bindArguments(entry,step,`/steps/${index}`).values)if(allowed.parameters[value.name]==='device_cli'&&typeof value.value==='string')lines.push({line:value.value,pointer:value.pointer,object:step.object,method:step.method,stepIndex:index,...(cellInput(step)&&value.pointer.endsWith('/args/0')?{input_register:step.input_register}:{})});}
  return lines;
 }
-/** The product's declared confirmations (command-policy@1): a device command under a declared prefix must pass the declared
- * prompt as its runner prompt, and the very next step, on the same object and method and in the same section, must carry
- * exactly the declared answer as its only value. That next step is dialogue: it is not parsed against the catalog and has no
- * cleanup obligation. A declared command without its prompt and answer, a runner prompt on any other device command, and an
- * answer that does not follow its command are refused (a missing answer would leave the device waiting inside the dialogue). */
-export function confirmationSteps(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,policy:CommandPolicy|null):{answers:Set<number>;problems:CommandProblem[]}{
- const answers=new Set<number>(),problems:CommandProblem[]=[],declared=policy?.confirmations??[];
+/** What the product declares of a device line that asks for a confirmation (command-policy@1); undefined where it declares nothing. */
+export function confirmationOf(policy:CommandPolicy|null,line:string):Confirmation|undefined{
+ const tokens=commandTokens(line,policy?.lexer);
+ return tokens?policy?.confirmations?.find(row=>{const words=pathSegments(row.command_prefix)!.slice(1).map(decodeURIComponent);return words.length<=tokens.length&&words.every((word,i)=>tokens[i].value===word&&!tokens[i].quoted);}):undefined;
+}
+/** The parameter by which a method takes the text at which the executor goes on, instead of at the prompt of the device; undefined where it takes none. */
+export function promptParameter(contract:RuntimeContract,profile:RuntimeProfile,object:string,method:string):string|undefined{
+ const authority=runtimeMethod(contract,object,method)?.authority,allowed=profile.allowed.find(call=>call.object===object&&call.method===method);
+ return allowed&&Object.keys(allowed.parameters).find(name=>allowed.parameters[name]==='runner_option'&&!allowed.unsupplied?.includes(name)&&authority?.parameters[name]?.type.declaration.name==='runner_prompt');
+}
+/**
+ * The steps that answer a question of the device. An answer is dialogue: it is not parsed against the catalog and has no cleanup obligation. It is the very next step behind the one that asks, on the same object and method, in the same
+ * session and the same section, and holds nothing else but options of the executor.
+ * Behind a command under a declared confirmation it is the declared answer, and the command has to pass the declared prompt as its runner prompt: without it the device waits inside the dialogue.
+ * A product declares few of the commands that ask. Behind any other step whose runner prompt the plan sets, the answer is a plain word that is no command of the tree (`isCommand`): with the prompt the plan says that the device asks there,
+ * and a device that asks nothing after all has no command of that name. A command of the tree stays one there, and a word that the contract calls destructive is no answer. A prompt without an answer behind it is refused.
+ */
+export function confirmationSteps(contract:RuntimeContract,profile:RuntimeProfile,slots:Pick<PlanSlots,'steps'>,policy:CommandPolicy|null,isCommand:(word:string)=>boolean):{answers:Set<number>;problems:CommandProblem[]}{
+ const answers=new Set<number>(),problems:CommandProblem[]=[];
  const refuse=(pointer:string,message:string,english:string)=>problems.push({document:'catalog',pointer,message,english,verdict:'fail'});
+ const isAnswer=(line:string)=>/^[\p{L}\p{N}]+$/u.test(line)&&!isCommand(line)&&destructiveHit(contract,'/commands/'+encodeURIComponent(line))===null;
  const steps=slots.steps.map((step,index)=>{
   const entry=runtimeMethod(contract,step.object,step.method),allowed=profile.allowed.find(call=>call.object===step.object&&call.method===step.method);
   if(!entry||!allowed)return null;
-  const values=bindArguments(entry,step,`/steps/${index}`).values;
-  return {step,values,command:values.find(value=>allowed.parameters[value.name]==='device_cli'&&typeof value.value==='string'),prompt:values.find(value=>allowed.parameters[value.name]==='runner_option'&&entry.authority?.parameters[value.name]?.type.declaration.name==='runner_prompt')};
+  const values=bindArguments(entry,step,`/steps/${index}`).values,asks=promptParameter(contract,profile,step.object,step.method),roleOf=(value:typeof values[number])=>allowed.parameters[value.name];
+  const command=values.find(value=>roleOf(value)==='device_cli'&&typeof value.value==='string'),session=values.find(value=>roleOf(value)==='execution_context')?.value;
+  return {step,command,prompt:values.find(value=>value.name===asks),session,alone:values.every(value=>value===command||roleOf(value)==='runner_option'||roleOf(value)==='execution_context')};
  });
- const confirmationOf=(line:string)=>{const tokens=commandTokens(line,policy?.lexer);return tokens?declared.find(row=>{const words=pathSegments(row.command_prefix)!.slice(1).map(decodeURIComponent);return words.length<=tokens.length&&words.every((word,i)=>tokens[i].value===word&&!tokens[i].quoted);}):undefined;};
  for(const [index,row]of steps.entries()){
-  if(!row?.command||answers.has(index))continue;
-  const confirmation=confirmationOf(String(row.command.value)),at=`/steps/${index}`;
-  if(!confirmation){if(row.prompt)refuse(row.prompt.pointer,'执行器提示符参数只用于产品声明需要设备确认的命令；去掉该参数','the prompt parameter of the executor goes only with a command that by the product\'s declaration needs a confirmation on the device; remove this parameter');continue;}
-  const next=steps[index+1];
-  const answered=next&&next.step.object===row.step.object&&next.step.method===row.step.method&&(next.step.cleanup===true)===(row.step.cleanup===true)&&next.values.length===1&&next.command===next.values[0]&&next.command.value===confirmation.answer;
-  if(!row.prompt||row.prompt.value!==confirmation.prompt||!answered){refuse(at,`该命令需要设备确认：执行器提示符参数写 ${confirmation.prompt}，紧接着下一步在同一对象用同一方法只写应答 ${confirmation.answer}`,`this command needs a confirmation on the device: the prompt parameter of the executor is ${JSON.stringify(confirmation.prompt)}, and the very next step, on the same object with the same method, holds only the answer ${JSON.stringify(confirmation.answer)}`);continue;}
-  answers.add(index+1);
+  // An answer is no command that the product can have declared. It may meet a question of its own.
+  const declared=row?.command&&!answers.has(index)?confirmationOf(policy,String(row.command.value)):undefined;
+  if(!row?.command||!declared&&!row.prompt)continue;
+  const next=steps[index+1],line=next?.command?String(next.command.value):null;
+  const follows=line!==null&&next!.alone&&next!.step.object===row.step.object&&next!.step.method===row.step.method&&next!.session===row.session&&(next!.step.cleanup===true)===(row.step.cleanup===true);
+  const answered=follows&&(declared?line===declared.answer:isAnswer(line!));
+  if(answered)answers.add(index+1);
+  if(declared&&(row.prompt?.value!==declared.prompt||!answered))refuse(`/steps/${index}`,`该命令需要设备确认：执行器提示符参数写 ${declared.prompt}，紧接着下一步在同一对象用同一方法只写应答 ${declared.answer}`,`this command needs a confirmation on the device: the prompt parameter of the executor is ${JSON.stringify(declared.prompt)}, and the very next step, on the same object with the same method, holds only the answer ${JSON.stringify(declared.answer)}`);
+  if(!declared&&!answered)refuse(row.prompt!.pointer,`执行器提示符参数表示设备在这里提问，执行器等到这段文字就往下走，所以紧接着的下一步要在同一对象用同一方法只写应答：由字母和数字组成的一个词，既不是锁定命令树里的命令，也不是执行器规则声明的破坏性命令。${line===null?'这里后面没有设备命令行':`下一步是“${line}”`}。设备在这里不提问时，去掉该参数`,
+   `the prompt parameter tells the executor to go on at a question of the device, so the very next step, on the same object with the same method, holds only the answer: one word of letters and digits that is neither a command of the locked command tree nor declared as destructive by the contract. ${line===null?'No device command follows here':`The next step is ${JSON.stringify(line)}`}. Where the device asks nothing at this command, remove the parameter`);
  }
  return {answers,problems};
 }
@@ -160,7 +176,8 @@ export function valueDomainMessages(identity:Pick<ResolvedCommand,'path'|'parame
 export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,raw:unknown,executionContext?:VerifiedScope|null):{identities:CommandIdentity[];templates:ResolvedCommand[];byLine:Map<string,ResolvedCommand>;byPointer:Map<string,ParsedCommandAt>;problems:CommandProblem[];sessionTransitionProblems:CommandProblem[];catalog:CommandCatalog|null;answers:Set<number>;globalOnlyStepIndexes:Set<number>;globalOnlyChangeIndexes:Set<number>}{
  const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
  const lexer=policy?.lexer;
- const dialogue=confirmationSteps(contract,profile,slots,policy);
+ const heads=new Set((isRecord(raw)&&Array.isArray(raw.entries)?raw.entries:[]).flatMap(entry=>isRecord(entry)&&Array.isArray(entry.words)&&entry.words.length===1?entry.words:[]));
+ const dialogue=confirmationSteps(contract,profile,slots,policy,word=>heads.has(word));
  const lines=deviceCommandLines(contract,profile,slots,dialogue.answers),answers=dialogue.answers;
  const evidence=isRecord(raw)?{...(raw.policy!==undefined?{policy:raw.policy}:{}),...(Array.isArray(raw.authority_entries)?{authority_entries:raw.authority_entries}:Array.isArray(raw.entries)?{authority_entries:raw.entries}:{})}:{};
  const problems:CommandProblem[]=[...dialogue.problems],sessionTransitionProblems:CommandProblem[]=[],byLine=new Map<string,ResolvedCommand>(),byPointer=new Map<string,ParsedCommandAt>(),allTemplates:CommandTemplate[]=[],globalOnlyStepIndexes=new Set<number>(),globalOnlyChangeIndexes=new Set<number>();const note=(pointer:string,message:string,english:string,verdict:CommandVerdict='inconc')=>problems.push({document:'catalog',pointer,message,english,verdict});
@@ -181,7 +198,7 @@ export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slo
   const grammarOptions=lexer?{lexer,segmentScope:seg!==null}:undefined;
   const state=parseCommandState(grammar,line,grammarOptions) as {status:CommandParseStatus;missing?:string;lexer_refusal?:string;english?:string},parsed=commandIdentity(grammar,line,grammarOptions),identity=input_register?commandTemplate(definitions,line,input_register,contract.cellOutputType,grammarOptions):parsed?identityOf(parsed,lexer):null;
   const methodRefusal=deviceMethodRefusal(contract,profile,object,method);if(methodRefusal)note(pointer,methodRefusal.message,methodRefusal.english,'fail');
-  if(identity){byLine.set(line,identity);byPointer.set(pointer,{line,identity,segmentScope:seg!==null,scopeKey:stepScopeKey(profile,slots.steps[stepIndex],executionContext,seg)});if(isCommandTemplate(identity))allTemplates.push(identity);const refusal=methodRefusal?null:accessRefusal(contract,profile,catalog,identity,object,method);if(refusal)note(pointer,refusal.message,refusal.english,'fail');if(isManagedExecutionStep(profile,slots.steps[stepIndex])||isLegacyRoute(executionContext)){const transitionRefusal=sessionTransitionRefusal(policy,identity,line,object,method,blockPointer(slots,pointer),isPartitionRoute(executionContext),isLegacyGlobalRoute(executionContext));if(transitionRefusal){const issue:CommandProblem={document:'catalog',pointer,...transitionRefusal,verdict:'fail'};problems.push(issue);sessionTransitionProblems.push(issue);}}/* A partition of no name is read back in the global session of its device as well: a device refuses some reads inside a partition, and a read changes nothing. A command that the product runs in the global session alone may also change something there, for no other session takes it. */const globalOnly=isGlobalOnlyCommand(policy,identity.path,entrySectionPaths(catalog,identity.path))!==null,reads=policy?.read_only.some(prefix=>within(identity.path,prefix))===true,outside=reads?(globalOnly||isPartitionRoute(executionContext)&&seg===null?globalOnlyStepIndexes:null):globalOnly?globalOnlyChangeIndexes:null;if(outside){outside.add(stepIndex);if(answers.has(stepIndex+1))outside.add(stepIndex+1);}if(seg!==null){const scopeRefusal=globalOnlyRefusal(policy,catalog,identity,line,seg);if(scopeRefusal)note(pointer,scopeRefusal.message,scopeRefusal.english,'fail');}for(const {message,english} of valueDomainMessages({...identity,parameters:identity.parameters.filter((parameter):parameter is CommandIdentity['parameters'][number]=>parameter.parsed.kind!=='runtime_cell')},claims))note(pointer,message,english,'fail');}
+  if(identity){byLine.set(line,identity);byPointer.set(pointer,{line,identity,segmentScope:seg!==null,scopeKey:stepScopeKey(profile,slots.steps[stepIndex],executionContext,seg)});if(isCommandTemplate(identity))allTemplates.push(identity);const refusal=methodRefusal?null:accessRefusal(contract,profile,catalog,identity,object,method);if(refusal)note(pointer,refusal.message,refusal.english,'fail');if(isManagedExecutionStep(profile,slots.steps[stepIndex])||isLegacyRoute(executionContext)){const transitionRefusal=sessionTransitionRefusal(policy,identity,line,object,method,blockPointer(slots,pointer),isPartitionRoute(executionContext),isLegacyGlobalRoute(executionContext));if(transitionRefusal){const issue:CommandProblem={document:'catalog',pointer,...transitionRefusal,verdict:'fail'};problems.push(issue);sessionTransitionProblems.push(issue);}}/* A partition of no name is read back in the global session of its device as well: a device refuses some reads inside a partition, and a read changes nothing. A command that the product runs in the global session alone may also change something there, for no other session takes it. */const globalOnly=isGlobalOnlyCommand(policy,identity.path,entrySectionPaths(catalog,identity.path))!==null,reads=policy?.read_only.some(prefix=>within(identity.path,prefix))===true,outside=reads?(globalOnly||isPartitionRoute(executionContext)&&seg===null?globalOnlyStepIndexes:null):globalOnly?globalOnlyChangeIndexes:null;if(outside)for(let at=stepIndex;at===stepIndex||answers.has(at);at++)outside.add(at);if(seg!==null){const scopeRefusal=globalOnlyRefusal(policy,catalog,identity,line,seg);if(scopeRefusal)note(pointer,scopeRefusal.message,scopeRefusal.english,'fail');}for(const {message,english} of valueDomainMessages({...identity,parameters:identity.parameters.filter((parameter):parameter is CommandIdentity['parameters'][number]=>parameter.parsed.kind!=='runtime_cell')},claims))note(pointer,message,english,'fail');}
   else if(state.status==='parameters_unchecked'||state.status==='parsed'){
    const [message,english]=state.missing!==undefined&&state.english!==undefined?[state.missing,state.english]:['完整签名缺类型、原始声明或唯一身份；下一步由目录生产器补结构声明后重核','the complete signature lacks a type, an original declaration or a single identity. Next: the producer of the command tree adds the declaration, then check again'];
    note(pointer,message,english);

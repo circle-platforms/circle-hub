@@ -143,8 +143,8 @@ export function selectCommandCatalog(input:unknown):unknown{
  const raw=isRecord(input)?input:{},objects=raw.objects,context=isRecord(raw.context)?raw.context:{};
  const subject=planSubject(input),contract=parseRuntimeContract(readObjectByRef(objects, subject.contract)),manifest=parseManifest(readObjectByRef(objects, subject.manifest)),slots=readSlots(subject.data);
  const profile=contract.ok&&manifest.ok?parseProfile(readObjectByRef(objects, subject.profile),contract.contract,manifest.beds):null;
- // Confirmation answers are dialogue, not commands: they need no catalog entry.
- const answers=contract.ok&&profile?.ok&&slots.ok?confirmationSteps(contract.contract,profile.profile,slots.slots,readCommandPolicy(context.command_policy)).answers:new Set<number>();
+ // A declared answer is dialogue, not a command: it needs no catalog entry. Behind any other question the catalog says whether the word is a command, so it is asked for.
+ const answers=contract.ok&&profile?.ok&&slots.ok?confirmationSteps(contract.contract,profile.profile,slots.slots,readCommandPolicy(context.command_policy),()=>true).answers:new Set<number>();
  let lines=contract.ok&&profile?.ok&&slots.ok?deviceCommandLines(contract.contract,profile.profile,slots.slots,answers).map(value=>value.line):[];
  if(slots.ok&&slots.slots.steps.some(step=>step.restore_for!==undefined)){
   const policy=readCommandPolicy(context.command_policy);

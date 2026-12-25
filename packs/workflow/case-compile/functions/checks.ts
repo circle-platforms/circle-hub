@@ -16,7 +16,7 @@ import {cellInput} from './cell-selection.ts';
 import {labelOf} from './generated/vocabulary.ts';
 import {planCommands} from './plan-commands.ts';
 import { typedAuthorityGaps, authorityRecovery, typedAddressUses } from './typed-authority.ts';
-import { authoredAddressTexts, writtenAddresses, type RunnerCovered } from './command-obligations.ts';
+import { authoredAddressTexts, writtenAddresses, type RunnerCovered, type UndoOfPlan } from './command-obligations.ts';
 import { licensedAddressTexts, replacementSourceRefusal } from './replacement-source.ts';
 import { parameterConfirms, positionalSlot } from './address-position.ts';
 // Verify authored plans against original runner identities, runtime profile, manifest, and frozen lineage addresses.
@@ -105,7 +105,7 @@ function awaitingRecomposition(s: CheckSubject): Outcome | null {
 }
 const requiredFor = (s: CheckSubject, slots: PlanSlots) =>
   requiredContext(s.execution_context,s.recomposition,s.profile?.execution_contexts,slots.steps,{contract:s.contract!,profile:s.profile!,path:s.path,sourceAtoms:s.source_atoms,bedServices:s.bed_services,executionRequirements:slots.execution_requirements});
-function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerCovered[]): Outcome[] | null {
+function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerCovered[], undosOfPlan?: UndoOfPlan[]): Outcome[] | null {
   const awaiting=awaitingRecomposition(s);if(awaiting)return [awaiting];
   const recomposition=recompositionGaps(slots,s.recomposition,{item:s.item});
   // The projection froze its own words, and the reason why a record cannot be taken is the Hub's: both are quoted.
@@ -120,7 +120,7 @@ function typedPrerequisites(s: CheckSubject, slots: PlanSlots, covered?: RunnerC
   // Model identity proposals belong to commands_known, not shared contract prerequisites.
   const plan=withoutModelIdentities(slots);
   const localCovered = covered ?? [];
-  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredFor(s,plan),s.source_atoms);
+  const gaps = typedAuthorityGaps(s.contract!, s.profile!, plan,s.command_identities,s.command_catalog,s.case_texts,s.manifest_sha256,s.bed_services,localCovered,requiredFor(s,plan),s.source_atoms,undosOfPlan);
   if (!gaps.length) return null;
   const cleanup = s.contract!.cleanup;
   const cleanupText = runnerCleanupText(s.contract!, localCovered);
@@ -154,6 +154,15 @@ function runnerCleanupText(contract: RuntimeContract, covered: readonly RunnerCo
   const beforeText = c.order?.before.length ? `；顺序约束：${c.order.before.map(([a, b]) => `“${a}”先于“${b}”`).join('、')}` : '';
   return `；其中 ${covered.length} 条配置命令由执行器自己清理，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
 }
+/** The commands that the product gives no undo for, each with what undoes it in the plan, or that nothing does. That an undo of the plan really undoes the command is not known here, and is not said to be. */
+function undosOfPlanText(rows: readonly UndoOfPlan[]): string {
+  if (!rows.length) return '';
+  const how = ({ undo, object_of }: UndoOfPlan): string => (object_of !== undefined ? `设置的是“${object_of}”建立的对象，${undo === undefined ? '随这个对象一起清掉' : `这个对象用“${undo}”撤销`}` : undo !== undefined ? `用自动化用例自己给出的“${undo}”撤销，程序检查了设备、位置、命令树和对象名，没有检查它是否真的撤销了这条配置` : '没有东西撤销它，用例结束后留在设备上');
+  // What stays on the device stands first, then what a person can still check.
+  const rank = ({ undo, object_of }: UndoOfPlan): number => (object_of !== undefined ? 2 : undo !== undefined ? 1 : 0);
+  const listed = [...rows].sort((a, b) => rank(a) - rank(b)).slice(0, 5).map((row) => `${row.object} 的“${row.line}”${how(row)}`).join('；');
+  return `；产品没有给出 ${rows.length} 条配置命令的撤销命令：${listed}${rows.length > 5 ? ` 等 ${rows.length} 条` : ''}`;
+}
 /** How device commands are authorised (decision 114): by the locked command tree except the declared destructive commands. */
 function destructiveText(contract: RuntimeContract): string {
   const d = contract.destructive;
@@ -165,8 +174,8 @@ export function checkContractShape(input: unknown): Outcome[] { return contractS
 function contractShape(s: CheckSubject): Outcome[] {
   const missing = prerequisites(s); if (missing) return missing;
   const read = slotsOf(s); if (read.errors) return read.errors;
-  const covered: RunnerCovered[] = [];
-  const unverified = typedPrerequisites(s, read.slots, covered); if (unverified) return unverified;
+  const covered: RunnerCovered[] = [], undosOfPlan: UndoOfPlan[] = [];
+  const unverified = typedPrerequisites(s, read.slots, covered, undosOfPlan); if (unverified) return unverified;
   const catalogLexer = readCommandPolicy(isRecord(s.command_catalog) ? s.command_catalog.policy : undefined)?.lexer;
   const out: Outcome[] = [];
   for (const [i, step] of read.slots.steps.entries()) {
@@ -196,7 +205,7 @@ function contractShape(s: CheckSubject): Outcome[] {
     if(out.length===beforeStep)try { encodeG(step,gOptions(step.object,step.method,s.contract!,s.profile!)); } catch(error) { if(error instanceof GSyntaxError)out.push(refute(s,'param_value',`G 写法 ${error.rule}：${error.message}；修正该步骤后自动重核`,`column G cannot take this call (${error.rule}): ${error.english}; the step is checked again when it is corrected`,at+'/G')); else throw error; }
   }
   const cleanup = s.contract!.cleanup;
-  return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用的执行器规则，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已检查；单格实际值在测试执行时取得':'参数角色、签名和值规则均已检查'}${runnerCleanupText(s.contract!, covered)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
+  return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用的执行器规则，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已检查；单格实际值在测试执行时取得':'参数角色、签名和值规则均已检查'}${runnerCleanupText(s.contract!, covered)}${undosOfPlanText(undosOfPlan)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(undosOfPlan.length ? { undos_of_plan: undosOfPlan } : {}), ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
 }
 const ONE_TO_ONE = 'a replacement has to map one address to one address of the same declared family, by their numeric values';
 const UNREACHABLE = 'the environment cannot be reached, and this workbook will not run its test.', BLIND = 'The address is on a blind segment, one without a trigger device';

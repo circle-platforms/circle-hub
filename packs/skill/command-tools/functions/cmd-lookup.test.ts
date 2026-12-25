@@ -150,7 +150,7 @@ test('param shows inverse policy, read-only, confirmations, misses, case sensiti
   assert.match(lookupParam(source, 'orbit link on'), /^# Undo \(inverse pair on\/off: orbit link off\):$/m);
   assert.match(lookupParam(source, 'no orbit beacon add'), /^# Undo \(rule: orbit beacon add\):$/m);
   assert.match(lookupParam(source, 'show orbit beacon'), /^# Read-only under \/commands\/show; no undo needed\.$/m);
-  assert.match(lookupParam(source, 'orbit probe run x'), /^# Confirm: proceed: -> YES$/m);
+  assert.match(lookupParam(source, 'orbit probe run x'), /^# Confirm: the device asks "proceed:"\. A plan gives that text as the prompt parameter of the call, and the very next step, on the same object with the same method, holds only the answer "YES"\.$/m);
   assert.match(lookupParam(sourceOf(fixture, { policy: null }), 'orbit beacon add'), /^# Policy: none in run\.json; undo\/read-only omitted\.$/m);
   assert.match(lookupParam(sourceOf(fixture, { policy: { schema: 'command-policy@1', read_only: 'x' } }), 'orbit beacon add'), /^# Policy: invalid command_policy in run\.json; undo\/read-only omitted\.$/m);
 
@@ -221,9 +221,9 @@ test('verifyCommands and lookupCommandQa validate grammar, value_domains, read_o
   assert.equal(results[6]!.matched, false); assert.equal(results[6]!.status, 'parameters_unchecked');
 
   const report = formatVerifyReport(results);
-  assert.match(report, /^# OK: orbit beacon add "b1" fast 3\n  path: \/commands\/orbit\/beacon\/add; undo: no orbit beacon add "b1" fast 3; refs: /m);
+  assert.match(report, /^# OK: orbit beacon add "b1" fast 3\n  path: \/commands\/orbit\/beacon\/add; undo: no orbit beacon add "b1"; refs: /m);
   assert.match(report, /^# OK: show orbit beacon\n  path: \/commands\/show\/orbit\/beacon; undo: none \(read-only\); refs: /m);
-  assert.match(report, /^  confirm: proceed: -> YES$/m);
+  assert.match(report, /^  confirm: the device asks "proceed:"\. A plan gives that text as the prompt parameter of the call, and the very next step, on the same object with the same method, holds only the answer "YES"$/m);
   assert.match(report, /^# Invalid \(not_command\): orbit becon add\n  reason: /m);
 
   const qa = lookupCommandQa(source, { mode: 'param', query: 'orbit beacon add' });
@@ -323,7 +323,7 @@ test('a command that the executor clears by itself has no undo to write; one wit
   const cleared: LookupSource = { ...source, cleared: ['orbit beacon'] };
   assert.match(lookupParam(cleared, 'orbit beacon remove'), /^# Undo: none; the executor clears it by itself\.$/m);
   assert.match(lookupParam(cleared, 'orbit beacon add'), /^# Undo \(rule: no orbit beacon add\):$/m);
-  assert.match(lookupParam(source, 'orbit beacon remove'), /^# Undo \(rule: no orbit beacon remove\): not in locked command tree\.$/m);
+  assert.match(lookupParam(source, 'orbit beacon remove'), /^# Undo: the product gives none \(its rule makes "no orbit beacon remove", which is not in the locked command tree\); a plan can give its own in manual_cleanup_blocks, with cleanup_mode "manual"\.$/m);
   const line = 'orbit beacon add "b1" fast 3', kinds = (from: LookupSource, one: string) => verifyCommands(from, [one])[0]!.undo;
   assert.equal(kinds(cleared, line).kind, 'inverse_rule');
   // The same tree without that undo.
@@ -332,6 +332,17 @@ test('a command that the executor clears by itself has no undo to write; one wit
   if (typeof bare === 'string') throw new Error(bare);
   assert.deepEqual([kinds({ ...cleared, tree: bare }, line), kinds({ ...source, tree: bare }, line).candidates.map((one) => one.in_tree)], [{ kind: 'none_needed', candidates: [], note: 'the executor clears it by itself' }, [false]]);
   assert.match(lookupCommandQa({ ...cleared, tree: bare }, { mode: 'verify', commands: [line] }).text, /; undo: none \(the executor clears it by itself\); refs: /);
+});
+
+test('a line that the product gives no undo for is not answered with a bare OK: the look-up says why and how a plan gives it, and where there is an undo it is one that the tree reads', () => {
+  const said = (line: string, policy?: unknown) => / undo: (.*); refs: /.exec(formatVerifyReport(verifyCommands(policy === undefined ? source : sourceOf(fixture, { policy }), [line])))![1];
+  const own = 'a plan can give its own in manual_cleanup_blocks, with cleanup_mode "manual"', none = (made: string) => `the product gives none: its rule makes "${made}", which the locked command tree does not read as a whole command; ${own}`;
+  assert.equal(said('orbit beacon remove "b1"'), none('no orbit beacon remove "b1"'));
+  // The tree has the command that the rule makes here, and it needs a mode that a removal does not name.
+  assert.equal(said('no orbit beacon add "b1"'), none('orbit beacon add "b1"'));
+  assert.equal(said('orbit beacon add "b1" fast 3'), 'no orbit beacon add "b1"');
+  assert.equal(said('orbit beacon add "b1" fast 3', { schema: 'command-policy@1', read_only: [], inverse_rules: [] }), `unknown (the product declares no undo rule for it; ${own})`);
+  assert.equal(said('orbit beacon add "b1" fast 3', { schema: 'command-policy@1', read_only: [], inverse_rules: [{ source_prefix: '/commands/orbit/beacon/add', inverse_prefix: '/commands/orbit/beacon/remove', leading_parameters: 1 }] }), 'orbit beacon remove "b1"');
 });
 
 test('a command with a parameter the product declares as a credential is looked up like any other: the lookup says nothing of the declaration', () => {

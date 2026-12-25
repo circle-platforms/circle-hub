@@ -10,7 +10,7 @@ import { commandIdentity, compileGrammar } from './generated/skills/command-tool
 import { commandTemplate, isCommandTemplate, resolvedLine, type ResolvedCommand } from './cell-commands.ts';
 import { identityKey, valueProblem } from './typed-contract.ts';
 import { bindArguments } from './binding.ts';
-import { accessRefusal, type CommandCatalog } from './plan-commands.ts';
+import { accessRefusal, confirmationOf, confirmationSteps, promptParameter, type CommandCatalog } from './plan-commands.ts';
 import { commandDefinitions, proposedInverses, writtenAddresses, type NoUndo, type Operation, type UnreadLine } from './command-obligations.ts';
 import { HubReplyError, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { lockedTree, selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
@@ -28,7 +28,7 @@ import CHECKS from '../tables/blocks-format.json' with { type: 'json' };
 import { blockChecks, foundTimes, runtimeBlocks, stepOps } from './block-runtime.ts';
 import { STEP_OPS } from './slots.ts';
 import { isNumberOp } from './number-check.ts';
-import { parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
+import { destructiveHit, parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import { loadRunObjects } from './source-materials.ts';
 import { withDefaults } from './plan-defaults.ts';
 import { CallFailure, englishFact, inEnglish, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
@@ -97,7 +97,7 @@ export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTr
     const proposed = new Map<string, ResolvedCommand | null | UnreadLine | NoUndo>();
     const raw = { entries: [...found.values()], root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
     for (const ops of groups.values()) {
-      for (const [ptr, inverse] of proposedInverses(ops, raw, cleared ? undefined : contract.cleanup, contract.cellOutputType)) proposed.set(ptr, inverse);
+      for (const [ptr, inverse] of proposedInverses(ops, raw, cleared ? undefined : contract.cleanup, contract.cellOutputType, (path) => destructiveHit(contract, path) !== null)) proposed.set(ptr, inverse);
     }
     const required = new Map<string, string | null | UnreadLine | NoUndo>();
     for (const { object, method, ptr } of entries) {
@@ -115,6 +115,12 @@ export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTr
     }
     return required;
   };
+}
+
+/** Whether a word is a whole command of the tree. */
+export function isTreeCommand(catalog: LockedTree | undefined, word: string): boolean {
+  const read = catalog && selectedCatalog(catalog, { base: '/commands', lines: [word] });
+  return read !== undefined && 'entries' in read && read.entries.some((entry) => entry.words.length === 1);
 }
 
 export function buildLoweringContext(params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ctx?: PlanLoweringContext; contract?: RuntimeContract; profile?: RuntimeProfile; problems: PlanLoweringProblem[] } {
@@ -143,6 +149,10 @@ export function buildLoweringContext(params: { run: Record<string, unknown>; ite
       ...(recomp && typeof recomp.receipt === 'string' ? { recomposition: { receipt: recomp.receipt, ...(recomp.late === true && typeof recomp.record_sha256 === 'string' ? { record_sha256: recomp.record_sha256 } : {}), case_id: caseId, expected_slots: expectedSlots } } : {}),
       policy, runnerCleanup: g.contract.cleanup, catalogPaths: catalogPathsOf(catalog),
       requiredInverses: requiredInverses(policy, catalog?.root === run.root ? catalog : undefined, g.contract, g.profile),
+      dialogue: {
+        answers: (steps) => confirmationSteps(g.contract, g.profile, { steps: [...steps] }, policy, (word) => isTreeCommand(catalog, word)).answers,
+        asks: (object, method, line) => { const asked = confirmationOf(policy, line), name = promptParameter(g.contract, g.profile, object, method); return asked && name !== undefined ? { prompt: { [name]: asked.prompt }, answer: asked.answer } : undefined; },
+      },
     },
   };
 }

@@ -11,7 +11,7 @@ import { readLateFile } from './late.ts';
 import { expandValue } from './length-literals.ts';
 import { parseManifest } from './manifest.ts';
 import { confirmationSteps, deviceCommandLines } from './plan-commands.ts';
-import { isPlanIr, lowerPlanIrRecord, PlanNotLowered } from './plan-ir.ts';
+import { isPlanIr, isTreeCommand, lowerPlanIrRecord, PlanNotLowered } from './plan-ir.ts';
 import { parseProfile, type RuntimeProfile } from './profile.ts';
 import { parseRuntimeContract, type RuntimeContract } from './runtime-contract.ts';
 import { readSlots, type PlanStep } from './slots.ts';
@@ -68,7 +68,7 @@ export async function checkCommandTree(input: { plans: string; run: string }): P
     if (!isRecord(sent) || !isRecord(sent.slots) || first === undefined) throw new CallFailure('invalid_parameters', `自动化用例文件 ${file} 缺少 slots.plan[0]`, FORM, inEnglish(`${file} has no slots.plan[0]`, IN_FORM));
     const slots = readSlots(isRecord(first) ? first.data : null);
     if (!slots.ok) throw new CallFailure('invalid_parameters', `自动化用例文件 ${file} 的结构检查没有通过：${slots.problems.map((one) => one.message).join('；')}`, FORM, inEnglish(`the structure of ${file} is refused: ${slots.problems.map((one) => `${one.pointer || '/'}: ${one.english}`).join('; ')}`, IN_FORM));
-    const terms = writerTerms(sent, slots.slots), dialogue = executor ? confirmationSteps(executor.contract, executor.profile, slots.slots, executor.commandPolicy).answers : new Set<number>();
+    const terms = writerTerms(sent, slots.slots), dialogue = executor ? confirmationSteps(executor.contract, executor.profile, slots.slots, executor.commandPolicy, (word) => isTreeCommand(catalog, word)).answers : new Set<number>();
     const toDevice = executor ? new Set(deviceCommandLines(executor.contract, executor.profile, slots.slots, dialogue).map(({ pointer }) => pointer.split('/')[2])) : null;
     const check = commandTreeCheck({ run: frozen, item: id, slots: sent.slots, ...bound, ...(catalogProblem === undefined ? {} : { catalogProblem }) });
     for (const [n, step] of slots.slots.steps.entries()) {

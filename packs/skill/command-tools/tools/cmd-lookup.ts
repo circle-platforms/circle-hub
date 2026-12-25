@@ -50,14 +50,15 @@ const parseJson = (bytes: Uint8Array, label: string, next = RUN_DOWNLOAD_AGAIN):
   catch (error) { throw error instanceof CallFailure ? error : new CallFailure('invalid_parameters', `${label} is not valid JSON`, next); }
 };
 
-/** What a line begins with that the executor undoes by itself, from the contract among the sources of the run. A run without one, such as that of a recomposition, says nothing of it. */
-async function clearedStarts(directory: string): Promise<string[]> {
+/** What the contract among the sources of the run says of commands. A run without one, such as that of a recomposition, says nothing of them. */
+async function contractFacts(directory: string): Promise<Pick<LookupSource, 'cleared' | 'destructive'>> {
   try {
     const sources: unknown = JSON.parse(await readFile(join(directory, 'sources.json'), 'utf8')), row = Array.isArray(sources) ? sources.filter(isRecord).find((one) => one.slot === 'contract') : undefined;
-    if (typeof row?.file !== 'string' || !/^sources\/[\w.-]+$/.test(row.file)) return [];
-    const contract: unknown = JSON.parse(await readFile(join(directory, row.file), 'utf8')), cleanup = isRecord(contract) && isRecord(contract.cleanup) ? contract.cleanup : {};
-    return (Array.isArray(cleanup.rules) ? cleanup.rules : []).filter(isRecord).flatMap((rule) => (Array.isArray(rule.prefixes) ? rule.prefixes.filter((start): start is string => typeof start === 'string' && start !== '') : []));
-  } catch { return []; }
+    if (typeof row?.file !== 'string' || !/^sources\/[\w.-]+$/.test(row.file)) return {};
+    const contract: unknown = JSON.parse(await readFile(join(directory, row.file), 'utf8')), part = (name: string): Record<string, unknown> => { const value = isRecord(contract) ? contract[name] : undefined; return isRecord(value) ? value : {}; };
+    const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string' && one !== '') : []), { rules } = part('cleanup'), { exact, prefixes, segments } = part('destructive');
+    return { cleared: (Array.isArray(rules) ? rules : []).filter(isRecord).flatMap((rule) => texts(rule.prefixes)), destructive: { exact: texts(exact), prefixes: texts(prefixes), segments: texts(segments) } };
+  } catch { return {}; }
 }
 
 export async function readLookupSource(directory: string, withPositions = true): Promise<LookupSource> {
@@ -70,7 +71,7 @@ export async function readLookupSource(directory: string, withPositions = true):
   catch (error) { throw error instanceof CallFailure ? error : new CallFailure('invalid_parameters', 'knowledge/nodes.jsonl is not line-delimited JSON', RUN_DOWNLOAD_AGAIN); }
   const tree = lockedTree(rows, { run: run.run, root: run.root });
   if (typeof tree === 'string') throw new CallFailure('invalid_parameters', tree, RUN_DOWNLOAD_AGAIN);
-  const cleared = await clearedStarts(directory), base = { tree, run: run as unknown as LookupSource['run'], ...(cleared.length ? { cleared } : {}) };
+  const base = { tree, run: run as unknown as LookupSource['run'], ...await contractFacts(directory) };
   if (!withPositions) return base;
   const blocks = new Map<string, BlockPosition>();
   for (const name of ['commands.txt', 'manual.txt']) {

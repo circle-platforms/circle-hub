@@ -21,9 +21,9 @@ address_bindings: object — The addresses of the test environment that the plan
       port*: integer (1..65535) — Port
       name: string (non-empty) — Its name in the inventory, where several share a protocol and port. A host is no name of a service: it stands in device
       application: string (non-empty) — Its application protocol in the inventory, such as ftp, where several share a protocol and port
-cleanup_mode: "auto" | "none" | "manual" — Who writes the undo of the device commands. auto, also when it is left out: the program, at the end of the plan and in reverse order; what the executor clears by itself needs none. manual: the same, and manual_cleanup_blocks gives the undo of a command for which check-plan.ts asks. none: the plan changes nothing that needs an undo
-manual_cleanup_blocks: array — With cleanup_mode manual: the undo of each command whose undo has more than one form in the command tree, which check-plan.ts names, items:
-  step_or_block_id*: string (non-empty) — The id of the step or block that is undone; a step without an id is step_<its number>
+cleanup_mode: "auto" | "none" | "manual" — Who writes the undo of the device commands. auto, also when it is left out: the program, at the end of the plan and in reverse order; what the executor clears by itself needs none. The undo of on is off, and of off is on, whatever the device had before; a plan that sends both itself gets none. manual: the same, and manual_cleanup_blocks gives the undo of a command for which check-plan.ts asks. none: the plan changes nothing that needs an undo
+manual_cleanup_blocks: array — With cleanup_mode manual: the undo of a command whose undo has more than one form in the command tree, which has to be given, and of one for which the product gives none, which can be given. check-plan.ts names both, items:
+  step_or_block_id*: string (non-empty) — The id of the step or block that is undone; a step without an id is step_<its number>. Entries with one id are sent one right behind the other, such as an undo that asks on the device and its answer
   call*: object — The call that undoes it:
     object*: string (non-empty)
     method*: string (non-empty)

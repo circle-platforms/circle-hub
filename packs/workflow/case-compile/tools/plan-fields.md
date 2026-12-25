@@ -12,7 +12,7 @@ blocks*: array (maxItems 256), items:
         method*: string (non-empty)
         args*: array of string
         keywords*: object; other keys: string | integer (0..)
-      cleanup: boolean — Only in the lowered plan; a plan-ir@1 draft has no cleanup field, because the program writes the undo of device commands. True marks a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse product-declared undo order; don't guess undo commands from prose, and don't mark executor tail commands such as save as cleanup:true.
+      cleanup: boolean — Only in the lowered plan; a plan-ir@1 draft has no cleanup field, because the program writes the undo of device commands. True marks a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse order: the undo command that the product declares, or one of the plan's own where the product gives none. Don't mark executor tail commands such as save as cleanup:true.
       input_register: string (non-empty)
       author_step_refs: array (minItems 1, maxItems 32) of string (non-empty, maxLength 64) — List of test-step atom IDs implemented by this block (omit if this block implements no test step): use action atom IDs from items/<n>.json (such as ["a2"] or ["a2", "a3"]), not step indices. Every action atom needs at least one block referencing its ID or check-plan rejects it; unknown IDs are rejected when building the fidelity brief. Does not change command semantics.
       description: string (non-empty) — Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit.
@@ -137,7 +137,7 @@ steps*: array, items:
   method*: string (non-empty)
   args*: array of string
   keywords*: same as plan.data.blocks[] (kind="CONFIG").call.keywords
-  cleanup: boolean — Set true to mark a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse product-declared undo order; don't guess undo commands from prose, and don't mark executor tail commands such as save as cleanup:true.
+  cleanup: boolean — Set true to mark a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse order: the undo command that the product declares, or one of the plan's own where the product gives none. Don't mark executor tail commands such as save as cleanup:true.
   precondition_source: object — For a step that sets up what the author's commands need and that neither the author nor the preconditions of the recomposition ask for: the place in the locked manual that asks for it, by its reference and its words. The Hub checks the words verbatim.:
     reference*: string (non-empty)
     text*: string (non-empty)
