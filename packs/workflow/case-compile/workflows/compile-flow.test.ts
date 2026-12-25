@@ -1141,7 +1141,8 @@ test('a batch that the Hub does not send while others are written stops the laun
     launch = 2;
     const done = await w.run(startArgs());
     assert.equal(done.status, 'done', String(done.reason ?? ''));
-    assert.deepEqual([again(), ranTool(w.commands, 'submit-plans.ts'), stages()], [1, submitted + 1, ready], `${way}: every case is in the delivery`);
+    // Of the batch without a job the next launch looks for one first, and finds it.
+    assert.deepEqual([again(), ranTool(w.commands, 'submit-plans.ts'), stages()], way === 'refused' ? [1, submitted + 1, ready] : [0, submitted, ready], `${way}: every case is in the delivery`);
     assertMatchesWorkflowCommands(w.commands);
   }
 });
@@ -2322,7 +2323,7 @@ test('what a launch with a newer pack finds of the batch that went to the device
     { name: 'the Hub did not send it, and no launch has read that', first: away, unsent: true, reads: 1 },
     { name: 'the Hub did not send it, and a launch has stopped at that', unsent: true, reads: 0 },
     { name: 'the Hub made no job of it, and no launch has read that', first: away, then: () => wait([]), reads: 1, said: '合成：没有等到' },
-    { name: 'the Hub made no job of it, and a launch has stopped at that', first: () => wait([]), reads: 0 },
+    { name: 'the Hub made no job of it, and a launch has stopped at that', first: () => wait([]), reads: 1 },
     { name: 'the Hub does not know how the job ended', first: away, then: () => wait(['unknown']), reads: 1, said: '合成：没有等到' },
     { name: 'the list of its jobs cannot be read', first: away, then: () => ({ code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成：作业列表读不出来。' }), reads: 1, said: '暂时不可用：合成：作业列表读不出来。' },
     { name: 'the command ran into its limit', first: away, then: () => ({ code: 124, output: 'Command ended: timeout' }), reads: 1, said: 'Command ended: timeout' },

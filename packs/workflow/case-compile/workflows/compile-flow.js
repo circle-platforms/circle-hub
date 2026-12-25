@@ -726,7 +726,7 @@ const quietWaits = (s) => Math.max(1, Math.ceil(((s.merge.cases ?? 1) * 9) / 300
 async function stillSending(s) {
   let said = await resubmitPlans(s, 0, '正在向 Hub 查询' + bookOf(s) + '有没有发到设备')
   for (let nth = 1; said?.sending === 'refused'; nth++) {
-    if (nth > UNSENT_TRIES) throw Object.assign(notSent(s.merge.run, undefined, UNSENT_TRIES, whyUnsent(said.missing_facts ?? [])), { noJob: true })
+    if (nth > UNSENT_TRIES) throw Object.assign(notSent(s.merge.run, undefined, UNSENT_TRIES, whyUnsent(said.missing_facts ?? [])), { noJob: true, refused: true })
     waitsToResubmit(s, nth)
     said = await resubmitPlans(s, UNSENT_WAIT)
   }
@@ -1366,8 +1366,8 @@ async function compile() {
       catch (error) {
         if (error?.noJob) NO_JOB.add(s.merge.run)
         if (error?.lost) LOST_JOB.add(s.merge.run)
-        // The Hub refused the dispatch before it made a job of it: the next launch hands the plans in again, as after a refused job.
-        if (error?.noJob && !g.meanwhile) { g.cp.stopped_unsent[s.merge.run] = s.returns.dir; delete g.cp.relaunch_resubmits[s.merge.run]; g.dirty = false; await saveCheckpoint(g.cp) }
+        // The Hub refused the dispatch before it made a job of it: the next launch hands the plans in again, as after a refused job. Where it said nothing of it, that launch looks for a job first.
+        if (error?.refused && !g.meanwhile) { g.cp.stopped_unsent[s.merge.run] = s.returns.dir; delete g.cp.relaunch_resubmits[s.merge.run]; g.dirty = false; await saveCheckpoint(g.cp) }
         throw error
       }
       finally { await ahead }
