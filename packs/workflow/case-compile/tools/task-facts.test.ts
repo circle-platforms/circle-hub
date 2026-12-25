@@ -134,7 +134,7 @@ test('a task says once of each group of runs it names that the executor has publ
   for (const text of [other.write, other.analysis]) assert.match(text, /\n- Round \d: [^\n]*\n- Since then the executor has published other rules\.\n/);
   assert.match(other.analysis, /\n- Round 1: [^\n]*\n- Round 2: inconc[^\n]*\n- Since then /);
   // The run of the renewal was made under the rules of now, and the lines below those of the first round.
-  assert.deepEqual(other.runs.split('\n').map((line) => line.split('  ').slice(0, 2).join(' ')), [`${CASE} round 3`, 'The executor has published other rules since the runs below.', `${OTHER} round 1`, `${CASE} round 1`, '']);
+  assert.deepEqual(other.runs.split('\n').map((line) => line.split('  ').filter((_, n) => n !== 1).slice(0, 2).join(' ')), [`${CASE} renew-1/returns-1/j/00/log.txt`, 'The executor has published other rules since the runs below.', `${OTHER} returns-1/j/01/log.txt`, `${CASE} returns-1/j/00/log.txt`, '']);
   for (const contracts of [[old, old, old], [old, old, null], [null, null, now]] as const) {
     const told = await compile(`same-${contracts.map((one) => String(one).slice(0, 4)).join('-')}`, contracts);
     assert.deepEqual([told.write, told.analysis, told.runs].map((text) => (text.match(rules) ?? []).length), [0, 0, 0], contracts.join(' '));

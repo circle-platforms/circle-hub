@@ -123,11 +123,12 @@ export function repliesToReads(runs: readonly CaseRun[], own: string): string[] 
 
 /** The file with a line for each run of the compile, the newest first, and the section of a task that names it. Nothing where no other case has run. */
 export const RUNS_FILE = join('tasks', 'runs.txt');
+// A round of the compile is no round of the case: its first run after a renewal stood here as round 19 beside a task that called it round 4. The path of the log tells the runs apart.
 export function runsListed(runs: readonly CaseRun[], own: ReadonlySet<string>): { said: string[]; text: string } | null {
   if (!runs.some((run) => !own.has(run.case))) return null;
-  const rows = runs.map((run) => `${run.case}  round ${run.round}  ${endOf(run)}  ${run.log || run.returns}  ${run.plan}`.trimEnd()), older = runs.findIndex((run) => run.other_rules);
+  const rows = runs.map((run) => `${run.case}  ${endOf(run)}  ${run.log || run.returns}  ${run.plan}`.trimEnd()), older = runs.findIndex((run) => run.other_rules);
   if (older >= 0) rows.splice(older, 0, rulesLine(runs.length - older));
-  return { said: ['## The other cases', `${RUNS_FILE} has a line for each run of this compile that came back, the newest first: the case, the round, how the run ended, its log and its plan.`], text: rows.join('\n') + '\n' };
+  return { said: ['## The other cases', `${RUNS_FILE} has a line for each run of this compile that came back, the newest first: the case, how the run ended, its log and its plan.`], text: rows.join('\n') + '\n' };
 }
 
 /**

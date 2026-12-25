@@ -82,7 +82,7 @@ test('a run that passed is told with its plan and what was printed, and the olde
 test('every run of the compile stands in one list with how it ended, its log and its plan', () => {
   const runs = [run('c1', 'rework-2/returns-1', 'fail', logOf('09:00:00', 'widget pool w1', 'fetch /a', 0)), run('c3', 'rework-2/returns-1', 'fail', logOf('09:00:01', 'widget pool w1', 'fetch /c', 3)), run('c2', 'returns-1', 'pass', logOf('08:00:01', 'widget pool w1', 'fetch /b', 3)), run('c1', 'returns-1', 'inconc', logOf('08:00:00', 'widget pool w1', 'fetch /a', 7))];
   const listed = runsListed(runs, new Set(['c1']))!;
-  assert.deepEqual([listed.said.length, listed.text], [2, 'c1  round 1  failed  rework-2/returns-1/c1.txt  plans-1/00.json\nc3  round 1  failed  rework-2/returns-1/c3.txt  plans-1/00.json\nc2  round 1  passed  returns-1/c2.txt  plans-1/00.json\nc1  round 1  no verdict  returns-1/c1.txt  plans-1/00.json\n']);
+  assert.deepEqual([listed.said.length, listed.text], [2, 'c1  failed  rework-2/returns-1/c1.txt  plans-1/00.json\nc3  failed  rework-2/returns-1/c3.txt  plans-1/00.json\nc2  passed  returns-1/c2.txt  plans-1/00.json\nc1  no verdict  returns-1/c1.txt  plans-1/00.json\n']);
   assert.equal(runsListed(runs.filter((one) => one.case === 'c1'), new Set(['c1'])), null, 'where no other case has run there is nothing to list');
 });
 
