@@ -163,7 +163,7 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
   const [source, audited] = asked(original, plan, scope);
   return genericFidelityBrief(item, source, plan, audited);
 }
-/** What the checks of the program compare, and what Plumb and Jev are asked from. */
+/** What the checks of the program compare. */
 export function fidelityState(item: string, original: unknown, plan: unknown, scope: FidelityScope = {}): FidelityState | null {
   const [source, audited] = asked(original, plan, scope);
   return genericFidelityState(item, source, plan, audited);
@@ -186,6 +186,6 @@ export const uncoveredAuthorStepText = (brief: FidelityState, coverage: AuthorSt
 
 export const fidelityProblems = (brief: FidelityBrief, fidelity: unknown) =>
   genericFidelityProblems(brief, fidelity, {
-    missingMessage: '缺场景保真审计：用 `fidelity-brief` 算出这份自动化用例的简报，交给 Plumb 或独立检查流程按简报规则逐条判断，再用 `fidelity-apply` 把结果并入自动化用例后再做脚本合并',
+    missingMessage: '缺场景保真审计：用 `fidelity-brief` 算出这份自动化用例的简报，交给独立审核按简报规则逐条判断，再用 `fidelity-apply` 把结果并入自动化用例后再做脚本合并',
     staleHint: '自动化用例改过就重跑 `fidelity-brief`、重新审计、再用 `fidelity-apply` 并入结果',
   });

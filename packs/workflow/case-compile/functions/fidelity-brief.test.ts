@@ -8,8 +8,6 @@ import { goodData } from './test-support.ts';
 import { englishCallError, formatCallError } from './text.ts';
 import { applyFidelityBriefs } from './fidelity-apply.ts';
 import { briefFile, buildFidelityBriefs, verdictFile } from './fidelity-brief.ts';
-import { runFidelityPlumb } from './fidelity-plumb.ts';
-import { parsePlumbGateError } from './plumb-cli.ts';
 import { assertEnglish } from '../testing/english.ts';
 
 const RECORD = { schema: 'recompose-record@2', test_case_identifier: { id: 'doc-1:c-1' }, test_objective: { text: '合成意图', verbatim: true }, traceability: { source_atoms: [{ id: 'a1', kind: 'intent', text: '合成意图' }, { id: 'a2', kind: 'action', text: '配置合成名字' }] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a2', text: '配置合成名字', parameter_bindings: [] }] }, open_issues: [] };
@@ -305,21 +303,8 @@ test('Bug #17 & #18: handling=skipped is skipped by fidelity-brief, and standalo
   }
 });
 
-test('a plan the audit cannot take is told to people and to its writer: step IDs of another case, commands too long for the judge, a judgment of another question', async () => {
-  const w = await workspace(), gate = async () => {
-    const ran = await runFidelityPlumb(['--run', w.dir, '--plans', w.plans, '--briefs', w.briefs, '--base-url', 'http://127.0.0.1:9', '--allow-insecure-http', '--key-stdin'], { stdinText: 'synthetic-plumb-key\n', env: {} });
-    assert.notEqual(ran.code, 0, ran.stdout);
-    const said = parsePlumbGateError(ran.stderr)!; assert.match(said.message, /^参数无效：.*[\u4e00-\u9fff]/); assertEnglish(said.english); return said.english!;
-  };
-  const plan = await w.planOf(), steps = plan.slots.plan[0].data.steps, save = () => writeFile(join(w.plans, '00.json'), JSON.stringify(plan));
-  steps[0].author_step_refs = ['z9']; await save();
-  const unknown = await gate(); for (const fact of ['/steps/0/author_step_refs/0 has "z9"', 'valid step IDs: a2']) assert.ok(unknown.includes(fact), unknown);
+test('a plan with step IDs of another case is told to people and to its writer', async () => {
+  const w = await workspace(), plan = await w.planOf();
+  plan.slots.plan[0].data.steps[0].author_step_refs = ['z9']; await writeFile(join(w.plans, '00.json'), JSON.stringify(plan));
   await assert.rejects(buildFidelityBriefs({ run: w.dir, plans: w.plans, out: w.briefs }), (error: Error) => { assert.match(formatCallError(error), /author_step_refs 只写重组记录里的测试步骤编号/); assert.ok(englishCallError(error).includes('valid step IDs: a2')); return true; });
-
-  steps[0].author_step_refs = ['a2']; steps[0].args = [Array.from({ length: 1600 }, (_, n) => `widget name part${n}`).join('\n')]; await save();
-  const long = await gate(); for (const fact of ['2400 tokens', '00.json a2 (', 'did not judge the plan']) assert.ok(long.includes(fact), long);
-
-  steps[0].args = ['widget name short']; await save(); await w.runBrief();
-  await writeFile(await w.verdictPath(), JSON.stringify(VERDICT));
-  assert.match(await gate(), /holds a judgment of 00\.json that was made with another question/);
 });

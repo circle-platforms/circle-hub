@@ -302,13 +302,8 @@ export function renderWriterTask(input: WriterTaskInput, commandOf: (line: strin
     history?.status === 'available' ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)]
       // Words that no source has cost eight writers and analysts of 3.42.1 88,000 characters of thinking, and nothing said that these replies are not to be had. The reason is for the people who run the Hub, and in their language.
       : history?.status === 'unavailable_from_hub' ? ['## Runs of this case before this compile', 'It is not known whether there are any: no reply of a device to this case from before this compile is here.'] : [],
-    conditions(input), specificationPart(input, authored.length ? authored : named), environment(input), callLines(input), executorFactLines(input.executorFacts), commandLines(input, commandOf), candidates(input), example(input), lookUpLines(input),
+    conditions(input), specificationPart(input, authored.length ? authored : named), environment(input), callLines(input), executorFactLines(input.executorFacts), commandLines(input, commandOf), example(input), lookUpLines(input),
   ].map((lines) => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)));
   // The words of the user stand as they are, however long a line of them is.
   return [...sections, ['## What the user asked for, word for word', input.scope.trim()]].filter((lines) => lines.some(Boolean)).map((lines) => lines.join('\n')).join('\n\n');
-}
-/** Commands that a ranking model takes for what the author means. */
-function candidates(input: WriterTaskInput): string[] {
-  const steps = input.brief?.materials.commands_and_manual.plumb_candidates?.steps.filter((step) => step.selected !== null || step.candidates.length > 0) ?? [];
-  return steps.length ? ['## Commands a ranking model proposes for the author\'s words (not confirmed)', ...steps.map((step) => `- ${quoted(step.step_text)}: ${[...new Set([...(step.selected ? [step.selected.command] : []), ...step.candidates.map((one) => one.command)])].slice(0, 6).join('; ')}`)] : [];
 }

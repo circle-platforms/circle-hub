@@ -15,8 +15,6 @@ import { DEVICE_OUTPUT_NOT_LOCAL, PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, RECOR
   type BriefPolicy,
   type CompileBriefMode,
   type CompileBriefV1,
-  type PlumbBriefCandidates,
-  type PlumbBriefCandidateStep,
 } from '../functions/authoring-brief.ts';
 import { bedFacts, triggerTypesOf, type BedFacts } from '../functions/bed.ts';
 import { scriptGuide, type ScriptGuide } from '../functions/script-method.ts';
@@ -391,71 +389,6 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
   };
 }
 
-export async function loadPlumbCandidates(
-  directory: string,
-  index: string,
-  expectedItemId?: string,
-): Promise<PlumbBriefCandidates | undefined> {
-  const root = realpathSync(directory);
-  const stems = [...new Set([index, index.padStart(2, '0'), ...( /^\d+$/.test(index) ? [String(Number(index))] : [])])];
-  for (const stem of stems) {
-    const rel = join('plumb', 'cmd_candidates', `${stem}.json`);
-    const target = resolve(root, rel);
-    if (!isInsideRoot(target, root)) continue;
-    const st = await lstat(target).catch(() => null);
-    if (!st || st.isSymbolicLink() || !st.isFile()) continue;
-    try {
-      const raw = parsed(rel, await readFile(target, 'utf8'));
-      if (
-        !isRecord(raw)
-        || raw.schema !== 'plumb-cmd-candidates@1'
-        || (raw.status !== 'unconfirmed' && raw.status !== '未确认')
-        || (raw.decided_by !== 'model' && raw.decided_by !== '模型')
-        || !Array.isArray(raw.steps)
-      ) {
-        continue;
-      }
-      if (expectedItemId && typeof raw.item === 'string' && raw.item !== expectedItemId) continue;
-      const steps: PlumbBriefCandidateStep[] = raw.steps.filter(isRecord).map((s) => ({
-        step_index: typeof s.step_index === 'number' ? s.step_index : 0,
-        step_text: typeof s.step_text === 'string' ? s.step_text : '',
-        recalled_count: typeof s.recalled_count === 'number' ? s.recalled_count : 0,
-        selected: isRecord(s.selected) && typeof s.selected.command === 'string' && typeof s.selected.path === 'string'
-          ? {
-              command: s.selected.command,
-              path: s.selected.path,
-              definition: typeof s.selected.definition === 'string' ? s.selected.definition : '',
-            }
-          : null,
-        none_selected: s.none_selected === true,
-        review_required: s.review_required === true,
-        rejected: s.rejected === true,
-        ...(typeof s.note === 'string' && s.note ? { note: s.note } : {}),
-        candidates: Array.isArray(s.candidates)
-          ? s.candidates
-              .filter(isRecord)
-              .filter((c) => typeof c.command === 'string' && typeof c.path === 'string')
-              .map((c) => ({
-                command: String(c.command),
-                path: String(c.path),
-                summary: typeof c.summary === 'string' ? c.summary : '',
-              }))
-          : [],
-      }));
-      return {
-        status: 'unconfirmed',
-        decided_by: 'model',
-        model_version: typeof raw.model_version === 'string' ? raw.model_version : null,
-        source_file: rel,
-        steps,
-      };
-    } catch {
-      continue;
-    }
-  }
-  return undefined;
-}
-
 export function buildSingleCaseStructuredBrief(params: {
   ctx: RunStructuredContext;
   item: unknown;
@@ -469,7 +402,6 @@ export function buildSingleCaseStructuredBrief(params: {
   priorRounds?: readonly PriorRoundRecord[];
   unrecordedAttribution?: PriorAttributionItem | null;
   scopeText?: string;
-  plumbCandidates?: PlumbBriefCandidates;
   priorDeviceHistory?: PriorDeviceHistory;
 }): CompileBriefV1 | null {
   const mode: CompileBriefMode = params.mode ?? (params.round > 1 ? 'rework_device' : 'initial');
@@ -499,7 +431,6 @@ export function buildSingleCaseStructuredBrief(params: {
     ...(params.planExists !== undefined ? { planExists: params.planExists } : {}),
     ...(params.priorRounds ? { priorRounds: params.priorRounds } : {}),
     ...(params.unrecordedAttribution ? { unrecordedAttribution: params.unrecordedAttribution } : {}),
-    ...(params.plumbCandidates ? { plumbCandidates: params.plumbCandidates } : {}),
     ...(params.priorDeviceHistory ? { priorDeviceHistory: params.priorDeviceHistory } : {}),
   });
 }
@@ -580,8 +511,6 @@ export async function writeStructuredBriefs(options: WriteStructuredBriefsOption
       unrecordedAttribution = loaded.unrecordedAttribution;
     }
 
-    const itemId = isRecord(item) && typeof item.id === 'string' ? item.id : undefined;
-    const plumbCandidates = await loadPlumbCandidates(runResolved.canonical, index, itemId);
     const itemFields = isRecord(item) && isRecord(item.fields) ? item.fields : {};
     const priorDeviceHistory = await loadPriorDeviceHistory(directory, typeof itemFields.autoid === 'string' ? itemFields.autoid : '', cwd.canonical);
     const compiled = buildSingleCaseStructuredBrief({
@@ -594,7 +523,6 @@ export async function writeStructuredBriefs(options: WriteStructuredBriefsOption
       mode,
       priorRounds,
       unrecordedAttribution,
-      ...(plumbCandidates ? { plumbCandidates } : {}),
     });
     if (!compiled) {
       report.without_record++;

@@ -149,7 +149,7 @@ const outside = (...ids: string[]) => ids.map((autoid) => ({ autoid, title: titl
 function scopeInput(number: number, cases: CaseOutcome[], pass: Dispatch | null, others: string[], over: Partial<Input> = {}): Input {
   const lost = cases.filter((c) => c.status !== 'accepted');
   return {
-    name: `scope-${number}`, generatedAt: '2026-12-20 10:00', build: 'BUILD', judge: 'plumb',
+    name: `scope-${number}`, generatedAt: '2026-12-20 10:00', build: 'BUILD', judge: 'model',
     assembly: { cases, pass, unsuccessful: lost.length ? { items: lost.map((c) => c.autoid), sources: Object.fromEntries(lost.map((c) => [c.autoid, { plan_run: RUN(20 + number), run: RUN(number) }])) } : null, totals: rowsOf(cases) },
     notes: { cases: Object.fromEntries(lost.map((c) => [c.autoid, { judged: 'j', remedy: 'r', cause: 'c' }])) },
     originals: Object.fromEntries(cases.map((c) => [c.autoid, { title: titles[c.autoid], lines: [] }])),
@@ -163,7 +163,6 @@ function scopeInput(number: number, cases: CaseOutcome[], pass: Dispatch | null,
     checkpoints: { [cases[0].autoid]: [{ expectation: 'e', rationale: 'r' }] },
     rewrites: Object.fromEntries(lost.map((c) => [c.autoid, [{ original: 'o', rewritten: 'w', reason: 'r' }]])),
     disagreements: Object.fromEntries(lost.map((c) => [c.autoid, [{ sentences: ['o', 'p'] as const }]])),
-    fidelityJudges: Object.fromEntries(cases.map((c) => [c.autoid, 'blind' as const])),
     suspected: Object.fromEntries(lost.map((c) => [c.autoid, [{ round: 1, judged: 'j' }]])), failed_before: Object.fromEntries(lost.map((c) => [c.autoid, { runs: 2, failed: 1 }])), other_settings: Object.fromEntries(lost.map((c) => [c.autoid, true as const])), counted: Object.fromEntries(lost.map((c) => [c.autoid, { runs: 3, failed: 2 }])), not_again: Object.fromEntries(lost.map((c) => [c.autoid, 'n'])), audit_advice: Object.fromEntries(lost.map((c) => [c.autoid, 'a'])), audit_said: Object.fromEntries(cases.map((c) => [c.autoid, 's'])), unsettled: Object.fromEntries(cases.map((c) => [c.autoid, ['u']])), went_back: Object.fromEntries(lost.map((c) => [c.autoid, 'b'])),
     replacements: { [cases[0].autoid]: [{ case: 'old', bed: 'new' }] },
     claims: { [cases[0].autoid]: [{ case: 'claimed', bed: 'claimed' }] },
@@ -183,7 +182,7 @@ function scenario() {
   });
   const reason = `流水线停下：${RUN(1)} 里的测试环境没有答复`;
   const args = {
-    name: 'final', generatedAt: '2026-12-20 12:00', build: 'BUILD', judge: 'plumb' as const,
+    name: 'final', generatedAt: '2026-12-20 12:00', build: 'BUILD', judge: 'model' as const,
     selection: { words: 'the scope words', cases: [A, B, C, D, E] },
     scopes: [{ scope: 1, input: one, dispatches: 2 }, { scope: 2, input: two, dispatches: 2 }, { scope: 3, cases: [E], reasons: [reason] }],
     parts: [PASS, PASS_C], placed: { unsuccessful: [{ autoid: D, channels: [] }] }, files: { pass: { sha256: HEX('9') }, unsuccessful: null }, artifacts: ['case.xlsx', 'delivery.json'], whole: 'why the cases did not run together',
@@ -373,7 +372,7 @@ test('delivery.json of the final delivery lists its scopes and the workbooks of 
     { scope: 2, cases: [C, D], delivery: 'compile-scopes/2/delivery-1', sha256: HEX('3'), input_sha256: HEX('4') },
     { scope: 3, cases: [E], delivery: null, sha256: null, input_sha256: null, reasons: [reason] },
   ];
-  const summary = finalSummary({ input, judge: 'plumb', generatedAt: '2026-12-20T03:00:00.000Z', receipts, scopes, passed: passFiles([first, second]), written: null }) as Record<string, any>;
+  const summary = finalSummary({ input, judge: 'model', generatedAt: '2026-12-20T03:00:00.000Z', receipts, scopes, passed: passFiles([first, second]), written: null }) as Record<string, any>;
   assert.equal(summary.schema, 'case-delivery@1');
   assert.deepEqual([summary.hints, summary.incomplete], [[], false]);
   assert.deepEqual(summary.totals, input.assembly.totals, 'the totals are the report\'s, counted once over the whole selection');

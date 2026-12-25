@@ -5,7 +5,7 @@ import {assertEnglish} from '../testing/english.ts';
 import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
 import {digestOf as recordSha256} from '../testing/late-binding.ts';
 import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
-import {commandTreeAnswer,commandTreeCheck,judgeStep,treeOnlyStep,type CommandTreeCheck,type TreeAnswer} from './command-tree-verdict.ts';
+import {commandTreeAnswer,commandTreeCheck,type CommandTreeCheck,type TreeAnswer} from './command-tree-verdict.ts';
 import type {RunLate} from './late.ts';
 import {planBoundary} from './plan-boundary.ts';
 import {COMMAND_CATALOG,CONTRACT_DOC,LEGACY_CONTRACT_DOC,LEGACY_PROFILE_DOC,PROFILE_DOC,QUOTE,goodData} from './test-support.ts';
@@ -127,48 +127,4 @@ test('block plans are judged the same way, by the block that holds the command',
  assert.equal(commandTreeAnswer(good,'/blocks/0/call').status,'accepted',JSON.stringify(good.problems));
  const bad=commandTreeCheck({run,item:'synthetic-case',slots:slots([{kind:'CONFIG',id:'configure',call:call('demo nothing 9')},observe]),catalog:tree,objects:cg.objects});
  assert.equal(bad.ran,true);assert.equal(commandTreeAnswer(bad,'/blocks/0/call').status,'refused',JSON.stringify(bad.problems));
-});
-
-const OVERRIDE='Plumb 判断（未确认）与命令树检查不一致；命令树检查通过，以命令树为准，需人工复核';
-const NOTE={reject:'Plumb match 落入 reject 区',review:'[需人工复核：Plumb match 落入 review 区]',pass:null} as const;
-const TREE:Record<string,TreeAnswer>={accepted:{status:'accepted'},refused:{status:'refused',problems:[problem('/steps/0/args/0','fail','命令不在锁定命令树里')]},undetermined:{status:'undetermined',reason:'缺合约类型'},not_run:{status:'not_run',reason:'没有冻结运行'}};
-
-test('the program has the last word on a command: what Plumb says and what the tree says make one verdict, in every combination',()=>{
- for(const strict of [false,true]){
-  const overridden=judgeStep({call:'reject',note:NOTE.reject},TREE.accepted!,strict);
-  assert.deepEqual([overridden.verdict,overridden.review_required,overridden.blocked],['review',true,strict],'tree accepts: review, blocked only when strict');
-  assert.equal(overridden.disclosure,OVERRIDE);assert.equal(overridden.note,'[需人工复核：Plumb 拒绝，命令树检查通过]');
-  assert.equal(judgeStep({call:'reject',note:NOTE.reject,yes:0.0333},TREE.accepted!,strict).note,'[需人工复核：Plumb 拒绝（p(是)=0.033），命令树检查通过]','the Plumb probability is in the note beside the verdict');
-  const both=judgeStep({call:'reject',note:NOTE.reject},TREE.refused!,strict);
-  assert.deepEqual([both.verdict,both.review_required,both.blocked],['reject',false,true]);assert.match(both.note!,/命令树检查未通过.*命令不在锁定命令树里/);
-  for(const name of ['undetermined','not_run']){
-   const alone=judgeStep({call:'reject',note:NOTE.reject},TREE[name]!,strict);
-   assert.deepEqual([alone.verdict,alone.review_required,alone.blocked,alone.note],['reject',false,true,NOTE.reject],name+': nothing but Plumb has spoken, so the reject stands as before');
-   assert.match(alone.disclosure!,/命令树检查没有得出结论/);assert.ok(alone.disclosure!.includes(TREE[name]!.reason!));
-  }
-  for(const name of ['accepted','undetermined','not_run']){
-   const same=judgeStep({call:'review',note:NOTE.review},TREE[name]!,strict);
-   assert.deepEqual([same.verdict,same.review_required,same.blocked,same.note,same.disclosure],['review',true,strict,NOTE.review,undefined],name);
-  }
-  for(const name of ['accepted','undetermined','not_run']){
-   const same=judgeStep({call:'pass',note:null},TREE[name]!,strict);
-   assert.deepEqual([same.verdict,same.review_required,same.blocked,same.note,same.disclosure],['pass',false,false,undefined,undefined],name);
-  }
-  for(const call of ['pass','review'] as const){
-   const refused=judgeStep({call,note:NOTE[call]},TREE.refused!,strict);
-   assert.deepEqual([refused.verdict,refused.review_required,refused.blocked],['reject',false,true],call);assert.match(refused.note!,/命令树检查未通过/);
-  }
- }
-});
-
-test('without Plumb the tree alone decides: refused blocks, accepted passes, and what it cannot settle stays unknown and is disclosed instead of passing as judged',()=>{
- const refused:TreeAnswer={status:'refused',problems:[problem('/steps/0/args/0')]};
- assert.deepEqual(treeOnlyStep(refused,false),{verdict:'reject',blocked:true,review_required:false,note:'命令树检查未通过（程序判定）：合成问题'});
- assert.deepEqual(treeOnlyStep({status:'accepted'},false),{verdict:'pass',blocked:false,review_required:false});
- for(const status of ['undetermined','not_run'] as const){
-  const open=treeOnlyStep({status,reason:'缺这一步的事实'},false);
-  assert.equal(open.verdict,'review');assert.equal(open.blocked,false);assert.equal(open.review_required,true);
-  assert.match(open.disclosure!,/命令树检查没有得出结论（缺这一步的事实）/);assert.match(open.disclosure!,/不问 Plumb/);assert.match(open.disclosure!,/状态未知/);
-  assert.equal(treeOnlyStep({status,reason:'缺这一步的事实'},true).blocked,true,'--strict-review blocks what nobody judged');
- }
 });

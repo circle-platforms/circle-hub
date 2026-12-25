@@ -219,52 +219,24 @@ test('authoring-brief filters global_only commands for segment cases and preserv
     },
   });
 
-  const plumbCandidates = {
-    status: 'unconfirmed' as const,
-    decided_by: 'model' as const,
-    model_version: 'synth-1',
-    steps: [
-      {
-        step_index: 1,
-        step_text: '查询模式',
-        recalled_count: 3,
-        selected: { command: 'widget mode isolated', path: '/commands/widget/mode', definition: 'widget mode <value>' },
-        none_selected: false,
-        review_required: false,
-        rejected: false,
-        candidates: [
-          { command: 'widget mode isolated', path: '/commands/widget/mode', summary: 'mode' },
-          { command: 'widget system reset', path: '/commands/widget/system', summary: 'sys' },
-          { command: 'widget policy demo', path: '/commands/widget/policy', summary: 'policy' },
-        ],
-      },
-    ],
-  };
-
-  // Non-null segment case: global_only commands excluded from named_commands, siblings, read_only_forms, and plumb_candidates.
+  // Non-null segment case: global_only commands excluded from named_commands, siblings and read_only_forms.
   const segItem = makeItem({ segment: 'area-a', identity: 'observer' });
-  const segBrief = buildCompileBrief({ item: segItem, index: '00', knowledge, policy, plumbCandidates, sessions: [session] })!;
+  const segBrief = buildCompileBrief({ item: segItem, index: '00', knowledge, policy, sessions: [session] })!;
   assert.deepEqual(segBrief.materials.commands_and_manual.named_commands.map((c) => c.path), ['/commands/widget/policy']);
   const policyEntry = segBrief.materials.commands_and_manual.named_commands[0]!;
   assert.equal(policyEntry.read_only_forms.length, 0, 'global_only read_only form is excluded');
   assert.equal(policyEntry.sibling_syntaxes.total, 0, 'global_only siblings are excluded');
-  const pcStep = segBrief.materials.commands_and_manual.plumb_candidates!.steps[0]!;
-  assert.equal(pcStep.selected, null, 'global_only selected candidate is cleared');
-  assert.deepEqual(pcStep.candidates.map((c) => c.path), ['/commands/widget/policy']);
-
   const segMd = authoringBrief(segItem, '00', knowledge, policy, 'bed-a', null, [session])!;
   assert.deepEqual(segMd.commands, ['/commands/widget/policy']);
 
   // Global case (segment: null): all three commands remain present.
   const globalSession = { ...session, id: 'seat-global', segment: null };
   const globItem = makeItem({ segment: null, identity: 'observer' });
-  const globBrief = buildCompileBrief({ item: globItem, index: '00', knowledge, policy, plumbCandidates, sessions: [globalSession] })!;
+  const globBrief = buildCompileBrief({ item: globItem, index: '00', knowledge, policy, sessions: [globalSession] })!;
   assert.deepEqual(
     globBrief.materials.commands_and_manual.named_commands.map((c) => c.path),
     ['/commands/widget/mode', '/commands/widget/policy', '/commands/widget/system'],
   );
-  assert.equal(globBrief.materials.commands_and_manual.plumb_candidates!.steps[0]!.selected?.path, '/commands/widget/mode');
-  assert.equal(globBrief.materials.commands_and_manual.plumb_candidates!.steps[0]!.candidates.length, 3);
 });
 
 test('brief discloses factual managed auth_ref behavior without leaking secret references and clarifies environment-satisfied prerequisites', () => {

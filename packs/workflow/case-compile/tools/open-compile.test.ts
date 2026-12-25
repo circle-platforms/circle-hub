@@ -297,7 +297,7 @@ test('the model is the one judge: a compile is opened for it with the Hub token 
 
   const mod = new URL('./open-compile.ts', import.meta.url).href;
   const readPos = (input: string) => JSON.parse(spawnSync(process.execPath, ['--input-type=module', '-e', `import { readStdinByPosition } from ${JSON.stringify(mod)}; console.log(JSON.stringify(await readStdinByPosition()));`], { input, encoding: 'utf8' }).stdout) as string[];
-  assert.deepEqual([readPos('tok\nplumb\njev\n'), readPos('tok\n\njev\n'), readPos('tok\n  plumb \r\n\r\n'), readPos('')], [['tok', 'plumb', 'jev'], ['tok', '', 'jev'], ['tok', 'plumb', ''], []]);
+  assert.deepEqual([readPos('tok\none\ntwo\n'), readPos('tok\n\ntwo\n'), readPos('tok\n  one \r\n\r\n'), readPos('')], [['tok', 'one', 'two'], ['tok', '', 'two'], ['tok', 'one', ''], []]);
 });
 
 test('not ready preconditions report in deterministic order without running anything', async () => {

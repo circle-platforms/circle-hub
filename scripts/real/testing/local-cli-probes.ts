@@ -102,19 +102,6 @@ async function fixtureInvocations(
 
   await writeFile(join(work, 'scope.md'), '只做 case-101 合成用例。\n');
   await writeFile(join(work, 'writer-brief.md'), '# 合成编写简报\n');
-  await mkdir(join(work, 'judge-returns'));
-  await mkdir(join(work, 'judge-verify'));
-  await writeFile(join(work, 'judge-returns', 'index.json'), JSON.stringify({
-    schema: 'device-returns@1',
-    jobs: [{ outcome: 'effective', rows: [{ item: 'A1', verdict: 'fail' }, { item: 'A2', verdict: 'pass' }] }],
-  }));
-  await writeFile(join(work, 'judge-verify', 'cmd.json'), JSON.stringify({
-    judge: 'plumb',
-    results: [
-      { item: 'A1', steps: [{ verdict: 'reject', blocked: true }] },
-      { item: 'A2', steps: [{ verdict: 'pass', blocked: false }] },
-    ],
-  }));
 
   return {
     'tools/check-plan.ts': { argv: ['--file', skippedPlanPath] },
@@ -131,7 +118,6 @@ async function fixtureInvocations(
     },
     'tools/task-brief.ts': { argv: ['--role', '脚本编写', '--case', 'case-101', '--brief', 'writer-brief.md', '--out', 'writer-plan.json', '--task-file', 'writer-task.md'], cwd: work },
     'tools/contract-lookup.ts': { argv: ['--run', 'contract-run', '--method', 'widget-host.shell'], cwd: work },
-    'tools/judge-stats.ts': { argv: ['--returns', 'judge-returns', '--verify', 'judge-verify'], cwd: work },
   };
 }
 
@@ -142,7 +128,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   const row = (n: number, stage: string, attempts: { recompose: number; write: number }, extra: Record<string, unknown> = {}) => ({ k: k(n), autoid: autoid(n), title: `合成用例 ${k(n)}`, recompose: { index: k(n), item: `n/r${k(n)}` }, plan: { index: k(n), item: `doc:${k(n)}` }, stage, attempts, ...extra });
   const state = (cases: unknown[], extra: Record<string, unknown> = {}) => JSON.stringify({ schema: 'compile-pipeline@1', width: 6, model: 'synthetic-model', recompose_run: RUN_ID, plan_run: RUN_ID_2, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', judge: 'model', cases, ...extra });
   const STOPPED = '合成停下原因';
-  const dirs = { init: join(base, 'init'), resume: join(base, 'resume'), next: join(base, 'next'), collect: join(base, 'collect'), unread: join(base, 'collect-without-token'), stopping: join(base, 'stopping'), judge: join(base, 'judge'), rework: join(base, 'rework'), apart: join(base, 'apart'), reopen: join(base, 'reopen'), renew: join(base, 'renew'), rebook: join(base, 'rebook'), note: join(base, 'note'), checkpoint: join(base, 'checkpoint'), stop: join(base, 'stop'), aside: join(base, 'aside'), answer: join(base, 'answer'), scope: join(base, 'scope') };
+  const dirs = { init: join(base, 'init'), resume: join(base, 'resume'), next: join(base, 'next'), collect: join(base, 'collect'), unread: join(base, 'collect-without-token'), stopping: join(base, 'stopping'), rework: join(base, 'rework'), apart: join(base, 'apart'), reopen: join(base, 'reopen'), renew: join(base, 'renew'), rebook: join(base, 'rebook'), note: join(base, 'note'), checkpoint: join(base, 'checkpoint'), stop: join(base, 'stop'), aside: join(base, 'aside'), answer: join(base, 'answer'), scope: join(base, 'scope') };
   const initial = [
     { directory: 'recompose-run', run: RUN_ID, item: { id: 'n/r00', fields: { case_id: autoid(0), node: 'n/00' } } },
     { directory: 'plan-run', run: RUN_ID_2, item: { id: 'doc:00', fields: { autoid: autoid(0), title: '合成用例 00' }, location: { selector: 'n/00' } } },
@@ -157,12 +143,6 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   await writeFile(join(dirs.init, 'scope.md'), `整份合成脑图，共 1 条用例（${autoid(0)}）。\n`);
   await mkdir(dirs.stopping, { recursive: true });
   await writeFile(join(dirs.stopping, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 })]));
-  const judgePlan = Buffer.from(JSON.stringify({ item: 'doc:00', handling: 'handled', slots: { plan: [{ data: goodData() }] } }));
-  await mkdir(join(dirs.judge, 'cases', '00', 'plan'), { recursive: true });
-  await writeFile(join(dirs.judge, 'cases', '00', 'plan', '00.json'), judgePlan);
-  await writeFile(join(dirs.judge, 'pipeline.json'), state([row(0, 'stopped', { recompose: 1, write: 1 }, {
-    stopped: STOPPED, stop_kind: 'judge_refused', judge_gate: { stage: 'commands', plan_run: RUN_ID_2, plan_sha256: sha256(judgePlan) },
-  })]));
   await mkdir(dirs.next, { recursive: true });
   // the second writer of the round, which is the last one a case without a plan gets
   await writeFile(join(dirs.next, 'pipeline.json'), state([row(0, 'writing', { recompose: 1, write: 2 }, { write_again: 0 })]));
@@ -234,7 +214,6 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
       empty: NO_KEY,
     },
     { argv: ['stop-case', '--state', 'pipeline.json', '--case', '00', '--reason', STOPPED], cwd: dirs.stopping, subcommand: 'stop-case', stdinValues: [], complete: { status: 0, stderr: '' } },
-    { argv: ['resume-judge', '--state', 'pipeline.json', '--case', '00'], cwd: dirs.judge, subcommand: 'resume-judge', stdinValues: [], complete: { status: 0, stderr: '' } },
     {
       argv: ['rework', '--state', 'pipeline.json', '--open', 'open-compile.json', '--returns', 'returns-1', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.rework, subcommand: 'rework', stdinValues: ['synthetic-hub-token'],
       complete: { status: 65, stdout: kindLine({ kind: 'fault' }) },

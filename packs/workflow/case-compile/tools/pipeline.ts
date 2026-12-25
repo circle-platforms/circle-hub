@@ -24,8 +24,7 @@ import { adviceIn } from '../functions/fidelity.ts';
 import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { ATTRIBUTION, isAttribution, isVerdict, labelOf as vocabLabel, type Attribution } from '../functions/generated/vocabulary.ts';
-import { runCmdVerifyPlumb } from '../functions/cmd-verify-plumb.ts';
-import { runFidelityPlumb } from '../functions/fidelity-plumb.ts';
+import { checkCommandTree } from '../functions/command-tree-steps.ts';
 import { refreshLateDir } from '../functions/refresh-late.ts';
 import { batchOfCase, batchRunsPath, casesOfBatch, cutAs, readBatchRuns, readOpeningBatchRuns, withParts, writeBatchRuns, type BatchRow, type BatchRuns } from '../functions/batch-runs.ts';
 import { openBatchRunsToFile, openForAllCasesOf } from '../functions/open-batch.ts';
@@ -59,7 +58,6 @@ import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, hold
 import { downloadRunToDir } from './download-run.ts';
 import { createFile, replaceFile } from '../functions/whole-file.ts';
 import { hasOutput, lastWholeRun, planWhole, wholeBooks, type NotWhole, type PassedCase, type WholePlan, type WholeRun } from '../functions/whole-run.ts';
-import { JEV_STATE_BUDGET_EST_TOKENS, parsePlumbGateError, type PlumbGateErrorCode } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
 import { authorWords, chooseSiblings, neededShapes, ownCommands, planCheckedLines, planCommandLines, provedPlan, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { pythonOf } from '../functions/host-facts.ts';
@@ -223,8 +221,6 @@ export interface CaseState {
   unwritten_rounds?: number;
   /** The round, as the number of rounds before it, in which the case went to one more writer because the one before had left no plan the checks take. */
   write_again?: number;
-  /** The exact kept plan and the judge gate at which the call could not be made. A new user launch may resume that gate. */
-  judge_gate?: { stage: JudgeStage; plan_run: string; plan_sha256: string; code?: PlumbGateErrorCode; exit_code?: number };
 }
 export interface PipelineState {
   schema: 'compile-pipeline@1';
@@ -236,7 +232,7 @@ export interface PipelineState {
   recompose_run: string; plan_run: string; recompose_dir: string; plan_dir: string; records_dir: string;
   cases: CaseState[];
   open?: string;
-  judge?: 'model' | 'jev';
+  judge?: 'model';
   /** Who judged the plans of this compile under an earlier version. It stands here until the user has been told that the model audits them now. */
   judge_was?: 'Plumb' | 'Jev';
   plan_history?: Array<{ run: string; dir: string }>;
@@ -348,8 +344,7 @@ function defaultRunner(skillsRoot: string): RunTool {
     const val = (name: string) => optValue(args, name), lines = stdinLinesByPosition(stdin);
     try {
       if (tool === 'check-plan.ts') return runCheckPlan(args);
-      if (tool === 'cmd-verify-plumb.ts') return runCmdVerifyPlumb(args, { stdinText: stdin ?? '' });
-      if (tool === 'fidelity-plumb.ts') return runFidelityPlumb(args, { stdinText: stdin ?? '' });
+      if (tool === 'command-tree.ts') return { code: 0, stdout: JSON.stringify(await checkCommandTree({ plans: val('--plans')!, run: val('--run')! })) + '\n', stderr: '' };
       if (tool === 'task-brief.ts') {
         const res = await writeTaskBrief(taskOptions(args));
         return { code: 0, stdout: `${res.dispatchPrompt}\n`, stderr: '' };
@@ -461,7 +456,7 @@ export async function initState(recomposeDir: string, planDir: string, open: Rec
   for (const c of cases) { const batch = batchOfCase(open, c.autoid); if (batch !== null) c.batch = batch; }
   const reads = await deviceReadsOf(planDir, open);
   const hostReads = await hostReadsOf(planDir, open);
-  return { schema: 'compile-pipeline@1', width: agentsAtOnce(), model, recompose_run: open.recompose_run, plan_run: open.plan_run, recompose_dir: recomposeDir, plan_dir: planDir, records_dir: join(dirname(planDir), 'records'), cases, judge: open.judge === 'jev' ? 'jev' : 'model', ...(reads ? { device_reads: reads } : {}), ...(hostReads ? { host_reads: hostReads } : {}) };
+  return { schema: 'compile-pipeline@1', width: agentsAtOnce(), model, recompose_run: open.recompose_run, plan_run: open.plan_run, recompose_dir: recomposeDir, plan_dir: planDir, records_dir: join(dirname(planDir), 'records'), cases, judge: 'model', ...(reads ? { device_reads: reads } : {}), ...(hostReads ? { host_reads: hostReads } : {}) };
 }
 async function deviceReadsOf(planDir: string, open: Record<string, unknown>): Promise<PipelineState['device_reads']> {
   if (typeof open.booking !== 'string' || !open.booking || typeof open.inventory !== 'string' || !open.inventory) return undefined;
@@ -495,7 +490,7 @@ async function hostReadsOf(planDir: string, open: Record<string, unknown>): Prom
 }
 
 export type StartTool = (skill: string, tool: string, args: string[], stdin?: string) => void;
-export interface Gates { run: RunTool; hub: string; token: string; jevKey: string; start?: StartTool; /** Writes the state file now, so that a restart sees the hand-in that is about to be made (set by the command line only). */ save?: () => Promise<void>; /** The pipeline's clock, in milliseconds (Date.now unless a test gives its own). */ now?: () => number; /** When this command leaves the work that needs no subagent to the next one: the workflow ends a command that takes too long (set by the command line only). */ until?: number; /** What people are told beside the answer of this command, a line each (set by the command line only). */ notes?: string[] }
+export interface Gates { run: RunTool; hub: string; token: string; start?: StartTool; /** Writes the state file now, so that a restart sees the hand-in that is about to be made (set by the command line only). */ save?: () => Promise<void>; /** The pipeline's clock, in milliseconds (Date.now unless a test gives its own). */ now?: () => number; /** When this command leaves the work that needs no subagent to the next one: the workflow ends a command that takes too long (set by the command line only). */ until?: number; /** What people are told beside the answer of this command, a line each (set by the command line only). */ notes?: string[] }
 /** The workflow gives a command ten minutes. Records are handed in and finished plans are judged for five of them, and the state says what is left. */
 const WORK_MS = 300_000;
 /** What a renewal took along is gone through in commands of about this length, so that the name of each can say how far that is. On 2026-12-24 two commands of five minutes each said nothing. */
@@ -689,7 +684,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   // Taken anew: the digest that a pack before 3.43 left does not know the plan again once a writer has said in it what it could not settle.
   if (decisions.length) c.told = decisions; else delete c.told;
   if (held === 'passed') c.passed_sha256 = c.draft_sha256; else if (held === 'ran' || held === 'settled') c.ran_sha256 = c.draft_sha256;
-  c.stage = 'writing'; c.attempts.write = attempt; delete c.left_nothing; delete c.old_tools; delete c.pending; delete c.judge_gate; delete c.device_passed; delete c.taken_along; delete c.first_findings; delete c.passed_before; c.audits = 0;
+  c.stage = 'writing'; c.attempts.write = attempt; delete c.left_nothing; delete c.old_tools; delete c.pending; delete c.device_passed; delete c.taken_along; delete c.first_findings; delete c.passed_before; c.audits = 0;
   const lacks = await lackedChecks(state.plan_dir);
   c.action = { ...taskFor(c, 'write', WRITER, brief.stdout.trim()), ...(lacks.length ? { lacks } : {}) };
   return c.action;
@@ -845,8 +840,6 @@ function stop(c: CaseState, reason: string, kind?: StopKind) {
   c.stage = 'stopped'; c.stopped = reason; delete c.pending; delete c.hub_away;
   if (kind === undefined) delete c.stop_kind; else c.stop_kind = kind;
 }
-const gateError = (run: ToolRun) => (run.code !== 0 ? parsePlumbGateError(run.stderr) : null);
-const gateText = (run: ToolRun) => { const err = gateError(run); return (err ? err.message : words(run)).slice(0, NOTE_CHARS); };
 /** The problems that the check of a plan or of a record found: its answer is JSON. */
 const problemsOf = (run: ToolRun): Record<string, unknown>[] => {
   try { const said: unknown = JSON.parse(run.stdout.slice(run.stdout.indexOf('{'))); return isRecord(said) && Array.isArray(said.problems) ? said.problems.filter(isRecord) : []; } catch { return []; }
@@ -861,18 +854,13 @@ function problemsInWords(run: ToolRun): string | undefined {
   const told = rows.filter((row, n) => (room -= row.length) >= 0 || n === 0);
   return rows.length ? [...told, ...(told.length < rows.length ? [`${rows.length - told.length} more, which the check names`] : [])].join('; ') : undefined;
 }
-/** The same for the model that changes the file. A gate that failed for a reason outside the plan has no English of its own, and the tools a model runs itself say everything in English. */
-const toldModel = (run: ToolRun): string => {
-  const err = gateError(run);
-  return (err ? err.english ?? `the check came to no judgment of the plan (${err.code})` : run.english ?? problemsInWords(run) ?? words(run)).slice(0, NOTE_CHARS);
-};
-// A gate says an outage in a structured error (plumb-gate-error@1) and the tools of this pack in their exit class (SYSEXITS). submit-records of the recomposition pack exits 1
+/** The same for the model that changes the file. The tools that a model runs itself say everything in English. */
+const toldModel = (run: ToolRun): string => (run.english ?? problemsInWords(run) ?? words(run)).slice(0, NOTE_CHARS);
+// The tools of this pack say an outage in their exit class (SYSEXITS). submit-records of the recomposition pack exits 1
 // for every failure: its failure line, the first thing on its standard error, is the only place that says the Hub is down. A report, a plan or a case title that says
 // the same words is no outage of a service, and the same holds for a refusal that quotes them.
 export const unavailable = (run: ToolRun) => {
   if (run.code === 0) return false;
-  const err = gateError(run);
-  if (err) return err.code === 'temporarily_unavailable';
   return run.code === SYSEXITS.EX_UNAVAILABLE || /^暂时不可用：/u.test(run.stderr.trim());
 };
 const sha256File = async (path: string) => createHash('sha256').update(await readFile(path)).digest('hex');
@@ -881,11 +869,11 @@ const sha256File = async (path: string) => createHash('sha256').update(await rea
 const MODEL_JUDGE_NOTE = '命令写法由程序检查，自动化用例有没有测到作者要测的内容由通用大模型审核，没有经过人工确认';
 function noteOnce(c: CaseState, note: string): void { if (!c.review?.includes(note)) (c.review ??= []).push(note); }
 function unsettledCommands(verified: ToolRun): number {
-  try { const value: unknown = JSON.parse(verified.stdout); return isRecord(value) && typeof value.review_required_count === 'number' ? value.review_required_count : 0; } catch { return 0; }
+  try { const value: unknown = JSON.parse(verified.stdout); return isRecord(value) && typeof value.undecided === 'number' ? value.undecided : 0; } catch { return 0; }
 }
-// The tree-only check passes a plan it looked at no command of (skipped, or without a device command) with exit 0 and says so.
+// The check passes a plan it looked at no command of (skipped, or without a device command) and says so.
 function noCommandChecked(verified: ToolRun): { skipped: boolean } | null {
-  try { const value: unknown = JSON.parse(verified.stdout); return isRecord(value) && value.steps_checked === 0 ? { skipped: value.checked === 0 } : null; } catch { return null; }
+  try { const value: unknown = JSON.parse(verified.stdout); return isRecord(value) && value.steps === 0 ? { skipped: value.plans === 0 } : null; } catch { return null; }
 }
 const KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/;
 /** The Hub token of a command. The client leaves the placeholder as it is where it holds no token. */
@@ -897,79 +885,11 @@ function hubToken(line: string | undefined): string {
  * One judge is left, the model (the owner, 2026-12-25). A compile that Plumb or Jev judged goes on with it: the state says so from here on, and the answer of the command that found it so tells the user.
  */
 function judgedByModel(state: PipelineState): PipelineState {
-  if (state.judge !== 'model') { state.judge_was = state.judge === 'jev' ? 'Jev' : 'Plumb'; state.judge = 'model'; }
+  if (state.judge !== 'model') { state.judge_was = (state.judge as string | undefined) === 'jev' ? 'Jev' : 'Plumb'; state.judge = 'model'; }
   return state;
-}
-// The user chose Jev for this compile (Jev's answers are 未确认 advice: nothing passes or fails on one). The same two gates run with the
-// Jev judge, without a wake, and every case says so in its review notes.
-const JEV_JUDGE_NOTE = '按您的选择由外部服务 Jev 判断，测试步骤、命令和手册片段会发给它。它的判断只作参考，没有经过人工确认；自动化用例有没有测到作者要测的内容，由通用大模型审核';
-const JEV_LOG_STOP = 'Jev 的请求记录没有写成，自动化用例没有改：';
-const jevGate = (g: Gates, tool: string, args: string[]): Promise<ToolRun> => g.run('case-compile', tool, [...args, '--judge', 'jev', '--key-stdin'], `${g.jevKey}\n`);
-const keyRefused = (run: ToolRun): boolean => {
-  if (run.code === 0) return false;
-  const err = gateError(run);
-  if (err) return err.code === 'jev_key_refused' || err.code === 'jev_key_unusable';
-  return run.code === SYSEXITS.EX_NOPERM;
-};
-const keyUnusable = (run: ToolRun): boolean => gateError(run)?.code === 'jev_key_unusable';
-// A refusal of the judge call (EX_NOPERM) or certificate configuration (EX_CONFIG), as the tool classifies it.
-const callRefused = (run: ToolRun): boolean => run.code === SYSEXITS.EX_NOPERM || run.code === SYSEXITS.EX_CONFIG;
-// What the failure line states before its first full stop, without the next steps it goes on to give.
-const factOf = (run: ToolRun): string => gateText(run).split('。')[0]!.trim();
-// The tool names in its structured error that the request log could not be written, whatever the category of the failure (the client words it as a
-// refusal before it sends and as an outage after it was answered).
-const logFailed = (run: ToolRun): boolean => gateError(run)?.code === 'jev_log_failed';
-const invalidGateParams = (run: ToolRun): boolean => {
-  if (run.code === 0) return false;
-  const err = gateError(run);
-  if (err) return err.code === 'invalid_parameters';
-  return run.code === SYSEXITS.EX_USAGE || run.code === SYSEXITS.EX_DATAERR;
-};
-// The units of the command check that Jev's service turned down are in its report, one step each; the steps of the audit that it turned down are in its summary.
-function commandsWithoutJev(run: ToolRun): { count: number; reason: string; undecided: number } | null {
-  try {
-    const report: unknown = JSON.parse(run.stdout);
-    const steps = isRecord(report) && Array.isArray(report.results) ? report.results.filter(isRecord).flatMap((row) => (Array.isArray(row.steps) ? row.steps.filter(isRecord) : [])) : [];
-    const gone = steps.filter((step) => isRecord(step.jev_no_opinion));
-    if (gone.length === 0) return null;
-    const first = gone[0]!.jev_no_opinion as Record<string, unknown>;
-    return { count: gone.length, reason: String(first.reason ?? '没有说明原因').slice(0, 200), undecided: gone.filter((step) => step.review_required === true).length };
-  } catch { return null; }
-}
-function stepsWithoutJev(run: ToolRun): { steps: string; reason: string } | null {
-  try {
-    const summary: unknown = JSON.parse(run.stdout);
-    const cases = isRecord(summary) && Array.isArray(summary.jev_no_opinion) ? summary.jev_no_opinion.filter(isRecord) : [];
-    const steps = cases.flatMap((row) => (Array.isArray(row.steps) ? row.steps.filter(isRecord) : []));
-    if (steps.length === 0) return null;
-    return { steps: [...new Set(steps.map((step) => String(step.n)))].join('、'), reason: String(steps[0]!.reason ?? '没有说明原因').slice(0, 200) };
-  } catch { return null; }
-}
-// A case whose fidelity state is over the budget of a Jev state was not put to Jev at all: the largest step of it, as the tool measured it (after the
-// repeated long literals were replaced by names, where that was tried).
-function overJevBudget(run: ToolRun): { largest: number } | null {
-  try {
-    const summary: unknown = JSON.parse(run.stdout);
-    const cases = isRecord(summary) && Array.isArray(summary.over_budget) ? summary.over_budget.filter(isRecord) : [];
-    const sizes = cases.flatMap((row) => (Array.isArray(row.steps) ? row.steps.filter(isRecord) : [])).map((step) => (typeof step.reduced_est_tokens === 'number' ? step.reduced_est_tokens : step.est_tokens)).filter((size): size is number => typeof size === 'number');
-    return sizes.length ? { largest: Math.max(...sizes) } : null;
-  } catch { return null; }
 }
 /** The plan of a case in a note for people: which of its writers' it is, or the one an earlier pack had and this one took along. */
 const planName = (c: CaseState): string => (c.attempts.write ? `第 ${c.attempts.write} 版自动化用例` : '沿用的自动化用例');
-type JudgeStage = 'commands' | 'fidelity';
-
-/** A failed service call leaves the exact plan and its current gate. No pipeline request wakes or repeats the service. */
-async function judgePaused(state: PipelineState, c: CaseState, stage: JudgeStage, planSha: string, run: ToolRun, reason: string): Promise<null> {
-  stop(c, reason, 'judge_refused');
-  // The gate writes the long names of the plan out before it asks the judge: the plan that waits is the one that is there now.
-  const bytes = await writerBytes(writerFile(c)).catch(() => null);
-  if (bytes) planSha = digestOf(bytes);
-  const error = gateError(run);
-  const code = error?.code ?? (unavailable(run) ? 'temporarily_unavailable' : run.code === SYSEXITS.EX_NOPERM ? 'permission_denied' : undefined);
-  c.judge_gate = { stage, plan_run: state.plan_run, plan_sha256: planSha, ...(code === undefined ? {} : { code }), exit_code: run.code };
-  return null;
-}
 // submit-records prints only the start of the Hub's answer and names the file that holds all of it.
 export async function hubAnswer(sent: ToolRun, handIn: NonNullable<CaseState['hand_in']>): Promise<Record<string, unknown> | null> {
   const named = /全文在 (.+?\.txt)/.exec(sent.stdout);
@@ -1399,7 +1319,7 @@ function writeAgain(c: CaseState, forPeople: string, refused?: string): boolean 
   if (c.write_again === round) return false;
   c.write_again = round;
   (c.review ??= []).push(`${planName(c)}没有写成，带着原因又写了一次（${forPeople.slice(0, 300)}）`);
-  c.stage = 'accepted'; delete c.pending; delete c.judge_gate;
+  c.stage = 'accepted'; delete c.pending;
   if (refused !== undefined) c.carry = sentBackBy(refused);
   return true;
 }
@@ -1416,18 +1336,17 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   // A rejected artifact is kept with the actual reason.
   const rejected = async (reason: string, forWriter: string, kind: StopKind = 'plan_refused'): Promise<null> => {
     if (!carried && (writeAgain(c, stopWords(kind), forWriter) || await goesWithAdvice(c, stopWords(kind)))) return null;
-    delete c.judge_gate;
     stop(c, reason, kind);
     c.carry = carried ? forWriter.slice(0, NOTE_CHARS) : sentBackBy(forWriter);
     return null;
   };
   let left: Awaited<ReturnType<typeof writerPlan>>;
   try { left = await writerPlan(writerFile(c)); }
-  catch (error) { delete c.judge_gate; if (!carried && await goesWithAdvice(c, stopWords('plan_missing'))) return null; stop(c, error instanceof Error ? error.message : String(error), 'plan_missing'); c.carry = englishFact(error).slice(0, NOTE_CHARS); return null; }
+  catch (error) { if (!carried && await goesWithAdvice(c, stopWords('plan_missing'))) return null; stop(c, error instanceof Error ? error.message : String(error), 'plan_missing'); c.carry = englishFact(error).slice(0, NOTE_CHARS); return null; }
   if (!left) return finished ? rejected(`没有写出 ${plan}`, `Did not write ${plan}`, 'plan_missing') : null;
   // Whatever reads the plan from here on finds one file with everything in it. A text that could not be put in is missing there too, and the check names its file.
   if (left.apart || left.over.length) await putPlan(plan, left.bytes, [...left.files, ...left.over]);
-  // Remove stray sibling *.json scratch files before directory-scanning gates (cmd-verify-plumb.ts --plans).
+  // Remove stray sibling *.json scratch files before directory-scanning gates (command-tree.ts --plans).
   await pruneStrayPlanFiles(plans, `${c.plan.index}.json`);
   const checked = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
   if (onlyMissingSession(checked) && await incompatibleScope(state, c)) {
@@ -1447,7 +1366,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   const against = carried && !passed && c.again === undefined ? pastOutputs(checked) : [];
   if (against.length) {
     noteOnce(c, `${planName(c)}和以前的设备输出对不上，先由编写子代理决定要不要改`);
-    c.stage = 'accepted'; c.attempts.write = 0; delete c.judge_gate; delete c.pending;
+    c.stage = 'accepted'; c.attempts.write = 0; delete c.pending;
     c.carry = `The plan in the plan file was taken along. The checks take it, and its self-check says this of the outputs of earlier runs: ${against.join(' ')}`.slice(0, NOTE_CHARS) + ' The plan may be handed in as it is, or it may be changed.';
     return null;
   }
@@ -1458,66 +1377,34 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
   if (isRecord(declared) && declared.handling === 'skipped' && !carried && await backToPassed(c, String(declared.reason ?? '') || stopWords('writer_skipped'))) return null;
   if (isRecord(declared) && declared.handling === 'skipped') { stop(c, String(declared.reason ?? ''), 'writer_skipped'); return null; }
   if (carried && await stillReleased(state, c, g)) return setReady(c);
-  return checkJudgment(state, c, g, 'commands', digestOf(carried ? await writerBytes(writerFile(c)) ?? left.bytes : left.bytes), carried);
+  return checkJudgment(state, c, g, carried);
 }
 
-async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, from: JudgeStage, planSha: string, carried = false): Promise<Action | null> {
+/** The finished plan of a case before the devices: the program checks its commands against the command tree, and an auditor what it checks (auditApplied). */
+async function checkJudgment(state: PipelineState, c: CaseState, g: Gates, carried: boolean): Promise<Action | null> {
   const plans = join('cases', c.k, 'plan'), audits = join('cases', c.k, 'audit');
   await makeWhole(c);
   const rejected = (reason: string, forWriter: string, kind: StopKind = 'audit_unfinished'): null => {
-    delete c.judge_gate;
     stop(c, reason, kind);
     c.carry = forWriter.slice(0, NOTE_CHARS);
     return null;
   };
-  /** The commands of the plan do not hold against the command tree: that is for a writer to change. A gate that could not do its work is not. */
-  const refused = async (run: ToolRun): Promise<null> => {
-    const forWriter = `Command verification failed: ${toldModel(run)}`;
-    return !carried && (writeAgain(c, stopWords('plan_refused'), forWriter) || await goesWithAdvice(c, stopWords('plan_refused'))) ? null : rejected(`命令验证没有通过：${gateText(run)}`, carried ? forWriter : sentBackBy(forWriter), 'plan_refused');
-  };
-  if (state.judge !== 'jev') {
-    const treeOnly = await g.run('case-compile', 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--tree-only']);
-    if (treeOnly.code !== 0) return refused(treeOnly);
-    // Until 3.46.0 the same note began with the choice of the user.
-    c.review = c.review?.map((note) => (note.endsWith(MODEL_JUDGE_NOTE) ? MODEL_JUDGE_NOTE : note));
-    noteOnce(c, MODEL_JUDGE_NOTE);
-    const unsettled = unsettledCommands(treeOnly);
-    if (unsettled) noteOnce(c, `${planName(c)}有 ${unsettled} 步命令，按命令树检查没有得出结论，也没有别的判断。请您对照手册确认这些命令`);
-    const bare = noCommandChecked(treeOnly);
-    if (bare) noteOnce(c, `${planName(c)}${bare.skipped ? '标为跳过' : '没有一步下发设备命令'}，所以没有检查命令。请您确认这条用例本来就不用下发设备命令`);
-    await mkdir(audits, { recursive: true });
-    const briefed = await g.run('case-compile', 'fidelity-brief.ts', ['--run', state.plan_dir, '--plans', plans, '--out', audits]);
-    if (briefed.code !== 0) return rejected(`场景保真简报没有生成：${words(briefed)}`, `Failed to generate scenario fidelity brief: ${toldModel(briefed)}`);
-    return auditApplied(state, c, g, false);
+  const commands = await g.run('case-compile', 'command-tree.ts', ['--plans', plans, '--run', state.plan_dir]);
+  if (commands.code !== 0) {
+    // The commands of the plan do not hold against the command tree: that is for a writer to change.
+    const forWriter = `Command verification failed: ${toldModel(commands)}`;
+    return !carried && (writeAgain(c, stopWords('plan_refused'), forWriter) || await goesWithAdvice(c, stopWords('plan_refused'))) ? null : rejected(`命令验证没有通过：${words(commands)}`, carried ? forWriter : sentBackBy(forWriter), 'plan_refused');
   }
+  // Until 3.46.0 the same note began with the choice of the user.
+  c.review = c.review?.map((note) => (note.endsWith(MODEL_JUDGE_NOTE) ? MODEL_JUDGE_NOTE : note));
+  noteOnce(c, MODEL_JUDGE_NOTE);
+  const unsettled = unsettledCommands(commands);
+  if (unsettled) noteOnce(c, `${planName(c)}有 ${unsettled} 步命令，按命令树检查没有得出结论，也没有别的判断。请您对照手册确认这些命令`);
+  const bare = noCommandChecked(commands);
+  if (bare) noteOnce(c, `${planName(c)}${bare.skipped ? '标为跳过' : '没有一步下发设备命令'}，所以没有检查命令。请您确认这条用例本来就不用下发设备命令`);
   await mkdir(audits, { recursive: true });
-  noteOnce(c, JEV_JUDGE_NOTE);
-  const failed = (stage: JudgeStage, run: ToolRun): Promise<null> => {
-    const what = stage === 'commands' ? '命令验证' : '场景保真审计';
-    const head = logFailed(run) ? JEV_LOG_STOP : keyRefused(run) ? (keyUnusable(run) ? 'Jev 密钥没有通过本地检查，没有发出任何请求，自动化用例没有改：' : 'Jev 没有接受密钥，自动化用例没有改：') : unavailable(run) ? 'Jev 判定服务暂时不可用，自动化用例没有改：' : '';
-    return judgePaused(state, c, stage, planSha, run, `${head}${what}：${factOf(run)}`);
-  };
-  if (from === 'commands') {
-    const checked = await jevGate(g, 'cmd-verify-plumb.ts', ['--plans', plans, '--run', state.plan_dir, '--audit-out', join(audits, 'jev-commands.jsonl')]);
-    if (logFailed(checked) || unavailable(checked) || keyRefused(checked) || callRefused(checked)) return failed('commands', checked);
-    const withoutJev = commandsWithoutJev(checked);
-    if (withoutJev) noteOnce(c, `${planName(c)}有 ${withoutJev.count} 步命令没有得到 Jev 的答复（${withoutJev.reason}），只按命令树检查过`);
-    if (checked.code !== 0) return refused(checked);
-    const advised = unsettledCommands(checked) - (withoutJev?.undecided ?? 0);
-    if (advised > 0) noteOnce(c, `${planName(c)}有 ${advised} 步命令由 Jev 判断，只作参考，请您复核`);
-  }
-  const audited = await jevGate(g, 'fidelity-plumb.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
-  if (logFailed(audited) || unavailable(audited) || keyRefused(audited) || callRefused(audited)) return failed('fidelity', audited);
-  const auditWithoutJev = stepsWithoutJev(audited);
-  if (auditWithoutJev) noteOnce(c, `${planName(c)}的测试步骤 ${auditWithoutJev.steps} 没有得到 Jev 的答复（${auditWithoutJev.reason}），改由通用大模型审核`);
-  const overBudget = overJevBudget(audited);
-  if (overBudget) noteOnce(c, `${planName(c)}的内容太长，没有交给 Jev 判断，改由通用大模型审核`);
-  delete c.judge_gate;
-  if (audited.code !== 0) {
-    if ((await pendingBriefs(audits)).length && (c.audits ?? 0) === 0) return auditDue(c);
-    if (invalidGateParams(audited)) return rejected(`场景保真审计做不了：${gateText(audited)}`, `Scenario fidelity audit failed: ${toldModel(audited)}`);
-    stop(c, `场景保真审计没有做完（Jev）：${gateText(audited)}`, 'audit_unfinished'); return null;
-  }
+  const briefed = await g.run('case-compile', 'fidelity-brief.ts', ['--run', state.plan_dir, '--plans', plans, '--out', audits]);
+  if (briefed.code !== 0) return rejected(`场景保真简报没有生成：${words(briefed)}`, `Failed to generate scenario fidelity brief: ${toldModel(briefed)}`);
   return auditApplied(state, c, g, false);
 }
 
@@ -1539,17 +1426,6 @@ async function dispatchAudit(state: PipelineState, c: CaseState, g: Pick<Gates, 
   if (made.code !== 0) throw new Error(`生成保真审核任务失败（${c.autoid}）：${words(made)}`);
   c.stage = 'auditing'; c.audits = attempt; delete c.pending; delete c.audit_waits;
   return (c.action = taskFor(c, 'audit', AUDITOR, made.stdout.trim()));
-}
-
-async function reviewZoneVerdicts(audits: string): Promise<string[]> {
-  const out: string[] = [];
-  for (const name of (await readdir(audits).catch(() => [] as string[])).filter((n) => n.endsWith('.verdict.json')).sort()) {
-    let value: unknown;
-    try { value = JSON.parse(await readFile(join(audits, name), 'utf8')); } catch { continue; }
-    const failing = (isRecord(value) && Array.isArray(value.steps) ? value.steps.filter(isRecord) : []).filter((row) => row.verdict !== 'preserved');
-    if (failing.length && failing.every((row) => isRecord(row.model_judgment) && isRecord(row.model_judgment.gate) && row.model_judgment.gate.action === 'review')) out.push(name);
-  }
-  return out;
 }
 
 /** What fidelity-apply.ts printed; null where it printed no report. */
@@ -1667,7 +1543,7 @@ async function backToPassed(c: CaseState, why: string): Promise<boolean> {
   await replaceFile(file, await readFile(passedFile(c)));
   await pruneStrayPlanFiles(dirname(file), basename(file), []);
   if (existsSync(passedDraft(c))) await replaceFile(draftFile(c), await readFile(passedDraft(c))); else await rm(draftFile(c), { force: true });
-  for (const key of ['had_passed', 'audit_note', 'audit_before', 'audit_refusal', 'carry', 'left_nothing', 'judge_gate', 'stopped', 'stop_kind', 'lacks', 'gave_up', 'hub_refused', 'refused_pass', 'unsettled_rounds'] as const) delete c[key];
+  for (const key of ['had_passed', 'audit_note', 'audit_before', 'audit_refusal', 'carry', 'left_nothing', 'stopped', 'stop_kind', 'lacks', 'gave_up', 'hub_refused', 'refused_pass', 'unsettled_rounds'] as const) delete c[key];
   await setReady(c);
   c.went_back = why; c.device_passed = true;
   if (had.in !== undefined) c.passed_before = had.in;
@@ -1688,7 +1564,7 @@ async function goesWithAdvice(c: CaseState, instead?: string): Promise<boolean> 
   await replaceFile(file, await readFile(advisedFile(c)));
   await pruneStrayPlanFiles(dirname(file), basename(file), []);
   if (existsSync(advisedDraft(c))) await replaceFile(draftFile(c), await readFile(advisedDraft(c))); else await rm(draftFile(c), { force: true });
-  for (const key of ['audit_note', 'audit_refusal', 'carry', 'left_nothing', 'judge_gate', 'stopped', 'stop_kind'] as const) delete c[key];
+  for (const key of ['audit_note', 'audit_refusal', 'carry', 'left_nothing', 'stopped', 'stop_kind'] as const) delete c[key];
   await setReady(c);
   const found = itsEnd(c.audit_advice ?? '', NOTE_CHARS);
   (c.review ??= []).push(instead === undefined ? `${advised}还有审核提的意见没有改掉，照样测试执行（${found}）` : `${instead}，改用${advised}测试执行，审核提的意见没有改掉（${found}）`);
@@ -1740,13 +1616,6 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
   const first = c.first_findings; delete c.first_findings;
   if (refused && !planRefused(applied)) return rejected(`场景保真审计没有做完，审核交回的结果不能用：${refused}`, `The scenario fidelity audit gave no usable verdict: ${findings}`, 'audit_unfinished');
   if (refused) {
-    const unsure = await reviewZoneVerdicts(audits);
-    if (state.judge === 'jev' && unsure.length && !afterAudit && (c.audits ?? 0) === 0) {
-      const kept = (name: string) => join(audits, name.replace(/\.verdict\.json$/, '.jev-review.json'));
-      for (const name of unsure) await rename(join(audits, name), kept(name));
-      (c.review ??= []).push(`Jev 对${planName(c)}的判断只作参考，改由通用大模型审核`);
-      return auditDue(c);
-    }
     // An audit that names what the plan changed is new evidence for the writer, who never saw it: one rewrite in a round, with that reason and the plan as it was handed
     // in. It is no repeat of a failed task (decision 388). Of 59 plans sent back in an earlier compile 38 held after one rewrite. A plan sent back after that ends
     // the round for the case (reopen).
@@ -1773,19 +1642,8 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
   return setReady(c);
 }
 
-async function finishWaiting(state: PipelineState, g: Gates, actions: Action[]): Promise<void> {
-  for (const row of state.cases) {
-    if (!row.pending || row.deferred_record) continue;
-    if (row.judge_gate && row.stage === 'writing') {
-      const action = await resumeSavedJudge(state, row, g);
-      if (action) actions.push(action);
-    } else {
-      // States written by an earlier pack may contain a pending gate. Preserve its actual reason without
-      // reissuing a model call, checking the same record again, or repeating a hand-in.
-      stop(row, row.pending);
-    }
-  }
-}
+/** States written by an earlier pack may contain a pending gate. Its actual reason is kept, and no model call is made again, no record is checked again and no hand-in is repeated. */
+function finishWaiting(state: PipelineState): void { for (const row of state.cases) if (row.pending && !row.deferred_record) stop(row, row.pending); }
 
 // The places are given stage by stage (decisions 264 and 396): a free place goes to a due blind audit, then to a case that waits for its recomposition, then to one that waits for a writer. The audits
 // of what does not run in this round come last (passed_before): under a new pack 61 of them were due at once, and eight writers waited behind them.
@@ -1949,7 +1807,7 @@ export async function next(state: PipelineState, finished: string, g: Gates, def
   if (expected === 'auditing') await g.save?.();
   if (defer) return summary(state, actions);
   if (grouped) { await flushRecomposed(state, g, actions, takenAlong); recomposeRefused(state); }
-  await finishWaiting(state, g, actions);
+  finishWaiting(state);
   await promoteAccepted(state, g);
   await fill(state, g, actions, undefined, takenAlong);
   return summary(state, actions);
@@ -1968,7 +1826,7 @@ export async function resume(state: PipelineState, g: Gates, meanwhile = false):
   await handInAgain(state, g);
   await flushRecomposed(state, g, fresh);
   recomposeRefused(state);
-  await finishWaiting(state, g, fresh);
+  finishWaiting(state);
   await promoteAccepted(state, g);
   await fill(state, g, fresh);
   if (meanwhile) return summary(state, fresh);
@@ -1978,31 +1836,6 @@ export async function resume(state: PipelineState, g: Gates, meanwhile = false):
   // A launch that ended while the plan of a writer was judged left it as one file. That writer is called again, and finds the texts beside the plan as its task says.
   for (const c of running) if (c.stage === 'writing' && isPlanIr(await readJson(join('cases', c.k, 'plan', `${c.plan.index}.json`)).catch(() => null))) await giveBackDraft(state, c).catch(() => null);
   return summary(state, running.map(c => c.action!));
-}
-
-async function savedJudgePlan(state: PipelineState, c: CaseState): Promise<NonNullable<CaseState['judge_gate']> | null> {
-  const gate = c.judge_gate;
-  if (!gate || gate.plan_run !== state.plan_run || !['commands', 'fidelity'].includes(gate.stage)) return null;
-  const bytes = await writerBytes(writerFile(c)).catch(() => null);
-  if (!bytes || digestOf(bytes) !== gate.plan_sha256) return null;
-  return gate;
-}
-/** An explicit new workflow launch goes on from the failed service gate of the kept plan, not from a writer. */
-export async function resumeJudge(state: PipelineState, which: string): Promise<Step> {
-  const key = which.trim(), c = state.cases.find(row => row.k === key || row.autoid === key || row.plan.item === key);
-  if (!c || c.stage !== 'stopped' || c.stop_kind !== 'judge_refused') throw new CallFailure('invalid_parameters', `--case 收到 ${which}，没有对应的判定服务停下记录`, '只允许因判定服务停下的条目编号');
-  c.stage = 'writing';
-  c.pending = '复核本次原稿未完成的判定关口';
-  delete c.stopped;
-  delete c.stop_kind;
-  return summary(state, []);
-}
-async function resumeSavedJudge(state: PipelineState, c: CaseState, g: Gates): Promise<Action | null> {
-  const gate = await savedJudgePlan(state, c);
-  delete c.pending;
-  // Another plan, or another run, than the one that waits at the gate: it goes through all its checks as one that was just handed in. Refused, it kept every start from going on.
-  if (!gate) { delete c.judge_gate; return writeEnded(state, c, g, true); }
-  return checkJudgment(state, c, g, gate.stage, gate.plan_sha256);
 }
 
 /** `english`, of a plan that the Hub refused: the same for its next writer (tools/open-merge.ts). */
@@ -3812,7 +3645,6 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (judged) c.carry = note!; else delete c.audit_note;
     if (c.stage !== 'ready') { delete c.ready_sha256; delete c.action; }
     delete c.pending;
-    delete c.judge_gate;
     // The Hub may judge a batch as a whole now: it is taken apart again only where it does not.
     delete c.part; delete c.record_asked;
     delete c.hand_in;
@@ -4147,7 +3979,7 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
 }
 
 /** The steps of the flow that a stop names. Before a compile is opened, and between two of them, it says where the compile stands. */
-const STOP_STEPS: ReadonlySet<unknown> = new Set(['open_compile', 'download_and_init', 'set_aside', 'renew', 'rebook', 'write_cases', 'reopen_stopped', 'reopen_refused', 'reopen_waiting', 'resume_judge', 'merge_step', 'take_apart', 'run_whole', 'wait_returns', 'residue_check', 'handle_unsent', 'relaunch_resubmit', 'analyze_and_rework', 'deliver']);
+const STOP_STEPS: ReadonlySet<unknown> = new Set(['open_compile', 'download_and_init', 'set_aside', 'renew', 'rebook', 'write_cases', 'reopen_stopped', 'reopen_refused', 'reopen_waiting', 'merge_step', 'take_apart', 'run_whole', 'wait_returns', 'residue_check', 'handle_unsent', 'relaunch_resubmit', 'analyze_and_rework', 'deliver']);
 
 export interface ActiveRemoteJob { run: string; job: string; items: string[] }
 type BookingJson = { run: string; state: Settled['state']; asked?: boolean; reason?: string };
@@ -4439,8 +4271,7 @@ export async function positionOf(root: { state: string; open: string; recomposeD
   return forAnalysts(current, paths.state);
 }
 
-// The three stdin lines are read by position (token, Plumb key, Jev key): a blank line stays a line, so a key that expands to
-// nothing is "no key" and does not move the next one up.
+/** By position: a blank line stays a line. */
 export async function readStdinLines(): Promise<string[]> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
@@ -4456,7 +4287,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
   const serviceState = async (a: Record<string, string>) => {
     const token = hubToken((await readStdin())[0]);
     const state = judgedByModel(withWidth((await readJson(a.state!)) as PipelineState));
-    return { state, gates: { run: tools, hub: a.hub!, token, jevKey: '', start: starts, save: () => saveState(a.state!, state), now, notes, until: now() + (command === 'renew' || state.cases.some((c) => c.after_record?.taken) ? ALONG_MS : WORK_MS) } };
+    return { state, gates: { run: tools, hub: a.hub!, token, start: starts, save: () => saveState(a.state!, state), now, notes, until: now() + (command === 'renew' || state.cases.some((c) => c.after_record?.taken) ? ALONG_MS : WORK_MS) } };
   };
   const decodeJson = (raw: string, what: string) => {
     try { return JSON.parse(Buffer.from(raw, 'base64').toString('utf8')) as unknown; }
@@ -4508,11 +4339,6 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const a = parseCliOptions(rest, { state: true, case: true, reason: true, english: false }, "pipeline.ts stop-case --state <文件> --case <序号> --reason '<Hub 拒收事实>' [--english <给编写子代理的英文，base64>]") as Record<string, string>;
       const state = withWidth((await readJson(a.state)) as PipelineState);
       return reply(a.state, state, await withSettled(state, stopCase(state, a.case, a.reason, a.english === undefined ? undefined : Buffer.from(a.english, 'base64').toString('utf8'))));
-    }
-    if (command === 'resume-judge') {
-      const a = parseCliOptions(rest, { state: true, case: true }, 'pipeline.ts resume-judge --state <文件> --case <序号>') as Record<string, string>;
-      const state = withWidth((await readJson(a.state)) as PipelineState);
-      return reply(a.state, state, await resumeJudge(state, a.case));
     }
     if (command === 'rework') {
       const a = parseCliOptions(rest, { state: true, open: true, returns: true, notes: false, hub: true }, "pipeline.ts rework --state <文件> --open <这一轮的 open-compile 文件> --returns <测试执行回传目录> [--notes <失败分析目录>] --hub <MCP地址>") as Record<string, string>;

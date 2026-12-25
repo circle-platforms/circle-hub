@@ -168,40 +168,6 @@ export function isSegmentScoped(execution: ReturnType<typeof executionFacts>, au
   return false;
 }
 
-function candidateCommandPath(knowledge: BriefKnowledge, candidate: { command: string; path: string }): string | null {
-  if (candidate.path) {
-    const c = canonicalPath(candidate.path);
-    if (within(c, COMMANDS)) return c;
-  }
-  return commandPath(knowledge, candidate.command);
-}
-
-function filterGlobalOnlyPlumbCandidates(
-  plumb: PlumbBriefCandidates,
-  policy: BriefPolicy | null,
-  knowledge: BriefKnowledge,
-): PlumbBriefCandidates {
-  if (!policyForGlobalCheck(policy)) return plumb;
-  return {
-    ...plumb,
-    steps: plumb.steps.map((step) => {
-      const candidates = step.candidates.filter((c) => {
-        const p = candidateCommandPath(knowledge, c);
-        return !p || !isGlobalOnlyInBrief(policy, knowledge, p);
-      });
-      const selectedPath = step.selected ? candidateCommandPath(knowledge, step.selected) : null;
-      const selectedFiltered = Boolean(selectedPath && isGlobalOnlyInBrief(policy, knowledge, selectedPath));
-      const selected = selectedFiltered ? null : step.selected;
-      return {
-        ...step,
-        selected,
-        candidates,
-        ...(selectedFiltered ? { none_selected: candidates.length === 0 ? true : step.none_selected } : {}),
-      };
-    }),
-  };
-}
-
 /** The access levels of a command node's signatures when the product declares configuration levels and every signature states a level
  * outside them: such a command leaves no configuration behind. Null otherwise. */
 function levelsOutsideConfiguration(policy: BriefPolicy, node: BriefNode): string[] | null {
@@ -379,11 +345,10 @@ function collectKnowledgeSets(
   recomposition: Record<string, unknown>,
   record: Record<string, unknown>,
   knowledge: BriefKnowledge,
-  extraLines: readonly string[] = [],
 ): { commands: string[]; others: string[]; missing: string[] } {
   const named = new Set<string>(referencedPaths(recomposition, knowledge.root));
   const topWords = new Set((knowledge.nodes.get(COMMANDS)?.children ?? []).map((c) => c.name));
-  const candidates: string[] = [...extraLines];
+  const candidates: string[] = [];
   for (const { row } of adaptationRows(record)) {
     for (const line of textList(row.commands)) if (line.trim()) candidates.push(line);
   }
@@ -811,14 +776,6 @@ export interface CompileBriefAtom {
   quote_ref: string;
 }
 
-export interface PlumbBriefCandidateStep {
-  step_index: number; step_text: string; recalled_count: number;
-  selected: { command: string; path: string; definition: string } | null;
-  none_selected: boolean; review_required: boolean; rejected: boolean; note?: string;
-  candidates: Array<{ command: string; path: string; summary: string }>;
-}
-export interface PlumbBriefCandidates { status: 'unconfirmed'; decided_by: 'model'; model_version: string | null; source_file?: string; steps: PlumbBriefCandidateStep[] }
-
 interface BriefAdaptationPart {
   atom: string; path: string; action: string; adapted_text?: string;
   commands: string[]; command_refs?: string[]; equivalence_reason: string; equivalence_refs: string[];
@@ -843,7 +800,7 @@ export interface CompileBriefV1 {
       runner_cleanup?: { source: string; sha256: string; objects: string[]; rule_count: number; order?: RunnerCleanup['order'] };
       named_commands: Array<{ path: string; words: string; node_block: string[]; parameters: BriefParameter[]; parameter_bounds?: string[]; value_domains?: Array<{ parameter: string; reference: string; row: string }>; inverse: { kind: 'paired_sibling' | 'prefix_rule' | 'read_only' | 'not_configuration' | 'runner_cleanup' | 'none_declared'; detail: string; node_block: string[] }; read_only_forms: Array<{ prefix: string; node_block: string[] }>; sibling_syntaxes: { parent_path: string; where: string; total: number; shown: string[]; truncated: number } }>;
       referenced_other_nodes: Array<{ path: string; where: string; included: boolean; node_block: string[] }>;
-      missing_paths: string[]; plumb_candidates?: PlumbBriefCandidates;
+      missing_paths: string[];
     };
     prerequisites: { status: 'extracted' | 'partial_recompose_only' | 'none_declared_or_found_in_recompose' | 'recompose_states_unreadable'; from_recompose_states: BriefPrecondition[]; from_product_catalog: string[]; ancestor_command_hints: string[]; manual_scan_required: boolean; scan_reason: string };
     bed_facts: { bed_name: string | null; facts_status: 'extracted_from_frozen_manifest' | 'manifest_unavailable'; segments: BedFacts['segments']; listeners: BedFacts['listeners']; blind: BedFacts['blind']; backends: BedFacts['backends']; unknowns: BedFacts['unknowns']; trigger_types: string[]; forbidden_combinations: string[];
@@ -966,7 +923,6 @@ export interface BuildCompileBriefInput {
   unrecordedAttribution?: PriorAttributionItem | null;
   scopeRulings?: ReadonlyArray<{target: string; ruling: string}>;
   scopeRulingsSource?: string;
-  plumbCandidates?: PlumbBriefCandidates;
   priorDeviceHistory?: CompileBriefV1['prior_device_history'];
   createdAt?: string;
 }
@@ -1030,14 +986,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
   });
 
   const policy = input.policy;
-  const filteredPlumbCandidates = segmentScoped && input.plumbCandidates
-    ? filterGlobalOnlyPlumbCandidates(input.plumbCandidates, policy, input.knowledge)
-    : input.plumbCandidates;
-  const extraCommands = (filteredPlumbCandidates?.steps ?? []).flatMap((s) => [
-    ...(s.selected?.command ? [s.selected.command] : []),
-    ...s.candidates.map((c) => c.command),
-  ]);
-  const collected = collectKnowledgeSets(recomposition!, record, input.knowledge, extraCommands);
+  const collected = collectKnowledgeSets(recomposition!, record, input.knowledge);
   const commands = segmentScoped
     ? collected.commands.filter((path) => !isGlobalOnlyInBrief(policy, input.knowledge, path))
     : collected.commands;
@@ -1188,7 +1137,6 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         named_commands: namedCommands,
         referenced_other_nodes: referencedOtherNodes,
         missing_paths: missing.map((p) => decodeURI(p)),
-        ...(filteredPlumbCandidates ? { plumb_candidates: filteredPlumbCandidates } : {}),
       },
       prerequisites: prerequisitesBlock,
       bed_facts: {
@@ -1333,10 +1281,6 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
     const includedOthers = (Array.isArray(cmdManual.referenced_other_nodes) ? cmdManual.referenced_other_nodes : []).filter((n) => isRecord(n) && n.included === true);
     if (includedOthers.length > QUOTED_BLOCKS) problems.push(`referenced_other_nodes included count exceeds ${QUOTED_BLOCKS}`);
     for (const n of includedOthers) if (isRecord(n) && Array.isArray(n.node_block) && Buffer.byteLength(n.node_block.join('\n')) > QUOTED_BYTES) problems.push(`referenced_other_nodes block exceeds ${QUOTED_BYTES} bytes`);
-    if (cmdManual.plumb_candidates !== undefined) {
-      const pc = isRecord(cmdManual.plumb_candidates) ? cmdManual.plumb_candidates : null;
-      if (!pc || (pc.status !== 'unconfirmed' && pc.status !== '未确认') || (pc.decided_by !== 'model' && pc.decided_by !== '模型') || !Array.isArray(pc.steps)) problems.push('commands_and_manual.plumb_candidates requires status=unconfirmed, decided_by=model, and steps[]');
-    }
   }
 
   const prereqs = isRecord(materials.prerequisites) ? materials.prerequisites : null;
@@ -1633,20 +1577,6 @@ export function renderCompileBriefMd(brief: CompileBriefV1): string {
   for (const cmd of materials.commands_and_manual.named_commands) {
     out.push('', `### ${cmd.words}`, ...cmd.node_block, ...commandExtrasLines(cmd));
     out.push(`Undo (${cmd.inverse.kind}: ${cmd.inverse.detail}):`, ...cmd.inverse.node_block);
-  }
-
-  const pc = materials.commands_and_manual.plumb_candidates;
-  if (pc && pc.steps.length > 0) {
-    out.push(
-      '',
-      `## Plumb pre-selected command candidates (status: ${pc.status}, decided_by: ${pc.decided_by}${pc.model_version ? `, model: ${pc.model_version}` : ''})`,
-      'Candidates below are unconfirmed retrieval hints only; verify syntax and parameter specs against the locked command tree and manual before authoring.',
-    );
-    for (const st of pc.steps) {
-      const sel = st.selected ? `${st.selected.command} (${st.selected.path})` : (st.none_selected ? 'none' : 'none');
-      const warn = st.rejected ? ' [rejected]' : st.review_required ? ' [review required: Plumb choice in review band]' : '';
-      out.push(`- Step ${st.step_index} (${st.step_text}): candidate \`${sel}\`${warn}${st.selected?.definition ? `; syntax: ${st.selected.definition.split('\n')[0]}` : ''}`);
-    }
   }
 
   if (materials.bed_facts.plan_envelope) out.push('', PLAN_SHELL_HEADING, '', ...planShellLines(materials.bed_facts.plan_envelope, materials.original_case.atoms.map((atom) => ({ reference: atom.quote_ref, text: atom.text })), materials.bed_facts.bed_name));

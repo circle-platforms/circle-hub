@@ -43,8 +43,7 @@
       "%HUB_TOKEN%"
     ],
     "answer": [],
-    "stop-case": [],
-    "resume-judge": []
+    "stop-case": []
   },
   "options": [
     {

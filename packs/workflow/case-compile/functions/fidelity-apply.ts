@@ -1,7 +1,6 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fidelityJudgmentProblems, isFidelityBrief, embedFidelity, type FidelityRow } from './fidelity.ts';
-import { verdictForWriter } from './fidelity-bind.ts';
 import { englishFact, isRecord, type BothTexts } from './text.ts';
 import { briefFile, planCases, verdictFile } from './fidelity-brief.ts';
 import { parsedPlanFile } from '../tools/submit-plans.ts';
@@ -50,12 +49,11 @@ export async function applyFidelityBriefs(input: { run: string; plans: string; b
     const count = (verdictName: string) => judged.rows.filter((row) => row.verdict === verdictName).length;
     merged.push({ file, preserved: count('preserved'), changed: count('changed'), unrealized: count('unrealized') });
     for (const row of judged.rows) rows.push({ file, n: row.n, verdict: row.verdict, step_indices: row.step_indices, rationale: row.rationale });
-    const told = fidelityJudgmentProblems(brief, verdictForWriter(verdict)).problems;
-    for (const [n, problem] of judged.problems.entries()) {
-      const english = told[n]?.english ?? `The audit did not accept the plan at ${problem.pointer}`;
+    for (const problem of judged.problems) {
+      const english = problem.english ?? `The audit did not accept the plan at ${problem.pointer}`;
       // A step judged preserved without the plan steps that carry it out is a gap of the verdict. Nobody judged the plan wrong there, and its writer has nothing to change.
       if (problem.code === 'author_step_unbound') note('未知', `${problem.message}；下一步由独立模型重新写出检查结果`, english);
-      else note('未确认', `${problem.message}；判断错误，原因编写模型的问题，下一步由编写模型修改这条自动化用例，再交给独立模型检查。决定者模型`, english, told[n]?.advice);
+      else note('未确认', `${problem.message}；判断错误，原因编写模型的问题，下一步由编写模型修改这条自动化用例，再交给独立模型检查。决定者模型`, english, problem.advice);
     }
   }
   return { ready: attention.length === 0, merged, attention, skipped, rows };

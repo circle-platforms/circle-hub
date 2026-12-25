@@ -22,7 +22,7 @@ import { namedCases } from '../functions/round-position.ts';
 import { parseManifest } from '../functions/manifest.ts';
 
 export const DEFAULT_DOCS = { contract: 'doc:doc:runner-contract', inventory: 'doc:doc:bed-topology', profile: 'doc:doc:runtime-profile' } as const;
-const CALL_TIMEOUT_MS = 180_000, PLUMB_KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/;
+const CALL_TIMEOUT_MS = 180_000;
 type CompileDocuments = Record<'contract' | 'inventory' | 'profile', string>;
 const USAGE = "open-compile.ts --hub <MCP地址> --subject <脑图外部标识或 src: 引用> --out <新文件> [--schedule <首个创建运行记录>] [--product <产品>] [--build <构建>] [--booking <test-bed 预订号>] [--install-run <装构建运行号>] [--booking-acquired yes] [--version <版本线>] [--autoid <autoid>] [--scope <范围文件>] [--exclude <autoid,...>] [--contract <doc:doc:名字>] [--inventory <doc:doc:名字>] [--profile <doc:doc:名字>] [--recompose-run <重组运行编号> --recompose-record <rec:引用> [--previous-plan <同次编译的脚本编写运行号>]] [--spec <规格书绑定 JSON 文件>] [--judge model]";
 const compact = <T extends Record<string, unknown>>(obj: T) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<T>;
@@ -77,7 +77,6 @@ export interface ToolAnswer { failed: boolean; text: string; envelope: Record<st
 export type CallTool = (name: string, args: Record<string, unknown>) => Promise<ToolAnswer>;
 export type ReadRun = (runId: string) => Promise<Record<string, unknown> | null>;
 type ReadInputs = (runId: string, workflow?: string) => Promise<Record<string, unknown> | null>;
-export interface PlumbJudge { url: string; key: string }
 export interface OpenOptions { subject: string; source?: string; product?: string; build?: string; booking?: string; bookingFallback?: boolean; installRun?: string; version?: string; autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; previousPlan?: string; spec?: SpecBinding[];
   /** The plan run of all cases that are to stand in one workbook (openVolume of tools/pipeline.ts): the plan run that it comes after. */
   whole?: string;
@@ -291,7 +290,7 @@ export async function releaseBooking(call: CallTool, run: string, inventory: str
 }
 const readStdinRaw = async (): Promise<string[]> => { const chunks: Buffer[] = []; for await (const c of process.stdin) chunks.push(c as Buffer); return Buffer.concat(chunks).toString('utf8').split(/\r?\n/).map((l) => l.trim()); };
 export const readStdinLines = async (): Promise<string[]> => (await readStdinRaw()).filter(Boolean);
-// The three stdin lines are read by position (token, Plumb key, Jev key): a blank line stays a line, so an empty key does not move the next one up.
+/** By position: a blank line stays a line. */
 export async function readStdinByPosition(): Promise<string[]> { const lines = await readStdinRaw(); if (lines.at(-1) === '') lines.pop(); return lines; }
 
 function installedVersion(skillsRoot: string, pack: string): string | null {
@@ -309,20 +308,7 @@ const listFailure = (answer: ToolAnswer) => {
   const err = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors.find(isRecord) : undefined;
   return ofKind(failureOfRefusal(answer.envelope?.errors), new BookingRefusal(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : err?.code === 'SOURCE_READ_FAILED' && err.path === '/booking/run' ? 'invalid_parameters' : 'temporarily_unavailable', String(err?.message ?? '未能读取当前账户预订的工作流文档'), String(err?.fix ?? '请检查预订编号和工作流分配')));
 };
-// A judging service needs its configured inputs (Plumb's address and key on line 2, Jev's key on line 3), decision 262: whether it answers is found where a judgment is asked of it, and how it
-// reports its own state is its own business. Until 2026-12-18 a compile also asked Plumb for its status and read the model list of the answer: Plumb 0.6.0 reported a
-// ready service in other fields, and no compile with the default judge could be opened.
-export function plumbProblems(plumb: { url?: string; key?: string }): string[] {
-  const missing = [
-    ...(!plumb.key?.trim() || PLUMB_KEY_PLACEHOLDER.test(plumb.key) ? ['缺密钥 PLUMB_API_KEY'] : []),
-    ...(!plumb.url?.trim() || PLUMB_KEY_PLACEHOLDER.test(plumb.url) ? ['缺地址 PLUMB_URL'] : []),
-  ];
-  return missing.length ? [`Plumb 模型未配置（${missing.join('、')}）`] : [];
-}
-/** What of the settings of a judge is missing first, for people. */
-export const missingSetting = (judge: 'plumb' | 'jev', plumb?: { url?: string; key?: string }): Failure => ({ kind: 'key_missing', key: judge === 'jev' ? 'JEV_API_KEY' : !plumb?.key?.trim() || PLUMB_KEY_PLACEHOLDER.test(plumb.key) ? 'PLUMB_API_KEY' : 'PLUMB_URL' });
-export const jevProblems = (jev: { key: string }): string[] => (jev.key === '' || PLUMB_KEY_PLACEHOLDER.test(jev.key) ? ['Jev 服务未配置（缺密钥 JEV_API_KEY）；向管理员申请并保存为客户端密钥 JEV_API_KEY 后重跑'] : []);
-async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }): Promise<void> {
+async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot: string): Promise<void> {
   const workflow: string[] = [], kinds: Failure[] = [];
   for (const pack of ['recompose', 'case-compile']) {
     const pub = packs.find((row) => row.id === pack);
@@ -334,9 +320,7 @@ async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot:
     else if (local !== pub.version) workflow.push(`本机 ${pack} skill 是 ${local}，Hub 发布的是 ${String(pub.version)}；下一步：重装 ${String(pub.version)} 再开编译`);
     if (local !== pub.version) kinds.push({ kind: 'skill_other', workflow: pack, needed: String(pub.version), ...(local === null ? {} : { version: local }) });
   }
-  const plumbCheck = plumb ? plumbProblems(plumb) : [], jevCheck = jev ? jevProblems(jev) : [], problems = [...workflow, ...plumbCheck, ...jevCheck];
-  if (!problems.length) return;
-  throw ofKind(kinds[0] ?? missingSetting(plumbCheck.length ? 'plumb' : 'jev', plumb), new NotReady(problems.join('；另：'), workflow.length ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_CONFIG, workflow.length ? 'not_ready' : 'missing_key'));
+  if (workflow.length) throw ofKind(kinds[0]!, new NotReady(workflow.join('；另：'), SYSEXITS.EX_UNAVAILABLE, 'not_ready'));
 }
 function bookingDocuments(value: unknown, options: Partial<OpenOptions>, bookingRun?: Record<string, unknown> | null, environments: readonly string[] = []): CompileDocuments {
   if (value === undefined) {
@@ -636,7 +620,7 @@ export async function roundBookingOf(input: { hub: string; bearer: string; open:
   return roundBooking(hubTools(origin, input.bearer), input.open, input.booking, hubRunReader(origin, input.bearer), hubInputsReader(origin, input.bearer));
 }
 
-export async function resolveCompileContext(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun: ReadRun = async () => null): Promise<{ installation?: InstallReceipt; booking: string; product?: string; build: string; version?: string; documents: CompileDocuments; undecided?: string[]; unread?: string }> {
+export async function resolveCompileContext(call: CallTool, options: OpenOptions, skillsRoot: string, readRun: ReadRun = async () => null): Promise<{ installation?: InstallReceipt; booking: string; product?: string; build: string; version?: string; documents: CompileDocuments; undecided?: string[]; unread?: string }> {
   const pickActiveBooking = async (): Promise<string> => {
     const overview = await call('list_task_packs', {});
     if (overview.failed) throw listFailure(overview);
@@ -673,7 +657,7 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
   let installation: InstallReceipt | undefined, unread: string | undefined;
   try { ({ installation, unread } = await checkTargetBuild(call, options, booking, listedAnswer, readContextRun)); }
   catch (cause) { throw new BuildNotReady(booking, cause); }
-  await checkReadiness(packs, skillsRoot, plumb, jev);
+  await checkReadiness(packs, skillsRoot);
   if (options.autoid !== undefined && (options.scope !== undefined || options.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
   const docOptions = fellBack ? { ...options, contract: undefined, inventory: undefined, profile: undefined } : options;
   const needsRun = docOptions.build === undefined || (docOptions.inventory === undefined && Array.isArray(listedAnswer.envelope?.booking_documents) && !(isRecord(listedAnswer.envelope.booking_documents[0]) && typeof listedAnswer.envelope.booking_documents[0].manifest === 'string'));
@@ -820,8 +804,8 @@ async function planPredecessor(options: OpenOptions, booking: string, readRun?: 
   }
   return previous;
 }
-export async function openCompile(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun?: ReadRun, wait?: WaitOptions): Promise<Opened> {
-  const context = await resolveCompileContext(call, options, skillsRoot, plumb, jev, readRun);
+export async function openCompile(call: CallTool, options: OpenOptions, skillsRoot: string, readRun?: ReadRun, wait?: WaitOptions): Promise<Opened> {
+  const context = await resolveCompileContext(call, options, skillsRoot, readRun);
   const { booking, build, version, documents, undecided } = context;
   const predecessor = await planPredecessor(options, booking, readRun);
   const startRun = startRunWaiting(call, wait);
@@ -911,7 +895,7 @@ export async function openCompileToFile(input: { hub: string; bearer: string; ju
     readSuccessors: connect === hubTools ? async (id: string) => JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(id)}/successors`, input.bearer)).toString('utf8')) : undefined,
     readJobs: connect === hubTools ? async (id: string) => JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(id)}/jobs`, input.bearer)).toString('utf8')) : undefined,
   }) as OpenOptions;
-  const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, undefined, undefined, reader, wait);
+  const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, reader, wait);
   // Against a Hub the batches have to be the Hub's: a compile that guessed them would merge other batches than the Hub judges, and find out after every case is written.
   if (connect === hubTools && !opened.batchesRead) throw ofKind({ kind: 'hub_failed' }, new NotReady(`脚本编写运行 ${opened.planRun} 已经开出，但读不到它的记录，不知道这些用例分几批，创建运行记录没有写。重跑本工具`, SYSEXITS.EX_UNAVAILABLE));
   const bookingAcquired = Boolean(input.bookingAcquired) && (input.booking === undefined || opened.booking === input.booking);
@@ -1229,7 +1213,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     // The Hub is still reading: the payload is the last line, as for a decision. Nothing was written to --out, so the same command can be run again.
     if (error instanceof OpenWait) { process.stdout.write(`暂时不可用：${error.message}\n${JSON.stringify(error.payload)}\n`); return error.exitCode; }
     const words = error instanceof NotReady ? error.message : `创建运行工具出错：${error instanceof Error ? error.message : String(error)}`;
-    // A refusal that has a registered kind (not_ready: a workflow is not assigned or installed in the version the Hub publishes; missing_key: a judge's key is missing) says it in a last structured line,
+    // A refusal that has a registered kind (not_ready: a workflow is not assigned or installed in the version the Hub publishes) says it in a last structured line,
     // for a caller that decides on the kind and not on the words. What the flow tells people goes by the line before it (functions/failure.ts).
     if (error instanceof NotReady && error.code) {
       process.stdout.write(`无法编译：${words}\n${kind}${JSON.stringify({ schema: 'open-compile-error@1', code: error.code, message: error.message })}\n`);

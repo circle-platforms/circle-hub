@@ -48,7 +48,6 @@ import {
 import { isRecord, parseCliOptions } from '../functions/text.ts';
 import {
   buildSingleCaseStructuredBrief,
-  loadPlumbCandidates,
   loadPriorDeviceHistory,
   executorFactsOf,
   loadRunStructuredContext,
@@ -708,8 +707,6 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
         ? 'rework_device'
         : 'initial';
     const idx = inferItemIndex(briefPath, options.itemPath, siblingItem);
-    const siblingItemId = isRecord(siblingItem) && typeof siblingItem.id === 'string' ? siblingItem.id : undefined;
-    const plumbCandidates = await loadPlumbCandidates(runCtx.directory, idx, siblingItemId);
     const siblingAutoid = isRecord(siblingItem) && isRecord(siblingItem.fields) && typeof siblingItem.fields.autoid === 'string' ? siblingItem.fields.autoid : '';
     const priorDeviceHistory = await loadPriorDeviceHistory(runCtx.directory, siblingAutoid, cwd.canonical);
     const built = buildSingleCaseStructuredBrief({
@@ -721,7 +718,6 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       ...(options.roundLimit === undefined ? {} : { roundLimit: parseRoundNumber(options.roundLimit) }),
       mode: inferredMode,
       targetPlanPath: outPath,
-      ...(plumbCandidates ? { plumbCandidates } : {}),
       ...(priorRounds ? { priorRounds } : {}),
       ...(unrecordedAttribution ? { unrecordedAttribution } : {}),
     });

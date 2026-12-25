@@ -17,7 +17,6 @@ export const meta = {
     'node */tools/pipeline.ts next *',
     'node */tools/pipeline.ts collect *',
     'node */tools/pipeline.ts stop-case *',
-    'node */tools/pipeline.ts resume-judge *',
     'node */tools/pipeline.ts rework *',
     'node */tools/pipeline.ts apart *',
     'node */tools/pipeline.ts whole *',
@@ -207,8 +206,6 @@ const TOLD = {
   record_unreadable: () => ['工作目录里的编译记录读不出来', null, '请换一个新的工作目录重新编译。'],
   pack_changed: () => ['编译过程中，本机的用例编译工作流更新了', null],
   workbook_full: () => ['有一份 Excel 放不下要放进去的用例', null, '请把脑图拆成几份，分别编译。'],
-  judge_down: ({ judge }) => [judge + ' 现在不能用，写好的自动化用例都保留着', '请等 ' + judge + ' 恢复'],
-  judge_denied: ({ judge }) => [judge + ' 没有接受这次请求，写好的自动化用例都保留着', '请检查 ' + judge + ' 的密钥和证书设置'],
   model_silent: ({ n }) => ['模型服务没有回答（连续 ' + n + ' 个子代理）', '请等模型服务恢复'],
   case_silent: ({ about }) => [about + '没有得到回答，没有别的用例可以继续', LATER],
   analyses_silent: ({ n, what = '失败分析' }) => [n + ' 条用例的' + what + '都没有得到回答', '请等模型服务恢复'],
@@ -977,7 +974,7 @@ async function assembleScopes(pos) {
 /** Where the compile stood, by the step that pipeline.ts stop names. */
 const STOOD = {
   before_opening: '创建运行之前', opened: '创建运行以后', writing: '用例重组和脚本编写', written: '脚本编写完成以后',
-  open_compile: '创建运行', download_and_init: '创建运行', set_aside: '创建运行', renew: '创建运行', rebook: '创建运行', write_cases: '用例重组和脚本编写', reopen_stopped: '脚本编写', reopen_refused: '脚本编写', reopen_waiting: '脚本编写', resume_judge: '审核',
+  open_compile: '创建运行', download_and_init: '创建运行', set_aside: '创建运行', renew: '创建运行', rebook: '创建运行', write_cases: '用例重组和脚本编写', reopen_stopped: '脚本编写', reopen_refused: '脚本编写', reopen_waiting: '脚本编写',
   merge_step: '脚本合并', take_apart: '脚本合并', run_whole: '脚本合并', wait_returns: '测试执行', residue_check: '测试执行', handle_unsent: '测试执行', relaunch_resubmit: '测试执行', analyze_and_rework: '失败分析', deliver: '交付',
 }
 const onDevices = ({ active_remote_jobs: active = [], lost_remote_jobs: lost, active_remote_jobs_unknown: unread }) => (active.length ? '设备上还有 ' + active.length + ' 个测试执行没有做完。它们结束以后再启动一次编译，会取回结果并继续。'
@@ -1044,11 +1041,11 @@ const EDGES = {
   load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round', inputs_changed: 'set_aside', pack_changed: 'renew' },
   set_aside: NEXT_SELF, renew: NEXT_SELF, rebook: NEXT_SELF,
   open_compile: { opened: 'load_position' }, download_and_init: { initialized: 'load_position' },
-  route_round: { rebook: 'rebook', pack_changed: 'renew', write_cases: 'write_cases', resume_judge: 'resume_judge', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', take_apart: 'take_apart', reopen_waiting: 'reopen_waiting', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', run_whole: 'run_whole', deliver: 'deliver' },
-  write_cases: NEXT_SELF, resume_judge: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, take_apart: NEXT_SELF, reopen_waiting: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, run_whole: NEXT_SELF, deliver: NEXT_SELF,
+  route_round: { rebook: 'rebook', pack_changed: 'renew', write_cases: 'write_cases', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', take_apart: 'take_apart', reopen_waiting: 'reopen_waiting', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', relaunch_resubmit: 'relaunch_resubmit', analyze_and_rework: 'analyze_and_rework', run_whole: 'run_whole', deliver: 'deliver' },
+  write_cases: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, take_apart: NEXT_SELF, reopen_waiting: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, relaunch_resubmit: NEXT_SELF, analyze_and_rework: NEXT_SELF, run_whole: NEXT_SELF, deliver: NEXT_SELF,
 }
 /** What needs no booking of the devices, as what is due: the results of a run that is out are fetched by its number, and the delivery reads what is there. */
-const WITHOUT_BOOKING = new Set(['resume_judge', 'wait_returns', 'deliver'])
+const WITHOUT_BOOKING = new Set(['wait_returns', 'deliver'])
 /** What people read of a step that has nothing of its own to say. */
 const NO_WORDS = '正在继续编译'
 /** What people read when a step of the graph begins. A step that does several things, or waits, says them itself and has none here (''), and null leaves the line that is there. */
@@ -1059,7 +1056,6 @@ const DOING = {
   open_compile: () => '正在创建运行：读取脑图、手册和测试环境',
   download_and_init: () => '正在下载测试用例和手册',
   write_cases: () => '', merge_step: () => '', wait_returns: () => '', residue_check: () => '', handle_unsent: () => '',
-  resume_judge: (g) => '正在继续检查上次没有检查完的 ' + g.resumeJudge.length + ' 条自动化用例',
   reopen_stopped: () => '正在为剩下的用例创建运行', reopen_refused: () => '正在为剩下的用例创建运行',
   take_apart: ({ pos }) => '正在安排' + bookOf(pos.state) + '的下一步：Hub 没有给出检查结论',
   reopen_waiting: () => '正在为先放下的用例创建运行', rebook: () => '正在改用新的测试环境预订',
@@ -1107,7 +1103,7 @@ async function compile() {
   if (ctx.stop) return stopCompile()
   phase('创建运行')
   begin('正在检查工作目录里已有的进度')
-  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, goesOn: false, along: 0, changed: [], resumeJudge: [], waitingAsked: false, takenUp: new Set(), booking: null, newer: [], compare: false, unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 } }
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, goesOn: false, along: 0, changed: [], waitingAsked: false, takenUp: new Set(), booking: null, newer: [], compare: false, unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 } }
   /** The folder of the plans of a merge: the one it was begun with, or a new one with the plans that are ready now. `meanwhile`: others are still written. */
   async function plansFor(g, s, meanwhile = false) {
     const resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
@@ -1164,17 +1160,7 @@ async function compile() {
   /** What is due now, by what the files say. */
   async function dueNow(g) {
     const s = g.pos.state
-    if (g.resumeJudge.length) return { event: 'resume_judge' }
     if (s.counts.unfinished > 0) return { event: 'write_cases' }
-    const refusedJudge = s.stopped.find(r => r.kind === 'judge_refused')
-    if (refusedJudge) {
-      // The judge's refusal is a failed call, independent of the plan. A later launch tries the gates of the kept plan again.
-      await saveCheckpoint(g.cp); g.dirty = false
-      // The step that the compile stands at is what the stop is told with.
-      atStep = 'resume_judge'
-      const { code, reason } = refusedJudge, denied = ['permission_denied', 'jev_key_refused', 'jev_key_unusable'].includes(code)
-      throw stopOf(code === undefined || code === 'temporarily_unavailable' ? 'judge_down' : denied ? 'judge_denied' : 'fault', { facts: { judge: s.judge === 'jev' ? 'Jev' : 'Plumb' }, detail: 'The judge gave no verdict on a finished plan: ' + clip(reason, 800) })
-    }
     // A batch that went to the devices while others were written is seen to its end first: in a run opened anew its cases would run once more.
     const out = !s.returns.done && (s.merge.run !== null || s.merge.started !== undefined)
     // What passed before a renewal does not run in this round. The run for delivery has it in its workbook, and verifies it there.
@@ -1229,7 +1215,6 @@ async function compile() {
       if (!g.pos.opened.exists) return { event: 'need_open' }
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
-      if (first) g.resumeJudge = s.stopped.filter(r => r.kind === 'judge_refused' && r.resume_judge === true).map(r => r.k)
       const mark = JSON.stringify([s.plan_run, s.booking, s.counts, s.merge, s.returns, s.volume, s.whole, s.notes, s.stopped, s.unjudged, s.waiting, g.cp.relaunch_resubmits, g.cp.stopped_unsent, g.cp.unsent_tries, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
       if (mark === g.lastMark) throw stopOf('fault', { detail: 'The last step (' + g.cp.node + ') changed nothing in ' + ctx.state + ', and the flow would take it again.' })
       g.lastMark = mark; return { event: 'route' }
@@ -1326,11 +1311,6 @@ async function compile() {
       if (out === null) throw stop
       const told = stop instanceof Stop ? stop.result : unexpected(stop).result
       throw new Stop({ ...told, reason: told.reason + out + '。' })
-    },
-    async resume_judge(g) {
-      for (const k of g.resumeJudge) await pipeline('resume-judge --state ' + q(ctx.state) + ' --case ' + q(k), '正在继续检查 ' + k + ' 号的自动化用例')
-      g.resumeJudge = []
-      return { event: 'next' }
     },
     async reopen_stopped(g) { const s = g.pos.state; sayCame(await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), REOPEN, s.judge)); return { event: 'next' } },
     async reopen_refused(g) { const s = g.pos.state; sayCame(await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), REOPEN, s.judge)); return { event: 'next' } },

@@ -165,7 +165,7 @@ export const call = (session = 'sess-case-compile') => ({
 });
 
 /** Publishes one repository skill pack as it is, so that the case-compile pack, which embeds a module of it, can be published (embeds.skill_missing). */
-async function publishRepositorySkill(registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal, id: 'judge-tools' | 'plumb' | 'jev-judge' | 'case-fidelity' | 'failure-attribution'): Promise<void> {
+async function publishRepositorySkill(registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal, id: 'case-fidelity' | 'failure-attribution'): Promise<void> {
   const temp = await temporaryDirectory(`hub-${id}-skill-`);
   try {
     await records.authorizations.grantPublishRight(admin, admin.id, '显式合成技能发布夹具');
@@ -189,9 +189,6 @@ async function publishRepositorySkill(registry: PackRegistry, records: Pick<Test
     await temp.remove();
   }
 }
-export const publishJudgeToolsSkill = (registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal): Promise<void> => publishRepositorySkill(registry, records, admin, 'judge-tools');
-export const publishPlumbSkill = (registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal): Promise<void> => publishRepositorySkill(registry, records, admin, 'plumb');
-export const publishJevSkill = (registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal): Promise<void> => publishRepositorySkill(registry, records, admin, 'jev-judge');
 export const publishCaseFidelitySkill = (registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal): Promise<void> => publishRepositorySkill(registry, records, admin, 'case-fidelity');
 export const publishFailureAttributionSkill = (registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal): Promise<void> => publishRepositorySkill(registry, records, admin, 'failure-attribution');
 
@@ -209,9 +206,6 @@ export async function openHub(postgres: TemporaryPostgres, options: { knowledge?
     const parsers=await installMindmapFixture(registry,kit,admin);
     await installWorkbookFixture(registry,kit,admin);
     await publishEmbeddedSkills(registry,kit,admin);
-    await publishJudgeToolsSkill(registry,kit,admin);
-    await publishPlumbSkill(registry,kit,admin);
-    await publishJevSkill(registry,kit,admin);
     await publishCaseFidelitySkill(registry,kit,admin);
     await publishFailureAttributionSkill(registry,kit,admin);
     // case-compile depends on these two (the subagents its flow dispatches come from them): a run starts only where they are installed.

@@ -165,7 +165,6 @@ test('a batch can go to the devices while others are written: one whose cases ar
   assert.deepEqual(can({ 4: { stage: 'stopped', stopped: '合成' }, 5: { passed_before: 'returns-0' }, 6: writing }), [[1, [], []], [2, [autoid(4), autoid(5)], []]], 'a case that stopped and one that passed before do not run with their batch');
   assert.deepEqual(can({ 2: writing, 6: writing }), [[1, [autoid(2)], ['02']], [2, [], []]]);
   assert.deepEqual([can({ 1: writing, 2: writing, 6: writing }), can({ 2: writing, 6: { stage: 'queued' } }), can({ 2: { stage: 'auditing', audit_waits: true }, 6: writing })].map((rows) => rows.map(([batch]) => batch)), [[2], [2], [2]], 'one case of three is not most of them, and as long as a case waits for its turn the others may');
-  assert.deepEqual(can({ 4: { stage: 'stopped', stopped: '合成', stop_kind: 'judge_refused' }, 6: writing }).map(([batch]) => batch), [1], 'a case that the next launch asks a judge about again');
   assert.deepEqual(settledBatches(cases({ 6: writing }), { ...open, batches: [{ batch: 1, total: 1, cases: Array.from({ length: 7 }, (_, n) => autoid(n)) }] }), [], 'a compile of one batch');
 
   const merged = (directory: string, run: string, extra: Record<string, unknown> = {}) => { mkdirSync(directory); writeFileSync(join(directory, 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: PLAN, merge_run: run, workbook: 'src:x', xlsx: 'x', items: 1, ...extra })); };
@@ -366,11 +365,3 @@ test('a multi-batch round advances past a batch that stays not_dispatched after 
 });
 
 
-test('only a judge stop that kept its gate checkpoint offers a safe explicit resume', async () => {
-  world({ cases: [
-    c(0, { stage: 'stopped', stopped: '合成：连接未建立', stop_kind: 'judge_refused', judge_gate: { stage: 'commands', plan_run: PLAN, plan_sha256: 'a'.repeat(64) } }),
-    c(1, { stage: 'stopped', stopped: 'Plumb 没有接受这次调用，计划没有改：合成旧记录' }),
-  ] });
-  const stopped = (await ask()).state!.stopped;
-  assert.deepEqual(stopped.map(row => [row.kind, row.resume_judge]), [['judge_refused', true], ['judge_refused', false]]);
-});

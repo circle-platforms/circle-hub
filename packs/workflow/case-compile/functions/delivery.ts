@@ -13,7 +13,6 @@ import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, plainSentence, readableSentence, RECOR
 import { lineSaid, printedLines } from './failure-packet.ts';
 import type { DeliveryDisposition, EffectOutcome } from '../../../../contracts/generated/vocabulary.ts';
 import { labelOf, isAttribution, isVerdict, type Attribution, type Verdict } from './generated/vocabulary.ts';
-import { FIDELITY_MAX_EST_TOKENS } from './generated/skills/case-fidelity/fidelity-audit/render.ts';
 import {
   anomalyCodeForAttribution,
   AttributionCallError,
@@ -555,42 +554,25 @@ export function loginsOfEnvironment(record: unknown, submission: unknown, id: st
   const kept = logins(planned), goes = (scheme: string): boolean => planned.some((text) => text.toLowerCase().includes(`${scheme}://`));
   return [...new Set(logins(actions.flatMap((action) => (typeof action.text === 'string' ? [action.text] : []))).filter(({ scheme, account }) => goes(scheme) && !kept.some((one) => one.scheme === scheme && one.account === account)).map(({ account }) => account))];
 }
-/** Who judged the command checks and the scenario audits of the compile: since 3.46.0 the model alone. A report that an earlier version wrote can name another. */
-export type JudgeMode = 'plumb' | 'jev' | 'model';
-export const JUDGE_LINES: Record<JudgeMode, string> = {
-  plumb: '判断方式：Plumb',
-  jev: '判断方式：Jev（TypeSafe 的线上判断服务；测试用例的步骤、写出的命令和手册片段发给了 TypeSafe；结论是模型的判断，未经确认，逐条进复核）',
-  model: '判断方式：通用大模型（命令验证只做命令树的程序检查，场景保真由独立审核判断）',
-};
-/** Who judged whether a plan keeps what its author asked for: the judge the compile was opened with, or the independent blind audit. A step the judge decided carries its record in the plan. */
-export type FidelityJudges = Record<string, 'judge' | 'blind'>;
+/** Who judged the command checks and the scenario audits of the compile: since 3.46.0 the model alone. */
+export type JudgeMode = 'model';
+/** The line of a report that says who judged. */
+export const JUDGE_LINE = '判断方式：通用大模型（命令验证只做命令树的程序检查，场景保真由独立审核判断）';
 function fidelityOf(submission: unknown, id: string): Record<string, unknown> | undefined {
   const entry = isRecord(submission) && Array.isArray(submission.items) ? submission.items.find((row) => isRecord(row) && row.item === id) : undefined;
   const plan = isRecord(entry) && isRecord(entry.slots) && Array.isArray(entry.slots.plan) ? entry.slots.plan[0] : undefined;
   return isRecord(plan) && isRecord(plan.data) && isRecord(plan.data.fidelity) ? plan.data.fidelity : undefined;
 }
-export function fidelityJudgeOf(submission: unknown, id: string): 'judge' | 'blind' | null {
-  const judged = fidelityOf(submission, id)?.steps, steps = Array.isArray(judged) ? judged.filter(isRecord) : [];
-  return steps.length === 0 ? null : steps.every((step) => isRecord(step.model_judgment)) ? 'judge' : 'blind';
-}
 /**
  * What the auditor of the plan of a case wrote for people: what came of the audit, and what nothing in the plan checks. Every audit has it, and no field of it says whether something is left unchecked, so it is given whole. None where a judge of
- * an earlier version had the audit: then the program made it from the answers.
+ * an earlier version had the audit, which left its record in every step: then the program made it from the answers.
  */
 export function auditSaidOf(submission: unknown, id: string): string | undefined {
-  const said = fidelityJudgeOf(submission, id) === 'blind' ? fidelityOf(submission, id)!.disclosure : undefined;
+  const fidelity = fidelityOf(submission, id), steps = Array.isArray(fidelity?.steps) ? fidelity.steps.filter(isRecord) : [], said = steps.some((step) => !isRecord(step.model_judgment)) ? fidelity!.disclosure : undefined;
   return typeof said === 'string' && said.trim() ? said.trim() : undefined;
 }
 /** Names of the form that an auditor fills in, as people know them. `changed` is not among them: it can be a word of an output that he quotes. */
 const AUDIT_WORDS: Readonly<Record<string, string>> = { preserved: '保留', unrealized: '没有落实', branch_notes: '分支上的说明' };
-/** The line of a report that says who judged. A compile opened with a judge gives it only the cases it can take, so how many it did judge is counted from the plans and not taken from how the compile was opened. */
-export function judgeLine(mode: JudgeMode, judges: FidelityJudges = {}): string {
-  const by = Object.values(judges), blind = by.filter((who) => who === 'blind').length;
-  if (mode === 'model' || blind === 0) return JUDGE_LINES[mode];
-  const name = mode === 'plumb' ? 'Plumb' : 'Jev', own = by.length - blind;
-  const share = `场景保真（自动化用例测的是不是作者要测的）：${own ? `${own} 条由 ${name} 判断，${blind} 条` : `${blind} 条全部`}由独立审核（通用大模型）判断${mode === 'plumb' ? `。Plumb 只收题面不超过 ${FIDELITY_MAX_EST_TOKENS} token 的用例，超过的和它拿不准的都交独立审核` : ''}`;
-  return mode === 'plumb' ? `判断方式：命令验证由 Plumb 判断。${share}` : `${JUDGE_LINES[mode]}。${share}`;
-}
 export function openedJudge(record: unknown): JudgeMode {
   if (!isRecord(record) || record.schema !== 'open-compile@1') failCall('invalid_parameters', '--open 不是 open-compile.ts 写的创建运行记录（没有 schema open-compile@1）', '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不手改');
   // An earlier version opened the compile for Plumb (no field) or Jev. The model has audited its plans since.
@@ -617,7 +599,6 @@ export interface ReportInput {
   name: string; generatedAt: string; build: string | null;
   judge?: JudgeMode;
   /** By case, who judged the scenario fidelity of the plan that was used last. */
-  fidelityJudges?: FidelityJudges;
   assembly: Assembly; notes: Notes; originals: Record<string, Original>; excluded: string[];
   artifacts?: string[];
   /** executed: workbooks in which cases that did not pass were executed last: those of managed cases, for a managed workbook is never put together from parts, and those of cases that have not run since the pack changed. */
@@ -863,7 +844,7 @@ function failedBeforeLines(input: ReportInput): string[] {
 function trustLines(input: ReportInput): string[] {
   const { rewritten, unmet, all } = toReview(input);
   return [
-    ...(input.judge === 'jev' ? ['自动化用例有没有测到作者要测的内容，由外部的 TypeSafe 服务（Jev）判断，没有经过人工确认；测试用例的步骤、写出的命令和手册片段发给了它。'] : input.judge ? ['自动化用例检查什么、有没有测到作者要测的内容，由模型决定，没有经过人工确认。'] : []),
+    ...(input.judge ? ['自动化用例检查什么、有没有测到作者要测的内容，由模型决定，没有经过人工确认。'] : []),
     ...(input.passAudit?.markers === null && input.assembly.cases.some((outcome) => outcome.history.length) ? ['设备输出里可能有没被发现的执行失败提示：这套测试环境没有登记要检查哪些提示。'] : []),
     ...(rewritten.length ? [`${rewritten.length} 条通过的用例，步骤和作者写的不完全一样：模型改了写法或取值，或者换成了测试环境的地址和账号。`] : []),
     ...(unmet.length ? [`${unmet.length} 条通过的用例，有前提条件没有在测试环境里核实。`] : []),

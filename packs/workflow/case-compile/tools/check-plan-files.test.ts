@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { runCheckPlan } from './check-plan.ts';
 import { next, type Gates, type PipelineState, type RunTool } from './pipeline.ts';
-import { runCmdVerifyPlumb } from '../functions/cmd-verify-plumb.ts';
+import { checkCommandTree } from '../functions/command-tree-steps.ts';
 import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
 import { buildFidelityBriefs } from '../functions/fidelity-brief.ts';
 import { generateWorkbook } from '../functions/generate.ts';
@@ -126,20 +126,20 @@ test('a file beside the plan that nothing in it names any more is told, and is n
 
 // The program adds steps to the plan it sends, and the auditor reads that one. The file of the writer has the draft, which was read as no plan at all: no compile ever had this line.
 test('what an audit sends back names the steps by the numbers they have in the file of the writer', () => inWork(async ({ put }) => {
-  const run: RunTool = async (_skill, tool, args) => tool === 'check-plan.ts' ? runCheckPlan(args) : tool === 'cmd-verify-plumb.ts' ? runCmdVerifyPlumb(args, { stdinText: '' })
+  const run: RunTool = async (_skill, tool, args) => tool === 'check-plan.ts' ? runCheckPlan(args) : tool === 'command-tree.ts' ? { code: 0, stderr: '', stdout: JSON.stringify(await checkCommandTree({ plans: FOLDER, run: 'plan-run' })) }
     : { code: 0, stderr: '', stdout: JSON.stringify(tool === 'fidelity-apply.ts' ? { ready: false, attention: [{ file: '00.json', state: '未确认', message: '合成：退回', english: 'step 6 passes on any answer, and step 1 shows nothing' }], rows: [] } : {}) };
   await put(BESIDE, FILES);
   const state: PipelineState = { schema: 'compile-pipeline@1', width: 1, model: 'synthetic-model', recompose_run: 'run_r', plan_run: 'run_synthetic', recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', judge: 'model',
     cases: [{ k: '00', autoid: 'SYN-BLOCK-1', title: '合成', recompose: { index: '00', item: 'n/r00' }, plan: { index: '00', item: 'synthetic-case' }, stage: 'writing', attempts: { recompose: 1, write: 1 }, record_accepted: true }] };
   const c = state.cases[0]!, told = /step 6 passes on any answer, and step 1 shows nothing\nIts numbers are those of the plan as it was sent: 6 is step 4 of your file\.$/;
-  await next(state, '编写 00', { run, hub: '', token: '', jevKey: '' } satisfies Gates);
+  await next(state, '编写 00', { run, hub: '', token: '' } satisfies Gates);
   assert.match(c.carry!, told);
   // A renewal takes the finished plan along as it was sent. Its writer gets the draft again, which has the numbers of a draft.
   const sent = await resolvePlanWithRunDir(structuredClone(WHOLE) as unknown as Parameters<typeof resolvePlanWithRunDir>[0], 'plan-run');
   assert.ok(sent.ok);
   await put(sent.value);
   Object.assign(c, { stage: 'auditing', audits: 2, first_findings: 'step 6 passes on any answer, and step 1 shows nothing', carry: undefined, audit_note: undefined, audit_rewrite: undefined });
-  await next(state, '审计 00', { run, hub: '', token: '', jevKey: '' } satisfies Gates);
+  await next(state, '审计 00', { run, hub: '', token: '' } satisfies Gates);
   assert.match(c.audit_note!, told);
 }));
 
@@ -147,7 +147,7 @@ test('the workbook of a plan that was written with files is that of the same pla
   const run: RunTool = async (_skill, tool, args) => {
     const of = (name: string) => args[args.indexOf(name) + 1]!, ok = (value: unknown) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
     if (tool === 'check-plan.ts') return runCheckPlan(args);
-    if (tool === 'cmd-verify-plumb.ts') return runCmdVerifyPlumb(args, { stdinText: '' });
+    if (tool === 'command-tree.ts') return ok(await checkCommandTree({ plans: of('--plans'), run: of('--run') }));
     if (tool === 'fidelity-brief.ts') return ok(await buildFidelityBriefs({ run: of('--run'), plans: of('--plans'), out: of('--out') }));
     assert.equal(tool, 'fidelity-apply.ts');
     return ok(await applyFidelityBriefs({ run: of('--run'), plans: of('--plans'), briefs: of('--briefs') }));
@@ -155,7 +155,7 @@ test('the workbook of a plan that was written with files is that of the same pla
   const made = async (): Promise<{ ready: unknown; workbook: Uint8Array }> => {
     const state: PipelineState = { schema: 'compile-pipeline@1', width: 1, model: 'synthetic-model', recompose_run: 'run_r', plan_run: 'run_synthetic', recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', judge: 'model',
       cases: [{ k: '00', autoid: 'SYN-BLOCK-1', title: '合成', recompose: { index: '00', item: 'n/r00' }, plan: { index: '00', item: 'synthetic-case' }, stage: 'writing', attempts: { recompose: 1, write: 1 }, record_accepted: true }] };
-    await next(state, '编写 00', { run, hub: '', token: '', jevKey: '' } satisfies Gates);
+    await next(state, '编写 00', { run, hub: '', token: '' } satisfies Gates);
     assert.equal(state.cases[0]!.stage, 'ready', state.cases[0]!.stopped ?? state.cases[0]!.carry);
     assert.deepEqual(await readdir(FOLDER), ['00.json'], 'one file with everything in it');
     const ready: unknown = JSON.parse(await readFile(join('cases', '00', 'ready', '00.json'), 'utf8')), sent = await resolvePlanWithRunDir(ready, 'plan-run');

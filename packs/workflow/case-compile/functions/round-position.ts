@@ -47,19 +47,10 @@ export const UNJUDGED_FILE = 'unjudged.json';
 /** Where a compile that is no longer gone on with is kept, numbered from 1. */
 export const SET_ASIDE_PREFIX = 'previous-compile-';
 
-/** Stops of gates in states saved before the stop kind was recorded. Only the reader of an old state interprets these former heads. */
-const JEV_KEY_STOP = 'Jev 没有接受密钥，计划没有改：';
-const JEV_KEY_LOCAL_STOP = 'Jev 密钥没有通过本地检查，没有发出任何请求，计划没有改：';
-const PLUMB_REFUSED_STOP = 'Plumb 没有接受这次调用，计划没有改：';
-export function judgeRefusedStop(c: { stop_kind?: StopKind; stopped?: string }): boolean {
-  if (c.stop_kind !== undefined) return c.stop_kind === 'judge_refused';
-  return [JEV_KEY_STOP, JEV_KEY_LOCAL_STOP, PLUMB_REFUSED_STOP].some(head => c.stopped?.startsWith(head));
-}
-
 /** What this module reads of a pipeline state; the types of tools/pipeline.ts satisfy it. */
 export interface CaseView {
   k: string; autoid: string; title: string; plan: { index: string; item: string }; recompose?: { item: string }; stage: string;
-  stopped?: string; stop_kind?: StopKind; judge_gate?: { stage: string; plan_run: string; plan_sha256: string; code?: string }; excluded?: string; run_index?: string; device_rounds?: number; review?: string[];
+  stopped?: string; stop_kind?: StopKind; excluded?: string; run_index?: string; device_rounds?: number; review?: string[];
   /** The case is not in the run the compile is at: it passed in the run with these returns. `whole`: its workbook passed as a whole there, and is what is delivered. */
   passed_in?: string; whole?: true;
   /** The batch of the compile the case is in, and the part of it, where the batch was taken apart or its cases run with those of others. */
@@ -90,7 +81,7 @@ export interface CaseView {
   told?: string[];
 }
 export interface StateView {
-  schema: string; width?: number; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
+  schema: string; width?: number; recompose_run: string; plan_run: string; plan_dir: string; open?: string;
   volume?: { n: number; result?: 'passed' | 'failed' }; whole?: WholeRun; whole_aside?: string[]; recomposed_together?: { run: string; record: string; before: string[] }; rounds?: number; plan_history?: Array<{ run: string; dir: string }>; renewed?: number; same_documents?: string[]; cases: CaseView[];
 }
 
@@ -139,7 +130,7 @@ export interface Position {
     job_seconds: number;
     counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back, no writer left one that the checks take, or a call brought no answer: the next round has them again. */ next_round?: number; unfinished: number; /** Whose plan runs again as it is (functions/device-defect.ts). */ runs_again?: number; /** Of the unfinished ones, those whose record was at the Hub when the last command ended (handInCut): the next one asks for its answer again. */ asked_again?: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number; /** Of the excluded ones, those that a renewal takes in again: how they ended is not settled by the device, the manual or the user. */ unsettled?: number };
     device_rounds: number;
-    stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; /** What the judge failed with (PlumbGateErrorCode of functions/plumb-cli.ts). */ code?: string; resume_judge?: boolean }>;
+    stopped: Array<{ k: string; autoid: string; reason: string }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
     attribution_codes: Array<{ code: string; label: string }>;
     /** The cases that are out of the compile, with the reason each was left out. */
@@ -250,7 +241,7 @@ async function outWithCause(state: StateView, c: CaseView): Promise<{ out: LeftO
 /** Whether a case runs in this round: its plan is ready, it is in the run, and it has not passed before a renewal. */
 const runsNow = (c: CaseView): boolean => c.stage === 'ready' && inRun(c) && c.passed_before === undefined;
 const casesOfRow = (rows: ReadonlyArray<Record<string, unknown>>, batch: number): string[] => rows.flatMap((row) => (Number(row.batch) === batch && Array.isArray(row.cases) ? row.cases.map(String) : []));
-/** The batches of a round (its open record) that are settled while others are not. None where the compile is one batch, and none where a judge refused the call for a case: the next launch asks it again. */
+/** The batches of a round (its open record) that are settled while others are not. None where the compile is one batch. */
 export function settledBatches(cases: readonly CaseView[], open: unknown): SettledBatch[] {
   const listed = isRecord(open) && inBatches(open) && Array.isArray(open.batches) ? open.batches.filter(isRecord) : [];
   if (!listed.length || !cases.some(unfinished)) return [];
@@ -259,7 +250,7 @@ export function settledBatches(cases: readonly CaseView[], open: unknown): Settl
   const last = !cases.some((c) => c.stage === 'queued' || c.stage === 'accepted' || c.stage === 'auditing' && c.audit_waits || c.stage === 'recomposing' && (c.deferred_record !== undefined || c.hand_in !== undefined));
   return listed.flatMap((row) => {
     const ids = Array.isArray(row.cases) ? row.cases.map(String) : [], here = ids.flatMap((id) => byId.get(id) ?? []), run = new Set(here.filter(runsNow).map((c) => c.autoid)), late = here.filter(unfinished);
-    return !run.size || late.length > 0 && (!last || run.size < 2 * late.length) || here.some((c) => c.stage === 'stopped' && judgeRefusedStop(c)) ? [] : [{ batch: Number(row.batch), without: ids.filter((id) => !run.has(id)), unwritten: late.map((c) => c.k) }];
+    return !run.size || late.length > 0 && (!last || run.size < 2 * late.length) ? [] : [{ batch: Number(row.batch), without: ids.filter((id) => !run.has(id)), unwritten: late.map((c) => c.k) }];
   });
 }
 
@@ -759,7 +750,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       job_seconds: limit,
       counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(runsAgain ? { runs_again: runsAgain } : {}), ...(state.cases.some(handInCut) ? { asked_again: state.cases.filter(handInCut).length } : {}), ...(leftOver ? { left_over: leftOver } : {}), ...(unsettled ? { unsettled } : {}) },
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
-      stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, ...(c.judge_gate?.code === undefined ? {} : { code: c.judge_gate.code }), resume_judge: c.judge_gate !== undefined } : {}) })),
+      stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '' })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),
       // Where nothing can be delivered, no report says why a case is out.
       ...(nothing === undefined ? { excluded: out.map(leftOut) } : { excluded: nothing.map((one) => one.out), undelivered: [`${countsSaid(0, nothing.map((one) => one.row))}。`, ...listLines(nothing.map((one) => one.row))] }),

@@ -52,7 +52,7 @@ const batchPlanRunOf = (n: number, width = 2): string => 'run_01batchplanbatchpl
 function kindOf(command: string): string {
   const [tool, sub] = commandOf(command).split(' ');
   if (tool !== 'pipeline.ts') return tool === 'download-returns.ts' || tool === 'open-merge.ts' ? tool : 'reads';
-  return ['resume', 'next', 'stop-case'].includes(sub!) ? 'state' : ['init', 'resume-judge', 'rework', 'apart', 'whole', 'reopen', 'renew', 'rebook', 'set-aside', 'finish-scope'].includes(sub!) ? 'alone' : sub === 'checkpoint' ? sub : 'reads';
+  return ['resume', 'next', 'stop-case'].includes(sub!) ? 'state' : ['init', 'rework', 'apart', 'whole', 'reopen', 'renew', 'rebook', 'set-aside', 'finish-scope'].includes(sub!) ? 'alone' : sub === 'checkpoint' ? sub : 'reads';
 }
 
 /** A downloaded plan run of `count` cases that a writer's draft is checked against. */
@@ -163,7 +163,7 @@ export async function makeWorld(options: Options = {}) {
   const running: string[] = [];
   const wordsOf = (line: string): string[] => [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
   const at = (words: string[], name: string): string | undefined => { const i = words.indexOf(name); return i < 0 ? undefined : words[i + 1]; };
-  const expand = (word: string): string => (word === '%HUB_URL%' ? (options.hubUrl ?? 'http://127.0.0.1:9/mcp') : word === '%PLUMB_URL%' ? 'https://127.0.0.1:9' : word);
+  const expand = (word: string): string => (word === '%HUB_URL%' ? (options.hubUrl ?? 'http://127.0.0.1:9/mcp') : word);
   const allAutoids = Array.from({ length: count }, (_, n) => autoidOf(n));
   const batchSize = options.batchSize ?? 64;
   const totalBatches = Math.max(1, Math.ceil(allAutoids.length / batchSize));
@@ -223,8 +223,6 @@ export async function makeWorld(options: Options = {}) {
     const word = (name: string) => at(args, name)!;
     pipelineCalls.push(skill + '/' + tool + ' ' + args.join(' '));
     now += options.takes?.(tool, args) ?? 0;
-    // Neither service is there, and no key of theirs: whatever asks one of them fails.
-    assert.ok(tool !== 'fidelity-plumb.ts' && tool !== 'cmd-select-plumb.ts' && (tool !== 'cmd-verify-plumb.ts' || args.includes('--tree-only')) && !args.includes('--plumb') && !args.includes('--key-stdin'), 'a service that judges is asked: ' + tool + ' ' + args.join(' '));
     const gated = options.gate?.(tool, args);
     if (gated) return gated;
     if (tool === 'task-brief.ts') return ok('派发提示 ' + word('--role') + ' ' + word('--case'));
