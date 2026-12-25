@@ -153,8 +153,8 @@ const CAME = {
   rebooked: () => '原来的测试环境预订已经到期或者释放，改用新的预订',
   renewed: (f) => (f.recompose
     ? '手册、命令树或用例重组工作流已更新：' + (f.taken ?? 0) + ' 条用例沿用重组结果并重新检查，其中 ' + (f.plans ?? 0) + ' 条的自动化用例也沿用' + (f.recomposed_again ? '；' + f.recomposed_again + ' 条重新做用例重组' : '')
-    : (f.environment ? '测试环境的设备清单已更新：' : '编译工作流已更新：') + (f.carried ?? 0) + ' 条写好的自动化用例沿用并重新检查' + (f.audited_again ? '，其中 ' + f.audited_again + ' 条重新审核' : ''))
-    + (f.passed_before ? '；' + f.passed_before + ' 条以前已经通过，交付前再执行一次' : '') + (f.back ? '；以前停下或没有放进编译的 ' + f.back + ' 条重新加入' : '') + (f.corrected ? '，其中' + some(f.corrected) + ' 引用的手册原文已经改了，不再等决定' : '')
+    : (f.environment ? '测试环境的设备清单已更新：' : '编译工作流已更新：') + (f.carried ?? 0) + ' 条写好的自动化用例沿用' + (f.audited_again && f.audited_again === f.carried ? '，重新检查和审核' : '并重新检查' + (f.audited_again ? '，其中 ' + f.audited_again + ' 条重新审核' : '')))
+    + (f.passed_before ? '；' + (f.recompose ? f.passed_before + ' 条以前' : f.passed_before === f.carried ? '以前都' : '其中 ' + f.passed_before + ' 条以前') + '已经通过，交付前再执行一次' : '') + (f.back ? '；以前停下或没有放进编译的 ' + f.back + ' 条重新加入' : '') + (f.corrected ? '，其中' + some(f.corrected) + ' 引用的手册原文已经改了，不再等决定' : '')
     + (f.checks_now ? '，其中' + some(f.checks_now) + ' 需要的检查执行器现在有了' : '') + (f.withdrawn ? '，其中' + some(f.withdrawn) + ' 您不再认定是设备的缺陷' : '') + (f.undecided ? '；' + f.undecided.n + ' 条等作者或您决定，不再编写（' + some(f.undecided) + '）' : '')
     + (f.unsupported ? '；' + f.unsupported.n + ' 条设备不支持，手册或规格书也这样写明，不再编写（' + some(f.unsupported) + '）' : '') + (f.ruled ? '；' + f.ruled.n + ' 条您已认定是设备的缺陷，不再重新编写（' + some(f.ruled) + '）' : '')
     + (f.lacking ? '；' + f.lacking.n + ' 条需要执行器还没有的检查，不再编写（' + some(f.lacking) + '）' : '') + (f.to_write ? '；' + f.to_write + ' 条要编写' + (f.rewritten ? '，其中 ' + f.rewritten + ' 条按上次的设备输出和分析重新编写' : '') : ''),

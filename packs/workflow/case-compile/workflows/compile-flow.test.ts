@@ -2080,6 +2080,21 @@ test('a case whose round ends with a plan that the checks refuse is written agai
   assert.deepEqual((done.excluded as Array<{ kind?: string; reason: string }>).map((row) => [row.kind, row.reason]), [['plan_refused', '写好的自动化用例没有通过检查']]);
 });
 
+// Matrix row 615. On 2026-12-25 a renewal told people that 0 plans went along, 143 of them to be audited again, and that 143 had passed before.
+test('the line on a renewal counts each plan that goes along once: how many there are, how many of them are audited again and how many had passed', async () => {
+  const lineOf = async (audited: readonly number[], more: (updated: () => boolean) => Options = () => ({})): Promise<string> => {
+    let updated = false;
+    const w = await makeWorld({ cases: 3, inputs: () => (updated ? { changed: ['pack'] } : undefined), stripped: (autoid) => updated && audited.some((n) => autoidOf(n) === autoid), ...more(() => updated) });
+    await w.run(startArgs());
+    updated = true; const mark = w.logs.length;
+    assert.equal((await w.run(startArgs())).status, 'done', w.logs.join('\n'));
+    return /编译工作流已更新：([^。]*)/.exec(w.logs.slice(mark).join('\n'))![1]!;
+  };
+  assert.deepEqual([await lineOf([]), await lineOf([1]), await lineOf([0, 1, 2])], ['3 条写好的自动化用例沿用并重新检查；以前都已经通过，交付前再执行一次', '3 条写好的自动化用例沿用并重新检查，其中 1 条重新审核；以前都已经通过，交付前再执行一次', '3 条写好的自动化用例沿用，重新检查和审核；以前都已经通过，交付前再执行一次']);
+  // The first launch ended when one batch of three had passed.
+  assert.equal(await lineOf([], (updated) => ({ batchSize: 1, intercept: (tool, argv) => (tool === 'open-merge.ts' && argv[argv.indexOf('--batch') + 1] === '2' && !updated() ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：合成' } : undefined) })), '3 条写好的自动化用例沿用并重新检查；其中 1 条以前已经通过，交付前再执行一次');
+});
+
 // Matrix row 162: a compile that is renewed while the failures of its last round wait for their analysis would send its writers off without it, although their task names one.
 test('a pack published anew while a round is half back: what failed in the batch that is back is analysed before the compile goes on', async () => {
   let refusing = true;

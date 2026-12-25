@@ -2133,9 +2133,9 @@ function recordedExclude(open: Record<string, unknown>): string[] {
 
 /**
  * passed: the cases whose plan passed on the device as it is, where the state no longer says so. handedIn: the cases whose plan no audit has read to an end. They are judged whatever the carry found; one
- * that is among `cases` too has its plan carried first.
+ * that is among `cases` too has its plan carried first. `along`: those whose plan goes along, and `audited` those of them whose plan is audited again.
  */
-async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: Carried, g: Gates, actions: Action[], passed: ReadonlySet<CaseState> = new Set(), handedIn: readonly CaseState[] = []): Promise<{ carried: string[]; regated: number }> {
+async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: Carried, g: Gates, actions: Action[], passed: ReadonlySet<CaseState> = new Set(), handedIn: readonly CaseState[] = []): Promise<{ carried: string[]; regated: number; along: CaseState[]; audited: CaseState[] }> {
   const carried: string[] = [], regate: CaseState[] = [...handedIn];
   for (const c of cases) {
     const row = carriedBy.get(c.autoid);
@@ -2163,7 +2163,9 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
       c.carry = `Your plan was ${handedIn.includes(c) ? 'handed in' : 'ready'}, and the checks as they are now send it back: change what is named and keep the rest. The checks: ${c.carry}`;
     }
   }
-  return { carried, regated: regate.length };
+  // A plan that the checks send back is none that goes along. An audit that still holds leaves no folder behind it (stillReleased), and one that is made again does.
+  const along = [...new Set([...cases, ...handedIn])].filter((c) => c.stage === 'ready' || c.stage === 'auditing');
+  return { carried, regated: regate.length, along, audited: along.filter((c) => regate.includes(c) && existsSync(join('cases', c.k, 'audit'))) };
 }
 
 const exclude = (c: CaseState, why: string) => {
@@ -3534,7 +3536,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (isRecord(now)) { state.device_reads ??= await deviceReadsOf(opened.planDir, now); state.host_reads ??= await hostReadsOf(opened.planDir, now); }
   }
   const actions: Action[] = [];
-  const { carried, regated } = tree ? { carried: [], regated: 0 } : await takeCarried(state, members, carriedBy, g, actions, passed, handedIn);
+  const { along, audited } = tree ? { along: [], audited: [] } : await takeCarried(state, members, carriedBy, g, actions, passed, handedIn);
   if (tree && records) await takeRecordsAlong(state, records, new Map([...members.map((c) => [c, 'ready'] as const), ...handedIn.map((c) => [c, 'handed_in'] as const)]), stale, passed, trees, tree, g, actions);
   const taken = state.cases.filter((c) => c.after_record?.taken), plansTaken = taken.filter((c) => c.after_record?.plan).length;
   // Of the records the compile had, those that a recomposer makes again. The one of a case that stays out is not among them, whatever became of it (waitOutside).
@@ -3544,7 +3546,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const step = summary(state, actions), at = (...stages: Stage[]): number => state.cases.filter((c) => stages.includes(c.stage) && !c.after_record?.plan).length, toWrite = at('queued', 'recomposing', 'accepted', 'writing');
   const resting = state.cases.filter((c) => c.passed_before !== undefined).length, stillLacking = lacking.filter((c) => staysOut.has(c));
   return { ...step, ...brought('renewed', {
-    ...(opened.recompose ? { recompose: true, taken: taken.length, plans: plansTaken, recomposed_again: anew } : { ...(otherPack ? {} : { environment: true }), carried: carried.length, audited_again: regated }), passed_before: resting, back: back.length,
+    ...(opened.recompose ? { recompose: true, taken: taken.length, plans: plansTaken, recomposed_again: anew } : { ...(otherPack ? {} : { environment: true }), carried: along.length, audited_again: audited.length }), passed_before: tree ? resting : along.filter((c) => c.passed_before !== undefined).length, back: back.length,
     corrected: some(corrected), checks_now: some(checkedNow), withdrawn: some([...withdrawn]), undecided: some(toAsk), unsupported: some(refusedNow), ruled: some([...ruledOff.keys()]), lacking: some(stillLacking), to_write: toWrite, rewritten: toWrite ? again.size : 0,
   }) };
 }
