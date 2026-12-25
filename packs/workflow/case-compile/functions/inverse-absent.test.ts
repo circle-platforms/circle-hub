@@ -17,13 +17,13 @@ const withoutInverse=(lines:Parameters<typeof fixture>[0])=>{
 test('a command whose undo the locked tree lacks is not refused, and what is known of its undo is said: that nothing undoes it, or the one that the plan gives',()=>{
  const line='demo pool add one 10',undo='demo poolish add one 1',given=(...lines:Parameters<typeof fixture>[0])=>editSubjectDoc(withoutInverse(lines).input,'contract',doc=>{doc.effects.effect_0.command_scope.push('/commands/demo/poolish');doc.contract_sha256=runtimeDigest(doc);});
  for(const [plan,row,said] of [
-  [given(line),{},'没有东西撤销它，用例结束后留在设备上'],
-  [given(line,cleanup(undo)),{undo,undo_pointer:'/steps/1/args/0'},`用自动化用例自己给出的“${undo}”撤销，程序检查了设备、位置、命令树和对象名，没有检查它是否真的撤销了这条配置`],
+  [given(line),{},'没有东西撤销它，它改动了什么，用例结束后就一直是改动后的样子'],
+  [given(line,cleanup(undo)),{undo,undo_pointer:'/steps/1/args/0'},`用自动化用例自己给出的“${undo}”撤销，程序没有检查它是否真的撤销了这条配置`],
  ] as const){
   assert.ok(checkCommandsKnown(plan).every(value=>value.verdict==='pass'),JSON.stringify(checkCommandsKnown(plan)));
   const [shape]=checkContractShape(plan);
   assert.deepEqual((shape!.data as {undos_of_plan?:unknown}).undos_of_plan,[{pointer:'/steps/0/args/0',object:'widget-seat',line,...row}]);
-  assert.ok(shape!.statement.includes(`；产品没有给出 1 条配置命令的撤销命令：widget-seat 的“${line}”${said}（`),shape!.statement);
+  assert.ok(shape!.statement.includes(`；产品没有给出 1 条配置命令的撤销命令${'undo' in row?'':'，其中 1 条没有东西撤销'}：widget-seat 的“${line}”${said}（`),shape!.statement);
  }
  // Where the product gives the undo, that one is asked for as before, and nothing of the kind is said.
  const [known]=checkContractShape(fixture([line,cleanup('no demo pool add one')]).input);
@@ -50,13 +50,13 @@ test('the rule\'s line is the most specific rule\'s words and the rest of the co
  assert.equal(inverseLine(rules,'demo "unbalanced'),null);
 });
 
-test('the selection reads each rule line with the plan, and all of them or none when they do not fit its limit',()=>{
+test('the selection reads each rule line with the plan, and as many of them as fit its limit',()=>{
  const rules=readCommandPolicy(policy)!;
  assert.deepEqual(inverseLines(rules,['demo pool add one 10']),['no demo pool add one 10']);
  assert.deepEqual(inverseLines(rules,['demo pool add one 10','no demo pool add one 10']),[],'a line the plan already sends is not read twice');
  assert.deepEqual(inverseLines(null,['demo pool add one 10']),[]);
  const many=Array.from({length:70},(_,index)=>`demo pool add n${index} ${index}`);
- assert.deepEqual(inverseLines(rules,many),[]);
+ assert.equal(inverseLines(rules,many).length,128-70);
  assert.equal(inverseLines(rules,many.slice(0,64)).length,64);
 });
 

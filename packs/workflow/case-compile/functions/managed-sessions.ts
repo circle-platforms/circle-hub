@@ -214,7 +214,6 @@ export interface ExecutionContextGapOptions {
   globalOnlyStepIndexes?: ReadonlySet<number>;
   /** The steps that change something with a command that the product runs in the global session alone. */
   globalOnlyChangeIndexes?: ReadonlySet<number>;
-  engineeringReadStepIndexes?: ReadonlySet<number>;
 }
 
 function stepAddressKeys(steps: readonly PlanStep[]): { keys: Set<string>; texts: string[] } {
@@ -331,7 +330,7 @@ function responderMaterialSplitGaps(
 
 export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: VerifiedScope | null | undefined, options?: ExecutionContextGapOptions): AuthorityGap[] {
   if (isPartitionRoute(required)) return legacyPartitionGaps(options?.contract, profile, steps, options?.globalOnlyStepIndexes, options?.globalOnlyChangeIndexes);
-  if (isLegacyGlobalRoute(required)) return legacyGlobalGaps(options?.contract, profile, steps, options?.sourceAtoms, options?.engineeringReadStepIndexes);
+  if (isLegacyGlobalRoute(required)) return legacyGlobalGaps(options?.contract, profile, steps, options?.sourceAtoms);
   const missing = (message: string, english: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, english, verdict: 'inconc' }];
   const unbound = (index: number): AuthorityGap[] => [{ document: 'profile', pointer: '/steps/' + index, message: '这一步设备调用没有对应到作者原动作的执行身份', english: 'the device call is not bound to the execution identity of the original action', verdict: 'fail' }];
   const seatDeviceOf = (object: string): string | undefined => profile.seats.find(seat => seat.object === object)?.device;

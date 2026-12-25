@@ -27,7 +27,7 @@ import { isRecord, markers, readObjectByRef, type Outcome, opened } from './text
 import { parseRuntimeContract, runtimeMethod, type ParsedRuntimeContract, type RuntimeContract } from './runtime-contract.ts';
 import { parseProfile, allowedCall, type ParsedProfile, type RuntimeProfile } from './profile.ts';
 import { parseManifest, addressKey, addressRanges, type ManifestBed, type ParsedManifest } from './manifest.ts';
-import { bedFacts, hostReaches, inBlindSegment, interfacesOf, namesBedNetwork, readAddress, serviceFacts, triggerTypesOf, type LeaseRow } from './bed.ts';
+import { hostReaches, inBlindSegment, interfacesOf, namesBedNetwork, readAddress, runAddresses, serviceFacts, triggerTypesOf, type LeaseRow } from './bed.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
 import { bindArguments, hasBalancedCommandText, hasSingleLineValue, hostProgramLine } from './binding.ts';
 import { readonlyLinuxRefusal } from './readonly-linux.ts';
@@ -155,20 +155,22 @@ function runnerCleanupText(contract: RuntimeContract, covered: readonly RunnerCo
   return `；其中 ${covered.length} 条配置命令由执行器自己清理，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
 }
 /** The commands that the product gives no undo for, each with what undoes it in the plan, or that nothing does. That an undo of the plan really undoes the command is not known here, and is not said to be. */
-function undosOfPlanText(rows: readonly UndoOfPlan[]): string {
+export function undosOfPlanText(rows: readonly UndoOfPlan[]): string {
   if (!rows.length) return '';
-  const how = ({ undo, object_of }: UndoOfPlan): string => (object_of !== undefined ? `用在“${object_of}”建立的对象上，${undo === undefined ? '' : `这个对象用“${undo}”撤销，`}会不会随它一起清掉没有检查` : undo !== undefined ? `用自动化用例自己给出的“${undo}”撤销，程序检查了设备、位置、命令树和对象名，没有检查它是否真的撤销了这条配置` : '没有东西撤销它，用例结束后留在设备上');
-  // What stays on the device stands first, then what a person can still check.
-  const rank = ({ undo, object_of }: UndoOfPlan): number => (object_of !== undefined ? 2 : undo !== undefined ? 1 : 0);
-  const listed = [...rows].sort((a, b) => rank(a) - rank(b)).slice(0, 5).map((row) => `${row.object} 的“${row.line}”${how(row)}`).join('；');
-  return `；产品没有给出 ${rows.length} 条配置命令的撤销命令：${listed}${rows.length > 5 ? ` 等 ${rows.length} 条` : ''}`;
+  const how = ({ undo, object_of, in_partition }: UndoOfPlan): string => (in_partition ? '在执行器为这条用例建的分区里执行，随分区一起清掉'
+    : object_of !== undefined ? `没有单独撤销，它的第一个参数和“${object_of}”的相同；${undo === undefined ? '那条命令撤销以后' : `那条命令用“${undo}”撤销以后`}它是不是跟着没有了，程序没有检查`
+    : undo !== undefined ? `用自动化用例自己给出的“${undo}”撤销，程序没有检查它是否真的撤销了这条配置` : '没有东西撤销它，它改动了什么，用例结束后就一直是改动后的样子');
+  // What stays on the device stands first, each of it, then what a person can still check.
+  const rank = ({ undo, object_of, in_partition }: UndoOfPlan): number => (in_partition ? 3 : object_of !== undefined ? 1 : undo !== undefined ? 2 : 0);
+  const stays = rows.filter((row) => rank(row) === 0).length, shown = Math.max(5, stays), listed = [...rows].sort((a, b) => rank(a) - rank(b)).slice(0, shown).map((row) => `${row.object} 的“${row.line}”${how(row)}`).join('；');
+  return `；产品没有给出 ${rows.length} 条配置命令的撤销命令${stays ? `，其中 ${stays} 条没有东西撤销` : ''}：${listed}${rows.length > shown ? ` 等 ${rows.length} 条` : ''}`;
 }
 /** How device commands are authorised (decision 114): by the locked command tree except the declared destructive commands. */
 function destructiveText(contract: RuntimeContract): string {
   const d = contract.destructive;
   if (!d) return '';
   const parts = [d.exact.length ? `命令 ${d.exact.join('、')}` : '', d.prefixes.length ? `${d.prefixes.join('、')} 及其下的命令` : '', d.segments.length ? `路径里带 ${d.segments.join('、')} 的命令` : ''].filter(Boolean).join('；');
-  return `；设备命令按锁定命令树放行，只拒执行器规则声明的破坏性命令（${d.source}@${d.sha256.slice(0, 12)}，同参考实现的禁令：${parts}）`;
+  return `；设备命令按锁定命令树放行，只拒执行器规则声明的破坏性命令（${d.source}@${d.sha256.slice(0, 12)}：${parts}）`;
 }
 export function checkContractShape(input: unknown): Outcome[] { return contractShape(subjectOf(input)); }
 function contractShape(s: CheckSubject): Outcome[] {
@@ -211,9 +213,9 @@ const ONE_TO_ONE = 'a replacement has to map one address to one address of the s
 const UNREACHABLE = 'the environment cannot be reached, and this workbook will not run its test.', BLIND = 'The address is on a blind segment, one without a trigger device';
 /** The two texts on an address that nobody has. unwritten: it is not the author's either. */
 function unownedAddress(s: CheckSubject, bed: ManifestBed, address: string, unwritten: boolean): [statement: string, english: string] {
-  const own = addressRanges(bedFacts(bed, undefined, { entries: s.leases, now: s.now }).segments.flatMap((segment) => segment.case_addresses ?? [])), some = own.length > 0, registered = s.profile!.case_addresses !== undefined;
-  return [`测试环境里没有机器使用地址 ${address}，它不是本次运行可以给虚拟服务和浮动 IP 用的地址（${some ? listed(own) : registered ? '测试环境登记的这些地址本次运行都不能用' : '测试环境没有登记这样的地址'}）${unwritten ? '，也不是作者在步骤或预期结果里写的地址（作者写的地址照原值保留并披露，只拒自动化用例自己改出来的）' : ''}。下一步：换用${some ? '这些地址中的一个，或者' : ''}被测设备在有触发设备的网段上的接口地址`,
-    `No machine of the environment has the address ${address}, ${unwritten ? '' : 'and '}it is none of those that this run may use for virtual services and floating addresses (${some ? listedEnglish(own) : registered ? 'none of those that the environment registers is free for this run' : 'the environment registers none'})${unwritten ? ', and the author did not write it in the steps or the expected results (an address that the author wrote is kept as it is and disclosed; only one that the plan made is refused)' : ''}. Next: use ${some ? 'one of those addresses, or ' : ''}an interface address of a device under test on a segment that has a trigger device`];
+  const family = addressKey(address)!.split(':')[0]!, own = addressRanges(runAddresses(bed, s.leases, s.now).filter((one) => addressKey(one)?.startsWith(family))), some = own.length > 0;
+  return [`测试环境里没有机器使用地址 ${address}，它不是本次运行可以给虚拟服务和浮动 IP 用的 ${family} 地址（${some ? listed(own) : '本次运行没有这样的地址'}）${unwritten ? '，也不是作者在步骤或预期结果里写的地址（作者写的地址照原值保留并披露，只拒自动化用例自己改出来的）' : ''}。下一步：换用${some ? '这些地址中的一个，或者' : ''}被测设备在有触发设备的网段上的接口地址`,
+    `No machine of the environment has the address ${address}, ${unwritten ? '' : 'and '}it is none of the ${family} addresses that this run may use for virtual services and floating addresses (${some ? listedEnglish(own) : 'this run has none'})${unwritten ? ', and the author did not write it in the steps or the expected results (an address that the author wrote is kept as it is and disclosed; only one that the plan made is refused)' : ''}. Next: use ${some ? 'one of those addresses, or ' : ''}an interface address of a device under test on a segment that has a trigger device`];
 }
 function useMeasured(slots: PlanSlots, row: { slot: string; to: string }): boolean {
   return parameterConfirms(slots, row.slot, row.to);
@@ -255,6 +257,9 @@ function plannedAddresses(s: CheckSubject): Outcome[] {
     const source=addressKey(fromText),target=addressKey(toText);
     if(!source||!target||source.split(':')[0]!==target.split(':')[0]){out.push(refute(s,'replacement_invalid','替换必须是同一声明地址族的一一对应数值映射',ONE_TO_ONE,at));return;}
     if(!sourceValues.has(source)){const told=replacementSourceRefusal({replacement:{case:fromText,bed:toText},index:0,allowed:allowedSources(),record,catalog:s.command_catalog,place});out.push(refute(s,'replacement_invalid',told.message,told.english,at));}
+    // Where every command that has it gives it its mask, a network of the environment takes the place of a network of the author, and no machine has to have it (namesBedNetwork).
+    const places=uses.filter(use=>addressKey(String(use.value))===target);
+    if(places.length&&places.every(use=>namesBedNetwork(bed,String(use.value),use.mask)))return;
     if(readAddress(bed,s.leases,s.now,toText).kind==='off_bed')out.push(refute(s,'address_off_bed',...unownedAddress(s,bed,toText,false),at));
     else if(inBlindSegment(bed,toText,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段。下一步：把自动化用例的地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',`${UNREACHABLE} ${BLIND}. Next: move the address of the plan to a segment that has a trigger device, or add a trigger device to this segment, freeze the inventory again and compile then`,at));
   };
@@ -462,7 +467,7 @@ function expectedSources(s: CheckSubject): Outcome[] {
           const source=sources.find(source=>source.direction_known)??sources[0];
           if(source&&!source.direction_known)out.push(missing('产品撤销命令声明不能确定唯一配置方向；下一步：资料维护者明确有向撤销命令声明，或保留原始预期结果的字面片段','the undo declaration of the product does not settle which of the two commands configures. Next: the maintainer of the source declares the direction of the undo, or the check keeps a verbatim piece of the original expected result'));
           else if(source)configured.push({at:i,source});
-          else out.push(refute(s,'expect_not_in_quote','不存在检查的文字必须来自原始预期结果，或本条在查询前配置并按声明撤销命令撤销、且未重建的完整文字参数；撤销要在查询的那台设备上，或者撤销以前在那台上查到过它','the text of a not_found check has to come from the original expected result, or be a complete text parameter that this plan configured before the query, removed with the declared undo command and did not build again, on the object that is read, or found on that object between the two. A plan with blocks can check the absence of any text, beside a check that finds something in the same output for the same expected result',`${pointer}/text`));
+          else out.push(refute(s,'expect_not_in_quote','不存在检查的文字必须来自原始预期结果，或本条在查询前配置并按声明撤销命令撤销、且未重建的完整文字参数；撤销要在查询的那台设备上，或者撤销以前在那台上查到过它','the text of a not_found check has to come from the original expected result, or be a complete text parameter that this plan configured before the query, removed with the declared undo command and did not build again, on the object that is read, or found on that object between the two. A plan with blocks can check the absence of any text',`${pointer}/text`));
         }
        }
       }

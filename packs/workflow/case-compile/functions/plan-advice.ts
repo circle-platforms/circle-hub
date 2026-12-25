@@ -41,7 +41,7 @@ export function planAdvice(input: PlanAdviceInput): string[] {
     if (OWN_HOST.test(address) || typeof entry !== 'string' && entry.own.includes(address) || configured.has(address) || said.has(address)) continue;
     said.add(address);
     const elsewhere = (input.siblings ?? []).filter((sibling) => sibling.device.some((line) => addressesOf(line).includes(address))).slice(0, 2);
-    advice.push(`${address} stands in a host command, a file or a script of this plan and in none of its device commands; devices are reset before each case${elsewhere.length ? `. Ready plans in this compile containing ${address}: ${elsewhere.map((sibling) => sibling.path).join(', ')}` : ''}.`);
+    advice.push(`${address} stands in a host command, a file or a script of this plan and in none of its device commands; a device does not keep the addresses that another case gave it${elsewhere.length ? `. Ready plans in this compile containing ${address}: ${elsewhere.map((sibling) => sibling.path).join(', ')}` : ''}.`);
   }
   return advice;
 }

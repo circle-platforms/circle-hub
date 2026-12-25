@@ -112,7 +112,7 @@ test('a partner the plan already walks to, a quoted word and a line the tokenize
   assert.deepEqual(alternativeLines(pairs, Array.from({ length: 129 }, (_, index) => `s${index} on`)), []);
 });
 
-test('the lines of declared pairs come first and are never dropped, the lines of the prefix rules are all of them or none', () => {
+test('the lines of declared pairs come first and are never dropped, the lines of the prefix rules are as many as there is room for, first those that somebody asks for', () => {
   assert.deepEqual(inverseLines(pairs, ['demo switch on', 'demo pool add one 10']), ['demo switch off', 'no demo switch on', 'no demo pool add one 10']);
   assert.deepEqual(inverseLines(pairs, ['demo switch on', 'no demo switch on']), ['demo switch off', 'no demo switch off'], 'a rule line the plan sends is not asked twice');
   assert.deepEqual(inverseLines(null, ['demo switch on']), []);
@@ -121,7 +121,12 @@ test('the lines of declared pairs come first and are never dropped, the lines of
   assert.equal(fits.length, 1 + 63);
   assert.equal(fits[0], 'demo switch off', 'the pair line comes first');
   const over = inverseLines(pairs, [...plan, 'demo pool add last 1', 'demo switch on']);
-  assert.deepEqual(over, ['demo switch off']);
+  assert.equal(over.length, 128 - 64, 'of the 64 undo lines of the rules, 63 fit beside the 64 lines and the line of the pair');
+  assert.deepEqual(over.slice(0, 2), ['demo switch off', 'no demo pool add n0 0']);
+  // The plan has a form of one undo already, and nobody asks for that of another: these two are the ones left out.
+  const first = [...plan, 'no demo pool add n0', 'demo pool add last 1', 'demo switch on'], kept = inverseLines(pairs, first, new Set(['demo pool add n1 1']));
+  assert.deepEqual([kept.length, kept.includes('no demo pool add n0 0'), kept.includes('no demo pool add n1 1'), kept.includes('no demo pool add last 1')], [128 - first.length, false, false, true]);
+  assert.deepEqual(inverseLines(pairs, ['demo pool add a 1', 'demo pool add b 1'], undefined, 3), ['no demo pool add a 1'], 'the room can be less');
   const switches = Array.from({ length: 128 }, (_, index) => `s${index} on`);
   assert.deepEqual(inverseLines(pairs, switches), switches.map((line) => line.replace(' on', ' off')));
   assert.deepEqual(inverseLines(pairs, [...switches, 's128 on']), []);

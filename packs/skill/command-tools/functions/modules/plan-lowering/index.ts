@@ -540,10 +540,10 @@ function resolveAddressBindings(written: Record<string, AddressBindingSpec> | un
     for (const key of [...remaining]) {
       const spec = bindings[key]!;
       if (spec.same_subnet_as && remaining.has(spec.same_subnet_as)) continue;
-      const subnets = [...new Set((offered.get(key) ?? []).flatMap((row) => (row.subnet === null ? [] : [row.subnet])))];
+      const own = offered.get(key) ?? [], subnets = [...new Set(own.flatMap((row) => (row.subnet === null ? [] : [row.subnet])))];
       if (wrong.has(key)) problems.push(wrong.get(key)!);
       else if (spec.same_subnet_as && !resolved.has(spec.same_subnet_as)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/same_subnet_as`, message: Object.hasOwn(bindings, spec.same_subnet_as) ? `same_subnet_as target ${spec.same_subnet_as} has no address either: see the problem at /address_bindings/${spec.same_subnet_as}` : `same_subnet_as target ${spec.same_subnet_as} is not declared in address_bindings` });
-      else if (spec.subnet !== undefined && !subnets.includes(spec.subnet)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/subnet`, message: `subnet received ${JSON.stringify(spec.subnet)}; this binding has an address on: ${subnets.join(', ') || 'none'}` });
+      else if (spec.subnet !== undefined && own.length > 0 && !subnets.includes(spec.subnet)) problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/subnet`, message: `subnet received ${JSON.stringify(spec.subnet)}; this binding has an address on: ${subnets.join(', ') || 'none'}` });
       else {
         const reqSubnet = spec.same_subnet_as ? resolved.get(spec.same_subnet_as)!.subnet : null;
         // The inventory proves no subnet for the address of the binding this one has to share a subnet with, so there is none to share.
@@ -554,13 +554,15 @@ function resolveAddressBindings(written: Record<string, AddressBindingSpec> | un
           const svcRes = pickServiceAddress(key, spec, reqSubnet ?? spec.subnet ?? choice.get(key)?.subnet ?? null, ctx, unproved);
           if (!svcRes.ok) problems.push(svcRes.problem);
           else pick = svcRes.pick;
+        } else if (reqSubnet !== null && spec.subnet !== undefined && own.length > 0 && spec.subnet !== reqSubnet) {
+          problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}/subnet`, message: `subnet received ${JSON.stringify(spec.subnet)}, and same_subnet_as names ${spec.same_subnet_as}, which is on ${reqSubnet}` });
         } else {
           const leased = spec.role === 'leased_ip';
           const chosen = choice.has(key) ? (choice.get(key) ?? null) : unproved ? null : leased ? take(key, reqSubnet) : (candidates.get(key)?.find((candidate) => reqSubnet === null || candidate.subnet === reqSubnet) ?? null);
           if (chosen && (reqSubnet === null || chosen.subnet === reqSubnet)) pick = chosen;
           else {
-            const subnet = reqSubnet ?? on.get(key) ?? null, there = (offered.get(key) ?? []).filter((row) => subnet === null || row.subnet === subnet).map((row) => row.ip);
-            const few = !leased || unproved ? '' : `: this run may use ${there.length || 'none'}${subnet ? ' there' : ''} for virtual services and floating addresses${there.length ? ` (${there.join(', ')}), and other bindings of this plan take ${there.length > 1 ? 'them' : 'it'}` : ''}`;
+            const subnet = reqSubnet ?? on.get(key) ?? null, there = own.filter((row) => subnet === null || row.subnet === subnet).map((row) => row.ip);
+            const few = !leased || unproved ? '' : `: this run has ${there.length || 'no'} ${spec.family} address${there.length > 1 ? 'es' : ''}${subnet && own.length ? ' there' : ''} for virtual services and floating addresses${there.length ? ` (${there.join(', ')}), and other bindings of this plan take ${there.length > 1 ? 'them' : 'it'}` : ''}`;
             problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT: no available test-environment address for ${spec.role}/${spec.family}${spec.device && !leased ? ` on ${spec.device}` : ''}${subnet ? ` (subnet ${subnet})` : ''}${few}` });
           }
         }
@@ -892,7 +894,9 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const declaredAddresses = new Set(Object.keys(ir.address_bindings ?? {}));
   const mistaken = mistakenPlaceholders({ steps: ir.steps, blocks: ir.blocks, manual_cleanup_blocks: ir.manual_cleanup_blocks, scripts: ir.scripts }, [...declaredAddresses]);
   problems.push(...mistaken);
-  const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, declaredAddresses, p, problems, uses);
+  const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', byHand = ir.manual_cleanup_blocks?.length ?? 0;
+  if (byHand && cleanupMode !== 'manual') problems.push({ code: 'cleanup_mode_invalid', pointer: '/cleanup_mode', message: `cleanup_mode ${ir.cleanup_mode === undefined ? 'is not written, which means "auto"' : `received ${JSON.stringify(ir.cleanup_mode)}`}: the ${byHand} ${byHand === 1 ? 'entry' : 'entries'} of manual_cleanup_blocks would not be sent. Allowed with manual_cleanup_blocks: "manual"` });
+  const sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, declaredAddresses, p, problems, uses);
   const takeLoc = (obj: Record<string, unknown>, key: string, ptr: string) => (isRecord(obj[key]) ? quoteOf(obj[key], `${ptr}/${key}`) : undefined);
   const isCliCall = (o: string, m: string) => { const a = ctx.profile?.allowed.find((x) => x.object === o && x.method === m); return a ? Object.values(a.parameters).includes('device_cli') : ctx.profile === undefined && !/^(?:sleep|wait|host|shell)$/i.test(m); };
   // The frozen profile ties a session id to its own method. A different inverse method can have its own id for the same identity.

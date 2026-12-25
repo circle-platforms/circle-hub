@@ -2945,28 +2945,6 @@ test('a plan taken along that no device has run goes to a writer where its check
   assert.deepEqual([state.cases[1]!.stage === 'writing', state.cases[1]!.stopped], [false, undefined]);
 });
 
-test('a plan that passed is not sent back for what its run has shown: that an output it only checks for an absent text was there', async () => {
-  const { state, t } = await afterDevice((ids) => ids.map((item, n) => ({ item, verdict: 'pass', log: `${n}.txt`, sessions: {} })), { count: 2 });
-  const log = (sent: string, answer: string): string => ['#######   step2: read', sent, '#### Success Num 1: successed to find text in : ', answer, 'DEMO#'].join('\n'), read = '192.0.2.10 - sends command in enable: show widget log';
-  const ran = [log(read, 'start of buffer'), log(read, '')];
-  for (const [n, c] of state.cases.entries()) { c.device_passed = true; await writeFile(join('returns-1', `${n}.txt`), ran[n]!); }
-  const run: RunTool = async (skill, tool, args, stdin) => {
-    if (tool === 'check-plan.ts') {
-      const file = args[args.indexOf('--file') + 1]!, code = 'absence_alone';
-      await writeFile(file, JSON.stringify({ slots: { plan: [{ data: { blocks: [{ call: { args: ['show widget log'] } }] } }] } }));
-      return { code: 65, stdout: JSON.stringify({ mode: 'plan', ok: false, problems: [{ code, pointer: '/slots/plan/0/data/blocks/0/assertions/0', message: `synthetic ${code}` }] }), stderr: '' };
-    }
-    const out = await t.run(skill, tool, args, stdin);
-    if (tool !== 'carry-plans.ts' || out.code !== 0) return out;
-    const parsed = JSON.parse(out.stdout) as { carried: Array<{ fidelity?: string }> };
-    for (const row of parsed.carried) row.fidelity = 'stripped';
-    return { ...out, stdout: JSON.stringify(parsed) };
-  };
-  await writeFile('pipeline.json', JSON.stringify(state)); await writeFile('open-compile.json', JSON.stringify(OPENED));
-  await renew(state, OPENED, {}, gates(run));
-  assert.deepEqual(state.cases.map((c) => c.stage === 'writing'), [false, true]);
-});
-
 test('a carried plan that is checked again goes to a blind audit, not back to its writer, though its audit of the run before was used', async () => {
   const { state, t } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
   for (const c of state.cases) { c.device_passed = true; c.audits = 1; }

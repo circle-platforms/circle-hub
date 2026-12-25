@@ -85,8 +85,7 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
    if(removal)continue;
   }
 
-  // An absent text takes no criterion of its own. Alone it proves nothing: a log that was off, or the reply of another command, passes too. That is said here and asked for where a plan is
-  // written (check-plan.ts). Of 115 plans that had passed on the device 32 have such an observation, and what their runs printed shows that the output was there.
+  // An absent text takes no criterion of its own. Alone it proves nothing: a log that was off, or the reply of another command, passes too. That is said here and in the report, and refuses no plan.
   const beside=slots.expects.some(other=>other.expectation===expect.expectation&&other.after===expect.after&&other.operator!=='not_found');
   if(negative&&!beside)alone.push(at);
   if(negative&&!expect.criterion)continue;

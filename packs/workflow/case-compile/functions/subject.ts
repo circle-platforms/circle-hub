@@ -4,6 +4,7 @@ import {authorTexts} from './generated/skills/command-tools/command-check/comman
 import {commandLines} from './generated/skills/command-tools/command-check/grammar.ts';
 import {selectedExpectedNodes} from './expected-nodes.ts';
 import {deviceCommandLines,confirmationSteps} from './plan-commands.ts';
+import {undoNotAsked} from './command-obligations.ts';
 // Frozen raw inputs are revalidated on every check. This pack only verifies the authored plan slots.
 import { checkContractShape } from './checks.ts';
 import { isRecord, readObjectByRef, sealed } from './text.ts';
@@ -145,7 +146,8 @@ export function selectCommandCatalog(input:unknown):unknown{
  const profile=contract.ok&&manifest.ok?parseProfile(readObjectByRef(objects, subject.profile),contract.contract,manifest.beds):null;
  // A declared answer is dialogue, not a command: it needs no catalog entry. Behind any other question the catalog says whether the word is a command, so it is asked for.
  const answers=contract.ok&&profile?.ok&&slots.ok?confirmationSteps(contract.contract,profile.profile,slots.slots,readCommandPolicy(context.command_policy),()=>true).answers:new Set<number>();
- let lines=contract.ok&&profile?.ok&&slots.ok?deviceCommandLines(contract.contract,profile.profile,slots.slots,answers).map(value=>value.line):[];
+ const sent=contract.ok&&profile?.ok&&slots.ok?deviceCommandLines(contract.contract,profile.profile,slots.slots,answers):[];
+ let lines=sent.map(value=>value.line);
  if(slots.ok&&slots.slots.steps.some(step=>step.restore_for!==undefined)){
   const policy=readCommandPolicy(context.command_policy);
   const targets=new Set(slots.slots.steps.flatMap(step=>step.restore_for!==undefined?[step.restore_for]:[]));
@@ -154,5 +156,5 @@ export function selectCommandCatalog(input:unknown):unknown{
  }
 
  const selected=[...new Set([...lines,...subject.case_texts.flatMap(text=>commandLines(text).map(line=>line.text))])];
- return {base:'/commands',lines:[...selected,...inverseLines(readCommandPolicy(context.command_policy),selected)]};
+ return {base:'/commands',lines:[...selected,...inverseLines(readCommandPolicy(context.command_policy),selected,undoNotAsked(sent,selected,contract.ok?contract.contract.cleanup:undefined))]};
 }

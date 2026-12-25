@@ -45,8 +45,8 @@ test('an address no device command of the plan holds is said together with the r
   ];
   const advice = planAdvice({ device: ['alpha sub key "k" 1024'], other: ['probe @192.0.2.70 name', 'probe @192.0.2.99 name'], siblings });
   assert.equal(advice.length, 2);
-  assert.equal(advice[0], '192.0.2.70 stands in a host command, a file or a script of this plan and in none of its device commands; devices are reset before each case. Ready plans in this compile containing 192.0.2.70: cases/01/ready/01.json, cases/03/ready/03.json.');
-  assert.equal(advice[1], '192.0.2.99 stands in a host command, a file or a script of this plan and in none of its device commands; devices are reset before each case.', 'no ready plan holds this one, so nothing is added');
+  assert.equal(advice[0], '192.0.2.70 stands in a host command, a file or a script of this plan and in none of its device commands; a device does not keep the addresses that another case gave it. Ready plans in this compile containing 192.0.2.70: cases/01/ready/01.json, cases/03/ready/03.json.');
+  assert.equal(advice[1], '192.0.2.99 stands in a host command, a file or a script of this plan and in none of its device commands; a device does not keep the addresses that another case gave it.', 'no ready plan holds this one, so nothing is added');
   for (const line of advice) assert.doesNotMatch(line, /\bmust\b|\bnever\b|\bdo not\b|\bforbid/i);
 });
 

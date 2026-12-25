@@ -62,11 +62,21 @@ export function alternativeLines(policy:CommandPolicy|null,lines:readonly string
  }
  return [...asked];
 }
-export function inverseLines(policy:CommandPolicy|null,lines:readonly string[]):string[] {
+/** The most lines that the tree is asked for one plan: its lines and their undo commands together. */
+export const READ_LINES=128;
+/**
+ * The undo commands that the tree is asked for beside the lines of a plan. Where they do not all fit, those come first of which the plan has no form yet and which are not `last`, and the others as far as there is room: with all of them or
+ * none, a plan of 60 different commands was asked for undo commands that the tree does not have. `room`: how many lines there may be.
+ */
+export function inverseLines(policy:CommandPolicy|null,lines:readonly string[],last:ReadonlySet<string>=new Set(),room=READ_LINES):string[] {
  if(!policy)return [];
- const alternatives=alternativeLines(policy,lines);
- const fresh=[...new Set(lines.flatMap(line=>{const inverse=inverseLine(policy,line);return inverse!==null&&!lines.includes(inverse)&&!alternatives.includes(inverse)&&Buffer.byteLength(inverse)<=8192?[inverse]:[];}))];
- return [...alternatives,...(lines.length+alternatives.length+fresh.length<=128?fresh:[])];
+ const alternatives=alternativeLines(policy,lines),fresh=new Map<string,boolean>();
+ for(const line of lines){
+  const inverse=inverseLine(policy,line);if(inverse===null||lines.includes(inverse)||alternatives.includes(inverse)||Buffer.byteLength(inverse)>8192)continue;
+  fresh.set(inverse,(fresh.get(inverse)??true)&&(last.has(line)||lines.some(other=>inverse.startsWith(other+' '))));
+ }
+ const all=[...fresh.keys()],left=Math.max(0,room-lines.length-alternatives.length);
+ return [...alternatives,...(all.length<=left?all:[...all.filter(line=>!fresh.get(line)),...all.filter(line=>fresh.get(line))].slice(0,left))];
 }
 const declaredCommands=(list:unknown)=>Array.isArray(list)&&list.length>=1&&list.length<=64&&list.every(row=>isRecord(row)&&Object.keys(row).every(name=>name==='prefix'||name==='with_parameter')&&!!pathSegments(row.prefix)&&(row.with_parameter===undefined||Number.isSafeInteger(row.with_parameter)&&Number(row.with_parameter)>=0&&Number(row.with_parameter)<=255));
 const validRegex=(value:unknown):value is string=>{

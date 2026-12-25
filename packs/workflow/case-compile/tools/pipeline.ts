@@ -30,7 +30,7 @@ import { carryPlansRun } from '../functions/carry-plans.ts';
 import { readTreeTexts, underTree, type TreeTexts } from '../functions/carry-knowledge.ts';
 import { hostShells, withHostWidth, type IsShell } from '../functions/host-width.ts';
 import { workOf, passesOfFailedPlans } from '../functions/same-plan.ts';
-import { compileRuns, newestVerdicts, planIn, printedNothing } from '../functions/device-runs.ts';
+import { compileRuns, newestVerdicts, planIn } from '../functions/device-runs.ts';
 import { otherRulesThan } from '../functions/executor-rules.ts';
 import { absentNote } from '../functions/output-trial.ts';
 import { checksOfRun, isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
@@ -1292,21 +1292,12 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
 }
 
 /**
- * What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end, a line its shell might not take has been seen to run, a script has been seen to do its work with a name that its package seems not to have, and an output that is only checked for an absent text
- * has been seen to be there. Where the run printed nothing for that command, its pass says nothing, and the plan goes back.
+ * What the self-check may say of a plan that has passed on the device as it is: a command without an end of its own has been seen to end, a line its shell might not take has been seen to run, and a script has been seen to do its work with a name that its package seems not to have.
  */
-const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['script_name_missing', 'host_command_open', 'host_history_reference', 'absence_alone']);
-async function onlyProved(state: PipelineState, c: CaseState, run: ToolRun): Promise<boolean> {
+const PROVED_ON_DEVICE: ReadonlySet<string> = new Set(['script_name_missing', 'host_command_open', 'host_history_reference']);
+function onlyProved(run: ToolRun): boolean {
   const problems = problemsOf(run);
-  if (!problems.length || !problems.every((row) => PROVED_ON_DEVICE.has(String(row.code)))) return false;
-  const absent = problems.filter((row) => row.code === 'absence_alone');
-  if (!absent.length) return true;
-  const own = new Set([c.autoid]), { runs } = await compileRuns({ root: process.cwd(), run: state.plan_dir, knowledge: null, own, others: false }), last = runs.find((one) => one.verdict === 'pass' || one.misread);
-  const plan = await readJson(writerFile(c)).catch(() => null), data = isRecord(plan) && isRecord(plan.slots) && Array.isArray(plan.slots.plan) && isRecord(plan.slots.plan[0]) ? plan.slots.plan[0].data : plan, blocks = isRecord(data) && Array.isArray(data.blocks) ? data.blocks : [];
-  return absent.every(({ pointer }) => {
-    const block: unknown = blocks[Number(/\/blocks\/(\d+)\//.exec(String(pointer))?.[1])], call = isRecord(block) && isRecord(block.call) && Array.isArray(block.call.args) ? String(block.call.args[0]) : null;
-    return call === null || !printedNothing(last?.steps, call);
-  });
+  return problems.length > 0 && problems.every((row) => PROVED_ON_DEVICE.has(String(row.code)));
 }
 
 /**
@@ -1354,7 +1345,7 @@ async function writeEnded(state: PipelineState, c: CaseState, g: Gates, finished
     stop(c, words(checked), 'no_session');
     return null;
   }
-  if (checked.code !== 0 && !(passed && await onlyProved(state, c, checked))) return rejected(words(checked), `Local plan check failed: ${toldModel(checked)}`);
+  if (checked.code !== 0 && !(passed && onlyProved(checked))) return rejected(words(checked), `Local plan check failed: ${toldModel(checked)}`);
   // A writer reads in its own check what the outputs so far say against its plan. The one of a plan that is taken along had not all of them, or no check that told it: of 24 plans that
   // were to run as they were, this names six, all of which look for what no device had printed. No device has run such a plan, so a writer sees the facts first and decides.
   const seen = pastOutputs(checked, 'absent_seen');

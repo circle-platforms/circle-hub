@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -23,7 +23,7 @@ import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { readWorkbook } from '../functions/workbook.ts';
 import { loadRunStructuredContext } from './authoring-brief.ts';
-import { checkPlanObject } from './check-plan.ts';
+import { checkPlanObject, forWriter, runCheckPlan } from './check-plan.ts';
 import { main as contractLookup } from './contract-lookup.ts';
 import { main as commandLookup } from '../../../skill/command-tools/tools/cmd-lookup.ts';
 
@@ -116,14 +116,14 @@ test('a malformed address binding is refused with its place, what stands there a
   }
 });
 
-/** A device that takes two floating addresses, on an environment that registers some for its cases; `held` is what the Hub says of its leases. */
-function floating(registered: string[], held: LeaseRow[]) {
+/** A device that takes floating addresses and routes, on an environment that registers some addresses for its cases; `held` is what the Hub says of its leases. */
+function floating(registered: string[], held: LeaseRow[], more: Record<string, unknown> = {}) {
   const f = fixture(), declared = (name: string, type: string, more = {}) => ({ name, type, native_type: { name: `synthetic-${type}`, grammar: 'synthetic-tree@1', declaration: `src:${BLOCK_ROOT}/json@1/p/types/${name}` }, ...more });
   const command = (words: string[], params: unknown[]) => ({ words, reference: `tree:${BLOCK_ROOT}/commands/${words.join('/')}`, signatures: [{ id: words.join('/'), reference: `src:${BLOCK_ROOT}/xml@1/x/commands/${words.join('/')}/arguments`, params }] }), group = declared('group', 'int', { minimum: 1, maximum: 9 });
-  (f.catalog.entries as unknown[]).push(command(['demo', 'float'], [group, declared('address', 'ipv4')]), command(['no', 'demo', 'float'], [group]));
-  (f.catalog.policy.inverse_rules as unknown[]).push({ source_prefix: '/commands/demo/float', inverse_prefix: '/commands/no/demo/float', leading_parameters: 1 });
+  (f.catalog.entries as unknown[]).push(command(['demo', 'float'], [group, declared('address', 'ip_or_hostname')]), command(['no', 'demo', 'float'], [group]), ...[['demo', 'route'], ['no', 'demo', 'route']].map((words) => command(words, [declared('network', 'ipv4'), declared('prefix', 'int', { minimum: 0, maximum: 32 }), declared('gateway', 'ipv4')])));
+  (f.catalog.policy.inverse_rules as unknown[]).push({ source_prefix: '/commands/demo/float', inverse_prefix: '/commands/no/demo/float', leading_parameters: 1 }, { source_prefix: '/commands/demo/route', inverse_prefix: '/commands/no/demo/route', leading_parameters: 3 });
   f.profileDoc.case_addresses = registered;
-  return world(undefined, undefined, undefined, f, held);
+  return world(undefined, undefined, more, f, held);
 }
 const lease = (name: string, mine = true): LeaseRow => ({ key: `bed/bed-a/${name}`, until: null, mine }), DEVICES = [lease('dut0'), lease('dut1')];
 const floats = (address_bindings: Record<string, unknown>) => draft({ address_bindings, steps: [...Object.keys(address_bindings).map((key, n) => ({ ...device, args: [`demo float ${n + 1} \${addr:${key}}`] })), device], expects: [{ after: Object.keys(address_bindings).length + 1, locator: LOCATOR }] });
@@ -145,15 +145,32 @@ test('a plan gives two floating addresses of the environment to a device, by the
 });
 
 test('an address that nobody has is refused with what is true of it, and the plan that goes a way that the refusal names is taken', () => {
-  const custom = (literal: string) => floats({ fip: { role: 'custom', family: 'ipv4', literal } }), interfaceOf = floats({ fip: { role: 'dut_interface', family: 'ipv4' } });
-  const told = (w: ReturnType<typeof world>): string => { const result = w.check(custom('192.0.2.30')); assert.deepEqual(result.problems.map(({ code, pointer }) => [code, pointer]), [['case-compile.address_off_bed', '/steps/0/args/0/command_parameters/1']]); assert.ok(!/segment of no|leased in this lineage/.test(result.problems[0]!.message), 'the address lies on a subnet of dut0'); return result.problems[0]!.message; };
-  const some = floating(['192.0.2.20-192.0.2.21', '2001:db8:1::20-2001:db8:1::20'], DEVICES);
-  assert.match(told(some), /^No machine of the environment has the address 192\.0\.2\.30, it is none of those that this run may use for virtual services and floating addresses \(192\.0\.2\.20-192\.0\.2\.21, 2001:db8:1::20\), and the author did not write it .* Next: use one of those addresses, or an interface address of a device under test on a segment that has a trigger device$/);
-  assert.deepEqual([custom('192.0.2.21'), floats({ fip: { role: 'leased_ip', family: 'ipv4' } }), interfaceOf].map((plan) => refusals(some.check(plan))), [[], [], []]);
-  const none = floating([], DEVICES);
-  assert.match(told(none), /\(the environment registers none\), and the author did not write it .* Next: use an interface address of a device under test on a segment that has a trigger device$/);
-  assert.deepEqual(refusals(none.check(interfaceOf)), []);
-  assert.match(told(floating(['192.0.2.20-192.0.2.20'], [...DEVICES, lease('ip/192.0.2.20', false)])), /\(none of those that the environment registers is free for this run\)/);
+  const custom = (literal: string, family = 'ipv4') => floats({ fip: { role: 'custom', family, literal } }), by = (role: string, family = 'ipv4', more = {}) => floats({ fip: { role, family, ...more } });
+  const told = (w: ReturnType<typeof world>, plan: unknown, code: string, pointer: string): string => { const { problems } = w.check(plan); assert.deepEqual(problems.map((row) => [row.code, row.pointer]), [[code, pointer]]); assertEnglish(problems[0]!.message); return problems[0]!.message; };
+  const both = floating(['192.0.2.20-192.0.2.21', '2001:db8:1::20-2001:db8:1::20'], DEVICES), four = floating(['192.0.2.20-192.0.2.21'], DEVICES), none = floating([], DEVICES), wide = floating(['192.0.2.20-192.0.2.21', '192.0.2.75-192.0.2.76'], DEVICES);
+  // It names the addresses of the run that can stand there, which one of the other family cannot, and sends the writer to them only where there are any.
+  for (const [w, address, family, own] of [[both, '192.0.2.30', 'ipv4', '192.0.2.20-192.0.2.21'], [both, 'fd00:1::9', 'ipv6', '2001:db8:1::20'], [four, 'fd00:1::9', 'ipv6', null], [none, '192.0.2.30', 'ipv4', null]] as const) {
+    const [facts, next] = told(w, custom(address, family), 'case-compile.address_off_bed', '/steps/0/args/0/command_parameters/1').split(' Next: ') as [string, string];
+    assert.ok(facts.includes(`${family} addresses that this run may use for virtual services and floating addresses (${own ?? 'this run has none'})`) && !/segment of no|leased in this lineage/.test(facts), facts);
+    assert.deepEqual([next.includes('one of those addresses'), next.includes('an interface address of a device under test')], [own !== null, true], next);
+  }
+  assert.deepEqual([custom('192.0.2.21'), by('leased_ip'), by('dut_interface'), by('leased_ip', 'ipv6'), by('dut_interface', 'ipv6')].map((plan) => refusals(both.check(plan))), [[], [], [], [], []]);
+  assert.deepEqual([four.check(by('dut_interface', 'ipv6')), none.check(by('dut_interface'))].map(refusals), [[], []]);
+  // The role that chooses one says the same. Of the 32 bindings of this role that the writers of a compile of 2026-12-26 wrote 22 named a subnet, and were told only that they have no address on it.
+  for (const [w, family, more] of [[none, 'ipv4', {}], [none, 'ipv4', { subnet: '192.0.2.0/26' }], [four, 'ipv6', {}]] as const)
+    assert.ok(told(w, by('leased_ip', family, more), 'address_binding_unresolved', '/address_bindings/fip').includes(`this run has no ${family} address for virtual services and floating addresses`));
+  // Where the subnet is not the one of the binding that it shares a subnet with, either of the two alone is taken.
+  const beside = (more: object) => floats({ lan: { role: 'dut_interface', family: 'ipv4', subnet: '192.0.2.0/26' }, fip: { role: 'leased_ip', family: 'ipv4', ...more } });
+  assert.deepEqual([{ subnet: '192.0.2.64/26', same_subnet_as: 'lan' }, { same_subnet_as: 'lan' }, { subnet: '192.0.2.64/26' }].map((more) => refusals(wide.check(beside(more)))), [['/address_bindings/fip/subnet'], [], []]);
+});
+
+// The task asks a writer to name the address of the author that one of the environment takes the place of. A plan that did so for the network of a route was refused, and the same plan without the name was taken.
+test('a network of the environment takes the place of a network of the author where a command gives it its mask, and is refused as an address', () => {
+  const w = floating([], DEVICES, { steps: [{ text: 'demo route 198.51.100.0 24 198.51.100.1' }] });
+  const route = (prefix: number, more = {}) => draft({ address_bindings: { net: { role: 'custom', family: 'ipv4', literal: '192.0.2.64', ...more }, gw: { role: 'client_host', family: 'ipv4', device: 'router0' } }, steps: [{ ...device, args: [`demo route \${addr:net} ${prefix} \${addr:gw}`] }, device], expects: [{ after: 2, locator: LOCATOR }] });
+  const named = { author_case_literal: '198.51.100.0' };
+  assert.deepEqual([refusals(w.check(route(26))), refusals(w.check(route(26, named))), w.lower(route(26, named)).replacements], [[], [], [{ case: '198.51.100.0', bed: '192.0.2.64' }]]);
+  assert.ok(refusals(w.check(route(32, named))).includes('/address_bindings/net/author_case_literal'));
 });
 
 test('a placeholder that names no binding is refused where it stands, and a variable that the plan sets itself is let be', () => {
@@ -178,35 +195,58 @@ test('an expected result stated as unmet is refused with the one file the flow t
   assert.deepEqual(refusals(w.check(blocks({ obligations: [{ expectation: EXPECTED_REF, status: 'asserted', assertions: ['shown'], missing: '合成' }] }))), ['/obligations/0/missing'], 'a gap beside assertions would be read by nobody');
 });
 
-/** Two devices, each with one method for its whole command line and one for a partition. `scope`: what the record says of the session that the case runs in. */
+/** Two devices, each with a method for its command line, one for the commands of the engineer level and one for a partition. `scope`: what the record says of the session that the case runs in. */
 const twoDevices = (scope?: Record<string, unknown>) => {
   const source_atoms = [{ id: 'a1', kind: 'action', text: '合成动作', quote_ref: 'src:x' }, { id: 'e', kind: 'expectation', text: EXPECTED, quote_ref: EXPECTED_REF }];
   const record = { schema: 'recompose-record@2', test_case_identifier: { id: 'SYN-BLOCK-1' }, traceability: { source_atoms }, test_inputs: { actions: [] }, expected_results: { slots: [] }, preconditions: [], open_issues: [], ...(scope ? { execution_context: scope } : {}) };
-  const f = fixture(), calls = ['ORBIT_0', 'ORBIT_1'].flatMap((object) => ['cmd_config', 'cmd_seg_config'].map((method) => ({ object, method })));
+  const f = fixture(), tree = f.catalog as Record<string, any>, calls = ['ORBIT_0', 'ORBIT_1'].flatMap((object) => ['cmd_config', 'cmd_eng', 'cmd_seg_config'].map((method) => ({ object, method })));
+  for (const words of [['demo', 'tune'], ['no', 'demo', 'tune'], ['demo', 'show', 'core']]) { const declaration = `src:${tree.root}/xml@1/x/commands/${words.join('/')}`; tree.entries.push({ words, reference: `tree:${tree.root}/commands/${words.join('/')}`, signatures: [{ id: '1', reference: `${declaration}/arguments`, params: [], access: { name: 'CLI_LEVEL_ENGINEER', declaration, grammar: 'famx-command-tree@2' } }] }); }
   f.profileDoc.seats.push({ object: 'ORBIT_1', device: 'dut1', ordinal: 1 });
   f.profileDoc.allowed.push(...calls.map((call) => ({ ...call, reviewed: true, parameters: { line: 'device_cli' } })));
   return world((contract) => {
     contract.objects.push({ e: 'ORBIT_1', status: 'enabled' });
     contract.entries.push(...calls.map(({ object, method }) => ({ ...structuredClone(contract.entries.find((row: { f: string }) => row.f === 'command')), e: object, f: method })));
     contract.runtime.block_model.output_methods.push(...calls.map((call) => ({ ...call, output: 'raw_text' })));
+    contract.runtime.global_session_after_partition = true;
   }, undefined, { source_atoms, recomposition: { receipt: `rec:${'9'.repeat(64)}`, record } }, f);
 };
+type Sent = { object: string; method: string; args: string[]; keywords: Record<string, string>; author_step_refs?: string[] };
+const on = (object: string, line: string, method = 'cmd_config', more: Partial<Sent> = {}): Sent => ({ object, method, args: [line], keywords: {}, ...more }), AUTHOR = { author_step_refs: ['a1'] };
+const GLOBAL = { segment: null, identity: { from_plan: true }, depth: 1, quote: '合成分组' }, PARTITION = { ...GLOBAL, segment: { named: false } };
+/** The same calls as a draft in steps and as one in blocks, each with the place of a call in it. The last call is the one that is looked at. */
+const FORMS: Array<[(at: number) => string, (calls: Sent[]) => Record<string, unknown>]> = [
+  [(at) => `/steps/${at}/method`, (calls) => draft({ steps: calls, expects: [{ after: calls.length, locator: LOCATOR }] })],
+  [(at) => `/blocks/${at}/call/method`, (calls) => {
+    const made = calls.slice(0, -1).map(({ author_step_refs, ...call }, i) => ({ id: `b${i}`, kind: call.args[0]!.startsWith('demo show') ? 'OBSERVE_ONLY' : 'CONFIG', call, ...(author_step_refs ? { author_step_refs } : {}) }));
+    return blocks({ blocks: [...made, { ...blocks().blocks[0]!, call: calls.at(-1)! }], block_context: { preconditions: [], causal_links: made.filter(({ kind }) => kind === 'CONFIG').map(({ id }) => ({ from: id, to: 'seen', locator: LOCATOR })), responders: [] } });
+  }],
+];
 
 // Of the 173 records of one mind map five place their case in the global session. One of these cases is on two devices, and every command of the second one was refused, whatever the plan was (2026-12-26).
 test('a record that places the case in the global session holds each device to its own global methods, and does not keep a plan to one device', () => {
-  const on = (object: string, line: string, method = 'cmd_config', more = {}) => ({ object, method, args: [line], keywords: {}, ...more }), GLOBAL = { segment: null, identity: { from_plan: true }, depth: 1, quote: '合成分组' };
-  type Call = ReturnType<typeof on> & { author_step_refs?: string[] };
-  const forms: Array<[(at: number) => string, (calls: Call[]) => Record<string, unknown>]> = [
-    [(at) => `/steps/${at}/method`, (calls) => draft({ steps: calls, expects: [{ after: calls.length, locator: LOCATOR }] })],
-    [(at) => `/blocks/${at}/call/method`, (calls) => blocks({ blocks: calls.map(({ author_step_refs, ...call }, i) => (i < calls.length - 1 ? { id: `set${i}`, kind: 'CONFIG', call, ...(author_step_refs ? { author_step_refs } : {}) } : { ...blocks().blocks[0]!, call })), block_context: { preconditions: [], causal_links: calls.slice(1).map((_, i) => ({ from: `set${i}`, to: 'seen', locator: LOCATOR })), responders: [] } })],
-  ];
-  const calls = (second = 'cmd_config', first: Record<string, unknown> = { author_step_refs: ['a1'] }): Call[] => [on('ORBIT_0', 'demo set 5', 'cmd_config', first), on('ORBIT_1', 'demo set 6', second), on('ORBIT_1', 'demo show')];
-  for (const [at, plan] of forms) {
+  const calls = (second = 'cmd_config', first: Partial<Sent> = AUTHOR): Sent[] => [on('ORBIT_0', 'demo set 5', 'cmd_config', first), on('ORBIT_1', 'demo set 6', second), on('ORBIT_1', 'demo show')];
+  for (const [at, plan] of FORMS) {
     for (const scope of [undefined, GLOBAL]) assert.deepEqual(refusals(twoDevices(scope).check(plan(calls()))), [], `${at(1)}, scope ${JSON.stringify(scope)}`);
     const w = twoDevices(GLOBAL), inside = w.check(plan(calls('cmd_seg_config'))).problems.filter((row) => row.pointer === at(1));
-    assert.deepEqual(inside.map((row) => row.message), ['Received ORBIT_1.cmd_seg_config. The registered global methods of ORBIT_1 are ORBIT_1.cmd_config.']);
+    assert.deepEqual(inside.map((row) => row.message), ['Received ORBIT_1.cmd_seg_config. The registered global methods of ORBIT_1 are ORBIT_1.cmd_config, ORBIT_1.cmd_eng.']);
     assert.ok(refusals(w.check(plan(calls('cmd_primary')))).includes(at(1)), 'a method that is not registered');
     assert.ok(refusals(w.check(plan(calls('cmd_config', {})))).includes('/execution_contexts'), 'no global call carries out an action of the author');
+  }
+});
+
+// A case of that mind map sets a route with a command of the engineer level. Its record has no such line; with the one of its neighbour cmd_eng was refused for the session, and every other method for the level of the command.
+// On 2026-12-23 a case in a partition lost a read in the same way: the refusal named two methods, and the check refuses both of them for this command.
+test('a command of the engineer level goes through cmd_eng in whatever session the record places the case, and the undo of the program with it', () => {
+  const read = (object: string, method: string): Sent => on(object, 'demo show core', method), tune = on('ORBIT_0', 'demo tune', 'cmd_eng', AUTHOR);
+  const alone = (method: string): Sent[] => [tune, read('ORBIT_1', method), on('ORBIT_1', 'demo show')], beside = (method: string): Sent[] => [on('ORBIT_1', 'demo set 5', 'cmd_config', AUTHOR), ...alone(method)];
+  const inside = (method: string): Sent[] => [on('ORBIT_0', 'demo set 5', 'cmd_seg_config', AUTHOR), read('ORBIT_0', method), on('ORBIT_0', 'demo show', 'cmd_seg_config')];
+  for (const [, plan] of FORMS) {
+    for (const [scope, calls] of [[undefined, alone], [GLOBAL, alone], [GLOBAL, beside], [PARTITION, inside]] as const) {
+      const w = twoDevices(scope), told = `${plan(calls('cmd_eng')).blocks ? 'blocks' : 'steps'}, scope ${JSON.stringify(scope)}`;
+      assert.deepEqual(refusals(w.check(plan(calls('cmd_eng')))), [], told);
+      for (const method of ['cmd_config', 'cmd_seg_config']) assert.ok(w.check(plan(calls(method))).problems.some((row) => row.message.endsWith('methods of this device that can send it: cmd_eng')), `${told}, ${method}`);
+    }
+    assert.deepEqual(twoDevices(GLOBAL).lower(plan(alone('cmd_eng'))).steps.filter((step) => step.cleanup).map(({ object, method, args }) => [object, method, args[0]]), [['ORBIT_0', 'cmd_eng', 'no demo tune']]);
   }
 });
 
@@ -416,7 +456,7 @@ test('a plan may have as many different device commands as the check of the sent
  */
 const askingWorld = (cleared: string[] = []) => {
   const f = fixture(), tree = f.catalog as Record<string, any>, param = (type: string) => ({ type, native_type: { name: type, declaration: `src:${tree.root}/json@1/p/types/${type}`, grammar: 'synthetic-tree@1' } }), text = param('string'), number = param('int');
-  for (const [line, ...types] of [['demo host make', text, text], ['demo host drop', text], ['demo host start', text], ['demo host stop', text], ['demo cert bind', text, number], ['demo cert release', text, text], ['demo key import', text, number], ['demo key use', text, number], ['no demo key', text, number], ['demo tls level', text, text], ['demo timer', number], ['demo pool add', text, number], ['no demo pool add', text],
+  for (const [line, ...types] of [['demo host make', text, text], ['demo host drop', text], ['demo host start', text], ['demo host stop', text], ['demo cert bind', text, number], ['demo cert release', text, text], ['demo key import', text, number], ['demo key use', text, number], ['no demo key', text, number], ['demo limit', number, text], ['demo tls level', text, text], ['demo timer', number], ['demo pool add', text, number], ['no demo pool add', text],
     ['demo pool drop', text], ['demo pool make', text, number], ['demo relay on', text, number], ['demo relay off', text], ['demo fetch', text], ['no demo fetch', text], ['reboot']] as Array<[string, ...Array<Record<string, unknown>>]>)
     tree.entries.push({ words: line.split(' '), reference: `tree:${tree.root}/commands/${line.replaceAll(' ', '/')}`, signatures: [{ id: '1', reference: `src:${tree.root}/xml@1/x/${line.replaceAll(' ', '/')}/arguments`, params: types.map((type, n) => ({ name: `p${n}`, ...type })) }] });
   const rule = (source: string, inverse: string, leading_parameters?: number) => ({ source_prefix: `/commands/${source}`, inverse_prefix: `/commands/${inverse}`, ...(leading_parameters === undefined ? {} : { leading_parameters }) });
@@ -478,7 +518,7 @@ test('behind a prompt that the writer set, a plain word that is no command of th
 });
 
 /** The commands of a plan of which its writer is told that nothing undoes them. */
-const left = (w: ReturnType<typeof world>, plan: Record<string, unknown>) => (w.check(plan).advice ?? []).flatMap((line) => /^Nothing undoes "(.*)" on ORBIT_0: the product gives no undo for it, and this plan gives none\. What it sets stays on the device after the case\. A plan can give one in manual_cleanup_blocks, with cleanup_mode "manual"\.$/.exec(line)?.[1] ?? []);
+const left = (w: ReturnType<typeof world>, plan: Record<string, unknown>) => (w.check(plan).advice ?? []).flatMap((line) => { const said = /^Nothing undoes (.*) on ORBIT_0\. The product gives no undo for (?:it|them), and this plan gives none: whatever (?:it changes|they change) stays changed after the case\. A plan can give an undo in manual_cleanup_blocks, with cleanup_mode "manual"\.$/.exec(line)?.[1]; return said === undefined ? [] : said.split(' on ORBIT_0; ').map((one) => JSON.parse(one) as string); });
 
 test('a command that the product gives no undo for passes here and at the Hub, with the undo that the plan gives, with the object that is cleared or with nothing, and that is told', async (t) => {
   const w = askingWorld(), all = ['demo host make h1 v1', 'demo tls level h1 v13', 'demo cert bind h1 1', 'demo host start h1'];
@@ -491,18 +531,20 @@ test('a command that the product gives no undo for passes here and at the Hub, w
   // A value has no name: the same command sets it back. A removal is undone by the command that makes the object again, and what was turned off by the one that turns it on, with what the line does not say.
   for (const [line, undo] of [['demo timer 5', 'demo timer 3'], ['demo pool drop p1', 'demo pool make p1 5'], ['demo relay off r1', 'demo relay on r1 5']] as const) for (const plan of inBothForms([line], [1, undo])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan)], [[], [], [[undo, {}]]], line);
   for (const plan of inBothForms(['demo relay on r1 5'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan)], [[], [], [['demo relay off r1', {}]]], 'the declared opposite takes the first argument alone');
-  // An undo by hand that fits no command of the plan is answered with what one has to be.
-  for (const [line, undo, accepted] of [['demo cert bind h1 1', 'demo cert release h2 all', 'has "h1" among its arguments'], ['demo cert bind h1 1', 'demo cert bind h1 1', 'has "h1" among its arguments'], ['demo timer 5', 'demo cert release h2 all', 'has "5" among its arguments, or is this command with another value,']] as const) for (const plan of inBothForms(['demo pool add p1 5', line], [2, undo])) {
+  // An undo by hand that fits no command of the plan is told at its own place, with what one for the commands of the plan has to be.
+  for (const [line, undo, accepted] of [['demo cert bind h1 1', 'demo cert release h2 all', '"demo cert bind h1 1" (one that has "h1" among its arguments)'], ['demo cert bind h1 1', 'demo cert bind h1 1', '"demo cert bind h1 1" (one that has "h1" among its arguments)'], ['demo timer 5', 'demo cert release h2 all', '"demo timer 5" (one that has "5" among its arguments, or is this command with another value)']] as const) for (const plan of inBothForms(['demo pool add p1 5', line], [2, undo])) {
     const { problems } = w.check(plan);
-    assert.deepEqual(problems.map(({ message }) => [message.includes('. The plan needs none for it, and can give one: write the command'), message.includes(accepted), message.endsWith(`is the undo of no other command of the plan. Received: ${JSON.stringify(undo)}`)]), [[true, true, true]], `${undo}: ${JSON.stringify(problems)}`);
+    assert.deepEqual(problems.map((row) => [row.pointer, row.message]), [['/manual_cleanup_blocks/0/call/args/0', `the cleanup has a further configuring command that matches no command the plan runs: ${JSON.stringify(undo)} is not the declared undo command of any configuration of this device. An undo that the plan gives itself is taken for a command that the product gives none for: ${accepted}`]], JSON.stringify(problems));
     assert.deepEqual(await w.hub(plan), problems.map((row) => row.message), 'the Hub says the same');
   }
+  // An undo by hand that the mode would leave out is told, whatever the mode is.
+  for (const mode of ['auto', undefined, 'none']) for (const plan of inBothForms(['demo cert bind h1 1'], [1, 'demo cert release h1 all'])) assert.deepEqual(w.check(JSON.parse(JSON.stringify({ ...plan, cleanup_mode: mode }))).problems.map((row) => [row.pointer, /the 1 entry of manual_cleanup_blocks would not be sent\. Allowed with manual_cleanup_blocks: "manual"$/.test(row.message)]), [['/cleanup_mode', true]], String(mode));
   for (const plan of inBothForms(['demo cert bind h1 1'], [1, 'demo show'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), left(w, plan)], [[], [], ['demo cert bind h1 1']], 'a command that only reads undoes nothing');
   for (const plan of inBothForms(['demo cert bind h1 1'], [1, 'demo cert releas h1 all'])) assert.match(w.check(plan).problems[0]!.message, /^the locked \/commands tree does not read this line as a complete command/);
-  for (const plan of inBothForms(['demo cert bind h1 1'])) assert.ok(w.check({ ...plan, cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: 'blocks' in plan ? 'b1' : 'step_1', call: { ...device, object: 'client', method: 'shell', args: ['demo cert release h1 all'] } }] }).advice!.some((row) => row.startsWith('Nothing undoes "demo cert bind h1 1"')), 'another host undoes nothing here');
+  for (const plan of inBothForms(['demo cert bind h1 1'])) assert.ok(w.check({ ...plan, cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: 'blocks' in plan ? 'b1' : 'step_1', call: { ...device, object: 'client', method: 'shell', args: ['demo cert release h1 all'] } }] }).advice!.some((row) => row.startsWith('Nothing undoes "demo cert bind h1 1" on ORBIT_0.')), 'another host undoes nothing here');
   // The look-up says it of the same lines before a plan has them, and names no way to undo what no plan may have.
   const look = await looksUp(t, w), said = async (...lines: string[]) => [...(await look(commandLookup, ...lines.flatMap((line) => ['--check', line]))).matchAll(/ undo: (.*); refs: /g)].map((row) => row[1]!);
-  for (const answer of await said('demo tls level h1 v13', 'demo cert bind h1 1', 'demo timer 5', 'demo pool drop p1')) assert.match(answer, /^the product gives none: its rule makes ".*", which the locked command tree does not read as a whole command; a plan can give its own in manual_cleanup_blocks, with cleanup_mode "manual"$/);
+  for (const answer of await said('demo tls level h1 v13', 'demo cert bind h1 1', 'demo timer 5', 'demo pool drop p1')) assert.match(answer, /^the product gives none: its rule makes ".*", which the locked command tree does not read as a whole command; a plan can give its own in manual_cleanup_blocks, with cleanup_mode "manual", and has to where the line removes what the plan has not set before$/);
   assert.deepEqual(await said('demo host start h1', 'reboot'), ['demo host stop h1', 'none (the contract declares the command destructive: it is not sent, and a plan with it is refused)']);
   assert.match(await look(commandLookup, '--param', 'reboot'), /^# Undo: none; the contract declares the command destructive: it is not sent, and a plan with it is refused\.$/m);
 });
@@ -518,7 +560,11 @@ test('where the executor clears the object by itself, its undo by hand is sent w
 
 test('what the plan sets on an object that it makes goes with the object, and what it sets elsewhere stays on the device', async () => {
   const w = askingWorld(), drop: Line = ['demo host drop h1', { prompt: 'sure:' }];
-  for (const plan of [...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES']), ...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', 'demo host make h1 v2', drop, 'YES']), ...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES'], [2, 'demo cert release h1 all'])]) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan).some(([line]) => String(line).startsWith('demo cert')), left(w, plan)], [[], [], false, []], 'an undo on an object that is gone would only fail there');
+  for (const plan of [...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES']), ...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', 'demo host make h1 v2', drop, 'YES'])]) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan).some(([line]) => String(line).startsWith('demo cert')), left(w, plan)], [[], [], false, []]);
+  // Whether the setting is gone with the object is not known, so an undo that the writer gives is sent.
+  for (const plan of inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES'], [2, 'demo cert release h1 all'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan)], [[], [], [['demo cert release h1 all', {}]]]);
+  // A number is no object: a timer of 5 has nothing to do with a host of the name 5.
+  for (const [byHand, sent, stays] of [[[[2, 'demo timer 3']], [['demo timer 3', {}]], []], [[], [], ['demo timer 5']]] as Array<[Array<[number, Line]>, unknown[], string[]]>) for (const plan of inBothForms(['demo host make 5 v1', 'demo timer 5', ['demo host drop 5', { prompt: 'sure:' }], 'YES'], ...byHand)) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan), left(w, plan)], [[], [], sent, stays]);
   for (const [lines, stays, why] of [
     [['demo host make h1 v1', 'demo host start h1', 'demo cert bind h1 1', 'demo host stop h1'], [], 'the undo at the end takes the host back'], [['demo host make h1 v1', 'demo cert bind h2 1', drop, 'YES'], ['demo cert bind h2 1'], 'it is about another one'],
     [['demo cert bind h1 1', 'demo host make h1 v1', drop, 'YES'], ['demo cert bind h1 1'], 'it was set before the plan made this one'],
@@ -530,7 +576,38 @@ test('a removal has another name than the command that made the thing: it takes 
   for (const plan of [...inBothForms(['demo key import k1 1', 'no demo key k1 1']), ...inBothForms(['demo host make k1 v1', 'demo key import k1 1', 'demo key use k1 1', 'no demo key k1 1', 'demo key import k1 2'])]) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), left(w, plan)], [[], [], []]);
   for (const [lines, path] of [[['no demo key k1 1'], 'no/demo/key'], [['demo key import k2 1', 'no demo key k1 1'], 'no/demo/key'], [['demo cert bind h1 1', drop, 'YES'], 'demo/host/drop']] as Array<[Line[], string]>) for (const plan of inBothForms(lines)) {
     const { problems } = w.check(plan);
-    assert.deepEqual(problems.map(({ message }) => message.includes(`the product gives no undo command for /commands/${path}: `) && message.includes('. Where this line takes back what the plan has set before it, it needs no undo. Else the plan gives one: write')), [true], JSON.stringify(problems));
+    assert.deepEqual(problems.map(({ message }) => message.includes(`the product gives no undo command for /commands/${path}: `) && message.includes('. The program finds no command of the plan before this line that it takes back, and none that made what it names; ') && message.includes(' So the plan has to give one: write')), [true], JSON.stringify(problems));
   }
   for (const plan of inBothForms(['no demo key k1 1'], [1, 'demo key import k1 1'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan)], [[], [], [['demo key import k1 1', {}]]]);
+  // What is removed from an object of the plan is nobody else's, whatever made it there: a method such as an import is no command line.
+  for (const plan of inBothForms(['demo host make k1 v1', 'no demo key k1 1'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), left(w, plan)], [[], [], []]);
+  for (const plan of inBothForms(['demo key import k1 1', 'no demo key k1 1', 'no demo key k1 1'])) assert.equal(refusals(w.check(plan)).length, 1, 'the second takes away what the plan did not make');
+});
+
+test('an undo by hand is the one that the product names, or it is about the same thing, also where the executor clears what begins like it', async () => {
+  const w = askingWorld(), cleared = askingWorld(['demo pool make']);
+  for (const [world, line, undo, taken] of [
+    [w, 'demo pool drop p1', 'demo pool make p1 5', true], [w, 'demo pool drop p1', 'demo cert release p1 all', false], [cleared, 'demo pool drop p1', 'demo pool make p1 5', true],
+    [w, 'demo limit 1024 v1', 'demo limit 2048 v1', true], [w, 'demo limit 1024 v1', 'demo limit 2048 v2', false], [w, 'demo tls level h1 v13', 'demo tls level h1 v12', true], [w, 'demo tls level h1 v13', 'demo tls level h2 v12', false],
+  ] as const) for (const plan of inBothForms([line], [1, undo])) {
+    const problems = refusals(world.check(plan)); assert.deepEqual([problems.length === 0, (await world.hub(plan)).length === 0], [taken, taken], `${line} | ${undo}: ${problems.join()}`);
+    if (taken) assert.deepEqual(undone(world, plan), [[undo, {}]]);
+  }
+});
+
+test('a value that the plan sets again is told once, and an undo by hand for one of two commands leaves the other told', async () => {
+  const w = askingWorld();
+  for (const [lines, byHand, stays] of [[['demo timer 5', 'demo timer 7'], [], ['demo timer 7']], [['demo tls level h2 v12', 'demo tls level h2 v13'], [], ['demo tls level h2 v13']], [['demo tls level h2 v12', 'demo tls level h3 v12'], [], ['demo tls level h2 v12', 'demo tls level h3 v12']],
+    [['demo tls level h2 v13', 'demo timer 5'], [[1, 'demo tls level h2 v12']], ['demo timer 5']]] as Array<[string[], Array<[number, Line]>, string[]]>) for (const plan of inBothForms(lines, ...byHand)) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), left(w, plan)], [[], [], stays], lines.join(' | '));
+});
+
+test('what nothing undoes is told again where the answer of an unchanged plan is kept', async (t) => {
+  const w = askingWorld(), dir = await mkdtemp(join(tmpdir(), 'check-plan-drafts-')), file = join(dir, 'cases', '01', 'plan', '01.json'), beside = join(dir, 'cases', '02', 'ready');
+  t.after(() => rm(dir, { recursive: true, force: true })); await w.download(join(dir, 'run')); await mkdir(join(file, '..'), { recursive: true }); await mkdir(beside, { recursive: true });
+  await writeFile(file, JSON.stringify(inBothForms(['demo timer 5'])[0]));
+  for (const time of ['first', 'kept']) {
+    const { stdout } = await runCheckPlan(['--file', file, '--run', join(dir, 'run')]), told = JSON.parse(forWriter(stdout)) as { ok: boolean; advice?: string[] };
+    assert.deepEqual([told.ok, (told.advice ?? []).filter((line) => line.startsWith('Nothing undoes "demo timer 5" on ORBIT_0.')).length, 'left_on_device' in told], [true, 1, false], `${time}: ${stdout}`);
+    await writeFile(join(beside, '02.json'), JSON.stringify({ slots: { plan: [{ data: w.lower(inBothForms(['demo pool add p1 5'])[0]!) }] } }));
+  }
 });

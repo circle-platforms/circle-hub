@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {commandObligations,type Operation,type UndoneConfiguration,type UndoOfPlan} from './command-obligations.ts';
 import type {PlanSlots,PlanStep} from './slots.ts';
+import {undosOfPlanText} from './checks.ts';
 import {ROOT,catalog,cleanup,policy} from '../testing/inverse-alternatives.ts';
 import {saidToBoth} from '../testing/both-readers.ts';
 
@@ -34,7 +35,7 @@ test('a cleanup that is missing, wrong or cannot be written is said to both read
  saidToBoth(gapsOf([POOL,cleanup('')],catalog,{steps:[{},{restore_for:1}]}),['缺同设备、逆序且绑定该配置的捕获恢复守卫']);
  saidToBoth(gapsOf(['demo both on enable'],catalogWith({'demo both':[[native('enum',['on','off']),native('enum',['enable','disable'])]]})),['声明的枚举互逆不能在同一签名中得到唯一完整身份；下一步由产品包作者修正互逆声明或命令树后重核']);
  saidToBoth(gapsOf(['demo feature on']),['配置命令 /commands/demo/feature 缺同设备、逆序的清理操作（声明的枚举互逆：demo feature off）']);
- const own=(path:string,why:string,name='',received='',stays=false)=>`产品没有给出配置命令 ${path} 的撤销命令：${why}。${stays?'自动化用例可以不撤销它，也可以自己给出撤销命令':'这一行收回的是自动化用例前面设置的东西时，不用再撤销；不是的话，撤销命令由自动化用例给出'}：同一设备上、放在逆序位置的一条配置命令，锁定命令树能完整解析，${name&&`参数里有${name}，`}并且不是自动化用例里别的命令的撤销命令${received&&`；收到的是“${received}”`}`;
+ const own=(path:string,why:string,name='',received='')=>`产品没有给出配置命令 ${path} 的撤销命令：${why}。自动化用例在它前面没有一条命令是这一行收回的，也没有一条建立了它所指的对象（导入这类不是命令行的调用，程序看不出设置了什么），所以撤销命令要由自动化用例给出：同一设备上、放在逆序位置的一条配置命令，锁定命令树能完整解析，${why.includes('写不成完整的命令')?`就是 ${why.split(' ')[1]}，参数写全，`:''}${name&&`参数里有${name}，`}并且不是自动化用例里别的命令的撤销命令${received&&`；收到的是“${received}”`}`;
  // Nobody can name an undo for these: nothing is asked for, and what stays on the device is told.
  for(const raw of [catalog,catalogWith({},{inverse_rules:[{source_prefix:'/commands/demo/lamp',inverse_prefix:'/commands/no/demo/lamp'}]})]){
   const undos:UndoOfPlan[]=[];assert.deepEqual([gapsOf(['demo lamp dim'],raw,{undos}),undos],[[],[{pointer:'/steps/0/args/0',object:'D',line:'demo lamp dim'}]]);
@@ -61,16 +62,18 @@ test('a removal under another name takes back the earlier command on the same ob
  const both={inverse_alternatives:[['on','off']],inverse_rules:[{source_prefix:'/commands',inverse_prefix:'/commands/no'},{source_prefix:'/commands/no',inverse_prefix:'/commands'}]},one=[[native('string')]],two=[[native('string'),native('int')]];
  const raw=catalogWith({'demo box':one,'no demo box':one,'demo box colour':one,'demo key import':two,'demo key use':two,'no demo key':two,'demo note':one,'demo speed fast':[[]],'demo speed slow':[[]],'no demo speed':[[]],'demo echo on':[[]],'demo echo off':[[]],'no demo echo':[[]]},both);
  const told=(...lines:Line[])=>{const undos:UndoOfPlan[]=[];assert.deepEqual(gapsOf(lines,raw,{undos}),[],lines.join(' | '));return undos.map(({line,undo,object_of})=>[line,undo??null,object_of??null]);};
- assert.deepEqual(told('demo note a','demo key import a 1','demo key use a 1','no demo key a 1'),[['demo key import a 1','no demo key a 1',null],['demo key use a 1',null,null],['demo note a',null,null]]);
+ assert.deepEqual(told('demo note a','demo key import a 1','demo key use a 1','no demo key a 1'),[['demo key import a 1','no demo key a 1',null],['demo key use a 1','no demo key a 1',null],['demo note a',null,null]]);
  assert.deepEqual(told('demo box a','demo key import a 1','demo key import a 2','no demo key a 2','demo box colour a',cleanup('no demo box a')),[['demo key import a 2','no demo key a 2',null],['demo box colour a',null,'demo box a'],['demo key import a 1',null,'demo box a']]);
  assert.deepEqual([told('demo speed fast','no demo speed'),told('demo echo off','no demo echo')],[[['demo speed fast','no demo speed',null]],[]],'without an object the words are all there is; and off has an undo of the product, which this plan does not need');
  for(const lines of [['no demo key a 1'],['demo note a','demo key import b 1','no demo key a 1'],['no demo key a 1','demo key import a 1'],['demo speed fast','no demo key a 1']])assert.match(gapsOf(lines,raw).map(gap=>gap.english).join(' | '),/^the product gives no undo command for \/commands\/no\/demo\/key: /,lines.join(' | '));
 });
 
-test('a word that the product puts in front of a name to undo it takes away whatever it stands in front of, and is not let through as a command without an undo',()=>{
+test('a closer rule of the product gives a thing its undo: that one takes back all that made it, and nothing else that begins with the same word is held for an undo',()=>{
  const one=[[native('string')]],rules={inverse_rules:[{source_prefix:'/commands',inverse_prefix:'/commands/no'},{source_prefix:'/commands/no',inverse_prefix:'/commands'},{source_prefix:'/commands/demo/host/make',inverse_prefix:'/commands/wipe/demo/host',leading_parameters:1}]};
  const raw=catalogWith({'demo host make':[[native('string'),native('string')]],'no demo host make':[[native('string')],[native('string'),native('string')]],'wipe demo host':one,'wipe demo vlan':[[]],'demo host level':one,'demo vlan':[[native('int')]],'no demo vlan':[[native('int')]]},rules),make='demo host make h v',wipe=cleanup('wipe demo host h');
- for(const lines of [['wipe demo vlan'],['demo vlan 5','wipe demo vlan',cleanup('no demo vlan 5')]])assert.deepEqual(gapsOf(lines,raw).map(gap=>/^the product gives no undo command for (\S+): .* Where this line takes back what the plan has set before it, it needs no undo\. Else the plan gives one: /.exec(gap.english)?.[1]),['/commands/wipe/demo/vlan'],lines.join(' | '));
+ // What the word in front clears elsewhere, nobody has declared: a cache as well as a configuration. It is let through, and told.
+ const cleared:UndoOfPlan[]=[];assert.deepEqual([gapsOf(['wipe demo vlan'],raw,{undos:cleared}),cleared.map(({line,object_of})=>[line,object_of])],[[],[['wipe demo vlan',undefined]]]);
+ assert.deepEqual(gapsOf(['wipe demo host other'],raw).map(gap=>/^the product gives no undo command for (\S+): .* So the plan has to give one: /.exec(gap.english)?.[1]),['/commands/wipe/demo/host'],'the host is not one of the plan');
  for(const lines of [[make,'wipe demo host h'],[make,wipe]])assert.deepEqual(gapsOf(lines,raw),[]);
  // To take the plan's own host away by its general name owes no undo that would make it again, and the undo of the closer rule stays: it removes what may be left.
  for(const removal of ['no demo host make h','no demo host make h v']){
@@ -83,6 +86,30 @@ test('a word that the product puts in front of a name to undo it takes away what
  for(const [lines,literals] of [[[...twice,'wipe demo host h'],[['h']]],[[...twice,'demo host make other','wipe demo host h',cleanup('wipe demo host other')],[['h'],['other']]]] as Array<[Line[],string[][]]>){
   const undone:UndoneConfiguration[]=[];assert.deepEqual([gapsOf(lines,two,{undone}),undone.map(row=>row.literals)],[[],literals],lines.join(' | '));
  }
+});
+
+test('an undo that belongs to a command of its own as well stands in the plan once for each',()=>{
+ const rules={inverse_rules:[{source_prefix:'/commands/demo/sync/to',inverse_prefix:'/commands/demo/sync/back',leading_parameters:1}]},one=[[native('string')]],raw=catalogWith({'demo sync to':one,'demo sync more':one,'demo sync back':one},rules),back=cleanup('demo sync back a');
+ for(const [undoneTwice,told] of [[[back,back],[['demo sync more a','demo sync back a']]],[[back],[['demo sync more a',null]]]] as Array<[Line[],unknown]>){const undos:UndoOfPlan[]=[];assert.deepEqual([gapsOf(['demo sync to a','demo sync more a',...undoneTwice],raw,{undos}),undos.map(({line,undo})=>[line,undo??null])],[[],told]);}
+});
+
+test('people read of each command without an undo of the product what is known of it, first of all that stay',()=>{
+ const row=(line:string,more:Partial<UndoOfPlan>={}):UndoOfPlan=>({pointer:'/steps/0/args/0',object:'D',line,...more});
+ assert.equal(undosOfPlanText([]),'');
+ assert.equal(undosOfPlanText([row('p',{in_partition:true}),row('u',{undo:'v'}),row('o',{object_of:'m'}),row('b',{object_of:'m',undo:'w'}),row('s')]),'；产品没有给出 5 条配置命令的撤销命令，其中 1 条没有东西撤销：D 的“s”没有东西撤销它，它改动了什么，用例结束后就一直是改动后的样子；'
+  +'D 的“o”没有单独撤销，它的第一个参数和“m”的相同；那条命令撤销以后它是不是跟着没有了，程序没有检查；D 的“b”没有单独撤销，它的第一个参数和“m”的相同；那条命令用“w”撤销以后它是不是跟着没有了，程序没有检查；'
+  +'D 的“u”用自动化用例自己给出的“v”撤销，程序没有检查它是否真的撤销了这条配置；D 的“p”在执行器为这条用例建的分区里执行，随分区一起清掉');
+ const many=undosOfPlanText([...Array.from({length:3},(_,n)=>row(`o${n}`,{object_of:'m'})),...Array.from({length:7},(_,n)=>row(`s${n}`))]);
+ assert.deepEqual([many.includes('10 条配置命令的撤销命令，其中 7 条没有东西撤销'),(many.match(/没有东西撤销它/g)??[]).length,many.endsWith(' 等 10 条')],[true,7,true],many);
+ assert.ok(!undosOfPlanText([row('u',{undo:'v'})]).includes('其中'));
+});
+
+test('of a plan with very many commands it is said which undo was not looked up, and no undo is demanded that the tree does not have',()=>{
+ const rules={inverse_rules:[{source_prefix:'/commands/demo',inverse_prefix:'/commands/no/demo'}]},raw=catalogWith({'demo host':[[native('string')]],'no demo host':[[native('string')]],'demo level':[[native('string')]]},rules);
+ const hosts=(n:number)=>Array.from({length:n},(_,k)=>`demo host h${k}`),undone=(n:number)=>hosts(n).reverse().map(line=>cleanup(`no ${line}`));
+ for(const n of [10,50])assert.deepEqual(gapsOf([...hosts(n),'demo level x',...undone(n)],raw),[],`${n} hosts: their undos stand in the plan, so the one of the level has room`);
+ const said=gapsOf([...hosts(118),'demo level x','demo level y'],raw).filter(gap=>gap.message.includes('/commands/no/demo/level')||gap.message.includes('/commands/demo/level'));
+ assert.ok(said.length&&said.every(gap=>/^the plan and its author have so many different device commands that this check did not look up whether the tree has an undo for \/commands\/demo\/level: it takes 128 lines at most/.test(gap.english)),JSON.stringify(said));
 });
 
 test('a cleanup at the wrong place is said to both readers, and the English one names the other step by its pointer',()=>{

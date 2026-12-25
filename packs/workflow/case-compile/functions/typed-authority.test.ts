@@ -94,7 +94,7 @@ test('each fact that the contract, the profile or the case lacks for a call is s
   saidToBoth(gapsOf(() => {}, [{}]), ['用例声明身份结构未检查；修正 case_index 的明确声明后重检']);
   saidToBoth(gapsOf(() => {}, [address]), ['自动化用例的命令与测试用例明确声明的命令身份不一致（已计入显式类型化替换）']);
   const none: DestructiveCommands = { source: 'fixture/destructive.json', sha256: 'e'.repeat(64), exact: [], prefixes: [], segments: [] };
-  const banned = (hit: string) => `破坏性命令不派发：${line.path} 命中执行器合约的破坏性命令声明（${hit}；来源 fixture/destructive.json@${'e'.repeat(12)}，同参考实现的禁令）。测试环境是共享的，用例不重启、不关机、不整机清配；改用对象级的配置，用 no 形式撤销`;
+  const banned = (hit: string) => `破坏性命令不派发：${line.path} 命中执行器合约的破坏性命令声明（${hit}；来源 fixture/destructive.json@${'e'.repeat(12)}）。测试环境是共享的，用例不重启、不关机、不整机清配，也不让别人登录不上；改用对象级的配置，用 no 形式撤销`;
   const hits: Array<[Partial<DestructiveCommands>, string, string]> = [[{ exact: [line.path] }, `命令 ${line.path}`, `the command ${line.path}`], [{ prefixes: ['/commands/widget'] }, '/commands/widget 及其下的命令', '/commands/widget and the commands under it'], [{ segments: ['health'] }, '路径段 health', 'the path segment health']];
   for (const [declared, hit, english] of hits) {
     const gaps = gapsOf(({ contract }) => { contract.destructive = { ...none, ...declared }; });
