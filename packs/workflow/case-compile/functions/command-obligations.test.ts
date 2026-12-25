@@ -1,7 +1,7 @@
 // What a plan owes for the commands it sends, in the words of both readers. Synthetic commands only; the catalog is that of testing/inverse-alternatives.ts.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {commandObligations,type Operation,type UndoOfPlan} from './command-obligations.ts';
+import {commandObligations,type Operation,type UndoneConfiguration,type UndoOfPlan} from './command-obligations.ts';
 import type {PlanSlots,PlanStep} from './slots.ts';
 import {ROOT,catalog,cleanup,policy} from '../testing/inverse-alternatives.ts';
 import {saidToBoth} from '../testing/both-readers.ts';
@@ -13,10 +13,10 @@ function catalogWith(commands:Record<string,unknown[][]>,rules:Record<string,unk
  const added=Object.entries(commands).map(([words,signatures])=>({words:words.split(' '),reference:`tree:${ROOT}/commands/${words.replaceAll(' ','/')}`,signatures:signatures.map((params,i)=>({id:String(i),reference:`src:${ROOT}/xml@1/x/${words.replaceAll(' ','_')}/${i}`,params}))}));
  return {...catalog,policy:{...policy,...rules},entries:[...catalog.entries.filter(entry=>!Object.hasOwn(commands,entry.words.join(' '))),...added]};
 }
-function gapsOf(lines:readonly Line[],raw:unknown=catalog,more:{texts?:string[];runner?:unknown;steps?:Partial<PlanStep>[];undos?:UndoOfPlan[]}={}){
+function gapsOf(lines:readonly Line[],raw:unknown=catalog,more:{texts?:string[];runner?:unknown;steps?:Partial<PlanStep>[];undos?:UndoOfPlan[];undone?:UndoneConfiguration[]}={}){
  const steps=lines.map((value,i)=>({object:'D',method:'m',args:[typeof value==='string'?value:value.line],keywords:{},...(typeof value==='string'?{}:{cleanup:true}),...more.steps?.[i]}));
  const operations:Operation[]=steps.flatMap((step,i)=>step.object==='D'&&step.args[0]?[{line:step.args[0],pointer:`/steps/${i}/args/0`,object:'D',cleanup:step.cleanup===true}]:[]);
- return commandObligations(operations,{bucket:'b',blocks:[],expects:[],replacements:[],steps} as PlanSlots,raw,more.texts??[],more.runner as never,undefined,undefined,undefined,undefined,undefined,more.undos);
+ return commandObligations(operations,{bucket:'b',blocks:[],expects:[],replacements:[],steps} as PlanSlots,raw,more.texts??[],more.runner as never,undefined,more.undone,undefined,undefined,undefined,more.undos);
 }
 const POOL='demo pool add a 1',UNDO='no demo pool add a';
 
@@ -78,6 +78,11 @@ test('a word that the product puts in front of a name to undo it takes away what
   assert.deepEqual(gapsOf([make,removal],raw).map(gap=>gap.english.includes('/commands/wipe/demo/host')),[true],removal);
  }
  assert.ok(gapsOf([make,'no demo host make other',wipe],raw).length,'the host of another');
+ // The undo names the host and not the command that made it: one takes back both, and shows that the host is gone.
+ const twice=['demo host make h',make],two=catalogWith({'demo host make':[[native('string')],[native('string'),native('string')]],'no demo host make':[[native('string')],[native('string'),native('string')]],'wipe demo host':one},rules);
+ for(const [lines,literals] of [[[...twice,'wipe demo host h'],[['h']]],[[...twice,'demo host make other','wipe demo host h',cleanup('wipe demo host other')],[['h'],['other']]]] as Array<[Line[],string[][]]>){
+  const undone:UndoneConfiguration[]=[];assert.deepEqual([gapsOf(lines,two,{undone}),undone.map(row=>row.literals)],[[],literals],lines.join(' | '));
+ }
 });
 
 test('a cleanup at the wrong place is said to both readers, and the English one names the other step by its pointer',()=>{

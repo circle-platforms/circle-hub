@@ -346,6 +346,8 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
    let undone=-1;for(let k=live.length-1;k>=0;k--)if(live[k].object===operation.object&&inverseProblem(live[k],{...operation,restore:undefined})===null){undone=k;break;}
    if(undone>=0){
     const object=objectOf(live[undone].identity!),about=(other:typeof main[number])=>sameSession(other,operation)&&objectOf(other.identity!)===object,maker=live.find(about)!,[configured]=live.splice(undone,1);
+    // An undo that the product declares by the leading parameters alone names the thing and not one of the commands that made it, as "clear ssl host h" after "ssl host virtual h" and "ssl host virtual h v": it takes all of it back at once.
+    if(sourceRule(configured.identity!)?.leading_parameters!==undefined&&!alternativeInverses(configured.identity!,undefined,configured.segmentScope).identities.length)for(let k=live.length-1;k>=0;k--)if(live[k].object===operation.object&&inverseProblem(live[k],{...operation,restore:undefined})===null)live.splice(k,1);
     // The first command of the plan about an object is the one that made it, as far as a program can tell. Where that one is taken back, what the plan has set on the object goes with it, if the product gives no undo for it. To stop an
     // object or to turn it off takes back a later command, or none that made it.
     if(names(operation.identity!,object)&&inverseProblem(maker,{...operation,restore:undefined})===null&&!alternativeInverses(maker.identity!,undefined,maker.segmentScope).identities.length)for(let k=live.length-1;k>=0;k--)if(about(live[k])&&productGivesNone(live[k])&&!runnerRule(runner,live[k].object,live[k].line)){
