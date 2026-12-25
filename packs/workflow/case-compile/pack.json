@@ -199,8 +199,8 @@
     },
     {
       "path": "functions/bed.ts",
-      "sha256": "ab9371668a7de6823593f1dde610a356a9c0ef45f86d1243c59a1629a808bcb4",
-      "size": 13490
+      "sha256": "16d08c1c49a7cd0427826e7acfe660d2985e3ea391c53f69b558a471fc8fc6e0",
+      "size": 14048
     },
     {
       "path": "functions/binding.ts",
@@ -299,8 +299,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "20aeb00e1f33e6785b37b7ffd1b84693592ddaa454d95f6056f5a908f8e1f8f5",
-      "size": 68028
+      "sha256": "e9f5a9266276b092a7bc6e83483637815dd1d6a56df28fa7e81880502da5f3d2",
+      "size": 68059
     },
     {
       "path": "functions/client-cli.ts",
@@ -454,8 +454,8 @@
     },
     {
       "path": "functions/fidelity.ts",
-      "sha256": "b19fce6127491eebdbe0aba03c425080d71290567a3d208d2a886a22fbdb21d7",
-      "size": 16110
+      "sha256": "59f806ca0a1a798303bf48923412bc36f4c897f29f47b38a835a4a7dd1329cb8",
+      "size": 16270
     },
     {
       "path": "functions/field-homes.ts",
@@ -854,8 +854,8 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "f0d4a26f36bcd730710c9356da85fd32d6c33bed047d01c2e3e6b635ba3570fa",
-      "size": 37920
+      "sha256": "436f94f4b2aaad848d988dcdbaf26ece00e945b01531cc5f023ffba613f77176",
+      "size": 37960
     },
     {
       "path": "functions/put-together.ts",

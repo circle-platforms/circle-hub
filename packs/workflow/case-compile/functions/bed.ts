@@ -62,10 +62,14 @@ function namedServices(bed: ManifestBed) {
       ...(target_addresses?.length ? { target_addresses: [...target_addresses] } : {}) }] : []);
 }
 
-/** What a command that goes to a service of the inventory has from there: its port, its file and, where the inventory names credentials, a login that the executor puts in. */
-export interface ServiceFact { name: string; application: string; ip: string; port: number; file?: { path: string; bytes: number }; login?: true }
-export const serviceFacts = (bed: Pick<ManifestBed, 'services'> | undefined): ServiceFact[] => (bed?.services ?? []).flatMap(({ name, application, ip, port, file, auth_ref }) =>
-  (name && application ? [{ name, application, ip, port, ...(file ? { file: { path: file.path, bytes: file.bytes } } : {}), ...(auth_ref === undefined ? {} : { login: true as const }) }] : []));
+/**
+ * What a command that goes to a service of the inventory has from there: its port, its file and, where the inventory names credentials, a login that the executor puts in. `by_plan`: the plan itself sets the service up, by the inventory or by the
+ * rules of the executor (`responders`). Two auditors who were not told so took it for one that does not exist, and sent a sound plan back.
+ */
+export interface ServiceFact { name: string; application: string; ip: string; port: number; file?: { path: string; bytes: number }; login?: true; by_plan?: true }
+export const serviceFacts = (bed: Pick<ManifestBed, 'services'> | undefined, responders: ReadonlyArray<{ name: string; temporary_tls_endpoint?: boolean }> = []): ServiceFact[] => (bed?.services ?? []).flatMap(({ name, application, ip, port, file, auth_ref, provisioned_in_task, temporary_tls_endpoint }) =>
+  (name && application ? [{ name, application, ip, port, ...(file ? { file: { path: file.path, bytes: file.bytes } } : {}), ...(auth_ref === undefined ? {} : { login: true as const }),
+    ...(provisioned_in_task === true || temporary_tls_endpoint === true || responders.some((one) => one.name === name && one.temporary_tls_endpoint === true) ? { by_plan: true as const } : {}) }] : []));
 
 function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;

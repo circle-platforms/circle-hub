@@ -70,7 +70,7 @@ export function servicesReached(services: readonly ServiceFact[], commands: read
     if (port === undefined && scheme === undefined || port !== undefined && Number(port) !== one.port || scheme !== undefined && known.has(scheme) && scheme !== one.application) continue;
     reached.add(one);
   }
-  return [...reached].map(({ application, name, ip, port, file, login }) => `${application} service ${name} at ${ip}:${port}${file ? ` with the file ${file.path} (${file.bytes} bytes)` : ''}${login ? '; the executor logs in with the account and password of the service where a command carries no password' : ''}`);
+  return [...reached].map(({ application, name, ip, port, file, login, by_plan }) => `${application} service ${name} at ${ip}:${port}${file ? ` with the file ${file.path} (${file.bytes} bytes)` : ''}${login ? '; the executor logs in with the account and password of the service where a command carries no password' : ''}${by_plan ? '; the environment leaves it to the plan to set this service up, and nothing answers there before the steps of the plan have done so' : ''}`);
 }
 
 const unquoted = (line: string): string[] => (line.match(/"[^"]*"|\S+/g) ?? []).map((word) => word.replace(/^"|"$/g, ''));

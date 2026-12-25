@@ -193,6 +193,10 @@ test('the brief names the services of the inventory that the plan goes to, with 
   assert.deepEqual(names('fetch "ftp://192.0.2.21/b.txt"', 'fetch "https://192.0.2.71/b.txt"', 'widget peer 192.0.2.21:18080'), ['ftp-a', 'https-a', 'web']);
   assert.deepEqual(names('ping 192.0.2.21', 'fetch "http://192.0.2.21:9/"', 'fetch "http://192.0.2.215:18080/"', 'fetch "http://1192.0.2.21:18080/"'), [], 'an address alone, another port and a longer address name none of them');
   assert.deepEqual(servicesReached(services, ['fetch "sftp://192.0.2.21:12022/x"']), ['sftp service sftp-a at 192.0.2.21:12022 with the file /srv/a.tgz (134 bytes); the executor logs in with the account and password of the service where a command carries no password']);
+  // A service that the plan sets up itself is told as one, whether the inventory or the rules of the executor say so.
+  const byPlan = (bed: object[], responders?: Parameters<typeof serviceFacts>[1]): boolean[] => serviceFacts({ services: bed as never }, responders).map((one) => /the plan to set this service up/.test(servicesReached([one], [`fetch "https://${one.ip}/"`])[0]!));
+  const tls = at('https-a', 'https', '192.0.2.71', 443), other = at('https-b', 'https', '192.0.2.72', 443);
+  assert.deepEqual([byPlan([tls, other], [{ name: 'https-a', temporary_tls_endpoint: true }, { name: 'https-b' }]), byPlan([{ ...tls, temporary_tls_endpoint: true }, { ...other, provisioned_in_task: true }]), byPlan([tls])], [[true, false], [true, true], [false]]);
   // The run record has them for the program that writes the brief, and the Hub takes them from the inventory of the run.
   const data = plan() as { steps: Array<{ args: string[] }> }; data.steps[0]!.args = ['fetch "sftp://192.0.2.21:12022/x"'];
   const run = { groups: [{ kind: 'case-compile', services }] }, told = fidelityBrief('doc-1:c-1', RECORD, data, fidelityScope({}, run))!, untold = fidelityBrief('doc-1:c-1', RECORD, data, fidelityScope({}, {}))!;

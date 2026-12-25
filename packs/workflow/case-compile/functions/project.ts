@@ -148,7 +148,7 @@ export function projectItems(input: unknown): unknown {
   let totalBatches = 0;
   // A later model claim cannot change the membership of an already opened recomposition run.
   // Isolate unresolved choices only when this environment actually offers incompatible destinations.
-  const authorized = profileRead.profile.execution_contexts ?? [], criteria = executionCriteria(profileRead.profile), services = serviceFacts(manifestRead.beds.find((bed) => bed.name === profileRead.profile.bed));
+  const authorized = profileRead.profile.execution_contexts ?? [], criteria = executionCriteria(profileRead.profile), services = serviceFacts(manifestRead.beds.find((bed) => bed.name === profileRead.profile.bed), profileRead.profile.responder_services);
   const alternatives = new Set(authorized.map(s => JSON.stringify([s.segment,s.identity])));
   // The run of a whole compile has its cases in one batch, whatever their number and their identity: the client has seen that one workbook can hold them, and leaves the others out of the run (exclude).
   const together = parameters.whole === true;

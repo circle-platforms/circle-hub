@@ -500,7 +500,7 @@ export function checkCommandsKnown(input:unknown):Outcome[]{
 function auditedOf(s: CheckSubject): { given: [string, unknown, Record<string, unknown>, FidelityScope]; fidelity: unknown } {
   const frozen = isRecord(s.recomposition) && isRecord(s.recomposition.record) ? s.recomposition.record : s.recomposition;
   const { fidelity, ...plan } = isRecord(s.data) ? s.data : {};
-  return { given: [s.item, frozen, plan, { ...fidelityScope(s), execution_contexts: s.profile?.execution_contexts, execution_criteria: executionCriteria(s.profile), services: serviceFacts(s.beds.find((bed) => bed.name === s.profile?.bed)) }], fidelity };
+  return { given: [s.item, frozen, plan, { ...fidelityScope(s), execution_contexts: s.profile?.execution_contexts, execution_criteria: executionCriteria(s.profile), services: serviceFacts(s.beds.find((bed) => bed.name === s.profile?.bed), s.profile?.responder_services) }], fidelity };
 }
 export function checkAuthorStepCoverage(input: unknown): Outcome[] {
   const s = subjectOf(input); const missing = prerequisites(s); if (missing) return missing;
