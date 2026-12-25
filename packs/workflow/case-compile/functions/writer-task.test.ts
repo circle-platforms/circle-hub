@@ -68,6 +68,16 @@ test('the words of a source that a condition quotes stand apart from those of th
   assert.ok(text.includes(`The plan sets it up:\n- [a1] 先创建并启用部件\n  “部件创建后默认停用。” (tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)})\n`), text);
 });
 
+test('the lines that the author wrote for a branch stand among what the recomposition found, his words first and under them whose each sentence is; a record that says nothing of them adds nothing', () => {
+  const rows = [{ line: '部件都要启用', summary: '默认停用，要执行 widget on', quote: '部件创建后默认停用。', source_refs: [MANUAL] }], told = { brief: briefOf(), knowledge, branchNotes: ['- Written by the author for every case below "部件": "部件都要启用\\n只看一个部件" (src:5)'] };
+  const text = writerTask({ ...told, branch: [{ line: '部件都要启用', rows }, { line: '只看一个部件', rows: [{ line: '只看一个部件', summary: 'a1 看全部部件', replaced_by: 'a1' }] }] }), block = ['The author\'s conditions for every case of the branch, line by line:',
+    '- “部件都要启用”', '  Its reading: 默认停用，要执行 widget on', `  From a source, word for word: “部件创建后默认停用。” (tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)})`,
+    '- “只看一个部件”', '  Its reading: a1 看全部部件', '  It judges that a1 says otherwise and that this line does not hold here', ''].join('\n');
+  assert.ok(text.includes(`Commands: \`show widget w1\`\n${block}It judges that the steps need this`), text);
+  assert.equal(text.replace(block, ''), writerTask(told), 'and nothing else of the task changes');
+  assert.ok(text.indexOf('- Written by the author for every case below') < text.indexOf('## What the recomposition of the case found'), 'the note stays with the author\'s words');
+});
+
 test('an open point that quotes a specification cites it by the cut reference, as the task does elsewhere', () => {
   const text = writerTask({ brief: briefOf([pre({})], [{ atom: 'a2', missing: '规格书另有说法', quote: '状态只有停用', source_ref: `src:${hash('5')}` }]), knowledge });
   assert.ok(text.includes(`“状态只有停用” (src:${'5'.repeat(12)})`) && !/[0-9a-f]{64}/.test(text), text);
