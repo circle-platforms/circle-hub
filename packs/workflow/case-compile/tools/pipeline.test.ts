@@ -5313,9 +5313,12 @@ test('where a case has gone to the devices with another plan since its last fail
   for (const [closing, more] of [[words, { gave_up: words, device_rounds: 3 }], [BY_HAND, { device_rounds: 3 }]] as const) {
     const put_back = await found([OLD, LATER]), failed = readFileSync(join('round-1', 'plans-1', '01.json'), 'utf8');
     Object.assign(put_back.b, { stage: 'excluded', excluded: closing, ...more });
-    await writeFile(join('cases', '01', 'ready', '01.json'), failed);
+    // Each plan names the record it was written from, and the checks take the one that the Hub has accepted since.
+    const of = (text: string, record: string): string => { const plan = JSON.parse(text); plan.slots.plan[0].data.recomposition = { receipt: 'rec:' + record.repeat(64), record_sha256: record.repeat(64), slots: [] }; return JSON.stringify(plan); };
+    for (const file of [join('round-1', 'plans-1', '01.json'), join('cases', '01', 'ready', '01.json')]) await writeFile(file, of(failed, 'a'));
+    await writeFile(join('plans-1', '01.json'), of(readFileSync(join('plans-1', '01.json'), 'utf8'), 'b'));
     const step = cameOf(await renew(put_back.state, OPENED, {}, gates(put_back.t.run))), back = async (run: RanOnce) => rework(put_back.state, ...await comesBack(put_back.state, [[put_back.b, run]]), gates(put_back.t.run));
-    assert.deepEqual([put_back.b.stage, put_back.b.again !== undefined, put_back.planOf(), step.runs_again, step.closing_stands], ['ready', true, failed, someOf(1), undefined]);
+    assert.deepEqual([put_back.b.stage, put_back.b.again !== undefined, JSON.stringify(JSON.parse(put_back.planOf())), step.runs_again, step.closing_stands], ['ready', true, of(failed, 'b'), someOf(1), undefined]);
     for (const c of put_back.state.cases) if (c !== put_back.b) c.passed_in = 'returns-1';
     await back({}); await back({ noted: false });
     assert.deepEqual([put_back.b.excluded, put_back.b.device_defect?.runs, put_back.b.device_defect?.failed, put_back.written()], [CLOSING.device_defect, 3, 3, []]);

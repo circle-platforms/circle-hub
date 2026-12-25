@@ -60,10 +60,10 @@ export async function passedLast(state: Rounds & Pick<StateView, 'whole_aside'>,
 }
 /** The returns of the runs in which a case passed, whatever its plan was. */
 export async function passedReturns(state: Pick<Rounds, 'plan_dir' | 'plan_history'>, c: Pick<Case, 'autoid'>): Promise<string[]> { return (await Promise.all(roundDirectories(state).map(rowsIn))).flatMap((rows) => { const found = rows.get(c.autoid); return found?.row.verdict === 'pass' ? [found.dir] : []; }); }
-/** Whether this is the plan with which a case went to the devices the last time, whatever came of that. */
-export async function ranLastWith(state: Rounds & Pick<StateView, 'whole_aside'>, c: Case, work: string | null): Promise<boolean> {
-  for (const round of (await roundsHere(state)).reverse()) { const row = (await rowsIn(round)).get(c.autoid); if (row && !state.whole_aside?.includes(String(row.index.run))) return work !== null && workOf((await planIn(round, c.plan.item, c.plan.index))?.plan) === work; }
-  return false;
+/** The plan with which a case went to the devices the last time, whatever came of that. */
+export async function ranLast(state: Rounds & Pick<StateView, 'whole_aside'>, c: Case): Promise<Record<string, unknown> | undefined> {
+  for (const round of (await roundsHere(state)).reverse()) { const row = (await rowsIn(round)).get(c.autoid); if (row && !state.whole_aside?.includes(String(row.index.run))) return (await planIn(round, c.plan.item, c.plan.index))?.plan; }
+  return undefined;
 }
 /** Whether the returns of a round have a row of a case, whatever that says. */
 export const ranIn = async (round: string, c: Pick<Case, 'autoid'>): Promise<boolean> => (await rowsIn(round)).has(c.autoid);
