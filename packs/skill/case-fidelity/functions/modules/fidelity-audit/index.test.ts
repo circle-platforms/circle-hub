@@ -311,12 +311,12 @@ test('the briefs of 1.5.0, 1.6.0 and 1.7.0 are recomputed, and what was recorded
 
 test('a line of a note stands under it again with what a source says of it and the sentence of the case that says otherwise; without either the brief is the one it was, and the earlier briefs are the same in any case', () => {
   const plan = { steps: [{ object: 'dut0', method: 'cmd', args: ['show interface eth0'], keywords: {} }], expects: [{ text: 'UP', after: 1 }] }, note = { below: 'b', text: '两侧协议相同\n只看一侧\n用默认端口' }, line = (words: string, ...quotes: string[]) => ({ line: words, quotes });
-  const scope = (lines?: ReadonlyArray<{ line: string; quotes: string[]; replaced_by?: string }>) => ({ path: ['a', 'b'], notes: [{ ...note, ...(lines ? { lines } : {}) }] }), of = (lines?: Parameters<typeof scope>[0]) => fidelityBrief('doc:1', RECORD, plan, scope(lines))!;
-  const said = [line('两侧协议相同', '合成手册：不设置时另一侧使用旧协议。'), { ...line('只看一侧'), replaced_by: 'a2' }, { ...line('用默认端口', '合成：默认端口是 80'), replaced_by: 'title' }], told = of(said), bare = of();
-  const otherwise = (which: string) => `The recomposition judges that ${which} says otherwise, so that this line does not hold for this case`;
-  assert.deepEqual(told.branch_notes, [{ ...note, lines: [{ line: '两侧协议相同', sources_say: ['合成手册：不设置时另一侧使用旧协议。'] }, { line: '只看一侧', otherwise: otherwise('a2') }, { line: '用默认端口', sources_say: ['合成：默认端口是 80'], otherwise: otherwise('the title') }] }]);
+  const scope = (lines?: ReadonlyArray<{ line: string; quotes: string[]; replaced_by?: string[] }>) => ({ path: ['a', 'b'], notes: [{ ...note, ...(lines ? { lines } : {}) }] }), of = (lines?: Parameters<typeof scope>[0]) => fidelityBrief('doc:1', RECORD, plan, scope(lines))!;
+  const said = [line('两侧协议相同', '合成手册：不设置时另一侧使用旧协议。'), { ...line('只看一侧'), replaced_by: ['a2'] }, { ...line('用默认端口', '合成：默认端口是 80'), replaced_by: ['title', 'a1', 'a1'] }], told = of(said), bare = of();
+  // Which sentences they are, and nothing of what would follow: whether they say anything of the line is for the auditor.
+  assert.deepEqual(told.branch_notes, [{ ...note, lines: [{ line: '两侧协议相同', sources_say: ['合成手册：不设置时另一侧使用旧协议。'] }, { line: '只看一侧', otherwise: 'The recomposition judges that a2 says otherwise' }, { line: '用默认端口', sources_say: ['合成：默认端口是 80'], otherwise: 'The recomposition judges that the title and a1 say otherwise' }] }]);
   assert.deepEqual({ ...told, branch_notes: bare.branch_notes, brief_sha256: bare.brief_sha256 }, bare, 'nothing else changes, the question included');
-  assert.deepEqual([bare.branch_notes, of([]).brief_sha256, of([line('两侧协议相同')]).brief_sha256], [[note], bare.brief_sha256, bare.brief_sha256]);
+  assert.deepEqual([bare.branch_notes, of([]).brief_sha256, of([line('两侧协议相同')]).brief_sha256, of([{ ...line('两侧协议相同'), replaced_by: [] }]).brief_sha256], [[note], bare.brief_sha256, bare.brief_sha256, bare.brief_sha256]);
   for (const form of ['1.7.0', '1.6.0', '1.5.0', '1.4.0', '1.3.0', '@2'] as const) assert.equal(earlierBriefDigest(form, 'doc:1', RECORD, plan, scope(said)), earlierBriefDigest(form, 'doc:1', RECORD, plan, scope()), form);
   assert.deepEqual(Object.keys(BRIEF_FORM.properties.branch_notes.items.properties.lines.items.properties), ['line', 'sources_say', 'otherwise'], 'the published form of a brief has the same fields');
 });

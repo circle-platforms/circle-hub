@@ -3,7 +3,7 @@
 // a writer used about a third of its longest section. What check-plan.ts finds is not told here, and what a look-up prints is named with the line that prints it.
 import { dirname, join } from 'node:path';
 import { conditionKind, hostsAway, isSegmentScoped, managedCallLines, renderPriorDeviceHistoryLines, responderServiceLines, captureLines, serviceLines, type BriefKnowledge, type BriefNode, type CarriedOver, type CompileBriefV1 } from './authoring-brief.ts';
-import type { BranchCondition } from './branch-notes.ts';
+import { branchConditionLines, type saidOfLines } from './branch-notes.ts';
 import { hostFactLines, type HostReads } from './host-facts.ts';
 import { executorFactLines } from './executor-rules.ts';
 import { analysisLines, earlierRoundLines, lastRoundLines, refusedWords, type PassedRun, type RefusedPass } from './last-round.ts';
@@ -42,7 +42,7 @@ export interface WriterTaskInput {
   held: HeldPlan | null; note?: string; rulings: readonly string[];
   brief: CompileBriefV1 | null; knowledge: BriefKnowledge | null; carried: readonly CarriedOver[];
   /** How the record of the recomposition says the expected result is seen (seenBy), and what it says of the lines of the notes for the branches. */
-  seen?: string | null; branch?: ReadonlyArray<{ line: string; rows: readonly BranchCondition[] }>;
+  seen?: string | null; branch?: ReturnType<typeof saidOfLines>;
   /** The runs of the case, oldest first, the log of each, and the sessions of the last one as they were returned. */
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>; sessions: Readonly<Record<string, string>>; unrecorded: PriorAttributionItem | null;
   /** The section on the last run of the case where it passed (runsOfCase): then every round of `rounds` is an earlier one. `passes`: the runs that passed; `refusedPass`: the one of them whose plan an audit sent back. */
@@ -107,15 +107,6 @@ function lastRun(input: WriterTaskInput): string[] {
 
 /** The conditions of a record by whose words they are: the plan sets the first up, the check of the record compared the second with their source, and nothing compared the third. */
 const CONDITIONS = [['to_set_up', 'It judges that the steps need this and that the test case does not say so. The plan sets it up:'], ['quoted', 'From the sources, word for word:'], ['settled', 'What it takes as settled, in its own words:'], ['open', 'Not settled:']] as const;
-/** The lines that the author wrote for a branch: his words, and below them what the recomposition says of each, what a source says of it, and which sentence of the case it takes for another word of his on the same. */
-function branchRows({ branch = [] }: WriterTaskInput): string[] {
-  const said = ({ summary, quote, source_refs = [], replaced_by }: BranchCondition): string[] => [
-    `  Its reading: ${oneLine(summary)}`,
-    ...(quote === undefined ? [] : [`  From a source, word for word: “${oneLine(quote)}” (${source_refs.map((reference) => shortReference(reference)).join(', ')})`]),
-    ...(replaced_by === undefined ? [] : [`  It judges that ${replaced_by} says otherwise and that this line does not hold here`]),
-  ];
-  return branch.length ? ['The author\'s conditions for every case of the branch, line by line:', ...branch.flatMap(({ line, rows }) => [`- “${line}”`, ...rows.flatMap(said)])] : [];
-}
 /** What the recomposition says has to be in place, how it carries the author's words over, and what it left open. The prose is a model's; the manual's words stand under their references. */
 function conditions(input: WriterTaskInput): string[] {
   const brief = input.brief, original = brief?.materials.original_case, rows = brief?.materials.prerequisites.from_recompose_states ?? [];
@@ -131,7 +122,7 @@ function conditions(input: WriterTaskInput): string[] {
   const out = [
     ...(input.seen ? [`How the expected result is seen, by its reading: ${oneLine(input.seen)}`] : []),
     ...(input.carried.length ? ['How the words of the author are carried over:', ...input.carried.map((part) => `- [${part.atom}] ${oneLine(part.adapted_text ?? part.action).replace(/[。.]$/, '')}${part.commands.length ? `. Commands: ${part.commands.map((line) => `\`${line}\``).join(', ')}` : ''}${part.conditions.length ? `. It holds where: ${part.conditions.map(oneLine).join('; ')}` : ''}`)] : []),
-    ...branchRows(input),
+    ...branchConditionLines(input.branch ?? [], shortReference),
     ...CONDITIONS.flatMap(([kind, heading]) => { const own = rows.filter((one) => kindOf(one) === kind); return own.length ? [heading, ...own.flatMap(row)] : []; }),
     ...(original.recomposition.unresolved_unknowns.length ? ['Left open:', ...original.recomposition.unresolved_unknowns.map((text) => `- ${shortReference(oneLine(text))}`)] : []),
     ...(brief.materials.prerequisites.from_product_catalog.length ? ['The product catalogue asks for:', ...brief.materials.prerequisites.from_product_catalog.map((text) => `- ${oneLine(text)}`)] : []),
@@ -139,9 +130,9 @@ function conditions(input: WriterTaskInput): string[] {
   if (manual.length) out.push('What the manual says at the places that these sentences rest on. A locator names such a place by the reference before the words:', ...manual.map((entry) => `- ${shortReference(entry.reference)}\n  ${clip(entry.statement.trim(), STATEMENT_CHARS).replace(/\n/g, '\n  ')}`));
   return out.length ? ['## What the recomposition of the case found', 'Another model wrote these sentences from the author\'s text, the manual and the specification; nobody has confirmed them.', ...out] : [];
 }
-/** The entries of the manual that the recomposition cites. */
-function cited({ brief, knowledge, carried }: WriterTaskInput): BriefNode['entries'][number][] {
-  const references = [...carried.flatMap((part) => [...part.equivalence_refs, ...(part.command_refs ?? [])]), ...(brief?.materials.prerequisites.from_recompose_states ?? []).flatMap((row) => row.prerequisites)];
+/** The entries of the manual that the recomposition cites, in the order in which its sentences stand in the task. */
+function cited({ brief, knowledge, carried, branch = [] }: WriterTaskInput): BriefNode['entries'][number][] {
+  const references = [...carried.flatMap((part) => [...part.equivalence_refs, ...(part.command_refs ?? [])]), ...branch.flatMap(({ rows }) => rows.flatMap((row) => row.source_refs ?? [])), ...(brief?.materials.prerequisites.from_recompose_states ?? []).flatMap((row) => row.prerequisites)];
   return [...new Set(references)].flatMap((reference) => entryOf(knowledge, reference) ?? []).slice(0, STATEMENTS);
 }
 /** An entry of the manual by its reference. The entries of commands stand in the list of commands. */

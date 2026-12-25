@@ -4,6 +4,7 @@
 // what was sent and what came back, step by step. The analyst has it in that form too, with the numbers of the lines a conclusion quotes, and what a look-up answers is named with its file.
 import { basename } from 'node:path';
 import { conditionKind, renderPriorDeviceHistoryLines, type CompileBriefV1 } from './authoring-brief.ts';
+import { branchConditionLines, type saidOfLines } from './branch-notes.ts';
 import { executorFactLines } from './executor-rules.ts';
 import { factLines, HOW_A_ROUND_RUNS, searchedText, withoutPacked, type CheckName, type FailurePacket, type StepName } from './failure-packet.ts';
 import { allTold, CELL_RULE, clearedBehind, cutRead, clip, clipMiddle, earlierRoundLines, excerptOf, failuresOf, hadInstead, looksFor, notTaken, numbered, oneLine, OWN_LINES, passLine, saysOf, stepsOf, type Failure, type RunStep } from './last-round.ts';
@@ -12,6 +13,7 @@ import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-
 import { replyOwner } from './host-reply.ts';
 import { collapseText } from './length-literals.ts';
 import { programsOf } from './packet-facts.ts';
+import { shortReference } from './plan-defaults.ts';
 import { PLAN_FAULT_QUESTION } from './plan-fault.ts';
 import { isCutRead, readsSaid, stoodSaid } from './repeat-log.ts';
 import { waitNumbers } from './repeat-read.ts';
@@ -30,6 +32,8 @@ export interface TextFile { path: string; text: string }
 export interface AnalystTaskInput {
   autoid: string; path: readonly string[]; branchNotes?: readonly string[]; atoms: readonly Atom[]; rulings: readonly string[]; round: number; limit: number;
   brief: CompileBriefV1 | null; run: AnalysedRun | null;
+  /** What the record of the recomposition says of the lines of the notes for the branches. */
+  branch?: ReturnType<typeof saidOfLines>;
   /** Why there is no run to tell of, and what whoever asks for the analysis says of this one. */
   skipped?: string; note?: string;
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>;
@@ -281,12 +285,15 @@ function askedCommands({ run }: AnalystTaskInput): string[] {
   })] : [];
 }
 
-/** What the recomposition says has to be in place and what it left open. By whom and by when a point is to be settled says nothing here. */
-function conditions({ brief }: AnalystTaskInput): string[] {
+/**
+ * What the recomposition says has to be in place and what it left open. By whom and by when a point is to be settled says nothing here. What a line of the author's note asks to be set up is no row of what the case does not
+ * say: it stands with that line, as in the task of a writer.
+ */
+function conditions({ brief, branch = [] }: AnalystTaskInput): string[] {
   const rows = brief?.materials.prerequisites.from_recompose_states ?? [], open = brief?.materials.original_case.recomposition.unresolved_unknowns ?? [], asked = brief?.materials.prerequisites.from_product_catalog ?? [];
   const setUp = rows.filter((row) => conditionKind(row) === 'to_set_up'), unsettled = rows.filter((row) => conditionKind(row) === 'open');
   const say = (what: string, text: string): string => `- ${what}: ${clip(oneLine(text), CONDITION_CHARS)}`;
-  const out = [...setUp.map((row) => say('Has to be set up first', row.reason)), ...asked.map((text) => say('The product catalogue asks for', text)), ...unsettled.map((row) => say('Not settled', row.reason)), ...open.map((text) => say('Left open', oneLine(text).replace(/; owner: [^;)]*(; due: [^;)]*)?\)$/, ')')))];
+  const out = [...setUp.map((row) => say('Has to be set up first', row.reason)), ...asked.map((text) => say('The product catalogue asks for', text)), ...unsettled.map((row) => say('Not settled', row.reason)), ...open.map((text) => say('Left open', oneLine(text).replace(/; owner: [^;)]*(; due: [^;)]*)?\)$/, ')'))), ...branchConditionLines(branch, shortReference)];
   return out.length ? ['## What the recomposition of the case found', 'Another model wrote these sentences before the first plan; nobody has confirmed them.', ...out] : [];
 }
 

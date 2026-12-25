@@ -1,5 +1,5 @@
 import { isIP } from 'node:net';
-import { authorTexts } from './branch-notes.ts';
+import { authorTexts, quotedFrom } from './branch-notes.ts';
 import { isRecord } from './text.ts';
 
 type Row = { [key: string]: any };
@@ -24,6 +24,11 @@ export function recordNotes(file: Row, item: Row): Array<{ at: string; message: 
   for (const [i, row] of list(file.preconditions).entries()) {
     const at = `preconditions[${i}]`, state = row.adjudication_state ?? row.state;
     if ((state ?? 'settled') === 'settled' && row.quote === undefined) notes.push({ at, message: `${at} ${state === undefined ? 'has no adjudication_state, is taken as settled,' : 'is settled'} and has no quote: the writer of the plan gets its summary as your own words, not as those of a source` });
+  }
+  // Places without a sentence are refused (recompose-check.ts). A row with a sentence of the case that says otherwise has that for an auditor.
+  for (const [i, row] of list(file.branch_conditions).entries()) if (row.replaced_by === undefined && !(row.quote === undefined && row.source_refs?.length) && !quotedFrom(row, item.fields?.source_ref).length) {
+    const at = `branch_conditions[${i}]`;
+    notes.push({ at, message: `${at} has no quote from the manual, the command tree or a specification: the writer of the plan gets its summary as your own words, and whoever audits the plan gets nothing of this row` });
   }
   const own = new Set(hostAddresses(authorTexts(item.fields).join('\n')));
   for (const [i, row] of list(file.adapted).entries()) for (const [j, line] of (Array.isArray(row.commands) ? row.commands : []).entries()) {

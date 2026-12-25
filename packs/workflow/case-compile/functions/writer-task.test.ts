@@ -72,10 +72,13 @@ test('the lines that the author wrote for a branch stand among what the recompos
   const rows = [{ line: '部件都要启用', summary: '默认停用，要执行 widget on', quote: '部件创建后默认停用。', source_refs: [MANUAL] }], told = { brief: briefOf(), knowledge, branchNotes: ['- Written by the author for every case below "部件": "部件都要启用\\n只看一个部件" (src:5)'] };
   const text = writerTask({ ...told, branch: [{ line: '部件都要启用', rows }, { line: '只看一个部件', rows: [{ line: '只看一个部件', summary: 'a1 看全部部件', replaced_by: 'a1' }] }] }), block = ['The author\'s conditions for every case of the branch, line by line:',
     '- “部件都要启用”', '  Its reading: 默认停用，要执行 widget on', `  From a source, word for word: “部件创建后默认停用。” (tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)})`,
-    '- “只看一个部件”', '  Its reading: a1 看全部部件', '  It judges that a1 says otherwise and that this line does not hold here', ''].join('\n');
+    '- “只看一个部件”', '  Its reading: a1 看全部部件', '  It judges that a1 says otherwise', ''].join('\n');
   assert.ok(text.includes(`Commands: \`show widget w1\`\n${block}It judges that the steps need this`), text);
   assert.equal(text.replace(block, ''), writerTask(told), 'and nothing else of the task changes');
   assert.ok(text.indexOf('- Written by the author for every case below') < text.indexOf('## What the recomposition of the case found'), 'the note stays with the author\'s words');
+  // The whole entry behind such a sentence stands with those that the other rows cite, where a locator finds it.
+  const whole = `- tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)}\n  部件创建后默认停用。`, bare = { brief: briefOf([]), knowledge };
+  assert.deepEqual([writerTask(bare).includes(whole), writerTask({ ...bare, branch: [{ line: '部件都要启用', rows }] }).includes(`before the words:\n${whole}`)], [false, true]);
 });
 
 test('an open point that quotes a specification cites it by the cut reference, as the task does elsewhere', () => {

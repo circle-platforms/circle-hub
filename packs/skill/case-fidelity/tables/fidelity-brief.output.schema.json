@@ -21,8 +21,8 @@
         "required": ["line"],
         "properties": {
           "line": { "type": "string", "minLength": 1 },
-          "sources_say": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Sentences of the manual, the command tree or a specification on this line, word for word." },
-          "otherwise": { "type": "string", "description": "Which sentence of the case the recomposition takes for saying otherwise." }
+          "sources_say": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Sentences of the manual, the command tree or a specification on this line, word for word, each behind the place where it stands." },
+          "otherwise": { "type": "string", "description": "Which sentence of the case the recomposition takes for saying otherwise. Whether it does is for the auditor." }
         }
       },
       "description": "The lines of the note of which a source or a sentence of the case says something."

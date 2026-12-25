@@ -3421,7 +3421,7 @@ function recomposeAgain(c: CaseState, why: string): void {
   // A case that stays out is given to nobody. Its record is made again when it comes back.
   if (waits !== undefined) { delete c.after_record; delete c.carry; c.record_accepted = false; exclude(c, waits); return; }
   c.stage = 'queued'; c.attempts.recompose = 0; c.record_accepted = false;
-  c.carry = `The record of this case was accepted before the manuals or the recomposition pack were published again. It is in place as it was: change what is named and keep the rest. ${why}`.slice(0, NOTE_CHARS);
+  c.carry = `The record of this case was accepted before the manuals or the recomposition pack were published again. It is in place as it was: change what is named, and whatever in the record no longer holds with that, and keep the rest. ${why}`.slice(0, NOTE_CHARS);
   c.after_record = { ...(plan ? { plan } : {}), ...(passed ? { passed } : {}), ...(carry ? { carry } : {}) };
 }
 /** Records whose hand-in was under way when its command ended. Where the answer is there it counts. Else the same record goes in again, and the Hub, which takes the hand-ins of a run one after the other, answers it as it did the first. */

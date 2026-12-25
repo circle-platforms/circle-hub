@@ -34,7 +34,8 @@ function ran(steps: readonly Step[], over: { scripts?: Array<{ name: string; pro
   const packet = buildFailurePacket({ pack: 'case-compile@test', autoid: CASE, round: 2, verificationRun: 'run_synthetic', job: 'j', verdict: 'fail', log: { file: LOG, text: logText }, sessions: files.map(({ file, text }) => ({ file, text })), rejected: [], plan: { file: 'cases/00/ready/00.json', text: '{}', summary: '编写者的话' }, sent, programs: plan.texts ?? [], commands: [], batch: null, rounds: [] });
   return { packet, record: { round: 2, plan, deviceEvidence, gateRefusals: [], errorSignatures: [] }, log: logText, sessions: Object.fromEntries(files.map((one) => [one.name, { path: one.file, text: one.text }])) };
 }
-const told = (run: AnalysedRun | null, over: Partial<AnalystTaskInput> = {}) => renderAnalystTask({ autoid: CASE, path: ['合成文档', '部件'], atoms: [{ atom_id: 'a1', kind: 'step', text: '开启部件' }, { atom_id: 'a2', kind: 'expectation', text: '显示 w1  up' }], rulings: ['只看 w1'], round: 2, limit: 3, brief: null, run, rounds: [], logs: [], texts: 'round/analysis/00.texts', ofPlan: [], tried: [], said: [], specifications: [], left: [], before: [], files: ['The manual: manual.txt'], workDir: '/work', scope: '用户的话', ...over });
+const INPUT: AnalystTaskInput = { autoid: CASE, path: ['合成文档', '部件'], atoms: [{ atom_id: 'a1', kind: 'step', text: '开启部件' }, { atom_id: 'a2', kind: 'expectation', text: '显示 w1  up' }], rulings: ['只看 w1'], round: 2, limit: 3, brief: null, run: null, rounds: [], logs: [], texts: 'round/analysis/00.texts', ofPlan: [], tried: [], said: [], specifications: [], left: [], before: [], files: ['The manual: manual.txt'], workDir: '/work', scope: '用户的话' };
+const told = (run: AnalysedRun | null, over: Partial<AnalystTaskInput> = {}) => renderAnalystTask({ ...INPUT, run, ...over });
 /** The lines of output of a task, each with its number and the file that it stands under. */
 function named(text: string): Array<{ id: string; line: number; said: string }> {
   let file = '';
@@ -159,6 +160,16 @@ test('an expected result stands with how the recomposition read it, and what is 
   assert.ok(text.includes('- a1, step: 开启部件\n- a2, expected result: 显示 w1  up\n  How another model read it for this build: 看 w1 那一行的 state 列\n- Decided by the user: 只看 w1\n'), text);
   assert.ok(text.includes('- Has to be set up first: 先有 w1\n- Left open: [atom a2] 没有写在哪里看 (next: 由编写时选定)\n- Left open: [atom a1] 没有写名字\n'), text);
   assert.doesNotMatch(text, /owner|due:|在全局配置里开启/);
+});
+
+// What such a line asks to be set up was a row on what the case does not say until there were rows for the lines, and stood here.
+test('what the recomposition says of the lines of the author\'s note stands with what it found, as in the task of a writer, and whoever reads the plan for a fault is told nothing of it', () => {
+  const branch = [{ line: '部件都要启用', rows: [{ line: '部件都要启用', summary: '默认停用，要执行 widget on', quote: '部件创建后默认停用。', source_refs: [`tree:${'a'.repeat(64)}/manual/widgets@${'4'.repeat(64)}`] }, { line: '部件都要启用', summary: 'a1 只看一个部件', replaced_by: 'a1' }] }], run = ran([READ]), { text } = told(run, { branch });
+  const block = ['## What the recomposition of the case found', 'Another model wrote these sentences before the first plan; nobody has confirmed them.', 'The author\'s conditions for every case of the branch, line by line:', '- “部件都要启用”', '  Its reading: 默认停用，要执行 widget on',
+    `  From a source, word for word: “部件创建后默认停用。” (tree:${'a'.repeat(12)}/manual/widgets@${'4'.repeat(12)})`, '  Its reading: a1 只看一个部件', '  It judges that a1 says otherwise', '', ''].join('\n');
+  assert.ok(text.includes(block), text);
+  assert.deepEqual([text.replace(block, ''), told(run, { branch: [] }).text], [told(run).text, told(run).text], 'nothing else changes, and nothing where a record says nothing of such a line');
+  assert.ok(!renderPlanFaultTask({ ...INPUT, run, branch }, { lines: [], told: '' }).text.includes('widget on'));
 });
 
 test('what the executor cleared stands behind the undo of the plan, and what it clears between two cases where its rules say so', () => {

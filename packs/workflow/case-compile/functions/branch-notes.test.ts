@@ -87,10 +87,34 @@ test('the tasks of a writer and an analyst give it below the path of the case, e
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
+test('a task tool hands what the record of a case says of these lines to its writer and to an analyst of its run', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'cc-branch-rows-')), [line] = WORDS.split('\n');
+  try {
+    for (const dir of ['run/items', 'run/briefs', 'run/knowledge', 'returns']) await mkdir(join(cwd, dir), { recursive: true });
+    await writeFile(join(cwd, 'scope.md'), '编译这一条用例。\n');
+    await writeFile(join(cwd, 'run/run.json'), JSON.stringify({ run: 'run_synthetic', product: 'synthetic', version: '1', build: 'synthetic', groups: [] }));
+    await writeFile(join(cwd, 'run/briefs/00.md'), '# 合成简报\n');
+    await writeFile(join(cwd, 'run/knowledge/nodes.jsonl'), `${JSON.stringify({ schema: 'run-knowledge@1', root: SHA, composition: null, nodes: 0, entries: 0 })}\n`);
+    for (const file of ['commands.txt', 'manual.txt']) await writeFile(join(cwd, 'run/knowledge', file), '');
+    const task = async (role: string, more: object) => {
+      const record = { schema: 'recompose-record@2', test_case_identifier: { id: AUTOID }, traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: 'widget health interval 60' }] }, preconditions: [], expected_results: { slots: [] }, open_issues: [], ...more };
+      await writeFile(join(cwd, 'run/items/00.json'), JSON.stringify({ id: 'doc:one', fields: { autoid: AUTOID, path: ['合成文档', '模块', '合成用例 one'], branch_notes: [NOTE], recomposition: { receipt: `rec:${SHA}`, record } } }));
+      return buildTaskBrief({ role, caseRef: AUTOID, briefPath: role === 'write' ? 'run/briefs/00.md' : 'returns', itemPath: 'run/items/00.json', outPath: 'out/00.json', runDir: 'run', cwd });
+    };
+    for (const role of ['write', 'attribution']) {
+      const text = await task(role, { branch_conditions: [{ line, summary: '合成读法', replaced_by: 'a1' }] });
+      assert.ok(text.includes(`The author's conditions for every case of the branch, line by line:\n- “${line}”\n  Its reading: 合成读法\n  It judges that a1 says otherwise\n`), `${role} ${text}`);
+      assert.ok(!(await task(role, {})).includes('line by line'), role);
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test('the lines of all notes are given in the order of the author with the level and the reference of each, an empty line is none, and what a record says of a line is found by its words', () => {
   const fields = { path: ['文档', '模块', '用例'], branch_notes: [{ text: '\n新建两侧协议相同的服务\r\n\n  再新建一个加密的服务 \n', reference: 'src:a', depth: 0 }, { text: '再新建一个加密的服务', reference: 'src:b', depth: 1 }] };
   assert.deepEqual(branchLinesOf(fields), [{ line: '新建两侧协议相同的服务', below: '文档', reference: 'src:a' }, { line: '再新建一个加密的服务', below: '文档', reference: 'src:a' }, { line: '再新建一个加密的服务', below: '模块', reference: 'src:b' }]);
-  assert.deepEqual([branchLinesOf({ branch_notes: [{ text: ' \n', reference: 'src:a', depth: 0 }] }), branchLinesOf({})], [[], []]);
+  // What nobody can see asks for no row, and no row is refused for lacking it.
+  assert.deepEqual([branchLinesOf({ branch_notes: [{ text: ' \n\u200B\n> \n**', reference: 'src:a', depth: 0 }] }), branchLinesOf({})], [[], []]);
+  assert.deepEqual(saidOfLines([{ text: '两侧\u200B协议相同' }], { branch_conditions: [{ line: '两侧协议相同', summary: '合成' }] }).map(({ rows }) => rows.length), [1]);
   const rows = [{ line: '再新建一个 “加密”的服务', summary: '合成一' }, { line: '再新建一个加密的服务', summary: '合成二' }, { line: '再新建一个服务', summary: '合成三' }];
   assert.deepEqual(saidOfLines(branchNotesOf(fields), { branch_conditions: rows }), [{ line: '再新建一个加密的服务', rows: rows.slice(0, 2) }], 'a line that stands in two notes is one condition');
   assert.deepEqual([saidOfLines(branchNotesOf(fields), {}), saidOfLines(branchNotesOf(fields), undefined)], [[], []]);
@@ -103,6 +127,7 @@ test('the Hub takes a record without the list, as one that was accepted before t
   assert.deepEqual([passed.map(([verdict]) => verdict), judged([one, two])], [['pass'], passed]);
   assert.deepEqual(judged([two]), [['fail', 'recompose.atom_dropped', '/record/branch_conditions', '重组记录没有说明作者写给整个分支的条件：“新建两侧协议相同的服务”']]);
   assert.deepEqual(judged([one, two, { ...two, quote: '合成引文', source_refs: [fixture().subject.fields.atoms[0].reference] }]), [['fail', 'recompose.quote_not_verbatim', '/record/branch_conditions/2/quote', '作者写给整个分支的条件“再新建一个加密的服务”的引文不在它引用的原文里']]);
+  assert.deepEqual(judged([one, { ...two, source_refs: [fixture().subject.fields.atoms[0].reference] }]), [['fail', 'recompose.quote_not_verbatim', '/record/branch_conditions/1/quote', 'branch_conditions 第 2 行写了出处，没有写那里的原句']]);
 });
 
 test('an item of a run that was opened before there were notes has none, and a row that is no note is passed over', () => {

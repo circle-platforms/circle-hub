@@ -625,10 +625,17 @@ test('a new record has a row for each line that the author wrote for a branch, e
     };
     const faults = async (branch_conditions: unknown): Promise<Array<[string, string]>> => (await check({ branch_conditions })).problems.map((problem: Row) => [problem.at, problem.message]);
 
-    for (const taken of [rows, [...rows].reverse(), [...rows, rows[0]], [{ ...rows[0], line: '“探测发到8081端口”' }, ...rows.slice(1)], [{ ...rows[0], quote: entry.statement, source_refs: [entry.reference] }, { ...rows[1], replaced_by: a1 }, { ...rows[2], replaced_by: a2 }]]) {
+    // A row without a sentence of a source is taken, and the recomposer is told who gets nothing of it. The author's own words are no source on his line. A sentence of the case that says otherwise is something to go by.
+    const quoted = { ...rows[0], quote: entry.statement, source_refs: [entry.reference] }, own = { ...rows[2], quote: LINES[2], source_refs: [first.fields.branch_notes[1].reference] };
+    for (const [taken, bare] of [[rows, [0, 1, 2]], [[...rows].reverse(), [0, 1, 2]], [[...rows, quoted], [0, 1, 2]], [[{ ...rows[0], line: '“探测发到8081端口”', source_refs: [] }, ...rows.slice(1)], [0, 1, 2]], [[quoted, rows[1], own], [1, 2]], [[quoted, { ...rows[1], replaced_by: a1 }, { ...rows[2], replaced_by: a2 }], []]] as Array<[Row[], number[]]>) {
       const report = await check({ branch_conditions: taken });
-      assert.deepEqual([report.ok, report.notes], [true, undefined], JSON.stringify(report.problems));
+      assert.equal(report.ok, true, JSON.stringify(report.problems));
+      assert.deepEqual((report.notes ?? []).map(({ at, message }: Row) => [at, message]), bare.map((n) => [`branch_conditions[${n}]`, `branch_conditions[${n}] has no quote from the manual, the command tree or a specification: the writer of the plan gets its summary as your own words, and whoever audits the plan gets nothing of this row`]));
     }
+    // A place alone is refused: who audits the plan would get nothing, and the recomposer has the sentence before him.
+    const placed = await check({ branch_conditions: [{ ...rows[0], source_refs: [entry.reference] }, { ...rows[1], replaced_by: a1, source_refs: [entry.reference] }, rows[2]] });
+    assert.deepEqual(placed.problems.map(({ at, code, message }: Row) => [at, code, message]), [0, 1].map((n) => [`branch_conditions[${n}].quote`, 'recompose.quote_not_verbatim', `branch_conditions[${n}].quote: quote is missing; source_refs stand beside a sentence of one of these places, word for word`]));
+    assert.deepEqual(placed.notes.map((row: Row) => row.at), ['branch_conditions[2]'], 'what is refused is not noted besides');
 
     // One that leaves the list out: the caller of the check says whether it is new.
     const without = 'branch_conditions has no row for "探测发到 8081 端口", "每 10 秒探测一次", "只看一侧", which the author wrote for the branch; it takes at least one row for each line of fields.branch_notes';

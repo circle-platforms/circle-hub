@@ -1,6 +1,6 @@
 import type { ServiceFact } from './bed.ts';
 import { isRecord } from './text.ts';
-import { branchNotesOf, saidOfLines } from './branch-notes.ts';
+import { branchNotesOf, quotedFrom, saidOfLines } from './branch-notes.ts';
 import { validContext, validParts, type AuthoredContext } from './execution-context.ts';
 import { managedSession, type ManagedSession } from './managed-sessions.ts';
 import { addressKey } from './manifest.ts';
@@ -100,6 +100,7 @@ export const authoredCommands = (record: unknown): string[] => (isRecord(record)
 export const auditHolds = (brief: FidelityBrief, fidelity: unknown): boolean =>
   isRecord(fidelity) && fidelity.brief_sha256 === brief.brief_sha256 && fidelityProblems(brief, fidelity).problems.length === 0;
 
+const decoded = (name: string): string => { try { return decodeURIComponent(name); } catch { return name; } };
 /**
  * What an audit finds against a plan is advice: the auditor is a model, and only what a program can be sure of refuses a plan (the owner's decision of 2026-12-25). The writer gets it while the case has a round left. After that the plan goes to the
  * devices with what was found in it, and the report says so.
@@ -115,14 +116,24 @@ export function adviceIn(plan: unknown): string | undefined {
 }
 
 /**
- * The notes with what a record has for an auditor on their lines: the sentences of the sources that it quotes, and the sentence of the case that says otherwise. Its summary of a line is not among it. Neither is a sentence
+ * The place of a sentence for a reader who gets it alone: 3,799 of the 16,902 entries of one manual begin with “该功能”, “该命令” or “该参数”, and which one it is stands above them. The last two headings name it: one alone,
+ * such as “配置示例”, stands in up to 43 sections there.
+ */
+function placeOf(reference: string): string {
+  const path = /^tree:[0-9a-f]+\/([^@]+)/.exec(reference)?.[1];
+  if (path === undefined) return 'a specification';
+  const [area, ...names] = path.split('/').map(decoded);
+  return area === 'commands' ? `command ${names.join(' ')}` : [area, names.slice(-2).join(' > ')].filter(Boolean).join(', ');
+}
+/**
+ * The notes with what a record has for an auditor on their lines: the sentences of the sources that it quotes, and the sentences of the case that say otherwise. Its summary of a line is not among it. Neither is a sentence
  * of the author that it quotes: his words are in the brief as his, and no source says them.
  */
 function notesWith(notes: AuditScope['notes'], record: unknown): AuditScope['notes'] {
-  const map = isRecord(record) && isRecord(record.test_case_identifier) ? `${String(record.test_case_identifier.source_ref)}/` : '', ofAuthor = (reference: string): boolean => map !== '' && reference.startsWith(map);
+  const map = isRecord(record) && isRecord(record.test_case_identifier) ? record.test_case_identifier.source_ref : undefined;
   return notes?.map((note) => ({ ...note, lines: saidOfLines([note], record).map(({ line, rows }) => {
-    const quotes = rows.flatMap(({ quote, source_refs = [] }) => (quote !== undefined && !source_refs.every(ofAuthor) ? [quote.trim()] : [])), replaced_by = rows.find((row) => row.replaced_by !== undefined)?.replaced_by;
-    return { line, quotes: [...new Set(quotes)], ...(replaced_by === undefined ? {} : { replaced_by }) };
+    const quotes = rows.flatMap((row) => { const from = quotedFrom(row, map); return from.length ? [`${[...new Set(from.map(placeOf))].join('; ')}: “${row.quote!.trim()}”`] : []; });
+    return { line, quotes: [...new Set(quotes)], replaced_by: rows.flatMap((row) => row.replaced_by ?? []) };
   }) }));
 }
 

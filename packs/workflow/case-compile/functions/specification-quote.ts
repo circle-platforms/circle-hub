@@ -1,7 +1,7 @@
 // A quote of a specification against the file the compile is bound to: the words have to be those of the file, and what is kept is the passage as the file has it.
 
-/** What a copy of a sentence leaves out or writes in another way: the end of a line in a wrapped paragraph, blanks, the marks of the markup, and quotation marks. */
-const LEFT_OUT = /[\s*`\\"“”]/;
+/** What a copy of a sentence leaves out or writes in another way: the end of a line in a wrapped paragraph, blanks and signs that print nothing, the marks of the markup, and quotation marks. */
+const LEFT_OUT = /[\s\p{Cf}*`\\"“”]/u;
 function wordsOf(text: string): { words: string; at: number[] } {
   let words = '', begins = true;
   const at: number[] = [];
