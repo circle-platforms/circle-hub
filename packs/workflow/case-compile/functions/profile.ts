@@ -312,15 +312,13 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
   const caseAddresses: string[] = [];
   if (value.case_addresses !== undefined && !Array.isArray(value.case_addresses)) issue('/case_addresses', 'case_addresses 必须是列表，每项写成 "起始地址-结束地址"', 'case_addresses has to be a list of ranges, each with the form "first address-last address"');
   for (const [i, raw] of (Array.isArray(value.case_addresses) ? value.case_addresses : []).entries()) {
-    const at = `/case_addresses/${i}`, range = parseRange(raw, { chinese: '给用例用的地址段', english: 'range of addresses for the cases' });
-    if ('message' in range) { issue(at, range.message, range.english); continue; }
+    const at = `/case_addresses/${i}`, range = parseRange(raw);
+    if ('message' in range) { issue(at, `给用例用的地址段要写成 "起始地址-结束地址"：两端是同一地址族的地址，起始地址不大于结束地址，一共最多 ${FORMAT.max_case_addresses} 个地址`, `a range of addresses for the cases has the form "first address-last address": two addresses of one family, the first not above the last, and at most ${FORMAT.max_case_addresses} addresses in all`); continue; }
     if (!bed) continue;
-    const { family, addresses, text } = range, [first, last] = [addresses[0]!, addresses.at(-1)!];
-    const machine = bed.devices.flatMap((device) => device[family].map((iface) => ({ ...iface, device: device.name }))).find((iface) => iface.value >= first && iface.value <= last);
-    const reserved = bed.reserved.find((one) => one.family === family && one.addresses[0]! <= last && one.addresses.at(-1)! >= first);
-    if (!inOneSubnet(range, bed.devices.filter((device) => device.type === 'load-balancer'))) issue(at, `给用例用的地址段 ${text} 不在被测设备的一个网段里`, `the range of addresses for the cases ${text} does not lie in one subnet of a device under test`);
-    else if (machine) issue(at, `给用例用的地址段 ${text} 里的 ${machine.address} 是 ${machine.device} 的接口地址`, `${machine.address} in the range of addresses for the cases ${text} is an interface address of ${machine.device}`);
-    else if (reserved) issue(at, `给用例用的地址段 ${text} 和清单的保留段 ${reserved.text} 重叠`, `the range of addresses for the cases ${text} overlaps the reserved range ${reserved.text} of the inventory`);
+    const { family, addresses } = range, meets = (first: bigint, last: bigint): boolean => first <= addresses.at(-1)! && last >= addresses[0]!;
+    if (!inOneSubnet(range, bed.devices.filter((device) => device.type === 'load-balancer'))) issue(at, '给用例用的地址段不在被测设备的一个网段里', 'the range of addresses for the cases does not lie in one subnet of a device under test');
+    else if (bed.devices.some((device) => device[family].some((iface) => meets(iface.value, iface.value)))) issue(at, '给用例用的地址段包含测试环境里一台机器的接口地址', 'the range of addresses for the cases has the interface address of a machine of the test environment in it');
+    else if (bed.reserved.some((one) => one.family === family && meets(one.addresses[0]!, one.addresses.at(-1)!))) issue(at, '给用例用的地址段和清单的保留段重叠', 'the range of addresses for the cases overlaps a reserved range of the inventory');
     else caseAddresses.push(...addresses.map((one) => addressText(family, one)));
   }
   if (caseAddresses.length > FORMAT.max_case_addresses) issue('/case_addresses', `给用例用的地址一共有 ${caseAddresses.length} 个，最多 ${FORMAT.max_case_addresses} 个`, `there are ${caseAddresses.length} addresses for the cases, and ${FORMAT.max_case_addresses} is the most`);

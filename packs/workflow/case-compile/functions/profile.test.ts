@@ -201,18 +201,11 @@ test('the addresses that an environment registers for its cases are written as r
   assert.deepEqual([taken({}), taken({ case_addresses: [] })], [undefined, undefined]);
   const said = (case_addresses: unknown, wanted: Array<[string, string]>): void => { const result = read({ case_addresses }); assert.equal(result.ok, false); if (result.ok) return; assert.deepEqual(result.problems.map((p) => p.pointer), wanted.map(([pointer]) => pointer)); saidToBoth(result.problems, wanted.map(([, chinese]) => chinese)); };
   said('192.0.2.20-192.0.2.22', [['/case_addresses', 'case_addresses 必须是列表，每项写成 "起始地址-结束地址"']]);
-  said([5, '192.0.2.20', '192.0.2.22-192.0.2.20', '192.0.2.20-2001:db8:1::20', '192.0.2.200-192.0.2.201', '192.0.2.60-192.0.2.70', '198.51.100.20-198.51.100.21', '192.0.2.8-192.0.2.12', '192.0.2.88-192.0.2.92', '192.0.2.29-192.0.2.30'], [
-    ['/case_addresses/0', '给用例用的地址段 5 不是 "起始地址-结束地址"'],
-    ['/case_addresses/1', '给用例用的地址段 192.0.2.20 不是 "起始地址-结束地址"'],
-    ['/case_addresses/2', '给用例用的地址段 192.0.2.22-192.0.2.20 的起点大于终点'],
-    ['/case_addresses/3', '给用例用的地址段 192.0.2.20-2001:db8:1::20 的地址不是合法的 ipv4 地址'],
-    ['/case_addresses/4', '给用例用的地址段 192.0.2.200-192.0.2.201 不在被测设备的一个网段里'],
-    ['/case_addresses/5', '给用例用的地址段 192.0.2.60-192.0.2.70 不在被测设备的一个网段里'],
-    ['/case_addresses/6', '给用例用的地址段 198.51.100.20-198.51.100.21 不在被测设备的一个网段里'],
-    ['/case_addresses/7', '给用例用的地址段 192.0.2.8-192.0.2.12 里的 192.0.2.10 是 dut0 的接口地址'],
-    ['/case_addresses/8', '给用例用的地址段 192.0.2.88-192.0.2.92 里的 192.0.2.90 是 server0 的接口地址'],
-    ['/case_addresses/9', '给用例用的地址段 192.0.2.29-192.0.2.30 和清单的保留段 192.0.2.30-192.0.2.31 重叠'],
-  ]);
+  // The place names the range. The words hold no address and no name of a machine, as those on every other member: the converter of the registration prints them (scripts/real/convert).
+  const form = '给用例用的地址段要写成 "起始地址-结束地址"：两端是同一地址族的地址，起始地址不大于结束地址，一共最多 256 个地址', outside = '给用例用的地址段不在被测设备的一个网段里', machine = '给用例用的地址段包含测试环境里一台机器的接口地址';
+  const wrong = [[5, form], ['192.0.2.20', form], ['192.0.2.22-192.0.2.20', form], ['192.0.2.20-2001:db8:1::20', form], ['2001:db8:1::1000-2001:db8:1::2000', form], ['192.0.2.200-192.0.2.201', outside], ['192.0.2.60-192.0.2.70', outside], ['198.51.100.20-198.51.100.21', outside],
+    ['192.0.2.8-192.0.2.12', machine], ['192.0.2.88-192.0.2.92', machine], ['192.0.2.29-192.0.2.30', '给用例用的地址段和清单的保留段重叠']] as const;
+  said(wrong.map(([range]) => range), wrong.map(([, chinese], n) => [`/case_addresses/${n}`, chinese]));
   said(['2001:db8:1::1000-2001:db8:1::10ff', '192.0.2.20-192.0.2.20'], [['/case_addresses', '给用例用的地址一共有 257 个，最多 256 个']]);
 });
 test('what a contract does not let a profile open is said to both readers', () => {

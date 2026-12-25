@@ -1000,11 +1000,24 @@ test('where there are fewer addresses than bindings of the role leased_ip the re
     const out = loweredLine(bindings, { ...ctx(), now: '2026-01-01T00:00:00.000Z', leases: addresses.map((address) => ({ key: `bed/bed-a/ip/${address}`, until: null, mine: true })) }, 'echo ${addr:a}');
     return out.ok ? [] : out.problems.map(({ pointer, message }) => [pointer, message]);
   };
-  const none = 'SOURCE_ABSENT: no available test-environment address for leased_ip/ipv4';
-  assert.deepEqual(told({ a: free }), [['/address_bindings/a', `${none}: this run may use none for virtual services and floating addresses`]]);
-  assert.deepEqual(told({ a: free, b: free, c: free }, '192.0.2.12', '192.0.2.73'), [['/address_bindings/c', `${none}: this run may use 2 for virtual services and floating addresses (192.0.2.12, 192.0.2.73), and other bindings of this plan take them`]]);
-  assert.deepEqual(told({ a: { ...free, same_subnet_as: 'vip' }, b: { ...free, same_subnet_as: 'vip' }, vip: dut }, '192.0.2.12', '192.0.2.73'), [['/address_bindings/b', `${none} (subnet 192.0.2.0/26): this run may use 1 there for virtual services and floating addresses (192.0.2.12), and other bindings of this plan take it`]]);
-  assert.deepEqual(told({ a: { ...free, subnet: '192.0.2.0/26' }, b: { ...free, subnet: '192.0.2.0/26' } }, '192.0.2.12', '192.0.2.73').map(([pointer]) => pointer), ['/address_bindings/b']);
+  const none = 'SOURCE_ABSENT: no available test-environment address for leased_ip/ipv4', near = { ...free, subnet: '192.0.2.0/26' };
+  assert.deepEqual(told({ a: free }), [['/address_bindings/a', `${none}: this run has no ipv4 address for virtual services and floating addresses`]]);
+  assert.deepEqual(told({ a: near }), [['/address_bindings/a', `${none} (subnet 192.0.2.0/26): this run has no ipv4 address for virtual services and floating addresses`]]);
+  assert.deepEqual(told({ a: { ...free, family: 'ipv6' } }, '192.0.2.12'), [['/address_bindings/a', `${none.replace('ipv4', 'ipv6')}: this run has no ipv6 address for virtual services and floating addresses`]]);
+  assert.deepEqual(told({ a: free, b: free, c: free }, '192.0.2.12', '192.0.2.73'), [['/address_bindings/c', `${none}: this run has 2 ipv4 addresses for virtual services and floating addresses (192.0.2.12, 192.0.2.73), and other bindings of this plan take them`]]);
+  assert.deepEqual(told({ a: { ...free, same_subnet_as: 'vip' }, b: { ...free, same_subnet_as: 'vip' }, vip: dut }, '192.0.2.12', '192.0.2.73'), [['/address_bindings/b', `${none} (subnet 192.0.2.0/26): this run has 1 ipv4 address there for virtual services and floating addresses (192.0.2.12), and other bindings of this plan take it`]]);
+  assert.deepEqual(told({ a: { ...free, same_subnet_as: 'vip' }, vip: dut }, '192.0.2.73'), [['/address_bindings/a', `${none} (subnet 192.0.2.0/26): this run has no ipv4 address there for virtual services and floating addresses`]]);
+  assert.deepEqual(told({ a: near, b: near }, '192.0.2.12', '192.0.2.73').map(([pointer]) => pointer), ['/address_bindings/b']);
+});
+
+test('a binding whose subnet is not the one of the binding it shares a subnet with is refused with both', () => {
+  const dut = { role: 'dut_interface', family: 'ipv4', device: 'dut0', subnet: '192.0.2.0/26' }, two = [['/address_bindings/a/subnet', 'subnet received "192.0.2.64/26", and same_subnet_as names lan, which is on 192.0.2.0/26']];
+  const told = (role: string, ...addresses: string[]) => {
+    const out = loweredLine({ a: { role, family: 'ipv4', subnet: '192.0.2.64/26', same_subnet_as: 'lan' }, lan: dut }, { ...ctx(), now: '2026-01-01T00:00:00.000Z', leases: addresses.map((address) => ({ key: `bed/bed-a/ip/${address}`, until: null, mine: true })) }, 'echo ${addr:a}');
+    return out.ok ? [] : out.problems.map(({ pointer, message }) => [pointer, message]);
+  };
+  assert.deepEqual([told('leased_ip', '192.0.2.12', '192.0.2.73'), told('client_host')], [two, two]);
+  assert.match(told('leased_ip')[0]![1]!, /: this run has no ipv4 address for virtual services and floating addresses$/, 'and where it has no address at all, that');
 });
 
 test('same_subnet_as meets a service-qualified backend from either side of the relationship', () => {
