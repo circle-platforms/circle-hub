@@ -6,7 +6,7 @@ import {assertionTarget,assertionCells,runtimeBlocks} from './block-runtime.ts';
 import {blockMeta,sourcePlan} from './blocks.ts';
 import {authorTexts} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {selectedExpectedNodes} from './expected-nodes.ts';
-import { typedAuthorityGaps, authorityRecovery, type AuthorityGap } from './typed-authority.ts';
+import { typedAuthorityGaps, authorityRecovery } from './typed-authority.ts';
 // Client deterministic generator, also called solely for byte recomputation by the Hub verifier. Node built-ins only.
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './canonical-json.ts';
@@ -34,19 +34,8 @@ export function gOptions(object: string, method: string, contract: RuntimeContra
   const entry = runtimeMethod(contract, object, method); const allowed = allowedCall(profile, object, method);
   return { keywordNames: entry?.parameters.filter((p) => p.kind === 'positional_or_keyword' || p.kind === 'keyword_only').map((p) => p.name) ?? [], foldNewlines: profile.fold_newlines.some((v) => v.object === object && v.method === method), wait: Object.values(allowed?.parameters ?? {}).length > 0 && Object.values(allowed?.parameters ?? {}).every((v) => v === 'wait') };
 }
-/**
- * What the reader of a workbook and its generator both work out of the recipes: the gaps of each plan, and the digest of the recipes in the order of the workbook.
- * Where one judgement runs the two one after the other, it hands both the same findings and each is worked out once. Gaps are kept by the very object a plan was
- * decoded into, because looking for them also completes the restore steps of that object.
- */
-export interface RecipeFindings { gaps: Map<PlanSlots, AuthorityGap[]>; digest?: string }
-export const recipeFindings = (): RecipeFindings => ({ gaps: new Map() });
-export function recipeGaps(input: GenerationInput, slots: PlanSlots, findings: RecipeFindings): AuthorityGap[] {
-  const known = findings.gaps.get(slots); if (known) return known;
-  const { fields, contract, profile } = input;
-  const gaps = typedAuthorityGaps(contract, profile, slots,fields.command_identities,fields.command_catalog,authorTexts(fields),fields.manifest_sha256,fields.bed_services,undefined,fields.execution_context,fields.source_atoms);
-  findings.gaps.set(slots, gaps); return gaps;
-}
+/** What the reader of a workbook and its generator both work out of the recipes: their digest, in the order of the workbook. Where one judgement runs the two one after the other, it hands both the same findings and the digest is worked out once. */
+export interface RecipeFindings { digest?: string }
 /** The canonical recipe of one case: everything its rows are generated from. */
 export function caseRecipe(input: GenerationInput, slots: PlanSlots): Record<string, unknown> {
   const { fields, contract, profile } = input;
@@ -136,9 +125,9 @@ export function generateWorkbookSet(given: GenerationInput[], options: { merged?
   if (contract.pinned.identity !== profile.digest || contract.runtimeVersion !== profile.runtimeVersion) reject('/identity', '执行器规则身份与配置不符');
   if(profile.seats.some(seat=>!Number.isSafeInteger(seat.ordinal)||seat.ordinal<0||seat.ordinal>=profile.device_count))reject('/profile/seats','框架取不到那台设备，这份自动化用例 Excel 不会执行测试：对象序号超出冻结预检容量');
   const plans: PlanSlots[] = inputs.map((input, k) => { const read = readSlots(input.slots); if (!read.ok) reject(at(k, '/slots'), read.problems[0].pointer + ' ' + read.problems[0].message); return read.ok ? read.slots : input.slots; });
-  const findings = options.findings ?? recipeFindings(), digest = findings.digest ??= recipeDigest(inputs.map((input, k) => caseRecipe(input, plans[k])));
+  const findings: RecipeFindings = options.findings ?? {}, digest = findings.digest ??= recipeDigest(inputs.map((input, k) => caseRecipe(input, plans[k])));
   const again = inputs.map(({ fields }, k) => repeatedReads(contract, profile, plans[k], fields.command_catalog, fields.execution_context));
-  const cases = inputs.map((input, k) => buildCaseInput(input, plans[k], (pointer) => at(k, pointer), findings, again[k]));
+  const cases = inputs.map((input, k) => buildCaseInput(input, plans[k], (pointer) => at(k, pointer), again[k]));
   const preparation = preparationRows(first, plans[0]);
   if (preparation.length && !profile.certification?.initialization_sha256) cases[0] = { ...cases[0], preparation: { statementStart: FORMAT.preparation_statement, steps: preparation } };
   const used: UsedCall[] = [];
@@ -194,9 +183,9 @@ function preparationRows(input: GenerationInput, slots: PlanSlots): WorkbookStep
   });
 }
 /** again: the steps whose command the executor reads again, each as its row calls it. */
-function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: string) => string, findings: RecipeFindings, again: ReadonlyMap<number, PlanStep>): WorkbookCaseRowsInput {
+function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: string) => string, again: ReadonlyMap<number, PlanStep>): WorkbookCaseRowsInput {
   const { fields, contract, profile } = input;
-  const gaps = recipeGaps(input, slots, findings);
+  const gaps = typedAuthorityGaps(contract, profile, slots,fields.command_identities,fields.command_catalog,authorTexts(fields),fields.manifest_sha256,fields.bed_services,undefined,fields.execution_context,fields.source_atoms);
   if (gaps.length) reject(at('/contract'), authorityRecovery(gaps));
   if (slots.bucket !== profile.bed || typeof fields.autoid !== 'string' || !new RegExp(profile.workbook.autoid_pattern, 'u').test(fields.autoid)) reject(at('/fields/autoid'), '测试环境或 autoid 与已验证输入不符');
   if (typeof fields.title !== 'string' || !fields.title || !Array.isArray(fields.steps) || fields.steps.some((v) => typeof v.text !== 'string')) reject(at('/fields'), '缺少条目标题或步骤原文');

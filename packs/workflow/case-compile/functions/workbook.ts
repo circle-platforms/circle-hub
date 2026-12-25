@@ -3,7 +3,7 @@ import { REQUIREMENTS_ID, REQUIREMENTS_PART, SCRIPTS_ID, SCRIPTS_PART } from './
 import { scriptMethods, scriptRows } from './script-method.ts';
 import { callFacts, rowTexts } from './step-text.ts';
 import { repeatCall, repeatedReads } from './repeat-read.ts';
-import { isLegacyGlobalRoute, isLegacyRoute } from './partition-route.ts';
+import { isLegacyRoute } from './partition-route.ts';
 import { executionContextGaps, executionContextProof, requiredContext, type ContextProof } from './managed-sessions.ts';
 import { captureLifecycleGaps } from './block-checks.ts';
 import {blockReviewIdentity} from './block-review-identity.ts';
@@ -24,7 +24,7 @@ import { parseRuntimeContract, runtimeMethod } from './runtime-contract.ts';
 import { allowedCall } from './profile.ts';
 import { bindArguments } from './binding.ts';
 import { checkDocuments, checkWorkbookPlan, type CheckDocuments } from './checks.ts';
-import { generateWorkbookSet, caseRecipe, recipeDigest, recipeFindings, recipeGaps, pathCell, describedRun, type GenerationInput, type GenerationFields, type RecipeFindings } from './generate.ts';
+import { generateWorkbookSet, caseRecipe, recipeDigest, pathCell, describedRun, type GenerationInput, type GenerationFields, type RecipeFindings } from './generate.ts';
 import { movedText, volumeOrder, type MovedCase } from './channels.ts';
 import { readTemplate, TemplateError, type WorkbookTemplate } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
 import { isRecord, markers, readObjectByRef, type Outcome, opened, sealed } from './text.ts';
@@ -53,7 +53,7 @@ function plainSheet(sheet: WorkbookSheet | undefined, name: string, part: string
     return wanted.every((text, column) => text === '' || seen.has(column));
   });
 }
-export function readWorkbook(input: unknown, recipes: GenerationInput | GenerationInput[], findings: RecipeFindings = recipeFindings()): WorkbookRead {
+export function readWorkbook(input: unknown, recipes: GenerationInput | GenerationInput[], findings: RecipeFindings = {}): WorkbookRead {
   const problems: WorkbookProblem[] = []; const issue = (rule: string, pointer: string, message: string) => problems.push({ rule, pointer, message });
   const model = readWorkbookModel(input); if (!model) return { ok: false, problems: [{ rule: 'model', pointer: '', message: '不是完整的 xlsx@1 模型' }] };
   const set = volumeOrder(Array.isArray(recipes) ? recipes : [recipes]).ordered; if (!set.length) return { ok: false, problems: [{ rule: 'slots', pointer: '/slots', message: '没有可检查的自动化用例' }] };
@@ -189,15 +189,9 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   let row = headerRow + 2;
   for (const [k, recipe] of set.entries()) { const plan = plans[k]; let statement = FORMAT.statement_type;
   const resolved = planCommands(recipe.contract, profile, plan, recipe.fields.command_catalog, recipe.fields.execution_context);
-  if (isLegacyGlobalRoute(recipe.fields.execution_context) && plan.steps.some(step => step.method === 'cmd_eng')) {
-    // Recompute the auxiliary read authorization from the locked recipe. A workbook or its receipt cannot supply it.
-    const gaps = recipeGaps(recipe, plan, findings);
-    for (const gap of gaps) issue('execution', gap.pointer, gap.message);
-  } else {
-    for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { contract: recipe.contract, sourceAtoms: recipe.fields.source_atoms, bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements, globalOnlyStepIndexes: resolved.globalOnlyStepIndexes, globalOnlyChangeIndexes: resolved.globalOnlyChangeIndexes })) issue('execution', gap.pointer, gap.message);
-    for (const gap of captureLifecycleGaps(recipe.contract, profile, plan)) issue('execution', gap.pointer, gap.message);
-    for (const gap of isLegacyRoute(recipe.fields.execution_context) ? resolved.problems : resolved.sessionTransitionProblems) issue('execution', gap.pointer, gap.message);
-  }
+  for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { contract: recipe.contract, sourceAtoms: recipe.fields.source_atoms, bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements, globalOnlyStepIndexes: resolved.globalOnlyStepIndexes, globalOnlyChangeIndexes: resolved.globalOnlyChangeIndexes })) issue('execution', gap.pointer, gap.message);
+  for (const gap of captureLifecycleGaps(recipe.contract, profile, plan)) issue('execution', gap.pointer, gap.message);
+  for (const gap of isLegacyRoute(recipe.fields.execution_context) ? resolved.problems : resolved.sessionTransitionProblems) issue('execution', gap.pointer, gap.message);
   const captured = new Map<string,ReadExecution>(), again = repeatedReads(recipe.contract, profile, plan, recipe.fields.command_catalog, recipe.fields.execution_context, resolved), shown = rowTexts(plan, again, callFacts(profile.allowed, isRecord(recipe.fields.command_catalog) ? recipe.fields.command_catalog.policy : undefined));
   const prepared = k === 0 && preparation.length > 0;
   if (prepared) for (const [j, call] of preparation.entries()) {
@@ -316,7 +310,7 @@ export function frozenWorkbook(model: unknown, plans: unknown[], common: Common,
 }
 function judgeWorkbook(model: unknown, recipes: GenerationInput[]): WorkbookJudgement {
   try {
-    const findings = recipeFindings(), read = readWorkbook(model, recipes, findings);
+    const findings: RecipeFindings = {}, read = readWorkbook(model, recipes, findings);
     if (!read.ok) return { problems: read.problems };
     const sha256 = hash(generateWorkbookSet(recipes, { findings })), { moved } = volumeOrder(recipes), titles = new Map(recipes.map((recipe) => [recipe.fields.autoid, recipe.fields.title] as const));
     return { sha256, autoids: read.autoids, ...(read.execution_runtime ? { execution_runtime: read.execution_runtime } : {}), ...(read.execution_contexts ? { execution_contexts: read.execution_contexts } : {}), ...(moved.length ? { moved, moved_text: movedText(moved, titles) } : {}) };

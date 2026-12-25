@@ -132,35 +132,58 @@ test('an expected result stated as unmet is refused with the one file the flow t
   assert.deepEqual(refusals(w.check(blocks({ obligations: [{ expectation: EXPECTED_REF, status: 'asserted', assertions: ['shown'], missing: '合成' }] }))), ['/obligations/0/missing'], 'a gap beside assertions would be read by nobody');
 });
 
-/** Two devices, each with one method for its whole command line and one for a partition. `scope`: what the record says of the session that the case runs in. */
+/** Two devices, each with a method for its command line, one for the commands of the engineer level and one for a partition. `scope`: what the record says of the session that the case runs in. */
 const twoDevices = (scope?: Record<string, unknown>) => {
   const source_atoms = [{ id: 'a1', kind: 'action', text: '合成动作', quote_ref: 'src:x' }, { id: 'e', kind: 'expectation', text: EXPECTED, quote_ref: EXPECTED_REF }];
   const record = { schema: 'recompose-record@2', test_case_identifier: { id: 'SYN-BLOCK-1' }, traceability: { source_atoms }, test_inputs: { actions: [] }, expected_results: { slots: [] }, preconditions: [], open_issues: [], ...(scope ? { execution_context: scope } : {}) };
-  const f = fixture(), calls = ['ORBIT_0', 'ORBIT_1'].flatMap((object) => ['cmd_config', 'cmd_seg_config'].map((method) => ({ object, method })));
+  const f = fixture(), tree = f.catalog as Record<string, any>, calls = ['ORBIT_0', 'ORBIT_1'].flatMap((object) => ['cmd_config', 'cmd_eng', 'cmd_seg_config'].map((method) => ({ object, method })));
+  for (const words of [['demo', 'tune'], ['no', 'demo', 'tune'], ['demo', 'show', 'core']]) { const declaration = `src:${tree.root}/xml@1/x/commands/${words.join('/')}`; tree.entries.push({ words, reference: `tree:${tree.root}/commands/${words.join('/')}`, signatures: [{ id: '1', reference: `${declaration}/arguments`, params: [], access: { name: 'CLI_LEVEL_ENGINEER', declaration, grammar: 'famx-command-tree@2' } }] }); }
   f.profileDoc.seats.push({ object: 'ORBIT_1', device: 'dut1', ordinal: 1 });
   f.profileDoc.allowed.push(...calls.map((call) => ({ ...call, reviewed: true, parameters: { line: 'device_cli' } })));
   return world((contract) => {
     contract.objects.push({ e: 'ORBIT_1', status: 'enabled' });
     contract.entries.push(...calls.map(({ object, method }) => ({ ...structuredClone(contract.entries.find((row: { f: string }) => row.f === 'command')), e: object, f: method })));
     contract.runtime.block_model.output_methods.push(...calls.map((call) => ({ ...call, output: 'raw_text' })));
+    contract.runtime.global_session_after_partition = true;
   }, undefined, { source_atoms, recomposition: { receipt: `rec:${'9'.repeat(64)}`, record } }, f);
 };
+type Sent = { object: string; method: string; args: string[]; keywords: Record<string, string>; author_step_refs?: string[] };
+const on = (object: string, line: string, method = 'cmd_config', more: Partial<Sent> = {}): Sent => ({ object, method, args: [line], keywords: {}, ...more }), AUTHOR = { author_step_refs: ['a1'] };
+const GLOBAL = { segment: null, identity: { from_plan: true }, depth: 1, quote: '合成分组' }, PARTITION = { ...GLOBAL, segment: { named: false } };
+/** The same calls as a draft in steps and as one in blocks, each with the place of a call in it. The last call is the one that is looked at. */
+const FORMS: Array<[(at: number) => string, (calls: Sent[]) => Record<string, unknown>]> = [
+  [(at) => `/steps/${at}/method`, (calls) => draft({ steps: calls, expects: [{ after: calls.length, locator: LOCATOR }] })],
+  [(at) => `/blocks/${at}/call/method`, (calls) => {
+    const made = calls.slice(0, -1).map(({ author_step_refs, ...call }, i) => ({ id: `b${i}`, kind: call.args[0]!.startsWith('demo show') ? 'OBSERVE_ONLY' : 'CONFIG', call, ...(author_step_refs ? { author_step_refs } : {}) }));
+    return blocks({ blocks: [...made, { ...blocks().blocks[0]!, call: calls.at(-1)! }], block_context: { preconditions: [], causal_links: made.filter(({ kind }) => kind === 'CONFIG').map(({ id }) => ({ from: id, to: 'seen', locator: LOCATOR })), responders: [] } });
+  }],
+];
 
 // Of the 173 records of one mind map five place their case in the global session. One of these cases is on two devices, and every command of the second one was refused, whatever the plan was (2026-12-26).
 test('a record that places the case in the global session holds each device to its own global methods, and does not keep a plan to one device', () => {
-  const on = (object: string, line: string, method = 'cmd_config', more = {}) => ({ object, method, args: [line], keywords: {}, ...more }), GLOBAL = { segment: null, identity: { from_plan: true }, depth: 1, quote: '合成分组' };
-  type Call = ReturnType<typeof on> & { author_step_refs?: string[] };
-  const forms: Array<[(at: number) => string, (calls: Call[]) => Record<string, unknown>]> = [
-    [(at) => `/steps/${at}/method`, (calls) => draft({ steps: calls, expects: [{ after: calls.length, locator: LOCATOR }] })],
-    [(at) => `/blocks/${at}/call/method`, (calls) => blocks({ blocks: calls.map(({ author_step_refs, ...call }, i) => (i < calls.length - 1 ? { id: `set${i}`, kind: 'CONFIG', call, ...(author_step_refs ? { author_step_refs } : {}) } : { ...blocks().blocks[0]!, call })), block_context: { preconditions: [], causal_links: calls.slice(1).map((_, i) => ({ from: `set${i}`, to: 'seen', locator: LOCATOR })), responders: [] } })],
-  ];
-  const calls = (second = 'cmd_config', first: Record<string, unknown> = { author_step_refs: ['a1'] }): Call[] => [on('ORBIT_0', 'demo set 5', 'cmd_config', first), on('ORBIT_1', 'demo set 6', second), on('ORBIT_1', 'demo show')];
-  for (const [at, plan] of forms) {
+  const calls = (second = 'cmd_config', first: Partial<Sent> = AUTHOR): Sent[] => [on('ORBIT_0', 'demo set 5', 'cmd_config', first), on('ORBIT_1', 'demo set 6', second), on('ORBIT_1', 'demo show')];
+  for (const [at, plan] of FORMS) {
     for (const scope of [undefined, GLOBAL]) assert.deepEqual(refusals(twoDevices(scope).check(plan(calls()))), [], `${at(1)}, scope ${JSON.stringify(scope)}`);
     const w = twoDevices(GLOBAL), inside = w.check(plan(calls('cmd_seg_config'))).problems.filter((row) => row.pointer === at(1));
-    assert.deepEqual(inside.map((row) => row.message), ['Received ORBIT_1.cmd_seg_config. The registered global methods of ORBIT_1 are ORBIT_1.cmd_config.']);
+    assert.deepEqual(inside.map((row) => row.message), ['Received ORBIT_1.cmd_seg_config. The registered global methods of ORBIT_1 are ORBIT_1.cmd_config, ORBIT_1.cmd_eng.']);
     assert.ok(refusals(w.check(plan(calls('cmd_primary')))).includes(at(1)), 'a method that is not registered');
     assert.ok(refusals(w.check(plan(calls('cmd_config', {})))).includes('/execution_contexts'), 'no global call carries out an action of the author');
+  }
+});
+
+// A case of that mind map sets a route with a command of the engineer level. Its record has no such line; with the one of its neighbour cmd_eng was refused for the session, and every other method for the level of the command.
+// On 2026-12-23 a case in a partition lost a read in the same way: the refusal named two methods, and the check refuses both of them for this command.
+test('a command of the engineer level goes through cmd_eng in whatever session the record places the case, and the undo of the program with it', () => {
+  const read = (object: string, method: string): Sent => on(object, 'demo show core', method), tune = on('ORBIT_0', 'demo tune', 'cmd_eng', AUTHOR);
+  const alone = (method: string): Sent[] => [tune, read('ORBIT_1', method), on('ORBIT_1', 'demo show')], beside = (method: string): Sent[] => [on('ORBIT_1', 'demo set 5', 'cmd_config', AUTHOR), ...alone(method)];
+  const inside = (method: string): Sent[] => [on('ORBIT_0', 'demo set 5', 'cmd_seg_config', AUTHOR), read('ORBIT_0', method), on('ORBIT_0', 'demo show', 'cmd_seg_config')];
+  for (const [, plan] of FORMS) {
+    for (const [scope, calls] of [[undefined, alone], [GLOBAL, alone], [GLOBAL, beside], [PARTITION, inside]] as const) {
+      const w = twoDevices(scope), told = `${plan(calls('cmd_eng')).blocks ? 'blocks' : 'steps'}, scope ${JSON.stringify(scope)}`;
+      assert.deepEqual(refusals(w.check(plan(calls('cmd_eng')))), [], told);
+      for (const method of ['cmd_config', 'cmd_seg_config']) assert.ok(w.check(plan(calls(method))).problems.some((row) => row.message.endsWith('methods of this device that can send it: cmd_eng')), `${told}, ${method}`);
+    }
+    assert.deepEqual(twoDevices(GLOBAL).lower(plan(alone('cmd_eng'))).steps.filter((step) => step.cleanup).map(({ object, method, args }) => [object, method, args[0]]), [['ORBIT_0', 'cmd_eng', 'no demo tune']]);
   }
 });
 

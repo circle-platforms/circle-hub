@@ -122,7 +122,7 @@ test('S12 Legacy unnamed partition methods retain their accepted context and sha
   }
 });
 
-test('S12 An authorized engineering read on the selected anonymous global device shares its verified workbook', { skip: COMPILE_SKIP, timeout: 420_000 }, async () => {
+test('S12 Engineering commands of a case in the anonymous global scope are held to the checks of their own step, on each device, and share its verified workbook', { skip: COMPILE_SKIP, timeout: 420_000 }, async () => {
   const bed = await openCompileBed({ legacyPartitionMethods: true, legacyRoutePeer: true, legacyEngineerReads: true });
   try {
     const ids = autoids(9), cases = standardCases(ids);
@@ -137,9 +137,9 @@ test('S12 An authorized engineering read on the selected anonymous global device
       { step: query, deviceMethod: 'cmd_enable', cleanup: false, extraDeviceCall: extra() },
       { step: ENGINEER_READ, deviceMethod: 'cmd_eng', cleanup: false },
       { ...config, extraDeviceCall: extra(ENGINEER_READ, 'widget-peer-seat') },
+      { ...config, extraDeviceCall: extra(ENGINEER_CHANGE) },
       { ...config, extraDeviceCall: extra(ENGINEER_READ, 'widget-seat', true) },
       { ...config, extraDeviceCall: extra(ENGINEER_UNAUTHORIZED_READ) },
-      { ...config, extraDeviceCall: extra(ENGINEER_CHANGE) },
       { ...config, deviceMethod: 'cmd_seg_config' },
       { ...config, extraDeviceCall: { ...extra(), unlinked: true } },
     ];
@@ -173,20 +173,20 @@ test('S12 An authorized engineering read on the selected anonymous global device
 
     const plans = Object.fromEntries(ids.map((id, i) => [id, choices[i]!]));
     const answer = await bed.handIn(initial, plans);
-    const acceptedIds = ids.slice(0, 2);
+    // The scope says nothing of the devices of a case or of the level of its commands: an
+    // engineering call may be its only action, go to the other DUT, and change something.
+    const acceptedIds = ids.slice(0, 5);
     assert.deepEqual(checkedCases(answer, initial), acceptedIds, JSON.stringify(answer));
-    // An engineering call cannot select the route, cross to another DUT,
-    // perform cleanup, escape its exact effect grant, run a non-read-only
-    // command, or cross from a partition.
-    for (const [index, id] of ids.slice(2, 8).entries()) {
+    // What stays refused is refused for itself: an action of the author that only the cleanup
+    // carries out, a command outside the exact effect grant, and a command in the global session
+    // behind the first one of a partition, which this executor does not take.
+    for (const [index, id] of ids.slice(5, 8).entries()) {
       const row = itemResult(answer, initial.items.get(id)!);
       const commands = row.requirements.find(requirement => requirement.requirement === 'commands_known');
       assert.ok(commands && commands.status !== 'satisfied' && commands.layers.some(layer => layer.verdict !== 'pass'), JSON.stringify(row));
       const problems = commands.claims.flatMap(value => (value.statement.data?.problems ?? []) as Array<{ pointer: string; verdict?: string; document?: string }>);
-      // The first failure concerns route selection. All the others must reach
-      // the actual additional call's authority or command boundary.
-      const pointer = index === 0 ? '/execution_contexts' : index === 2 ? '/steps/4/' : '/steps/1/';
-      assert.ok(problems.some(problem => problem.pointer.startsWith(pointer) && (index === 0 || problem.verdict === 'fail')), JSON.stringify(row));
+      const pointer = ['/steps', '/steps/1/args/0', '/steps/1/method'][index];
+      assert.ok(problems.some(problem => problem.pointer === pointer && problem.verdict === 'fail'), JSON.stringify(row));
     }
     // A read that names no action of the author is one the writer added, which is allowed. The action of the author that it leaves without a step is missed all the same.
     const unlinked = itemResult(answer, initial.items.get(ids[8]!)!), open = unlinked.requirements.filter(requirement => requirement.status !== 'satisfied');
@@ -194,12 +194,12 @@ test('S12 An authorized engineering read on the selected anonymous global device
     assert.ok(open[0]!.claims.some(claim => (claim.statement as { code?: string }).code === 'case-compile.author_step_unreferenced'), JSON.stringify(open[0]));
     assert.equal(bed.gateway.submissions.length, 0);
 
-    const compile = await bed.startCompile({ cases, booking: booked.run, exclude: ids.slice(2), reuse: initial, predecessor: initial.planRun });
+    const compile = await bed.startCompile({ cases, booking: booked.run, exclude: ids.slice(5), reuse: initial, predecessor: initial.planRun });
     assert.equal(compile.subject, initial.subject);
     assert.equal(compile.recomposition?.resultRef, initial.recomposition.resultRef);
     const accepted = await bed.handIn(compile, plans);
     assert.deepEqual(checkedCases(accepted, compile), acceptedIds, JSON.stringify(accepted));
-    for (const id of acceptedIds) {
+    for (const [i, id] of acceptedIds.entries()) {
       const row = itemResult(accepted, compile.items.get(id)!);
       const commands = row.requirements.find(requirement => requirement.requirement === 'commands_known');
       const claim = commands?.claims.find(value => value.statement.verdict === 'pass' && value.statement.data?.command_catalog);
@@ -208,11 +208,12 @@ test('S12 An authorized engineering read on the selected anonymous global device
       assert.deepEqual(data.execution_context, global);
       const catalog = data.command_catalog as { policy?: { read_only: string[] }; entries: Array<{ words: string[]; signatures: Array<{ reference: string; access?: { name: string } }> }> };
       assert.ok(catalog.policy?.read_only.includes('/commands/show'));
-      const entry = catalog.entries.find(candidate => candidate.words.join(' ') === 'show synthetic-state');
+      const [first, second] = (choices[i]!.extraDeviceCall?.step.args[0] ?? choices[i]!.step!).split(' ');
+      const entry = catalog.entries.find(candidate => candidate.words.join(' ') === `${first} ${second}`);
       assert.ok(entry);
       assert.equal(entry.signatures.length, 1);
       assert.equal(entry.signatures[0]!.access?.name, 'CLI_LEVEL_ENGINEER');
-      const identity = (data.command_identities as Array<{ path: string; signature: string }>).find(candidate => candidate.path === '/commands/show/synthetic-state');
+      const identity = (data.command_identities as Array<{ path: string; signature: string }>).find(candidate => candidate.path === `/commands/${first}/${second}`);
       assert.equal(identity?.signature, entry.signatures[0]!.reference);
     }
 
@@ -234,9 +235,13 @@ test('S12 An authorized engineering read on the selected anonymous global device
       rows.push([cell('E'), cell('F'), cell('G')]);
       calls.set(current, rows);
     }
+    const set = ['widget-seat', 'cmd_config', GOOD_STEP], undo = ['widget-seat', 'cmd_config', 'no widget health interval pool-a'], read = ['widget-seat', 'cmd_eng', ENGINEER_READ];
     assert.deepEqual([...calls], [
-      [ids[0], [...PREPARATION.map(call => [call.object, call.method, call.args[0]]), ['widget-seat', 'cmd_config', GOOD_STEP], ['widget-seat', 'cmd_eng', ENGINEER_READ], ['widget-seat', 'cmd_config', 'no widget health interval pool-a']]],
-      [ids[1], [['widget-seat', 'cmd_enable', query], ['widget-seat', 'cmd_eng', ENGINEER_READ]]],
+      [ids[0], [...PREPARATION.map(call => [call.object, call.method, call.args[0]]), set, read, undo]],
+      [ids[1], [['widget-seat', 'cmd_enable', query], read]],
+      [ids[2], [read]],
+      [ids[3], [set, ['widget-peer-seat', 'cmd_eng', ENGINEER_READ], undo]],
+      [ids[4], [set, ['widget-seat', 'cmd_eng', ENGINEER_CHANGE], undo]],
     ]);
     const digest = sha256Hex(verification.workbook);
     assert.ok(verification.submitted.result, JSON.stringify(verification.submitted.errors));
@@ -301,11 +306,11 @@ test('S12 Legacy anonymous global methods keep their route and reject cross-scop
     assert.equal(fieldsOf(ids[2]!).recomposition?.record?.execution_context, undefined);
     assert.deepEqual(fieldsOf(ids[4]!).execution_context, named);
 
-    // All methods and both devices really are registered. These are failures
-    // of the selected route, not failures caused by unavailable method names:
-    // a partition cleanup of a global call, a partition query for a global
-    // case, a cleanup sent to the other DUT, and an actual named identity
-    // for which this legacy environment has no managed authorization.
+    // All methods and both devices really are registered. No failure is caused
+    // by an unavailable method name: a partition cleanup of a global call, a
+    // partition query for a global case, a cleanup sent to a DUT that was not
+    // configured, and an actual named identity for which this legacy
+    // environment has no managed authorization.
     const refused = await bed.handIn(initial, {
       [ids[0]!]: { deviceMethod: 'cmd_config', cleanupMethod: 'cmd_seg_config' },
       [ids[1]!]: { deviceMethod: 'cmd_seg_enable', cleanup: false },
@@ -317,15 +322,15 @@ test('S12 Legacy anonymous global methods keep their route and reject cross-scop
       const row = itemResult(refused, initial.items.get(ids[i]!)!);
       const commands = row.requirements.find(requirement => requirement.requirement === 'commands_known');
       assert.ok(commands && commands.status !== 'satisfied', JSON.stringify(row));
-      // The two mismatching cleanups are concrete conflicts with an already
-      // selected global device and route. A missing identity or route may be unknown.
+      // The two mismatching cleanups are concrete conflicts, with the scope and with the
+      // device that was configured. A missing identity or route may be unknown.
       if (i === 0 || i === 3) assert.ok(commands.layers.some(layer => layer.verdict === 'fail'), JSON.stringify(row));
     }
     assert.equal(bed.gateway.submissions.length, 0);
 
     // The same source and accepted recomposition are checked in a successor.
     // Exclude the named identity that this environment cannot authorize.
-    // Both DUT objects can be selected, but each case's cleanup stays on its own DUT.
+    // Each DUT can be configured, and its cleanup stays on it.
     const acceptedIds = ids.slice(0, 4);
     const compile = await bed.startCompile({ cases, booking: booked.run, exclude: [ids[4]!], reuse: initial, predecessor: initial.planRun });
     assert.equal(compile.subject, initial.subject);
