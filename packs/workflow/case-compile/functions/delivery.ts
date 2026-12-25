@@ -888,8 +888,8 @@ function absentLine(input: ReportInput): string[] {
 function undoLines(input: ReportInput): string[] {
   const having = (by: Record<string, readonly unknown[]> | undefined): number => input.assembly.cases.filter(({ autoid }) => by?.[autoid]?.length).length, left = having(input.left_on_device), unchecked = having(input.undo_unchecked);
   return [
-    ...(left ? [`${left} 条用例有命令没有东西撤销，执行以后留在设备上。是哪几条命令，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`left_on_device\`。`] : []),
-    ...(unchecked ? [`${unchecked} 条用例有命令的撤销没有检查过：用的是自动化用例自己给出的撤销，或者设置在用例自己建立的对象上，会不会随对象一起清掉没有检查。是哪几条命令，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`undo_unchecked\`。`] : []),
+    ...(left ? [`${left} 条用例有命令没有东西撤销，它对设备的改动执行以后一直留着。是哪几条命令，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`left_on_device\`。`] : []),
+    ...(unchecked ? [`${unchecked} 条用例有命令的撤销没有检查过：用的是自动化用例自己给出的撤销，或者命令的第一个参数和用例自己建立的对象相同，会不会随对象一起清掉没有检查。是哪几条命令，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`undo_unchecked\`。`] : []),
   ];
 }
 /** How the delivered cases passed: in one test execution, or in as many as there are workbooks. */
