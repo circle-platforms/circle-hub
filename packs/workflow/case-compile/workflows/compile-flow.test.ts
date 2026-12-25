@@ -2680,9 +2680,9 @@ test('a later plan that two readers find to go around the place puts the plan ba
   const passes = await atPlace((nth) => nth === 1), over = await passes.run(startArgs());
   assert.deepEqual([over.status, caseOf(1).stage, workbooks(passes), sentFor(passes, '编写'), readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8').includes('widget cache on')], ['done', 'ready', ['012', '1', '1', '012'], 2, true], String(over.reason ?? ''));
   assert.ok(passes.logs.some((line) => line.includes('1 条原来的自动化用例再执行以后，没有确认是设备缺陷，仍用后来通过的那一份（' + casesNamed(1))), passes.logs.join('\n'));
-  // Without a command tree nobody can say whether the plan lacks a switch: the later one stands.
+  // Without a command tree nobody can say whether the plan that failed lacks a switch: the case can end by no answer, and nobody is asked.
   const blind = await atPlace(() => true, { tree: false }), unseen = await blind.run(startArgs());
-  assert.deepEqual([unseen.status, caseOf(1).stage, workbooks(blind)], ['done', 'ready', ['012', '1', '1', '1', '012']], String(unseen.reason ?? ''));
+  assert.deepEqual([unseen.status, caseOf(1).stage, workbooks(blind), sentFor(blind, '比较')], ['done', 'ready', ['012', '1', '012'], 0], String(unseen.reason ?? ''));
   // One of the two finds the place still tested: the case has passed.
   let asked = 0;
   const split = await atPlace(() => true, { reader: () => ({ verdict: ++asked === 1 ? 'no_longer_tested' : 'still_tested', step: 'step 1', quote: 'widget cache on', reason: '合成' }) }), kept = await split.run(startArgs());

@@ -30,7 +30,7 @@ import { recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { readBatchRuns } from '../functions/batch-runs.ts';
 import { keptBooks, passShowsNothing } from '../functions/device-runs.ts';
 import { failedThere } from '../functions/device-defect.ts';
-import { atTheEnd } from '../functions/open-settings.ts';
+import { atTheEnd, witnessesOf } from '../functions/open-settings.ts';
 import { laterReads, type LaterRead } from '../functions/repeat-log.ts';
 import { passesOfFailedPlans, type PassedToo } from '../functions/same-plan.ts';
 import { misreadChecks } from '../functions/host-reply.ts';
@@ -688,9 +688,9 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     // Where no run of all cases in one workbook passed, the workbooks that had passed before are delivered: what failed when their cases ran together says nothing against them.
     const setAside = dispatches.filter((d) => state?.whole_aside?.includes(d.run));
     // Every plan that passes has passed by now. A case that ended without a solution, though an analysis laid its failure on the device, is shown to be a defect of it, or has switches left that nobody has ruled out (functions/open-settings.ts).
-    const open: NonNullable<ReportInput['open_settings']> = {};
-    for (const c of state?.cases ?? []) if (c.stage === 'excluded' && leftUnsolved(c.excluded)) {
-      const end = await atTheEnd(state!, c);
+    const open: NonNullable<ReportInput['open_settings']> = {}, unsolved = (state?.cases ?? []).filter((c) => c.stage === 'excluded' && leftUnsolved(c.excluded)), witnesses = unsolved.length ? await witnessesOf(state!) : null;
+    for (const c of unsolved) {
+      const end = await atTheEnd(state!, c, witnesses);
       if (end?.defect) Object.assign(c, { excluded: CLOSING.device_defect, device_defect: end.defect }); else if (end && end.open?.length !== 0) open[c.autoid] = end.open;
     }
     // What the compile ended as a defect of the device, with what its runs showed (functions/device-defect.ts), and of these the ones whose later plan had passed without testing it: the plan that failed is delivered.

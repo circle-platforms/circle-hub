@@ -118,23 +118,28 @@ async function readerOf(planDir: string): Promise<CommandReader | null> {
   return tree === null || policy === null ? null : { tree, policy, toDevice: deviceLineOf({ allowed: (isRecord(profile) ? rows(profile.allowed) : []) as never }) };
 }
 const planOf = async (c: CaseView, run: Run): Promise<PlanOf> => { const words = authorWords(await readJson(await itemFileIn(join(run.round, 'plan-run'), c))); return { autoid: c.autoid, steps: run.steps, author: words === null ? c.title : [words.steps, words.expected, ...words.path].join(' ') }; };
+/** The plans of the cases whose newest run passed, and what reads their lines. A case that is out as a defect of the device is none of them: a later plan of it can have passed because it went around what the device fails at. */
+export interface Witnesses { reader: CommandReader; passed: ReadonlyArray<{ c: CaseView; plan: PlanOf }> }
+/** Null where the plan run that the compile is at has no command tree to look in. */
+export async function witnessesOf(state: State): Promise<Witnesses | null> {
+  const reader = await readerOf(state.plan_dir);
+  return reader === null ? null : { reader, passed: await Promise.all([...await passedRuns(state, state.cases.filter((one) => one.device_defect === undefined))].map(async ([c, ran]) => ({ c, plan: await planOf(c, ran) }))) };
+}
 /**
  * The switches that are open for a defect of the device that the runs of a case show; none where it stands, and null where the plan run has no command tree to look in. It is asked where a case is about to end so, and again when the report is
- * written: at the end of a compile more plans have passed, and what played no part has fallen away. A case that is out as a defect is no witness: a later plan of it can have passed because it went around what the device fails at.
+ * written: at the end of a compile more plans have passed, and what played no part has fallen away. `from`: the witnesses, where more than one case is asked about.
  */
-export async function openFor(state: State, c: CaseView, defect: Pick<DeviceDefect, 'returns'>): Promise<OpenSetting[] | null> {
-  const run = await runWith(c, defect.returns), reader = run === null ? null : await readerOf(state.plan_dir);
-  if (run === null || reader === null) return null;
-  const passed = await passedRuns(state, state.cases.filter((one) => one !== c && one.device_defect === undefined));
-  return openSettings(await planOf(c, run), await Promise.all([...passed].map(([one, ran]) => planOf(one, ran))), reader);
+export async function openFor(state: State, c: CaseView, defect: Pick<DeviceDefect, 'returns'>, from?: Witnesses | null): Promise<OpenSetting[] | null> {
+  const run = await runWith(c, defect.returns), known = run === null ? null : from === undefined ? await witnessesOf(state) : from;
+  return run === null || known === null ? null : openSettings(await planOf(c, run), known.passed.flatMap((one) => (one.c === c ? [] : [one.plan])), known.reader);
 }
 /**
  * What the runs of a case that is out without a solution say of the device by now, where the analysis of the last one laid the failure there. `defect`: it failed often enough at the same place, and no switch is open for its plan any more.
  * `open`: the switches that are, or null where nobody could look. What could not be looked at is not shown to be a defect either.
  */
-export async function atTheEnd(state: State, c: CaseView): Promise<{ defect?: DeviceDefect; open: OpenSetting[] | null } | null> {
+export async function atTheEnd(state: State, c: CaseView, from?: Witnesses | null): Promise<{ defect?: DeviceDefect; open: OpenSetting[] | null } | null> {
   const last = await newestRun(state, c), note = last === null || last.passed ? undefined : await noteIn(c, c.prior?.find((one) => join(one.returns) === join(last.returns))?.notes ?? join(last.round, NOTES_DIRECTORY));
   if (last === null || findingOf(note) === undefined) return null;
-  const [open, defect] = [await openFor(state, c, last), await defectOf(state, c, last.returns, note)];
+  const [open, defect] = [await openFor(state, c, last, from), await defectOf(state, c, last.returns, note)];
   return { open, ...(defect && open?.length === 0 ? { defect } : {}) };
 }

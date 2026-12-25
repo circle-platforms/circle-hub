@@ -74,7 +74,7 @@ import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/
 import { lackingCause } from '../functions/root-cause.ts';
 import { comparisonsOf, confirmation, DEFECT_FAILURES, defectOf, findingOf, goneAround, holds, keepComparison, noteIn, notConfirmed, shownOf, twoPlans, unasked, type Comparison, type Confirming, type DeviceDefect } from '../functions/device-defect.ts';
 import { comparisonProblem, PLAN_READER, writeComparisonTask } from '../functions/plan-comparison.ts';
-import { atTheEnd, openFor } from '../functions/open-settings.ts';
+import { atTheEnd, openFor, witnessesOf, type Witnesses } from '../functions/open-settings.ts';
 import { HONEST_FAILURE } from '../functions/writer-task.ts';
 import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, BOOKING_PREFIX, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, handInCut, itemFileIn, howFar, inRun, judgedPlanRun, latestReturns, mergedBatches, mergesNotRun, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges, type Findings, type HowFar } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
@@ -2556,9 +2556,9 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
  * fallen away: where nothing is left, what its runs showed is a defect after all (functions/open-settings.ts).
  */
 async function shownByNow(state: PipelineState): Promise<CaseState[]> {
-  const shown: CaseState[] = [];
-  for (const c of state.cases) {
-    const defect = c.stage === 'excluded' && leftUnsolved(c.excluded) ? (await atTheEnd(state, c))?.defect : undefined;
+  const shown: CaseState[] = [], unsolved = state.cases.filter((c) => c.stage === 'excluded' && leftUnsolved(c.excluded)), from = unsolved.length ? await witnessesOf(state) : null;
+  for (const c of unsolved) {
+    const defect = (await atTheEnd(state, c, from))?.defect;
     if (defect) { c.excluded = CLOSING.device_defect; c.device_defect = defect; delete c.gave_up; shown.push(c); }
   }
   return shown;
@@ -4216,16 +4216,20 @@ async function itemOf(state: PipelineState, c: CaseState): Promise<Record<string
 async function withFindings<T extends LaunchPosition>(at: T, stateFile: string, records: boolean): Promise<T> {
   if (at.state === null || !records && (at.state.returns.done === null || at.state.volume?.result !== undefined)) return at;
   const state = await readJson(stateFile) as PipelineState, card = await scopeCard(), findings: Findings = { compare: [], around: [], analyse: [] };
+  // While a switch is open for the plan that failed, its failure is not shown to be one of the device: no answer would end the case. It is asked at every step whether one still is.
+  let known: Witnesses | null | undefined;
+  const open = async (c: CaseState, returns: string): Promise<boolean> => { if (known === undefined) known = await witnessesOf(state); return (await openFor(state, c, { returns }, known))?.length !== 0; };
   for (const c of state.cases) {
     if (records ? staysOutWith(leftFor(c)) || c.after_record !== undefined : c.stage !== 'ready' || c.failed_in !== undefined) continue;
     if (c.confirms !== undefined || decidedOn(c, CLOSING.device_defect, card) || !(await hasFinding(state, c))) continue;
     // In the runs for delivery no plan is put back (runAgain), so nothing is asked there that would only do that.
     const pair = keepsPlan(c) ? await twoPlans(state, c) : undefined, two = !records && state.volume !== undefined && pair !== undefined && pair.failed < DEFECT_FAILURES ? undefined : pair;
+    if (two && await open(c, two.first.returns)) continue;
     if (two && holds(two.finding)) { if (two.answer) findings.around.push(c.k); else findings.compare.push({ k: c.k, autoid: c.autoid }); continue; }
     // What shows a function in force was not asked of an analysis that an earlier version of the pack had made. Of a case with two plans it is asked of the run that is compared, and otherwise of the newest one.
     if (!records) continue;
     const last = two ? null : await lastFailedRun(state, c), dir = two?.first.returns ?? last?.dir, row = two ? (await rowsOfRound(two.first.returns))?.get(c.autoid)?.row : last?.row;
-    if (dir === undefined || row === undefined || !two && (!last?.newest || last.notes === undefined || !(await unasked(state, c, dir, await noteIn(c, last.notes))))) continue;
+    if (dir === undefined || row === undefined || !two && (!last?.newest || last.notes === undefined || !(await unasked(state, c, dir, await noteIn(c, last.notes))) || await open(c, dir))) continue;
     const round = dirname(dir), planDir = [...(state.plan_history ?? []).map((one) => one.dir), state.plan_dir].findLast((one) => roundDirectory(one) === round)!, known = c.prior?.findIndex((run) => join(run.returns) === join(dir)) ?? -1, prior = known < 0 ? c.prior ?? [] : c.prior!.slice(0, known);
     findings.analyse.push({ k: c.k, autoid: c.autoid, title: c.title, index: c.plan.index, verdict: 'fail', failed: true, unjudged: false, output: true, log: typeof row.log === 'string' ? row.log : null, returns: dir, round_dir: round, plan_dir: planDir, item_file: await itemFileIn(planDir, c), round_limit: Math.max(prior.length + 1, roundLimit(c)), prior: prior.map((run) => ({ ...run })) });
   }

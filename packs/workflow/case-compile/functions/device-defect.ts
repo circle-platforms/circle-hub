@@ -86,20 +86,21 @@ export interface TwoPlans extends Pick<DeviceDefect, 'runs' | 'failed'> { first:
 const digestOfPlan = (run: Run): string => sha256(JSON.stringify(run.steps.filter((step) => !step.cleanup).map(({ call, line, cell, checks }) => [call, line, cell, checks.map((check) => [check.op === 'not_found', loggedAs(check)])])));
 /**
  * A plan can pass because it leaves out the place at which the device had failed. Where the newest run of a case passed, each earlier finding on the device is looked at whose place that plan does not come to: the newest that nobody has
- * answered yet, or that the plan was found to go around. A plan that comes to the place passed there, and a finding that was answered otherwise is behind the case. So is one that nothing shows in force: of 14 such pairs of one compile
+ * answered yet, or that the plan was found to go around. A plan that comes to the place passed there, and a finding that was answered otherwise is behind the case, or was followed by a failure there that lay on the plan. So is one that nothing shows in force: of 14 such pairs of one compile
  * (2026-12-25) the device had printed that the function took effect in six, and in the other eight the later plan had put right what the first one lacked. And so is one whose place held in another run before it had failed there DEFECT_FAILURES times.
  */
 export async function twoPlans(state: State, c: Case): Promise<TwoPlans | undefined> {
   const before = (c.prior ?? []).filter((one) => one.notes !== undefined), findings = [];
-  for (const one of before.toReversed()) { const finding = findingOf(await noteIn(c, one.notes!)); if (finding && finding.in_force !== null) findings.push({ returns: one.returns, finding }); }
-  const second = findings.length ? await newestRun(state, c) : null, asked = second?.passed ? await comparisonsOf(c) : [], seen = new Set<string>();
+  for (const one of before.toReversed()) { const note = await noteIn(c, one.notes!), finding = findingOf(note); if (finding && finding.in_force !== null || laidElsewhere(note)) findings.push({ returns: one.returns, finding }); }
+  const second = findings.some((one) => one.finding) ? await newestRun(state, c) : null, asked = second?.passed ? await comparisonsOf(c) : [], seen = new Set<string>();
   if (!second?.passed) return undefined;
   const plan = digestOfPlan(second);
   for (const { returns, finding } of findings) {
     const place = await placeOf(state, c, returns);
     if (place === null || seen.has(place.key)) continue;
     seen.add(place.key);
-    if (await planComesTo(state, second.steps, place)) continue;
+    // An analysis of a later failure there had found the plan at fault.
+    if (finding === undefined || await planComesTo(state, second.steps, place)) continue;
     const there = await counted(state, c, place), answer = asked.findLast((one) => one.plan === plan && join(one.failed) === join(returns));
     if (there.failed < DEFECT_FAILURES && there.runs > there.failed) continue;
     if (answer === undefined || answer.verdict === 'no_longer_tested') return { first: (await runWith(c, returns))!, second, plan, finding, place, ...there, ...(answer ? { answer } : {}) };
