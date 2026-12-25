@@ -140,6 +140,9 @@ function sentToDevices(plan: Record<string, unknown>, onHost: (object: string, m
   return read.ok ? read.slots.steps.flatMap((step) => (step.cleanup || onHost(step.object, step.method) || typeof step.args[0] !== 'string' ? [] : step.args[0].split('\n'))) : null;
 }
 
+/** The passes of each case that do not count, by their returns (pipeline.ts, renew): a writer who was told of one would hand in its plan again. */
+const passesOff = (state: { cases: unknown[] }): Map<string, string[]> => new Map(state.cases.filter(isRecord).flatMap((c) => (Array.isArray(c.passes_off) ? [[String(c.autoid), c.passes_off.map(String)] as const] : [])));
+
 /** The states of the compile in a work folder, its own and those of its later scopes, each with the directories of its rounds, oldest first. */
 async function statesIn(root: string): Promise<Array<{ state: { cases: unknown[] }; rounds: string[] }>> {
   const files = ['pipeline.json', ...(await names(join(root, SCOPES))).map((name) => join(SCOPES, name, 'pipeline.json'))], out: Awaited<ReturnType<typeof statesIn>> = [];
@@ -191,12 +194,15 @@ export async function keptBooks(rounds: readonly string[], autoids: readonly str
   return out;
 }
 
-/** A digest of the device returns in a work folder: as long as it is the same, so is what compileRuns reads there. Null where nothing has come back. */
+/** A digest of the device returns in a work folder, without the passes that do not count: as long as it is the same, so is what compileRuns reads there. Null where nothing has come back. */
 export async function returnsDigest(root: string): Promise<string | null> {
   const found: string[] = [];
-  for (const { rounds } of await statesIn(root)) for (const round of rounds) for (const name of (await names(join(root, round))).filter((one) => one.startsWith(RETURNS_PREFIX)).sort()) {
-    const index = await readFile(join(root, round, name, 'index.json')).catch(() => null);
-    if (index !== null) found.push(join(round, name), sha256(index));
+  for (const { state, rounds } of await statesIn(root)) {
+    for (const [autoid, off] of passesOff(state)) found.push(autoid, ...off);
+    for (const round of rounds) for (const name of (await names(join(root, round))).filter((one) => one.startsWith(RETURNS_PREFIX)).sort()) {
+      const index = await readFile(join(root, round, name, 'index.json')).catch(() => null);
+      if (index !== null) found.push(join(round, name), sha256(index));
+    }
   }
   return found.length ? sha256(JSON.stringify(found)) : null;
 }
@@ -211,7 +217,7 @@ export async function compileRuns(params: { root: string; run: string; knowledge
   const placeOf = readPlaces(knowledge, policy), underOther = await otherRulesThan(run);
   const runs: CaseRun[] = [];
   for (const { state, rounds } of await statesIn(root)) {
-    const planOf = new Map(state.cases.filter(isRecord).map((c) => [String(c.autoid), isRecord(c.plan) ? { item: String(c.plan.item), index: String(c.plan.index) } : null]));
+    const planOf = new Map(state.cases.filter(isRecord).map((c) => [String(c.autoid), isRecord(c.plan) ? { item: String(c.plan.item), index: String(c.plan.index) } : null])), off = passesOff(state);
     let n = 0;
     for (const round of rounds) {
       const returned = await roundReturns(join(root, round)).catch(() => []);
@@ -222,7 +228,7 @@ export async function compileRuns(params: { root: string; run: string; knowledge
         const job = (batch.index.jobs as unknown[]).filter(isRecord).findLast((one) => Array.isArray(one.rows))!;
         for (const row of (job.rows as unknown[]).filter(isRecord).map((one) => asItEnded(one, batch.index))) {
           const autoid = String(row.item);
-          if (params.others === false && !params.own?.has(autoid)) continue;
+          if (params.others === false && !params.own?.has(autoid) || off.get(autoid)?.includes(relative(root, batch.dir))) continue;
           const known = planOf.get(autoid), sessions = Object.entries(isRecord(row.sessions) ? row.sessions : {});
           const read = (name: unknown): Promise<string | null> => (typeof name === 'string' && name !== '' && !name.split('/').includes('..') ? readFile(join(batch.dir, name), 'utf8').catch(() => null) : Promise.resolve(null));
           const log = await read(row.log), logged = stepsOfLog(log ?? ''), ran = known && (params.own?.has(autoid) || sessions.length) ? await planIn(join(root, round), known.item, known.index) : null;

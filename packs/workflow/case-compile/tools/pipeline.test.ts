@@ -5284,7 +5284,7 @@ test('a case that somebody closed although its later plan had passed comes back 
   const gone = await found([{ attribution: 'producer_error' }, LATER]); Object.assign(gone.b, { stage: 'excluded', excluded: words, gave_up: words, device_rounds: 3 });
   for (const part of ['ready', 'plan']) renameSync(join('cases', '01', part), join('cases', '01', `${part}-before`));
   await renew(gone.state, OPENED, {}, gates(gone.t.run));
-  assert.deepEqual([gone.b.stage, gone.b.device_rounds, gone.written().length], ['writing', undefined, 1]);
+  assert.deepEqual([gone.b.stage, gone.b.device_rounds, gone.written().length, gone.b.passes_off, held.b.passes_off], ['writing', undefined, 1, ['returns-1'], undefined], 'and its writer is not told of the run in which that plan passed');
 });
 
 // Read by the coordinator of 3.46.0 on 2026-12-25: the rounds in which the later plan had run counted as runs of the older one, and it was not sent again after two failures.

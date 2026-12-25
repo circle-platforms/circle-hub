@@ -53,6 +53,8 @@ export async function passedLast(state: Rounds & Pick<StateView, 'whole_aside'>,
   for (const round of (await roundsHere(state)).reverse()) { const row = (await rowsIn(round)).get(c.autoid); if (row && !state.whole_aside?.includes(String(row.index.run))) return (await runIn(round, c))?.passed === true; }
   return false;
 }
+/** The returns of the runs in which a case passed, whatever its plan was. */
+export async function passedReturns(state: Pick<Rounds, 'plan_dir' | 'plan_history'>, c: Pick<Case, 'autoid'>): Promise<string[]> { return (await Promise.all(roundDirectories(state).map(rowsIn))).flatMap((rows) => { const found = rows.get(c.autoid); return found?.row.verdict === 'pass' ? [found.dir] : []; }); }
 /** Whether the returns of a round have a row of a case, whatever that says. */
 export const ranIn = async (round: string, c: Pick<Case, 'autoid'>): Promise<boolean> => (await rowsIn(round)).has(c.autoid);
 /** How often this plan of a case went to the devices in the rounds behind this one, or in all where none is named, on the build that the compile is at, also where its run came to no verdict. */

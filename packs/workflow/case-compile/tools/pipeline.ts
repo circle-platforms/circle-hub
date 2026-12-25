@@ -74,7 +74,7 @@ import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as faile
 import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
 import { countOf, failedAgain, nextOf, noteIn, type Count, type DeviceDefect } from '../functions/device-defect.ts';
-import { passedLast, runsOf, type Run } from '../functions/plan-runs.ts';
+import { passedLast, passedReturns, runsOf, type Run } from '../functions/plan-runs.ts';
 import { leftOpen, openFor, witnessesOf } from '../functions/open-settings.ts';
 import { runsShown } from '../functions/analyst-task.ts';
 import { faultNote, faultSaid, keepFault, PLAN_FAULT_DIRECTORY, PLAN_FAULT_READER, PLAN_FAULT_SCHEMA, type PlanFault } from '../functions/plan-fault.ts';
@@ -201,6 +201,8 @@ export interface CaseState {
    * of a newer pack judges it anew (renew).
    */
   refused_pass?: RefusedPass & { again?: true };
+  /** The returns of the runs in which it passed with a plan that does not count: somebody closed the case against its pass and took that plan out of its folder. No model is told of these runs (compileRuns of functions/device-runs.ts). */
+  passes_off?: string[];
   /** Rounds in which an audit sent the plan back twice, so that the case did not run. They use up its rounds as its device rounds do. */
   audit_rounds?: number;
   /** The case is left out (stage 'excluded') of the round the compile is at and not of the compile: the next round has it written again. */
@@ -3579,9 +3581,12 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     delete c.gave_up; c.excluded = CLOSING.unsupported; shownBefore.push(c); leftBefore.add(c); staysOut.add(c);
   }
   // Somebody closed a case although it had passed the last time it ran: the plan goes around what the author asks for, or the user has decided that it does not count (seven cases of a compile on 2026-12-25). Nothing brings it back with that plan. Where
-  // the plan is taken out of the folder of the case, a writer begins it anew. The program itself closes a case so only where an audit has refused the plan.
+  // the plan is taken out of the folder of the case, a writer begins it anew, and no model is told of the runs that passed. The program itself closes a case so only where an audit has refused the plan.
   const heldBack: CaseState[] = [];
-  for (const c of state.cases) if (c.stage === 'excluded' && c.gave_up !== undefined && !leftBefore.has(c) && !c.refused_pass && c.audit_note === undefined && !c.audit_rounds && !c.unwritten_rounds && existsSync(ready(c)) && !decidedOn(c, leftFor(c), card) && await passedLast(state, c)) { heldBack.push(c); leftBefore.add(c); staysOut.add(c); }
+  for (const c of state.cases) if (c.stage === 'excluded' && c.gave_up !== undefined && !leftBefore.has(c) && !c.refused_pass && c.audit_note === undefined && !c.audit_rounds && !c.unwritten_rounds && await passedLast(state, c)) {
+    if (!existsSync(ready(c))) c.passes_off = await passedReturns(state, c);
+    else if (!decidedOn(c, leftFor(c), card)) { heldBack.push(c); leftBefore.add(c); staysOut.add(c); }
+  }
   // What ended with the round that is back stays out from here on, as a rework would have left it. What the runs show of the device is counted as there.
   const failedNow = said === null ? [] : state.cases.filter((c) => { const row = c.stage === 'ready' && (inRun(c) || c.failed_in !== undefined) && !ruledOff.has(c) ? said.get(c.autoid)?.row : undefined; return row !== undefined && failedRow(row, blamed); });
   const waitsNow = await toRuleOn(state, failedNow, said ?? new Map(), join(roundDirectory(state.plan_dir), NOTES_DIRECTORY), g);

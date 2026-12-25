@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { BriefKnowledge } from './authoring-brief.ts';
-import { compileRuns, newestVerdicts, passShowsNothing, pastOutputs, stepsOfLog, type CaseRun } from './device-runs.ts';
+import { compileRuns, newestVerdicts, passShowsNothing, pastOutputs, returnsDigest, stepsOfLog, type CaseRun } from './device-runs.ts';
 import { beforeThisCompile, deviceSaid, passedRuns, repliesToReads, runsListed, runsOfCase } from './device-said.ts';
 import { DEVICE_HISTORY_SCHEMA } from './device-history.ts';
 
@@ -164,6 +164,12 @@ test('the runs are read from the work folder of the compile: every round of the 
     const later = await own([log]);
     assert.deepEqual([later.last?.section.slice(0, 2), later.passes.map((one) => one.after)], [['## The last run: pass', '- log returns-1/c1.txt, plan plans-1/00.json. Every check of the plan held. What was printed, lines that say the same once:'], [1]]);
     assert.equal((await own(['rework-3/returns-1/c1.txt'])).last, null, 'a failure that left no step may be the newer one');
+    // Two cases of a compile on 2026-12-25 had passed with plans that do not count. The task of the next writer began with that run, its plan and its log.
+    const state = JSON.parse(await readFile(join(root, 'pipeline.json'), 'utf8')) as { cases: object[] }, before = await returnsDigest(root); state.cases[0] = { ...state.cases[0], passes_off: ['returns-1'] };
+    await put('pipeline.json', state);
+    assert.deepEqual(await own([log]), { last: null, passes: [] });
+    assert.deepEqual((await compileRuns({ root, run: 'rework-2/plan-run', knowledge })).runs.map((run) => [run.case, run.returns]), [['c2', 'returns-1'], ['c1', 'rework-2/returns-1'], ['c2', 'rework-1/returns-1']], 'the other case of that run is told as before');
+    assert.notEqual(await returnsDigest(root), before, 'what was kept for the tasks before is read anew');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
