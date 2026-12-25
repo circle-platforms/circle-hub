@@ -1149,7 +1149,7 @@ systems have not been read or validated; the integrator supplies the actual bran
 
 ## 冻结命令规则（command-policy@1）
 
-产品声明 `/commands/show` 为只读观察范围。其余命令的逆操作按声明的树路径映射：`/commands/P` 对应 `/commands/no/P`，反向映射由更具体的 `/commands/no` 规则决定。两条命令都须在锁定树完整解析；不会通过去掉 no 认定一条原本不存在的命令。前导身份参数须由逆签名唯一确定，有歧义时产品作者须补显式 leading_parameters。规则随知识组成和运行冻结；没有可核验逆操作的计划不能放行。产品另在 `configuration_access` 声明哪些命令级别写配置（famx 为 `DEMO_LEVEL_CONFIG`）：签名声明了其他级别的命令（例如 `ping`）不留下配置，不需要逆操作；签名没有声明级别的命令仍按写配置处理。
+产品声明 `/commands/show` 为只读观察范围。其余命令的逆操作按声明的树路径映射：`/commands/P` 对应 `/commands/no/P`，反向映射由更具体的 `/commands/no` 规则决定。两条命令都须在锁定树完整解析；不会通过去掉 no 认定一条原本不存在的命令。前导身份参数须由逆签名唯一确定，有歧义时产品作者须补显式 leading_parameters。规则随知识组成和运行冻结；逆操作在锁定树里却没有写进计划的，不能放行；锁定树里没有逆操作的命令，由 case-compile 决定怎么处理（它的 README“产品没有给出撤销命令的配置命令”）。产品另在 `configuration_access` 声明哪些命令级别写配置（famx 为 `DEMO_LEVEL_CONFIG`）：签名声明了其他级别的命令（例如 `ping`）不留下配置，不需要逆操作；签名没有声明级别的命令仍按写配置处理。
 
 ### Unterminated delimited blocks
 

@@ -368,7 +368,7 @@ test('a configuration parsed in its partition cannot bypass cleanup by failing a
   // The product gives no undo command for it here, which the check has to see and to say.
   const left: UndoOfPlan[] = [];
   assert.deepEqual(typedAuthorityGaps(contract, profile, slots, undefined, catalog, [], undefined, undefined, undefined, route, undefined, left), []);
-  assert.deepEqual(left.map(row => [row.pointer, row.undo, row.object_of]), [['/steps/0/args/0', undefined, undefined]]);
+  assert.deepEqual(left.map(row => [row.pointer, row.undo, row.object_of, row.in_partition]), [['/steps/0/args/0', undefined, undefined, true]], 'it goes with the partition');
 
   // The cleanup also belongs to the partition. The inverse has the same leading parameter but the global lexer refuses its value.
   const signature = structuredClone(catalog.entries[0].signatures[0]);

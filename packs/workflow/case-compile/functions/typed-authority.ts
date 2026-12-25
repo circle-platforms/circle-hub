@@ -1,4 +1,4 @@
-import { isLegacyGlobalRoute, type VerifiedScope } from './partition-route.ts';
+import { isLegacyGlobalRoute, type VerifiedScope, legacyCall } from './partition-route.ts';
 import { executionContextGaps } from './managed-sessions.ts';
 import {callBoundaryGaps,type CallBoundaryGap} from './call-boundaries.ts';
 import {blockMeta,blockPointer} from './blocks.ts';
@@ -56,7 +56,7 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
     if(matches.length!==1)continue;
     const identity=matches[0];if(step.cleanup!==true&&knownIds.length&&!keys.has(definitionKey(identity)))note(v.pointer,'自动化用例的命令与测试用例明确声明的命令身份不一致（已计入显式类型化替换）','this command has none of the command identities that the case declares (its typed replacements are taken into account)','fail');
     const destroys=destructiveHit(contract,identity.path);
-    if(destroys!==null)note(v.pointer,`破坏性命令不派发：${identity.path} 命中执行器合约的破坏性命令声明（${destroys.message}；来源 ${contract.destructive!.source}@${contract.destructive!.sha256.slice(0,12)}，同参考实现的禁令）。测试环境是共享的，用例不重启、不关机、不整机清配；改用对象级的配置，用 no 形式撤销`,`a destructive command is not sent: ${identity.path} falls under what the contract declares as destructive (${destroys.english}; source ${contract.destructive!.source}@${contract.destructive!.sha256.slice(0,12)}, the same ban as in the reference implementation). The test environment is shared: a case does not restart it, shut it down or clear its whole configuration. Configure single objects and undo them with the no form`,'fail');
+    if(destroys!==null)note(v.pointer,`破坏性命令不派发：${identity.path} 命中执行器合约的破坏性命令声明（${destroys.message}；来源 ${contract.destructive!.source}@${contract.destructive!.sha256.slice(0,12)}）。测试环境是共享的，用例不重启、不关机、不整机清配，也不让别人登录不上；改用对象级的配置，用 no 形式撤销`,`a destructive command is not sent: ${identity.path} falls under what the contract declares as destructive (${destroys.english}; source ${contract.destructive!.source}@${contract.destructive!.sha256.slice(0,12)}). The test environment is shared: a case does not restart it, shut it down, clear its whole configuration or lock the others out. Configure single objects and undo them with the no form`,'fail');
     else if(!a.effects.some(e=>e.commands!==undefined?scopeAllows(contract,e,identity.path)&&e.commands.some(i=>!isCommandTemplate(identity)&&identityKey(replacedIdentity(i,slots))===identityKey(identity)):scopeAllows(contract,e,identity.path))){
      const unresolved=isCommandTemplate(identity)&&a.effects.some(effect=>scopeAllows(contract,effect,identity.path)&&effect.commands?.some(candidate=>definitionKey(candidate)===definitionKey(identity)));
      const outside='the complete command is not within both the command_scope and the listed commands that the contract allows';
@@ -84,7 +84,7 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  }
  covered?.push(...discharged.map(row=>({...row,pointer:blockPointer(slots,row.pointer)})));
  const place=(row:UndoOfPlan):number=>Number(row.pointer.split('/')[2]);
- undosOfPlan?.push(...byPlan.sort((a,b)=>place(a)-place(b)).map(row=>({...row,pointer:blockPointer(slots,row.pointer),...(row.undo_pointer===undefined?{}:{undo_pointer:blockPointer(slots,row.undo_pointer)})})));
+ undosOfPlan?.push(...byPlan.sort((a,b)=>place(a)-place(b)).map(row=>({...row,...(row.undo===undefined&&legacyCall(contract,profile,slots.steps[place(row)]!)?.partition?{in_partition:true as const}:{}),pointer:blockPointer(slots,row.pointer),...(row.undo_pointer===undefined?{}:{undo_pointer:blockPointer(slots,row.undo_pointer)})})));
  return gaps.map(gap=>({...gap,pointer:blockPointer(slots,gap.pointer)}));
 }
 export function cleanupOperations(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,answers:ReadonlySet<number>){return deviceCommandLines(contract,profile,slots,answers).map(({line,pointer,object,stepIndex,input_register})=>({line,pointer,object,cleanup:slots.steps[stepIndex].cleanup===true,...(input_register!==undefined?{input_register}:{})}));}

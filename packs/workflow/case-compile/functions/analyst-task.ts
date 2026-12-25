@@ -141,7 +141,7 @@ function logReplies(log: string, numbers: ReturnType<typeof numbered>): Map<RunS
 }
 
 /** What the executor does of its own between two cases, by its rules (decision 112). Analysts of 3.42.1 spent 12,500 characters of thinking on what an earlier case could have left on the devices, which no line told them. */
-const betweenCases = ({ brief }: AnalystTaskInput): string[] => ((own) => (own ? [`- Behind the last step of a case, before the next one begins, the executor clears ${own.objects.join(', ')} with commands of its own. What these do not clear, the plan of the case undoes at its end.`] : []))(brief?.materials.commands_and_manual?.runner_cleanup);
+const betweenCases = ({ brief }: AnalystTaskInput): string[] => ((own) => (own ? [`- Behind the last step of a case, before the next one begins, the executor clears ${own.objects.join(', ')} with commands of its own. What these do not clear, the plan of the case undoes at its end where the product or the plan gives an undo. What a case changed without one stays on the devices for the cases after it.`] : []))(brief?.materials.commands_and_manual?.runner_cleanup);
 
 /** The run step by step: what was sent, when, and what came back, each line of output with its number. `head`: the heading of a reader who names no `evidence`. */
 function runLines(input: AnalystTaskInput, run: AnalysedRun, head?: string): { lines: string[]; facts: string[]; files: TextFile[] } {

@@ -3,6 +3,7 @@ import { historyReferences } from '../functions/host-history.ts';
 import { turnedNetworks } from '../functions/turned-networks.ts';
 import { readAgainNote, repeatedInTree } from '../functions/repeat-read.ts';
 import {frozenRunProblem,planBoundary,refusedShape,type HubCheckCoverage} from '../functions/plan-boundary.ts';
+import { absentOnly } from '../functions/absent-only.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
 import { escapedTexts, ownTextAdvice, unusedReadings } from '../functions/idle-checks.ts';
 import { deviceCommandLines } from '../functions/plan-commands.ts';
@@ -114,6 +115,8 @@ export interface PlanCheckResult {
   absent_seen?: string[];
   /** Which addresses the plan puts on the other side of a network of the author (functions/turned-networks.ts): for the auditor as well. A writer reads it in advice. */
   turned_networks?: string[];
+  /** That nothing undoes commands of this plan. A writer reads it in advice; it is kept with the answer, which is worked out once. */
+  left_on_device?: string[];
   /** Which blocks of this plan the executor reads again until their texts are there (functions/repeat-read.ts): for the auditor, whose brief has the plan alone. A writer is not given it (main). */
   read_again?: string[];
   problems: CheckProblem[];
@@ -225,8 +228,12 @@ const PLAN_POINTER = String.raw`(?:(?:\/slots\/plan\/0(?:\/data)?(?=\/)|\/data(?
 const NAMED_PLACE = new RegExp(String.raw`(?<![\w.~-])${PLAN_POINTER}|第 (\d+) (步|块)|\bstep (\d+)\b`, 'g'), ONE_POINTER = new RegExp(`^${PLAN_POINTER}$`);
 const TO_DATA = /^(?:\/slots\/plan\/0(?:\/data)?|\/data|\/slots(?:\/plan)?)(?=\/|$)/;
 /** Problems whose message names no place of the plan: a number or a path in one is quoted from a command, from what a check looks for or from what the device said. */
-const ABSENCE_ALONE = 'this observation is only checked for a text that is not found, which holds for an empty output too. Next: add an assertion of the same output, for the same expected result, that finds a line the device prints when the expectation holds';
-const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_alone', 'host_command_open', 'host_command_left_running', 'host_history_reference', 'reading_unused']);
+/** One line for all commands of the plan that nothing undoes: a plan can have many, and the next reader of the advice is given its first lines. */
+const nothingUndoes = (rows: ReadonlyArray<{ object: string; line: string }>): string[] => {
+  const one = rows.length === 1, listed = rows.slice(0, 12).map(({ object, line }) => `${JSON.stringify(line)} on ${object}`).join('; ');
+  return rows.length ? [`Nothing undoes ${listed}${rows.length > 12 ? ` and ${rows.length - 12} more commands` : ''}. The product gives no undo for ${one ? 'it' : 'them'}, and this plan gives none: whatever ${one ? 'it changes' : 'they change'} stays changed after the case. A plan can give an undo in manual_cleanup_blocks, with cleanup_mode "manual".`] : [];
+};
+const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'host_command_open', 'host_command_left_running', 'host_history_reference', 'reading_unused']);
 const stringsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(stringsIn) : isRecord(value) ? Object.values(value).flatMap(stringsIn) : []);
 export interface WriterTerms { nameOf(step: number): string; pointer(pointer: string): string; text(message: string): string; problems(found: readonly CheckProblem[]): CheckProblem[] }
 /**
@@ -488,7 +495,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     const frozenItem = items.find(row => isRecord(row) && row.id === item);
     if (late == null && isRecord(frozenItem) && isRecord(frozenItem.fields) && isRecord(frozenItem.fields.recomposition_late)) problems.push(lateMissingProblem(String(frozenItem.fields.recomposition_late.run)));
     const boundary = planBoundary({ run, item: item!, slots: expandedRecord.slots, catalog, late, objects });
-    problems.push(...boundary.problems, ...boundary.absent_only.map((pointer) => ({ code: 'absence_alone', verdict: 'inconc' as const, pointer, message: ABSENCE_ALONE })));
+    problems.push(...boundary.problems);
     if (isRecord(frozenItem)) author = [frozenItem.fields, recompositionRecordOf(frozenItem, late ?? null)];
     if (isRecord(frozenItem) && isRecord(planData)) {
       const { fidelity: _judged, ...authored } = planData, record = recompositionRecordOf(frozenItem, late ?? null);
@@ -497,7 +504,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       if (brief && written !== null) lists.push(...stepLists(brief, authored, written));
       if (brief) for (const ref of unknownAuthorStepRefs(brief, authored)) problems.push({ pointer: ref.pointer, message: `author_step_refs has "${ref.value}", but this case's author step ids are ${brief.author_steps.map((step) => step.n).join(', ')}; set it to the matching step id or omit author_step_refs if this step does not map to an author step` });
     }
-    leftOnDevice = boundary.left_on_device.map(({ object, line }) => `Nothing undoes ${JSON.stringify(line)} on ${object}: the product gives no undo for it, and this plan gives none. What it sets stays on the device after the case. A plan can give one in manual_cleanup_blocks, with cleanup_mode "manual".`);
+    leftOnDevice = nothingUndoes(boundary.left_on_device);
     coverage = boundary.coverage;
     structureOk = checked.ok && boundary.structure_ok;
     authorityChecked = cfg.valid && coverage.some(row => row.check === 'contract_shape' && row.ran);
@@ -505,7 +512,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     if (cfg.valid && checked.ok && catalog !== undefined) again = readAgainNote(checked.slots, repeatedInTree(cfg.contract!, cfg.profile!, checked.slots, catalog, run.command_policy).keys());
     if (cfg.valid && checked.ok) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...advice];
   }
-  advice = [...turned, ...leftOnDevice, ...adviceOnRepeats(expandedRecord, priorRejections), ...advice];
+  advice = [...turned, ...adviceOnRepeats(expandedRecord, priorRejections), ...advice, ...leftOnDevice];
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
 
   function result(slots: PlanSlots | null, state: { structureOk: boolean; authorityChecked: boolean; cleanupChecked: boolean; coverage: HubCheckCoverage[] | undefined }): PlanCheckResult {
@@ -538,6 +545,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       counts: slots === null ? null : { blocks: slots.blocks.length, steps: slots.steps.length, expects: slots.expects.length, cleanup_steps: cleanupSteps, replacements: slots.replacements.length },
       ...(advice.length > 0 ? { advice } : {}),
       ...(turned.length > 0 ? { turned_networks: turned } : {}),
+      ...(leftOnDevice.length > 0 ? { left_on_device: leftOnDevice } : {}),
       ...(again.length > 0 ? { read_again: again } : {}),
       problems,
     };
@@ -657,10 +665,15 @@ function adviceOnRepeats(record: unknown, rejections: readonly PriorDeviceReject
   const hits = repeatedDeviceRejections(record, rejections);
   return hits.length ? [repeatedRejectionNote(hits)] : [];
 }
+/** The observations of a plan with blocks that are checked for nothing but a text that is not there. Such a plan was refused until 3.47.0, while one with steps never was; the report lists both. */
+function absenceAdvice(slots: PlanSlots): string[] {
+  const read = slots.blocks.length ? [...new Set(absentOnly(slots).map(({ object, command }) => `${JSON.stringify(command)} on ${object}`))] : [];
+  return read.length ? [`Of the output of ${read.join(', ')} it is only checked that a text is not there, which holds for an empty output too.`] : [];
+}
 /** What is said of the texts of a plan whatever its run is: names of a fixed length that differ only in it, and checks that find what the plan wrote itself. */
 function adviceOnTexts(slots: PlanSlots, record: Record<string, unknown>): string[] {
   const terms = writerTerms(record, slots), strings = callStrings(slots, record);
-  return [...lengthAdvice(terms ? strings.map((one) => ({ ...one, pointer: terms.pointer(one.pointer) })) : strings), ...ownTextAdvice(slots.expects, terms ? slots.steps.map((step, i) => ({ ...step, id: terms.nameOf(i) })) : slots.steps)];
+  return [...absenceAdvice(slots), ...lengthAdvice(terms ? strings.map((one) => ({ ...one, pointer: terms.pointer(one.pointer) })) : strings), ...ownTextAdvice(slots.expects, terms ? slots.steps.map((step, i) => ({ ...step, id: terms.nameOf(i) })) : slots.steps)];
 }
 /** The texts that list the steps of a plan for an action of the author no step carries out, each with the text that lists those of the file. */
 function stepLists(brief: FidelityState, sent: unknown, written: Record<string, unknown>): Array<readonly [string, string]> {
@@ -881,7 +894,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
             const slots = readSlots(planDataOf(rec));
             if (slots.ok) {
               const payload = JSON.parse(cached.stdout) as Record<string, unknown>;
-              const recomputed = [...(Array.isArray(payload.turned_networks) ? payload.turned_networks.map(String) : []), ...adviceOnRepeats(rec, priorRejections), ...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...adviceOnTexts(slots.slots, rec)];
+              const recomputed = [...(Array.isArray(payload.turned_networks) ? payload.turned_networks.map(String) : []), ...adviceOnRepeats(rec, priorRejections), ...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...adviceOnTexts(slots.slots, rec), ...(Array.isArray(payload.left_on_device) ? payload.left_on_device.map(String) : [])];
               if (recomputed.length > 0) payload.advice = recomputed; else delete payload.advice;
               return told({ code: cached.code, stdout: JSON.stringify(payload) + '\n', stderr: cached.stderr });
             }
@@ -916,7 +929,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
 export function forWriter(stdout: string): string {
   const said = JSON.parse(stdout) as PlanCheckResult & { mode?: string };
   if (said.mode !== 'plan') return stdout;
-  const { mode, ok, problems, counts, absent_seen: _forTheAuditor, read_again: _forTheAuditorToo, turned_networks: _inAdvice, hub_checks: _inDisclosure, ...rest } = said, at = /\/steps\/(\d+)/.exec(JSON.stringify([problems, rest]))?.[1];
+  const { mode, ok, problems, counts, absent_seen: _forTheAuditor, read_again: _forTheAuditorToo, turned_networks: _inAdvice, left_on_device: _inAdviceToo, hub_checks: _inDisclosure, ...rest } = said, at = /\/steps\/(\d+)/.exec(JSON.stringify([problems, rest]))?.[1];
   return JSON.stringify({ mode, ok, problems, ...(at === undefined ? {} : { places: `A pointer counts from 0 and \`after\` from 1: /steps/${at} is step ${Number(at) + 1}.` }), ...rest, ...(said.ir_lowered ? {} : { counts }) }) + '\n';
 }
 

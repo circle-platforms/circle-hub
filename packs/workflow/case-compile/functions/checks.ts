@@ -155,20 +155,22 @@ function runnerCleanupText(contract: RuntimeContract, covered: readonly RunnerCo
   return `；其中 ${covered.length} 条配置命令由执行器自己清理，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
 }
 /** The commands that the product gives no undo for, each with what undoes it in the plan, or that nothing does. That an undo of the plan really undoes the command is not known here, and is not said to be. */
-function undosOfPlanText(rows: readonly UndoOfPlan[]): string {
+export function undosOfPlanText(rows: readonly UndoOfPlan[]): string {
   if (!rows.length) return '';
-  const how = ({ undo, object_of }: UndoOfPlan): string => (object_of !== undefined ? `用在“${object_of}”建立的对象上，${undo === undefined ? '' : `这个对象用“${undo}”撤销，`}会不会随它一起清掉没有检查` : undo !== undefined ? `用自动化用例自己给出的“${undo}”撤销，程序检查了设备、位置、命令树和对象名，没有检查它是否真的撤销了这条配置` : '没有东西撤销它，用例结束后留在设备上');
-  // What stays on the device stands first, then what a person can still check.
-  const rank = ({ undo, object_of }: UndoOfPlan): number => (object_of !== undefined ? 2 : undo !== undefined ? 1 : 0);
-  const listed = [...rows].sort((a, b) => rank(a) - rank(b)).slice(0, 5).map((row) => `${row.object} 的“${row.line}”${how(row)}`).join('；');
-  return `；产品没有给出 ${rows.length} 条配置命令的撤销命令：${listed}${rows.length > 5 ? ` 等 ${rows.length} 条` : ''}`;
+  const how = ({ undo, object_of, in_partition }: UndoOfPlan): string => (in_partition ? '在执行器为这条用例建的分区里执行，随分区一起清掉'
+    : object_of !== undefined ? `没有单独撤销，它的第一个参数和“${object_of}”的相同；${undo === undefined ? '那条命令撤销以后' : `那条命令用“${undo}”撤销以后`}它是不是跟着没有了，程序没有检查`
+    : undo !== undefined ? `用自动化用例自己给出的“${undo}”撤销，程序没有检查它是否真的撤销了这条配置` : '没有东西撤销它，它改动了什么，用例结束后就一直是改动后的样子');
+  // What stays on the device stands first, each of it, then what a person can still check.
+  const rank = ({ undo, object_of, in_partition }: UndoOfPlan): number => (in_partition ? 3 : object_of !== undefined ? 1 : undo !== undefined ? 2 : 0);
+  const stays = rows.filter((row) => rank(row) === 0).length, shown = Math.max(5, stays), listed = [...rows].sort((a, b) => rank(a) - rank(b)).slice(0, shown).map((row) => `${row.object} 的“${row.line}”${how(row)}`).join('；');
+  return `；产品没有给出 ${rows.length} 条配置命令的撤销命令${stays ? `，其中 ${stays} 条没有东西撤销` : ''}：${listed}${rows.length > shown ? ` 等 ${rows.length} 条` : ''}`;
 }
 /** How device commands are authorised (decision 114): by the locked command tree except the declared destructive commands. */
 function destructiveText(contract: RuntimeContract): string {
   const d = contract.destructive;
   if (!d) return '';
   const parts = [d.exact.length ? `命令 ${d.exact.join('、')}` : '', d.prefixes.length ? `${d.prefixes.join('、')} 及其下的命令` : '', d.segments.length ? `路径里带 ${d.segments.join('、')} 的命令` : ''].filter(Boolean).join('；');
-  return `；设备命令按锁定命令树放行，只拒执行器规则声明的破坏性命令（${d.source}@${d.sha256.slice(0, 12)}，同参考实现的禁令：${parts}）`;
+  return `；设备命令按锁定命令树放行，只拒执行器规则声明的破坏性命令（${d.source}@${d.sha256.slice(0, 12)}：${parts}）`;
 }
 export function checkContractShape(input: unknown): Outcome[] { return contractShape(subjectOf(input)); }
 function contractShape(s: CheckSubject): Outcome[] {
@@ -465,7 +467,7 @@ function expectedSources(s: CheckSubject): Outcome[] {
           const source=sources.find(source=>source.direction_known)??sources[0];
           if(source&&!source.direction_known)out.push(missing('产品撤销命令声明不能确定唯一配置方向；下一步：资料维护者明确有向撤销命令声明，或保留原始预期结果的字面片段','the undo declaration of the product does not settle which of the two commands configures. Next: the maintainer of the source declares the direction of the undo, or the check keeps a verbatim piece of the original expected result'));
           else if(source)configured.push({at:i,source});
-          else out.push(refute(s,'expect_not_in_quote','不存在检查的文字必须来自原始预期结果，或本条在查询前配置并按声明撤销命令撤销、且未重建的完整文字参数；撤销要在查询的那台设备上，或者撤销以前在那台上查到过它','the text of a not_found check has to come from the original expected result, or be a complete text parameter that this plan configured before the query, removed with the declared undo command and did not build again, on the object that is read, or found on that object between the two. A plan with blocks can check the absence of any text, beside a check that finds something in the same output for the same expected result',`${pointer}/text`));
+          else out.push(refute(s,'expect_not_in_quote','不存在检查的文字必须来自原始预期结果，或本条在查询前配置并按声明撤销命令撤销、且未重建的完整文字参数；撤销要在查询的那台设备上，或者撤销以前在那台上查到过它','the text of a not_found check has to come from the original expected result, or be a complete text parameter that this plan configured before the query, removed with the declared undo command and did not build again, on the object that is read, or found on that object between the two. A plan with blocks can check the absence of any text',`${pointer}/text`));
         }
        }
       }

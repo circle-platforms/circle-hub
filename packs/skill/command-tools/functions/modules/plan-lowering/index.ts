@@ -894,7 +894,9 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   const declaredAddresses = new Set(Object.keys(ir.address_bindings ?? {}));
   const mistaken = mistakenPlaceholders({ steps: ir.steps, blocks: ir.blocks, manual_cleanup_blocks: ir.manual_cleanup_blocks, scripts: ir.scripts }, [...declaredAddresses]);
   problems.push(...mistaken);
-  const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, declaredAddresses, p, problems, uses);
+  const cleanupMode: CleanupMode = ir.cleanup_mode ?? 'auto', byHand = ir.manual_cleanup_blocks?.length ?? 0;
+  if (byHand && cleanupMode !== 'manual') problems.push({ code: 'cleanup_mode_invalid', pointer: '/cleanup_mode', message: `cleanup_mode ${ir.cleanup_mode === undefined ? 'is not written, which means "auto"' : `received ${JSON.stringify(ir.cleanup_mode)}`}: the ${byHand} ${byHand === 1 ? 'entry' : 'entries'} of manual_cleanup_blocks would not be sent. Allowed with manual_cleanup_blocks: "manual"` });
+  const sub = <T>(v: T, p: string) => substituteAddressTokens(v, addrResult.resolved, declaredAddresses, p, problems, uses);
   const takeLoc = (obj: Record<string, unknown>, key: string, ptr: string) => (isRecord(obj[key]) ? quoteOf(obj[key], `${ptr}/${key}`) : undefined);
   const isCliCall = (o: string, m: string) => { const a = ctx.profile?.allowed.find((x) => x.object === o && x.method === m); return a ? Object.values(a.parameters).includes('device_cli') : ctx.profile === undefined && !/^(?:sleep|wait|host|shell)$/i.test(m); };
   // The frozen profile ties a session id to its own method. A different inverse method can have its own id for the same identity.

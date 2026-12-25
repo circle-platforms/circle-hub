@@ -65,8 +65,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
-      "sha256": "4424ed12fb185ad1d637540144c0ffc010874f4daf22680009aa142849b7faf3",
-      "size": 15796
+      "sha256": "a11146476b9b113f6c219bdc58fa0a9b6711f54232e510f73d81481ec107e695",
+      "size": 16618
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/grammar.ts",

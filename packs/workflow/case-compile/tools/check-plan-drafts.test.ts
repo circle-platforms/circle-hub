@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -23,7 +23,7 @@ import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { readWorkbook } from '../functions/workbook.ts';
 import { loadRunStructuredContext } from './authoring-brief.ts';
-import { checkPlanObject } from './check-plan.ts';
+import { checkPlanObject, forWriter, runCheckPlan } from './check-plan.ts';
 import { main as contractLookup } from './contract-lookup.ts';
 import { main as commandLookup } from '../../../skill/command-tools/tools/cmd-lookup.ts';
 
@@ -495,7 +495,7 @@ test('behind a prompt that the writer set, a plain word that is no command of th
 });
 
 /** The commands of a plan of which its writer is told that nothing undoes them. */
-const left = (w: ReturnType<typeof world>, plan: Record<string, unknown>) => (w.check(plan).advice ?? []).flatMap((line) => /^Nothing undoes "(.*)" on ORBIT_0: the product gives no undo for it, and this plan gives none\. What it sets stays on the device after the case\. A plan can give one in manual_cleanup_blocks, with cleanup_mode "manual"\.$/.exec(line)?.[1] ?? []);
+const left = (w: ReturnType<typeof world>, plan: Record<string, unknown>) => (w.check(plan).advice ?? []).flatMap((line) => { const said = /^Nothing undoes (.*) on ORBIT_0\. The product gives no undo for (?:it|them), and this plan gives none: whatever (?:it changes|they change) stays changed after the case\. A plan can give an undo in manual_cleanup_blocks, with cleanup_mode "manual"\.$/.exec(line)?.[1]; return said === undefined ? [] : said.split(' on ORBIT_0; ').map((one) => JSON.parse(one) as string); });
 
 test('a command that the product gives no undo for passes here and at the Hub, with the undo that the plan gives, with the object that is cleared or with nothing, and that is told', async (t) => {
   const w = askingWorld(), all = ['demo host make h1 v1', 'demo tls level h1 v13', 'demo cert bind h1 1', 'demo host start h1'];
@@ -508,18 +508,20 @@ test('a command that the product gives no undo for passes here and at the Hub, w
   // A value has no name: the same command sets it back. A removal is undone by the command that makes the object again, and what was turned off by the one that turns it on, with what the line does not say.
   for (const [line, undo] of [['demo timer 5', 'demo timer 3'], ['demo pool drop p1', 'demo pool make p1 5'], ['demo relay off r1', 'demo relay on r1 5']] as const) for (const plan of inBothForms([line], [1, undo])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan)], [[], [], [[undo, {}]]], line);
   for (const plan of inBothForms(['demo relay on r1 5'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan)], [[], [], [['demo relay off r1', {}]]], 'the declared opposite takes the first argument alone');
-  // An undo by hand that fits no command of the plan is answered with what one has to be.
-  for (const [line, undo, accepted] of [['demo cert bind h1 1', 'demo cert release h2 all', 'has "h1" among its arguments'], ['demo cert bind h1 1', 'demo cert bind h1 1', 'has "h1" among its arguments'], ['demo timer 5', 'demo cert release h2 all', 'has "5" among its arguments, or is this command with another value,']] as const) for (const plan of inBothForms(['demo pool add p1 5', line], [2, undo])) {
+  // An undo by hand that fits no command of the plan is told at its own place, with what one for the commands of the plan has to be.
+  for (const [line, undo, accepted] of [['demo cert bind h1 1', 'demo cert release h2 all', '"demo cert bind h1 1" (one that has "h1" among its arguments)'], ['demo cert bind h1 1', 'demo cert bind h1 1', '"demo cert bind h1 1" (one that has "h1" among its arguments)'], ['demo timer 5', 'demo cert release h2 all', '"demo timer 5" (one that has "5" among its arguments, or is this command with another value)']] as const) for (const plan of inBothForms(['demo pool add p1 5', line], [2, undo])) {
     const { problems } = w.check(plan);
-    assert.deepEqual(problems.map(({ message }) => [message.includes('. The plan needs none for it, and can give one: write the command'), message.includes(accepted), message.endsWith(`is the undo of no other command of the plan. Received: ${JSON.stringify(undo)}`)]), [[true, true, true]], `${undo}: ${JSON.stringify(problems)}`);
+    assert.deepEqual(problems.map((row) => [row.pointer, row.message]), [['/manual_cleanup_blocks/0/call/args/0', `the cleanup has a further configuring command that matches no command the plan runs: ${JSON.stringify(undo)} is not the declared undo command of any configuration of this device. An undo that the plan gives itself is taken for a command that the product gives none for: ${accepted}`]], JSON.stringify(problems));
     assert.deepEqual(await w.hub(plan), problems.map((row) => row.message), 'the Hub says the same');
   }
+  // An undo by hand that the mode would leave out is told, whatever the mode is.
+  for (const mode of ['auto', undefined, 'none']) for (const plan of inBothForms(['demo cert bind h1 1'], [1, 'demo cert release h1 all'])) assert.deepEqual(w.check(JSON.parse(JSON.stringify({ ...plan, cleanup_mode: mode }))).problems.map((row) => [row.pointer, /the 1 entry of manual_cleanup_blocks would not be sent\. Allowed with manual_cleanup_blocks: "manual"$/.test(row.message)]), [['/cleanup_mode', true]], String(mode));
   for (const plan of inBothForms(['demo cert bind h1 1'], [1, 'demo show'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), left(w, plan)], [[], [], ['demo cert bind h1 1']], 'a command that only reads undoes nothing');
   for (const plan of inBothForms(['demo cert bind h1 1'], [1, 'demo cert releas h1 all'])) assert.match(w.check(plan).problems[0]!.message, /^the locked \/commands tree does not read this line as a complete command/);
-  for (const plan of inBothForms(['demo cert bind h1 1'])) assert.ok(w.check({ ...plan, cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: 'blocks' in plan ? 'b1' : 'step_1', call: { ...device, object: 'client', method: 'shell', args: ['demo cert release h1 all'] } }] }).advice!.some((row) => row.startsWith('Nothing undoes "demo cert bind h1 1"')), 'another host undoes nothing here');
+  for (const plan of inBothForms(['demo cert bind h1 1'])) assert.ok(w.check({ ...plan, cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: 'blocks' in plan ? 'b1' : 'step_1', call: { ...device, object: 'client', method: 'shell', args: ['demo cert release h1 all'] } }] }).advice!.some((row) => row.startsWith('Nothing undoes "demo cert bind h1 1" on ORBIT_0.')), 'another host undoes nothing here');
   // The look-up says it of the same lines before a plan has them, and names no way to undo what no plan may have.
   const look = await looksUp(t, w), said = async (...lines: string[]) => [...(await look(commandLookup, ...lines.flatMap((line) => ['--check', line]))).matchAll(/ undo: (.*); refs: /g)].map((row) => row[1]!);
-  for (const answer of await said('demo tls level h1 v13', 'demo cert bind h1 1', 'demo timer 5', 'demo pool drop p1')) assert.match(answer, /^the product gives none: its rule makes ".*", which the locked command tree does not read as a whole command; a plan can give its own in manual_cleanup_blocks, with cleanup_mode "manual"$/);
+  for (const answer of await said('demo tls level h1 v13', 'demo cert bind h1 1', 'demo timer 5', 'demo pool drop p1')) assert.match(answer, /^the product gives none: its rule makes ".*", which the locked command tree does not read as a whole command; a plan can give its own in manual_cleanup_blocks, with cleanup_mode "manual", and has to where the line removes what the plan has not set before$/);
   assert.deepEqual(await said('demo host start h1', 'reboot'), ['demo host stop h1', 'none (the contract declares the command destructive: it is not sent, and a plan with it is refused)']);
   assert.match(await look(commandLookup, '--param', 'reboot'), /^# Undo: none; the contract declares the command destructive: it is not sent, and a plan with it is refused\.$/m);
 });
@@ -547,7 +549,27 @@ test('a removal has another name than the command that made the thing: it takes 
   for (const plan of [...inBothForms(['demo key import k1 1', 'no demo key k1 1']), ...inBothForms(['demo host make k1 v1', 'demo key import k1 1', 'demo key use k1 1', 'no demo key k1 1', 'demo key import k1 2'])]) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), left(w, plan)], [[], [], []]);
   for (const [lines, path] of [[['no demo key k1 1'], 'no/demo/key'], [['demo key import k2 1', 'no demo key k1 1'], 'no/demo/key'], [['demo cert bind h1 1', drop, 'YES'], 'demo/host/drop']] as Array<[Line[], string]>) for (const plan of inBothForms(lines)) {
     const { problems } = w.check(plan);
-    assert.deepEqual(problems.map(({ message }) => message.includes(`the product gives no undo command for /commands/${path}: `) && message.includes('. Where this line takes back what the plan has set before it, it needs no undo. Else the plan gives one: write')), [true], JSON.stringify(problems));
+    assert.deepEqual(problems.map(({ message }) => message.includes(`the product gives no undo command for /commands/${path}: `) && message.includes('. The program finds no command of the plan before this line that it takes back, and none that made what it names; ') && message.includes(' So the plan has to give one: write')), [true], JSON.stringify(problems));
   }
   for (const plan of inBothForms(['no demo key k1 1'], [1, 'demo key import k1 1'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan)], [[], [], [['demo key import k1 1', {}]]]);
+  // What is removed from an object of the plan is nobody else's, whatever made it there: a method such as an import is no command line.
+  for (const plan of inBothForms(['demo host make k1 v1', 'no demo key k1 1'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), left(w, plan)], [[], [], []]);
+  for (const plan of inBothForms(['demo key import k1 1', 'no demo key k1 1', 'no demo key k1 1'])) assert.equal(refusals(w.check(plan)).length, 1, 'the second takes away what the plan did not make');
+});
+
+test('a value that the plan sets again is told once, and an undo by hand for one of two commands leaves the other told', async () => {
+  const w = askingWorld();
+  for (const [lines, byHand, stays] of [[['demo timer 5', 'demo timer 7'], [], ['demo timer 7']], [['demo tls level h2 v12', 'demo tls level h2 v13'], [], ['demo tls level h2 v13']], [['demo tls level h2 v12', 'demo tls level h3 v12'], [], ['demo tls level h2 v12', 'demo tls level h3 v12']],
+    [['demo tls level h2 v13', 'demo timer 5'], [[1, 'demo tls level h2 v12']], ['demo timer 5']]] as Array<[string[], Array<[number, Line]>, string[]]>) for (const plan of inBothForms(lines, ...byHand)) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), left(w, plan)], [[], [], stays], lines.join(' | '));
+});
+
+test('what nothing undoes is told again where the answer of an unchanged plan is kept', async (t) => {
+  const w = askingWorld(), dir = await mkdtemp(join(tmpdir(), 'check-plan-drafts-')), file = join(dir, 'cases', '01', 'plan', '01.json'), beside = join(dir, 'cases', '02', 'ready');
+  t.after(() => rm(dir, { recursive: true, force: true })); await w.download(join(dir, 'run')); await mkdir(join(file, '..'), { recursive: true }); await mkdir(beside, { recursive: true });
+  await writeFile(file, JSON.stringify(inBothForms(['demo timer 5'])[0]));
+  for (const time of ['first', 'kept']) {
+    const { stdout } = await runCheckPlan(['--file', file, '--run', join(dir, 'run')]), told = JSON.parse(forWriter(stdout)) as { ok: boolean; advice?: string[] };
+    assert.deepEqual([told.ok, (told.advice ?? []).filter((line) => line.startsWith('Nothing undoes "demo timer 5" on ORBIT_0.')).length, 'left_on_device' in told], [true, 1, false], `${time}: ${stdout}`);
+    await writeFile(join(beside, '02.json'), JSON.stringify({ slots: { plan: [{ data: w.lower(inBothForms(['demo pool add p1 5'])[0]!) }] } }));
+  }
 });

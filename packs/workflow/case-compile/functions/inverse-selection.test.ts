@@ -104,7 +104,7 @@ test('the sibling lines are never dropped: when they do not fit the limit the se
  assert.deepEqual(fits.hubProblems,[],JSON.stringify(fits.hubProblems.slice(0,3)));assert.deepEqual(fits.localProblems,[]);
 });
 
-test('the prefix rules\' lines are all or none, and the sibling lines come first and in full',async()=>{
+test('the sibling lines come first and in full, and the lines of the prefix rules as far as there is room',async()=>{
  const rules=[...Array.from({length:60},(_,index)=>`demo pool add n${index} ${index}`)];
  const made=scenario([...rules,'demo switch on'],{runner:false});
  const raw={context:{root:made.flat.root,command_policy:made.run.command_policy,groups:made.run.groups},item:{id:'synthetic-item'},slots:made.slots,objects:made.objects};
@@ -112,5 +112,5 @@ test('the prefix rules\' lines are all or none, and the sibling lines come first
  assert.equal(asked.length,61+1+60);assert.ok(asked.includes('demo switch off'));
  const more=scenario([...rules,...Array.from({length:6},(_,index)=>`demo pool add m${index} ${index}`),'demo switch on'],{runner:false});
  const asked2=(selectCommandCatalog({context:{root:more.flat.root,command_policy:more.run.command_policy,groups:more.run.groups},item:{id:'synthetic-item'},slots:more.slots,objects:more.objects}) as {lines:string[]}).lines;
- assert.equal(asked2.length,67+1);assert.ok(asked2.includes('demo switch off'));
+ assert.equal(asked2.length,128);assert.ok(asked2.includes('demo switch off'));
 });
