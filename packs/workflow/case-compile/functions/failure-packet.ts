@@ -140,16 +140,20 @@ export const HIDDEN_PATH = '<internal-path>';
 const STEP_BEGINS = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)\s+#{3,}\s*step\s*\d+\s*:(.*)$/i, CLOSING_LIST = /#{3,}\s*The (?:failed|passed) check point num/i;
 /**
  * The second at which each step of a plan began, by its place in the plan and counted from the first step the log has. The log numbers the checks too and names a step by its description. A
- * description that several steps have is placed where the log has it as often: a log without its beginning does not say which of them it shows.
+ * description that several steps have is placed where the log has it as often: a log without its beginning does not say which of them it shows. The log has the words of the workbook
+ * (shown, functions/step-text.ts), which are those of the plan in a workbook of an earlier release.
  */
-export function stepSeconds(logText: string, descriptions: ReadonlyArray<string | undefined>): Map<number, number> {
+export function stepSeconds(logText: string, descriptions: ReadonlyArray<string | undefined>, shown: ReadonlyArray<string | undefined> = []): Map<number, number> {
   const words = (text: string): string => text.replace(/\s+/g, ' ').trim(), logged = new Map<string, number[]>(), planned = new Map<string, number[]>(), seconds = new Map<number, number>();
   for (const line of linesOf(logText)) {
     if (CLOSING_LIST.test(line)) break;
     const [, day, time, text] = STEP_BEGINS.exec(line) ?? [], named = text && withoutRepeatWords(text);
     if (named?.trim()) logged.set(words(named), [...(logged.get(words(named)) ?? []), Date.parse(`${day}T${time}Z`) / 1000]);
   }
-  descriptions.forEach((text, at) => { if (text?.trim()) planned.set(words(text), [...(planned.get(words(text)) ?? []), at]); });
+  descriptions.forEach((text, at) => {
+    const own = shown[at] === undefined ? '' : words(shown[at]), named = own && logged.has(own) ? own : words(text ?? '');
+    if (named) planned.set(named, [...(planned.get(named) ?? []), at]);
+  });
   for (const [text, places] of planned) { const times = logged.get(text); if (times?.length === places.length) places.forEach((place, n) => seconds.set(place, times[n]!)); }
   // Seconds that are all the same tell nothing: of a log that was cut only the clean-up is left.
   const first = Math.min(...seconds.values()), last = Math.max(...seconds.values());
@@ -216,10 +220,10 @@ export function failedChecksOfLog(logText: string): { checks: LoggedCheck[]; dec
 }
 
 /**
- * steps[].number: the number of the call in the plan as it is shown. line: the call as its host or device reads it. count: the check asks for the text exactly so many times. expects[].number: it
+ * steps[].number: the number of the call in the plan as it is shown. shown: its description as the workbook has it (functions/step-text.ts). line: the call as its host or device reads it. count: the check asks for the text exactly so many times. expects[].number: it
  * asks for a number beside the text, in words, with the pattern that the log prints and what the plan has. saved: a check asks for a text that the plan saved as it ran, and does not hold.
  */
-export interface PlanSent { steps: Array<{ number?: string; description?: string; command: string; line?: string }>; expects: Array<{ text: string; after: number; count?: number; number?: { says: string; pattern: string } & Partial<NumberCheck> }>; saved?: true }
+export interface PlanSent { steps: Array<{ number?: string; description?: string; shown?: string; command: string; line?: string }>; expects: Array<{ text: string; after: number; count?: number; number?: { says: string; pattern: string } & Partial<NumberCheck> }>; saved?: true }
 /** The runner writes a run of blanks in an expected text as the pattern it searches for, and escapes the signs of a pattern. */
 export const searched = (text: string): string => text.replaceAll('[ \\t]+', ' ').replace(/\\([^\w\s])/g, '$1').replace(/\s+/g, ' ').trim();
 /** What the log says a check of the plan did not find: the text, and behind it the count where the check asks for one ("fail to find <pattern> <n> times in:"). */
@@ -234,7 +238,7 @@ export const checkedCall = (check: Pick<LoggedCheck, 'described' | 'expected'>, 
 export function checkedStep(check: Pick<LoggedCheck, 'described' | 'expected'>, sent: PlanSent | null | undefined): PlanSent['steps'][number] | null {
   if (!sent) return null;
   const text = searched(check.expected), read = sent.expects.filter((e) => asked(e) === text).map((e) => e.after);
-  const at = check.described === null ? [] : sent.steps.flatMap((step, i) => (step.description?.replace(/\s+/g, ' ').trim() === check.described!.replace(/\s+/g, ' ') ? [i + 1] : []));
+  const at = check.described === null ? [] : sent.steps.flatMap((step, i) => ([step.shown, step.description].some((said) => said?.replace(/\s+/g, ' ').trim() === check.described!.replace(/\s+/g, ' ')) ? [i + 1] : []));
   const both = at.filter((n) => read.includes(n)), found = [...new Set(both.length ? both : at.length === 1 ? at : read)];
   return found.length === 1 ? sent.steps[found[0]! - 1] ?? null : null;
 }

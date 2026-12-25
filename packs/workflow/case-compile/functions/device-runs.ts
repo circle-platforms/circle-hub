@@ -8,6 +8,7 @@ import { beginningMissing } from './failure-packet.ts';
 import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { misreadChecks, replyOwner } from './host-reply.ts';
 import { deviceLineOf, hostShellOf } from './profile.ts';
+import { rolesOf, type RolesOf } from './step-text.ts';
 import { isCutRead } from './repeat-log.ts';
 import { extractCaseDeviceEvidence, parsePriorPlanSnapshot, sessionRows } from './rework-history.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
@@ -195,7 +196,7 @@ export async function returnsDigest(root: string): Promise<string | null> {
  */
 export async function compileRuns(params: { root: string; run: string; knowledge: BriefKnowledge | null; own?: Pick<ReadonlySet<string>, 'has'>; others?: false }): Promise<{ runs: CaseRun[]; placeOf: (command: string) => string | null }> {
   const { root, knowledge } = params, run = resolve(root, params.run), build = await buildOf(dirname(run)), frozen = await json(join(run, 'run.json')), policy = policyOf(isRecord(frozen) ? frozen.command_policy : undefined);
-  const profile = await json(join(run, 'sources', 'profile.json')), calls = { allowed: (isRecord(profile) && Array.isArray(profile.allowed) ? profile.allowed.filter(isRecord) : []) as never }, onHost = hostShellOf(calls), deviceLine = deviceLineOf(calls);
+  const profile = await json(join(run, 'sources', 'profile.json')), calls = { allowed: (isRecord(profile) && Array.isArray(profile.allowed) ? profile.allowed.filter(isRecord) : []) as never }, onHost = hostShellOf(calls), deviceLine = deviceLineOf(calls), roles = rolesOf(calls.allowed);
   const placeOf = readPlaces(knowledge, policy), underOther = await otherRulesThan(run);
   const runs: CaseRun[] = [];
   for (const { state, rounds } of await statesIn(root)) {
@@ -215,7 +216,7 @@ export async function compileRuns(params: { root: string; run: string; knowledge
           const read = (name: unknown): Promise<string | null> => (typeof name === 'string' && name !== '' && !name.split('/').includes('..') ? readFile(join(batch.dir, name), 'utf8').catch(() => null) : Promise.resolve(null));
           const log = await read(row.log), logged = stepsOfLog(log ?? ''), ran = known && (params.own?.has(autoid) || sessions.length) ? await planIn(join(root, round), known.item, known.index) : null;
           // The sessions hold every answer, the log only those a check read.
-          const steps = sessions.length && ran ? await stepsOfSessions({ index: batch.index, row, log, sessions, dir: relative(root, batch.dir), plan: ran.plan, planRun: typeof job.plan_run === 'string' ? job.plan_run : '', read, onHost, deviceLine }).catch(() => null) ?? logged : logged;
+          const steps = sessions.length && ran ? await stepsOfSessions({ index: batch.index, row, log, sessions, dir: relative(root, batch.dir), plan: ran.plan, planRun: typeof job.plan_run === 'string' ? job.plan_run : '', read, onHost, deviceLine, roles }).catch(() => null) ?? logged : logged;
           const misread = row.verdict === 'pass' && log !== null && misreadChecks(log, 'passed').length > 0;
           const sent = ran ? sentToDevices(ran.plan, onHost) : null;
           if (steps?.length) runs.push({ case: autoid, round: n, verdict: misread ? 'inconc' : String(row.verdict ?? ''), ...(sent ? { sent } : {}), ...(misread ? { misread } : {}), ...(steps === logged && beginningMissing(log ?? '') ? { beginning_missing: true as const } : {}), ...(other ? { other_rules: true as const } : {}), returns: relative(root, batch.dir), plan: ran ? relative(root, ran.file) : '', log: typeof row.log === 'string' ? join(relative(root, batch.dir), row.log) : '', steps: steps.map((step) => { const place = step.host ? null : placeOf(step.command); return place === null ? step : { ...step, reads: place }; }) });
@@ -242,11 +243,11 @@ export async function keptRuns(params: { root: string; run: string; knowledge: B
   return runs;
 }
 
-async function stepsOfSessions(run: { index: unknown; row: Record<string, unknown>; log: string | null; sessions: ReadonlyArray<[string, unknown]>; dir: string; plan: Record<string, unknown>; planRun: string; read(name: unknown): Promise<string | null>; onHost(object: string, method: string): boolean; deviceLine(object: string, method: string): boolean }): Promise<RunStep[] | null> {
+async function stepsOfSessions(run: { index: unknown; row: Record<string, unknown>; log: string | null; sessions: ReadonlyArray<[string, unknown]>; dir: string; plan: Record<string, unknown>; planRun: string; read(name: unknown): Promise<string | null>; onHost(object: string, method: string): boolean; deviceLine(object: string, method: string): boolean; roles: RolesOf }): Promise<RunStep[] | null> {
   const sessionTexts = new Map<string, { path: string; text: string }>();
   for (const [name, file] of run.sessions) { const text = await run.read(file); if (text !== null) sessionTexts.set(name, { path: join(run.dir, String(file)), text }); }
   const snapshot = { ...parsePriorPlanSnapshot(run.plan, new Set(), 'the plan that ran'), planRun: run.planRun }, calls = snapshot.isBlocks ? snapshot.blocks : snapshot.steps;
-  const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: run.index, caseIds: new Set([String(run.row.item)]), sessionTexts, logText: run.log, priorPlan: snapshot, deviceLine: run.deviceLine });
+  const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: run.index, caseIds: new Set([String(run.row.item)]), sessionTexts, logText: run.log, priorPlan: snapshot, deviceLine: run.deviceLine, roles: run.roles });
   const steps = (evidence?.stepExcerpts ?? []).flatMap((step): RunStep[] => {
     const call = step.label ? calls.find((one, i) => step.label === ('index' in one ? `Step ${one.index}` : `Block ${i + 1} ${one.id}`)) : undefined, file = !step.found || step.sessionName === undefined ? undefined : sessionTexts.get(step.sessionName)?.path;
     // The echo of the command is the first line of an excerpt, and what the program says of it, such as what it left out, stands in brackets on a line of its own.

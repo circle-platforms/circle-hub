@@ -8,6 +8,7 @@ import { cellTextProblem } from './generated/skills/runner-workbook/workbook-wri
 import { runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
 import type { RuntimeProfile } from './profile.ts';
 import type { KeywordValue, PlanSlots, PlanStep } from './slots.ts';
+import { programText, purposeText } from './step-text.ts';
 import { isRecord } from './text.ts';
 
 export type { PlanScript };
@@ -114,7 +115,7 @@ export function scriptGaps(contract: RuntimeContract, profile: RuntimeProfile, s
 }
 
 /** The rows of the sheet of scripts, the cases in the order of the workbook. */
-export const scriptRows = (cases: ReadonlyArray<{ autoid: string; scripts?: readonly PlanScript[] }>): string[][] => cases.flatMap(({ autoid, scripts }) => (scripts ?? []).map((script) => [autoid, script.name, script.purpose, script.program]));
+export const scriptRows = (cases: ReadonlyArray<{ autoid: string; scripts?: readonly PlanScript[] }>): string[][] => cases.flatMap(({ autoid, scripts }) => (scripts ?? []).map((script) => [autoid, script.name, purposeText(script.purpose, script.name), programText(script.program)]));
 
 /** What the writer of a plan is told of the scripts this environment runs: its own names, hosts and limits. */
 export interface ScriptGuide { runs: string; signature: string; reads: string | null; hosts: string[]; max_program: number; max_seconds: number; max_output?: number; max_args?: number; again?: boolean; background_seconds?: string }

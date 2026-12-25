@@ -42,8 +42,9 @@ export const pathCell = (path: unknown): string | null =>
 export const stepDescription = (path: string | null, description: string | undefined): string =>
   [path, description].filter((value) => value !== null && value !== undefined).join('\n');
 
-export const describedRun = (generator: string, planRun: string, build: string): string =>
-  `Author         : ${generator}\n脚本编写运行 ${planRun}；构建 ${build}`;
+/** What the first row says of the workbook, for the people who read it: who made it and for which build. The run that it belongs to is bound by the digest of the identity row, and its number tells these readers nothing. */
+export const describedRun = (generator: string, build: string): string =>
+  `Author         : ${generator}\n构建 ${build}`;
 
 export const closingRow = (row: readonly string[]): Array<string | number> =>
   row.map((value, column) => (column === 2 && value !== '' ? Number(value) : value));

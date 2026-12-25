@@ -1,6 +1,7 @@
 import { coversOriginals, executionSheet, expectationsOf, type UsedCall } from './runner-version.ts';
 import { REQUIREMENTS_ID, REQUIREMENTS_PART, SCRIPTS_ID, SCRIPTS_PART } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
 import { scriptMethods, scriptRows } from './script-method.ts';
+import { rowTexts } from './step-text.ts';
 import { repeatCall, repeatedReads } from './repeat-read.ts';
 import { isLegacyGlobalRoute, isLegacyRoute } from './partition-route.ts';
 import { executionContextGaps, executionContextProof, requiredContext, type ContextProof } from './managed-sessions.ts';
@@ -135,7 +136,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   if (sheet.lastRow !== template.lastRow || [...values].some(([number, cells]) => number > expectedLast && cells.some(Boolean))) issue('closing', '/sheets/0', '结束行之后不能再有内容，模板的行数不能变');
   if (JSON.stringify(grid(expectedLast)) !== JSON.stringify(book.closing_row)) issue('closing', '/sheets/0', '结束行与配置不符');
   const description = headerRow + 1;
-  if (grid(expectedLast - 1).some(Boolean) || grid(description)[2] !== '0' || grid(description)[3] !== describedRun(recipe.plan_run, recipe.build) || grid(description).some((v, i) => i !== 2 && i !== 3 && v !== '')) issue('description', '/sheets/0', '自动化用例 Excel 的说明与脚本编写或构建号不符，说明行的执行内容必须为空');
+  if (grid(expectedLast - 1).some(Boolean) || grid(description)[2] !== '0' || grid(description)[3] !== describedRun(recipe.build) || grid(description).some((v, i) => i !== 2 && i !== 3 && v !== '')) issue('description', '/sheets/0', '自动化用例 Excel 的说明与脚本编写或构建号不符，说明行的执行内容必须为空');
   // Scan every post-header E–I row, including description, blank and closing rows. Registers live within one case, as in
   // the reference runner: it resets them at every row that starts a case (an autoid in A on a row whose C is not the init
   // type 1) to the registers its init rows captured, and clears them before each case's init. This generator writes no init rows, so every case
@@ -197,7 +198,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     for (const gap of captureLifecycleGaps(recipe.contract, profile, plan)) issue('execution', gap.pointer, gap.message);
     for (const gap of isLegacyRoute(recipe.fields.execution_context) ? resolved.problems : resolved.sessionTransitionProblems) issue('execution', gap.pointer, gap.message);
   }
-  const captured = new Map<string,ReadExecution>(), again = repeatedReads(recipe.contract, profile, plan, recipe.fields.command_catalog, recipe.fields.execution_context, resolved);
+  const captured = new Map<string,ReadExecution>(), again = repeatedReads(recipe.contract, profile, plan, recipe.fields.command_catalog, recipe.fields.execution_context, resolved), shown = rowTexts(plan, again, profile.allowed, recipe.fields);
   const prepared = k === 0 && preparation.length > 0;
   if (prepared) for (const [j, call] of preparation.entries()) {
     const actual = executionByRow.get(row); const cells = grid(row);
@@ -212,7 +213,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
       used.push({ ...actual, autoid: recipe.fields.autoid, cleanup: step.cleanup, save_as: actual.h, input_register: actual.i,
         expectations: expectationsOf(plan,i,profile,recipe.fields.expected_nodes) });
     }
-    if (!actual || actual.assertion || actual.object !== made.object || actual.method !== made.method || canonicalJson(actual.args) !== canonicalJson(made.args) || canonicalJson(actual.keywords) !== canonicalJson(made.keywords) || cells[2] !== String(statement++) || cells[1] !== (i === 0 && !prepared ? FORMAT.case_priority : '') || cells[3] !== [i === 0 ? pathCell(recipe.fields.path) : null, made.description].filter((value) => value !== null && value !== undefined).join('\n')||blockMeta(plan)&&(cells[7]!== (step.save_as??'')||cells[8]!== (step.input_register??''))) issue('step', `/sheets/0/rows/${row - 1}`, '执行行逐个回读后与槽位或原文字段不一致');
+    if (!actual || actual.assertion || actual.object !== made.object || actual.method !== made.method || canonicalJson(actual.args) !== canonicalJson(made.args) || canonicalJson(actual.keywords) !== canonicalJson(made.keywords) || cells[2] !== String(statement++) || cells[1] !== (i === 0 && !prepared ? FORMAT.case_priority : '') || cells[3] !== [i === 0 ? pathCell(recipe.fields.path) : null, shown[i]].filter((value) => value !== null).join('\n')||blockMeta(plan)&&(cells[7]!== (step.save_as??'')||cells[8]!== (step.input_register??''))) issue('step', `/sheets/0/rows/${row - 1}`, '执行行逐个回读后与槽位或原文字段不一致');
     row++;
     const allowed = allowedCall(profile, step.object, step.method);
     if (allowed?.parameters.context === 'execution_context' && actual) {

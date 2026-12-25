@@ -19,6 +19,7 @@ import type { FlatCatalog } from '../testing/locked-tree.ts';
 import { HOST_FOLDER, packageAnswers, WIRE } from '../testing/python-package.ts';
 import { COUNT, HELPER, SCRIPT_HEADER, SERVER, scriptFixture } from '../testing/scripts.ts';
 import { coreModel } from '../testing/workbook-model.ts';
+import { purposeText } from '../functions/step-text.ts';
 
 const python = spawnSync('python3', ['-c', '']).status === 0 ? false : 'no python3 here';
 const FOLDER = join('cases', '00', 'plan'), FILE = join(FOLDER, '00.json'), PEER = `# 对端 "x" <&>\n${'x = 1\n'.repeat(500)}`;
@@ -163,6 +164,6 @@ test('the workbook of a plan that was written with files is that of the same pla
   assert.deepEqual([beside.ready, inside.ready], [WHOLE, WHOLE]);
   assert.deepEqual(Buffer.from(beside.workbook), Buffer.from(inside.workbook));
   const model = coreModel(beside.workbook), sheet = model.sheets[1]!.rows.map((row) => row.cells.map((cell) => cell.text));
-  assert.deepEqual(sheet, [SCRIPT_HEADER, ...[SERVER, HELPER, COUNT].map(({ name, purpose, program }) => ['SYN-BLOCK-1', name, purpose, program])]);
+  assert.deepEqual(sheet, [SCRIPT_HEADER, ...[SERVER, HELPER, COUNT].map(({ name, purpose, program }) => ['SYN-BLOCK-1', name, purposeText(purpose, name), program])]);
   assert.ok(JSON.stringify(model.sheets[0]).includes('/tmp/1_peer.py.b64'), 'the host is sent the text of the file');
 }));

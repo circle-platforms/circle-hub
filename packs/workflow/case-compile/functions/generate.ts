@@ -21,9 +21,10 @@ import { PATH_SEPARATOR, WorkbookCellError, describedRun as formatDescribedRun, 
 import { volumeOrder } from './channels.ts';
 import { scriptMethods, scriptRows } from './script-method.ts';
 import { repeatedReads } from './repeat-read.ts';
+import { rowTexts } from './step-text.ts';
 export const GENERATOR = FORMAT.generator;
 export { PATH_SEPARATOR, pathCell, stepDescription };
-export const describedRun = (planRun: string, build: string): string => formatDescribedRun(GENERATOR, planRun, build);
+export const describedRun = (build: string): string => formatDescribedRun(GENERATOR, build);
 export interface GenerationFields extends VerifiedContext {source_atoms?:unknown;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; autoid: string; title: string; path?: string[]; priority?: string | null; steps: Array<{ text: string }> }
 /** `whole`: its plan run holds all the cases of a compile that passed apart (parameters.whole), for the last run of them in one workbook. */
 export interface GenerationInput { slots: PlanSlots; fields: GenerationFields; contract: RuntimeContract; profile: RuntimeProfile; plan_run: string; build: string; generator?: string; whole?: true }
@@ -166,7 +167,7 @@ export function generateWorkbookSet(given: GenerationInput[], options: { merged?
       requirements: requirements?.rows,
       ...(scripts.length && sheet ? { scripts: { name: sheet.sheet, header: sheet.header, rows: scripts } } : {}),
       identity: { ...(requirements ? { H: requirements.minimum } : {}), B: profile.certification?.protocol ?? contract.runtimeVersion, C: contract.pinned.identity, [column(FORMAT.identity_generator_column)]: GENERATOR, [column(FORMAT.identity_recipe_column)]: digest },
-      description: describedRun(planRuns.join('、'), first.build),
+      description: describedRun(first.build),
       cases,
       maxRows: FORMAT.max_rows,
       maxCellChars: FORMAT.max_cell_chars,
@@ -202,7 +203,7 @@ function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: 
   const path = pathCell(fields.path); if (path === null || fields.path!.at(-1) !== fields.title) reject(at('/fields/path'), '缺少用例在脑图里的层级路径（从根到本用例的节点原文），或路径末尾不是本用例标题；重新开始运行以取得当前投影');
   if (slots.execution_requirements ? !coversOriginals(slots,profile,fields.expected_nodes,fields.bed_services) : !slots.expects.length) reject(at('/expects'), '至少一条溯源预期结果才可生成');
   const includeBlockCols = Boolean(blockMeta(slots));
-  const steps: WorkbookStepRow[] = [];
+  const steps: WorkbookStepRow[] = [], shown = rowTexts(slots, again, profile.allowed, fields);
   for (const [i, step] of slots.steps.entries()) {
     const method = runtimeMethod(contract, step.object, step.method); const allowed = allowedCall(profile, step.object, step.method);
     if (!method) reject(at(`/steps/${i}`), '步骤必须是执行器规则启用的调用');
@@ -232,7 +233,7 @@ function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: 
       // The count of a check stands in column I, also in a plan of steps, whose other rows end at G.
       assertions.push({ object: target!.call.object, method: target!.call.method, g: text, h: cells.h, i: cells.i, includeBlockCols: includeBlockCols || expect.count !== undefined });
     }
-    steps.push({ description: row.description, object: row.object, method: row.method, g, h: step.save_as ?? '', i: step.input_register ?? '', includeBlockCols, assertions });
+    steps.push({ description: shown[i], object: row.object, method: row.method, g, h: step.save_as ?? '', i: step.input_register ?? '', includeBlockCols, assertions });
   }
   if (slots.expects.some((v) => v.after < 1 || v.after > slots.steps.length)) reject(at('/expects/after'), '预期结果的步骤号越界');
   return { autoid: fields.autoid, path, priority: FORMAT.case_priority, statementStart: FORMAT.statement_type, steps };
