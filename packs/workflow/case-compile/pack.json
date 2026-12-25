@@ -1509,8 +1509,8 @@
     },
     {
       "path": "tools/assemble-scopes.ts",
-      "sha256": "84f230b5dea315647bb8fd3a67cc9e246e198daec33f3cd3090c46a614068942",
-      "size": 24770
+      "sha256": "2f6c51b81b12f58c99804d2f9bf777c7e4687e2d076a11d38a2be8cfd135afbc",
+      "size": 24725
     },
     {
       "path": "tools/authoring-brief.ts",
@@ -1734,8 +1734,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "6865e2e94318d5cd050547a886e81186beb8f45ab3450f7ea63226e04646657f",
-      "size": 140562
+      "sha256": "9fb891a957181f514d993d67e372c26a01cd3db393af5de79d2076a1abbd28c6",
+      "size": 140627
     }
   ]
 }

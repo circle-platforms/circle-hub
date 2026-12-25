@@ -299,7 +299,7 @@ function parameters() {
 }
 // Keep launch arguments separate from the paths of the active scope. A restart always starts by reading the root.
 let root, ctx
-// How the cases of the delivery that this launch has made ended, as its report counts them (countsOf of functions/delivery.ts).
+// How the cases of the delivery that this launch has made ended, as its report counts them (countsOf of functions/delivery.ts). Where the deliveries of the parts of a compile are put together, the reply alone says it.
 let counted
 const SCHEDULE = 'compile-scopes/index.json'
 
@@ -899,7 +899,6 @@ async function assembleScopes(pos) {
   const name = '正在合并各个编译范围的交付文件', ran = await sh(nodeCmd('assemble-scopes.ts') + ' ' + words.join(' ') + ' ' + ONE(), name)
   const value = await whole(ran, name)
   if (ran.code !== EX.OK || !value?.out || value.hints?.length !== 0) throw toolStop(ran, 'assemble-scopes.ts')
-  counted = value.counts
   return { ...details, status: 'done', delivery: value.out, reply: value.reply, totals: value.totals, files: Object.keys(value.files), cases: value.cases,
     booking: value.booking, ...(value.bookings ? { bookings: value.bookings } : {}), ...(value.next ? { next: value.next } : {}), ...(value.clarification_batch ? { clarification_batch: value.clarification_batch } : {}) }
 }
