@@ -71,7 +71,7 @@ import { deviceDefectRulings } from '../functions/scope.ts';
 import { promptAlone } from '../functions/terminal-line.ts';
 import { ownWordsOf } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, leftUnsolved, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, isUnproven, unjudged, type CaseNote } from '../functions/delivery.ts';
-import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
+import { auditOpen, STOPS, stopWords, WAITS, type NotAgain, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
 import { countOf, laidElsewhere, failedAgain, nextOf, noteIn, type Count, type DeviceDefect } from '../functions/device-defect.ts';
 import { passedLast, passedReturns, ranLastWith, runsOf, type Run } from '../functions/plan-runs.ts';
@@ -150,7 +150,7 @@ export interface CaseState {
    */
   again?: { closed?: { why: string; defect?: DeviceDefect; gave_up?: string }; spent?: string; sent_back?: StopKind };
   /** Why the plan of a case that was closed before did not run again, for the report. */
-  not_again?: StopKind;
+  not_again?: NotAgain;
   /** The user's decisions on the case, as scope.md had them when its last recomposer or writer was sent: its task has them. */
   told?: string[];
   gave_up?: string;
@@ -2237,8 +2237,21 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
   return { carried, regated: regate.length, along, audited: along.filter((c) => regate.includes(c) && existsSync(join('cases', c.k, 'audit'))) };
 }
 
-const exclude = (c: CaseState, why: string) => {
-  c.stage = 'excluded'; c.excluded = why; delete c.pending; delete c.passed_in; delete c.whole; delete c.passed_before; delete c.failed_in; delete c.again;
+/** A case that was out before a renewal took its plan in to run again (renew) is out as before where the plan did not run. Nobody writes for it, and the report says what kept it from running. */
+function standsAsBefore(c: CaseState, closed: NonNullable<NonNullable<CaseState['again']>['closed']>, kept: NotAgain): void {
+  for (const key of ['after_record', 'carry', 'stopped', 'stop_kind', 'audit_note', 'audit_refusal', 'ready_sha256', 'again'] as const) delete c[key];
+  exclude(c, closed.why);
+  if (closed.defect) c.device_defect = closed.defect;
+  if (closed.gave_up !== undefined) c.gave_up = closed.gave_up;
+  c.not_again = kept;
+}
+const exclude = (c: CaseState, why: string): void => {
+  // Its runs, the user or the rules can close such a case. That its workbook was not sent, or that somebody gave no answer, says nothing against the closing that it had.
+  const closed = c.again?.closed;
+  if (closed !== undefined && why !== closed.why && !settledAs(why) && why !== CLOSING.ruled_defect && why !== STOPS.check_lacking) { standsAsBefore(c, closed, c.stop_kind ?? 'not_sent'); return; }
+  c.stage = 'excluded'; c.excluded = why; delete c.pending; delete c.passed_in; delete c.whole; delete c.passed_before; delete c.failed_in;
+  // A case that waits is taken up again with the plan that it has (takeUp), and what the runs of that have shown holds on.
+  if (!WAITS.has(c.stop_kind)) delete c.again;
   // The user or its runs have settled what became of the case: no round to come and no call that is waited for brings it back.
   if (why === CLOSING.ruled_defect || why === CLOSING.device_defect) { delete c.stopped; delete c.stop_kind; delete c.next_round; delete c.waits_to_end; delete c.gave_up; }
   // What people are told goes with the closing: it is gone where the record of the case went to a new recomposition run and was accepted there.
@@ -2783,11 +2796,7 @@ function closingsStand(state: PipelineState): void {
     const closed = c.again?.closed;
     if (closed === undefined || c.after_record?.taken || c.stage !== 'accepted' && c.stage !== 'stopped' && c.stage !== 'queued') continue;
     const why = c.stop_kind ?? c.again!.sent_back ?? (c.stage === 'queued' ? 'record_refused' : c.audit_note === undefined ? 'plan_refused' : 'audit_refused');
-    for (const key of ['after_record', 'carry', 'stopped', 'stop_kind', 'audit_note', 'audit_refusal', 'ready_sha256'] as const) delete c[key];
-    exclude(c, closed.why);
-    if (closed.defect) c.device_defect = closed.defect;
-    if (closed.gave_up !== undefined) c.gave_up = closed.gave_up;
-    c.not_again = why;
+    standsAsBefore(c, closed, why);
   }
 }
 /**
@@ -4332,14 +4341,19 @@ async function forAnalysts<T extends LaunchPosition>(at: T, stateFile: string): 
 /** The runs of the plan of a case that is asked about, the last one that failed behind the others: its task tells that one (tools/task-brief.ts). */
 async function runsAsked(state: PipelineState, c: CaseState, work: string): Promise<Run[]> { const runs = (await runsOf(state, c)).filter((run) => run.work === work), last = runs.findLast((run) => !run.passed)!; return [...runs.filter((run) => run !== last), last]; }
 export interface PlanFaultAsked { k: string; autoid: string; title: string; prompt: string; schema: typeof PLAN_FAULT_SCHEMA; subagent_type: string }
-/** The cases that end with the round that is back as a defect of the device, each with the last question on its plan, as far as nobody has answered it (functions/plan-fault.ts). */
-export async function askPlanFaults(state: PipelineState, run: RunTool): Promise<PlanFaultAsked[]> {
+/**
+ * The cases that end with the round that is back as a defect of the device, each with the last question on its plan, as far as nobody has answered it (functions/plan-fault.ts). `notMade` takes those whose task cannot be made, with the reason: such a
+ * case ends as one that nobody has read, and stops neither the others nor the compile.
+ */
+export async function askPlanFaults(state: PipelineState, run: RunTool, notMade: Array<{ k: string; autoid: string; title: string; why: string }> = []): Promise<PlanFaultAsked[]> {
   const ran = await roundBack(state), asked: PlanFaultAsked[] = [];
   for (const [c, { next, count, defect }] of ran === null ? [] : await waysOf(state, await toCount(state, ran))) if (next === 'defect' && defect.not_read) {
-    const told = (await runsAsked(state, c, count.work)).at(-1)!, planDir = join(told.round, 'plan-run');
-    const made = await run('case-compile', 'task-brief.ts', ['--role', 'plan-fault', '--case', c.autoid, '--brief', told.returns, '--out', join(told.round, ANALYSIS_DIRECTORY, `${c.plan.index}.plan-fault.json`), '--task-file', faultTask(c, count), '--run', planDir, '--item', await itemFileIn(planDir, c)]);
-    if (made.code !== 0) throw stepFailure(`没有生成 ${c.k} 号自动化用例的检查任务`, made);
-    asked.push({ k: c.k, autoid: c.autoid, title: c.title, prompt: made.stdout.trim(), schema: PLAN_FAULT_SCHEMA, subagent_type: `case-compile:${PLAN_FAULT_READER.agentName}` });
+    const made = await (async () => {
+      const told = (await runsAsked(state, c, count.work)).at(-1)!, planDir = join(told.round, 'plan-run');
+      return run('case-compile', 'task-brief.ts', ['--role', 'plan-fault', '--case', c.autoid, '--brief', told.returns, '--out', join(told.round, ANALYSIS_DIRECTORY, `${c.plan.index}.plan-fault.json`), '--task-file', faultTask(c, count), '--run', planDir, '--item', await itemFileIn(planDir, c)]);
+    })().catch((error: unknown): ToolRun => ({ code: SYSEXITS.EX_SOFTWARE, stdout: '', stderr: error instanceof Error ? error.message : String(error) }));
+    if (made.code !== 0) notMade.push({ k: c.k, autoid: c.autoid, title: c.title, why: words(made).slice(0, NOTE_CHARS) });
+    else asked.push({ k: c.k, autoid: c.autoid, title: c.title, prompt: made.stdout.trim(), schema: PLAN_FAULT_SCHEMA, subagent_type: `case-compile:${PLAN_FAULT_READER.agentName}` });
   }
   return asked;
 }
@@ -4516,7 +4530,7 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const a = parseCliOptions(rest, { state: true, case: false, result: false, last: false }, 'pipeline.ts plan-fault --state <文件> [--case <序号> --result <base64> [--last yes]]') as Record<string, string | undefined>;
       if ((a.case === undefined) !== (a.result === undefined)) throw new CallFailure('invalid_parameters', `只写了 ${a.case === undefined ? '--result' : '--case'}`, '--case 和 --result 一起写，或都不写');
       const state = (await readJson(a.state!)) as PipelineState;
-      process.stdout.write(await answerLine(a.case === undefined ? { cases: await askPlanFaults(state, tools) } : await keepPlanFault(state, a.case, decodeJson(a.result!, '对自动化用例的回答'), a.last === 'yes'), 'plan-fault') + '\n');
+      process.stdout.write(await answerLine(a.case === undefined ? await (async () => { const notMade: Parameters<typeof askPlanFaults>[2] = [], cases = await askPlanFaults(state, tools, notMade); return { cases, ...(notMade.length ? { not_made: notMade } : {}) }; })() : await keepPlanFault(state, a.case, decodeJson(a.result!, '对自动化用例的回答'), a.last === 'yes'), 'plan-fault') + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'note') {

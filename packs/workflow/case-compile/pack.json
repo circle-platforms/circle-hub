@@ -359,8 +359,8 @@
     },
     {
       "path": "functions/device-defect.ts",
-      "sha256": "6d68a91c1e2851c9ccdf13b19d40ba440631bcf5d361bc7966a3ea48657c6cd3",
-      "size": 16706
+      "sha256": "b3d06d996e0e8c9076f10c3cd0c1902faba5f0172d215c4c0e5c8ef162a6e3db",
+      "size": 16861
     },
     {
       "path": "functions/device-history.ts",
@@ -959,8 +959,8 @@
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "f61d70932a3558deb428d0ee78ac2d53720c84b945b3675604e1fc4f77847032",
-      "size": 75292
+      "sha256": "2aa6f231053e889808ceb36f7b38d7ea0537378770a91a4716352cb9dba5d744",
+      "size": 75307
     },
     {
       "path": "functions/runner-version.ts",
@@ -1059,8 +1059,8 @@
     },
     {
       "path": "functions/stop-words.ts",
-      "sha256": "10aecd2ae1942bd9a22879acb9e10c7176693186532f7fb77ebffef35ab8574b",
-      "size": 5719
+      "sha256": "2c01c3cce72c02f53750855e6ebdc05f22ebea5de9476269752017249e8a684f",
+      "size": 6034
     },
     {
       "path": "functions/subagent-roles.ts",
@@ -1524,8 +1524,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "b813f6a972b44b13414c150f05e54ab68a8e31a71f35d3ad537d8fb39eeb3a53",
-      "size": 103510
+      "sha256": "22a2099ce234b99d8e6102595d76c5ad7434438d2ba4dcd7313aaa4d3994f0d4",
+      "size": 103823
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1689,8 +1689,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "14757054f4d49220446e74292b4907a145251d9ae68c9ba7e3c348a7c0abea1c",
-      "size": 434564
+      "sha256": "ead7b68614854a736ea87aaac0ce780d8196d50eaed0c79c48ae7d9eadb24fb9",
+      "size": 436113
     },
     {
       "path": "tools/plan-fields.md",
@@ -1759,8 +1759,8 @@
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "77d3ea1a5022e40db43580bb978ea1baf1afb35c1c7f744ac48887c172237aec",
-      "size": 148616
+      "sha256": "182cf6337bcb6eebf256a0c4baf3fa940938d9554985bf56de98fd457e574796",
+      "size": 149864
     }
   ]
 }

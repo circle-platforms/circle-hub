@@ -95,7 +95,7 @@ function failedSo(seen: Seen, finding: DefectCandidate & { in_force: string }, c
 
 /**
  * What the runs of a plan say. `defect`: what was found, with the check that failed most often, and `complete` where a finding there has all three quotes. `failures`: how many runs failed at all. `outside`: one of the failures at that check came
- * in no run for delivery. `behind`: how many runs count since the first of them, or since the last where all came in runs for delivery, for each of those starts the runs again. `sent`: how often the plan went to the devices since the first finding on it, at whatever check,
+ * in no run for delivery. `behind`: how many runs count since the first of them. It is since the last failure where all came in runs for delivery, for each of those starts the runs again, and where no finding there is complete: older failures speak against the plan and are no runs behind it. `sent`: how often the plan went to the devices since the first finding on it, at whatever check,
  * also where that says nothing. `last`: what the newest run says.
  */
 export interface Count { defect: DeviceDefect; complete: boolean; outside: boolean; failures: number; behind: number; sent: number; passed?: Run; work: string; last: 'passed' | 'failed' | 'left_out' | 'elsewhere' }
@@ -121,7 +121,7 @@ export async function countOf(state: State, c: Case, of?: string): Promise<Count
   const failed = at(check), outside = failed.some((one) => !seen[one]!.run.delivery), first = laid.find((one) => one.checks.includes(check))!.n, passed = seen.filter((_, one) => said[one] === 'passed'), { returns, plan } = seen[n]!.run, told = counts(0), all = await sentSince(state, c, undefined, work!);
   return {
     defect: { expected: finding.expected, actual: finding.actual, ...(holds(finding) ? { in_force: finding.in_force } : {}), repro: finding.repro, runs: told, failed: failed.length, ...(all > told ? { runs_in_all: all } : {}), returns, plan },
-    complete: holds(finding), outside, failures: said.filter((one) => one === 'failed').length, behind: counts((outside ? first : failed.at(-1) ?? first) + 1), sent: await sentSince(state, c, seen[laid[0]!.n]!.run.round, work!), ...(passed.length ? { passed: passed.at(-1)!.run } : {}), work: work!, last: said.at(-1)!,
+    complete: holds(finding), outside, failures: said.filter((one) => one === 'failed').length, behind: counts((outside && holds(finding) ? first : Math.max(first, said.lastIndexOf('failed'))) + 1), sent: await sentSince(state, c, seen[laid[0]!.n]!.run.round, work!), ...(passed.length ? { passed: passed.at(-1)!.run } : {}), work: work!, last: said.at(-1)!,
   };
 }
 /**

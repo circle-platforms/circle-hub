@@ -170,6 +170,14 @@ test('the report has of a case that passed how often its very plan had failed, o
 // From the second review of 3.46.0 (2026-12-25): a defect that showed now and then had been called transient, and was delivered with half of its failures.
 test('a failure that an analysis of an earlier version called transient counts where its check was given the lines of a finding, also of one without all quotes; under this version, or with other lines, it is left out', async (t) => {
   const pack = 'case-compile@3.44.1', first: Round = { ...DOWN, finding: {}, pack }, came = (more: Partial<Round>): Round => ({ ...AGAIN, attribution: 'transient', pack, ...more });
-  assert.deepEqual(await said(t, first, came({}), UP, UP), [2, 4, 3, 3, 'passed', 'again']);
+  assert.deepEqual(await said(t, first, came({}), UP, UP), [2, 4, 2, 3, 'passed', 'again']);
   for (const more of [{ shows: 'state odd' }, { pack: 'case-compile@3.46.0' }, { pack: undefined }]) assert.deepEqual(await said(t, first, came(more), UP, UP), [1, 3, 2, 3, 'passed', 'again'], JSON.stringify(more));
+});
+
+// From the fourth review of 3.46.0 (2026-12-25): the later ones of three older failures were taken for runs behind the first, and two passes after an update made the case one that had passed.
+test('where no finding has all three quotes four passes have to come behind the last failure, not behind the first', async (t) => {
+  const OLD: Round = { ...DOWN, finding: {} };
+  assert.deepEqual(await said(t, OLD, OLD, OLD, UP, UP), [3, 5, 2, 4, 'passed', 'again']);
+  assert.deepEqual(await said(t, OLD, OLD, OLD, UP, UP, UP, UP), [3, 7, 4, 6, 'passed', 'passed']);
+  assert.deepEqual(await said(t, OLD, OLD, OLD, OLD, OLD, UP, UP, UP), [5, 8, 3, 7, 'passed', 'as_ever'], 'the runs are used up, and the closing of before stands');
 });
