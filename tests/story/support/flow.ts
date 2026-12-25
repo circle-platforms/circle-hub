@@ -64,7 +64,7 @@ export interface FlowOptions {
   conflict?: Record<string, 'manual' | 'specification'>;
   /**
    * The analysis of each failure of these cases (by autoid) lays it on the device, with the line that shows that the function took effect. `fails`: every plan of the case sends the devices the same lines. `around`: the plan after a failure takes the
-   * setting away first, and whoever compares the two plans says so.
+   * setting away first, and both who compare the two plans say so.
    */
   defect?: Record<string, 'fails' | 'around'>;
   skip?: { cases: string[]; reason: string; afterDeviceFailure?: boolean };
@@ -218,8 +218,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
   // The devices: a case named to fail does so each time it is sent, for its first rounds of this launch; the batches are known once the compile is open.
   const sentBefore = bed.gateway.submissions.length, sent = () => bed.gateway.submissions.slice(sentBefore);
   const failing = new Map<string, { passes: number; rounds: number }>(), failed = new Set<string>();
-  /** Whether the nth run of a case in this launch fails. */
-  const failsIn = (id: string, nth: number): boolean => { const place = failing.get(id); return place !== undefined && nth > place.passes && nth <= place.passes + place.rounds; };
+  /** Whether the nth run of a case in this launch fails. A plan that goes around what the device fails at is the second one, and after it the first one runs again. */
+  const failsIn = (id: string, nth: number): boolean => { const place = failing.get(id); if (place !== undefined && options.defect?.[id] === 'around') return nth !== 2; return place !== undefined && nth > place.passes && nth <= place.passes + place.rounds; };
   const indexFile = join(folder, 'compile-scopes', 'index.json');
   const schedule = (): Schedule | undefined => existsSync(indexFile) ? json(indexFile) : undefined;
   const currentScope = (): number => { const index = schedule(); return index ? activeScope(index).number : 1; };

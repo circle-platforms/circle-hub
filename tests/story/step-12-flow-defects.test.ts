@@ -1,5 +1,6 @@
 // A case that the device fails and not its plan. An analysis alone does not end it: the case goes to a writer with the finding, and when it has failed three times at the same place it ends as a defect of the device, with its plan and its expected
-// result. It stays out when the pack and the manuals are published again, and comes back by a decision of the user. In the second test the later plan passes because it goes around the place: the case ends too, and the plan that failed is delivered.
+// result. It stays out when the pack and the manuals are published again, and comes back by a decision of the user. In the second test the later plan passes because it goes around the place: the plan that failed runs again as it is, ends the case with its
+// third failure, and is the one that is delivered.
 import assert from 'node:assert/strict';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -44,13 +45,13 @@ test('S12 a case in which the device fails three times at the same place ends as
   assert.match(report(last), /以前|有 3 次在同一处和预期不符/, 'the report has how often the device had failed there');
 });
 
-test('S12 a later plan that passes because it goes around the place ends the case all the same: one reader compares the two plans, the plan that failed is delivered, and the report says why', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
+test('S12 a later plan that passes because it goes around the place ends the case all the same: two readers compare the two plans, the plan that failed runs again until its third failure and is delivered, and the report says why', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
   const cases = standardCases(autoids(3)), id = cases[1]!.autoid!;
   const run = await runCompileFlow(bed, { cases, fail: [{ batch: 1, at: 1, rounds: 1 }], defect: { [id]: 'around' } });
-  assert.deepEqual([run.result.status, accepted(run), run.submissions, given(run, id).filter((stage) => stage === '比较').length], ['done', 2, [3, 1, 2], 1], JSON.stringify(run.result));
+  assert.deepEqual([run.result.status, accepted(run), run.submissions, ...['比较', '编写'].map((kind) => given(run, id).filter((stage) => stage === kind).length)], ['done', 2, [3, 1, 1, 1, 2], 2, 2], JSON.stringify(run.result));
   const row = rowOf(run, id), text = report(run);
-  assert.deepEqual([row.status, row.closing, row.device_defect], ['failed', 'device_defect', { ...FIELDS(id), runs: 1, failed: 1, passed_later: { step: 'step 1', quote: 'no widget health interval pool-a', reason: '后一份自动化用例先删掉了间隔，设备不用再让它生效。' } }], JSON.stringify(row));
+  assert.deepEqual([row.status, row.closing, row.device_defect], ['failed', 'device_defect', { ...FIELDS(id), runs: 3, failed: 3, passed_later: { step: 'step 1', quote: 'no widget health interval pool-a', reason: '后一份自动化用例先删掉了间隔，设备不用再让它生效。' } }], JSON.stringify(row));
   assert.ok(text.includes('- 后来有一份自动化用例执行通过了，但它不再测这一点，所以交付的是没有通过的这一份。后一份自动化用例先删掉了间隔，设备不用再让它生效。'), text);
   const [book] = json(join(delivery(run), 'delivery.json')).unsuccessful_volume.workbooks;
-  assert.deepEqual([book.items, readFileSync(join(delivery(run), book.file)).equals(readFileSync(join(run.folder, 'merge-1', 'case.xlsx')))], [[id], true]);
+  assert.deepEqual([book.items, readFileSync(join(delivery(run), book.file)).equals(readFileSync(join(run.folder, 'rework-4', 'merge-1', 'case.xlsx')))], [[id], true]);
 });
