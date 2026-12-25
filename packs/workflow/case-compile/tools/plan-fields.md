@@ -15,7 +15,7 @@ blocks*: array (maxItems 256), items:
       cleanup: boolean — Only in the lowered plan; a plan-ir@1 draft has no cleanup field, because the program writes the undo of device commands. True marks a step as trailing cleanup. Use only for non-read-only config changes not offset in the main body and not covered by contract.cleanup auto-cleanup, in reverse product-declared undo order; don't guess undo commands from prose, and don't mark executor tail commands such as save as cleanup:true.
       input_register: string (non-empty)
       author_step_refs: array (minItems 1, maxItems 32) of string (non-empty, maxLength 64) — List of test-step atom IDs implemented by this block (omit if this block implements no test step): use action atom IDs from items/<n>.json (such as ["a2"] or ["a2", "a3"]), not step indices. Every action atom needs at least one block referencing its ID or check-plan rejects it; unknown IDs are rejected when building the fidelity brief. Does not change command semantics.
-      description: string (non-empty) — Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit.
+      description: string (non-empty) — Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit.
     · kind="OBSERVE_ASSERT": object:
       id*: string (non-empty)
       kind*: const "OBSERVE_ASSERT"
@@ -142,7 +142,7 @@ steps*: array, items:
     reference*: string (non-empty)
     text*: string (non-empty)
   author_step_refs: array (minItems 1, maxItems 32) of string (non-empty, maxLength 64) — List of test-step atom IDs implemented by this step (omit if this step implements no test step): use action atom IDs from items/<n>.json (such as ["a2"] or ["a2", "a3"]), not step indices. Every action atom needs at least one step referencing its ID or check-plan rejects it; unknown IDs are rejected when building the fidelity brief. Does not change command semantics.
-  description: string (non-empty) — Single-line Chinese summary of what this step does, written to workbook column D and displayed in execution reports.
+  description: string (non-empty) — Single-line Chinese summary of what this step does; workbook column D takes at most one clause of it.
 expects*: array, items:
   text*: string (non-empty)
   quote*: object:

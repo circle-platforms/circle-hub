@@ -98,7 +98,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -249,7 +249,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -325,7 +325,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -404,7 +404,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -569,7 +569,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -651,7 +651,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -770,7 +770,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -850,7 +850,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -941,7 +941,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -1024,7 +1024,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -1053,7 +1053,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -1080,7 +1080,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -1107,7 +1107,7 @@
                     "description": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps), written to workbook column D: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
+                      "description": "Single-line Chinese summary of what this block does (not copied verbatim from test steps); workbook column D takes at most one clause of it: single line, no leading/trailing whitespace, must not start with '='. Informational only—not a command, assertion, or expectation basis, and hidden from scenario fidelity audit."
                     }
                   },
                   "required": [
@@ -1198,7 +1198,7 @@
                 "description": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "Single-line Chinese summary of what this step does, written to workbook column D and displayed in execution reports."
+                  "description": "Single-line Chinese summary of what this step does; workbook column D takes at most one clause of it."
                 }
               }
             }

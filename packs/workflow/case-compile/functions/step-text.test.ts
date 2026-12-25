@@ -21,6 +21,8 @@ test('the text says what the step does, without its reasons, what is in brackets
     ['把密钥发布到根区：密钥标识段取设备输出', '步骤：把密钥发布到根区'],
     ['按作者原句创建记录 record1：类型5为名称，取值 192.0.2.7', '步骤：创建记录 record1', { line: 'record add record1 5 192.0.2.7' }],
     ['前置：在后台主机把终端设宽，长命令不折行', '前置：在后台主机把终端设宽', host],
+    ['前置：在后台主机放置本测试包自带的应答工具，用于应答请求', '前置：在后台主机放置应答工具', host],
+    ['前置：安装由本包自带的应答工具', '前置：安装由本包自带的应答工具', host],
     ['在接口地址 2001:db8::70 上配置监听', '步骤：在接口地址 2001:db8::70 上配置监听'],
     ['再次读取应答日志', '查看：再次读取应答日志', { ...host, line: 'cat /tmp/a.log', looks: true }],
   ] as Array<[string, string, Partial<StepSeen>?]>) assert.equal(text(written, more), shown);

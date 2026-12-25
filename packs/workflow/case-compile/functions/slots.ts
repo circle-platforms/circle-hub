@@ -45,7 +45,7 @@ export function readSlots(value: unknown): { ok: true; slots: PlanSlots } | { ok
     if (!isRecord(raw)) { issue(at, '步骤不是对象', 'a step must be an object'); continue; }
     keys(raw, ['object', 'method', 'args', 'keywords','cleanup','description','precondition_source','author_step_refs'], at);
     if(raw.cleanup!==undefined&&typeof raw.cleanup!=='boolean')issue(at+'/cleanup','cleanup 必须是显式布尔声明','cleanup must be true or false');
-    if(raw.description!==undefined&&badDescription(raw.description))issue(at+'/description','description 是这一步的一句单行描述，写入工作簿 D 列','description must be one line that says what the step does; it goes into column D of the workbook');
+    if(raw.description!==undefined&&badDescription(raw.description))issue(at+'/description','description 是这一步的一句单行描述','description must be one line that says what the step does');
     let preconditionSource: { reference: string; text: string } | undefined;
     if (raw.precondition_source !== undefined) {
       if (!isRecord(raw.precondition_source) || typeof raw.precondition_source.reference !== 'string' || !raw.precondition_source.reference || typeof raw.precondition_source.text !== 'string' || !raw.precondition_source.text) {

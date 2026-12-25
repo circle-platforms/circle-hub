@@ -35,7 +35,7 @@
     },
     {
       "pack": "runner-workbook",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "module": "workbook-writer"
     },
     {
@@ -229,8 +229,8 @@
     },
     {
       "path": "functions/blocks.ts",
-      "sha256": "a558477f460204b640b49bebe9b9ecef270c3091728dddb58222842d72a827b4",
-      "size": 15356
+      "sha256": "c55a69ed9070f2f47da8eefeb8cc3513d8c294e0154dd00279dec20f4d4f1a5c",
+      "size": 15293
     },
     {
       "path": "functions/booking.ts",
@@ -1004,8 +1004,8 @@
     },
     {
       "path": "functions/slots.ts",
-      "sha256": "1fb3b835aa0f9ed0bf945ad8cec8be5a9da3f3187f93045927e6c8ae2af2931e",
-      "size": 13682
+      "sha256": "b24aeab171c0343a1242a1f87182aa0d5dc54dd697dd28d5c75e3ce88f9b6b55",
+      "size": 13619
     },
     {
       "path": "functions/source-cache.ts",
@@ -1029,8 +1029,8 @@
     },
     {
       "path": "functions/step-text.ts",
-      "sha256": "e67b88ca24e80808d744467c4496f12792d97ea2f447725a80c6ee2cfbc78f46",
-      "size": 29608
+      "sha256": "7758af90e1738e89e443496926907d795a0f0ff8ca9dd5c221d372a73fd1da7f",
+      "size": 29894
     },
     {
       "path": "functions/stop-words.ts",
@@ -1384,18 +1384,18 @@
     },
     {
       "path": "slots.schema.json",
-      "sha256": "6d66f8c48a74ca73eaebe1e7f539c309337b55c880cf2e80493b4cdd7a2e0bad",
-      "size": 81533
+      "sha256": "c9f5c36e381f3ab1edf93fe99d1247cdd8afc55f568c0e3a3dabf7f737fac2ad",
+      "size": 81778
     },
     {
       "path": "tables/block-plan.schema.json",
-      "sha256": "0c5a4ea56c67a78cabb09a1217330dcc2bca1f79bf4426898990a9d80ef24a1d",
-      "size": 64023
+      "sha256": "10e3f79af1c2edf226996301e28ccc303ef042dc37d1f45adf7af9164218e14d",
+      "size": 64283
     },
     {
       "path": "tables/blocks-format.json",
-      "sha256": "eac064c993a2fd7914028f80dfb8998383e5fbbedcf1cc1110cb0bb8efab6aed",
-      "size": 25131
+      "sha256": "a0aa8f230e265e7e0a704350994f8f29d306489e992cec14fc4b7bed0e7a97c6",
+      "size": 25151
     },
     {
       "path": "tables/codes.json",
@@ -1669,8 +1669,8 @@
     },
     {
       "path": "tools/plan-fields.md",
-      "sha256": "ac9171cdd64c5f5553ef0fca0cd6f2091f88852bb41a292542a00d5fa513a5eb",
-      "size": 18447
+      "sha256": "4deaaa4c3523a0175d06ae493d6683a0088dc384c808bfb5243ca14d1ff9fb64",
+      "size": 18452
     },
     {
       "path": "tools/plan-ir.md",

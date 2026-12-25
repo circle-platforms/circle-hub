@@ -30,10 +30,12 @@ const WORKINGS = new RegExp([
 ].join('|'), 'u');
 /** Those of them that no comment of a program needs: a program may well say 计划 or 断言 of its own work. */
 const ROUNDS_AND_RECORD = new RegExp(`第\\s*${NUMBER}(?:\\s*[、，,/和与至到~-]\\s*${NUMBER})*\\s*轮(?!询)(?=[^次]{0,12}(?:修|改|按|拆|重写|编写|失败|实测|教训|新增|返工))|[上前]\\s*(?:${NUMBER})?\\s*轮(?!询)|返工|重组(?:前置|适配|记录)|未解决问题|归因(?:建议|意见)|(?:审核|审计|检查器?)(?:意见|要求)|pre-[a-z]\\d`, 'u');
-/** A word of the workings for which the readers have one of their own that takes its place in any sentence. */
+/** Words of the workings for which the readers have others, or none, in any sentence. */
 const PLAIN: ReadonlyArray<[RegExp, string]> = [
   [new RegExp(`(?:第\\s*${NUMBER}|[上前此]\\s*(?:面|述)?\\s*(?:${NUMBER})?|历)\\s*轮(?=(?:测试执行)?(?:可能)?(?:残留|遗留|留下|存留))`, 'gu'), '以前'],
   [/本机(?:座位|席位)(?:主机)?/gu, '本机'], [/主机(?:座位|席位)|(?:座位|席位)(?:主机)?/gu, '主机'], [/语法门控/gu, '语法检查'], [/真机/gu, '设备'],
+  // Where a tool comes from: a reader of the workbook does not know which package is meant. It is an attribute in front of a noun, so the sentence is whole without it.
+  [/(?<![由是为])(?:[本该此](?:测试|工具|执行|编译)*|(?:测试|工具|执行|编译)+)包自带的?(?=[\p{L}\p{N}])/gu, ''],
 ];
 /** What leads to the object or the means of an act. Words that begin with the same sign and are others are left out. */
 const LEADS = '在(?![线册])|把|将(?![要会被来在于])|对(?![端外方照比应象])|为(?!了)|向(?![上下])|从(?![属而])|由(?!于)|用(?![例户途于])|以(?![太及便后前上下内外免])|给(?!出)|让|使用|通过|经(?=由)|到(?![达期])';

@@ -61,7 +61,7 @@ export function readBlockSlots(value:Record<string,unknown>):{ok:true;slots:Plan
  for(const [index,block]of blocks.entries()){
   const at='/blocks/'+index,id=block.id;
   if(!identifier(id)||ids.has(id)){issue(at+'/id','块 id 不合式或重复','the id of this block is no valid identifier, or another block has it already');continue;}ids.add(id);
-  if(block.description!==undefined&&badDescription(block.description))issue(at+'/description','description 是这一块的一句单行描述，写入工作簿 D 列','the description has to be one line that says what this block does; it goes into column D of the workbook');
+  if(block.description!==undefined&&badDescription(block.description))issue(at+'/description','description 是这一块的一句单行描述','the description has to be one line that says what this block does');
   const declaration=TABLE.kinds.find(row=>row.kind===block.kind)!;
   if(!declaration.enabled){meta.deferred.push({pointer:at,missing:'missing'in declaration?String(declaration.missing):'缺该块执行器能力',next_action:'next_action'in declaration?String(declaration.next_action):'维护者补声明后新建运行',english:'english'in declaration?String(declaration.english):'the executor has no capability for this block. Next: the maintainer adds the declaration, then a new run is started'});continue;}
   if(block.kind==='CAPTURE_COMPARE'){
