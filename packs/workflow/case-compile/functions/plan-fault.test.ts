@@ -35,9 +35,10 @@ test('a fault counts where its step has that name and one of its lines stands in
   const none = { why: 'The rule is not hit.' };
   for (const line of ['widget rule "r1" fast', 'dut0.cmd_config: widget rule "r1" fast', '1  0 s  dut0.cmd_config: widget rule "r1" fast', 'step 1 dut0.cmd_config: widget rule "r1" fast', '`widget rule "r1" fast`', '1  0 s  test-host.cmd_config: widget rule "r1" fast', 'test-host.cmd_config: widget rule "r1" fast', 'rule r1 hits 0', '  12| rule r1   hits 0', 'state "down"', 'check "state \\"up\\""', '- step 2, "state \\"up\\"": not there', 'absence of "fault"'])
     assert.deepEqual(await kept(said('1', [line])), { step: '1', lines: [line], why: 'The rule is not hit.', root_cause: '规则的条件写错了。' }, line);
-  for (const [step, lines] of [[null, []], ['', ['rule r1 hits 0']], [1, ['rule r1 hits 0']]] as const) assert.deepEqual(await kept(said(step, lines)), none, JSON.stringify([step, lines]));
+  // A word for none, and a name that no step of the plan has, name no fault: the report told the makers of a device that step "None" of the plan was wrong, where the answer had said that the plan is sound.
+  for (const [step, lines] of [[null, []], ['', ['rule r1 hits 0']], [1, ['rule r1 hits 0']], ['None', ['rule r1 hits 0']], ['无', []], ['9', ['rule r1 hits 0']], ['the first', ['rule r1 hits 0']]] as const) assert.deepEqual(await kept(said(step, lines)), none, JSON.stringify([step, lines]));
   // One that names a fault for which nothing is found counts for nothing either, and is kept as that.
-  for (const [step, lines, named] of [['9', ['rule r1 hits 0'], '9'], ['the first', ['rule r1 hits 0'], 'the first'], ['1', [], '1'], ['1', ['rule r2 hits 0'], '1'], ['step 1', ['up'], '1'], ['1', 'rule r1 hits 0', '1'], ['1', [7], '1']] as const)
+  for (const [step, lines, named] of [['1', [], '1'], ['1', ['rule r2 hits 0'], '1'], ['step 1', ['up'], '1'], ['1', 'rule r1 hits 0', '1'], ['1', [7], '1']] as const)
     assert.deepEqual(await kept(said(step, lines)), { ...none, named }, JSON.stringify([step, lines]));
   // One that is copied wrong takes nothing from one that is there. A quotation mark can have the sign before it that the file of the plan has.
   assert.deepEqual((await kept(said('Step 2', ['rule r2 hits 0', 'state "down"']))).lines, ['state "down"']);

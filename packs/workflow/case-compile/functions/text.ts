@@ -265,6 +265,3 @@ export function parseCliOptions<K extends string>(
   }
   return values;
 }
-
-/** Whether a word that a model gives for a name says that there is none, where the form has null for that. A report had told the makers of a device that a model found step "None" of a plan at fault. */
-export const namesNone = (word: string): boolean => /^(?:none|null|nil|n\/a|-+|无|没有)?$/i.test(word.trim());

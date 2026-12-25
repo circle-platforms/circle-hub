@@ -1,5 +1,5 @@
 import { confirmedAddresses, executableParameterTexts, parameterConfirms, positionalSlot, replacementApplied, sameAddress } from './address-position.ts';
-import { clip, isRecord, failCall, inEnglish, localMinute, namesNone } from './text.ts';
+import { clip, isRecord, failCall, inEnglish, localMinute } from './text.ts';
 import type { Disagreement } from './open-issues.ts';
 import { confirmedUnsupported, shownUnsupported, statedUnsupported } from './unsupported.ts';
 import type { MovedCase } from './channels.ts';
@@ -9,7 +9,7 @@ import { STOPS } from './stop-words.ts';
 import { placeIn, type QuotePlace } from './specification-quote.ts';
 import { numberCheck, type NumberCheck } from './number-check.ts';
 import type { LaterRead } from './repeat-log.ts';
-import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, plainSentence, readableSentence, RECORDED_CAUSE, UNKNOWN_CAUSE, UNSHOWN } from './root-cause.ts';
+import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, namesNone, plainSentence, readableSentence, RECORDED_CAUSE, UNKNOWN_CAUSE, UNSHOWN } from './root-cause.ts';
 import { lineSaid, printedLines } from './failure-packet.ts';
 import type { DeliveryDisposition, EffectOutcome } from '../../../../contracts/generated/vocabulary.ts';
 import { labelOf, isAttribution, isVerdict, type Attribution, type Verdict } from './generated/vocabulary.ts';
