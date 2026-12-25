@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/idle-checks.ts",
-      "sha256": "911277c11de2aa054121a4cb058536c9216788e9b790efe68dc8c84a7760cbea",
-      "size": 5578
+      "sha256": "c6c86c1c6083193e288609dd5c4beae1562c8b37a451dbaa49e5e04902b8ef80",
+      "size": 6075
     },
     {
       "path": "functions/install-readiness.ts",

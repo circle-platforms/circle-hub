@@ -81,12 +81,12 @@ test('what a refusal quotes from a command, from the author, from a check or fro
 });
 
 test('a number held against a range alone is told with the two blocks that read the command, by the names of the file',()=>{
- const w=world(),plan=blocks([device(),device('demo set 5'),device()]) as unknown as {blocks:Array<Record<string,unknown>>},[first,,last]=plan.blocks;
+ const w=world(),plan=blocks([device('demo set 5'),device(),device()]) as unknown as {blocks:Array<Record<string,unknown>>},[,first,last]=plan.blocks;
  const number={id:'more',output:'b2',op:'number_after',literal:EXPECTED,min:1,max:99,expectation:EXPECTED_REF,locator:LOCATOR};
  Object.assign(first!,{kind:'CAPTURE',register:'kept'});(last!.assertions as unknown[]).push(number);
  const rows=()=>w.check(plan).problems.filter(row=>row.code==='reading_unused');
  assert.deepEqual(rows().map(row=>row.pointer),['/blocks/2/assertions/1']);
- assert.ok(rows()[0]!.message.startsWith('b0 and b2 both read "demo show", and nothing in the plan uses what the first of them got.'),rows()[0]!.message);
+ assert.ok(rows()[0]!.message.startsWith('b1 and b2 both read "demo show", and nothing in the plan uses what the first of them got.'),rows()[0]!.message);
  number.max=1;assert.deepEqual(rows(),[],'one number alone needs no reading before it');
 });
 

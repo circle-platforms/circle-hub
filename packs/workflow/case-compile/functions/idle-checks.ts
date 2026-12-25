@@ -21,15 +21,18 @@ export function ownTextAdvice(expects: readonly PlanExpect[], steps: ReadonlyArr
 /**
  * A number that a check holds against a range alone, although the plan reads the same command before and uses nowhere what it got. A number that only grows stood in such a range before the case
  * as well: a device had counted 55,641 streams when a case of one compile asked for 1 or more, and the check would have passed had it counted none. The case beside it, with the same expected
- * result, takes the number out of both readings and compares them. A check for one number alone needs no reading before it.
+ * result, takes the number out of both readings and compares them. A check for one number alone needs no reading before it, and what the device had counted before a command that changes it, such
+ * as one that clears its statistics, says nothing of the number after it.
  */
-export function unusedReadings(expects: readonly PlanExpect[], steps: ReadonlyArray<Pick<PlanStep, 'object' | 'args' | 'id' | 'save_as' | 'input_register' | 'output'>>): Array<{ expect: number; message: string }> {
+export function unusedReadings(expects: readonly PlanExpect[], steps: ReadonlyArray<Pick<PlanStep, 'object' | 'method' | 'args' | 'id' | 'save_as' | 'input_register' | 'output'>>): Array<{ expect: number; message: string }> {
   const taken = new Set([...steps.map((step) => step.input_register), ...expects.flatMap((expect) => [expect.register, expect.actual_register])]), looked = new Set(expects.map((expect) => expect.after - 1));
   const used = (step: (typeof steps)[number]): boolean => step.save_as !== undefined && taken.has(step.save_as);
   return expects.flatMap((expect, index) => {
     const read = steps[expect.after - 1], check = numberCheck(expect);
     if (!read || !check || check.min === check.max || used(read)) return [];
-    const before = steps.find((step, at) => at < expect.after - 1 && step.output === true && step.object === read.object && step.args[0] === read.args[0] && !looked.has(at) && !used(step));
+    // A step without an output to read is one that changes something; a cell is taken from an output that is there already.
+    const changed = steps.findLastIndex((step, at) => at < expect.after - 1 && step.output !== true && step.input_register === undefined && (step.object === read.object || configures(step.method)));
+    const before = steps.find((step, at) => at > changed && at < expect.after - 1 && step.output === true && step.object === read.object && step.args[0] === read.args[0] && !looked.has(at) && !used(step));
     return before === undefined ? [] : [{ expect: index, message: `${before.id ?? 'An earlier step'} and ${read.id ?? 'the step of this check'} both read ${JSON.stringify(read.args[0])}, and nothing in the plan uses what the first of them got. This check holds the number against a range alone: ${numberSaidEnglish(check, JSON.stringify(expect.text))}. It passes whether or not the number changed between the two` }];
   });
 }
