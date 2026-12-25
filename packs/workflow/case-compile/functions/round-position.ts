@@ -78,7 +78,7 @@ export interface CaseView {
 }
 export interface StateView {
   schema: string; width?: number; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
-  volume?: { n: number; result?: 'passed' | 'failed' }; whole?: WholeRun; whole_aside?: string[]; recomposed_together?: { run: string; record: string; before: string[] }; rounds?: number; plan_history?: Array<{ run: string; dir: string }>; renewed?: number; cases: CaseView[];
+  volume?: { n: number; result?: 'passed' | 'failed' }; whole?: WholeRun; whole_aside?: string[]; recomposed_together?: { run: string; record: string; before: string[] }; rounds?: number; plan_history?: Array<{ run: string; dir: string }>; renewed?: number; same_documents?: string[]; cases: CaseView[];
 }
 
 export interface ReturnRow {
@@ -110,6 +110,8 @@ export interface Position {
     recompose_run: string; plan_run: string; plan_dir: string; open: string; round_dir: string;
     /** The booking that the round is under, and the test environment it is written for. */
     booking?: string; bed?: string;
+    /** Newer revisions of the documents of the devices that say what those of the round say (tools/pipeline.ts, renew). */
+    same_documents?: string[];
     limits: { device_rounds: number; volumes: number };
     /** How many subagents the pipeline has at work at a time (its recomposers, writers and auditors); the workflow has no more failure analyses at work than that. */
     width: number;
@@ -730,7 +732,7 @@ export async function position(input: { state: string; open: string; recomposeDi
     state: {
       judge: state.judge === 'model' || state.judge === 'jev' ? state.judge : 'plumb',
       recompose_run: state.recompose_run, plan_run: state.plan_run, plan_dir: state.plan_dir, open: state.open ?? '', round_dir: round,
-      ...(isRecord(roundRecord) && typeof roundRecord.booking === 'string' ? { booking: roundRecord.booking } : {}), ...(isRecord(profile) && typeof profile.bed === 'string' && profile.bed ? { bed: profile.bed } : {}),
+      ...(isRecord(roundRecord) && typeof roundRecord.booking === 'string' ? { booking: roundRecord.booking } : {}), ...(isRecord(profile) && typeof profile.bed === 'string' && profile.bed ? { bed: profile.bed } : {}), ...(state.same_documents ? { same_documents: state.same_documents } : {}),
       limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
       width: typeof state.width === 'number' && state.width >= 1 ? Math.floor(state.width) : 1,
       volume: state.volume ? { ...state.volume } : null,

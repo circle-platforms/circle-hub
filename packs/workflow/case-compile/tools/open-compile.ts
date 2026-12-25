@@ -15,6 +15,7 @@ import { ExitFailure, SYSEXITS, clientErrorExitCode, httpStatusExitCode, type Sy
 import { CallFailure, failCall, formatCallError, isRecord, isScopeFile, localMinute, parseCliOptions } from '../functions/text.ts';
 import { failureOf, failureOfRefusal, failureOfStatus, kindLine, ofKind, type Failure } from '../functions/failure.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
+import { DOCUMENT_SLOTS, type DocumentSlot } from '../functions/bed-documents.ts';
 import { compileScopes, readerNeeded, refuse, type ScopeFile } from '../functions/compile-scopes.ts';
 import { SCOPES, activeScope, initialSchedule, readSchedule, saveSchedule, scopeFiles, selectionOf, type Selection } from '../functions/compile-schedule.ts';
 import { namedCases } from '../functions/round-position.ts';
@@ -609,15 +610,25 @@ async function checkTargetBuild(call: CallTool, options: Partial<OpenOptions>, b
  * What the booking of a launch is to the round that is under way, where it is another one than the round's. `over`: the round's is not held any more, released or past its time, and the other holds every device that it held, with the build of the
  * compile on those under test. As long as the round's is held, nothing is asked about the other. `documents`: an administrator has registered other documents for these devices since. The Hub sends them no workbook of a run that is
  * bound to the ones before (2026-12-20), so the round needs runs of its own under the new ones.
+ * `newer`: the documents of the devices of the booking that is held of which the Hub has another revision than the round is bound to. `refused`: why the Hub gives none for the round's booking although that is held. The device list is that of the
+ * booking, and no executor may be registered on it any more: the Hub says in its own words which of the two is behind and who can put it right, and sends no workbook for the booking until then.
  */
-export interface RoundBooking { schema: 'round-booking@1'; over: boolean; documents?: true; /** What people are told beside this, a line each. */ notes?: string[] }
+export interface RoundBooking { schema: 'round-booking@1'; over: boolean; documents?: true; newer?: NewerDocument[]; refused?: { fact: string; next_action: string }; /** What people are told beside this, a line each. */ notes?: string[] }
+export interface NewerDocument { slot: DocumentSlot; document: string }
+/** The documents of the devices of a booking that is held, where the Hub names one for each slot and it is another revision than that of the round. */
+function newerDocuments(listed: ToolAnswer, open: Record<string, unknown>): NewerDocument[] {
+  const rows = listed.envelope?.booking_documents, inputs = Array.isArray(rows) && rows.length === 1 && isRecord(rows[0]) ? rows[0].inputs : undefined;
+  return DOCUMENT_SLOTS.flatMap((slot) => { const document = isRecord(inputs) ? inputs[slot] : undefined; return typeof document === 'string' && document.includes('@') && typeof open[slot] === 'string' && document !== open[slot] ? [{ slot, document }] : []; });
+}
 /** The devices that a booking took, by its run, and an environment that was taken as a whole. */
 const taken = (run: Record<string, unknown> | null): Set<string> => new Set((Array.isArray(run?.leases) ? run.leases.filter(isRecord) : []).flatMap((grant) => ((grant.op === undefined || grant.op === 'acquire') && Array.isArray(grant.keys) ? grant.keys.flatMap((key) => /^bed\/([^/]+(?:\/[^/]+)?)$/.exec(String(key))?.[1] ?? []) : [])));
 export async function roundBooking(call: CallTool, open: Record<string, unknown>, booking: string, readRun: ReadRun, inputsNow: ReadInputs): Promise<RoundBooking> {
   const schema = 'round-booking@1' as const, before = String(open.booking), listed = (run: string): Promise<ToolAnswer> => call('list_task_packs', { booking: { run, workflow: 'case-compile' } });
   const old = await listed(before), said = Array.isArray(old.envelope?.errors) ? old.envelope.errors.filter(isRecord).find((error) => error.path === '/booking/run') : undefined;
   if (old.failed && said === undefined) throw listFailure(old);
-  if (said?.code !== 'SOURCE_ABSENT') return { schema, over: false };
+  const newer = (listed: ToolAnswer): Pick<RoundBooking, 'newer'> => { const rows = newerDocuments(listed, open); return rows.length ? { newer: rows } : {}; };
+  if (said === undefined) return { schema, over: false, ...newer(old) };
+  if (said.code !== 'SOURCE_ABSENT') return { schema, over: false, refused: { fact: String(said.message ?? ''), next_action: String(said.fix ?? '') } };
   const now = await listed(booking);
   if (now.failed) throw listFailure(now);
   const run = await readRun(booking), had = [...taken(await readRun(before))], has = taken(run), missing = had.filter((label) => !has.has(label)), beds = [...new Set(had.map((label) => label.split('/')[0]!))];
@@ -625,7 +636,12 @@ export async function roundBooking(call: CallTool, open: Record<string, unknown>
   const { unread } = await checkTargetBuild(call, { build: String(open.build), inputsNow }, booking, now, readRun);
   const bindings = now.envelope?.booking_documents, documents = bindings === undefined ? open : bookingDocuments(bindings, {}, run, beds), named = (ref: unknown): string => String(ref).split('@')[0]!;
   const others = documents.inventory !== open.inventory || named(documents.contract) !== named(open.contract) || named(documents.profile) !== named(open.profile);
-  return { schema, over: true, ...(others ? { documents: true as const } : {}), ...(unread === undefined ? {} : { notes: [hostsUnread(unread)] }) };
+  return { schema, over: true, ...(others ? { documents: true as const } : newer(now)), ...(unread === undefined ? {} : { notes: [hostsUnread(unread)] }) };
+}
+/** The documents that the Hub has now for the devices of the booking that a round is under, where they are not those of the round. Empty where the booking is over, or the Hub does not say. */
+export async function newerDocumentsOf(input: { hub: string; bearer: string; open: Record<string, unknown> }): Promise<NewerDocument[]> {
+  const listed = await hubTools(parseHubOrigin(input.hub), input.bearer)('list_task_packs', { booking: { run: String(input.open.booking), workflow: 'case-compile' } });
+  return listed.failed ? [] : newerDocuments(listed, input.open);
 }
 export async function roundBookingOf(input: { hub: string; bearer: string; open: Record<string, unknown>; booking: string }): Promise<RoundBooking> {
   const origin = parseHubOrigin(input.hub);

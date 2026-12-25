@@ -3957,6 +3957,31 @@ test('the devices of a compile are the same where each one under test was read a
   assert.deepEqual(await ask([under[0]!, row('dut1', 'Build_B')], { changed: true, reason: off }), { schema: 'compile-inputs@1', changed: [{ run, what: 'devices' }], unknown: [] });
 });
 
+// Matrix row 614. Of a named document the Hub tells a member nothing but in a run: what is registered for the devices now is asked under the booking.
+test('a start is told which documents of the devices have a newer revision than its round is bound to; not where the pack is new, which takes them up itself, and not where the Hub does not say', async (t) => {
+  await world(1);
+  const at = (slot: string, n: string) => `doc:doc:synthetic-${slot}@${n.repeat(64)}`, open = { ...OPENED, contract: at('contract', '1'), profile: at('profile', '1'), inventory: at('inventory', '1') };
+  await writeFile('pipeline.json', JSON.stringify({ ...await initState('recompose-run', 'plan-run', open, 'synthetic-model'), open: 'open-compile.json' })); await writeFile('open-compile.json', JSON.stringify(open));
+  let packChanged = false, inputs: object | null = { contract: at('contract', '1'), profile: at('profile', '1') };
+  const asked: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: { body?: unknown }) => {
+    const mcp = String(url).endsWith('/mcp'), call = mcp ? JSON.parse(String(init?.body)) as { id: unknown; params: { name: string; arguments: unknown } } : null;
+    if (call) { asked.push(call.params.name + ' ' + JSON.stringify(call.params.arguments)); if (inputs === null) return new Response('{}', { status: 500 }); }
+    const run = String(url).split('/').at(-2)!, body = JSON.stringify(call ? { jsonrpc: '2.0', id: call.id, result: { content: [{ type: 'text', text: '合成答复' }], structuredContent: { call_result: 'ok', booking_documents: [{ manifest: open.inventory, inputs }] }, isError: false } }
+      : { schema: 'run-inputs@1', run, pack: { changed: packChanged }, knowledge: { changed: false }, sources: ['contract', 'profile', 'inventory'].map((slot) => ({ slot, changed: null })), devices: null });
+    return new Response(body, { status: 200, headers: { 'content-type': 'application/json', 'content-digest': `sha-256=:${createHash('sha256').update(body).digest('base64')}:` } });
+  });
+  const ask = () => compileInputs({ statePath: 'pipeline.json', openPath: 'open-compile.json', hub: 'http://127.0.0.1:9/mcp', token: 'synthetic-token-1234' });
+  assert.deepEqual(await ask(), { schema: 'compile-inputs@1', changed: [], unknown: [] });
+  assert.deepEqual(asked, ['list_task_packs ' + JSON.stringify({ booking: { run: OPENED.booking, workflow: 'case-compile' } })]);
+  inputs = { contract: at('contract', '2'), profile: at('profile', '1') };
+  assert.deepEqual((await ask()).documents, [{ slot: 'contract', document: at('contract', '2') }]);
+  packChanged = true; asked.length = 0;
+  assert.deepEqual([(await ask()).documents, asked], [undefined, []]);
+  packChanged = false; inputs = null;
+  assert.deepEqual(await ask(), { schema: 'compile-inputs@1', changed: [], unknown: [] });
+});
+
 const REC2 = 'run_01recomposerecompose01', REC3 = 'run_01recomposerecompose03', PLAN3 = 'run_01planplanplanplanplan03', PLAN4 = 'run_01planplanplanplanplan04', LATE2 = 'run_01latelatelatelatelate02', BATCH2 = 'run_01recomposerecompose02';
 const entryAt = (letter: string, path: string, n: number) => `tree:${letter.repeat(64)}/${path}@${String(n).padStart(64, '0')}`;
 const wordOf = (n: number) => `rec:${String(n).repeat(64)}`;

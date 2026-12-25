@@ -47,10 +47,11 @@ import { frozenConfig, loadRunObjects, runCheckPlan } from './check-plan.ts';
 import { formatUnmatchedClaim, unmatchedClaimDetail, type UnmatchedClaimDetail } from '../functions/managed-sessions.ts';
 import { readLateFile, recompositionRecordOf, overlayOf } from '../functions/late.ts';
 import { recordSha256 } from '../functions/recomposition.ts';
+import { DOCUMENT_SLOTS, sameDocuments } from '../functions/bed-documents.ts';
 import { resolveCwdRoots, resolveInsideCwd } from './workspace-path.ts';
 import { failureOf, kindLine, ofKind, type Failure } from '../functions/failure.ts';
 import { unreadOf } from '../functions/install-readiness.ts';
-import { envelopeOf, givenBookingOf, hostsUnread, hubTools, missingSetting, NotReady, openCompileToFile, openedBooking, OpenWait, releaseBooking, plumbProblems, roundBookingOf, type GivenBooking, type Settled } from './open-compile.ts';
+import { envelopeOf, givenBookingOf, hostsUnread, hubTools, missingSetting, NotReady, openCompileToFile, openedBooking, OpenWait, releaseBooking, plumbProblems, newerDocumentsOf, roundBookingOf, type GivenBooking, type NewerDocument, type Settled } from './open-compile.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { CHECKPOINT_FILE, bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
@@ -218,6 +219,8 @@ export interface PipelineState {
   whole_aside?: string[];
   /** The recomposition run that has the records of every batch, and its record at the Hub: opened for the whole run (recomposeTogether). From then on no batch has a recomposition run of its own. `before`: the records of the runs it took the place of. */
   recomposed_together?: { run: string; record: string; before: string[] };
+  /** Revisions of the documents of the devices that say what those of the round say (renew, functions/bed-documents.ts): a start that finds one of them has nothing to take up. */
+  same_documents?: string[];
   /** Rounds that came back from the devices with a verdict, under the version of the pack the compile is at. Absent in a state of 3.38: the rounds of its cases say it there. */
   rounds?: number;
   device_reads?: { booking: string; inventory: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number>; tries?: Record<string, number> };
@@ -265,7 +268,7 @@ const NAMED = 5;
 export interface SomeCases { n: number; cases: Array<{ autoid: string; title?: string }> }
 const some = (cases: readonly CaseState[]): SomeCases | undefined => (cases.length ? { n: cases.length, cases: cases.slice(0, NAMED).map((c) => ({ autoid: c.autoid, ...(c.title ? { title: c.title } : {}) })) } : undefined);
 /** What came of a step, in fields. The workflow says it to people, in words of its own (CAME in workflows/compile-flow.js). What there is none of is left out. */
-export type Came = { what: 'all_passed' | 'whole_begun' | 'whole_passed' | 'whole_failed' | 'whole_ended' | 'whole_not_again' | 'whole_records' | 'nothing_to_run' | 'plans_refused' | 'split' | 'unjudged' | 'still_waiting' | 'ruled' | 'none_waiting' | 'taken_up' | 'nothing_to_compile' | 'same_manuals' | 'renewed' | 'rebooked' } & Record<string, unknown>;
+export type Came = { what: 'all_passed' | 'whole_begun' | 'whole_passed' | 'whole_failed' | 'whole_ended' | 'whole_not_again' | 'whole_records' | 'nothing_to_run' | 'plans_refused' | 'split' | 'unjudged' | 'still_waiting' | 'ruled' | 'none_waiting' | 'taken_up' | 'nothing_to_compile' | 'same_manuals' | 'same_documents' | 'renewed' | 'rebooked' } & Record<string, unknown>;
 const brought = (what: Came['what'], facts: Record<string, unknown> = {}): { came: Came[] } => ({ came: [{ what, ...Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined && value !== 0)) }] });
 
 export function spawnTool(skillsRoot: string): RunTool {
@@ -3113,6 +3116,11 @@ async function treesRead(state: PipelineState): Promise<TreeTexts[]> {
   }
   return [...trees.values()];
 }
+/** The slots of the documents of the devices that a run opened now is bound to in another revision than the round. */
+async function otherDocuments(open: Record<string, unknown>, openFile: string): Promise<string[]> {
+  const now = await readJson(openFile).catch(() => null);
+  return isRecord(now) ? [...DOCUMENT_SLOTS, 'inventory'].filter((slot) => now[slot] !== open[slot]) : [];
+}
 /** Whether each run of `now` read the tree the one of `before` read, under the same version of its pack. */
 async function sameInputs(before: readonly string[], now: readonly string[]): Promise<boolean> {
   const read = async (dir: string): Promise<string | null> => { const run = await readJson(join(dir, 'run.json')).catch(() => null); return isRecord(run) && typeof run.root === 'string' && typeof run.pack === 'string' ? `${run.root} ${run.pack}` : null; };
@@ -3292,8 +3300,11 @@ const lacksCheck = (c: CaseState): boolean => c.lacks !== undefined && (c.stage 
  *
  * With `recompose` the manuals or the recomposition pack were published again: a recomposition run is opened too, and what the compile has is compared case by
  * case. A record whose manual texts all stand as they were is handed in again without a model, and its plan goes on from there; any other is made again.
+ *
+ * With `documents` nothing is new but a revision of the rules of the executor or of the configuration of the environment. What it says is known when the run is open: the Hub gives these documents to a run alone. Where it says what the
+ * round's says, the compile stays as it is.
  */
-export async function renew(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean; recompose?: boolean; opened?: string }, g: Gates): Promise<Step> {
+export async function renew(state: PipelineState, open: Record<string, unknown>, launch: { booking?: string; bookingAcquired?: boolean; recompose?: boolean; documents?: boolean; opened?: string }, g: Gates): Promise<Step> {
   checkOpen(state, open);
   const ready = (c: CaseState): string => join('cases', c.k, 'ready', `${c.plan.index}.json`);
   const passed = new Set(state.cases.filter((c) => c.device_passed === true)), unnoted = state.cases.filter((c) => c.stage === 'ready' && !passed.has(c));
@@ -3368,6 +3379,12 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     } catch (error) {
       await rm(base, { recursive: true, force: true });
       throw error;
+    }
+    if (launch.documents && await sameInputs([state.plan_dir], [opened.planDir]) && await sameDocuments(state.plan_dir, opened.planDir)) {
+      const now = await readJson(opened.openFile).catch(() => null);
+      state.same_documents = DOCUMENT_SLOTS.flatMap((slot) => (isRecord(now) && typeof now[slot] === 'string' ? [now[slot]] : []));
+      await rm(base, { recursive: true, force: true });
+      return { ...summary(state, []), ...brought('same_documents'), kept: true };
     }
     // What some of them wait for, the executor of this run has: they are taken in again.
     const checks = lacking.some((c) => staysOut.has(c)) ? await checksOfRun(opened.planDir) : null, able = lacking.filter((c) => staysOut.has(c) && checks?.lacks !== undefined && !checks.lacks.includes(c.lacks!));
@@ -3509,6 +3526,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const stale = await plansAsNow(state, join(base, 'before'), trees, tree, isShell);
   if (tree) await keepPriorPlans();
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
+  delete state.same_documents;
   const records = opened.recompose ? await switchRecomposition(state, opened.recompose, base) : null;
   // What passed in its newest run on this build is not run again in this round: once its audit is over it is left out (reopen), and the run for delivery verifies it. Of 75 cases 49 had
   // passed when a compile went on under a newer pack on 2026-12-24, and running them again took the test environment an hour.
@@ -3520,7 +3538,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (!known) addRun(c, { plans: join(base, 'prior-plans'), returns: failed.dir, ...(failed.notes ? { notes: failed.notes } : {}), ...(failed.attribution && isAttribution(failed.attribution) ? { attribution: failed.attribution } : {}), ...(others.length ? { misread: true as const } : {}) });
     if (!known) await giveBackRun(state, c);
     const unsent = neverSent(failed.row) ? await diagnosesOf(failed) : '';
-    const why = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)})` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? 'This case did not pass its last run, and is written again under a newer version of the pack. See the task file for its last plan, device returns and failure analysis' : corrected.includes(c) ? 'The manual text that this case was in conflict with is another one now, and the case is written again with new rounds. Nobody has ruled on the conflict. See the task file for its last plan, device returns and failure analysis' : withdrawn.has(c) ? RULING_GONE : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'This case was left out for a conflict that its failure analyses had not settled. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : 'This case used its device rounds under an earlier version of the pack without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis';
+    const why = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)})` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? `This case did not pass its last run, and is written again${otherPack ? ' under a newer version of the pack' : ''}. See the task file for its last plan, device returns and failure analysis` : corrected.includes(c) ? 'The manual text that this case was in conflict with is another one now, and the case is written again with new rounds. Nobody has ruled on the conflict. See the task file for its last plan, device returns and failure analysis' : withdrawn.has(c) ? RULING_GONE : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'This case was left out for a conflict that its failure analyses had not settled. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : `This case used its device rounds${otherPack ? ' under an earlier version of the pack' : ''} without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis`;
     c.carry = [why, known ? c.carry : sameAgain(c)].filter(Boolean).join('. ');
   }
   for (const c of recordBefore) {
@@ -3546,7 +3564,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const step = summary(state, actions), at = (...stages: Stage[]): number => state.cases.filter((c) => stages.includes(c.stage) && !c.after_record?.plan).length, toWrite = at('queued', 'recomposing', 'accepted', 'writing');
   const resting = state.cases.filter((c) => c.passed_before !== undefined).length, stillLacking = lacking.filter((c) => staysOut.has(c));
   return { ...step, ...brought('renewed', {
-    ...(opened.recompose ? { recompose: true, taken: taken.length, plans: plansTaken, recomposed_again: anew } : { ...(otherPack ? {} : { environment: true }), carried: along.length, audited_again: audited.length }), passed_before: tree ? resting : along.filter((c) => c.passed_before !== undefined).length, back: back.length,
+    ...(opened.recompose ? { recompose: true, taken: taken.length, plans: plansTaken, recomposed_again: anew } : { ...(otherPack ? {} : { documents: await otherDocuments(open, opened.openFile) }), carried: along.length, audited_again: audited.length }), passed_before: tree ? resting : along.filter((c) => c.passed_before !== undefined).length, back: back.length,
     corrected: some(corrected), checks_now: some(checkedNow), withdrawn: some([...withdrawn]), undecided: some(toAsk), unsupported: some(refusedNow), ruled: some([...ruledOff.keys()]), lacking: some(stillLacking), to_write: toWrite, rewritten: toWrite ? again.size : 0,
   }) };
 }
@@ -3648,9 +3666,10 @@ export async function setAside(input: { state: string; open: string; recomposeDi
   return { schema: 'compile-set-aside@1', into, moved: present };
 }
 
-/** The slots that hold the documents of the bed: a compile keeps the revisions it was opened with, so these are not asked about. */
-const KEPT_REVISIONS = new Set(['contract', 'inventory', 'profile']);
-export interface CompileInputs { schema: 'compile-inputs@1'; changed: Array<{ run: string; what: string }>; unknown: Array<{ run: string; what: string; reason?: string }>; /** What people are told beside this, a line each. */ notes?: string[] }
+/** The slots that hold the documents of the devices. A member is told of these under the booking alone (newerDocumentsOf): of a named document the Hub answers only to a run. */
+const BED_SLOTS: ReadonlySet<string> = new Set([...DOCUMENT_SLOTS, 'inventory']);
+/** `documents`: revisions of the rules of the executor and of the configuration of the environment that are newer than those the round is bound to. They change nothing of what is finished, and are taken up when something is to be done under them. */
+export interface CompileInputs { schema: 'compile-inputs@1'; changed: Array<{ run: string; what: string }>; unknown: Array<{ run: string; what: string; reason?: string }>; documents?: NewerDocument[]; /** What people are told beside this, a line each. */ notes?: string[] }
 /**
  * Which runs a launch asks the Hub about, and what of each counts. A compile's own runs are the recomposition run and the plan run its state is at: all that
  * they sealed counts. A compile cut into scopes passes the runs of the scope that is next the same way, and asks about those of its first scope when that is
@@ -3676,7 +3695,7 @@ export function inputRuns(input: { open: unknown; state: unknown; index?: Schedu
 /**
  * Whether the runs of this folder's compile would seal the same inputs if they were opened now (decision 232). The Hub answers for each run
  * (/run-export/<run>/inputs); what counts for a compile is decided here: its workflow pack, its knowledge (one that is being read again has
- * changed originals), and every source but the bed's documents. What the Hub cannot tell, or a Hub that has no such answer, is unknown, not changed.
+ * changed originals), and every source but the documents of the devices, which are told apart (`documents`). What the Hub cannot tell, or a Hub that has no such answer, is unknown, not changed.
  * `openPath` and `statePath` are those of the work folder (scope 1); a compile cut into scopes answers for the scope that is next (inputRuns), and when
  * nothing has changed reads every delivered scope's plan run once more, so that a run the final step could not read is found now and not at the end.
  */
@@ -3706,7 +3725,13 @@ export async function compileInputs(input: { statePath: string; openPath: string
     const { devices } = answer, now = isRecord(devices) && Array.isArray(devices.now) ? devices.now.filter(isRecord) : [], said = unreadOf(answer);
     if (isRecord(devices) && devices.changed === null && underTest.length && underTest.every((label) => now.some((row) => row.label === label && typeof row.build === 'string' && row.build.trim()))) { if (said !== undefined) out.notes = [hostsUnread(said)]; }
     else tell('devices', devices);
-    for (const source of Array.isArray(answer.sources) ? answer.sources : []) if (isRecord(source) && typeof source.slot === 'string' && !KEPT_REVISIONS.has(source.slot)) tell(`source:${source.slot}`, source);
+    for (const source of Array.isArray(answer.sources) ? answer.sources : []) if (isRecord(source) && typeof source.slot === 'string' && !BED_SLOTS.has(source.slot)) tell(`source:${source.slot}`, source);
+  }
+  // Until 3.44.1 a compile kept the revisions it was opened with for good: on 2026-12-25 one was stopped, three facts were added to the rules of its executor, and the writer that was sent at the next start was not told them.
+  const round = index === null && isRecord(state) && Array.isArray(state.cases) ? await readJson(openFileOf(state as unknown as PipelineState)).catch(() => null) : null;
+  if (!out.changed.length && isRecord(round) && typeof round.booking === 'string') {
+    const documents = await newerDocumentsOf({ hub: input.hub, bearer: input.token, open: round }).catch(() => []);
+    if (documents.length) out.documents = documents;
   }
   // Whatever of this fails is the Hub's own error, said as it is: the compile cannot be assembled without these runs.
   if (!out.changed.length) for (const run of delivered) await getRetrying(`${origin}/run-export/${encodeURIComponent(run)}/run`, input.token, retry);
@@ -4132,10 +4157,11 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, a.waiting === undefined ? await reopen(state, open, a.refused, gates) : await takeUp(state, open, gates));
     }
     if (command === 'renew') {
-      const a = parseCliOptions(rest, { state: true, open: true, opened: false, recompose: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts renew --state <文件> --open <这一轮的 open-compile 文件> [--opened <这次编译最早的 open-compile 文件>] [--recompose yes] [--booking <test-bed 运行号> [--booking-acquired yes]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string | undefined>;
+      const a = parseCliOptions(rest, { state: true, open: true, opened: false, recompose: false, documents: false, booking: false, 'booking-acquired': false, hub: true, plumb: false }, "pipeline.ts renew --state <文件> --open <这一轮的 open-compile 文件> [--opened <这次编译最早的 open-compile 文件>] [--recompose yes] [--documents yes] [--booking <test-bed 运行号> [--booking-acquired yes]] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string | undefined>;
       if (a.recompose !== undefined && a.recompose !== 'yes') throw new CallFailure('invalid_parameters', `--recompose 收到 ${a.recompose.slice(0, 40)}，只能写 yes`, '写 --recompose yes，或不写这个选项');
+      if (a.documents !== undefined && a.documents !== 'yes') throw new CallFailure('invalid_parameters', `--documents 收到 ${a.documents.slice(0, 40)}，只能写 yes`, '写 --documents yes，或不写这个选项');
       const { state, gates } = await serviceState(a as Record<string, string>);
-      return reply(a.state!, state, await renew(state, (await readJson(a.open!)) as Record<string, unknown>, { ...(a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}), ...(a.recompose ? { recompose: true } : {}), ...(a.opened ? { opened: a.opened } : {}) }, gates));
+      return reply(a.state!, state, await renew(state, (await readJson(a.open!)) as Record<string, unknown>, { ...(a.booking ? { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes' } : {}), ...(a.recompose ? { recompose: true } : {}), ...(a.documents ? { documents: true } : {}), ...(a.opened ? { opened: a.opened } : {}) }, gates));
     }
     if (command === 'position') {
       const a = parseCliOptions(rest, { state: true, open: true, 'recompose-run': false, 'plan-run': false, scope: false, autoid: false, exclude: false, batch: false }, 'pipeline.ts position --state <文件> --open <open-compile 文件> [--recompose-run <目录>] [--plan-run <目录>] [--scope <范围文件>] [--autoid <autoid>] [--exclude <autoid,...>] [--batch <批号>]') as Record<string, string | undefined>;

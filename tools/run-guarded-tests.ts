@@ -105,9 +105,10 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-compile.test.ts': 1114,
   'tests/story/step-12-flow-analysis-width.test.ts': 540,
   'tests/story/step-12-flow-large.test.ts': 234,
-  // Not measured on the runner yet: 377 s on macOS, and 500 s beside another file on a busy one.
+  // Not measured on the runner yet: 377 s on macOS, and 500 s and 280 s beside another file on a busy one.
   'tests/story/step-12-flow-new-booking.test.ts': 377,
   'tests/story/step-12-flow-whole.test.ts': 500,
+  'tests/story/step-12-flow-new-rules.test.ts': 280,
   // Not measured on the runner yet: these two took nine tenths of the processor time of the republished pack (109 s there) on macOS.
   'tests/story/step-12-flow-new-commands.test.ts': 97,
   'tests/story/step-12-flow-on-devices.test.ts': 100,

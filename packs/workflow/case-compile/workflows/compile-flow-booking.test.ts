@@ -97,7 +97,7 @@ test('where other documents are registered for the devices since, the round take
   const writers = w.started.length, done = await w.run(again());
   assert.deepEqual([done.status, w.started.length - writers], ['done', 0], String(done.reason ?? ''));
   assert.deepEqual([opensOf(w)[0]!.includes('--booking ' + NEW), opensOf(w)[0]!.includes('--inventory')], [true, false], opensOf(w)[0]);
-  assert.ok(w.logs.some((line) => line.includes('测试环境的设备清单已更新：4 条写好的自动化用例沿用并重新检查')), w.logs.join('\n'));
+  assert.ok(w.logs.some((line) => line.includes('测试环境的规则或配置有了新版本：4 条写好的自动化用例沿用并重新检查')), w.logs.join('\n'));
 });
 
 test('where the new booking is over too, or cannot be asked about, the launch stops for that; as long as the booking of the round holds, that is the one the round goes on under', async () => {

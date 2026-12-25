@@ -1,6 +1,7 @@
 // Random compiles in which the user adds and takes back, at any moment, a line of scope.md: that the failure of a case is a defect of the device, or a decision on the case in any other words. Several steps read them, each
 // at a time of its own, and the stories that are written out hold only a few of the orders these can come in. The devices fail or come to no conclusion, the Hub judges plans wrong and loses sight of a run, the executor
-// turns a workbook down, audits send plans back, subagents bring no answer, writes are cut, a launch ends while the Hub has records, the booking runs out and the user books again, and the pack is published anew under a compile.
+// turns a workbook down, audits send plans back, subagents bring no answer, writes are cut, a launch ends while the Hub has records, the booking runs out and the user books again, the rules of the
+// executor are registered anew, and so is the pack, under a compile.
 // Each compile is drawn from its number: RANDOM_COMPILES="<number or first-last> ..." runs others than those that stand here.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -15,7 +16,7 @@ import { MAX_WHOLE_RUNS, type WholeRun } from '../functions/whole-run.ts';
 import { finalNotes } from '../tools/assemble-delivery.ts';
 
 interface Case { k: string; autoid: string; stage: string; excluded?: string; stop_kind?: string; hub_refused?: true; told?: string[]; device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number; defect_ruled?: string[]; ready_sha256?: string; batch?: number; part?: number; after_record?: { waits?: string }; record_accepted?: boolean; plan: { index: string } }
-interface Kept { cases?: Case[]; plan_run?: string; plan_dir?: string; volume?: { n: number; result?: string }; whole?: WholeRun; whole_aside?: string[] }
+interface Kept { cases?: Case[]; plan_run?: string; plan_dir?: string; open?: string; renewed?: number; volume?: { n: number; result?: string }; whole?: WholeRun; whole_aside?: string[] }
 const readJson = (path: string): any => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const kept = (): Kept => readJson('pipeline.json') ?? {};
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -111,7 +112,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   // The Hub and the devices. The Hub judges a plan alike each time, and one whose refusal the state holds is not handed in again under the same version of the pack: a refusal that comes while others are still written is
   // dealt with when its batch has its turn. The same plan runs three times at most without a conclusion.
   const judgedWrong = new Set<string>(), noVerdict = new Map<string, number>(), asksOfRun = new Map<string, number>(), lostNow = new Set<string>(), readBefore = new Set<string>(), planIn = new Map<string, string>();
-  const planOf = (k: string, plan: string): string => `${version} ${k} ${writerOf(plan)}`;
+  const planOf = (k: string, plan: string): string => `${version}.${kept().renewed ?? 0} ${k} ${writerOf(plan)}`;
   /** What the last run of each plan said of it, by the case and its writer. */
   const saidOf = new Map<string, string>();
 
@@ -121,8 +122,17 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   // In some compiles a booking runs out at any moment, and a launch that comes after that may be given another one. In some a launch ends while records are with the Hub, whose answer may lie in the folder then.
   const runsOut = of([0, 0, 0.01, 0.04], 'bookings run out'), over = new Set<string>(), cutAtHub = of([0, 0, 0.4], 'cut at the Hub'), atHub = new Set<string>();
   let booking = BOOKING, bookings = 1;
+  // In some the rules of the executor are registered anew, between two launches or when a workbook is handed in: with the numbers of another release, and now and then with a fact more. The Hub may send no workbook that is bound to those before.
+  const registers = of([0, 0, 0.1, 0.3], 'rules registered anew'), facts: string[] = [];
+  let release = 1, factsAtStart = 0;
+  const rules = () => ({ schema: 'runtime-contract@2', runtime: { runner_sha256: sha256(`release ${release}`), block_model: { facts: [...facts] } } });
+  function newRelease(...at: unknown[]): void {
+    if (launch > 6 || drawn('registers', ...at) >= registers) return;
+    release++; met.add('the rules of the executor are registered anew');
+    if (drawn('a fact', release) < 0.4) facts.push(`Fact ${release}.`);
+  }
   const w = await makeWorld({
-    cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true, over,
+    cases: n, batchSize: int(1, 3, 'batch'), meanwhile: true, over, documents: () => ({ contract: rules(), profile: { schema: 'runtime-profile@1' } }),
     // What a renewal took along goes on in several commands: a hand-in takes the time of one.
     takes: (tool) => (tool === 'open-compile.ts' ? 30_000 : tool === 'submit-records.ts' ? 25_000 : tool === 'check-plan.ts' ? 5_000 : 0),
     // Most often one workbook holds all cases; else it takes two, one would run too long, or no two fit into one.
@@ -155,13 +165,17 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       return found ? undefined : 'settled';
     },
     submitPlans: ({ run }) => { if (lostNow.has(run)) wrong.push(`the plans of ${run} are handed in again, and nobody knows what came of it`); return undefined; },
-    unsent: (asked) => { if (drawn('turned down', asked) >= turnedDown) return undefined; met.add('a workbook is turned down'); return { outcome: of(['target_rejected', 'proven_not_executed'] as const, 'how', asked) }; },
+    unsent: (asked) => {
+      const bound = readJson(join(kept().plan_dir!, 'sources', 'contract.json'));
+      if (JSON.stringify(bound) !== JSON.stringify(rules()) && drawn('not sent', asked) < 0.6) { met.add('a workbook that is bound to earlier rules is not sent'); return { fact: '合成：执行器报告的规则身份与绑定文档不一致', next_action: '合成' }; }
+      if (drawn('turned down', asked) >= turnedDown) return undefined; met.add('a workbook is turned down'); return { outcome: of(['target_rejected', 'proven_not_executed'] as const, 'how', asked) };
+    },
     says: (autoid) => (askedOf(caseOf(autoid)) === 'refused' ? REFUSED : undefined),
-    handedIn: (cases, run) => { look(); plansOf.set(run, handed); casesOf.set(run, [...cases]); if (kept().whole && kept().whole!.result === undefined) wholes.add(run); for (const c of kept().cases ?? []) if (cases.includes(c.autoid) && c.stage !== 'ready') wrong.push(`${c.k} is ${c.stage}${c.excluded ? ` (${c.excluded})` : ''} and goes to the devices`);
+    handedIn: (cases, run) => { newRelease('hand-in', run); look(); plansOf.set(run, handed); casesOf.set(run, [...cases]); if (kept().whole && kept().whole!.result === undefined) wholes.add(run); for (const c of kept().cases ?? []) if (cases.includes(c.autoid) && c.stage !== 'ready') wrong.push(`${c.k} is ${c.stage}${c.excluded ? ` (${c.excluded})` : ''} and goes to the devices`);
       // Where the devices have run all cases together and that was given up, it is not begun anew with the same cases and plans.
       const series = kept().whole;
       if (series?.n === 1 && series.result === undefined) {
-        const same = JSON.stringify([version, kept().cases!.flatMap((c) => (c.stage === 'ready' ? [[c.k, c.ready_sha256]] : []))]), earlier = begun.get(same);
+        const same = JSON.stringify([version, kept().renewed, kept().cases!.flatMap((c) => (c.stage === 'ready' ? [[c.k, c.ready_sha256]] : []))]), earlier = begun.get(same);
         if (earlier && earlier.from !== series.from && readBefore.has(earlier.run)) wrong.push(`all cases run together again with the plans of ${earlier.run}, which was given up`);
         begun.set(same, { from: series.from, run });
       }
@@ -207,6 +221,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
         if (new Set(returns).size !== returns.length) wrong.push(`the writer of ${k} is given one run as two rounds: ${returns.join(', ')}`);
         if (held !== undefined && held !== is) wrong.push(`the writer of ${k} is told that the plan it has is ${held}, and by its runs it is ${is}`);
         if (held !== undefined) met.add(`a writer has a plan that is ${held}`);
+        const told = readJson(join(flagOf(args, '--run'), 'sources', 'contract.json')).runtime.block_model.facts.length;
+        if (told < factsAtStart) wrong.push(`the writer of ${k} is sent with ${told} of the ${factsAtStart} facts that the rules of the executor had when launch ${launch} began`);
       }
       if (tool === 'fidelity-plumb.ts') { const plans = flagOf(args, '--plans'); for (const name of readdirSync(plans)) if (name.endsWith('.json') && !readJson(join(plans, name))?.fidelity) writeFileSync(join(flagOf(args, '--briefs'), name.replace('.json', '.12345678.brief.json')), '{}'); return done({ ok: true }); }
       if (tool === 'fidelity-apply.ts') {
@@ -239,8 +255,9 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       counted.set('commands', (counted.get('commands') ?? 0) + 1);
       if (step === 'rebook') met.add('a round goes on under a new booking');
       if (step === 'resume' && words.includes('--meanwhile')) met.add('what a renewal took along goes on beside the subagents');
-      return step === 'inputs' ? { code: 0, output: JSON.stringify({ schema: 'compile-inputs@1', changed: readJson(join(kept().plan_dir ?? 'plan-run', 'run.json'))?.pack === `x@${version}` ? [] : [{ run: kept().plan_run, what: 'pack' }, ...(manuals(version) ? [{ run: kept().plan_run, what: 'knowledge' }] : [])], unknown: [] }) } : undefined;
+      return undefined;
     },
+    inputs: () => ({ changed: readJson(join(kept().plan_dir ?? 'plan-run', 'run.json'))?.pack === `x@${version}` ? [] : ['pack', ...(manuals(version) ? ['knowledge'] : [])] }),
   });
   globalThis.fetch = async (url) => { const body = w.exported(new URL(String(url)).pathname); return new Response(body ?? '{}', { status: body === undefined ? 404 : 200, headers: body === undefined ? {} : { 'content-digest': `sha-256=:${createHash('sha256').update(body).digest('base64')}:` } }); };
 
@@ -288,10 +305,11 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   const folder = process.cwd();
   let ended = '';
   for (let more = int(0, 2, 'launches after the end'); launch < 40;) {
-    if (launch) user('between', 0.5);
+    if (launch) { user('between', 0.5); newRelease('between', launch); }
     launch++; stoodAtStart.clear(); decidedAtStart.clear(); for (const { k, plain } of card) if (plain) decidedAtStart.set(k, decisionsOn(k)); else stoodAtStart.add(k);
     if (over.has(booking) && drawn('books again', launch) < 0.8) booking = 'run_01bookingbookingbooki' + String(++bookings).padStart(2, '0');
     const held = !over.has(booking);
+    factsAtStart = held ? facts.length : 0;
     cutAt(cuts[launch - 1] ?? 0);
     const said: Record<string, unknown> = await w.run(startArgs({ booking })).catch((error: Error) => ({ status: 'threw', reason: String(error.stack) }));
     const cut = power.off;
@@ -330,6 +348,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     if (c.stage === 'excluded' && leftForConflict(c.excluded) && askedOf(c.k) === 'refused' && version > 1) wrong.push(`${c.k} waits for a ruling, and the manual and the device both say that it is not supported`);
     if (c.excluded) met.add(`out: ${c.excluded}`);
   }
+  for (const [part, what] of [['有了新版本：', 'a compile goes on under newer rules'], ['只换了编号', 'a release that says nothing new']] as const) if (w.logs.some((line) => line.includes(part))) met.add(what);
   if (ended !== 'done') wrong.push(`after ${launch} launches: ${ended}`);
   if ((kept().cases ?? []).length !== n) wrong.push(`${(kept().cases ?? []).length} of ${n} cases are left in the state`);
   process.chdir('/'); rmSync(folder, { recursive: true, force: true });
@@ -347,5 +366,5 @@ test('whatever the user writes in scope.md of the failure of a case, and wheneve
   }
   assert.deepEqual(wrong, []);
   // Of numbers that someone asks for nothing is asked but that nothing is wrong.
-  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'all cases pass in one workbook', 'the run of all cases is given up', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a request', 'a writer has a plan that is silent', 'a case is out although the user has decided on it', 'the pack is published anew', 'the manuals are published anew', 'what a renewal took along goes on beside the subagents', 'a booking runs out', 'a round goes on under a new booking', 'a launch ends while records are with the Hub']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
+  if (process.env.RANDOM_COMPILES === undefined) for (const what of ['a case leaves for a ruling', 'a case goes on when its line is gone', 'a line for a case that passed', 'a line for a case that has not run', 'a line for a case that is not there', 'a line for a case that has one', 'a closing of an older version', `out: ${CLOSING.unsupported}`, 'the Hub judges a plan wrong', 'a run without a conclusion', 'the Hub loses sight of a run', 'all cases pass in one workbook', 'the run of all cases is given up', 'an administrator settles a run', 'a workbook is turned down', 'a case comes back by a decision or a new version', 'a case with a decision goes on', 'every case waits for a decision', 'the user answers a request', 'a writer has a plan that is silent', 'a case is out although the user has decided on it', 'the pack is published anew', 'the manuals are published anew', 'what a renewal took along goes on beside the subagents', 'a booking runs out', 'a round goes on under a new booking', 'a launch ends while records are with the Hub', 'the rules of the executor are registered anew', 'a compile goes on under newer rules', 'a release that says nothing new', 'a workbook that is bound to earlier rules is not sent']) assert.ok(met.has(what), `none of these compiles met this: ${what}; ${[...met].join(', ')}`);
 });

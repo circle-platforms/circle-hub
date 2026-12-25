@@ -108,7 +108,9 @@ export interface Options {
   /** The bookings that are over, by their runs: the Hub opens no plan run of a round under one of them, reads no device for it, and sends no workbook to the devices that was merged under it. */
   over?: ReadonlySet<string>;
   /** What the open tool finds of the booking of a launch for the round. By default the round's is over where the launch has another, unless `over` is given and does not name it, and the other one holds its devices with its build. */
-  booked?: (before: string, booking: string) => { over?: boolean; documents?: true } | Failure | undefined;
+  booked?: (before: string, booking: string) => { over?: boolean; documents?: true; refused?: { fact: string; next_action: string } } | Failure | undefined;
+  /** The rules of the executor and the configuration of the environment, by what they say, as they are registered now. A run is bound to those of its opening, or to the revisions that it is opened with. */
+  documents?: () => { contract: Record<string, unknown>; profile: Record<string, unknown> };
   /**
    * Batches go to the devices while others are still written, as they do where a writer takes minutes. The writers of the bench end at once, and what came first would be chance: without this a batch waits for the
    * end of the writing, and a test that sets it holds a writer back with `ends`.
@@ -168,7 +170,18 @@ export async function makeWorld(options: Options = {}) {
     return { batch: idx + 1, total: totalBatches, count: slice.length, cases: slice };
   });
   const estimated_minutes = Math.max(1, Math.ceil(count * 0.5));
-  const record = (extra: Record<string, unknown> = {}) => ({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, recompose_run: RECOMPOSE_RUN, recompose_record: REFERENCE, items: count, estimated_minutes, batches, ...DOCS, ...extra });
+  /** The documents as the Hub names them: each revision by the digest of its text. */
+  const texts = new Map<string, string>(), boundTo = new Map<string, Record<string, unknown>>();
+  const registered = (): Record<string, string> => Object.fromEntries(Object.entries(options.documents?.() ?? {}).map(([slot, value]) => { const text = JSON.stringify(value), name = DOCS[slot as 'contract' | 'profile'].split('@')[0] + '@' + createHash('sha256').update(text).digest('hex'); texts.set(name, text); return [slot, name]; }));
+  const openOf = (): string => (JSON.parse(readFileSync('pipeline.json', 'utf8')) as { open?: string }).open ?? 'open-compile.json';
+  /** Of a booking that is over the Hub names no documents. */
+  const newerThan = (openFile: string, booking?: string) => { const open = JSON.parse(readFileSync(openFile, 'utf8')) as Record<string, unknown>; return options.over?.has(booking ?? String(open.booking)) ? [] : Object.entries(registered()).flatMap(([slot, document]) => (open[slot] === document ? [] : [{ slot, document }])); };
+  const record = (extra: Record<string, unknown> = {}, args: readonly string[] = []) => {
+    const named = Object.fromEntries(Object.keys(DOCS).flatMap((slot) => (args.includes('--' + slot) ? [[slot, at([...args], '--' + slot)]] : [])));
+    const made: Record<string, unknown> = { schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, recompose_run: RECOMPOSE_RUN, recompose_record: REFERENCE, items: count, estimated_minutes, batches, ...DOCS, ...registered(), ...named, ...extra };
+    boundTo.set(String(made.plan_run), made);
+    return made;
+  };
   const writeJson = async (path: string, value: unknown) => { await mkdir(join(path, '..'), { recursive: true }); await writeFile(path, JSON.stringify(value)); };
   const lroOut = (name: string, done: boolean, meta: Record<string, unknown>, key: 'response' | 'error', body: Record<string, unknown>) => JSON.stringify({ name, done, metadata: meta, [key]: body });
 
@@ -193,13 +206,14 @@ export async function makeWorld(options: Options = {}) {
       await writeJson(join(out, 'sources', 'profile.json'), { ...(options.cleanupProbe.bed ? { bed: options.cleanupProbe.bed } : {}), seats: [{ object: 'dut0', device: options.cleanupProbe.device }] });
       await writeJson(join(out, 'sources', 'contract.json'), { cleanup: { objects: ['dut0'], rules: [{ prefixes: ['widget'], line: 1, probe: { command: options.cleanupProbe.command, reference: 'tree:' + 'a'.repeat(64) + '/commands/show', read_only: true } }] } });
     }
+    if (kind === 'plan' && options.documents) for (const slot of ['contract', 'profile']) await writeJson(join(out, 'sources', slot + '.json'), JSON.parse(texts.get(String(boundTo.get(run)?.[slot]))!));
     if (options.quoted) { await mkdir(join(out, 'knowledge'), { recursive: true }); await writeFile(join(out, 'knowledge', 'nodes.jsonl'), nodesOf(run)); }
     const specification = options.quoted?.specification;
     if (specification !== undefined && kind === 'recompose') {
       await mkdir(join(out, 'sources'), { recursive: true }); await writeFile(join(out, 'sources', 'evidence'), specification);
       await writeJson(join(out, 'references.json'), { run_reference: REFERENCE }); await writeJson(join(out, 'sources.json'), [{ slot: 'evidence', reference: specificationOf(specification), file: 'sources/evidence', media_type: 'text/markdown' }]);
     } else if (kind === 'plan' && (specification !== undefined || options.rules)) await writeJson(join(out, 'sources.json'), [...(specification === undefined ? [] : [{ slot: 'recomposition_run', reference: REFERENCE, file: null }]), ...(options.rules ? [{ slot: 'contract', reference: 'src:' + options.rules(out), file: null, sha256: options.rules(out) }] : [])]);
-    await writeJson(join(out, 'run.json'), { run, ...(options.pack ? { pack: options.pack() } : {}), ...(options.bound && kind === 'plan' ? { groups: [options.bound()] } : {}), ...(options.quoted ? { root: options.quoted.root } : {}), sources: Object.entries(DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] })) });
+    await writeJson(join(out, 'run.json'), { run, ...(options.pack ? { pack: options.pack() } : {}), ...(options.bound && kind === 'plan' ? { groups: [options.bound()] } : {}), ...(options.quoted ? { root: options.quoted.root } : options.documents ? { root: 'a'.repeat(64) } : {}), sources: Object.entries(DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] })) });
   };
 
   const recordsAnswer = ok('合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: Array.from({ length: count }, (_, n) => ({ item: 'n/r' + indexOf(n), requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
@@ -214,13 +228,14 @@ export async function makeWorld(options: Options = {}) {
     if (tool === 'round-booking.ts') {
       const before = String((JSON.parse(readFileSync(word('--open'), 'utf8')) as { booking: string }).booking), given = word('--booking'), found = options.booked?.(before, given);
       const failure = found !== undefined && 'kind' in found ? found : options.over?.has(before) && options.over.has(given) ? OVER : undefined;
-      return failure === undefined ? ok(JSON.stringify({ schema: 'round-booking@1', over: options.over?.has(before) ?? given !== before, ...found })) : { code: SYSEXITS.EX_DATAERR, stdout: '', stderr: '合成：这次启动给的预订不能用', failure };
+      const over = options.over?.has(before) ?? given !== before, newer = newerThan(word('--open'), over ? given : before);
+      return failure === undefined ? ok(JSON.stringify({ schema: 'round-booking@1', over, ...(newer.length ? { newer } : {}), ...found })) : { code: SYSEXITS.EX_DATAERR, stdout: '', stderr: '合成：这次启动给的预订不能用', failure };
     }
     if (tool === 'open-compile.ts') {
       if (options.over?.has(word('--booking'))) return { code: SYSEXITS.EX_DATAERR, stdout: '', stderr: '合成：这次预订没有当前账户持有的有效租约', failure: OVER };
       opens++;
       const planRun = planRunOf(opens, digits);
-      await writeJson(word('--out'), record({ booking: word('--booking'), ...(args.includes('--booking-acquired') ? { booking_acquired: true } : {}), builds_unread: options.unread?.(), plan_run: planRun, plan_record: 'rec:' + 'b'.repeat(64), ...(args.includes('--recompose-run') ? { recompose_run: word('--recompose-run'), recompose_record: word('--recompose-record') } : { recompose_run: renewedRecomposeRunOf(opens) }), ...(args.includes('--whole') ? { batches: [{ batch: 1, total: 1, count, cases: allAutoids }] } : {}), ...(args.includes('--autoid') ? { autoid: word('--autoid') } : {}), ...(args.includes('--judge') ? { judge: word('--judge') } : {}), ...(args.includes('--exclude') ? { exclude: word('--exclude').split(',') } : {}) }));
+      await writeJson(word('--out'), record({ booking: word('--booking'), ...(args.includes('--booking-acquired') ? { booking_acquired: true } : {}), builds_unread: options.unread?.(), plan_run: planRun, plan_record: 'rec:' + 'b'.repeat(64), ...(args.includes('--recompose-run') ? { recompose_run: word('--recompose-run'), recompose_record: word('--recompose-record') } : { recompose_run: renewedRecomposeRunOf(opens) }), ...(args.includes('--whole') ? { batches: [{ batch: 1, total: 1, count, cases: allAutoids }] } : {}), ...(args.includes('--autoid') ? { autoid: word('--autoid') } : {}), ...(args.includes('--judge') ? { judge: word('--judge') } : {}), ...(args.includes('--exclude') ? { exclude: word('--exclude').split(',') } : {}) }, args));
       return ok('就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRun + '，共 ' + count + ' 条用例');
     }
     if (tool === 'download-run.ts') { await downloadRun(word('--out'), word('--run'), skill === 'recompose' ? 'recompose' : 'plan'); return ok(); }
@@ -271,7 +286,7 @@ export async function makeWorld(options: Options = {}) {
         if (said.fails !== undefined) return { code: SYSEXITS.EX_UNAVAILABLE, output: said.fails };
         // Asked of the plan run that the state is at, as the tool does: a run that a renewal opened and did not keep is none of the compile's.
         const at = existsSync('pipeline.json') ? (JSON.parse(readFileSync('pipeline.json', 'utf8')) as { plan_run: string }).plan_run : planRunOf(opens, digits), rows = (list: string[] | undefined) => (list ?? []).map((what) => ({ run: at, what }));
-        return { code: 0, output: JSON.stringify({ schema: 'compile-inputs@1', changed: rows(said.changed), unknown: rows(said.unknown) }) };
+        return { code: 0, output: JSON.stringify({ schema: 'compile-inputs@1', changed: rows(said.changed), unknown: rows(said.unknown), ...(existsSync('pipeline.json') && !said.changed?.length && newerThan(openOf()).length ? { documents: newerThan(openOf()) } : {}) }) };
       }
       if (tool === 'pipeline.ts') {
         const said = await capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now));

@@ -150,10 +150,11 @@ const CAME = {
   nothing_to_compile: (f) => '没有需要继续编译的用例：' + [...(f.ruled ? [f.ruled + ' 条您已认定是设备的缺陷'] : []), ...(f.unsupported ? [f.unsupported + ' 条设备不支持，手册或规格书也这样写明'] : []), ...(f.lacking ? [f.lacking + ' 条要等执行器有需要的检查'] : []),
     ...(f.undecided ? [f.undecided + ' 条等您决定'] : [])].join('，'),
   same_manuals: () => '手册和命令树没有变化，继续原来的编译',
+  same_documents: () => '测试环境的规则和配置只换了编号，内容没有变化，继续原来的编译',
   rebooked: () => '原来的测试环境预订已经到期或者释放，改用新的预订',
   renewed: (f) => (f.recompose
     ? '手册、命令树或用例重组工作流已更新：' + (f.taken ?? 0) + ' 条用例沿用重组结果并重新检查，其中 ' + (f.plans ?? 0) + ' 条的自动化用例也沿用' + (f.recomposed_again ? '；' + f.recomposed_again + ' 条重新做用例重组' : '')
-    : (f.environment ? '测试环境的设备清单已更新：' : '编译工作流已更新：') + (f.carried ?? 0) + ' 条写好的自动化用例沿用' + (f.audited_again && f.audited_again === f.carried ? '，重新检查和审核' : '并重新检查' + (f.audited_again ? '，其中 ' + f.audited_again + ' 条重新审核' : '')))
+    : (f.documents ? '测试环境的' + (f.documents.map((slot) => DOCUMENTS[slot]).join('、') || '规则或配置') + '有了新版本：' : '编译工作流已更新：') + (f.carried ?? 0) + ' 条写好的自动化用例沿用' + (f.audited_again && f.audited_again === f.carried ? '，重新检查和审核' : '并重新检查' + (f.audited_again ? '，其中 ' + f.audited_again + ' 条重新审核' : '')))
     + (f.passed_before ? '；' + (f.recompose ? f.passed_before + ' 条以前' : f.passed_before === f.carried ? '以前都' : '其中 ' + f.passed_before + ' 条以前') + '已经通过，交付前再执行一次' : '') + (f.back ? '；以前停下或没有放进编译的 ' + f.back + ' 条重新加入' : '') + (f.corrected ? '，其中' + some(f.corrected) + ' 引用的手册原文已经改了，不再等决定' : '')
     + (f.checks_now ? '，其中' + some(f.checks_now) + ' 需要的检查执行器现在有了' : '') + (f.withdrawn ? '，其中' + some(f.withdrawn) + ' 您不再认定是设备的缺陷' : '') + (f.undecided ? '；' + f.undecided.n + ' 条等作者或您决定，不再编写（' + some(f.undecided) + '）' : '')
     + (f.unsupported ? '；' + f.unsupported.n + ' 条设备不支持，手册或规格书也这样写明，不再编写（' + some(f.unsupported) + '）' : '') + (f.ruled ? '；' + f.ruled.n + ' 条您已认定是设备的缺陷，不再重新编写（' + some(f.ruled) + '）' : '')
@@ -1011,9 +1012,11 @@ const setAsideWords = () => 'set-aside --state ' + q(root.state) + ' --open ' + 
 // Decision 232. A compile is made from what its runs sealed when they were opened: the mind map and the specification as they read then, the manuals and the command tree of the
 // build, the product pack and the workflow pack. A launch that finds a compile in the work folder asks the Hub, once, whether a run opened now would seal the same. Where a workflow
 // pack, the manuals or the command tree are other ones, the compile goes on and is judged again case by case (renew); where the mind map, the specification, the build or the scope is
-// another, it is set aside whole and this launch compiles from the start. What the Hub cannot tell now is not taken for changed: the compile goes on. The bed's documents are not
-// asked about: a compile keeps the revisions it was opened with.
-const INPUT_WORDS = { pack: '编译工作流', knowledge: '手册和命令树', inventory: '设备清单', subject: '脑图', build: '构建', scope: '用例范围', devices: '设备上的构建', evidence: '规格书' }
+// another, it is set aside whole and this launch compiles from the start. What the Hub cannot tell now is not taken for changed: the compile goes on. Newer rules of the executor, or
+// another configuration of the environment, are taken up when something is to be done under them (route_round).
+/** The documents that are registered for the devices of a test environment, in the words of a sentence that names the environment. */
+const DOCUMENTS = { contract: '执行器规则', profile: '配置', inventory: '设备清单' }
+const INPUT_WORDS = { pack: '编译工作流', knowledge: '手册和命令树', contract: '执行器规则', profile: '测试环境配置', inventory: '设备清单', subject: '脑图', build: '构建', scope: '用例范围', devices: '设备上的构建', evidence: '规格书' }
 // One build is written with dots or with underscores, in either case: the Hub takes them for the same name.
 const sameBuild = (a, b) => String(a).toLowerCase().replace(/_/g, '.') === String(b).toLowerCase().replace(/_/g, '.')
 const changedWords = (g) => [...new Set(g.changed.map((c) => inputWord(c.what)))].join('、')
@@ -1025,9 +1028,15 @@ async function inputsNow() {
   return { changed: [], unknown: [{ what: 'hub', reason: clip(firstLine(ran.output) || '检查工具没有给出结果（退出码 ' + ran.code + '）', 200) }] }
 }
 
-/** What the booking of this launch is to the round (tools/open-compile.ts, roundBooking), which may have another: null as long as that of the round holds; else whether the round needs new runs for it (`documents`), or why it cannot go on under it (`stop`). */
-async function bookingNow(round) {
-  try { const found = await pipeline('booking --open ' + q(round.open) + ' --booking ' + q(ctx.booking ?? round.booking) + ' ' + HUB + ' ' + ONE(), '正在检查测试环境的预订'); return found.over ? found : null }
+/** What the booking of this launch is to the round (tools/open-compile.ts, roundBooking), which may have another: null as long as that of the round holds; else whether the round needs new runs for it (`documents`), or why it cannot go on under it (`stop`).
+    `unsent`: a workbook of the round did not reach the devices. Then it counts too which newer documents the Hub has for them, and why it has none for the booking. */
+async function bookingNow(round, unsent = false) {
+  try {
+    const found = await pipeline('booking --open ' + q(round.open) + ' --booking ' + q(ctx.booking ?? round.booking) + ' ' + HUB + ' ' + ONE(), '正在检查测试环境的预订')
+    if (found.over || unsent && found.newer) return found
+    // The Hub writes this fact, and what to do about it, for people.
+    return unsent && found.refused ? { stop: stopOf('not_sent', { facts: { tries: 0, why: found.refused.fact, todo: found.refused.next_action }, detail: 'The Hub has no documents for the devices of the booking ' + round.booking + ' and sends them no workbook. ' + clip(found.refused.fact, 600) }) } : null
+  }
   // A Hub that did not answer has said nothing of the bookings. The round goes on as it is, and what needs the devices meets the Hub again.
   catch (error) { if (!(error instanceof Stop)) throw error; return ['hub_silent', 'hub_failed', 'not_run', 'timed_out'].includes(error.result.kind) ? null : { stop: error } }
 }
@@ -1036,7 +1045,7 @@ async function compile() {
   if (ctx.stop) return stopCompile()
   phase('创建运行')
   begin('正在检查工作目录里已有的进度')
-  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, goesOn: false, along: 0, changed: [], resumeJudge: [], waitingAsked: false, takenUp: new Set(), booking: null, unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 } }
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, goesOn: false, along: 0, changed: [], resumeJudge: [], waitingAsked: false, takenUp: new Set(), booking: null, newer: [], compare: false, unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 } }
   /** The folder of the plans of a merge: the one it was begun with, or a new one with the plans that are ready now. `meanwhile`: others are still written. */
   async function plansFor(g, s, meanwhile = false) {
     const resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
@@ -1139,6 +1148,7 @@ async function compile() {
         const asked = named.length ? { changed: named.map((what) => ({ what })), unknown: [] } : await inputsNow()
         // The Hub reads the devices of the booking that is over. Those of the new one have just been read.
         if (g.booking) for (const kind of ['changed', 'unknown']) asked[kind] = asked[kind].filter((one) => one.what !== 'devices')
+        g.newer = asked.documents ?? []
         // A workflow pack or the manuals published again end no compile: what the folder holds is kept and judged again under them, case by case (renew). Any other
         // changed input is another compile. One cut into scopes keeps its recomposition: its later scopes follow the first.
         if (asked.changed.length) { g.changed = asked.changed; return { event: g.pos.state && asked.changed.every((c) => c.what === 'pack' && c.run === g.pos.state.plan_run || !ctx.part && (c.what === 'pack' || c.what === 'knowledge')) ? 'pack_changed' : 'inputs_changed' } }
@@ -1165,14 +1175,14 @@ async function compile() {
     async set_aside(g) {
       await pipeline(setAsideWords(), '正在收起上一次的编译')
       over(changedWords(g) + '已更新，从头重新编译；上一次编译的文件都留着', 'step')
-      ctx = root; g.cp = emptyCheckpoint(); g.dirty = false; g.lastMark = ''; g.booking = null
+      ctx = root; g.cp = emptyCheckpoint(); g.dirty = false; g.lastMark = ''; g.booking = null; g.newer = []
       return { event: 'next' }
     },
     // Decision 261: the compile goes on under the pack that is installed now. A plan run is opened anew, every plan that was ready is carried into it
     // and the Hub judges it again; what the pack before had stopped or left out is taken in again. Where the manuals, the command tree or the recomposition
     // pack are new, a recomposition run is opened too and the records are handed in again; only a case whose manual texts changed is recomposed anew.
     async renew(g) {
-      g.booking = null
+      g.booking = null; g.newer = []
       // A batch that went to the devices has up to half an hour of their time in it: while its job is at work it is waited for, as in any round, and what it brought is taken along like the rest of the round.
       // A job that came to nothing, never reached a device or cannot be read holds the renewal up no longer: one that could not be read once kept a compile from ever going on (decision 236).
       const at = g.pos.state, sent = at.merge.run ?? at.merge.started
@@ -1189,17 +1199,18 @@ async function compile() {
         }
         g.pos = await readPosition()
       }
-      const s = g.pos.state, recorded = (g.pos.opened.record ?? {}).booking, recompose = g.changed.some((c) => c.what !== 'inventory' && (c.what !== 'pack' || c.run !== s.plan_run))
+      const s = g.pos.state, recorded = (g.pos.opened.record ?? {}).booking, recompose = g.changed.some((c) => !Object.hasOwn(DOCUMENTS, c.what) && (c.what !== 'pack' || c.run !== s.plan_run)), documents = g.changed.every((c) => c.what === 'contract' || c.what === 'profile')
       // The failures of the round that is back, whole or in part, are analysed first, as a rework would have done: their writers are given what the analysis kept.
       const todo = [...s.returns.rows, ...(s.returns.so_far ?? [])].filter((r) => r.failed && r.output && !s.notes.have.includes(r.index))
       if (todo.length) await analyze(g, s, todo)
       now('step', DOING.renew(g)); g.rewriting = false
-      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), '--opened ' + q(ctx.open), ...(recompose ? ['--recompose yes'] : []), ...launchBooking(recorded)].join(' '), ALONG + '（' + s.counts.cases + ' 条）', s.judge, opening)
+      const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), '--opened ' + q(ctx.open), ...(recompose ? ['--recompose yes'] : []), ...(documents ? (g.compare ? ['--documents yes'] : []) : launchBooking(recorded))].join(' '), ALONG + '（' + s.counts.cases + ' 条）', s.judge, opening)
       sayCame(renewed)
       g.along = renewed.to_check ?? 0
+      g.lastMark = ''
       if (renewed.kept) return { event: 'next' }
       g.cp = emptyCheckpoint()
-      g.dirty = true; g.lastMark = ''
+      g.dirty = true
       return { event: 'next' }
     },
     async open_compile(g) { await openCompile(); begun = true; g.cp.idempotency[idemKey('compile', 'open_compile', '1')] = ctx.open; g.dirty = true; return { event: 'opened' } },
@@ -1212,21 +1223,25 @@ async function compile() {
       g.cp.idempotency[idemKey(r.plan_run, 'init', '1')] = ctx.state; g.dirty = true; return { event: 'initialized' }
     },
     async route_round(g) {
-      const next = await dueNow(g), { returns } = g.pos.state
+      const next = await dueNow(g), s = g.pos.state, unsent = s.returns.unsent || s.returns.rows.some((r) => r.verdict === 'not_dispatched')
       if (WITHOUT_BOOKING.has(next.event)) return next
-      // A workbook that did not reach the devices may have had no booking any more. That does not pass, so it is asked before the plans go in again, and before the cases of a batch leave for it.
-      if (g.booking === null && (returns.unsent || returns.rows.some((r) => r.verdict === 'not_dispatched'))) g.booking = await bookingNow(g.pos.state)
-      if (g.booking === null) return next
+      // A workbook that did not reach the devices may have had no booking any more, or was bound to documents that the Hub does not take any more. Neither passes, so it is asked before the plans go in again, and before the cases of a batch leave for it.
+      if (g.booking === null && unsent) g.booking = await bookingNow(s, true)
+      if (g.booking?.stop) { atStep = next.event; throw g.booking.stop }
       // The booking of the round is over. What needs none was done first: the results of a run that is out are fetched, and a compile with nothing left to run is delivered.
-      if (g.booking.stop) { atStep = next.event; throw g.booking.stop }
-      if (!g.booking.documents) return { event: 'rebook' }
-      g.changed = [{ what: 'inventory' }]
+      if (g.booking?.over && !g.booking.documents) return { event: 'rebook' }
+      if (g.booking?.over) { g.changed = [{ what: 'inventory' }]; return { event: 'pack_changed' } }
+      // The rules of the executor or the configuration of the environment were registered anew: the compile goes on under them, as under a newer pack. At a start that is done where they say something new; the Hub names no reason that a program could read
+      // where it does not send a workbook, so after that any newer revision is taken up.
+      const newer = unsent ? g.booking?.newer ?? [] : g.newer.filter((one) => !(s.same_documents ?? []).includes(one.document))
+      if (!newer.length) return next
+      g.changed = newer.map((one) => ({ what: one.slot })); g.compare = !unsent
       return { event: 'pack_changed' }
     },
     async rebook(g) {
       const s = g.pos.state
       sayCame(await pipeline(['rebook --state ' + q(ctx.state), '--open ' + q(s.open), ...launchBooking(undefined), ...(ctx.installRun === undefined ? [] : ['--install-run ' + q(ctx.installRun)])].join(' '), '正在改用新的测试环境预订'))
-      g.booking = null
+      g.newer = g.booking?.newer ?? []; g.booking = null
       return { event: 'next' }
     },
     async write_cases(g) {
@@ -1403,7 +1418,7 @@ async function compile() {
       }
       if (!ctx.part) return { terminal: said(result) }
       await pipeline('finish-scope --state ' + q(ctx.state) + ' --open ' + q(root.open) + (empty ? '' : ' --out ' + q(s.delivery.dir) + ' --result ' + q(result.receipt)), '正在登记这个编译范围的交付')
-      g.cpSynced = false; g.dirty = false; g.lastMark = ''; g.lastUnsent = null; g.waitingAsked = false; g.takenUp = new Set(); g.booking = null
+      g.cpSynced = false; g.dirty = false; g.lastMark = ''; g.lastUnsent = null; g.waitingAsked = false; g.takenUp = new Set(); g.booking = null; g.newer = []
       return { event: 'next' }
     },
   }

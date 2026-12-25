@@ -174,8 +174,15 @@ test('a round can go on under another booking where its own is over and the othe
   assert.deepEqual(asked, [BOOKING, BOOKING_B].map((run) => `list_task_packs ${run} case-compile`));
   // As long as the round's own booking holds, also one that the executor has left behind, nothing is asked about the other.
   asked.length = 0;
-  for (const answer of [said(here), said({ call_result: 'error', errors: [{ code: 'SOURCE_READ_FAILED', path: '/booking/run', message: '合成：旧修订' }] }, true)]) assert.deepEqual(await ask({ old: answer }), { schema: 'round-booking@1', over: false });
+  const behind = { code: 'SOURCE_READ_FAILED', path: '/booking/run', message: '合成：这次预订用的是旧修订', fix: '合成：请重新预订' };
+  assert.deepEqual(await ask({ old: said(here) }), { schema: 'round-booking@1', over: false });
+  assert.deepEqual(await ask({ old: said({ call_result: 'error', errors: [behind] }, true) }), { schema: 'round-booking@1', over: false, refused: { fact: behind.message, next_action: behind.fix } }, 'why the Hub has no documents for it is said in its words');
   assert.equal(asked.length, 2);
+  // The rules of the executor were registered anew since the round was opened, or both were.
+  const contract = BED_DOCS.contract.replace(/[0-9a-f]{64}$/, '8'.repeat(64)), profile = BED_DOCS.profile.replace(/[0-9a-f]{64}$/, '9'.repeat(64)), anew = (inputs: object) => said({ ...here, booking_documents: [{ ...bookingRow(), inputs: { ...bookingRow().inputs, ...inputs } }] });
+  assert.deepEqual(await ask({ old: anew({ contract }) }), { schema: 'round-booking@1', over: false, newer: [{ slot: 'contract', document: contract }] });
+  assert.deepEqual((await ask({ old: anew({ contract, profile }) })).newer, [{ slot: 'contract', document: contract }, { slot: 'profile', document: profile }]);
+  assert.deepEqual(await ask({ now: anew({ contract }) }), { schema: 'round-booking@1', over: true, newer: [{ slot: 'contract', document: contract }] }, 'those of the new booking are told where the round goes on under it as it is');
   // Other documents for these devices, by revision for the list of devices and by name for the two others, whose later revisions a compile does not take up.
   const documents = (manifest: string, contract = BED_DOCS.contract) => said({ ...here, booking_documents: [{ ...bookingRow(), manifest, inputs: { ...bookingRow().inputs, contract } }] });
   for (const [open, documentsOther] of [[{ inventory: BED_DOCS.inventory.replace(/3{64}$/, '4'.repeat(64)) }, true], [{ contract: 'doc:doc:other-contract@' + '2'.repeat(64) }, true], [{ profile: BED_DOCS.profile.replace(/[0-9a-f]{64}$/, '9'.repeat(64)) }, undefined]] as const) assert.equal((await ask({ open })).documents, documentsOther, JSON.stringify(open));

@@ -555,6 +555,8 @@ export interface CompileBed {
   openByTool(options: { cases: CaseSpec[]; booking: string; as?: TestUser; spec?: unknown; /** A work folder that held a compile before; a new one is made when none is given. */ folder?: string; /** Names no build, as a member who says only "compile this" does: the tool finds it out. */ noBuild?: boolean }): Promise<OpenedByTool>;
   /** The specification as the manual store serves it from now on (the original text when none is given). */
   rewriteSpec(body?: string): void;
+  /** The administrator registers the rules of the bed's executor anew, as after a release of it: `release` is the digest that the rules name as their source, `facts` what they say that the executor does by itself. */
+  newRules(release: string, facts?: string[]): Promise<void>;
   /**
    * The command tree of the product's build gets a newer revision on the build site (one more command, nothing a case uses) and the
    * administrator's sync reads it: the build has another knowledge root from now on. Gives the root before and the root after.
@@ -1134,6 +1136,13 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
         return { ...ran, folder, record: written === null ? null : (JSON.parse(written) as OpenedByTool['record']) };
       },
       rewriteSpec(body) { specFiles[SPEC_PAGE.path] = body ?? SPEC_PAGE.body; },
+      async newRules(release, facts) {
+        const rules = structuredClone(contractDoc);
+        rules.effects.effect_0.source = rules.effects.effect_0.source.replace(/[0-9a-f]{64}/, release);
+        if (facts !== undefined) Object.assign(rules.runtime, { block_model: { facts } });
+        rules.contract_sha256 = runtimeDigest(rules);
+        await hub.hub.docs.put(admin.principal, 'runner-contract', bytes(rules), { fileName: 'runner-contract.json' });
+      },
       async newerReference() {
         const before = await rootNow();
         revisions += 1;

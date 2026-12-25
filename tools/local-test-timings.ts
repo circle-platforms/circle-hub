@@ -20,9 +20,10 @@ export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
   // The two stories of a command tree that changes under a compile, measured one by one on a busy macOS machine (2026-12-23).
   'tests/story/step-12-flow-new-commands.test.ts': 236,
   'tests/story/step-12-flow-on-devices.test.ts': 219.819699,
-  // The stories of the run of all cases and of a new booking under a round, each beside one other file on a busy macOS machine (2026-12-25).
+  // The stories of the run of all cases, of a new booking under a round and of newer rules of the executor, each beside one other file on a busy macOS machine (2026-12-25).
   'tests/story/step-12-flow-whole.test.ts': 500,
   'tests/story/step-12-flow-new-booking.test.ts': 475,
+  'tests/story/step-12-flow-new-rules.test.ts': 280,
   // Scope workflows, judge recovery and intervention stories measured on macOS, 2026-12-20 to 21.
   'tests/story/step-12-flow-no-retry.test.ts': 87.135213,
   'tests/story/step-12-flow-redispatch.test.ts': 1482.755255,

@@ -98,6 +98,14 @@
       "type": "text"
     },
     {
+      "name": "documents",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "model",
       "required": false,
       "kind": "string",
