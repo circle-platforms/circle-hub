@@ -354,8 +354,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "576e8af93eb04dea21053ba9512d616b0e46c6f8956dee45d9122b5c4c6e2367",
-      "size": 104878
+      "sha256": "63770d3f090367bfb228362edf068b0cbc6593a7b8ba3b7854eb7908083e316e",
+      "size": 105518
     },
     {
       "path": "functions/device-defect.ts",

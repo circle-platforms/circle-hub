@@ -48,6 +48,15 @@ test('a closing that somebody wrote himself is reported by his words, and with w
   assert.ok(deliveryReport(report([{ ...byHand, defect: DEFECT }])).includes('- 原因：后端显示的流数不对。\n- 测试用例的预期结果：窗口打开后状态为 up\n'));
 });
 
+// In the report of a real delivery of 2026-12-25 the lines of the executor filled the place that the answer of the device was to have.
+test('of the lines that an analysis names in a log people are shown what the device printed, without the time and the lines of the executor', () => {
+  const at = (line: string): string => `2026-12-25 08:00:00 ${line}`, actual = ['192.0.2.70 - sends command in enable: show widget', '#### Fail Num 1: fail to find state up in : ', 'show widget', 'widget is on', 'state down', 'DUT#'].map(at).join('\n');
+  const finding = { ...DEFECT, actual, in_force: at('widget is on') }, input = report([outcome('b', 'failed', { closing: 'device_defect', defect: finding })]), note = { judged: '合成', remedy: '合成', attribution: 'target_side' as const, defect_candidate: finding };
+  assert.ok(deliveryReport(input).includes('- 设备的输出：\n\n  ```text\n  widget is on\n  state down\n  ```\n- 证明功能起了作用的输出：\n\n  ```text\n  widget is on\n  ```\n'), deliveryReport(input));
+  assert.equal((caseRecord(input, input.assembly.cases[0]!).device_defect as DeviceDefect).actual, actual, 'delivery.json has the lines as they stand in the log');
+  assert.ok(deliveryReport(report([outcome('b', 'failed', { closing: 'authoring_failure' })], { notes: { cases: { b: note } } })).includes('设备的输出是“widget is on state down”。'));
+});
+
 // The user asked on 2026-12-25 that no working notes of a model stand in what is delivered.
 test('what a model wrote for people stands in the report only without words of the compile, unless they are the author\'s own', () => {
   const one = outcome('b', 'failed', { closing: 'device_defect', defect: { ...DEFECT, repro: '重新执行合成脚本。' } }), said = report([one]);

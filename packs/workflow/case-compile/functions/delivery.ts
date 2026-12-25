@@ -10,6 +10,7 @@ import { numberCheck, type NumberCheck } from './number-check.ts';
 import type { LaterRead } from './repeat-log.ts';
 import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, plainSentence, readableSentence, RECORDED_CAUSE, UNKNOWN_CAUSE, UNSHOWN } from './root-cause.ts';
 import { ownWordsOf } from './own-words.ts';
+import { lineSaid, printedLines } from './failure-packet.ts';
 import type { DeliveryDisposition, EffectOutcome } from '../../../../contracts/generated/vocabulary.ts';
 import { labelOf, isAttribution, isVerdict, type Attribution, type Verdict } from './generated/vocabulary.ts';
 import { FIDELITY_MAX_EST_TOKENS } from './generated/skills/case-fidelity/fidelity-audit/render.ts';
@@ -741,11 +742,16 @@ export const planRunsSaid = ({ runs, failed }: Pick<DeviceDefect, 'runs' | 'fail
 const countedSaid = (input: ReportInput, autoid: string): string => ((one) => (one && one.runs > 1 ? `同一份自动化用例执行了 ${one.runs} 次，其中 ${one.failed} 次在这一处没有通过。` : ''))(input.counted?.[autoid]);
 /** Why the plan of a case that was closed before did not run again. */
 const notAgainSaid = (input: ReportInput, autoid: string): string => (input.not_again?.[autoid] ? `继续编译时，这一条没能用原来的自动化用例再执行一次（${input.not_again[autoid]}），所以还是以前的结论。` : '');
+/** What a device or a test host printed of a quote. An analysis names lines of an output file, and in the log of a run the lines of the executor stand between them: its steps, the commands and the results of the checks. */
+function printedOf(quote: string): string {
+  const printed = printedLines('log.txt', quote), lines = quote.split(/\r\n|\n|\r/).flatMap((line, n) => (printed[n] ? [lineSaid(line)] : []));
+  return lines.some((line) => line.trim() !== '') ? lines.join('\n').replace(/^\n+|\n+$/g, '') : quote;
+}
 /** Of the cases that ended without a solution although an analysis laid the failure on the device: what the author expects and what came back. That this shows no defect is their cause in the table (UNSHOWN). */
 function unshownLines(input: ReportInput, rows: readonly Unpassed[]): string[] {
-  const short = (text: string): string => cell(clip(text.replace(/\s+/g, ' ').trim(), 200)), lines = rows.flatMap(({ autoid }) => {
+  const short = (text: string, chars: number): string => cell(clip(text.replace(/\s+/g, ' ').trim(), chars)), lines = rows.flatMap(({ autoid }) => {
     const finding = input.notes.cases[autoid]?.defect_candidate, other = input.other_settings?.[autoid];
-    return finding === undefined ? [] : [`- ${autoid}：测试用例的预期结果是“${short(finding.expected)}”，设备的输出是“${short(finding.actual)}”。${countedSaid(input, autoid)}${other === null ? '没有已通过的同类用例可以比较设置。' : other ? '已通过的同类用例还做了别的设置，是哪些写在这次编译的答复里。' : ''}${notAgainSaid(input, autoid)}`];
+    return finding === undefined ? [] : [`- ${autoid}：测试用例的预期结果是“${short(finding.expected, 200)}”，设备的输出是“${short(printedOf(finding.actual), 400)}”。${countedSaid(input, autoid)}${other === null ? '没有已通过的同类用例可以比较设置。' : other ? '已通过的同类用例还做了别的设置，是哪些写在这次编译的答复里。' : ''}${notAgainSaid(input, autoid)}`];
   });
   return lines.length ? ['', `${lines.length === rows.length ? '这些' : `其中 ${lines.length} 条`}用例的预期结果和设备的输出：`, '', ...lines] : [];
 }
@@ -762,7 +768,7 @@ function defectLines(input: ReportInput, rows: readonly Unpassed[]): string[] {
     const { defect, written } = input.assembly.cases.find((outcome) => outcome.autoid === autoid)!, finding = written === undefined ? input.notes.cases[autoid]?.defect_candidate : undefined, expected = defect?.expected ?? finding?.expected, actual = defect?.actual ?? finding?.actual, shown = defect?.in_force ?? finding?.in_force, repro = forPeople(input, autoid, defect?.repro ?? finding?.repro), kept = notAgainSaid(input, autoid);
     return [...(n ? [''] : []), `### ${autoid} ${name}`, '', `- 原因：${sentence}`,
       ...(expected ? [`- 测试用例的预期结果：${expected.replace(/\s+/g, ' ').trim()}`] : []),
-      ...(actual ? ['- 设备的输出：', ...quote(actual)] : []), ...(shown ? ['- 证明功能起了作用的输出：', ...quote(shown)] : []),
+      ...(actual ? ['- 设备的输出：', ...quote(printedOf(actual))] : []), ...(shown ? ['- 证明功能起了作用的输出：', ...quote(printedOf(shown))] : []),
       ...(defect ? [`- 执行次数：${planRunsSaid(defect)}`] : runs ? [`- 执行次数：${timesSaid(runs)}。`] : []),
       ...(repro ? [`- 怎样重现：${repro}`] : []),
       ...(defect?.not_compared ? ['- 没有已通过的同类用例可以比较，所以没有查过自动化用例是不是少了设置。'] : []),
