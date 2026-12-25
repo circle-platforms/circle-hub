@@ -635,6 +635,8 @@ export interface ReportInput {
   not_again?: Record<string, string>;
   /** For a case whose plan went to the devices with what an audit had found against it, for no round was left to put it right (functions/fidelity.ts, isAdvice): that, in the words of the auditor. */
   audit_advice?: Record<string, string>;
+  /** Why no plan that was written for that advice took the place of the one that had passed, for people. The case has that one again. */
+  went_back?: Record<string, string>;
   /**
    * For a case that ended without a solution although an analysis laid its failure on the device: that passed plans of its kind make settings that its own does not (open-settings.ts), or null where no such plan was there to compare it with.
    * Which settings these are stands in the last reply alone: the files of a delivery lie in the folder in which subagents work, and no program tells a model what a plan lacks.
@@ -808,7 +810,7 @@ function defectLines(input: ReportInput, rows: readonly Unpassed[]): string[] {
   });
 }
 /** What stands under the heading of a class: the defects of the device one by one, the others in a table. */
-const bodyOf = (input: ReportInput, list: CauseList): string[] => (list.end === 'device_defect' ? defectLines(input, list.rows) : [...causeTable(list), ...unconfirmed(list.rows).flatMap((line) => ['', line]), ...(list.end === 'unsolved' ? unshownLines(input, list.rows) : list.end === 'conflict' ? conflictLines(input, list.rows) : [])]);
+const bodyOf = (input: ReportInput, list: CauseList): string[] => [...(list.end === 'device_defect' ? defectLines(input, list.rows) : [...causeTable(list), ...unconfirmed(list.rows).flatMap((line) => ['', line]), ...(list.end === 'unsolved' ? unshownLines(input, list.rows) : list.end === 'conflict' ? conflictLines(input, list.rows) : [])]), ...adviceOutLines(input, list.rows)];
 export function resultLine(input: ReportInput): string {
   const cases = input.assembly.totals?.cases ?? input.assembly.cases.length, whole = input.scope?.totalCases ?? cases, counts = countsOf(input) + '。';
   return whole === cases ? `测试脑图共 ${cases} 条测试用例：${counts}` : `测试脑图共 ${whole} 条测试用例，这次编译了其中 ${cases} 条：${counts}`;
@@ -904,8 +906,12 @@ export function deliveryReport(input: ReportInput): string {
 function adviceLines(input: ReportInput): string[] {
   const rows = acceptedOf(input).filter(({ autoid }) => input.audit_advice?.[autoid] !== undefined);
   return rows.length ? ['', `## 审核提了意见、没有改掉的 ${rows.length} 条`, '', '这些用例执行通过了，已经交付。它们的自动化用例，审核提过意见，到最后也没有改掉。意见是模型提的，没有经过人工确认，请您看一下这些用例有没有测到您要测的内容。', '',
-    ...rows.map(({ autoid }) => `- ${autoid} ${cell(title(input, autoid))}：${cell(input.audit_advice![autoid]!)}`)] : [];
+    ...rows.map(({ autoid }) => `- ${autoid} ${cell(title(input, autoid))}：${adviceSaid(input, autoid)}`)] : [];
 }
+/** What an audit found in the plan of a case, and what became of the plans that were written for it where the case has the one again that had passed. */
+const adviceSaid = (input: ReportInput, autoid: string): string => cell(input.audit_advice![autoid]!) + (input.went_back?.[autoid] === undefined ? '' : `。按这条意见重新编写过，没有写出能通过的自动化用例（${cell(input.went_back[autoid].replace(/[。；]$/, ''))}），所以用的还是以前通过的那一份`);
+/** The same under the table of a class, for the cases of it that did not pass. */
+const adviceOutLines = (input: ReportInput, rows: readonly Unpassed[]): string[] => rows.filter(({ autoid }) => input.audit_advice?.[autoid] !== undefined).flatMap(({ autoid }, n) => [...(n ? [] : ['']), `- ${autoid} 的自动化用例，审核提过意见，没有改掉：${adviceSaid(input, autoid)}`]);
 
 export function unsuccessfulReport(input: ReportInput): string {
   const lists = causeLists(unpassedRows(input)), [only] = lists.length === 1 ? lists : [];
@@ -926,7 +932,7 @@ export const outputTail = (text: string): string => text.slice(-LOG_TAIL);
  */
 export function caseRecord(input: ReportInput, outcome: CaseOutcome): Record<string, unknown> {
   const { autoid } = outcome, suspected = input.suspected?.[autoid];
-  const before = input.failed_before?.[autoid], counted = input.counted?.[autoid], notAgain = input.not_again?.[autoid], advice = input.audit_advice?.[autoid] === undefined ? {} : { audit_advice: input.audit_advice[autoid] };
+  const before = input.failed_before?.[autoid], counted = input.counted?.[autoid], notAgain = input.not_again?.[autoid], advice = input.audit_advice?.[autoid] === undefined ? {} : { audit_advice: input.audit_advice[autoid], ...(input.went_back?.[autoid] === undefined ? {} : { went_back: input.went_back[autoid] }) };
   if (outcome.status === 'accepted') return { ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}), ...advice };
   const cause = rootCause(input, outcome), steps = input.originals[autoid]?.lines ?? [], log = input.logs[autoid];
   return {
