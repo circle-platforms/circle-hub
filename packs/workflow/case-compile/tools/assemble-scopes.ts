@@ -22,7 +22,7 @@ import { answerLine } from '../functions/answer.ts';
 import { bookingJson, bookingLines, bookingsToSettle, carryOut, decide, inventoryOrDefault, nextOf, recordReleased, releasedBookings, requireInventories } from '../functions/booking.ts';
 import { refuse } from '../functions/compile-scopes.ts';
 import { FINAL_DELIVERY, INDEX, SCOPES, readSchedule, recordFinal, saveSchedule, scopeDirectory, type Schedule } from '../functions/compile-schedule.ts';
-import { STATUS, CLOSING, REPORT_FILES, WRITTEN_REPORT_FILES, deliveryReport, junitXmlReport, openedJudge, parseRunJobs, settledDispatch, unsuccessfulReport, type Dispatch } from '../functions/delivery.ts';
+import { STATUS, CLOSING, REPORT_FILES, WRITTEN_REPORT_FILES, countsOf, deliveryReport, junitXmlReport, openedJudge, parseRunJobs, settledDispatch, unsuccessfulReport, type Dispatch } from '../functions/delivery.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { fetchRunInputs, packRunInputs, unpackRunInputs, type RunInputs } from '../functions/fetch-run.ts';
 import { satisfiedRecipes } from '../functions/generate-workbook.ts';
@@ -287,6 +287,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
           cases: input.assembly.cases.map((c) => ({ autoid: c.autoid, title: input.originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing] } : {}) })),
           ...(input.clarificationBatch ? { clarification_batch: input.clarificationBatch } : {}),
           hints: [],
+          counts: countsOf(input),
           reply: replyText(absolute, Object.keys(files), input.assembly.cases, input),
         },
       };

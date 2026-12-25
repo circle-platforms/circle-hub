@@ -222,7 +222,7 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
   }
 });
 
-const assembled = (cases: number, accepted: number) => ({ code: 0, out: JSON.stringify({ out: 'delivery-1', totals: { cases, accepted, failed: cases - accepted, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'a'.repeat(64) }, runs: [], added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '测试脑图共 ' + cases + ' 条测试用例：通过 ' + accepted + ' 条，没有通过 ' + (cases - accepted) + ' 条。', message: '交付已完成：报告和自动化用例 Excel 已写好', cases: [] }) });
+const assembled = (cases: number, accepted: number) => ({ code: 0, out: JSON.stringify({ out: 'delivery-1', totals: { cases, accepted, failed: cases - accepted, unsettled: 0, unrun: 0 }, counts: `通过 ${accepted} 条，模型未找到解决方案 ${cases - accepted} 条`, files: { 'case.xlsx': 'a'.repeat(64) }, runs: [], added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '测试脑图共 ' + cases + ' 条测试用例：通过 ' + accepted + ' 条，没有通过 ' + (cases - accepted) + ' 条。', message: '交付已完成：报告和自动化用例 Excel 已写好', cases: [] }) });
 
 test('decision 264: the places go stage by stage: with eight cases and six places every case is given its recomposer before any case is given a writer, and six are at work at most', async () => {
   const world = await makeWorld({ cases: 8 }), result = await world.run(startArgs());
@@ -248,6 +248,7 @@ test('max device rounds, delivery volume exclusion, and single-case --autoid for
   assert.deepEqual([maxWorld.deviceRuns.n, rMax.status, (maxWorld.delivered[0]!.notes.cases as any)[autoidOf(0)].round], [MAX_ROUNDS, 'done', MAX_ROUNDS]);
   const volWorld = await makeWorld({ cases: 2, verdict: (_r, a) => (a === autoidOf(1) ? 'fail' : 'pass'), assemble: () => assembled(2, 1) }), rVol = await volWorld.run(startArgs());
   assert.deepEqual([volWorld.deviceRuns.n, rVol.status, existsSync(join('deliver-1', 'open-compile.json')), Object.keys(volWorld.delivered[0]!.notes.cases as any)], [MAX_ROUNDS + 1, 'done', true, [autoidOf(1)]]);
+  assert.equal(volWorld.logs.at(-1), '交付已完成：通过 1 条，模型未找到解决方案 1 条', 'the last line counts as the report does');
   // The delivery volumes follow the rounds: one case never passes, the next fails the first volume (run 4), the next the second (run 5), and the third volume delivers the last.
   const failsAt: Record<string, (run: number) => boolean> = { [autoidOf(0)]: (run) => run <= MAX_ROUNDS, [autoidOf(1)]: (run) => run === MAX_ROUNDS + 1, [autoidOf(2)]: (run) => run === MAX_ROUNDS + 2 };
   const volumes = await makeWorld({ cases: 4, verdict: (run, autoid) => (failsAt[autoid]?.(run) ? 'fail' : 'pass'), assemble: () => assembled(4, 1) }), rVolumes = await volumes.run(startArgs());

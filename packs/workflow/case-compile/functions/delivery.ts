@@ -692,14 +692,16 @@ export interface Unpassed { autoid: string; title: string; sentence: string; jud
 export function unpassedRow(outcome: CaseOutcome, { sentence, by, compile_fault }: RootCause, title: string): Unpassed {
   // That the same plan passed in another run speaks against a finding of an analysis, and its sentence says that the cause is open.
   const open = outcome.closing === 'device_defect' && outcome.passed_too !== undefined && outcome.written === undefined, end = open ? undefined : END_OF[outcome.closing!];
-  return { autoid: outcome.autoid, title, sentence, judged: by === 'model' && outcome.ruling === undefined, end: compile_fault ? 'fault' : end ?? (outcome.status !== 'unrun' || outcome.ran_before ? 'failed' : 'idle'), ...(outcome.ruling ? { ruled: true as const } : {}), ...(outcome.runs?.ran ? { runs: outcome.runs } : {}) };
+  return { autoid: outcome.autoid, title, sentence, judged: by === 'model' && outcome.ruling === undefined, end: compile_fault ? 'fault' : end ?? (outcome.status !== 'unrun' || outcome.ran_before || outcome.runs?.ran ? 'failed' : 'idle'), ...(outcome.ruling ? { ruled: true as const } : {}), ...(outcome.runs?.ran ? { runs: outcome.runs } : {}) };
 }
 export const unpassedRows = (input: ReportInput, cases: readonly CaseOutcome[] = input.assembly.cases): Unpassed[] => unpassed({ assembly: { cases } }).map((outcome) => unpassedRow(outcome, rootCause(input, outcome), title(input, outcome.autoid)));
 /** Every class that has cases, in the order of the classes, with what makes of it. */
 const byEnd = <T>(rows: readonly Unpassed[], make: (rows: Unpassed[], of: (typeof ENDS)[End]) => T): T[] => (Object.keys(ENDS) as End[]).flatMap((end) => { const own = rows.filter((row) => row.end === end); return own.length ? [make(own, ENDS[end])] : []; });
 const endsSaid = (rows: readonly Unpassed[]): string => byEnd(rows, (own, [, , counted]) => `${counted} ${own.length} 条`).join('，');
 /** How many cases passed, and how the others ended. */
-export const countsSaid = (passed: number, rows: readonly Unpassed[]): string => `通过 ${passed} 条，${endsSaid(rows) || '没有通过 0 条'}。`;
+export const countsSaid = (passed: number, rows: readonly Unpassed[]): string => `通过 ${passed} 条，${endsSaid(rows) || '没有通过 0 条'}`;
+/** The same of a delivery. */
+export const countsOf = (input: ReportInput): string => countsSaid(input.assembly.totals?.accepted ?? 0, unpassedRows(input));
 /** Whose word the ends of these cases are: that nobody has confirmed the causes, where one of them is a model's, and which cases the user has ruled on himself. A reader of 2026-12-25 found such a case under “这些原因没有经过人工确认。”. */
 function whoseWord(rows: readonly Unpassed[]): string[] {
   const ruled = rows.filter((row) => row.ruled), judged = rows.some((row) => row.judged);
@@ -722,7 +724,7 @@ function causeTable({ rows }: CauseList): string[] {
 }
 
 export function resultLine(input: ReportInput): string {
-  const cases = input.assembly.totals?.cases ?? input.assembly.cases.length, whole = input.scope?.totalCases ?? cases, counts = countsSaid(input.assembly.totals?.accepted ?? 0, unpassedRows(input));
+  const cases = input.assembly.totals?.cases ?? input.assembly.cases.length, whole = input.scope?.totalCases ?? cases, counts = countsOf(input) + '。';
   return whole === cases ? `测试脑图共 ${cases} 条测试用例：${counts}` : `测试脑图共 ${whole} 条测试用例，这次编译了其中 ${cases} 条：${counts}`;
 }
 /** The cases that passed and that a person should look at again, by what the reason is. The lists behind the counts are in delivery.json. */

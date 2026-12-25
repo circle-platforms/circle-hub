@@ -299,6 +299,8 @@ function parameters() {
 }
 // Keep launch arguments separate from the paths of the active scope. A restart always starts by reading the root.
 let root, ctx
+// How the cases of the delivery that this launch has made ended, as its report counts them (countsOf of functions/delivery.ts).
+let counted
 const SCHEDULE = 'compile-scopes/index.json'
 
 const nodeCmd = (name) => 'node ' + q(ctx.skill + '/tools/' + name)
@@ -866,6 +868,7 @@ async function deliver(pos) {
   const name = '正在生成交付文件', ran = await sh(nodeCmd('assemble-delivery.ts') + ' ' + words.join(' ') + ' ' + ONE(), name), value = await whole(ran, name)
   if (value !== null && Array.isArray(value.hints)) {
     if (ran.code === EX.OK && value.hints.length === 0) {
+      counted = value.counts
       return {
         ...(ctx.part ? { receipt: value.files?.['delivery.json'] } : {}),
         status: 'done', delivery: value.out, reply: value.reply, totals: value.totals, files: Object.keys(value.files ?? {}), cases: value.cases, booking: value.booking, judge: s.judge, reviewed: s.reviewed, excluded: leftOut(s.excluded, value.cases),
@@ -896,6 +899,7 @@ async function assembleScopes(pos) {
   const name = '正在合并各个编译范围的交付文件', ran = await sh(nodeCmd('assemble-scopes.ts') + ' ' + words.join(' ') + ' ' + ONE(), name)
   const value = await whole(ran, name)
   if (ran.code !== EX.OK || !value?.out || value.hints?.length !== 0) throw toolStop(ran, 'assemble-scopes.ts')
+  counted = value.counts
   return { ...details, status: 'done', delivery: value.out, reply: value.reply, totals: value.totals, files: Object.keys(value.files), cases: value.cases,
     booking: value.booking, ...(value.bookings ? { bookings: value.bookings } : {}), ...(value.next ? { next: value.next } : {}), ...(value.clarification_batch ? { clarification_batch: value.clarification_batch } : {}) }
 }
@@ -1430,9 +1434,8 @@ async function noted(result) {
 }
 /** The last line of a launch says how it ended. Nothing goes on any more. */
 function closing(result) {
-  const { accepted = 0, failed = 0, unsettled = 0, unrun = 0 } = result.totals ?? {}
   showLine(result.status === 'needs_decision' ? '等您选择：' + result.question : result.status !== 'done' ? result.reason : result.delivery === null ? '编译已结束：没有可以交付的用例'
-    : '交付已完成：' + ['通过 ' + accepted + ' 条', ...[['没有通过', failed], ['没有得出结论', unsettled], ['没有执行', unrun]].flatMap(([name, n]) => (n ? [name + ' ' + n + ' 条'] : []))].join('，'))
+    : '交付已完成' + (counted ? '：' + counted : ''))
   return result
 }
 
