@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { CLOSING, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, ranJob, reachedNoDevice, readNotes, rootCause, isUnproven, unjudged, type Notes } from './delivery.ts';
+import { CLOSING, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, leftUnsolved, ranJob, reachedNoDevice, readNotes, rootCause, isUnproven, unjudged, type Notes } from './delivery.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { leftOut, WAITS, type LeftOut, type StopKind } from './stop-words.ts';
 import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, readableSentence } from './root-cause.ts';
@@ -239,7 +239,7 @@ async function outWithCause(state: StateView, c: CaseView): Promise<LeftOut> {
     try { notes = readNotes({ cases: { [c.autoid]: note } }, [c.autoid]); } catch { /* A note that a delivery cannot read says nothing in a reply either. */ }
     break;
   }
-  const closing = leftAsUnsupported(c.excluded) ? 'unsupported' as const : c.excluded === CLOSING.ruled_defect ? 'ruled_defect' as const : leftAsDefect(c.excluded) ? 'device_defect' as const : undefined;
+  const closing = leftAsUnsupported(c.excluded) ? 'unsupported' as const : c.excluded === CLOSING.ruled_defect ? 'ruled_defect' as const : leftAsDefect(c.excluded) ? 'device_defect' as const : leftUnsolved(c.excluded) ? 'authoring_failure' as const : undefined;
   const { sentence, by } = rootCause({ notes }, { autoid: c.autoid, status: 'unrun', history: [], ...(closing ? { closing } : {}) });
   return { ...leftOut(c), ...how, cause: sentence, ...(by === 'model' ? { judged: true as const } : {}) };
 }

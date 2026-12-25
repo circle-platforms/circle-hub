@@ -76,6 +76,8 @@ async function roundsHere(state: Rounds): Promise<string[]> {
   return rounds.filter((_, n) => builds[n] === builds.at(-1));
 }
 async function* runsOf(state: Rounds, c: Case): AsyncGenerator<Run> { for (const round of await roundsHere(state)) { const run = await runIn(round, c); if (run) yield run; } }
+/** How many runs of a case on the build that the compile is at passed or failed. */
+export async function ranHere(state: Rounds, c: Case): Promise<number> { let n = 0; for await (const _run of runsOf(state, c)) n++; return n; }
 /** The newest run of a case, without those that were set aside with a run of all cases. Null where none came to a verdict. */
 export async function newestRun(state: Rounds & Pick<StateView, 'whole_aside'>, c: Case): Promise<Run | null> {
   for (const round of (await roundsHere(state)).reverse()) { const run = await runIn(round, c); if (run && !state.whole_aside?.includes(run.merge)) return run; }

@@ -25,7 +25,7 @@ test('S12 a case in which the device fails three times at the same place ends as
     const row = rowOf(run, id), text = report(run), book = json(join(delivery(run), 'delivery.json')).unsuccessful_volume.workbooks;
     assert.deepEqual([caseIn(run, id).excluded, row.status, row.closing, row.closing_label, row.device_defect], [CLOSING.device_defect, 'failed', 'device_defect', '设备缺陷', { ...FIELDS(id), runs: 3, failed: 3 }], JSON.stringify(row));
     assert.equal(caseCause(text, id), CAUSE);
-    for (const words of ['通过 2 条，没有通过 1 条，其中设备缺陷 1 条。', '## 设备缺陷', `- 测试用例的预期结果：${GOOD_EXPECTED}`, 'synthetic interval was not applied on pool-a ' + id, 'synthetic component is running', '- 在设备上执行 3 次，3 次在同一处和预期不符。', '- 怎样重现：配置合成的间隔后查看组件。']) assert.ok(text.includes(words), `${words}: ${text}`);
+    for (const words of ['通过 2 条，没有通过 1 条，其中设备缺陷 1 条。', '## 设备缺陷', `- 测试用例的预期结果：${GOOD_EXPECTED}`, 'synthetic interval was not applied on pool-a ' + id, 'synthetic component is running', '- 最近 3 次走到这一处的执行里，有 3 次和预期不符。', '- 怎样重现：配置合成的间隔后查看组件。']) assert.ok(text.includes(words), `${words}: ${text}`);
     assert.doesNotMatch(text + String(run.result.reply), /没有执行|您决定|待/, 'nobody is asked, and a case that ran is none that did not');
     assert.ok(String(run.result.reply).includes(`设备缺陷 1 条：\n- ${id} `), String(run.result.reply));
     if (book) assert.ok(readFileSync(join(delivery(run), book[0].file)).equals(ran), 'the workbook in which it failed, as it ran');
@@ -42,7 +42,7 @@ test('S12 a case in which the device fails three times at the same place ends as
   appendFileSync(join(first.folder, 'scope.md'), `\n## 用例 ${id}\n\n用户决定：设备换过组件，再测一次。\n`);
   const last = await runCompileFlow(bed, { cases, folder: first.folder });
   assert.deepEqual([last.result.status, accepted(last), given(last, id).filter((stage) => stage === '编写').length, caseIn(last, id).device_defect], ['done', 3, 1, undefined], JSON.stringify(last.result));
-  assert.match(report(last), /以前|有 3 次在同一处和预期不符/, 'the report has how often the device had failed there');
+  assert.match(report(last), /走到同一处的 \d 次执行里，有 3 次和预期不符/, 'the report has how often the device had failed there with the plan that passes now');
 });
 
 test('S12 a later plan that passes because it goes around the place ends the case all the same: two readers compare the two plans, the plan that failed runs again until its third failure and is delivered, and the report says why', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {

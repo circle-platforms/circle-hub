@@ -5,9 +5,11 @@
 // that were wrong and loses none of 30 that were right. Two parts of it decide that. A plan bears witness only where the function was at work in its run: one that passed although nothing happened says nothing of what the function needs. And
 // plans are of the same kind by the first value that the tested command takes from a list, not by all of its values.
 //
-// People read what is found here, under the case in the report. No model does: the program does not tell a writer what his plan could do differently, and no task and no file that a task names has it (the owner's rule of 2026-12-24).
+// People read what is found here, in the last reply of a compile. No writer, analyst or auditor does: the program does not tell a model what a plan could do differently (the owner's rule of 2026-12-24). They work in the folder of the compile, with
+// a shell, and can come upon every file there, so no task, no report and no delivery.json has it.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { leftUnsolved } from './delivery.ts';
 import { defectOf, findingOf, noteIn, type DeviceDefect } from './device-defect.ts';
 import { newestRun, passedRuns, runWith, type Run } from './failure-place.ts';
 import { lockedTree, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
@@ -142,4 +144,10 @@ export async function atTheEnd(state: State, c: CaseView, from?: Witnesses | nul
   if (last === null || findingOf(note) === undefined) return null;
   const [open, defect] = [await openFor(state, c, last, from), await defectOf(state, c, last.returns, note)];
   return { open, ...(defect && open?.length === 0 ? { defect } : {}) };
+}
+/** The cases that ended without a solution with a switch still open for their plan, for the last reply (workflows/compile-flow.js). */
+export async function leftOpen(state: State): Promise<Array<{ autoid: string; title: string; settings: Array<Pick<OpenSetting, 'line' | 'objects'>> }>> {
+  const unsolved = state.cases.filter((c) => c.stage === 'excluded' && leftUnsolved(c.excluded)), from = unsolved.length ? await witnessesOf(state) : null, left = [];
+  for (const c of from === null ? [] : unsolved) { const open = (await atTheEnd(state, c, from))?.open ?? []; if (open.length) left.push({ autoid: c.autoid, title: c.title, settings: open.map(({ line, objects }) => ({ line, objects })) }); }
+  return left;
 }

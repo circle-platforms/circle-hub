@@ -28,6 +28,7 @@ export const meta = {
     'node */tools/pipeline.ts compare *',
     'node */tools/pipeline.ts note *',
     'node */tools/pipeline.ts in-force *',
+    'node */tools/pipeline.ts left-open *',
     'node */tools/pipeline.ts stop *',
     'node */tools/open-merge.ts *',
     'node */tools/download-returns.ts *',
@@ -945,6 +946,16 @@ const leftOut = (excluded, cases) => { const delivered = new Set((cases ?? []).f
 
 const endWhole = async (s, how, end = 'refused') => sayCame(await pipeline('whole --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --end ' + end + how, '正在结束全部用例的整份执行', s.judge))
 
+/**
+ * What cases without a solution lack beside passed ones of their kind (functions/open-settings.ts), for the user alone. The program tells no writer, analyst or auditor of it, and these find every file of the work folder: so it is in none, and stands in the
+ * last reply. A compile that is cut into scopes has the reply of its final step, which reads no state.
+ */
+async function otherSettings(s) {
+  if (ctx.part || !s.excluded.length) return []
+  const ran = await sh(nodeCmd('pipeline.ts') + ' left-open --state ' + q(ctx.state), '正在和已通过的用例比较设置'), cases = ran.code === EX.OK ? lastJson(ran.output)?.cases ?? [] : []
+  return cases.length ? ['', '下面的用例没有证实是设备缺陷。已通过的同类用例还做了这些设置，它们没有做，可能因此没有通过：', ...cases.map((c) => '- ' + c.autoid + ' ' + c.title + '：' + c.settings.map(({ line, objects }) => line + '（' + objects.join('、') + '）').join('；'))] : []
+}
+
 async function deliver(pos) {
   phase('交付')
   const s = pos.state, rec = pos.opened?.record
@@ -957,7 +968,7 @@ async function deliver(pos) {
     if (ran.code === EX.OK && value.hints.length === 0) {
       return {
         ...(ctx.part ? { receipt: value.files?.['delivery.json'] } : {}),
-        status: 'done', delivery: value.out, reply: value.reply, totals: value.totals, files: Object.keys(value.files ?? {}), cases: value.cases, booking: value.booking, judge: s.judge, reviewed: s.reviewed, excluded: leftOut(s.excluded, value.cases),
+        status: 'done', delivery: value.out, reply: [value.reply, ...await otherSettings(s)].join('\n'), totals: value.totals, files: Object.keys(value.files ?? {}), cases: value.cases, booking: value.booking, judge: s.judge, reviewed: s.reviewed, excluded: leftOut(s.excluded, value.cases),
         ...(Array.isArray(value.bookings) ? { bookings: value.bookings } : {}), ...(value.next ? { next: value.next } : {}),
         ...(value.clarification_batch ? { clarification_batch: value.clarification_batch } : {}),
         ...(typeof rec?.estimated_minutes === 'number' ? { estimated_minutes: rec.estimated_minutes } : {}),
@@ -1028,7 +1039,7 @@ async function nothingDelivered(pos) {
   // out since the compile was opened or last went on under a newer pack: a delivery calls such cases not executed.
   // One that ran before that did not pass, and what its runs showed of the device is told of it.
   const s = pos.state, n = s.excluded.length, faults = s.excluded.filter((r) => r.compile_fault), own = s.excluded.filter((r) => !r.compile_fault), failed = own.filter((r) => r.ran), idle = own.filter((r) => !r.ran), defects = failed.filter((r) => r.device_defect).length
-  const list = (name, rows) => (rows.length ? ['', name + ' ' + rows.length + ' 条：', ...rows.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + (r.device_defect ? '设备缺陷。' : '') + r.cause + (r.device_defect?.runs ? '在设备上执行 ' + r.device_defect.runs + ' 次，' + r.device_defect.failed + ' 次在同一处和预期不符。' : '')), ...(rows.some((r) => r.judged) ? ['', '这些原因没有经过人工确认。'] : [])] : [])
+  const list = (name, rows) => (rows.length ? ['', name + ' ' + rows.length + ' 条：', ...rows.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + (r.device_defect ? '设备缺陷。' : '') + r.cause + (r.device_defect?.runs ? '最近 ' + r.device_defect.runs + ' 次走到同一处的执行里，有 ' + r.device_defect.failed + ' 次和预期不符。' : '')), ...(rows.some((r) => r.judged) ? ['', '这些原因没有经过人工确认。'] : [])] : [])
   const closed = await settleBookings('nothing_delivered')
   return {
     status: 'done', delivery: null, reply: ['这次编译了 ' + n + ' 条测试用例：通过 0 条' + (failed.length ? '，没有通过 ' + failed.length + ' 条' + (defects ? '，其中设备缺陷 ' + defects + ' 条' : '') : '') + (idle.length ? '，没有执行 ' + idle.length + ' 条' : '') + (faults.length ? '，因为编译工作流的问题没有做完 ' + faults.length + ' 条' : '') + '。', '没有用例通过，所以没有自动化用例 Excel。',

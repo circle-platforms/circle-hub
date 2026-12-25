@@ -24,11 +24,12 @@ test('a case that failed closes with the ruling of the user before anything its 
 
 const causeOf = (report: string): string => report.split('\n').find((line) => line.startsWith('- 原因：'))!.slice('- 原因：'.length);
 
-test('the reports have one sentence for it: that of the analysis, unless it lays the failure elsewhere than the user, and nothing of the ruling', () => {
+test('the reports have one sentence for it: that of the analysis, unless it lays the failure elsewhere than the user, and the words of the user in a line of their own', () => {
   const said = (given: Notes): string => {
     const [closed] = closeFailed([outcome()], given, { c1: 1 }, { c1: [SAID] }, undefined, undefined, undefined, new Map(), { c1: RULING }).cases, input = reportOf(closed!, given);
     assert.deepEqual([caseDisposition(closed!), caseAnomalyClassification(closed!, notes()).map((row) => row.attribution)], ['rejected', ['target_side']]);
-    for (const report of [deliveryReport(input), unsuccessfulReport(input)]) assert.ok(!report.includes(WORDS), report);
+    // A reader of 2026-12-25 found such a case under "没有经过人工确认", and what the user had decided nowhere.
+    for (const report of [deliveryReport(input), unsuccessfulReport(input)]) assert.ok(report.includes(`\n- 您的决定：${WORDS}\n`) && report.includes('这些由您认定，您的决定写在各条里。') && !report.includes('没有经过人工确认'), report);
     assert.equal(causeOf(unsuccessfulReport(input)), causeOf(deliveryReport(input)));
     return causeOf(deliveryReport(input));
   };

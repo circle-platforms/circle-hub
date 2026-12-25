@@ -66,10 +66,10 @@ test('the analysis of a failed run is told how often the very plan has run on th
     runs.unshift({ case: 'b', round: n + 1, verdict: 'fail', returns, plan: join(round, 'plans-1', '02.json'), log: join(returns, 'job', 'b.txt'), steps: [] }, { case: 'a', round: n + 1, verdict, returns, plan: join(round, 'plans-1', '01.json'), log: join(returns, 'job', 'a.txt'), steps: [] });
   }
   const ask = (ran: string) => runsOfThisPlan(root, runs, new Set(['a', 'doc:1']), ran), title = '### The runs of this very plan';
-  assert.deepEqual(await ask(join('rework-5', 'returns-1', 'job', 'a.txt')), [title, 'This very plan has run 4 times on this build, this run included: it passed once and failed 3 times.',
+  assert.deepEqual(await ask(join('rework-5', 'returns-1', 'job', 'a.txt')), [title, 'This very plan has come to a verdict 4 times on this build, this run included: it passed once and failed 3 times.',
     '- This run: failed. step 2, "SUM BYTES=12;": not there; the output has "SUM BYTES=0;"',
     '- rework-2: failed. step 2, "SUM BYTES=12;": not there; step 2, absence of "fault": it is there', '- rework-1: passed, every check held.', '- the first round: failed. The same readings as in this run.']);
-  assert.deepEqual([await ask(join('rework-3', 'returns-1')), await ask(join('rework-9', 'returns-1'))], [[title, 'This very plan has run once on this build, in this run.'], []]);
+  assert.deepEqual([await ask(join('rework-3', 'returns-1')), await ask(join('rework-9', 'returns-1'))], [[title, 'This very plan has come to a verdict once on this build, in this run.'], []]);
   // What stands in the place of a text is shown only where a good part of it is there.
   assert.deepEqual([inItsPlace('SUM BYTES=12;', ['x SUM BYTES=0;, rows']), inItsPlace('SUM BYTES=12;', ['SUM of all']), inItsPlace('state', ['stage'])], ['SUM BYTES=0;', '', '']);
 });

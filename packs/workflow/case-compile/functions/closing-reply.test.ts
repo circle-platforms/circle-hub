@@ -24,14 +24,14 @@ test('every case succeeded: the reply is the result, the workbook and the report
 });
 
 test('a case that did not pass has one line, its number, its title and the root cause, and that a model judged is said once below them', () => {
-  const lines = reply([passed('a'), thrice], { b: { judged: '合成的长说明：第一轮怎样，第二轮怎样，第三轮怎样', remedy: '合成下一步', cause: '合成的经过', root_cause: '设备不支持合成协议。', attribution: 'target_side' } }, [...FILES, 'unsuccessful_cases.xlsx']);
+  const lines = reply([passed('a'), thrice], { b: { judged: '合成的长说明：第一轮怎样，第二轮怎样，第三轮怎样', remedy: '合成下一步', cause: '合成的经过', root_cause: '自动化用例没有打开合成协议。', attribution: 'producer_error' } }, [...FILES, 'unsuccessful_cases.xlsx']);
   assert.deepEqual(lines, [
     '测试脑图共 2 条测试用例：通过 1 条，没有通过 1 条。',
     `自动化用例 Excel：${join('/out', 'case.xlsx')}`,
     '1 条在同一次测试执行里全部通过。',
     '',
     '没有通过的 1 条：',
-    '- b 合成乙：设备不支持合成协议。',
+    '- b 合成乙：自动化用例没有打开合成协议。',
     '',
     '这些原因没有经过人工确认。',
     `没有通过的用例的 Excel：${join('/out', 'unsuccessful_cases.xlsx')}`,

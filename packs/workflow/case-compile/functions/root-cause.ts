@@ -8,6 +8,8 @@ import type { Attribution } from './generated/vocabulary.ts';
 
 const UNFIT = '没有写出能通过检查的自动化用例。', UNWRITTEN = '没有写出自动化用例。', UNAUDITED = '自动化用例的审核没有做完。', DIFFERS = '设备的表现和预期不一致。';
 export const UNKNOWN_CAUSE = '原因还没有查明。';
+/** Of a case whose last analysis laid the failure on the device, where nothing that the program has recorded shows a defect of it. */
+export const UNSHOWN = '设备的输出和预期结果不同，没有证实是设备缺陷。';
 
 /** What the program knows of a case from its own records, whatever a model said of it. */
 export const RECORDED_CAUSE = {

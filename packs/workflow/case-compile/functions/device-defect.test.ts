@@ -147,8 +147,10 @@ test('a wait or a read that the later plan has shows no difference, and a read t
 });
 
 test('a plan that passes at the place itself went around nothing, and the report has how often it had failed there', async (t) => {
-  const made = await compile(t, [DOWN, { ...DOWN, attribution: 'producer_error' }, { ...DOWN, verdict: 'pass', shows: 'state up' }]);
+  const PASSES: Round = { ...DOWN, verdict: 'pass', shows: 'state up', finding: undefined }, made = await compile(t, [DOWN, DOWN, PASSES]);
   assert.deepEqual([await twoPlans(made.state, made.c), await failedThere(made.state, made.c)], [undefined, { runs: 3, failed: 2, expected: EXPECTED, actual: 'state down' }]);
+  // The device was right where a wait put the case right, and where a later analysis found the plan at fault.
+  for (const rounds of [[DOWN, { ...PASSES, wait: true as const }], [DOWN, { ...DOWN, attribution: 'producer_error' }, PASSES]]) { const right = await compile(t, rounds); assert.deepEqual([await twoPlans(right.state, right.c), await failedThere(right.state, right.c)], [undefined, undefined]); }
   const other = await compile(t, [{ ...DOWN, finding: undefined, attribution: 'producer_error' }, { ...DOWN, verdict: 'pass', shows: 'state up' }]);
   assert.equal(await failedThere(other.state, other.c), undefined, 'no analysis had laid it on the device');
 });

@@ -9,6 +9,8 @@ import { readNotesForModel, type CaseNote, type DefectCandidate } from './delive
 import { newestRun, placeOf, planComesTo, runsAt, runWith, type FailurePlace, type Run, type RunAt } from './failure-place.ts';
 import { NOTES_DIRECTORY, type CaseView, type StateView } from './round-position.ts';
 import { loggedAs } from './last-round.ts';
+import { workOf } from './same-plan.ts';
+import type { StopKind } from './stop-words.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { replaceFile } from './whole-file.ts';
 import { isRecord } from './text.ts';
@@ -75,9 +77,9 @@ export async function unasked(state: State, c: Case, returns: string, note: Case
 
 /**
  * What was answered on two plans of a case (functions/plan-comparison.ts). `failed` and `passed`: the returns of the two runs; `plan`: the digest of what the second one sends and checks. `not_known`: nobody gave an answer that holds.
- * `not_confirmed`: the answer was `no_longer_tested`, and the first plan, run again, did not fail at the place often enough.
+ * `not_confirmed`: the answer was `no_longer_tested`, and the first plan, run again, did not fail at the place often enough, or was sent back before it ran (`sent_back`: by what).
  */
-export interface Comparison { failed: string; passed: string; plan: string; verdict: 'still_tested' | 'no_longer_tested' | 'not_known' | 'not_confirmed'; step?: string; quote?: string; reason?: string }
+export interface Comparison { failed: string; passed: string; plan: string; verdict: 'still_tested' | 'no_longer_tested' | 'not_known' | 'not_confirmed'; step?: string; quote?: string; reason?: string; sent_back?: StopKind }
 const comparisonsFile = (c: Pick<Case, 'k'>): string => join('cases', c.k, 'comparisons.json');
 export async function comparisonsOf(c: Pick<Case, 'k'>): Promise<Comparison[]> {
   const kept: unknown = existsSync(comparisonsFile(c)) ? await readFile(comparisonsFile(c), 'utf8').then((text) => JSON.parse(text)).catch(() => null) : null;
@@ -113,11 +115,17 @@ export async function twoPlans(state: State, c: Case): Promise<TwoPlans | undefi
   }
   return undefined;
 }
-/** What the runs say of a case that passes now at the place at which the device had failed before, with the same lines sent to it: how often it came there, and how often it failed. Undefined where there was no such failure. */
+/**
+ * What the runs say of a case that passes now with the very plan that the device had failed before: how often it came to that place, and how often it failed there. Undefined where another plan passed, for a wait, a read or a script of a test host can be
+ * what the first one lacked, and where a later analysis found the plan or the test case at fault.
+ */
 export async function failedThere(state: State, c: Case): Promise<Pick<DeviceDefect, 'runs' | 'failed' | 'expected' | 'actual'> | undefined> {
+  const work = async (run: Run): Promise<string | null> => workOf(JSON.parse(await readFile(run.plan, 'utf8')) as unknown);
   for (const one of (c.prior ?? []).toReversed()) {
-    const finding = one.notes === undefined ? undefined : findingOf(await noteIn(c, one.notes)), place = finding ? await placeOf(state, c, one.returns) : null, now = place ? await newestRun(state, c) : null;
-    if (now?.passed && await planComesTo(state, now.steps, place!)) return { ...counts(await runsAt(state, c, place!)), expected: finding!.expected, actual: finding!.actual };
+    const note = one.notes === undefined ? undefined : await noteIn(c, one.notes), finding = findingOf(note);
+    if (laidElsewhere(note)) return undefined;
+    const place = finding ? await placeOf(state, c, one.returns) : null, now = place ? await newestRun(state, c) : null;
+    if (place && now?.passed && await work(now) === await work((await runWith(c, one.returns))!)) return { ...counts(await runsAt(state, c, place)), expected: finding!.expected, actual: finding!.actual };
   }
   return undefined;
 }
@@ -149,7 +157,12 @@ export async function confirmation(state: State, c: Case, { failed, passed, plan
   return { ...told(finding), ...count, returns, plan: run.plan, analysed: failed, passed_later: laterPlan({ returns: passed, plan }, (await comparisonsOf(c)).findLast((one) => join(one.failed) === join(failed) && join(one.passed) === join(passed))) };
 }
 /** Notes that the later of two plans stands after all, so that nobody acts on the answer again. */
-export async function notConfirmed(c: Pick<Case, 'k'>, { failed, passed }: Pick<Confirming, 'failed' | 'passed'>): Promise<void> {
+export async function notConfirmed(c: Pick<Case, 'k'>, { failed, passed }: Pick<Confirming, 'failed' | 'passed'>, sentBack?: StopKind): Promise<void> {
   const answer = (await comparisonsOf(c)).findLast((one) => join(one.failed) === join(failed) && join(one.passed) === join(passed));
-  if (answer) await keepComparison(c, { ...answer, verdict: 'not_confirmed' });
+  if (answer) await keepComparison(c, { ...answer, verdict: 'not_confirmed', ...(sentBack ? { sent_back: sentBack } : {}) });
+}
+/** What sent the earlier plan of a case back that was to run again, where the case stands by the later plan, with which its newest run passed. Whether the device has a defect there is open then. */
+export async function unconfirmed(state: State, c: Case): Promise<StopKind | undefined> {
+  const left = (await comparisonsOf(c)).filter((one) => one.sent_back !== undefined), last = left.length ? await newestRun(state, c) : null;
+  return last?.passed ? left.findLast((one) => one.plan === digestOfPlan(last))?.sent_back : undefined;
 }

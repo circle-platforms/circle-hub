@@ -77,10 +77,10 @@ export async function runsOfThisPlan(root: string, runs: readonly CaseRun[], own
   if (here === undefined || work === null) return [];
   const same: CaseRun[] = [];
   for (const run of runs) if (run !== here && run.case === here.case && concludes(run.verdict) && run.verdict !== 'error' && workOf(await planOf(run)) === work) same.push(run);
-  if (!same.length) return ['### The runs of this very plan', 'This very plan has run once on this build, in this run.'];
+  if (!same.length) return ['### The runs of this very plan', 'This very plan has come to a verdict once on this build, in this run.'];
   const read = async (run: CaseRun): Promise<string[]> => { const log = await readFile(join(root, run.log), 'utf8').catch(() => ''); try { return readingsOf(plan, log); } catch { return []; } };
   const now = await read(here), times = (n: number): string => (n === 1 ? 'once' : `${n} times`), said = (rows: readonly string[]): string => rows.slice(0, READINGS).join('; ') + (rows.length > READINGS ? `; and ${rows.length - READINGS} more` : ''), passed = same.filter((run) => run.verdict === 'pass').length;
   const line = async (run: CaseRun): Promise<string> => { if (run.verdict === 'pass') return 'passed, every check held.'; const theirs = await read(run); return `failed. ${theirs.join() === now.join() ? 'The same readings as in this run.' : said(theirs) || 'Its readings are not kept.'}`; };
-  return ['### The runs of this very plan', `This very plan has run ${same.length + 1} times on this build, this run included: it passed ${times(passed)} and failed ${times(same.length + 1 - passed)}.`, `- This run: failed. ${said(now)}`,
+  return ['### The runs of this very plan', `This very plan has come to a verdict ${same.length + 1} times on this build, this run included: it passed ${times(passed)} and failed ${times(same.length + 1 - passed)}.`, `- This run: failed. ${said(now)}`,
     ...await Promise.all(same.map(async (run) => `- ${dirname(run.returns) === '.' ? 'the first round' : dirname(run.returns)}: ${await line(run)}`))];
 }

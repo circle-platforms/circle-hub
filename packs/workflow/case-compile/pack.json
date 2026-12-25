@@ -354,13 +354,13 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "a611028ed940276bb1e510fabfea9fd62e0aad9174546b52a8208699a8e30309",
-      "size": 98110
+      "sha256": "e6b585c44a07be4f6f7f96a6eda1043fabb6e173c47cbaeb5d503ffbedd93eae",
+      "size": 102288
     },
     {
       "path": "functions/device-defect.ts",
-      "sha256": "b7ff3f27b24b4238864d0fd4b811ef06865ae5c6b991f2a8c22de615e7a6c7aa",
-      "size": 15735
+      "sha256": "1349fb727f69acba72b0757ea392dbe04f00ebd033b00562e4289348e5091f0b",
+      "size": 16862
     },
     {
       "path": "functions/device-history.ts",
@@ -419,8 +419,8 @@
     },
     {
       "path": "functions/failure-place.ts",
-      "sha256": "e834899355a157bc63ff6b1cc53949ca32018142d49fdc62259e4ec74f40b733",
-      "size": 11402
+      "sha256": "78aba341a1a50c4881ae5a7c9ca18f0561553115597e5508cdf355cb203fc724",
+      "size": 11631
     },
     {
       "path": "functions/failure.ts",
@@ -764,8 +764,8 @@
     },
     {
       "path": "functions/open-settings.ts",
-      "sha256": "fe62b744be6243328a15b2a32a5496107550e91c15c3b0dc02bfbcf557fe0a9c",
-      "size": 15239
+      "sha256": "70693a368efd0c94dbfcb92d4f4afc5f647eba070fb4796b7913531b48c88c32",
+      "size": 16115
     },
     {
       "path": "functions/output-trial.ts",
@@ -954,13 +954,13 @@
     },
     {
       "path": "functions/root-cause.ts",
-      "sha256": "3be0a0d932ce5d0dfebd6a511ed671dc3686d3af0b3d1601f2e81e6512ede865",
-      "size": 7159
+      "sha256": "b16f010f018176da0f49fee99399059fd9baaec3d3f3fe05880cfa5ec7e24029",
+      "size": 7390
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "323a3dff0fd35c62b05655d803e83c0bef4d629acc469f907c960e330581059b",
-      "size": 74267
+      "sha256": "4baedcd2b039aebf08d3eab7253b5f94521d87236b52fa93abb802c2524567e6",
+      "size": 74339
     },
     {
       "path": "functions/runner-version.ts",
@@ -974,8 +974,8 @@
     },
     {
       "path": "functions/same-plan.ts",
-      "sha256": "a9a5d390ebbbd21789561ac8faaef7087d2a7a4f6fff7725ae8e6818a65ec0b5",
-      "size": 8107
+      "sha256": "f133c4b34dd6783c24e1116c48f908fe483ef24c102f2b646da76cb243c8018e",
+      "size": 8135
     },
     {
       "path": "functions/schema-outline.ts",
@@ -989,8 +989,8 @@
     },
     {
       "path": "functions/scope-delivery.ts",
-      "sha256": "4fbf2a4354a5c98501e9b5032af3046b90f02da2a4709a0879a66c471837c179",
-      "size": 42481
+      "sha256": "1d72b180d43d2b31ab728248f4f0252b0edcf6c2bc8c260ddbd2509d8b5e7433",
+      "size": 42611
     },
     {
       "path": "functions/scope.ts",
@@ -1524,8 +1524,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "f73d3ecbb8e9a68afa43bee161dec6ac18d37ab2ab3e9229ad6f5569f45896b3",
-      "size": 101452
+      "sha256": "360e7af9ae7bea368915908dbbc09d6afac09083dbe9e5c06f07a2230ec5ce65",
+      "size": 102756
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1689,8 +1689,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "7c83ca342c9606bec907ae58819e17b8f25a8a9403ad7f430d5fa68a5bfe424d",
-      "size": 433302
+      "sha256": "5162c4c4a53926fb836ab6661df595c3e70d49d322d70eb68981b6acbbaaccf2",
+      "size": 434662
     },
     {
       "path": "tools/plan-fields.md",
@@ -1754,13 +1754,13 @@
     },
     {
       "path": "workflows/compile-flow.commands.json",
-      "sha256": "b12240a2034d106e8e862bf326e6a46fe7138188d0c4321a63f46ab8d79f5cb0",
-      "size": 11864
+      "sha256": "a5a658ada6639dba4f7caa1a85e932df9ad052f3fae0bb10fb46d4b8eae91a69",
+      "size": 12023
     },
     {
       "path": "workflows/compile-flow.js",
-      "sha256": "080200243c6c63b4d33bb9e0569d4006b5c9da41ffd39930e1b93b9d53d442b9",
-      "size": 153152
+      "sha256": "49534340f9c20e4c83f9d395582927c139b03b3ff8c6bccaa652e55db486769a",
+      "size": 154230
     }
   ]
 }
