@@ -164,8 +164,8 @@
     },
     {
       "path": "functions/analyst-task.ts",
-      "sha256": "e7aa3fe81d5f9273e29e2ba32650c97e22d83d0d8a021261523b81e3c02707d2",
-      "size": 36435
+      "sha256": "87ef394a707661ee1054e164b1bdb76f11c46334c3e2be485709a833fcbfe0ba",
+      "size": 36978
     },
     {
       "path": "functions/answer-statuses.ts",
@@ -1584,8 +1584,8 @@
     },
     {
       "path": "tools/failure-packet-inputs.ts",
-      "sha256": "de99ef9803c89f67aa73f4fc44f5d9798c6bf25e95cf76c2ac0083d519c9c896",
-      "size": 20905
+      "sha256": "51d161520b8aedaa527b0f4debe05c31468af5fccfe90b124fd49be32cd5063f",
+      "size": 20913
     },
     {
       "path": "tools/fetch-run.cli.json",

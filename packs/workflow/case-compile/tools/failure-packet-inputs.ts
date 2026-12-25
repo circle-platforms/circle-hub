@@ -170,5 +170,5 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const told: PriorRoundRecord = { round: params.round, ...(plan ? { planSource: plan.file } : {}), plan: snapshot, deviceEvidence: evidence, gateRefusals: [], errorSignatures: evidence?.errorSignatures ?? [] };
   const knowledge = params.knowledge, places = knowledge === null ? [] : [...new Set([...rejected.flatMap((one) => commandPath(knowledge, one.command) ?? []), ...read.keys()])].slice(0, ASKED);
   const asked = places.flatMap((path): AskedCommand[] => { const node = knowledge!.nodes.get(path), at = knowledge!.lines.get(path); return node ? [{ path, entries: node.entries.map((entry) => `· Ref ${entry.reference}\n${entry.statement}`), manual: inManual(knowledge!, decodeURIComponent(path.split('/').slice(2).join(' '))), ...(at ? { at: `${relative(root, join(dirname(returns), 'plan-run', 'knowledge', at.file))} line ${at.line}` } : {}) }] : []; });
-  return { packet, run: { packet, record: told, log: log?.text ?? null, sessions: Object.fromEntries(sessionTexts), asked }, file: relative(root, resolve(root, packetFileOf(params.outPath))) };
+  return { packet, run: { packet, record: told, log: log?.text ?? null, sessions: Object.fromEntries(sessionTexts), asked, onHost }, file: relative(root, resolve(root, packetFileOf(params.outPath))) };
 }

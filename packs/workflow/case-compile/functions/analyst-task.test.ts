@@ -57,6 +57,12 @@ test('a task begins with its question and the words of the author, and tells the
   assert.doesNotMatch(text, /\b[EFS]\d+\b/);
 });
 
+test('a command to a test host stands as it was sent, with its runs of blanks and whole, and a device command with one blank for each', () => {
+  const written = "echo -e 'while n:\\n  q.append(n)' >>/tmp/a.py", long = `printf '${'if x:\\n    y()\\n'.repeat(120)}' >/tmp/b.py`;
+  const lines = told({ ...ran([{ call: 'host1.shell', line: written, reply: [], at: 2 }, { call: 'host1.shell', line: long, reply: ['done'], at: 3 }, { ...READ, line: 'show  widget', at: 9 }]), onHost: (object) => object === 'host1' }).text.split('\n');
+  for (const line of [`1  0 s  host1.shell: ${written}`, `2  1 s  host1.shell: ${long}`, '3  7 s  dut0.enable: show widget']) assert.ok(lines.includes(line), lines.join('\n'));
+});
+
 test('every line of output in a task stands in the named file under its number, also behind a carriage return that ends a line, and a conclusion can quote it', () => {
   const run = ran([{ call: 'dut0.config', line: 'widget on', reply: ['50%\r80%\rdone', 'HTTP/2 200 \r', 'via: w\r', '\r', 'last'], at: 1 }, { ...READ, reply: ['', 'name  state', '', 'w1  down'] }]), lines = named(told(run).text);
   assert.ok(lines.length >= 4, JSON.stringify(lines));

@@ -20,8 +20,8 @@ import { wrapProseLine } from './text.ts';
 
 const COMMAND_CHARS = 1_600, LINE_CHARS = 400, REPLY_CHARS = 1_500, REPLIES_CHARS = 16_000, FAILED_REPLY_CHARS = 9_000, FAILED_REPLIES_CHARS = 24_000, SCRIPT_CHARS = 9_000, SCRIPTS_CHARS = 16_000, CHANGES_CHARS = 1_800, CHANGE_CHARS = 170, REMEDY_CHARS = 420, CONDITION_CHARS = 600, ENTRY_CHARS = 1_400;
 type Atom = Pick<CompileBriefV1['materials']['original_case']['atoms'][number], 'atom_id' | 'kind' | 'text'>;
-/** The run an analysis is about: its packet, its plan and evidence as an earlier round has them, its log and the sessions as they were returned, by their names. */
-export interface AnalysedRun { packet: FailurePacket; record: PriorRoundRecord; log: string | null; sessions: Readonly<Record<string, { path: string; text: string }>>; asked?: readonly AskedCommand[] }
+/** The run an analysis is about: its packet, its plan and evidence as an earlier round has them, its log and the sessions as they were returned, by their names. onHost: whether a call goes to the shell of a test host (functions/profile.ts hostShellOf). */
+export interface AnalysedRun { packet: FailurePacket; record: PriorRoundRecord; log: string | null; sessions: Readonly<Record<string, { path: string; text: string }>>; asked?: readonly AskedCommand[]; onHost?: (object: string, method: string) => boolean }
 /** A device command whose output a failed check read, or that the device did not take: its place in the locked tree, its entries there, whether its words stand in the manual, and where the entries stand. */
 export interface AskedCommand { path: string; entries: readonly string[]; manual: boolean; at?: string }
 /** A text of the plan that the task names by its file, for the program to write there. */
@@ -184,7 +184,8 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
     for (const [n, step] of steps.entries()) {
       if (step.own === null) continue;
       const at = times.get(step.at), excerpt = placed[n];
-      const what = step.file !== null ? `file ${step.file}` : clipMiddle(collapseText(oneLine(withoutPacked(step.line))).text, COMMAND_CHARS);
+      // A command to a test host stands as it was sent. With its blanks pressed into one, a script that a plan writes line by line had no indentation and looked as if it could not run: 164 of 1,875 such commands have blanks in a row.
+      const { object = '', method = '' } = (plan!.isBlocks ? plan!.blocks : plan!.steps)[step.at - 1]!, line = withoutPacked(step.line), what = step.file !== null ? `file ${step.file}` : run.onHost?.(object, method) ? collapseText(line).text : clipMiddle(collapseText(oneLine(line)).text, COMMAND_CHARS);
       out.push(`${step.own}  ${at === undefined ? '' : `${at} s  `}${step.cell !== null ? 'a cell of a kept output' : step.wait ? 'wait' : `${step.call}: ${what}`}`, ...(under.get(step.at - 1) ?? (step.file === null ? [] : ['    Its text is not here: the plan sent it compressed.'])));
       const session = excerpt?.sessionName === undefined ? undefined : rowsOf.get(excerpt.sessionName);
       // The program has the command of such a step sent again until one output has all that its checks look for (repeat-read.ts).
