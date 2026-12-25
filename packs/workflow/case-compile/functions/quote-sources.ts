@@ -75,9 +75,10 @@ export function frozenSourceTexts(run:Record<string,unknown>):Map<string,string>
    if(node.declaration!==undefined)texts.set(node.reference+'/@assertion',JSON.stringify(node.declaration));
   }
   // A cell of the source may have several sentences, each an atom with the reference of the cell. What can be quoted there is all of them: with the last one alone every quote of another was refused.
-  const cells=new Map<string,string>();
-  for(const atom of Array.isArray(fields.source_atoms)?fields.source_atoms:[])if(isRecord(atom)&&typeof atom.reference==='string'&&typeof atom.text==='string')cells.set(atom.reference,(cells.get(atom.reference)??'')+atom.text);
-  for(const [reference,text] of cells)if(!texts.has(reference))texts.set(reference,text);
+  // The one sentence of a cell is its text as the case has it: a cell may begin with a blank line that belongs to no sentence.
+  const cells=new Map<string,string[]>();
+  for(const atom of Array.isArray(fields.source_atoms)?fields.source_atoms:[])if(isRecord(atom)&&typeof atom.reference==='string'&&typeof atom.text==='string')cells.set(atom.reference,[...cells.get(atom.reference)??[],atom.text]);
+  for(const [reference,parts] of cells)if(parts.length===1||!texts.has(reference))texts.set(reference,parts.join(''));
   for(const note of branchNotesOf(fields))texts.set(note.reference,note.text);
  }
  return texts;

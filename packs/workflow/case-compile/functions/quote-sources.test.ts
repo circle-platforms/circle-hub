@@ -266,6 +266,9 @@ test('a cell with several sentences can be quoted with each of them, and with a 
   // Two cases below one title have its atoms each: its text is not put together twice.
   const texts=frozenSourceTexts({items:[item,{...item,id:'doc:2'}]});
   assert.deepEqual([texts.get(cell),texts.get(title)],['1. in step\n2. answers','1. set up\n2. ask']);
+  // The case reader leaves a blank line in front of the only sentence of a cell out, and the sentence is what a check quotes.
+  const alone={id:'doc:3',fields:{expected_nodes:[{reference:cell,text:'\n1. answers'}],source_atoms:[atom('a3',cell,'1. answers')]}};
+  assert.equal(frozenSourceTexts({items:[alone]}).get(cell),'1. answers');
   const places=['1. in step\n','2. answers','step\n2.'].map((text,n):QuotePlace=>({quote:{reference:cell,text},place:`/expects/${n}/quote`}));
   assert.deepEqual(quoteVerdicts('doc:1',places,{root:null,texts}).outcomes.map(one=>one.verdict),['pass','pass','pass']);
 });

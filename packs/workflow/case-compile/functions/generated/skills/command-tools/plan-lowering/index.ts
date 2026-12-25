@@ -778,6 +778,12 @@ function resolveQuoteLocator(locator: QuoteLocator | undefined, ctx: PlanLowerin
   return { reference, text: source };
 }
 
+/** Where in the text of its reference the part begins that a locator picks: the lines first, and the characters of them then. */
+function pickedFrom(locator: QuoteLocator, source: string): number {
+  const first = 'line_range' in locator && locator.line_range ? locator.line_range[0] - 1 : 0, before = first > 0 ? [...source.matchAll(/\r?\n/g)][first - 1] : undefined;
+  return (before ? before.index + before[0].length : 0) + (locator.span?.[0] ?? 0);
+}
+
 /** Where a step or a block of a lowered plan comes from in the file, and what the program put it in for where its writer did not write it. */
 interface Origin { at: string; added?: string; /** The command of a step that stands nowhere in the file. */ line?: string }
 /**
@@ -846,9 +852,17 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
   };
   // The checks compare the quote of an assertion with the whole sentence of the case. A part of the sentence that a locator picks is what the assertion looks for where it
   // gives no text of its own. On 2026-12-23 two writers counted characters over 61 turns for spans that were then refused.
+  // A cell of the source may have several sentences, each an atom with the reference of the cell, and one can say what another says too: the sentence is the one that the locator names, or that stands where it picks.
   const sentenceOf = (locator: unknown, pointer: string) => {
-    const part = resolveQuoteLocator(locator as QuoteLocator, ctx, pointer, problems), atom = part && ctx.atoms?.find((a) => a.reference === part.reference && a.text.includes(part.text));
-    return { quote: quoteOf(locator, pointer, atom ? { reference: atom.reference, text: atom.text } : part) ?? { reference: '', text: '' }, words: part?.text ?? '' };
+    const part = resolveQuoteLocator(locator as QuoteLocator, ctx, pointer, problems), held = part && ctx.atoms ? ctx.atoms.filter((a) => a.reference === part.reference && a.text.includes(part.text)) : [];
+    const atom = held.length < 2 ? held[0] : isRecord(locator) && 'atom_id' in locator ? held.find((a) => a.atom_id === locator.atom_id) : held.find((a) => holds(a, locator as QuoteLocator, part!.reference)) ?? held[0];
+    return { quote: quoteOf(locator, pointer, atom ? { reference: atom.reference, text: atom.text } : part) ?? { reference: '', text: '' }, words: (part?.text ?? '').trim() };
+  };
+  const holds = (atom: { atom_id: string }, locator: QuoteLocator, reference: string): boolean => {
+    const cell = ctx.knowledgeTexts.get(reference) ?? '', at = pickedFrom(locator, cell);
+    let from = 0;
+    for (const one of ctx.atoms!.filter((a) => a.reference === reference)) { const start = cell.indexOf(one.text, from); if (start < 0) return false; from = start + one.text.length; if (one.atom_id === atom.atom_id) return at >= start && at < from; }
+    return false;
   };
   const declaredAddresses = new Set(Object.keys(ir.address_bindings ?? {}));
   const mistaken = mistakenPlaceholders({ steps: ir.steps, blocks: ir.blocks, manual_cleanup_blocks: ir.manual_cleanup_blocks, scripts: ir.scripts }, [...declaredAddresses]);
@@ -1042,7 +1056,8 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         const { locator, ...rest } = a, { quote, words } = sentenceOf(locator, `/blocks/${bi}/assertions/${ai}/locator`);
         return { ...rest, literal: typeof a.literal === 'string' ? a.literal : words, quote };
       });
-      const q = takeLoc(next, 'locator', `/blocks/${bi}`);
+      // A block that is a check itself serves an expected result like an assertion does.
+      const q = isRecord(next.locator) && (next.kind === 'EXPECT_FROM' || next.kind === 'CAPTURE_COMPARE') ? sentenceOf(next.locator, `/blocks/${bi}/locator`).quote : takeLoc(next, 'locator', `/blocks/${bi}`);
       if (q || isRecord(next.locator)) { delete next.locator; next.quote = q ?? { reference: '', text: '' }; }
       // The check of the commands counts a device command whatever its block is for: one in an observation may need an undo, or be the undo of another.
       if (isRecord(next.call) && Array.isArray(next.call.args) && typeof next.call.args[0] === 'string') {

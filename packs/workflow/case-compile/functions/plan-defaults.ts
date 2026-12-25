@@ -58,7 +58,7 @@ const nodeOf = (locator: unknown, expected: readonly Expected[]): Expected | und
   return found.length === 1 ? found[0] : undefined;
 };
 /** The words of the expected result that a locator picks: a part of the cell by reference, a part of the sentence by atom. */
-const wordsOf = (locator: unknown, node: Expected): string => (isRecord(locator) && node.shared && word(locator.reference) ? node.cell.slice(...partOf(locator, node.cell) ?? [0]) : isRecord(locator) && Array.isArray(locator.span) ? (word(locator.reference) ? node.cell : node.text).slice(Number(locator.span[0]), Number(locator.span[1])) : node.text);
+const wordsOf = (locator: unknown, node: Expected): string => (isRecord(locator) && node.shared && word(locator.reference) ? node.cell.slice(...partOf(locator, node.cell) ?? [0]) : isRecord(locator) && Array.isArray(locator.span) ? (word(locator.reference) ? node.cell : node.text).slice(Number(locator.span[0]), Number(locator.span[1])) : node.text).trim();
 const nameOf = (one: Expected): string => `${one.atom ?? one.reference} (${JSON.stringify(one.text.length > 60 ? `${one.text.slice(0, 60)}...` : one.text)})`;
 const locatorOf = (one: Expected): Row => (one.atom === null ? { reference: one.reference } : { atom_id: one.atom });
 

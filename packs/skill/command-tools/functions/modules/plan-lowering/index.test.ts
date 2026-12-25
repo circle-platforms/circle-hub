@@ -100,6 +100,20 @@ test('an assertion quotes the whole sentence of the case: the part its locator p
   assert.deepEqual([criteria[0].quote, block.quote.text], [sentence, 'beta']);
 });
 
+test('of a cell with several sentences a check quotes the one that its locator names or picks, also where another one has the same words', () => {
+  const first = '[check1]访问成功\n', second = '[check2]访问成功\n', third = '[check3]访问成功', cell = first + second + third, atom = (atom_id: string, text: string) => ({ atom_id, reference: QUOTE_REF, text });
+  const own = ctx({ knowledgeTexts: new Map([[QUOTE_REF, cell]]), atoms: [atom('a6', first), atom('a7', second), atom('a8', third)] }), step = { object: 'seat0', method: 'command', args: ['show widget'], keywords: {} };
+  const locators = [{ atom_id: 'a7', span: [8, 12] }, { atom_id: 'a8', span: [8, 12] }, { reference: QUOTE_REF, span: [cell.length - 4, cell.length] }, { reference: QUOTE_REF, line_range: [2, 2], span: [8, 12] }, { reference: QUOTE_REF, line_range: [1, 1] }, { atom_id: 'a6' }];
+  const flat = lowerPlanIr({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', steps: [step], expects: locators.map((locator) => ({ after: 1, locator })) }, own);
+  assert.ok(flat.ok, JSON.stringify(flat));
+  const said = (rows: any[]) => rows.map((row) => [row.quote.text, row.text]);
+  assert.deepEqual(said((flat.payload.slots!.plan[0]!.data as any).expects), [[second, '访问成功'], [third, '访问成功'], [third, '访问成功'], [second, '访问成功'], [first, '[check1]访问成功'], [first, '[check1]访问成功']]);
+  const blocks = lowerPlanIr({ schema: 'plan-ir@1', item: 'i', handling: 'handled', text: 't', blocks: [{ id: 'read', kind: 'OBSERVE_ASSERT', output: 'read', call: step, assertions: [{ id: 'row', op: 'found', locator: { atom_id: 'a6' } }] },
+    { id: 'again', kind: 'EXPECT_FROM', output: 'read', expected_from: 'kept', op: 'found', locator: { reference: QUOTE_REF, line_range: [2, 2] } }] }, own);
+  assert.ok(blocks.ok, JSON.stringify(blocks));
+  assert.equal((blocks.payload.slots!.plan[0]!.data as any).blocks[1].quote.text, second, 'a block that is a check itself quotes the whole sentence as well');
+});
+
 test('specializePlanIrSchema narrows call oneOf and closed enums per run', () => {
   const s = specializePlanIrSchema(BASE_IR_SCHEMA as Record<string, unknown>, ctx().profile!, {
     enabled: [{ object: 'seat0', method: 'command', parameters: [{ name: 'cli', kind: 'positional_only', required: true }] }],

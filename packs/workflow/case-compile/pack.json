@@ -40,12 +40,12 @@
     },
     {
       "pack": "command-tools",
-      "version": "1.8.0",
+      "version": "1.8.1",
       "module": "command-check"
     },
     {
       "pack": "command-tools",
-      "version": "1.8.0",
+      "version": "1.8.1",
       "module": "plan-lowering"
     },
     {
@@ -524,8 +524,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "a2b9efc7239f1ebeba93e63132fd4ccb9c37b275a21d0e9343d405cea554abd0",
-      "size": 92640
+      "sha256": "bb4b3797b09a9b0d4a0f574d21c14094ef11262f193b4e7d0a07beb18a8b915c",
+      "size": 94284
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -759,8 +759,8 @@
     },
     {
       "path": "functions/plan-defaults.ts",
-      "sha256": "303b5b170eb256b7ba0d24135ab7e5b372a91d8f1b3ca582a7fb9e9e7bdbc8ef",
-      "size": 21523
+      "sha256": "78f276602ded85b86f8046d392f2fcf3d453f357b9dcadd0d24c3e9311a42cfa",
+      "size": 21530
     },
     {
       "path": "functions/plan-fault.ts",
@@ -804,8 +804,8 @@
     },
     {
       "path": "functions/quote-sources.ts",
-      "sha256": "1cfdce4c47dad29c238a4699e5e83c8df64a92438980c9f154cd901889f08c5c",
-      "size": 13122
+      "sha256": "14c7109e6ad1f6e24c0b1e1227bc468c10293ba53b341b37019453821a2399be",
+      "size": 13284
     },
     {
       "path": "functions/quote-width.ts",
