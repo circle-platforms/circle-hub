@@ -2649,15 +2649,15 @@ test('the last reply says by role how many subagents of the launch handed back n
 
 /**
  * The device fails case 1 at one place whenever its plan comes there (`fails`, by how often it did), and the second writer of the case goes around the place. The analyses lay it on the device, and each has the lines that show the function in force:
- * the task of an analysis is not written in this world, so what names them is put into the note. A plan run has a command tree that knows none of these commands, unless `tree` says that it has none.
+ * the task of an analysis is not written in this world, so what names them is put into the note, unless `asked` says that nobody asked for them. A plan run has a command tree that knows none of these commands, unless `tree` says that it has none.
  */
-async function atPlace(fails: (nth: number) => boolean, options: Options & { tree?: false } = {}): Promise<World> {
+async function atPlace(fails: (nth: number) => boolean, options: Options & { tree?: false; asked?: false } = {}): Promise<World> {
   let came = 0, last = { sent: [] as string[], fails: false };
   const planOf = (sent: string[]): string => JSON.stringify({ item: 'doc:01', handling: 'handled', slots: { plan: [{ text: '合成计划', data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [...sent.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line], keywords: {} })), { object: 'dut0', method: 'cmd', args: ['show widget'], keywords: {} }], expects: [{ after: sent.length + 1, text: 'state up' }] } }] } });
   const complete = (): void => {
     for (const file of readdirSync('.', { recursive: true }).map(String)) {
       const name = file.split('/').slice(-2).join('/');
-      if (name === 'notes/01.json') { const note = readJson(file), found = note.cases?.[autoidOf(1)]?.defect_candidate; if (found && found.in_force === undefined) { found.in_force = 'widget is on'; writeFileSync(file, JSON.stringify(note)); } }
+      if (name === 'notes/01.json' && options.asked !== false) { const note = readJson(file), found = note.cases?.[autoidOf(1)]?.defect_candidate; if (found && found.in_force === undefined) { found.in_force = 'widget is on'; writeFileSync(file, JSON.stringify(note)); } }
       if (name === 'plan-run/run.json' && options.tree !== false) {
         const run = readJson(file), nodes = join(dirname(file), 'knowledge', 'nodes.jsonl');
         if (run.command_policy === undefined) { writeFileSync(file, JSON.stringify({ ...run, command_policy: { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [], configuration_access: ['config'] } })); writeFileSync(nodes, [{ schema: 'run-knowledge@1', run: run.run, root: run.root, nodes: 1 }, { path: '/commands', children: [], entries: [] }].map((row) => JSON.stringify(row)).join('\n') + '\n'); }
@@ -2668,7 +2668,7 @@ async function atPlace(fails: (nth: number) => boolean, options: Options & { tre
     writes: (label, start) => { if (!label.startsWith('编写 01')) return true; mkdirSync(join('cases', '01', 'plan'), { recursive: true }); writeFileSync(join('cases', '01', 'plan', '01.json'), planOf(start === 1 ? ['widget on'] : ['widget cache on', 'widget on'])); return false; },
     verdict: (_run, autoid, plan) => { if (autoid !== autoidOf(1)) return 'pass'; const sent = JSON.parse(plan).slots.plan[0].data.steps.slice(0, -1).map((step: { args: string[] }) => step.args[0]); last = { sent, fails: sent.length === 1 && fails(++came) }; return last.fails ? 'fail' : 'pass'; },
     says: (autoid) => { if (autoid !== autoidOf(1)) return undefined; const check = last.fails ? '#### Fail Num 1: fail to find' : '#### Success Num 1: successed to find', n = last.sent.length; return [...last.sent.flatMap((line, at) => [`#######   step${at + 2}: `, `192.0.2.70 - sends command in config: ${line}`]), `#######   step${n + 2}: `, '192.0.2.70 - sends command in enable: show widget', `${check} state up in : `, 'show widget', 'widget is on', last.fails ? 'state down' : 'state up', 'DUT#', `################# The failed check point num:   ${last.fails ? 1 : 0}   ####`, `${check}: state up`].map((line) => `2026-12-25 08:00:00 ${line}`).join('\n'); },
-    attributor: () => ({ judged: '未通过（模型的判断，未经确认）', cause: '合成', root_cause: '设备收下了配置，但状态没有变。', remedy: '合成', attribution: 'target_side', evidence: 'state down', defect_candidate: { repro: '打开窗口后查看。', expected: '合成', actual: 'state down' } }),
+    attributor: (call) => options.attributor?.(call) ?? { judged: '未通过（模型的判断，未经确认）', cause: '合成', root_cause: '设备收下了配置，但状态没有变。', remedy: '合成', attribution: 'target_side', evidence: 'state down', defect_candidate: { repro: '打开窗口后查看。', expected: '合成', actual: 'state down' } },
     reader: options.reader ?? (() => ({ verdict: 'no_longer_tested', step: 'step 1', quote: 'widget cache on', reason: '后一份先打开了缓存。' })),
     intercept: (tool, argv, count) => { complete(); return options.intercept?.(tool, argv, count); } });
 }
@@ -2690,6 +2690,37 @@ test('a later plan that two readers find to go around the place puts the plan ba
   let asked = 0;
   const split = await atPlace(() => true, { reader: () => ({ verdict: ++asked === 1 ? 'no_longer_tested' : 'still_tested', step: 'step 1', quote: 'widget cache on', reason: '合成' }) }), kept = await split.run(startArgs());
   assert.deepEqual([kept.status, caseOf(1).stage, workbooks(split), sentFor(split, '比较')], ['done', 'ready', ['012', '1', '012'], 2], String(kept.reason ?? ''));
+});
+
+test('a renewal asks an older analysis for the lines that show the function at work and for nothing else, and what hangs on them goes on from there', async () => {
+  for (const seen of [true, false]) {
+    let updated = false;
+    const asked: Array<{ prompt: string; schema: { required: string[] } }> = [], logOf = (argv: string[]): string => argv[argv.indexOf('--brief') + 1]!;
+    const w = await atPlace(() => true, { asked: false, inputs: () => (updated && !readJson('pipeline.json').renewed ? { changed: ['pack'] } : undefined),
+      // The task of an analysis lays the numbered output of the run beside it.
+      intercept: (tool, argv) => { if (tool === 'task-brief.ts' && argv.includes('attribution')) { const log = logOf(argv), text = readFileSync(log, 'utf8'), n = text.split('\n').length, file = argv[argv.indexOf('--out') + 1]!.replace(/\.json$/, '.packet.json'); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify({ schema: 'failure-packet@1', excerpts: [{ id: 'log', kind: 'verbatim', source: { file: log, sha256: '', lines: n }, from_line: 1, to_line: n, text }] })); } return undefined; },
+      attributor: ({ prompt, schema }) => {
+        if (!updated) return undefined;
+        const at = readFileSync(join('returns-1', readJson(join('returns-1', 'index.json')).jobs[0].rows.find((row: { item: string }) => row.item === autoidOf(1)).log), 'utf8').split('\n').findIndex((line) => line.includes('widget is on')) + 1, nth = asked.push({ prompt, schema: schema as (typeof asked)[number]['schema'] });
+        return { in_force: seen ? { excerpt: 'log', from_line: nth === 1 ? 2 : at, to_line: nth === 1 ? 2 : at } : null };
+      } });
+    assert.equal((await w.run(startArgs())).status, 'done');
+    const file = join('notes', '01.json'), before = readFileSync(file, 'utf8');
+    assert.deepEqual([caseOf(1).stage, sentFor(w, '比较')], ['ready', 0], 'it passed later, and nothing shows what the first run was worth');
+    updated = true;
+    const lines = w.logs.length, done = await w.run(startArgs());
+    assert.equal(done.status, 'done', String(done.reason ?? ''));
+    assertMatchesWorkflowCommands(w.commands);
+    // The first answer names the line of a command, and is asked for once more with the reason.
+    assert.deepEqual(asked.map(({ schema }) => schema.required), Array(seen ? 2 : 1).fill(['in_force']));
+    assert.match(asked[0]!.prompt, /The analysis stands as it is:\n\{\n "cause": "合成",\n "expected": "合成",\n "actual": "state down",\n "repro": "打开窗口后查看。"\n\}[\s\S]*Hand back in_force alone\./);
+    if (seen) assert.match(asked[1]!.prompt, /The in_force that was handed in was not taken: lines 2-2 of log are the executor's own/);
+    const kept = JSON.stringify(seen ? '2026-12-25 08:00:00 widget is on' : null);
+    assert.equal(readFileSync(file, 'utf8'), before.replace(/("actual": "state down")/, (one) => one + ',\n        "in_force": ' + kept));
+    assert.ok(w.logs.slice(lines).some((line) => line.startsWith('以前的失败分析已补充：1 条里 ' + (seen ? 1 : 0) + ' 条有证明功能起了作用的设备输出')), w.logs.slice(lines).join('\n'));
+    // Now two readers are asked, and the plan that failed runs until its third failure. Without such lines the case stands as it passed.
+    assert.deepEqual([caseOf(1).excluded, sentFor(w, '比较'), sentFor(w, '编写')], [seen ? CLOSING.device_defect : undefined, seen ? 2 : 0, 2]);
+  }
 });
 
 test('a launch that ends at any command from the comparison to the run that confirms is followed by one that comes to the same end', async () => {

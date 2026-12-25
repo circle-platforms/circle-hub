@@ -1,7 +1,7 @@
 import { withoutDefaults } from '../functions/plan-defaults.ts';
 import { failedChecksOfLog } from '../functions/failure-packet.ts';
 import { misreadChecks } from '../functions/host-reply.ts';
-import { settleNoteParts, type NoteSources } from '../functions/note-parts.ts';
+import { settleNoteParts, shownInForce, type NoteSources } from '../functions/note-parts.ts';
 import { NOTE_MAX, quotesSpecification } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { commandsDescribedAt, specificationsOf } from '../functions/specification.ts';
 import { spawn } from 'node:child_process';
@@ -4020,6 +4020,20 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
   return { file, note, left, own: ownWordsOf(note.root_cause ?? '', isRecord(item) ? wordsOfAuthor(fieldsOf(item)) : []) };
 }
 
+/**
+ * What shows the function at work, added to a finding that an analysis had made before it was asked for that (askInForce of workflows/compile-flow.js). Nothing else of the note changes. Where no line shows it, the finding stands without one and closes no case.
+ * Lines that are none are given back with the reason and leave the note as it is, for the question to be put once more; behind that (`last`) they count as no line.
+ */
+export async function recordInForce(input: { dir: string; autoid: string; index: string; returns: string; result: unknown; last?: boolean }): Promise<{ file: string; left?: string }> {
+  const file = join(input.dir, `${input.index}.json`), kept = await readJson(file).catch(() => null), note = isRecord(kept) && isRecord(kept.cases) ? kept.cases[input.autoid] : undefined, finding = isRecord(note) ? note.defect_candidate : undefined;
+  if (!isRecord(finding)) throw new NoteValidationError(`${file} holds no finding on the device for ${input.autoid}.`, 'Pass the folder that holds the note of that run.');
+  if (!isRecord(input.result) || !('in_force' in input.result)) throw new NoteValidationError('Conclusion must be a JSON object with in_force.', 'Return in_force: the lines, or null.');
+  const packet: unknown = await readFile(join(dirname(input.dir), ANALYSIS_DIRECTORY, `${input.index}.packet.json`), 'utf8').then((text) => JSON.parse(text)).catch(() => null), ref = input.result.in_force;
+  const got = ref === null ? undefined : shownInForce(ref, { packet, noteMax: NOTE_MAX, deviceTexts: await deviceOutputs(input.returns, input.autoid) }), left = got !== undefined && 'problem' in got ? got.problem : undefined;
+  if (left === undefined || input.last) { finding.in_force = got !== undefined && 'text' in got ? got.text : null; await replaceFile(file, JSON.stringify(kept, null, 2) + '\n'); }
+  return { file, ...(left === undefined ? {} : { left }) };
+}
+
 /** The steps of the flow that a stop names. Before a compile is opened, and between two of them, it says where the compile stands. */
 const STOP_STEPS: ReadonlySet<unknown> = new Set(['open_compile', 'download_and_init', 'set_aside', 'renew', 'rebook', 'write_cases', 'reopen_stopped', 'reopen_refused', 'reopen_waiting', 'resume_judge', 'merge_step', 'take_apart', 'run_whole', 'wait_returns', 'residue_check', 'handle_unsent', 'relaunch_resubmit', 'analyze_and_rework', 'deliver']);
 
@@ -4268,7 +4282,7 @@ async function itemOf(state: PipelineState, c: CaseState): Promise<Record<string
  */
 async function withFindings<T extends LaunchPosition>(at: T, stateFile: string, records: boolean): Promise<T> {
   if (at.state === null || !records && (at.state.returns.done === null || at.state.volume?.result !== undefined)) return at;
-  const state = await readJson(stateFile) as PipelineState, card = await scopeCard(), findings: Findings = { compare: [], around: [], analyse: [] };
+  const state = await readJson(stateFile) as PipelineState, card = await scopeCard(), findings: Findings = { compare: [], around: [], in_force: [] };
   // While a switch is open for the plan that failed, its failure is not shown to be one of the device: no answer would end the case. It is asked at every step whether one still is.
   let known: Witnesses | null | undefined;
   const open = async (c: CaseState, returns: string): Promise<boolean> => { if (known === undefined) known = await witnessesOf(state); return (await openFor(state, c, { returns }, known))?.length !== 0; };
@@ -4283,10 +4297,11 @@ async function withFindings<T extends LaunchPosition>(at: T, stateFile: string, 
     if (!records) continue;
     const last = two ? null : await lastFailedRun(state, c), dir = two?.first.returns ?? last?.dir, row = two ? (await rowsOfRound(two.first.returns))?.get(c.autoid)?.row : last?.row;
     if (dir === undefined || row === undefined || !two && (!last?.newest || last.notes === undefined || !(await unasked(state, c, dir, await noteIn(c, last.notes))) || await open(c, dir))) continue;
-    const round = dirname(dir), planDir = [...(state.plan_history ?? []).map((one) => one.dir), state.plan_dir].findLast((one) => roundDirectory(one) === round)!, known = c.prior?.findIndex((run) => join(run.returns) === join(dir)) ?? -1, prior = known < 0 ? c.prior ?? [] : c.prior!.slice(0, known);
-    findings.analyse.push({ k: c.k, autoid: c.autoid, title: c.title, index: c.plan.index, verdict: 'fail', failed: true, unjudged: false, output: true, log: typeof row.log === 'string' ? row.log : null, returns: dir, round_dir: round, plan_dir: planDir, item_file: await itemFileIn(planDir, c), round_limit: Math.max(prior.length + 1, roundLimit(c)), prior: prior.map((run) => ({ ...run })) });
+    const round = dirname(dir), planDir = [...(state.plan_history ?? []).map((one) => one.dir), state.plan_dir].findLast((one) => roundDirectory(one) === round)!, at = c.prior?.findIndex((run) => join(run.returns) === join(dir)) ?? -1, prior = at < 0 ? c.prior ?? [] : c.prior!.slice(0, at);
+    const notesDir = (at < 0 ? last?.notes : c.prior![at]!.notes) ?? join(round, NOTES_DIRECTORY), note = (await noteIn(c, notesDir))!, { expected, actual, repro } = note.defect_candidate!;
+    findings.in_force.push({ k: c.k, autoid: c.autoid, title: c.title, index: c.plan.index, verdict: 'fail', failed: true, unjudged: false, output: true, log: typeof row.log === 'string' ? row.log : null, returns: dir, notes_dir: notesDir, finding: { ...(note.cause === undefined ? {} : { cause: note.cause }), expected, actual, repro }, plan_dir: planDir, item_file: await itemFileIn(planDir, c), round_limit: Math.max(prior.length + 1, roundLimit(c)), prior: prior.map((run) => ({ ...run })) });
   }
-  if (findings.compare.length || findings.around.length || findings.analyse.length) at.state.findings = findings;
+  if (findings.compare.length || findings.around.length || findings.in_force.length) at.state.findings = findings;
   return at;
 }
 const NO_ANSWER = 'nothing was handed in';
@@ -4351,6 +4366,7 @@ export async function readStdinLines(): Promise<string[]> {
   return lines;
 }
 
+const IN_FORCE_USAGE = 'pipeline.ts in-force --dir <dir> --autoid <autoid> --index <index> --returns <returns_dir> --result <base64> [--last yes]';
 const NOTE_USAGE = 'pipeline.ts note --dir <dir> --autoid <autoid> --index <index> --round <round> --result <base64> [--returns <returns_dir>] [--item <item_file>] [--run <plan_run_dir>]';
 
 export async function main(argv: string[], readStdin = readStdinLines, run?: RunTool, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), now: () => number = Date.now): Promise<number> {
@@ -4492,6 +4508,13 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       catch { throw new NoteValidationError('--result is not valid base64-encoded JSON.', 'Encode the conclusion JSON object as base64.', SYSEXITS.EX_USAGE); }
       const written = await recordNote({ dir: a.dir, autoid: a.autoid, index: a.index, round: Number(a.round), result: decoded, ...(a.returns === undefined ? {} : { returns: a.returns }), ...(a.item === undefined ? {} : { item: a.item }), ...(a.run === undefined ? {} : { run: a.run }) });
       process.stdout.write(JSON.stringify({ written: written.file, autoid: a.autoid, round: Number(a.round), ...(written.left.length ? { left_out: written.left } : {}), ...(written.own.length ? { own_words: written.own } : {}) }) + '\n');
+      return SYSEXITS.EX_OK;
+    }
+    if (command === 'in-force') {
+      const a = parseCliOptions(rest, { dir: true, autoid: true, index: true, returns: true, result: true, last: false }, IN_FORCE_USAGE) as Record<string, string | undefined>;
+      if (a.last !== undefined && a.last !== 'yes') throw new CallFailure('invalid_parameters', `--last 收到 ${a.last.slice(0, 40)}，只能写 yes`, '写 --last yes，或不写这个选项');
+      const written = await recordInForce({ dir: a.dir!, autoid: a.autoid!, index: a.index!, returns: a.returns!, result: decodeJson(a.result!, '补问的回答'), last: a.last === 'yes' });
+      process.stdout.write(JSON.stringify({ written: written.file, autoid: a.autoid, ...(written.left === undefined ? {} : { left_out: written.left }) }) + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'checkpoint') {

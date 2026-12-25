@@ -25,7 +25,7 @@ import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '.
 import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { runCheckPlan } from './check-plan.ts';
-import { collect, comparePlans, compileInputs, hostsLeft, initState, main, next, onlyMissingSession, openWhole, positionOf, pruneStrayPlanFiles, recordNote, recordStatus, rebook, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, stopCase, summary, takeApart, takeUp, type Came, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { collect, comparePlans, compileInputs, hostsLeft, initState, main, next, onlyMissingSession, openWhole, positionOf, pruneStrayPlanFiles, recordInForce, recordNote, recordStatus, rebook, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, stopCase, summary, takeApart, takeUp, type Came, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 import { shortReference } from '../functions/plan-defaults.ts';
 import { MANIFEST_DOC } from '../functions/test-support.ts';
 import { ATTRIBUTION_CAUSE, lackingCause, stopCause } from '../functions/root-cause.ts';
@@ -5092,7 +5092,7 @@ async function goneRound(first: RanOnce = {}) {
 const LATER = { returns: 'returns-1', plan: join('plans-1', '01.json'), step: 'step 1', quote: 'widget cache on', reason: '后一份先打开了缓存。' };
 
 test('a later plan that passes without testing the place any more puts the plan back that the device failed: it runs as it is, without a writer, and its third failure there ends the case', async () => {
-  const { state, t, b, at, planOf, failed, says, answer } = await goneRound(), pair = { compare: [{ k: '01', autoid: b.autoid }], around: [], analyse: [] };
+  const { state, t, b, at, planOf, failed, says, answer } = await goneRound(), pair = { compare: [{ k: '01', autoid: b.autoid }], around: [], in_force: [] };
   assert.deepEqual([(await at()).findings, (await at(true)).findings], [pair, pair]);
   const task = await comparePlans(state, '01');
   assert.deepEqual([task.subagent_type, String(readFileSync(String(task.file), 'utf8')).includes(EXPECTED_STATE)], ['case-compile:plan-reader', true]);
@@ -5239,6 +5239,24 @@ test('a run of all cases that every case has passed is not given up where one of
   assert.deepEqual([b.excluded, b.device_defect?.failed, step.came!.map((fact) => fact.what), state.whole!.result, inRunOf(state)], [CLOSING.device_defect, 3, ['device_defects', 'whole_begun'], undefined, ['00', '02']]);
 });
 
+/** The answer to the one question that a renewal asks of an older analysis: the line of the log that shows the function at work, or that none does. */
+async function answersInForce(c: CaseState, round: string, line: string | null, last?: true) {
+  const returns = join(round, 'returns-1'), log = join(returns, c.k, 'log.txt'), text = readFileSync(log, 'utf8'), lines = text.split('\n'), at = line === null ? 0 : lines.findIndex((one) => one.includes(line)) + 1;
+  await put(join(round, 'analysis', `${c.plan.index}.packet.json`), { schema: 'failure-packet@1', excerpts: [{ id: 'log', kind: 'verbatim', source: { file: log, sha256: '', lines: lines.length }, from_line: 1, to_line: lines.length, text }] });
+  return recordInForce({ dir: join(round, 'notes'), autoid: c.autoid, index: c.plan.index, returns, result: { in_force: line === null ? null : { excerpt: 'log', from_line: at, to_line: at } }, ...(last ? { last } : {}) });
+}
+
+// The review of 3.45.0 (2026-12-25): the whole analysis was made again, and an answer that laid the failure on the plan took the place of the finding, three quotes and all.
+test('a renewal adds to an older finding the lines that show the function at work, and every other byte of the note stays as it was', async () => {
+  for (const [line, last, kept] of [['state down', undefined, '2026-12-25 08:00:00 state down'], [null, undefined, null], ['sends command in config', undefined, undefined], ['sends command in config', true, null]] as const) {
+    const { b } = await goneRound({ asked: false }), file = join('round-1', 'notes', '01.json');
+    await writeFile(file, JSON.stringify(JSON.parse(readFileSync(file, 'utf8')), null, 2) + '\n');
+    const before = readFileSync(file, 'utf8'), { left } = await answersInForce(b, 'round-1', line, last), after = readFileSync(file, 'utf8');
+    assert.equal(after, kept === undefined ? before : before.replace('"actual": "state down"', `"actual": "state down",\n        "in_force": ${JSON.stringify(kept)}`));
+    assert.equal(/are the executor's own/.test(left ?? ''), line === 'sends command in config', 'lines that no device printed are given back with the reason, and count as none behind the second answer');
+  }
+});
+
 test('a finding that nothing shows in force ends no case that has passed, also where a reader says that the later plan leaves the place out, and one from before that question is asked first', async () => {
   const none = await goneRound({ in_force: null });
   assert.deepEqual([(await none.at()).findings, (await none.at(true)).findings, (await none.says()).verdict], [undefined, undefined, undefined]);
@@ -5246,10 +5264,11 @@ test('a finding that nothing shows in force ends no case that has passed, also w
 
   const { state, t, b, at, planOf, failed, says } = await goneRound({ asked: false });
   assert.equal((await at()).findings, undefined);
-  const { analyse, ...rest } = (await at(true)).findings!;
-  assert.deepEqual([rest, analyse.map(({ k, returns, round_dir, plan_dir, prior }) => [k, returns, round_dir, plan_dir, prior.length])], [{ compare: [], around: [] }, [['01', join('round-1', 'returns-1'), 'round-1', join('round-1', 'plan-run'), 0]]]);
-  const file = join('round-1', 'notes', '01.json'), note = JSON.parse(readFileSync(file, 'utf8')); note.cases[b.autoid].defect_candidate.in_force = 'widget is on'; await writeFile(file, JSON.stringify(note));
-  assert.deepEqual((await at(true)).findings, { compare: [{ k: '01', autoid: b.autoid }], around: [], analyse: [] });
+  // What the analysis said is given with the question.
+  const { in_force, ...rest } = (await at(true)).findings!, FOUND = { expected: EXPECTED_STATE, actual: 'state down', repro: '合成复现' };
+  assert.deepEqual([rest, in_force.map(({ k, returns, notes_dir, plan_dir, prior, finding }) => [k, returns, notes_dir, plan_dir, prior.length, finding])], [{ compare: [], around: [] }, [['01', join('round-1', 'returns-1'), join('round-1', 'notes'), join('round-1', 'plan-run'), 0, FOUND]]]);
+  await answersInForce(b, 'round-1', 'state down');
+  assert.deepEqual((await at(true)).findings, { compare: [{ k: '01', autoid: b.autoid }], around: [], in_force: [] });
   await says();
   // A renewal takes the plan along that the device failed. It has not passed, so it runs in this round.
   const step = await renew(state, OPENED, {}, gates(t.run));
@@ -5269,9 +5288,9 @@ test('a renewal ends a case by what is on record, asks again for the finding of 
   Object.assign(b, { stage: 'excluded', excluded: used, gave_up: used, device_rounds: 3 });
   await writeFile('pipeline.json', JSON.stringify(state));
   const found = (await positionOf({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run', records: true }, {})).state!.findings!;
-  assert.deepEqual([found.compare, found.around, found.analyse.map(({ k, returns, round_dir, prior, failed }) => [k, returns, round_dir, prior.length, failed])], [[], [], [['01', 'returns-1', '.', 2, true]]]);
+  assert.deepEqual([found.compare, found.around, found.in_force.map(({ k, returns, notes_dir, prior, failed }) => [k, returns, notes_dir, prior.length, failed])], [[], [], [['01', 'returns-1', 'notes', 2, true]]]);
   // The answer shows that the function took effect.
-  const file = join('notes', '01.json'), note = JSON.parse(readFileSync(file, 'utf8')); note.cases[b.autoid].defect_candidate.in_force = 'widget is on'; await writeFile(file, JSON.stringify(note));
+  await answersInForce(b, '.', 'state down');
   Object.assign(c, { stage: 'excluded', excluded: '设备缺陷：同一份自动化用例执行 10 次，3 次没有转发。' });
   const step = await renew(state, OPENED, {}, gates(t.run));
   assert.deepEqual([b.stage, b.excluded, b.gave_up, b.device_defect?.failed, c.stage, c.excluded], ['excluded', CLOSING.device_defect, undefined, 3, 'excluded', '设备缺陷：同一份自动化用例执行 10 次，3 次没有转发。']);

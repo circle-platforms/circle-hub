@@ -90,9 +90,11 @@ export interface StateView {
 
 /**
  * What the runs of the cases ask of a model beside the analysis of a failure (tools/pipeline.ts, withFindings). `compare`: they passed with a plan that does not come to the place at which the device had failed, and nobody has said yet whether it still
- * tests that. `around`: it does not. `analyse`: an analysis laid a run on record on the device before it was asked what shows that the function took effect, and what becomes of the case hangs on that.
+ * tests that. `around`: it does not. `in_force`: an analysis laid a run on record on the device before it was asked what shows that the function took effect, and what becomes of the case hangs on that.
  */
-export interface Findings { compare: Array<{ k: string; autoid: string }>; around: string[]; analyse: ReturnRow[] }
+export interface Findings { compare: Array<{ k: string; autoid: string }>; around: string[]; in_force: Unasked[] }
+/** Such a run, with what its analysis said, which stands as it is. `notes_dir`: the folder that keeps it. */
+export interface Unasked extends ReturnRow { notes_dir: string; finding: { cause?: string; expected: string; actual: string; repro: string } }
 export interface ReturnRow {
   k: string; autoid: string; title: string; /** The plan index: the name of the case's plan file and of its notes file. */ index: string;
   verdict: string; failed: boolean; unjudged: boolean;
@@ -103,7 +105,6 @@ export interface ReturnRow {
   /** The last round the case may come to, counted with the rounds it had under an earlier pack: those do not use up the ones it has now. */ round_limit: number;
   /** The item file of the case in the plan run these returns belong to: it names the item the case's plans are filed under. */ item_file: string;
   /** The directory of that plan run, where it is not the one the compile is at. */ plan_dir?: string;
-  /** The folder of the round of these returns, where its analysis is kept there and not in the round the compile is at. */ round_dir?: string;
   prior: Array<{ plans: string; returns: string; notes?: string }>;
   /** Of the run of all cases in one workbook: how many ran in it, and how many stood in the workbook in which this plan passed before, unless it was written since. */ whole?: { cases: number; before?: number };
   /** Of a failed run without an analysis (tools/pipeline.ts, forAnalysts): the log of the case in another run of the compile, in which the same plan passed. */ passed_log?: string;
