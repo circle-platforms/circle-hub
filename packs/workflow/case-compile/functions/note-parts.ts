@@ -10,7 +10,7 @@ import { isRecord } from './text.ts';
 
 const OPTIONAL = ['cause', 'root_cause', 'evidence', 'attribution', 'defect_candidate', 'author_conflict'] as const;
 const LINE_MIN = 4;
-/** What the reasons name the part of a finding by that shows that the function took effect. The flow asks for it once more by this name (workflows/compile-flow.js). */
+/** What the reasons name the part of a finding by that shows that the function took effect. */
 export const IN_FORCE = 'defect_candidate.in_force';
 
 /** The words of a source a quote stands for: the quote as it is where a line holds it, otherwise the longest line the quote holds whole. A line joined to the next one, or given a remark, is still that line. */

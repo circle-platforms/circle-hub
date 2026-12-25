@@ -4949,7 +4949,7 @@ test('the cases that end with the round are asked for the last question on their
   assert.deepEqual([one.b.stage, one.b.again, one.b.prior!.at(-1)], ['writing', undefined, { plans: join(dirname(one.state.plan_dir), 'prior-plans'), returns: 'returns-1', notes: join('cases', '01', 'plan-fault'), attribution: 'producer_error' }]);
   const kept = JSON.parse(readFileSync(join('cases', '01', 'plan-fault', '01.json'), 'utf8')).cases[one.b.autoid];
   assert.deepEqual([kept.cause, kept.root_cause, kept.evidence, kept.attribution, kept.round], ['synthetic: the setting comes too late', '设置下发得太晚。', 'dut0.cmd_config: widget on', 'producer_error', 3]);
-  assert.match(one.written()[0]!, /\. The plan was found to have a fault of its own, which is told below with its last run$/, 'another plan is asked for');
+  assert.doesNotMatch(one.written()[0]!, /handed in as it is/, 'another plan is asked for');
   // No fault, a step that the plan does not have, and lines that stand nowhere: the case ends.
   for (const [answer, named, why] of [[{ step: null, lines: [], why: 'synthetic: the author expects otherwise', root_cause: '' }, undefined, 'no fault'], [{ step: '9', lines: ['widget on'], why: '', root_cause: '' }, '9', 'no such step'], [{ step: '1', lines: ['widget off'], why: '', root_cause: '' }, '1', 'no such line']] as const) {
     const none = await due(), first = await keepPlanFault(none.state, '01', answer, false);

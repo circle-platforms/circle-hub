@@ -2842,21 +2842,19 @@ test('a failure that the analysis lays on the device sends the same plan out aga
   assert.deepEqual([ended.status, caseOf(1).excluded, (caseOf(1) as { device_defect?: object }).device_defect, workbooks(some), sentFor(some, '编写')], ['done', CLOSING.device_defect, { expected: '合成', actual: 'state down', in_force: 'widget is on', repro: '打开窗口后查看。', runs: 5, failed: 2, returns: 'returns-1', plan: join('plans-1', '01.json'), not_compared: true }, ['012', '1', '1', '1', '1', '02'], 1], String(ended.reason ?? ''));
 });
 
-test('whoever finds a fault in the plan before the case ends sends it to a writer, and where nobody answers in two calls the case ends without that', async () => {
+test('whoever finds a fault in the plan before the case ends sends it to a writer, and where his lines are not found, or he does not answer, the case ends without that; he is asked once', async () => {
   const prompts: string[] = [], w = await atPlace(() => true, { reader: ({ prompt }) => { prompts.push(prompt); return { step: '1', lines: ['widget on'], why: 'synthetic: it is set too late', root_cause: '设置下发得太晚。' }; } }), done = await w.run(startArgs());
   assert.deepEqual([done.status, caseOf(1).stage, workbooks(w), sentFor(w, '编写'), sentFor(w, '失败分析'), prompts.length], ['done', 'ready', ['012', '1', '1', '1', '012'], 2, 1, 1], String(done.reason ?? ''));
   assert.match(prompts[0]!, /^派发提示 plan-fault \d+\n\nHand the task back with structured_output/);
   assert.ok(w.logs.some((line) => line.includes(casesNamed(1) + ' 的自动化用例本身有错，不算设备缺陷')), w.logs.join('\n'));
-  // A fault that is named without a line that is found: the question is put once more with what was not found, and an answer that stays so counts for nothing.
-  for (const [lines, stage] of [['widget on', 'ready'], ['widget off', 'excluded']] as const) {
-    const twice: string[] = [], again = await atPlace(() => true, { reader: ({ prompt }) => { twice.push(prompt); return { step: '1', lines: [twice.length === 1 ? 'widget off' : lines], why: 'synthetic: it is set too late', root_cause: '设置下发得太晚。' }; } }), over = await again.run(startArgs());
-    assertMatchesWorkflowCommands(again.commands);
-    assert.deepEqual([over.status, caseOf(1).stage, twice.length, sentFor(again, '编写'), (caseOf(1) as { device_defect?: { named_fault?: string } }).device_defect?.named_fault], ['done', stage, 2, stage === 'ready' ? 2 : 1, stage === 'ready' ? undefined : '1'], String(over.reason ?? ''));
-    assert.match(twice[1]!, /^派发提示 plan-fault \d+\n\nThe question was answered:\n\{[^]*"widget off"[^]*\}\n\nThis answer was not taken: none of the lines that it quotes stands in the plan or in an output of its runs: \["widget off"\]\. Hand the whole answer back\.\n\nHand the task back with structured_output/);
-    if (stage === 'excluded') assert.ok(again.logs.some((line) => line.includes(casesNamed(1) + ' 的复核指出自动化用例有错，但是引用的内容找不到，没有采用')), again.logs.join('\n'));
-  }
+  // A fault that is named without a line that is found counts for nothing.
+  let answers = 0;
+  const named = await atPlace(() => true, { reader: () => { answers += 1; return { step: '1', lines: ['widget off'], why: 'synthetic: it is set too late', root_cause: '设置下发得太晚。' }; } }), over = await named.run(startArgs());
+  assertMatchesWorkflowCommands(named.commands);
+  assert.deepEqual([over.status, caseOf(1).stage, answers, sentFor(named, '编写'), (caseOf(1) as { device_defect?: { named_fault?: string } }).device_defect?.named_fault], ['done', 'excluded', 1, 1, '1'], String(over.reason ?? ''));
+  assert.ok(named.logs.some((line) => line.includes(casesNamed(1) + ' 的复核指出自动化用例有错，但是引用的内容找不到，没有采用')), named.logs.join('\n'));
   const silent = await atPlace(() => true, { reader: () => null }), ended = await silent.run(startArgs());
-  assert.deepEqual([ended.status, caseOf(1).excluded, (caseOf(1) as { device_defect?: { not_read?: true } }).device_defect?.not_read, sentFor(silent, '复核'), workbooks(silent)], ['done', CLOSING.device_defect, true, 2, ['012', '1', '1', '02']], String(ended.reason ?? ''));
+  assert.deepEqual([ended.status, caseOf(1).excluded, (caseOf(1) as { device_defect?: { not_read?: true } }).device_defect?.not_read, sentFor(silent, '复核'), workbooks(silent)], ['done', CLOSING.device_defect, true, 1, ['012', '1', '1', '02']], String(ended.reason ?? ''));
 });
 
 // Both from the fourth review of 3.46.0 (2026-12-25).
@@ -2869,7 +2867,7 @@ test('where the service answers nobody at the last question the launch stops onc
   assert.deepEqual([stopped.status, stopped.kind, /自动化用例复核没有得到回答/.test(String(stopped.reason)), caseOf(1).stage], ['stopped', 'case_silent', true, 'ready'], String(stopped.reason));
   launch = 3;
   const done = await w.run(startArgs());
-  assert.deepEqual([done.status, caseOf(1).excluded, (caseOf(1) as { device_defect?: { not_read?: true } }).device_defect?.not_read, asked], ['done', CLOSING.device_defect, undefined, [2, 2, 3]], String(done.reason ?? ''));
+  assert.deepEqual([done.status, caseOf(1).excluded, (caseOf(1) as { device_defect?: { not_read?: true } }).device_defect?.not_read, asked], ['done', CLOSING.device_defect, undefined, [2, 3]], String(done.reason ?? ''));
 });
 
 test('a plan that runs again as it is does so still where the Hub gave no judgement of one of its merges and the case had to wait', async () => {

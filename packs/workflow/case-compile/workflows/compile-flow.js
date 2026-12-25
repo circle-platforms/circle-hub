@@ -737,10 +737,6 @@ const analysisSchema = (codes) => (Array.isArray(codes) && codes.length
 const FOR_PEOPLE = { root_cause: ANALYSIS.properties.root_cause, repro: ANALYSIS.properties.defect_candidate.properties.repro }
 const partsOf = (own) => ({ type: 'object', additionalProperties: false, properties: Object.fromEntries(Object.keys(own).map((part) => [part, FOR_PEOPLE[part]])), required: Object.keys(own) })
 const sentBack = (r, { judged, cause, root_cause, remedy, attribution, defect_candidate }, own) => 'The conclusion on the failed run of test case ' + r.autoid + ' that was handed in:\n' + JSON.stringify({ judged, cause, root_cause, remedy, attribution, ...(own.repro ? { defect_candidate } : {}) }, null, 1) + '\n\n' + Object.entries(own).map(([part, words]) => 'Its ' + part + ' has ' + words.join(', ') + '.').join(' ') + ' Hand back ' + Object.keys(own).join(' and ') + ' without ' + (Object.values(own).flat().length > 1 ? 'these words' : 'this word') + '; the rest of the conclusion is kept.'
-// So does the part that shows that the function took effect, with the reason why it was not taken: what a case can end with as a defect of the device hangs on it (functions/device-defect.ts).
-const IN_FORCE = { type: 'object', additionalProperties: false, properties: { in_force: ANALYSIS.properties.defect_candidate.properties.in_force }, required: ['in_force'] }, NOT_TAKEN = 'defect_candidate.in_force: '
-const AT_WORK = '正在补 ', atWorkOf = (r) => named(AT_WORK + r.k + ' 号失败分析里的设备输出', r.autoid)
-const inForceBack = (prompt, candidate, why) => prompt + '\n\nThis run was analysed, and the conclusion has this defect_candidate:\n' + JSON.stringify(candidate, null, 1) + '\n\nIts in_force was not taken: ' + why + '. Hand back in_force alone; the rest of the conclusion is kept.'
 // What people call the parts of a conclusion that a check can leave out. The tool names the part in front of each reason.
 const PARTS = { cause: '原因', root_cause: '根本原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', 'defect_candidate.in_force': '功能起了作用的设备输出', author_conflict: '测试用例与手册或规格书的冲突' }
 const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
@@ -792,7 +788,8 @@ async function analyze(g, s, rows, meanwhile = false) {
       : r.passed_log === undefined ? '' : 'The same plan passed in another run of this compile.' + rules + ' The log of that run: ' + r.passed_log + '\n\n'
     const result = await invokeAgent(prompt + '\n\n' + passed + HAND_BACK, { agentType: ANALYST, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) })
     const note = (answer) => sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '正在保存 ' + r.k + ' 号的失败分析')
-    let words, untaken, conclusion = result.value
+    let words
+    const conclusion = result.value
     noting = noting.then(async () => {
       let refusal, said
       const answer = result.value
@@ -805,7 +802,6 @@ async function analyze(g, s, rows, meanwhile = false) {
           kept.add(r.index); g.cp.idempotency[noteKey(r)] = r.autoid; g.dirty = true
           const told = lastJson(ran.output), left = told?.left_out
           words = told?.own_words
-          untaken = Array.isArray(left) ? left.find((line) => String(line).startsWith(NOT_TAKEN))?.slice(NOT_TAKEN.length) : undefined
           if (Array.isArray(left) && left.length) over(casesOf([r]) + ' 的失败分析已完成，其中的' + partsLeftOut(left) + '没有通过检查，没有采用')
         }
         else { refusal = label + ' 的结论未收下'; said = firstLine(ran.output) || '退出码 ' + ran.code }
@@ -813,11 +809,6 @@ async function analyze(g, s, rows, meanwhile = false) {
       if (refusal !== undefined) await rememberUnavailable(r, refusal, said)
     })
     await noting
-    if (untaken !== undefined) {
-      phase('失败分析', { total: SENT.失败分析 += 1 })
-      const again = await invokeAgent(inForceBack(prompt, conclusion.defect_candidate, untaken) + '\n\n' + HAND_BACK, { agentType: ANALYST, label: atWorkOf(r), phase: '失败分析', schema: IN_FORCE }), in_force = again.value?.in_force
-      if (in_force) { conclusion = { ...conclusion, defect_candidate: { ...conclusion.defect_candidate, in_force } }; noting = noting.then(() => note(conclusion)); await noting }
-    }
     if (words === undefined) return
     over(casesOf([r]) + ' 的失败分析要改写一次：“' + [...new Set(Object.values(words).flat())].join('”、“') + '”不好懂')
     phase('失败分析', { total: SENT.失败分析 += 1 })
@@ -849,8 +840,8 @@ async function analyze(g, s, rows, meanwhile = false) {
 
 /**
  * Before a case ends as a defect of the device, one subagent is asked whether its plan has a fault of its own (functions/plan-fault.ts). It is told nothing of what the analyses found. The tool holds the lines that it quotes against the plan and the
- * outputs, and any answer is kept. Where none comes it is asked for once more, and after that the case ends without one, and the report says so. That holds for a case. Where nobody was answered since the readers were sent, it is the model service, as with the
- * analyses: the launch stops once for the round, and the next one asks again, for a case that has ended so is asked about no more. A case whose task cannot be made ends without an answer too.
+ * outputs, and any answer is kept. The question is put once: where no answer comes, or nothing that it quotes is found, the case ends without one, and the report says so. That holds for a case. Where nobody was answered since the readers were sent, it is the model
+ * service, as with the analyses: the launch stops once for the round, and the next one puts the question. A case whose task cannot be made ends without an answer too.
  */
 async function askOfPlans(g, s) {
   if (!s.counts.runs_again && ![...s.returns.rows, ...(s.returns.so_far ?? [])].some((r) => r.failed)) return
@@ -862,19 +853,12 @@ async function askOfPlans(g, s) {
   let done = 0
   const before = answered, silent = new Map()
   const one = async (row) => {
-    let back = ''
-    for (let tries = 0; tries < 2; tries++) {
-      const { value, refused } = await invokeAgent(row.prompt + back + '\n\n' + HAND_BACK, { agentType: row.subagent_type, label: named('正在复核 ' + row.k + ' 号自动化用例', row.autoid), phase: '失败分析', schema: row.schema })
-      if (value === null || value === undefined) silent.set(row, refused ?? 'Whoever was to read the plan of the case ' + row.autoid + ' handed back no result.')
-      if (value === null || typeof value !== 'object') continue
-      const kept = await pipeline(words + ' --case ' + q(row.k) + ' --result ' + base64(JSON.stringify(value)) + (tries ? ' --last yes' : ''), '正在保存 ' + row.k + ' 号的复核结果')
-      // It names a fault, and nothing that it quotes is there: it is asked for once more, with what was not found.
-      if (kept.unfound !== undefined) { back = '\n\nThe question was answered:\n' + JSON.stringify(value, null, 1) + '\n\nThis answer was not taken: ' + kept.unfound + '. Hand the whole answer back.'; continue }
-      if (kept.step !== undefined) over(casesOf([row]) + ' 的自动化用例本身有错，不算设备缺陷')
-      else if (kept.named !== undefined) over(casesOf([row]) + ' 的复核指出自动化用例有错，但是引用的内容找不到，没有采用')
-      return
-    }
-    over(casesOf([row]) + ' 的自动化用例没有复核成，没有得到回答')
+    const { value, refused } = await invokeAgent(row.prompt + '\n\n' + HAND_BACK, { agentType: row.subagent_type, label: named('正在复核 ' + row.k + ' 号自动化用例', row.autoid), phase: '失败分析', schema: row.schema })
+    if (value === null || value === undefined) silent.set(row, refused ?? 'Whoever was to read the plan of the case ' + row.autoid + ' handed back no result.')
+    if (value === null || typeof value !== 'object') { over(casesOf([row]) + ' 的自动化用例没有复核成，没有得到回答'); return }
+    const kept = await pipeline(words + ' --case ' + q(row.k) + ' --result ' + base64(JSON.stringify(value)) + ' --last yes', '正在保存 ' + row.k + ' 号的复核结果')
+    if (kept.step !== undefined) over(casesOf([row]) + ' 的自动化用例本身有错，不算设备缺陷')
+    else if (kept.named !== undefined) over(casesOf([row]) + ' 的复核指出自动化用例有错，但是引用的内容找不到，没有采用')
   }
   tell()
   await Promise.all(Array.from({ length: Math.max(1, Math.min(Number(s.width) || 1, cases.length)) }, async () => {
