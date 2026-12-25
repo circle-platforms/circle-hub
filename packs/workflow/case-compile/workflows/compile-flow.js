@@ -870,11 +870,15 @@ async function askOfPlans(g, s) {
   const waiting = [...cases], tell = () => now('step', '正在检查自动化用例本身有没有错：检查完 ' + done + ' 条，共 ' + cases.length + ' 条')
   let done = 0
   const one = async (row) => {
+    let back = ''
     for (let tries = 0; tries < 2; tries++) {
-      const { value } = await invokeAgent(row.prompt + '\n\n' + HAND_BACK, { agentType: row.subagent_type, label: named('正在复查 ' + row.k + ' 号自动化用例', row.autoid), phase: '失败分析', schema: row.schema })
+      const { value } = await invokeAgent(row.prompt + back + '\n\n' + HAND_BACK, { agentType: row.subagent_type, label: named('正在复查 ' + row.k + ' 号自动化用例', row.autoid), phase: '失败分析', schema: row.schema })
       if (value === null || typeof value !== 'object') continue
-      const kept = await pipeline(words + ' --case ' + q(row.k) + ' --result ' + base64(JSON.stringify(value)), '正在保存 ' + row.k + ' 号的复查结果')
+      const kept = await pipeline(words + ' --case ' + q(row.k) + ' --result ' + base64(JSON.stringify(value)) + (tries ? ' --last yes' : ''), '正在保存 ' + row.k + ' 号的复查结果')
+      // It names a fault, and nothing that it quotes is there: it is asked for once more, with what was not found.
+      if (kept.unfound !== undefined) { back = '\n\nThe question was answered:\n' + JSON.stringify(value, null, 1) + '\n\nThis answer was not taken: ' + kept.unfound + '. Hand the whole answer back.'; continue }
       if (kept.step !== undefined) over(casesOf([row]) + ' 的自动化用例本身有错，不算设备缺陷')
+      else if (kept.named !== undefined) over(casesOf([row]) + ' 的复查指出自动化用例有错，但是引用的内容找不到，没有采用')
       return
     }
     over(casesOf([row]) + ' 的自动化用例没有复查成，没有得到回答')

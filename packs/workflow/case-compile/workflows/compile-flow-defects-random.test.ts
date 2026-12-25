@@ -126,7 +126,7 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       if (said.status === 'done' && said.delivery !== null) {
         // What the delivery tool makes of the runs, against what the state says of the cases.
         const words = w.delivered.at(-1)!.words, state = kept(), dispatches = words[words.indexOf('--runs') + 1]!.split(',').flatMap((run) => { const jobs = parseRunJobs(JSON.parse(w.exported(`/run-export/${run}/jobs`)!), run); return neverReachedBed(run, jobs) ? [] : [settledDispatch(run, jobs)]; }).filter((d) => !state.whole_aside?.includes(d.run));
-        const made = assemble(all.map((k) => autoidOf(Number(k))), dispatches, { combineDisjointPasses: dispatches.length > 1, ended: new Set(state.cases!.filter((c) => c.stage === 'excluded' && leftAsDefect(c.excluded)).map((c) => c.autoid)) });
+        const made = assemble(all.map((k) => autoidOf(Number(k))), dispatches, { combineDisjointPasses: dispatches.length > 1, ended: new Set(state.cases!.filter((c) => c.stage === 'excluded' && (leftAsDefect(c.excluded) || leftUnsolved(c.excluded))).map((c) => c.autoid)) });
         for (const one of made.cases) { const c = state.cases!.find((other) => other.autoid === one.autoid)!; if (c.stage === 'ready' && one.status !== 'accepted' && state.volume?.result !== 'failed') wrong.push(`${c.k} has passed by the state, and the delivery has it as ${one.status}`); if (c.stage !== 'ready' && one.status === 'accepted') wrong.push(`${c.k} is ${c.excluded}, and is delivered`); }
       }
     }
@@ -153,7 +153,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
   return { wrong, met, trace };
 }
 
-const numbers = (process.env.RANDOM_COMPILES ?? '0-20').split(' ').flatMap((range) => { const [from, to = from] = range.split('-').map(Number) as [number, number?]; return Array.from({ length: to! - from + 1 }, (_, n) => from + n); });
+// Number 379 closes a case without a solution whose last run had passed, once more as it was after an update: the delivery had it as passed until 2026-12-25.
+const numbers = (process.env.RANDOM_COMPILES ?? '0-20 379').split(' ').flatMap((range) => { const [from, to = from] = range.split('-').map(Number) as [number, number?]; return Array.from({ length: to! - from + 1 }, (_, n) => from + n); });
 test('whatever the device, the plans, the analyses and the readers do, a compile ends: no plan runs more than eight times behind a finding, no case uses more than its rounds, and none is delivered with a plan that never passed', { timeout: 60_000 * Math.max(5, numbers.length / 10) }, async () => {
   const wrong: string[] = [], met = new Map<string, number>();
   for (const seed of numbers) {

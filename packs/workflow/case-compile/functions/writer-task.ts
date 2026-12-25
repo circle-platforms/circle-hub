@@ -93,7 +93,7 @@ function lastRun(input: WriterTaskInput): string[] {
   if (passedLast(input)) {
     // Where the file still holds the plan of that run, what an audit found in it is why the case comes to this writer, and stands above.
     const [heading, ...rows] = input.passed ?? [], runs = (input.passes ?? []).filter((one) => one.after >= input.rounds.length), audit = refusedWords(input.held?.was === 'passed' ? runs.slice(0, -1) : runs, input.refusedPass);
-    const found = faultOf(input), fault = found ? ['What a model found in this plan from all its runs. Nobody has confirmed it:', ...analysisLines(found)] : [];
+    const found = faultOf(input), fault = found ? ['What was said of this plan. Nobody has confirmed it:', ...analysisLines(found)] : [];
     return heading === undefined ? fault : [heading, ...(audit === null ? [] : [audit]), ...rows, ...fault];
   }
   const last = input.rounds.at(-1), loose = input.unrecorded, label = last?.attribution?.label, silent = input.held?.was === 'silent', another = silent || input.held?.was === 'new';

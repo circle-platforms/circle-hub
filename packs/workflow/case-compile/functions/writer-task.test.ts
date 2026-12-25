@@ -174,9 +174,9 @@ test('what was found in a plan that fails now and then is told whole to its next
   const round = (sourceFile: string) => ({ round: 1, planSource: 'r1/01.json', plan: null, deviceEvidence: { round: 1, verdict: 'fail', syntaxRejected: [], executionRefused: [], stepExcerpts: [], anomalyLines: [], sessionFiles: {}, logFile: null }, gateRefusals: [], errorSignatures: [], attribution: { round: 1, sourceFile, confidence: 'hypothesis', judged: '步骤 1 有错', remedy: '', cause, label: 'producer_error', evidenceQuotes: [] } }) as unknown as PriorRoundRecord;
   const text = (sourceFile: string) => writerTask({ round: 2, rounds: [round(sourceFile)], held: { form: 'draft', beside: [], was: 'passed' }, passed: ['## The last run: pass', '- log r2/log.txt, plan r2/01.json'] });
   const fault = text('cases/01/plan-fault/01.json');
-  assert.ok(fault.includes('What a model found in this plan from all its runs. Nobody has confirmed it:\n- 步骤 1 有错\n- Cause: 步骤 1 的设置下发得太晚。') && fault.includes('到此为止'), fault);
+  assert.ok(fault.includes('What was said of this plan. Nobody has confirmed it:\n- 步骤 1 有错\n- Cause: 步骤 1 的设置下发得太晚。') && fault.includes('到此为止'), fault);
   assert.equal(fault.split('步骤 1 的设置下发得太晚').length - 1, 1, 'it does not stand with the earlier rounds too');
-  assert.ok(!text('rework-2/notes/01.json').includes('What a model found'), 'an analysis of a run before the pass stands with the earlier rounds alone');
+  assert.ok(!text('rework-2/notes/01.json').includes('What was said of this plan'), 'an analysis of a run before the pass stands with the earlier rounds alone');
 });
 
 test('a plan that passed in the last run is said to have passed: the failures stand as earlier rounds, and a plan no device has run is not called that of a round', () => {

@@ -709,7 +709,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     }
     // What the compile ended as a defect of the device, with what its runs showed (functions/device-defect.ts).
     const defects = Object.fromEntries((state?.cases ?? []).flatMap((c) => (c.stage === 'excluded' && leftAsDefect(c.excluded) ? [[c.autoid, c.device_defect ?? null] as const] : [])));
-    const assembly = assemble(inScope, dispatches.filter((d) => !setAside.includes(d)), { combineDisjointPasses, ended: new Set(Object.keys(defects)) });
+    const assembly = assemble(inScope, dispatches.filter((d) => !setAside.includes(d)), { combineDisjointPasses, ended: new Set([...Object.keys(defects), ...(state?.cases ?? []).flatMap((c) => (c.stage === 'excluded' && leftUnsolved(c.excluded) ? [c.autoid] : []))]) });
     const undelivered = assembly.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const deliveredIds = assembly.cases.filter((c) => c.status === 'accepted').map((c) => c.autoid);
     const made = notesValue ? null : await finalNotes({

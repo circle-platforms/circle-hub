@@ -30,6 +30,8 @@ export interface DeviceDefect {
   not_compared?: true;
   /** Nobody answered whether the plan has a fault of its own (plan-fault.ts). */
   not_read?: true;
+  /** Somebody did, and named this step as the one at fault, but nothing that he quoted stands in the plan or in an output: the answer counts for nothing. */
+  named_fault?: string;
 }
 type Case = Pick<CaseView, 'k' | 'autoid' | 'plan' | 'prior'>;
 type State = Pick<StateView, 'plan_dir' | 'plan_history' | 'whole_aside'>;

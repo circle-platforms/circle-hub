@@ -5105,11 +5105,13 @@ test('the cases that end with the round are asked for the last question on their
   assert.deepEqual([kept.cause, kept.root_cause, kept.evidence, kept.attribution, kept.round], ['synthetic: the setting comes too late', '设置下发得太晚。', 'dut0.cmd_config: widget on', 'producer_error', 3]);
   assert.match(one.written()[0]!, /\. The plan was found to have a fault of its own, which is told below with its last run$/, 'another plan is asked for');
   // No fault, a step that the plan does not have, and lines that stand nowhere: the case ends.
-  for (const [answer, why] of [[{ step: null, lines: [], why: 'synthetic: the author expects otherwise', root_cause: '' }, 'no fault'], [{ step: '9', lines: ['widget on'], why: '', root_cause: '' }, 'no such step'], [{ step: '1', lines: ['widget off'], why: '', root_cause: '' }, 'no such line']] as const) {
-    const none = await due();
-    assert.equal((await keepPlanFault(none.state, '01', answer)).step, undefined, why);
+  for (const [answer, named, why] of [[{ step: null, lines: [], why: 'synthetic: the author expects otherwise', root_cause: '' }, undefined, 'no fault'], [{ step: '9', lines: ['widget on'], why: '', root_cause: '' }, '9', 'no such step'], [{ step: '1', lines: ['widget off'], why: '', root_cause: '' }, '1', 'no such line']] as const) {
+    const none = await due(), first = await keepPlanFault(none.state, '01', answer, false);
+    // One that names a fault for which nothing is found is asked for once more, and until then nothing is kept of it.
+    assert.deepEqual([first.kept, first.unfound !== undefined, (await askPlanFaults(none.state, none.t.run)).length], named === undefined ? [true, false, 0] : [false, true, 1], why);
+    if (named !== undefined) assert.deepEqual(await keepPlanFault(none.state, '01', answer), { k: '01', autoid: none.b.autoid, kept: true, named });
     await none.play();
-    assert.deepEqual([none.b.excluded, none.b.device_defect], [CLOSING.device_defect, DEFECT(3, 3, 'returns-1', { not_compared: true })], why);
+    assert.deepEqual([none.b.excluded, none.b.device_defect], [CLOSING.device_defect, DEFECT(3, 3, 'returns-1', { not_compared: true, ...(named === undefined ? {} : { named_fault: named }) })], why);
   }
   // With no round left the case ends without a solution. A sentence with words of the compile's own workings is none for the user.
   const spent = await due(); spent.b.device_rounds = 2;

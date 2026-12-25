@@ -1,7 +1,7 @@
 // What an analysis is told of a failed run: the question, the run step by step, and each line of output with the number a conclusion names it by.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { changeLine, renderAnalystTask, type AnalysedRun, type AnalystTaskInput } from './analyst-task.ts';
+import { changeLine, renderAnalystTask, renderPlanFaultTask, type AnalysedRun, type AnalystTaskInput } from './analyst-task.ts';
 import type { CompileBriefV1 } from './authoring-brief.ts';
 import { buildFailurePacket, evidenceOf } from './failure-packet.ts';
 import { HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
@@ -212,4 +212,11 @@ test('a run that cannot be read is said to be missing, with the reason', () => {
 test('what the program computed begins with the runs of the very plan, and has one heading whatever of it there is', () => {
   const ofPlan = ['### The runs of this very plan', 'This very plan has run once on this build, in this run.'], heads = (over: Partial<AnalystTaskInput>): string[] => told(null, over).text.split('\n').flatMap((line) => /^##+ (What the program computed|The runs of this very plan|What the plan asks of an output)/.exec(line)?.[1] ?? []), [head, runs, asks] = ['What the program computed', 'The runs of this very plan', 'What the plan asks of an output'];
   assert.deepEqual([heads({}), heads({ ofPlan }), heads({ tried: ['合成'] }), heads({ ofPlan, tried: ['合成'] })], [[], [head, runs], [head, asks], [head, runs, asks]]);
+});
+
+// The review of 3.46.0: writers, auditors and analysts had these facts, and whoever is asked for a fault of the plan had not (2026-12-25). What the executor does by itself looked like a missing step to him.
+test('whoever is asked the last question on a plan has what the rules of the executor say of it, word for word, behind the run', () => {
+  const fact = 'The executor makes the partition of a case before its first step.', input = { autoid: CASE, path: ['合成文档'], atoms: [], rulings: [], round: 2, limit: 3, brief: null, run: ran([{ call: 'dut0.cmd', line: 'show widget', reply: ['state down'], at: 1, checks: [{ text: 'state up', fails: true }] }]), rounds: [], logs: [], texts: 'round/analysis/00.texts', ofPlan: [], tried: [], said: [], specifications: [], left: [], before: [], files: [], workDir: '/work', scope: '', executorFacts: [fact] } as unknown as AnalystTaskInput;
+  const { text } = renderPlanFaultTask(input, { lines: ['This plan ran once on this build. The run is told below.'], told: '## The run' });
+  assert.ok(text.indexOf('## The run\n') > 0 && text.indexOf(`## What the rules of the executor say of it, word for word\n- ${fact}\n`) > text.indexOf('## The run\n'), text);
 });

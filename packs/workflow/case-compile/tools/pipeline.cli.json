@@ -283,6 +283,14 @@
       "type": "text"
     },
     {
+      "name": "last",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
       "name": "stopped",
       "required": false,
       "kind": "string",

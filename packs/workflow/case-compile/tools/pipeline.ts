@@ -75,6 +75,7 @@ import { lackingCause } from '../functions/root-cause.ts';
 import { countOf, failedAgain, nextOf, noteIn, type Count, type DeviceDefect } from '../functions/device-defect.ts';
 import { passedLast, runsOf, type Run } from '../functions/plan-runs.ts';
 import { leftOpen, openFor, witnessesOf } from '../functions/open-settings.ts';
+import { runsShown } from '../functions/analyst-task.ts';
 import { faultNote, faultSaid, keepFault, PLAN_FAULT_DIRECTORY, PLAN_FAULT_READER, PLAN_FAULT_SCHEMA, type PlanFault } from '../functions/plan-fault.ts';
 import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, BOOKING_PREFIX, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, handInCut, itemFileIn, howFar, inRun, judgedPlanRun, latestReturns, mergedBatches, mergesNotRun, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges, type HowFar } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
@@ -2700,7 +2701,7 @@ async function waysOf(state: PipelineState, cases: readonly CaseState[]): Promis
     }
     if (way.next === 'defect') {
       const said = await faultSaid(c, count.work);
-      if (said === undefined) way.defect = { ...way.defect, not_read: true }; else if (said.step !== undefined) { way.next = 'as_ever'; way.fault = said; }
+      if (said === undefined) way.defect = { ...way.defect, not_read: true }; else if (said.step !== undefined) { way.next = 'as_ever'; way.fault = said; } else if (said.named !== undefined) way.defect = { ...way.defect, named_fault: said.named };
     }
     ways.set(c, way);
   }
@@ -4264,19 +4265,22 @@ export async function askPlanFaults(state: PipelineState, run: RunTool): Promise
   const ran = await roundBack(state), asked: PlanFaultAsked[] = [];
   for (const [c, { next, count, defect }] of ran === null ? [] : await waysOf(state, await toCount(state, ran))) if (next === 'defect' && defect.not_read) {
     const told = (await runsAsked(state, c, count.work)).at(-1)!, planDir = join(told.round, 'plan-run');
-    const made = await run('case-compile', 'task-brief.ts', ['--role', 'plan-fault', '--case', c.autoid, '--brief', told.returns, '--out', join(told.round, ANALYSIS_DIRECTORY, `${c.plan.index}.plan-fault.json`), '--task-file', join('tasks', PLAN_FAULT_DIRECTORY, `${c.k}-${count.defect.runs}.md`), '--run', planDir, '--item', await itemFileIn(planDir, c)]);
+    const made = await run('case-compile', 'task-brief.ts', ['--role', 'plan-fault', '--case', c.autoid, '--brief', told.returns, '--out', join(told.round, ANALYSIS_DIRECTORY, `${c.plan.index}.plan-fault.json`), '--task-file', faultTask(c, count), '--run', planDir, '--item', await itemFileIn(planDir, c)]);
     if (made.code !== 0) throw stepFailure(`没有生成 ${c.k} 号自动化用例的检查任务`, made);
     asked.push({ k: c.k, autoid: c.autoid, title: c.title, prompt: made.stdout.trim(), schema: PLAN_FAULT_SCHEMA, subagent_type: `case-compile:${PLAN_FAULT_READER.agentName}` });
   }
   return asked;
 }
-/** Keeps the answer on the plan of a case. `step`: the one that it names, where the answer counts. */
-export async function keepPlanFault(state: PipelineState, k: string, answer: unknown): Promise<{ k: string; autoid: string; kept: true; step?: string }> {
+const faultTask = (c: CaseState, count: Count): string => join('tasks', PLAN_FAULT_DIRECTORY, `${c.k}-${count.defect.runs}.md`);
+/** Keeps the answer on the plan of a case. `step`: the one that it names, where the answer counts. `unfound`: the answer names a fault and nothing that it quotes is found; it is asked for once more, and kept as it is where it was the last one (`last`). */
+export async function keepPlanFault(state: PipelineState, k: string, answer: unknown, last = true): Promise<{ k: string; autoid: string; kept: boolean; step?: string; named?: string; unfound?: string }> {
   const c = state.cases.find((one) => one.k === k), count = c && await countOf(state, c);
   if (!c || !count) throw new CallFailure('invalid_parameters', `--case ${k.slice(0, 40)} ${c ? '没有认为是设备问题的失败分析' : '不在这次编译里'}`, '写 plan-fault 列出的序号');
   const runs = await runsAsked(state, c, count.work), item: unknown = await readJson(await itemFileIn(join(runs.at(-1)!.round, 'plan-run'), c)).catch(() => null);
-  const { step } = await keepFault(c, answer, { runs, outputs: (await Promise.all(runs.map((run) => deviceOutputs(run.returns, c.autoid)))).flat(), author: isRecord(item) ? wordsOfAuthor(fieldsOf(item)) : [] });
-  return { k, autoid: c.autoid, kept: true, ...(step === undefined ? {} : { step }) };
+  const task = await readFile(faultTask(c, count), 'utf8').catch(() => '');
+  const kept = await keepFault(c, answer, { runs, outputs: (await Promise.all(runs.map((run) => deviceOutputs(run.returns, c.autoid)))).flat(), shown: runsShown(task), author: isRecord(item) ? wordsOfAuthor(fieldsOf(item)) : [], last });
+  if ('unfound' in kept) return { k, autoid: c.autoid, kept: false, unfound: kept.unfound };
+  return { k, autoid: c.autoid, kept: true, ...(kept.step === undefined ? {} : { step: kept.step }), ...(kept.named === undefined ? {} : { named: kept.named }) };
 }
 const wordsOfAuthor = (fields: Record<string, unknown>): string[] => {
   const texts = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(texts) : isRecord(value) ? [value.text, value.content, value.expected].flatMap(texts) : []);
@@ -4437,10 +4441,10 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return reply(a.state, state, await rebook(state, a.state, a.open, { booking: a.booking, bookingAcquired: a['booking-acquired'] === 'yes', ...(a['install-run'] === undefined ? {} : { installRun: a['install-run'] }) }, { save: () => saveState(a.state, state) }));
     }
     if (command === 'plan-fault') {
-      const a = parseCliOptions(rest, { state: true, case: false, result: false }, 'pipeline.ts plan-fault --state <文件> [--case <序号> --result <base64>]') as Record<string, string | undefined>;
+      const a = parseCliOptions(rest, { state: true, case: false, result: false, last: false }, 'pipeline.ts plan-fault --state <文件> [--case <序号> --result <base64> [--last yes]]') as Record<string, string | undefined>;
       if ((a.case === undefined) !== (a.result === undefined)) throw new CallFailure('invalid_parameters', `只写了 ${a.case === undefined ? '--result' : '--case'}`, '--case 和 --result 一起写，或都不写');
       const state = (await readJson(a.state!)) as PipelineState;
-      process.stdout.write(await answerLine(a.case === undefined ? { cases: await askPlanFaults(state, tools) } : await keepPlanFault(state, a.case, decodeJson(a.result!, '对自动化用例的回答')), 'plan-fault') + '\n');
+      process.stdout.write(await answerLine(a.case === undefined ? { cases: await askPlanFaults(state, tools) } : await keepPlanFault(state, a.case, decodeJson(a.result!, '对自动化用例的回答'), a.last === 'yes'), 'plan-fault') + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'note') {
