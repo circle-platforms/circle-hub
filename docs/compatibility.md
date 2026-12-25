@@ -16,7 +16,7 @@
 | `foundation/circle` | Circle **1.0.4** 源基线，冻结 | `references/README.md` 的来源记录 | 只是源码参考，不装、不跑它的安装器；不是 hub 的运行依赖 |
 | circle-packs | 见其 CHANGELOG | circle-packs 仓库 | 存放已退役服务器用的包（`modules.json`、`product-line/1`、`hub-*/1`），重建后的 Hub 不读取它们；第一个里程碑不改这个仓库 |
 | 执行器网关 | **0.6.12**，已发布 | compile-excel-server 的发布记录、绑定的执行器规则与文档 | 设备编号维持原值，主机编号随设备数量，网关支持主机名查询，并按明确的只读选项检查主机命令。测试环境中实际运行的程序版本由登记与预检确认，本轮目标环境在 Excel 交付后再升级（决定 368） |
-| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.45.0、`command-tools` 1.8.0、`case-fidelity` 1.7.0、`runner-workbook` 1.2.3、`failure-attribution` 1.6.0、`run-tools` 1.0.8、`judge-tools` 1.0.5、`jev-judge` 1.0.5、`plumb` 1.0.9、`recompose` 1.5.13、`recompose-authority` 1.2.8、`recompose-adjudication` 1.2.9、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
+| 编译及依赖包 | `automation-platform` 1.3.2、`case-compile` 3.45.0、`command-tools` 1.8.0、`case-fidelity` 1.8.0、`runner-workbook` 1.2.3、`failure-attribution` 1.6.0、`run-tools` 1.0.8、`judge-tools` 1.0.5、`jev-judge` 1.0.5、`plumb` 1.0.9、`recompose` 1.5.13、`recompose-authority` 1.2.8、`recompose-adjudication` 1.2.9、`test-bed` 1.5.1 | [CHANGELOG](https://github.com/circle-platforms/circle-hub/blob/main/CHANGELOG.md)、各包的发布清单 | 当前清单版本。Hub 0.5.36 发布时的编译工作流包为 3.37.3 |
 | 会话回放 | Circle Harness **1.17.0、1.22.0、1.25.0、1.26.0、1.26.1、1.26.2** | `scripts/real/replay`、冻结的历史资料及回放报告 | 匹配记录版本及候选版本的回放结果分别记录。真实设备结果仍用测试执行记录验证（决定 387） |
 
 ## 包函数的隔离
@@ -57,6 +57,7 @@
 
 ## 历史
 
+- 2026-12-25 场景保真 1.8.0（下一版编译工作流内置它，先发布它）：审核多看一件事：测试步骤要设备做的事，设备是不是真的做了才得到结果。自动化用例把这个结果直接配在设备上的，退回重新编写。作者写给整个分支的说明按条件看，测试步骤另有说明的除外：换成作者没有写过的做法，退回；只漏掉一部分的照旧放行，在审核说明里写明。输入输出的格式不变。用 1.7.0 记下的审核结论在 Hub 上仍然有效；编译换到内置这一版的编译工作流时，沿用的自动化用例重新审核一次。执行器和 Hub 都不用升级。
 - 2026-12-25 编译工作流 3.45.0 与 `failure-attribution` 1.6.0、`runner-workbook` 1.2.3（其余的包不变，先发布后面两个）：同一处满三次没有通过、分析又证明被测功能起了作用的用例，以设备缺陷结束，不再请用户决定；少设的开关还没有排除时不算。轮次用完的写“模型未找到解决方案”，和手册或规格书不一致的写“放弃”。`delivery.json` 多了 `device_defect`、`open_settings`、`failed_before` 和 `leaves_out`。再启动一份编译时，执行器规则或测试环境的配置有了新的内容，编译就按新的接着做，和工作流更新时一样；只换了摘要和发布编号的不算。用例只在一个分区里执行时，产品规定只能在全局会话里执行的命令可以放在同一台设备的全局会话里，读取、配置和撤销都可以。工作簿 D 列对每条用例都用同一种写法说明每一步做什么，不再照抄自动化用例里的说明，第一行不再写运行编号；自动化用例本身不变，已经通过的仍算通过。其余的输入输出格式不变。3.39.0 起开始的编译可以换到这一版接着做，以前因为这一条没有写成的用例会重新编写。Hub 和执行器都不用升级。
 - 2026-12-25 编译工作流 3.44.0、用例重组 1.5.13 和 `workbook-format` 1.0.28：执行器规则可以多写一项 `runtime.block_model.facts`，旧版本会忽略它；一份 Excel 最多 10,000 行，实际以测试环境配置里的模板为准（决定 408、409）。编译可以用占着同样设备的新预订接着做（决定 410）。Hub 没能证实的测试执行结果不算没有通过（决定 411）。先发这三个包，再登记超过 5,000 行的模板；次序反了，旧版检查对任何一份 Excel 都判不合格。执行器登记的 `max_bytes` 在 Excel 超过约 6.2 MB 时要改到 8,388,608。Hub 不用升级。
 - 2026-12-25 编译工作流 3.44.1：自动化用例先读过一次某个命令、没有用到，后面只拿其中的数和一个范围比的，自查会报出来，退回重新编写（决定 412）。输入输出的格式不变；从 3.43 或 3.44.0 接着编译时，已经通过的自动化用例也按这一条检查，别的不受影响。
