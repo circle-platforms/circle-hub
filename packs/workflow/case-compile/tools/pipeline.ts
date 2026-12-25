@@ -71,7 +71,7 @@ import { recordedSessionSyntaxRejected } from '../functions/session-rejections.t
 import { deviceDefectRulings } from '../functions/scope.ts';
 import { promptAlone } from '../functions/terminal-line.ts';
 import { ownWordsOf } from '../functions/own-words.ts';
-import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, leftUnsolved, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, isUnproven, unjudged, type CaseNote } from '../functions/delivery.ts';
+import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, leftUnsolved, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, hadNoTurn, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, isUnproven, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type NotAgain, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
 import { countOf, DEFECT_FAILURES, laidElsewhere, failedAgain, nextOf, noteIn, type Count, type DeviceDefect } from '../functions/device-defect.ts';
@@ -2921,7 +2921,7 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
     if (!state.volume && neverSent(row)) c.unsent_rounds = (c.unsent_rounds ?? 0) + 1;
     else if (!state.volume && others.length) c.misread_rounds = (c.misread_rounds ?? 0) + 1;
     else if (!state.volume && (!unjudged(row) || blamed.has(c.autoid))) { state.rounds = before + 1; if (row.verdict !== 'pass') c.device_rounds = (c.device_rounds ?? 0) + 1; }
-    if (!unjudged(row) || blamed.has(c.autoid)) delete c.unsettled_rounds; else c.unsettled_rounds = state.volume ? 0 : (c.unsettled_rounds ?? 0) + 1;
+    if (!unjudged(row) || blamed.has(c.autoid)) delete c.unsettled_rounds; else if (state.volume) c.unsettled_rounds = 0; else if (!hadNoTurn(row)) c.unsettled_rounds = (c.unsettled_rounds ?? 0) + 1;
   }
   {
     for (const c of failed) {
@@ -3136,7 +3136,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   // Nor is what failed there sent once more with the plan that failed: on 2026-12-24 two cases of 20756 ran again so, and failed again. It waits for the end of the round.
   const blamed = culprits([...ran.values()].map((found) => found.row)), failedNow = state.volume ? [] : here.filter((c) => { const found = ran.get(c.autoid); return counted.includes(c) || found !== undefined && failedRow(found.row, blamed); });
   // What came to no conclusion there runs again with the rest. That was one of the three runs a plan has without one, and after the third the case leaves here as it leaves a rework.
-  const toRun = here.filter((c) => !passedNow.has(c) && !failedNow.includes(c)), silent = state.volume ? [] : toRun.filter((c) => ran.has(c.autoid));
+  const toRun = here.filter((c) => !passedNow.has(c) && !failedNow.includes(c)), silent = state.volume ? [] : toRun.filter((c) => ran.has(c.autoid) && !hadNoTurn(ran.get(c.autoid)!.row));
   for (const c of silent) c.unsettled_rounds = (c.unsettled_rounds ?? 0) + 1;
   const spent = silent.filter((c) => c.unsettled_rounds! >= MAX_ROUNDS), members = toRun.filter((c) => !spent.includes(c));
   for (const c of spent) c.gave_up = noConclusion(c, ran.get(c.autoid)?.row);

@@ -1090,7 +1090,7 @@ test('a job that was not dispatched is no device round; a round all cases passed
 });
 
 test('a case whose run came to no conclusion runs again with the plan it has, also where all the others passed: no writer is asked, none of its rounds is used, and it leaves after three such runs', async () => {
-  const silent = [{ verdict: 'inconc', report_check: { resolved: false } }, { verdict: 'none', not_executed: { aborted_by: { item: 'another', step: 2 } }, report_check: { resolved: false } }];
+  const silent = [{ verdict: 'inconc', report_check: { resolved: false } }, { verdict: 'none', report_check: { resolved: false } }];
   const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'pass' }, { item: b, ...silent[0] }, { item: c, ...silent[1] }]);
   const [a, b, c] = state.cases as [CaseState, CaseState, CaseState];
   const step = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
@@ -1459,6 +1459,13 @@ test('a run whose failed checks were all given the replies of other host command
     await next(state, '编写 01', gates(t.run));
     assert.deepEqual([state.cases[1]!.stage, state.cases[1]!.attempts.write], [stage, stage === 'writing' ? 2 : 1]);
   }
+});
+
+test('a case whose turn never came, because an earlier one ended the workbook, has not run: that is none of its three runs without a conclusion', async () => {
+  const { state, t } = await afterDevice(([a, b, c]) => [{ item: a, verdict: 'inconc' }, ...[b, c].map((item) => ({ item, verdict: 'none', not_executed: { aborted_by: { item: a, step: 2 } } }))]), [a, b, c] = state.cases as [CaseState, CaseState, CaseState];
+  b.unsettled_rounds = 2;
+  const step = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
+  assert.deepEqual([step.reworked, step.carried, step.gave_up, [a, b, c].map((row) => [row.stage, row.unsettled_rounds, row.device_rounds])], [['00'], ['01', '02'], [], [['writing', undefined, 1], ['ready', 2, undefined], ['ready', undefined, undefined]]]);
 });
 
 test('a pass taken back because its check read another command is run again without costing a device round', async () => {

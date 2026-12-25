@@ -354,8 +354,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "112065f512289b26ad6fe2efc7c353c8d2d028e93166c7cbafee4c7025cbfb6e",
-      "size": 113029
+      "sha256": "4a80341b88a844341698b8ffbf91d4c5dd66af8a39f8ccf32487d7e6f205726f",
+      "size": 113309
     },
     {
       "path": "functions/device-defect.ts",
@@ -1699,8 +1699,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "a776c970458f440a407da5ff6c61133b16c9bc8b6a88b9b2c43bd66acd644d3f",
-      "size": 440026
+      "sha256": "de88ae8fd88a52214982f1e0476fa30a5e9b5c4c51d19a58cc6d9a068043b0bd",
+      "size": 440124
     },
     {
       "path": "tools/plan-fields.md",

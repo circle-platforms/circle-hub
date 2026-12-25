@@ -949,6 +949,8 @@ type ReturnRowRaw = Record<string, unknown>;
  * been held all the time. Such a row says nothing of its plan, whatever was reported: nobody analyses it, no writer is sent for it, and it is none of the rounds of its case.
  */
 export const isUnproven = (row: ReturnRowRaw): boolean => Array.isArray(row.unproven) && row.unproven.length > 0;
+/** An earlier case of the workbook made the executor end it, and this one never had its turn (tools/download-returns.ts). That is no run of its plan. */
+export const hadNoTurn = (row: ReturnRowRaw): boolean => isRecord(row.not_executed) && isRecord(row.not_executed.aborted_by);
 export function culprits(rows: Iterable<ReturnRowRaw>): Set<string> {
   const named = new Set<string>(), all = [...rows];
   for (const row of all) {
