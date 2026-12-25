@@ -164,12 +164,12 @@ test('an auditor is told what the sources say of a line of a note and which step
   // A sentence comes alone to whoever audits, and many say only “this function”: the place in words stands before it, each once.
   const placed = (...source_refs: string[]) => of([{ ...row, source_refs }]).branch_notes![0]!.lines![0]!.sources_say![0]!.replace(`: “${quote}”`, '');
   assert.deepEqual([placed(MANUAL, MANUAL.replace(/d{64}$/, 'e'.repeat(64))), placed(at('manual/widgets')), placed(at('commands/widget/protocol/on'), MANUAL), placed(`src:${'c'.repeat(64)}`), placed(at('manual/a/100%'))],
-    [PLACE, 'manual, widgets', `command widget protocol on; ${PLACE}`, 'a specification', 'manual, a > 100%']);
+    [PLACE, 'manual, widgets', `command widget protocol on; or ${PLACE}`, 'a specification', 'manual, a > 100%']);
   assert.ok(!JSON.stringify([brief, fidelityState('doc-1:c-1', { ...RECORD, branch_conditions: [row] }, data, scope)]).includes('自己的结论'));
   assert.deepEqual([of([{ line: row.line, summary: own }, { line: '第二行', summary: own }]).brief_sha256, Object.hasOwn(of().branch_notes![0]!, 'lines')], [of().brief_sha256, false], 'a record that quotes nothing gives the brief of a record without the list');
   // His own words are no source on his line. A quote that may stand in the manual as well is told.
   const map = `src:${'a'.repeat(64)}`, quoting = (...source_refs: string[]) => fidelityBrief('doc-1:c-1', { ...RECORD, test_case_identifier: { source_ref: map }, branch_conditions: [{ ...row, quote: row.line, source_refs }] }, data, scope)!.branch_notes![0]!.lines;
-  assert.deepEqual([quoting(`${map}/kityminder@1/n/p`), quoting(`${map}/kityminder@1/n/p`, MANUAL)], [undefined, [{ line: row.line, sources_say: [`${PLACE}: “${row.line}”`] }]]);
+  assert.deepEqual([quoting(`${map}/kityminder@1/n/p`), quoting(map), quoting(`${map}/kityminder@1/n/p`, MANUAL)], [undefined, undefined, [{ line: row.line, sources_say: [`${PLACE}: “${row.line}”`] }]]);
   // What an auditor judged of a plan under a record without the list says nothing of the same plan under one that quotes a source.
   const record = { ...RECORD, branch_conditions: [row] }, projected = planSubject({ item: { id: 'doc-1:c-1', fields, late: { recomposition: { record } } } }), input = subjectOf(data) as unknown as { subject: Record<string, unknown> };
   Object.assign(input.subject, { path: projected.path, branch_notes: projected.branch_notes, recomposition: projected.recomposition });

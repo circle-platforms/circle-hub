@@ -118,7 +118,8 @@ function placeOf(reference: string): string {
 function notesWith(notes: AuditScope['notes'], record: unknown): AuditScope['notes'] {
   const map = isRecord(record) && isRecord(record.test_case_identifier) ? record.test_case_identifier.source_ref : undefined;
   return notes?.map((note) => ({ ...note, lines: saidOfLines([note], record).map(({ line, rows }) => {
-    const quotes = rows.flatMap((row) => { const from = quotedFrom(row, map); return from.length ? [`${[...new Set(from.map(placeOf))].join('; ')}: “${row.quote!.trim()}”`] : []; });
+    // Of several places that a row names one has the sentence (recompose-check.ts), and which one is not known here.
+    const quotes = rows.flatMap((row) => { const places = [...new Set(quotedFrom(row, map).map(placeOf))]; return places.length ? [`${places.join('; or ')}: “${row.quote!.trim()}”`] : []; });
     return { line, quotes: [...new Set(quotes)], replaced_by: rows.flatMap((row) => row.replaced_by ?? []) };
   }) }));
 }

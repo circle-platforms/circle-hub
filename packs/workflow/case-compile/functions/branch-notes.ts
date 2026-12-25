@@ -30,7 +30,7 @@ export const branchLinesOf = (fields: unknown): Array<{ line: string; below: str
 export interface BranchCondition { line: string; summary: string; quote?: string; source_refs?: string[]; replaced_by?: string }
 /** Where the quote of such a row is from, the author's own mind map (`map`, its reference) left out: his words are no source on his line. Empty where the row has no sentence of a source. */
 export function quotedFrom({ quote, source_refs }: { quote?: unknown; source_refs?: unknown }, map: unknown): string[] {
-  return typeof quote === 'string' && Array.isArray(source_refs) ? source_refs.filter((reference): reference is string => typeof reference === 'string' && !reference.startsWith(`${String(map)}/`)) : [];
+  return typeof quote === 'string' && Array.isArray(source_refs) ? source_refs.filter((reference): reference is string => typeof reference === 'string' && reference.split('/', 1)[0] !== map) : [];
 }
 /** The rows of a record for a line of a note. One that was accepted before there was this list has none. */
 export function conditionsOf(record: unknown, line: string): BranchCondition[] {

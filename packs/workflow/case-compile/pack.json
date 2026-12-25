@@ -244,8 +244,8 @@
     },
     {
       "path": "functions/branch-notes.ts",
-      "sha256": "7a907b0c4860b593b1cd5ff7b6523a1191d312d60d764d9a68d6f8ff9fccb8c4",
-      "size": 5445
+      "sha256": "40ddb56575b8a77a36326578d428db21c6f11f619594b3d532ddea6c41504252",
+      "size": 5439
     },
     {
       "path": "functions/call-boundaries.ts",
@@ -449,8 +449,8 @@
     },
     {
       "path": "functions/fidelity.ts",
-      "sha256": "713484be90415a84053a528ef3aff545a5f3653dcd906da555a6e088b9592714",
-      "size": 14321
+      "sha256": "7d75f9a70dd9fdf4a1d4537676cf13978fbff48c89e7570498267601b41dc662",
+      "size": 14448
     },
     {
       "path": "functions/field-homes.ts",
