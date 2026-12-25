@@ -18,7 +18,7 @@ const callsOf = (plan: Record<string, unknown>): Record<string, unknown>[] => [.
 
 /** What the output file holds: a draft with the files it names, or the plan in the form it was sent in. `became` is what the pipeline knows of it (HeldPlan.was). */
 export async function heldPlan(cwd: string, out: string, became?: string): Promise<HeldPlan | null> {
-  const plan = await json(join(cwd, out)), was = (['passed', 'ran', 'silent', 'new'] as const).find((one) => one === became), known = was === undefined ? {} : { was };
+  const plan = await json(join(cwd, out)), was = (['passed', 'ran', 'settled', 'silent', 'new'] as const).find((one) => one === became), known = was === undefined ? {} : { was };
   if (!isRecord(plan)) return null;
   if (plan.schema !== PLAN_IR_SCHEMA_VERSION) return isRecord(plan.slots) || Array.isArray(plan.steps) || Array.isArray(plan.blocks) ? { form: 'sent', beside: [], ...known } : null;
   const calls = callsOf(plan);

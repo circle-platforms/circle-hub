@@ -1399,7 +1399,7 @@ test('a rework whose writer left the plan of the last round as it was sends noth
     await next(state, '编写 01', gates(t.run));
     if (stage === 'stopped') {
       assert.deepEqual([state.cases[1]!.stage, state.cases[1]!.attempts.write], ['writing', 2], 'the case gets one more writer in the round');
-      assert.match(note(), /The writer before you handed in the plan of the last round as it was\. It did not pass on the device and does not run again unchanged\. Its last run on the devices did not pass/);
+      assert.match(note(), /The writer before you handed in the plan of the last round as it was\. It does not run again unchanged\. Its last run on the devices did not pass/);
       await next(state, '编写 01', gates(t.run));
     }
     assert.equal(state.cases[1]!.stage, stage, String(attribution));
@@ -5077,7 +5077,9 @@ test('a run that says nothing is made up for by another, up to eight runs in all
   assert.deepEqual([none.b.stage, none.b.again, none.b.unsettled_rounds, step.carried], ['ready', {}, undefined, ['01']], 'seven runs in all');
   await rework(none.state, ...await comesBack(none.state, [[none.b, { silent: true }]]), gates(none.t.run));
   assert.deepEqual([none.b.stage, none.b.again, none.b.prior!.map((run) => run.returns)], ['writing', undefined, ['returns-1']], 'one failure alone shows nothing: its writer is given the run that had the finding');
-  assert.match(none.written()[0]!, /^Its plan failed in a run on the devices \(verdict: fail\), and nobody has changed it since\. The failure analysis puts the cause at the device\./);
+  // The runs were counted: the writer is not told that he may hand the plan in as it is, and it would not run again so.
+  assert.equal(none.written()[0], 'Its plan failed in a run on the devices (verdict: fail), and nobody has changed it since');
+  assert.deepEqual([none.b.prior!.at(-1)!.settled, flagOf(none.t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--held')], [true, 'settled']);
   // With a pass among them the case has passed, although its last run said nothing.
   const one = await found(); await one.play({ passes: true }, ...silent);
   assert.deepEqual([one.b.stage, one.b.again, one.written(), one.state.volume], ['ready', undefined, [], { n: 1 }]);
@@ -5101,7 +5103,7 @@ test('the cases that end with the round are asked for the last question on their
   assert.deepEqual([one.b.stage, one.b.again, one.b.prior!.at(-1)], ['writing', undefined, { plans: join(dirname(one.state.plan_dir), 'prior-plans'), returns: 'returns-1', notes: join('cases', '01', 'plan-fault'), attribution: 'producer_error' }]);
   const kept = JSON.parse(readFileSync(join('cases', '01', 'plan-fault', '01.json'), 'utf8')).cases[one.b.autoid];
   assert.deepEqual([kept.cause, kept.root_cause, kept.evidence, kept.attribution, kept.round], ['synthetic: the setting comes too late', '设置下发得太晚。', 'dut0.cmd_config: widget on', 'producer_error', 3]);
-  assert.doesNotMatch(one.written()[0]!, /handed in as it is/, 'another plan is asked for');
+  assert.match(one.written()[0]!, /\. The plan was found to have a fault of its own, which is told below with its last run$/, 'another plan is asked for');
   // No fault, a step that the plan does not have, and lines that stand nowhere: the case ends.
   for (const [answer, why] of [[{ step: null, lines: [], why: 'synthetic: the author expects otherwise', root_cause: '' }, 'no fault'], [{ step: '9', lines: ['widget on'], why: '', root_cause: '' }, 'no such step'], [{ step: '1', lines: ['widget off'], why: '', root_cause: '' }, 'no such line']] as const) {
     const none = await due();
@@ -5129,7 +5131,7 @@ test('while a passed plan of the same kind sets a switch that the plan lacks, th
     for (const k of ['00', '01']) { const file = join('plan-run', 'items', `${k}.json`), item = JSON.parse(readFileSync(file, 'utf8')); item.fields.steps = [{ text: '打开widget窗口', expected: [EXPECTED_STATE] }]; await put(file, item); }
     return made;
   };
-  for (const runs of [[{}], [{}, {}, {}]]) { const open = await lacking(runs); await open.play(); assert.deepEqual([open.b.stage, open.b.again, open.b.device_defect], ['writing', undefined, undefined], `${runs.length} failures`); }
+  for (const runs of [[{}], [{}, {}, {}]]) { const open = await lacking(runs); await open.play(); assert.deepEqual([open.b.stage, open.b.again, open.b.device_defect, open.b.prior!.at(-1)!.settled], ['writing', undefined, undefined, true], `${runs.length} failures`); assert.doesNotMatch(open.written()[0]!, /handed in as it is|switch|gadget/, 'neither an offer nor what the plan lacks'); }
   // The same with a passed plan that sets nothing more: there is something to compare with, and the plan lacks nothing.
   const none = await lacking([{}, {}, {}], { ...SWITCH, sends: 'widget on' }); await none.play();
   assert.deepEqual([none.b.excluded, none.b.device_defect], [CLOSING.device_defect, DEFECT(3, 3, 'returns-1', { not_read: true })]);

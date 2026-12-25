@@ -5,11 +5,12 @@ import { dirname, join } from 'node:path';
 import { conditionKind, hostsAway, isSegmentScoped, managedCallLines, renderPriorDeviceHistoryLines, responderServiceLines, captureLines, serviceLines, type BriefKnowledge, type BriefNode, type CarriedOver, type CompileBriefV1 } from './authoring-brief.ts';
 import { hostFactLines, type HostReads } from './host-facts.ts';
 import { executorFactLines } from './executor-rules.ts';
-import { earlierRoundLines, lastRoundLines, refusedWords, type PassedRun, type RefusedPass } from './last-round.ts';
+import { analysisLines, earlierRoundLines, lastRoundLines, refusedWords, type PassedRun, type RefusedPass } from './last-round.ts';
 import { addressKey } from './manifest.ts';
 import { implicitAccessRefused } from './plan-commands.ts';
 import { shortReference } from './plan-defaults.ts';
 import { planText } from './plan-files.ts';
+import { PLAN_FAULT_DIRECTORY } from './plan-fault.ts';
 import type { RunChecks } from './plan-ir.ts';
 import type { AllowedCall } from './profile.ts';
 import type { PriorAttributionItem, PriorRoundRecord } from './rework-history.ts';
@@ -26,9 +27,9 @@ const list = (names: readonly string[]): string => (names.length < 2 ? names.joi
 
 /**
  * What the output file holds when the writer starts. `was`: what became of that plan, where it is known: it `passed` in the last run of the case, it `ran` there and did not pass, it ran and that came to
- * no conclusion (`silent`), or it is `new` and no device has run it.
+ * no conclusion (`silent`), or it is `new` and no device has run it. `settled`: it ran and does not run again as it is, whatever its analysis says.
  */
-export interface HeldPlan { form: 'draft' | 'sent'; beside: string[]; was?: 'passed' | 'ran' | 'silent' | 'new' }
+export interface HeldPlan { form: 'draft' | 'sent'; beside: string[]; was?: 'passed' | 'ran' | 'settled' | 'silent' | 'new' }
 /** The command of a tool, ready to be run. */
 export interface ToolLines { check: string; command: string; contract: string; host?: string }
 
@@ -86,18 +87,21 @@ function heldWords(input: WriterTaskInput): string {
 
 /** Whether the case passed in its last run: the rounds in its history, which failed, all came before. */
 const passedLast = ({ held, passed }: WriterTaskInput): boolean => held?.was === 'passed' || Boolean(passed?.length);
+/** A plan that fails now and then can pass in its last run and be at fault all the same: what was found in it stands with its last failed run (functions/plan-fault.ts), and is told whole with the last run. */
+const faultOf = (input: WriterTaskInput): PriorAttributionItem | undefined => { const found = passedLast(input) ? input.rounds.at(-1)?.attribution : undefined; return found?.sourceFile.split('/').includes(PLAN_FAULT_DIRECTORY) ? found : undefined; };
 function lastRun(input: WriterTaskInput): string[] {
   if (passedLast(input)) {
     // Where the file still holds the plan of that run, what an audit found in it is why the case comes to this writer, and stands above.
     const [heading, ...rows] = input.passed ?? [], runs = (input.passes ?? []).filter((one) => one.after >= input.rounds.length), audit = refusedWords(input.held?.was === 'passed' ? runs.slice(0, -1) : runs, input.refusedPass);
-    return heading === undefined ? [] : [heading, ...(audit === null ? [] : [audit]), ...rows];
+    const found = faultOf(input), fault = found ? ['What a model found in this plan from all its runs. Nobody has confirmed it:', ...analysisLines(found)] : [];
+    return heading === undefined ? fault : [heading, ...(audit === null ? [] : [audit]), ...rows, ...fault];
   }
   const last = input.rounds.at(-1), loose = input.unrecorded, label = last?.attribution?.label, silent = input.held?.was === 'silent', another = silent || input.held?.was === 'new';
   const other = loose === null || last?.attribution?.sourceFile === loose.sourceFile ? [] : [`An analysis that names no round says, unconfirmed as well: ${[loose.judged, loose.cause, loose.remedy].filter((text) => text).map((text) => oneLine(text!)).join(' / ')}`];
   if (!last) return other.length ? ['## An analysis of an earlier run', ...other] : [];
   return [...lastRoundLines({ record: last, log: input.logs[input.rounds.length - 1] ?? null, sessions: input.sessions, another, silent, asSent: input.held?.form === 'sent' }), ...other,
     // Both sentences are about the plan that ran.
-    ...(another ? [] : label === 'target_side' || label === 'transient' ? [`It puts the cause ${label === 'transient' ? 'on something that passes' : 'on the device'}: the plan is run again as it is when you leave it unchanged.`] : last.attribution ? ['A plan that is left unchanged is not run again.'] : [])];
+    ...(another ? [] : input.held?.was !== 'settled' && (label === 'target_side' || label === 'transient') ? [`It puts the cause ${label === 'transient' ? 'on something that passes' : 'on the device'}: the plan is run again as it is when you leave it unchanged.`] : last.attribution ? ['A plan that is left unchanged is not run again.'] : [])];
 }
 
 /** The conditions of a record by whose words they are: the plan sets the first up, the check of the record compared the second with their source, and nothing compared the third. */
@@ -291,7 +295,8 @@ export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 
 
 export function renderWriterTask(input: WriterTaskInput, commandOf: (line: string) => string | null): string {
   const authored = (input.brief?.materials.original_case.recomposition.adaptation_parts ?? []).flatMap((part) => part.commands).flatMap((line) => commandOf(line) ?? []), named = input.brief?.materials.commands_and_manual.named_commands.map((one) => one.path) ?? [], history = input.brief?.prior_device_history;
-  const sections = [goal(input), lastRun(input), earlierRoundLines(passedLast(input) ? input.rounds : input.rounds.slice(0, -1), input.logs, (input.passes ?? []).filter((one) => one.after < input.rounds.length), input.refusedPass),
+  const told = faultOf(input), earlier = passedLast(input) ? input.rounds.map((record) => (told && record.attribution === told ? { ...record, attribution: null } : record)) : input.rounds.slice(0, -1);
+  const sections = [goal(input), lastRun(input), earlierRoundLines(earlier, input.logs, (input.passes ?? []).filter((one) => one.after < input.rounds.length), input.refusedPass),
     history?.status === 'available' ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)]
       // Words that no source has cost eight writers and analysts of 3.42.1 88,000 characters of thinking, and nothing said that these replies are not to be had. The reason is for the people who run the Hub, and in their language.
       : history?.status === 'unavailable_from_hub' ? ['## Runs of this case before this compile', 'It is not known whether there are any: no reply of a device to this case from before this compile is here.'] : [],

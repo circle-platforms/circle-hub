@@ -92,6 +92,10 @@ test('a round in which everything that ran has passed is not the last one while 
     returns('returns-1', [{ item: autoid(0), verdict: 'fail' }]);
     assert.deepEqual((await ask()).state!.returns.rows.map((row) => row.round_limit), [MAX_ROUNDS - 1], JSON.stringify(rounds));
   }
+  // The run of a plan as it is uses none: the limit lies behind it, and the task of its analysis names none.
+  world({ cases: [c(0, { again: {}, device_rounds: MAX_ROUNDS, prior: Array(MAX_ROUNDS).fill({ plans: 'p', returns: 'r' }) })] });
+  returns('returns-1', [{ item: autoid(0), verdict: 'fail' }]);
+  assert.deepEqual((await ask()).state!.returns.rows.map((row) => [row.prior.length + 1, row.round_limit]), [[MAX_ROUNDS + 1, MAX_ROUNDS]]);
 });
 
 // Decision 252: the Hub cuts the batches before the exclusions, so a plan run opened again with exclusions can hold the third batch

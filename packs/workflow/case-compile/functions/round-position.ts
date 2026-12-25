@@ -95,7 +95,7 @@ export interface ReturnRow {
   /** Whether the row has device output to read (a log or a session), which a failure note has to quote. */ output: boolean;
   /** The log of the row, relative to its returns directory, or null. */ log: string | null;
   /** The returns directory of the batch the row ran in: its log, its sessions and its index.json are there. */ returns: string;
-  /** The last round the case may come to, counted with the rounds it had under an earlier pack: those do not use up the ones it has now. */ round_limit: number;
+  /** The last round the case may come to, counted with the rounds it had under an earlier pack: those do not use up the ones it has now. A run of a plan as it is uses none, and lies behind the limit that it has. */ round_limit: number;
   /** The item file of the case in the plan run these returns belong to: it names the item the case's plans are filed under. */ item_file: string;
   /** The directory of that plan run, where it is not the one the compile is at. */ plan_dir?: string;
   prior: Array<{ plans: string; returns: string; notes?: string }>;
@@ -690,7 +690,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const rowOf = (c: CaseView, row: Record<string, unknown>, dir: string, of?: { plan_dir: string; item_file: string }): ReturnRow => ({
     k: c.k, autoid: c.autoid, title: c.title, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row), ...(isUnproven(row) ? { unproven: true as const } : {}),
     output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
-    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(state.plan_dir, c), ...of, round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })), ...standing(c, dir),
+    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(state.plan_dir, c), ...of, round_limit: c.again === undefined ? roundLimit(c) : Math.max(1, c.prior?.length ?? 0), prior: (c.prior ?? []).map((p) => ({ ...p })), ...standing(c, dir),
   });
   const earlier = (await Promise.all(failedBefore.map(async (c) => {
     const found = (await rowsOfRound(c.failed_in!))?.get(c.autoid), planDir = (state.plan_history ?? []).findLast((one) => roundDirectory(one.dir) === dirname(c.failed_in!))?.dir;

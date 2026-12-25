@@ -156,7 +156,7 @@ test('a marker of a failure is told with its exception: the line a check looks f
 
 test('a rework says what its file holds and what the last run showed, and when a plan runs again as it is', () => {
   const round = (n: number, label: string) => ({ round: n, planSource: `r${n}/01.json`, plan: null, deviceEvidence: { round: n, verdict: 'fail', syntaxRejected: [], executionRefused: [], stepExcerpts: [], anomalyLines: [], sessionFiles: {}, logFile: null }, gateRefusals: [], errorSignatures: [], attribution: { round: n, sourceFile: `n${n}`, confidence: 'hypothesis', judged: '未通过', remedy: '', label, evidenceQuotes: [] } }) as unknown as PriorRoundRecord;
-  const text = (label: string, held: { form: 'draft' | 'sent'; beside: string[] }) => writerTask({ round: 3, rounds: [round(1, 'unattributed'), round(2, label)], held });
+  const text = (label: string, held: { form: 'draft' | 'sent'; beside: string[]; was?: 'settled' }) => writerTask({ round: 3, rounds: [round(1, 'unattributed'), round(2, label)], held });
   const own = text('unattributed', { form: 'draft', beside: ['a.py'] });
   assert.match(own, /^# The plan of test case 990000000000000401, round 3\n/, 'how many rounds are left is no reason for a check');
   assert.ok(own.includes('It holds the plan of round 2, as its writer left it, for you to change. The file it names, a.py, stands beside it.'));
@@ -164,6 +164,19 @@ test('a rework says what its file holds and what the last run showed, and when a
   assert.deepEqual(sections(own).slice(0, 3), ['What this case has to show', 'The last run (round 2): fail', 'Earlier rounds of this case']);
   const device = text('target_side', { form: 'sent', beside: [] });
   assert.ok(device.includes('It puts the cause on the device: the plan is run again as it is when you leave it unchanged.') && device.includes('in the form it was sent in (slots.plan)') && device.includes('and `unsettled` stands at its top, beside item.'));
+  // Its runs were counted, or it lacks a setting: the analysis lays it on the device, and the plan does not run again as it is.
+  const counted = text('target_side', { form: 'draft', beside: [], was: 'settled' });
+  assert.ok(counted.includes('It holds the plan of round 2, as its writer left it') && counted.includes('A plan that is left unchanged is not run again.') && !counted.includes('is run again as it is'), counted);
+});
+
+test('what was found in a plan that fails now and then is told whole to its next writer, also where its last run passed, and once', () => {
+  const cause = `步骤 1 的设置下发得太晚。${'合成说明，'.repeat(60)}到此为止`;
+  const round = (sourceFile: string) => ({ round: 1, planSource: 'r1/01.json', plan: null, deviceEvidence: { round: 1, verdict: 'fail', syntaxRejected: [], executionRefused: [], stepExcerpts: [], anomalyLines: [], sessionFiles: {}, logFile: null }, gateRefusals: [], errorSignatures: [], attribution: { round: 1, sourceFile, confidence: 'hypothesis', judged: '步骤 1 有错', remedy: '', cause, label: 'producer_error', evidenceQuotes: [] } }) as unknown as PriorRoundRecord;
+  const text = (sourceFile: string) => writerTask({ round: 2, rounds: [round(sourceFile)], held: { form: 'draft', beside: [], was: 'passed' }, passed: ['## The last run: pass', '- log r2/log.txt, plan r2/01.json'] });
+  const fault = text('cases/01/plan-fault/01.json');
+  assert.ok(fault.includes('What a model found in this plan from all its runs. Nobody has confirmed it:\n- 步骤 1 有错\n- Cause: 步骤 1 的设置下发得太晚。') && fault.includes('到此为止'), fault);
+  assert.equal(fault.split('步骤 1 的设置下发得太晚').length - 1, 1, 'it does not stand with the earlier rounds too');
+  assert.ok(!text('rework-2/notes/01.json').includes('What a model found'), 'an analysis of a run before the pass stands with the earlier rounds alone');
 });
 
 test('a plan that passed in the last run is said to have passed: the failures stand as earlier rounds, and a plan no device has run is not called that of a round', () => {

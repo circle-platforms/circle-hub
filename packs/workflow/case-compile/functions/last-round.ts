@@ -134,7 +134,7 @@ function shown(reply: readonly string[]): string[] {
  * may run again as it is, and what the analysis proposes beside that is more observation: four writers took it for their task and spent 36,000 to 220,000 characters each on other ports, captures and
  * timestamps that no check reads.
  */
-function analysisLines(item: PriorAttributionItem): string[] {
+export function analysisLines(item: PriorAttributionItem): string[] {
   const plan = item.label !== 'target_side' && item.label !== 'transient';
   return [`- ${oneLine(item.judged)}`, ...(item.cause ? [`- Cause: ${oneLine(item.cause)}`] : []), ...(item.remedy && plan ? [`- It proposes: ${oneLine(item.remedy)}`] : []),
     ...(item.defectCandidate ? [`- It takes this for a defect of the product: expected ${oneLine(item.defectCandidate.expected)}; seen ${clip(oneLine(item.defectCandidate.actual), CAUSE_CHARS)}`] : []),

@@ -62,7 +62,7 @@ function toShow(input: AnalystTaskInput, readings: boolean): string[] {
 }
 function goal(input: AnalystTaskInput): string[] {
   const { autoid, round, limit, note } = input;
-  return [`# Why test case ${autoid} failed in round ${round}${limit ? ` of at most ${limit}` : ''}`, '',
+  return [`# Why test case ${autoid} failed in round ${round}${limit >= round ? ` of at most ${limit}` : ''}`, '',
     'What kept the device from showing in this run what the author expects, and what has to change in the plan? Or why can no plan show it?', '',
     ...toShow(input, true), ...(note ? [`- ${note}`] : [])];
 }

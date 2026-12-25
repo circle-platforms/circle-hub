@@ -132,8 +132,11 @@ export interface CaseState {
   misread_rounds?: number;
   /** Runs of the plan the case has now that came to no verdict, one after the other. 0 where they lie before its rounds began anew, or were runs for delivery: that plan has run all the same. */
   unsettled_rounds?: number;
-  /** One entry a device round: its plans, its returns, the failure note kept for it and the cause that note registered. */
-  prior?: Array<{ plans: string; returns: string; notes?: string; attribution?: Attribution; misread?: true }>;
+  /**
+   * One entry a device round: its plans, its returns, the failure note kept for it and the cause that note registered. `settled`: the plan of that run does not run again as it is, although an analysis lays the failure on the device. Its runs were
+   * counted and show no defect, or passed plans of its kind set a switch that it lacks.
+   */
+  prior?: Array<{ plans: string; returns: string; notes?: string; attribution?: Attribution; misread?: true; settled?: true }>;
   prior_rejections?: PriorDeviceRejection[];
   /** The user's words, as scope.md has them, by which the failure of the case is a defect of the device (stage 'excluded', CLOSING.ruled_defect). */
   defect_ruled?: string[];
@@ -633,7 +636,7 @@ function heldWas(c: CaseState, bytes: Uint8Array | null): string | undefined {
   if (c.device_passed === true || isPlan(c.passed_sha256, bytes)) return 'passed';
   if (c.unsettled_rounds !== undefined) return 'silent';
   if (!c.prior?.length) return 'new';
-  return c.ran_sha256 === undefined ? undefined : isPlan(c.ran_sha256, bytes) ? 'ran' : 'new';
+  return c.ran_sha256 === undefined ? undefined : isPlan(c.ran_sha256, bytes) ? c.prior.at(-1)!.settled ? 'settled' : 'ran' : 'new';
 }
 
 async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gates, 'run'> & Partial<Gates>, note?: string): Promise<Action> {
@@ -661,7 +664,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   c.draft_sha256 = found ? planDigest(found) : '';
   // Taken anew: the digest that a pack before 3.43 left does not know the plan again once a writer has said in it what it could not settle.
   if (decisions.length) c.told = decisions; else delete c.told;
-  if (held === 'passed') c.passed_sha256 = c.draft_sha256; else if (held === 'ran') c.ran_sha256 = c.draft_sha256;
+  if (held === 'passed') c.passed_sha256 = c.draft_sha256; else if (held === 'ran' || held === 'settled') c.ran_sha256 = c.draft_sha256;
   c.stage = 'writing'; c.attempts.write = attempt; delete c.left_nothing; delete c.old_tools; delete c.pending; delete c.judge_gate; delete c.device_passed; delete c.taken_along; delete c.first_findings; delete c.passed_before; c.audits = 0;
   const lacks = await lackedChecks(state.plan_dir);
   c.action = { ...taskFor(c, 'write', WRITER, brief.stdout.trim()), ...(lacks.length ? { lacks } : {}) };
@@ -1803,10 +1806,11 @@ function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boo
 /**
  * Where the last run speaks against something else than the plan, the same plan is a plan of the next round too and confirms that (decision 218): the analysis laid the
  * failure on the device or on something that passes, or the checks of that run read the replies of other commands. Its writer is told so in these words. Null where the
- * plan has to be another one.
+ * plan has to be another one: also where its runs were counted (waysOf). A writer who was told that he may hand in a plan that lacks a switch as it is spent every round of its case on that plan.
  */
 function sameAgain(c: CaseState): string | null {
   const last = c.prior?.at(-1);
+  if (last?.settled) return null;
   const why = last?.misread ? 'That run says nothing of this plan' : last?.attribution === 'target_side' ? 'The failure analysis puts the cause at the device' : last?.attribution === 'transient' ? 'The failure analysis puts the cause at something that passes' : null;
   return why === null ? null : `${why}. The plan may be handed in as it is and then runs once more, or it may be changed`;
 }
@@ -1839,7 +1843,7 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false, u
   if (bytes && asFound && c.audit_note !== undefined) { stop(c, `独立审核退回后，编写模型没有改动自动化用例，不再重复审核。退回原因：${c.audit_refusal ?? '见复核记录'}`, 'audit_refused'); return 'nothing'; }
   if (bytes && asFound && c.hub_refused) return nothing('编写模型没有改动 Hub 判为错误的自动化用例，没有再交给 Hub', 'The writer before you handed in the plan that the Hub had judged wrong as it was. It is not given to the Hub again unchanged.');
   if (!bytes || !isPlan(c.ran_sha256, bytes) || !c.prior?.length || sameAgain(c) !== null) return plan();
-  return nothing(`编写模型没有写出新的自动化用例，自动化用例和上一轮测试执行用的相同，没有再次测试执行`, 'The writer before you handed in the plan of the last round as it was. It did not pass on the device and does not run again unchanged.');
+  return nothing(`编写模型没有写出新的自动化用例，自动化用例和上一轮测试执行用的相同，没有再次测试执行`, 'The writer before you handed in the plan of the last round as it was. It does not run again unchanged.');
 }
 
 /**
@@ -2435,18 +2439,19 @@ async function layOnPlan(c: CaseState, fault: PlanFault): Promise<string> {
 }
 /**
  * Each of these cases goes back to its writer with the plan that ran, its device returns and its analysis. `said` is what became of the run. `faults`: the answer that the plan itself is at fault takes the place of the analysis that had laid the
- * failure on the device (functions/plan-fault.ts).
+ * failure on the device (functions/plan-fault.ts). `settled`: those whose plan does not run again as it is (waysOf).
  */
-async function backToWriters(state: PipelineState, cases: readonly CaseState[], from: RunKept & { noticed: ReadonlyMap<CaseState, string[]>; faults?: ReadonlyMap<CaseState, PlanFault>; said: (c: CaseState) => string | Promise<string> }): Promise<void> {
+async function backToWriters(state: PipelineState, cases: readonly CaseState[], from: RunKept & { noticed: ReadonlyMap<CaseState, string[]>; faults?: ReadonlyMap<CaseState, PlanFault>; settled?: ReadonlySet<CaseState>; said: (c: CaseState) => string | Promise<string> }): Promise<void> {
   for (const c of cases) {
     const own = await intoHistory(c, from), fault = from.faults?.get(c), notes = fault ? await layOnPlan(c, fault) : own;
+    if (from.settled?.has(c)) c.prior!.at(-1)!.settled = true;
     delete c.again;
     c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending;
     await giveBackRun(state, c);
     const facts = from.noticed.get(c) ?? [], hints = notes ? await readJson(join(dirname(notes), 'analysis', `${c.plan.index}.hints.json`)).catch(() => null) : null;
     // That a finding names no line which shows the function at work is no matter of the plan.
     const left = isRecord(hints) && Array.isArray(hints.left_out) ? hints.left_out.filter((line): line is string => typeof line === 'string' && !line.startsWith(`${IN_FORCE}: `)) : [];
-    c.carry = `${[await from.said(c), sameAgain(c)].filter(Boolean).join('. ')}${left.length ? `. Left out of the failure analysis because it did not hold: ${left.join('; ')}` : ''}${facts.length ? `. Plan check observations: ${facts.join('; ')}` : ''}`.slice(0, NOTE_CHARS);
+    c.carry = `${[await from.said(c), fault && 'The plan was found to have a fault of its own, which is told below with its last run', sameAgain(c)].filter(Boolean).join('. ')}${left.length ? `. Left out of the failure analysis because it did not hold: ${left.join('; ')}` : ''}${facts.length ? `. Plan check observations: ${facts.join('; ')}` : ''}`.slice(0, NOTE_CHARS);
   }
 }
 
@@ -2675,8 +2680,8 @@ async function confirmedUnsupportedCases(state: PipelineState, failed: readonly 
 
 /** Makes a thing when it is first asked for, and once. */
 const once = <T>(make: () => Promise<T>): (() => Promise<T>) => { let made: Promise<T> | undefined; return () => (made ??= make()); };
-/** What comes next for a case whose plan failed with a finding on the device, by what the runs of that plan show (functions/device-defect.ts). `fault`: the answer that the plan itself is at fault. */
-interface Way { next: ReturnType<typeof nextOf>; count: Count; defect: DeviceDefect; fault?: PlanFault }
+/** What comes next for a case whose plan failed with a finding on the device, by what the runs of that plan show (functions/device-defect.ts). `fault`: the answer that the plan itself is at fault. `settled`: it goes to a writer, and its plan does not run again as it is. */
+interface Way { next: ReturnType<typeof nextOf>; count: Count; defect: DeviceDefect; fault?: PlanFault; settled?: true }
 /**
  * That for each of these cases of which an analysis laid a run of the plan on the device. What the user has written on a case since its last writer was sent comes first. Nor does a plan run again, or end its case, while it lacks a switch that passed
  * plans of its kind set (functions/open-settings.ts): that is asked each time, with the plans that have passed by then. Before a case ends, the answer to the last question on its plan is taken in (functions/plan-fault.ts).
@@ -2686,10 +2691,12 @@ async function waysOf(state: PipelineState, cases: readonly CaseState[]): Promis
   for (const c of cases) {
     const count = await countOf(state, c);
     if (count === undefined) continue;
+    // A finding that names no line which shows the function at work is one like any other: the plan may run again then.
     const way: Way = { next: nextOf(count), count, defect: count.defect };
+    if (way.next === 'as_ever' && count.last !== 'elsewhere' && !(count.last === 'failed' && !count.complete)) way.settled = true;
     if (way.next === 'again' || way.next === 'defect') {
       const open = decidedOn(c, CLOSING.device_defect, card) ? undefined : await openFor(state, c, way.defect.returns, await witnesses());
-      if (open === null) way.defect = { ...way.defect, not_compared: true }; else if (open?.length !== 0) way.next = 'as_ever';
+      if (open === null) way.defect = { ...way.defect, not_compared: true }; else if (open?.length !== 0) { way.next = 'as_ever'; if (open !== undefined) way.settled = true; }
     }
     if (way.next === 'defect') {
       const said = await faultSaid(c, count.work);
@@ -2969,7 +2976,7 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
   for (const c of leaving) exclude(c, closedWhy(c));
   for (const c of passedNow) c.passed_in = passedAt(c);
   for (const c of again) { c.again ??= {}; if (counted(c)) await intoHistory(c, { ran, plans: priorPlans, notesDir, misread }); }
-  await backToWriters(state, judged, { ran, plans: priorPlans, notesDir, noticed, misread, faults, said: (c) => said(c, lastSaid.get(c) ?? `Its last run on the devices did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)})`) });
+  await backToWriters(state, judged, { ran, plans: priorPlans, notesDir, noticed, misread, faults, settled: new Set([...ways].flatMap(([c, way]) => (way.settled ? [c] : []))), said: (c) => said(c, lastSaid.get(c) ?? `Its last run on the devices did not pass (verdict: ${String(rows.get(c.autoid)!.verdict)})`) });
   // The last run of these came to no conclusion: their history stands as it is.
   for (const c of rewrite) if (!judged.includes(c)) { c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending; c.carry = DECIDED_ON; }
   const noRun = withoutRun(sentBack);
@@ -3743,6 +3750,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     // The ruling on a case can come while its writers are at work: that run is behind it then, and its file holds a later draft.
     const recorded = inHistory(c, failed), others = await record(c, failed), fault = ways.get(c)?.fault;
     if (fault) await layOnPlan(c, fault);
+    if (ways.get(c)?.settled) c.prior!.at(-1)!.settled = true;
     if (!recorded) await giveBackRun(state, c);
     const unsent = neverSent(failed.row) ? await diagnosesOf(failed) : '';
     const why = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)})` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? `This case did not pass its last run, and is written again${otherPack ? ' under a newer version of the pack' : ''}. See the task file for its last plan, device returns and failure analysis` : corrected.includes(c) ? 'The manual text that this case was in conflict with is another one now, and the case is written again with new rounds. Nobody has ruled on the conflict. See the task file for its last plan, device returns and failure analysis' : withdrawn.has(c) ? RULING_GONE : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'This case was left out for a conflict that its failure analyses had not settled. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : `This case used its device rounds${otherPack ? ' under an earlier version of the pack' : ''} without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis`;
