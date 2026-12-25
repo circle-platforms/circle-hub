@@ -277,13 +277,12 @@ test('a file that a plan puts on a host stands once, line by line, with the bloc
   assert.match(brief.blocks_left_out!, /^1-2, 4: /, 'and it says which ones it leaves out');
   // What a plan of an earlier release sent compressed is told as a file whose text is not here.
   const tool = (host: string) => ({ object: host, method: 'cmd', args: ['printf %s H4sIAAAA >/tmp/t.py.b64 && base64 -d </tmp/t.py.b64 | gzip -d >/tmp/t.py && rm -f /tmp/t.py.b64'], keywords: {} });
-  const sent = { steps: [tool('h1'), tool('h2')] }, today = fidelityBrief('r-1', RECORD, sent)!, [packed] = today.blocks;
+  const sent = { steps: [tool('h1'), tool('h2')] }, told = fidelityBrief('r-1', RECORD, sent)!, [packed] = told.blocks;
   assert.deepEqual([packed!.writes, /compressed/.test(String(packed!.text))], ['/tmp/t.py', true]);
   // The digests are those that release 1.8.0 computed of this plan: what was judged under them is known.
   const digests = { '1.8.0': '2d14d2f2b552e847aad04f53d3c4a1f712412b09ebe249570c3b22fb2ab46bfb', '1.7.0': 'e9ca5ce15aa590decedf0e7dc46cbcfb7d2f4b16aee0942cffd9dabbf1b489ce', '1.4.0': 'fe479f318a750c71f3a9b3aa0ceb94771123a2b6687775f2c42c5c84092f1456' };
   assert.deepEqual(Object.fromEntries((['1.8.0', '1.7.0', '1.4.0'] as const).map((form) => [form, earlierBriefDigest(form, 'r-1', RECORD, sent)])), digests);
-  const row = (n: string) => ({ n, verdict: 'preserved', step_indices: [1], rationale: 'ok' });
-  for (const brief_sha256 of Object.values(digests)) assert.deepEqual([today.brief_sha256 === brief_sha256, fidelityProblems(today, { brief_sha256, steps: [row('a1'), row('a2')], disclosure: '合成说明' }).problems], [false, []]);
+  for (const brief_sha256 of Object.values(digests)) assert.deepEqual([told.brief_sha256 === brief_sha256, fidelityProblems(told, { brief_sha256, steps: ['a1', 'a2'].map((n) => ({ n, verdict: 'preserved', step_indices: [1], rationale: 'ok' })), disclosure: '合成说明' }).problems], [false, []]);
   const lines = briefText(brief).split('\n');
   assert.deepEqual(JSON.parse(lines.join('\n')), brief);
   assert.ok(lines.includes('   "print(\\"READY\\")"'), 'a line of a text has a line of its own');
