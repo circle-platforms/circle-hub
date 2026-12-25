@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { replyText } from '../tools/assemble-delivery.ts';
-import { asCounted, assemble, caseRecord, closeFailed, CLOSING, closeUnrun, deliveryReport, leftAsDefect, leftUnsolved, resultLine, totalsOf, unsuccessfulReport, type CaseOutcome, type Dispatch, type ReportInput } from './delivery.ts';
+import { asCounted, assemble, caseRecord, closeFailed, CLOSING, closeUnrun, deliveryReport, leftAsDefect, leftUnsolved, resultLine, totalsOf, unsuccessfulReport, unpassedRows, type CaseOutcome, type Dispatch, type ReportInput } from './delivery.ts';
 import type { DeviceDefect } from './device-defect.ts';
 
 const DEFECT: DeviceDefect = { expected: '窗口打开后状态为 up', actual: 'state down\nsince 10 s', in_force: 'widget is on', repro: '打开窗口后查看状态。', runs: 9, failed: 3, returns: 'rework-3/returns-1', plan: 'rework-3/plans-1/01.json' };
@@ -85,6 +85,14 @@ test('of a case without a solution whose failure an analysis had laid on the dev
   const reply = replyText('/out', ['delivery_report.md'], input.assembly.cases, input), all = [deliveryReport(input), unsuccessfulReport(input), reply, JSON.stringify(input.assembly.cases.map((one) => caseRecord(input, one)))];
   for (const text of all) assert.ok(text.includes(SAID) && !text.includes('设备没有报告新状态。'), 'the sentence of the analysis, which blames the device, stands nowhere: ' + text);
   assert.ok(reply.includes('- d 合成 d：自动化用例写得不对。'));
+});
+
+// The owner's chart of 2026-09-09: a model found no solution only where the writing was at fault.
+test('a case whose rounds are used up and whose last analysis lays the failure on a test host, a missing fact or the test case is none that a model found no solution for', () => {
+  const causes = { b: 'producer_error', c: 'transient', d: 'data_gap', e: 'author_input' } as const, SAID = '测试主机上的网页服务没有启动。';
+  const input = report(Object.keys(causes).map((id) => outcome(id, 'failed', { closing: 'authoring_failure' })), { notes: { cases: Object.fromEntries(Object.entries(causes).map(([id, attribution]) => [id, { judged: '合成', remedy: '合成', root_cause: SAID, attribution }])) } });
+  assert.equal(resultLine(input), '测试脑图共 4 条测试用例：通过 0 条，模型未找到解决方案 1 条，其他原因没有通过 3 条。');
+  assert.deepEqual(unpassedRows(input).map((row) => [row.autoid, row.end, row.sentence, row.judged]), [['b', 'unsolved', SAID, true], ['c', 'failed', SAID, true], ['d', 'failed', SAID, true], ['e', 'failed', SAID, true]]);
 });
 
 // The review of 3.46.0 on a real compile: a run whose job the Hub had lost stood among those that did not pass.

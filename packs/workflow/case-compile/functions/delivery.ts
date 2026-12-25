@@ -646,8 +646,8 @@ export interface ReportInput {
 const title = (input: ReportInput, autoid: string): string => input.originals[autoid]?.title || '标题未知';
 const byProgram = (outcome: CaseOutcome, text: NoteText): boolean => outcome.claims_by_program?.includes(text) === true;
 
-/** `by`: whose judgement the sentence is. The program says what it has recorded or compared itself. `compile_fault`: it is the compile itself that is at fault, and `apart`: the case passed; the reports have it in a class of its own. */
-export interface RootCause { sentence: string; by: 'program' | 'model'; compile_fault?: true; apart?: true }
+/** `by`: whose judgement the sentence is. The program says what it has recorded or compared itself. `compile_fault`: it is the compile itself that is at fault, and `apart`: the case passed; the reports have it in a class of its own. `elsewhere`: the rounds are used up, and the last analysis lays the failure on something else than the plan: the case is none that a model found no solution for. */
+export interface RootCause { sentence: string; by: 'program' | 'model'; compile_fault?: true; apart?: true; elsewhere?: true }
 /**
  * Why a case did not pass. What the Hub or the pipeline recorded comes first, where it is why the case did not run at all, then the sentence of the note, then what the closing,
  * the last run or the registered code of an analysis without the sentence says. An analysis that has not settled the cause gives none, whatever it wrote.
@@ -684,6 +684,7 @@ export function rootCause(input: Pick<ReportInput, 'notes' | 'unsent'>, outcome:
   if (note?.attribution === 'target_side' && outcome.closing === 'authoring_failure') return program(UNSHOWN);
   const open = note?.attribution === 'unattributed';
   if (open) return program(UNKNOWN_CAUSE);
+  if (outcome.closing === 'authoring_failure' && (note?.attribution === 'transient' || note?.attribution === 'data_gap' || note?.attribution === 'author_input')) return { ...model(root ?? ATTRIBUTION_CAUSE[note.attribution]), elsewhere: true };
   if (root !== undefined) return model(root);
   if (outcome.closing === 'author_conflict') return model(outcome.conflict !== undefined && quotesSpecification(outcome.conflict.reference) ? CLOSED_CAUSE.conflict_specification : CLOSED_CAUSE.conflict_manual);
   if (outcome.closing === 'unsupported') return outcome.conflict ? program(CLOSED_CAUSE.unsupported) : model(CLOSED_CAUSE.unsupported);
@@ -693,7 +694,7 @@ export function rootCause(input: Pick<ReportInput, 'notes' | 'unsent'>, outcome:
   if (outcome.unwritten) return program(RECORDED_CAUSE.unfit);
   if (last?.audit) return program(RECORDED_CAUSE.overlooked);
   if (last?.verdict === 'pass') return { ...program(RECORDED_CAUSE.together), apart: true };
-  if (last !== undefined && notProven(last)) return program(RECORDED_CAUSE.unproven);
+  if (last !== undefined && notProven(last)) return { ...program(RECORDED_CAUSE.unproven), compile_fault: true };
   if (last?.missing_facts?.length || last?.missing_fact) return program(RECORDED_CAUSE.part_output);
   return program(UNKNOWN_CAUSE);
 }
@@ -716,8 +717,8 @@ const OTHERS: (typeof ENDS)[End] = ['其他原因没有通过的用例', '其他
 const END_OF: Readonly<Partial<Record<Closing, End>>> = { device_defect: 'device_defect', ruled_defect: 'device_defect', authoring_failure: 'unsolved', author_conflict: 'conflict', unsupported: 'unsupported' };
 /** A case that did not pass, as a list has it. `ruled`: the user has ruled himself that the device is at fault. `by_hand`: somebody wrote that into the state of the compile. */
 export interface Unpassed { autoid: string; title: string; sentence: string; judged: boolean; end: End; ruled?: true; by_hand?: true; runs?: Runs }
-export function unpassedRow(outcome: CaseOutcome, { sentence, by, compile_fault, apart }: RootCause, title: string): Unpassed {
-  return { autoid: outcome.autoid, title, sentence, judged: by === 'model' && outcome.ruling === undefined, end: compile_fault ? 'fault' : apart ? 'apart' : END_OF[outcome.closing!] ?? (outcome.status !== 'unrun' || outcome.ran_before || everRan(outcome.runs) ? 'failed' : 'idle'), ...(outcome.ruling ? { ruled: true as const } : {}), ...(outcome.written === undefined ? {} : { by_hand: true as const }), ...(everRan(outcome.runs) ? { runs: outcome.runs } : {}) };
+export function unpassedRow(outcome: CaseOutcome, { sentence, by, compile_fault, apart, elsewhere }: RootCause, title: string): Unpassed {
+  return { autoid: outcome.autoid, title, sentence, judged: by === 'model' && outcome.ruling === undefined, end: compile_fault ? 'fault' : apart ? 'apart' : elsewhere ? 'failed' : END_OF[outcome.closing!] ?? (outcome.status !== 'unrun' || outcome.ran_before || everRan(outcome.runs) ? 'failed' : 'idle'), ...(outcome.ruling ? { ruled: true as const } : {}), ...(outcome.written === undefined ? {} : { by_hand: true as const }), ...(everRan(outcome.runs) ? { runs: outcome.runs } : {}) };
 }
 export const unpassedRows = (input: ReportInput, cases: readonly CaseOutcome[] = input.assembly.cases): Unpassed[] => unpassed({ assembly: { cases } }).map((outcome) => unpassedRow(outcome, rootCause(input, outcome), title(input, outcome.autoid)));
 /** Every class that has cases, in the order of the classes, with what makes of it. `all`: the cases of the report, where these are some of them: a class has one name in it. */
