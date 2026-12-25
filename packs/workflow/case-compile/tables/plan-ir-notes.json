@@ -96,7 +96,7 @@
     "$defs.hostFile.path": "A name directly under /tmp",
     "$defs.hostFile.content": "The text as it stands in the file. ${addr:<key>} works inside it",
     "$defs.hostFile.from": "In place of content: the name of a file beside the plan file that holds the text",
-    "execution_requirements": "Only where the task lists criteria that the executor measures on a managed call: {after: the number of the step, or of the block, which then has output; expectation: the reference of the expected result; criterion: its id}, one entry for every expected result. Such a plan has expects [] and no assertions",
+    "execution_requirements": "Only where the task lists criteria that the executor measures on a managed call: {after: the number of the step, or of the block, which then has output; expectation: a reference of expected_nodes; criterion: its id}, one entry for every such reference. Taken only where each reference has one expected result. Such a plan has expects [] and no assertions; any other plan has an assertion for every expected result",
     "blocks[].author_step_refs": "The author's actions that this block carries out, by their ids, such as [\"a1\"]. Each action is named by at least one block",
     "blocks[].description": "One short Chinese sentence for the people who read the workbook: what this block does",
     "steps[].description": "One short Chinese sentence for the people who read the workbook: what this step does"
