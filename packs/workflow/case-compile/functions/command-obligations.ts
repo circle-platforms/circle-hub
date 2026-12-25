@@ -275,7 +275,10 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
     if(collect&&!live.some(other=>other.object===operation.object&&inverseProblem(other,{...operation,restore:undefined})===null)){
      const inverseValues=new Set(literalValues(operation.identity!));
      const alternatives=alternativeInverses(configured.identity!,operation.identity!,configured.segmentScope);
-     const direction_known=!!sourceRule(configured.identity!)&&!policy.inverse_rules.some(rule=>within(configured.identity!.path,rule.inverse_prefix))&&!alternatives.ambiguous&&!alternatives.identities.length;
+     // Which of the two configures is said by the rules of these very commands: a product with one rule for all its commands has another for the way back, whose inverse covers every command. It is open only where each
+     // is declared the undo of the other, and neither stands below what the other's rule leads to.
+     const rule=sourceRule(configured.identity!),back=sourceRule(operation.identity!),leadsBack=!!back&&!within(operation.identity!.path,back.inverse_prefix)&&inversePath(operation.identity!,back)===configured.identity!.path;
+     const direction_known=!!rule&&!within(configured.identity!.path,rule.inverse_prefix)&&!leadsBack&&!alternatives.ambiguous&&!alternatives.identities.length;
      removed.push({proof:{object:operation.object,configured:ordinal(configured.pointer),inverse:ordinal(operation.pointer),literals:literalValues(configured.identity!).filter(value=>inverseValues.has(value)),direction_known},inverse:operation});
     }
    }else live.push(operation);
