@@ -114,9 +114,9 @@ test('an expected result without its source is told in both languages, with the 
 test('a check of absence without its source, or of a text that the plan did not configure and remove, is told in both languages', () => {
   const quote = { reference: EXPECTED_REF, text: '删除后查询不再包含本条记录' }, name = { name: 'name', type: 'string', native_type: { name: 'synthetic-name', declaration: `src:${BLOCK_ROOT}/json@1/p/types/name`, grammar: 'synthetic-tree@1' } };
   const inverse = (source_prefix: string, inverse_prefix: string) => ({ source_prefix, inverse_prefix, leading_parameters: 1 }), rules = [inverse('/commands/demo/set', '/commands/no/demo/set')];
-  const absence = (text: string, inverse_rules = rules, nodes: unknown[] | null = [quote], cited = quote) => {
+  const absence = (text: string, inverse_rules = rules, nodes: unknown[] | null = [quote], cited = quote, lines = ['demo set "record"', 'no demo set "record"']) => {
     const catalog = structuredClone(f.catalog) as any; catalog.policy.inverse_rules = inverse_rules; for (const entry of catalog.entries.slice(1)) entry.signatures[0].params = [name];
-    return checkExpectedSources(f.subject({ bucket: 'bed-a', blocks: [], replacements: [], steps: [call('demo set "record"'), call('no demo set "record"'), call()], expects: [{ op: 'not_found', text, quote: cited, after: 3 }] }, { expected_nodes: nodes, command_catalog: catalog }));
+    return checkExpectedSources(f.subject({ bucket: 'bed-a', blocks: [], replacements: [], steps: [...lines.map((line) => call(line)), call()], expects: [{ op: 'not_found', text, quote: cited, after: 3 }] }, { expected_nodes: nodes, command_catalog: catalog }));
   };
   assert.deepEqual(refusalsOf(absence('record')), []);
   const declared = (declaration: unknown) => absence('record', rules, [{ ...quote, declaration }]);
@@ -126,6 +126,10 @@ test('a check of absence without its source, or of a text that the plan did not 
   says(declared({ op: 'found', literal: 'record' }), '不存在检查不能更改作者明确声明的算子或字面文字');
   says(absence('rec'), '不存在检查的文字必须来自原始预期结果');
   says(absence('record', [...rules, inverse('/commands/no/demo/set', '/commands/demo/set')]), '产品撤销命令声明不能确定唯一配置方向');
+  // One rule for every command of the product and one for the way back say which of the two configures. What was removed first and configured then is there.
+  const all = [inverse('/commands', '/commands/no'), inverse('/commands/no', '/commands')];
+  assert.deepEqual(refusalsOf(absence('record', all)), []);
+  says(absence('record', all, [quote], quote, ['no demo set "record"', 'demo set "record"']), '产品撤销命令声明不能确定唯一配置方向');
 });
 
 test('the self-check gives the writer the English text in the place of the Chinese one, and the rest of the refusal as it was', () => {

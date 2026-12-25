@@ -10,8 +10,9 @@ import { oneLine, saysOf } from './last-round.ts';
 import { ownWordsOf } from './own-words.ts';
 import type { Run } from './plan-runs.ts';
 import { NO_PROPOSAL, parsePriorPlanSnapshot } from './rework-history.ts';
+import { namesNone } from './root-cause.ts';
 import type { SubagentRoleSpec } from './subagent-roles.ts';
-import { clip, isRecord, namesNone } from './text.ts';
+import { clip, isRecord } from './text.ts';
 import { replaceFile } from './whole-file.ts';
 
 /** The folder of a case that keeps the answers, and what its next writer is given of one that names a fault. */

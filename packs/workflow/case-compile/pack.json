@@ -20,7 +20,7 @@
   "embeds": [
     {
       "pack": "mindmap-format",
-      "version": "1.0.32",
+      "version": "1.0.33",
       "module": "case-structure"
     },
     {
@@ -309,8 +309,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "804f6f04b614bcc1b3a7842b6706dbabff98f9649b486a3f0334b611a2c59a41",
-      "size": 40771
+      "sha256": "b02c805a1e91c991e35037340ff2efbd29196bd01c3cfe8d63ac21da767088c8",
+      "size": 41267
     },
     {
       "path": "functions/command-tree-steps.ts",
@@ -339,7 +339,7 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "4100ad53eb657ffa1bb921f59486d085200ca74a12ccd7575eb9da39703384b7",
+      "sha256": "e8311f0178cefecb033f9c607bf01748f25c5956551c5a872a76766fcce95b1f",
       "size": 115575
     },
     {
@@ -554,8 +554,8 @@
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/index.ts",
-      "sha256": "39f2bc2e44479b84ea4f8155696bdba863a5ec69d3b637bfb7a4e98073b327c4",
-      "size": 26265
+      "sha256": "6bc499bc1fdd1867b84f706af1ebee9e6e081390e218c19bf1c9d94a23311fe6",
+      "size": 26769
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/policy.json",
@@ -764,8 +764,8 @@
     },
     {
       "path": "functions/plan-fault.ts",
-      "sha256": "d1e4fa1d258432a95e2655c68ccba9dcfba7076ad0e0205a155aef251a21d521",
-      "size": 12342
+      "sha256": "c64100f3350e6619035888826f27b6a8f5e8f2c061e9753a13e355303d381e80",
+      "size": 12376
     },
     {
       "path": "functions/plan-files.ts",
@@ -899,8 +899,8 @@
     },
     {
       "path": "functions/root-cause.ts",
-      "sha256": "9f432c1a124db23269faca0316ef7625e11f2af73bf5200e65abc76360ee814d",
-      "size": 8244
+      "sha256": "8732fe1a8b2ab607686f27b957f45afb7a4fdfd500f32e59dcddf08508b91328",
+      "size": 8562
     },
     {
       "path": "functions/round-position.ts",
@@ -1039,8 +1039,8 @@
     },
     {
       "path": "functions/text.ts",
-      "sha256": "779f727ac3d7d2e29d4c80b40584ebf07e4641a9a9fb75b75b0e980cdcafc8b8",
-      "size": 17766
+      "sha256": "7258db23009fc457e19d84f90fc9d6c17c8e5b3868eb01a8e67792a0a1d0b049",
+      "size": 17448
     },
     {
       "path": "functions/turned-networks.ts",
