@@ -73,7 +73,7 @@ import { ownWordsOf } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, leftUnsolved, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, isUnproven, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type NotAgain, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
-import { countOf, laidElsewhere, failedAgain, nextOf, noteIn, type Count, type DeviceDefect } from '../functions/device-defect.ts';
+import { countOf, DEFECT_FAILURES, laidElsewhere, failedAgain, nextOf, noteIn, type Count, type DeviceDefect } from '../functions/device-defect.ts';
 import { passedLast, passedReturns, ranLast, runsOf, type Run } from '../functions/plan-runs.ts';
 import { leftOpen, openFor, witnessesOf } from '../functions/open-settings.ts';
 import { runsShown } from '../functions/analyst-task.ts';
@@ -2937,8 +2937,8 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
   }
   // These leave the compile with their facts kept.
   const waits = await toRuleOn(state, state.volume ? [] : failed, ran, notesDir, g);
-  // What the runs show of the device is counted. In a run for delivery that ends a case alone: no plan runs again by itself there, and its failure is one like any other.
-  const ways = await waysOf(state, (await toCount(state, ran)).filter((c) => !waits.has(c))), defects = onWay(ways, 'defect'), again = state.volume ? [] : onWay(ways, 'again'), passedSince = state.volume ? [] : onWay(ways, 'passed');
+  // What the runs show of the device is counted. In a run for delivery such a plan stays in its workbook (`asItIs`), and the next one of that runs it again: no writer gets it, for he may change what the device fails at.
+  const ways = await waysOf(state, (await toCount(state, ran)).filter((c) => !waits.has(c))), defects = onWay(ways, 'defect'), onItsOwn = [onWay(ways, 'again'), onWay(ways, 'passed')] as const, [again, passedSince] = state.volume ? [[], []] : onItsOwn, asItIs = state.volume ? onItsOwn.flat() : [];
   for (const c of defects) waits.set(c, { why: CLOSING.device_defect, defect: ways.get(c)!.defect });
   for (const [c, closing] of waits) noteClosing(c, closing);
   // Where they show neither, the case goes back to its writer, with the run that had the finding where the newest one passed or said nothing.
@@ -2993,7 +2993,7 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
     for (const c of missed) if (!together.missed.includes(c.k)) together.missed.push(c.k);
     const ruledOff = await ruledDefects(state, failed), notes = new Map(await Promise.all(failed.map(async (c) => [c, notesDir ? await noteOfRound(c, notesDir) : undefined] as const)));
     // The run says nothing against a plan where the analysis puts the cause on something that passes, where its checks were given the replies of other commands, and where nothing of it was sent. It runs again as it is.
-    const judged = failed.filter((c) => !ruledOff.has(c) && !defects.includes(c) && notes.get(c)?.attribution !== 'transient' && !misread.has(c) && !neverSent(rows.get(c.autoid)!));
+    const judged = failed.filter((c) => !ruledOff.has(c) && !defects.includes(c) && !asItIs.includes(c) && notes.get(c)?.attribution !== 'transient' && !misread.has(c) && !neverSent(rows.get(c.autoid)!));
     for (const [c, words] of ruledOff) c.defect_ruled = words;
     for (const c of judged) if (usedRounds(c) < MAX_ROUNDS) c.device_rounds = (c.device_rounds ?? 0) + 1;
     const ruling = await notDecided(judged.length ? await inConflict(state, judged, ran, notesDir, g) : new Map());
@@ -3008,6 +3008,7 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
     }
     for (const c of written) if (!together.written.includes(c.k)) together.written.push(c.k);
     const ranAs = together.not_passed;
+    facts.push(...(asItIs.length ? brought('runs_again', { cases: some(asItIs) }).came : []));
     return openVolume(state, open, inPlay, out, (c) => ruledOff.has(c) ? CLOSING.ruled_defect : defects.includes(c) ? CLOSING.device_defect : ruling.get(c) ?? `${CLOSING.authoring_failure}：第 ${ranAs} 次整份执行没有通过，轮次已经用完（判定：${verdictLabel(verdictOf(c))}）`, g, done, ran, [], undefined, { cases: written, faults, notesDir, misread, said });
   }
   if (state.volume) {
@@ -3023,18 +3024,18 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
       state.volume.result = 'failed';
       return done(`第 ${state.volume.n} 次交付用的测试执行仍有 ${outAll.length} 条没有通过（${outAll.map((c) => c.k).join('、')}），测试执行到此为止：${kept ? `${kept} 条所在的自动化用例 Excel 已经整份通过，照常交付` : '没有整份检查正确的交付用自动化用例 Excel'}`);
     }
-    // Every plan here has passed before, so one that does not pass now runs once more, with its workbook, and leaves when it does not pass then either. In the last volumes one failure is enough.
+    // Every plan here has passed before, so one that does not pass now runs once more, with its workbook, and leaves when it does not pass then either. One whose failures are laid on the device leaves at the third. In the last volumes one failure is enough.
     const missed = (failed.length ? failed : notPassed).filter((c) => !defects.includes(c)), verified = state.volume.n;
     for (const c of missed) if (!isUnproven(rows.get(c.autoid)!)) c.volume_fails = (c.volume_fails ?? 0) + 1;
-    const over = missed.filter((c) => c.volume_fails! > 1 || verified >= VOLUMES_CLOSING);
+    const over = missed.filter((c) => c.volume_fails! >= (asItIs.includes(c) ? DEFECT_FAILURES : 2) || verified >= VOLUMES_CLOSING);
     // Such a plan passed where its case ran without the others of the workbook, and may read what they leave behind. In the first volumes a case that has rounds left is written again, and leaves when that plan fails once.
     const ruledOff = await ruledDefects(state, over.filter((c) => failed.includes(c)));
     for (const [c, words] of ruledOff) c.defect_ruled = words;
-    const mayGoOn = verified > VOLUMES_WRITTEN_AGAIN ? [] : over.filter((c) => failed.includes(c) && !ruledOff.has(c) && usedRounds(c) + 1 < MAX_ROUNDS), ruling = await notDecided(mayGoOn.length ? await inConflict(state, mayGoOn, ran, notesDir, g) : new Map());
+    const mayGoOn = verified > VOLUMES_WRITTEN_AGAIN ? [] : over.filter((c) => failed.includes(c) && !ruledOff.has(c) && !asItIs.includes(c) && usedRounds(c) + 1 < MAX_ROUNDS), ruling = await notDecided(mayGoOn.length ? await inConflict(state, mayGoOn, ran, notesDir, g) : new Map());
     const written = mayGoOn.filter((c) => !ruling.has(c)), out = [...defects, ...over.filter((c) => !written.includes(c)), ...unsentOut];
     for (const c of over) if (failed.includes(c) && !misread.has(c) && !neverSent(rows.get(c.autoid)!)) c.device_rounds = (c.device_rounds ?? 0) + 1;
     for (const c of written) c.volume_fails = 1;
-    const why = (c: CaseState): string => `${c.volume_fails! > 1 ? `交付用的测试执行里两次没有通过，最后一次是第 ${verified} 次` : `第 ${verified} 次交付用的测试执行没有通过；从第 ${VOLUMES_CLOSING} 次起不再重试，好让同一份 Excel 的其余用例整份通过`}${failed.length ? '' : '，报告不完整、没有得出结论'}（判定：${verdictLabel(verdictOf(c))}）`;
+    const why = (c: CaseState): string => `${c.volume_fails! > 1 ? `交付用的测试执行里${c.volume_fails === 2 ? '两' : ` ${c.volume_fails} `}次没有通过，最后一次是第 ${verified} 次` : `第 ${verified} 次交付用的测试执行没有通过；从第 ${VOLUMES_CLOSING} 次起不再重试，好让同一份 Excel 的其余用例整份通过`}${failed.length ? '' : '，报告不完整、没有得出结论'}（判定：${verdictLabel(verdictOf(c))}）`;
     return openVolume(state, open, inPlay, out, (c) => unsentOut.includes(c) ? unsentWhy(c) : defects.includes(c) ? CLOSING.device_defect : ruledOff.has(c) ? CLOSING.ruled_defect : ruling.get(c) ?? why(c), g, done, ran, missed.filter((c) => !over.includes(c)), undefined, { cases: written, faults, notesDir, misread, said });
   }
   // These did not run in this round (hasNextRound). They have a round to come, also where every case that ran has passed, unless the user has ruled on them meanwhile.
