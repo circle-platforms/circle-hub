@@ -995,6 +995,13 @@ test('subnet takes the address of the device on the named subnet, and one withou
   refused(loweredLine({ anchor: { ...dut, subnet: '192.0.2.0/26' }, server: { ...server, same_subnet_as: 'anchor' } }, ctx()));
 });
 
+test('a subnet is the one of the inventory however it is written, and another prefix or an address within it is not', () => {
+  const at = (address: string, subnet: string) => ({ family: 'ipv6' as const, address, value: 0xfd000db8000000000000000000000007n, prefix: 64, subnet }), bed = { ...ctx().bed!, devices: [{ name: 'dut0', type: 'load-balancer', ipv4: [], ipv6: [at('fd00:db8::7', 'fd00:db8:0:0:0:0:0:0/64')] }] };
+  const on = (subnet: string) => loweredLine({ anchor: { role: 'dut_interface', family: 'ipv6', device: 'dut0', subnet } }, { ...ctx(), bed }, 'echo ${addr:anchor}');
+  for (const subnet of ['fd00:db8::/64', 'FD00:DB8:0:0::/64', 'fd00:db8:0:0:0:0:0:0/64']) assert.equal(lineOf(on(subnet)), 'echo fd00:db8::7', subnet);
+  for (const subnet of ['fd00:db8::/63', 'fd00:db8::8/64', 'fd00:db8:1::/64', 'inside']) { const none = on(subnet); assert.deepEqual(none.ok ? [] : none.problems.map(({ message }) => message), [`subnet received "${subnet}"; this binding has an address on: fd00:db8:0:0:0:0:0:0/64`]); }
+});
+
 test('same_subnet_as meets a service-qualified backend from either side of the relationship', () => {
   const context = ctx();
   context.bed!.devices.push({ name: 'server1', type: 'server', ipv4: [{ family: 'ipv4', address: '192.0.2.20', value: 0xc0000214n, prefix: 26, subnet: '192.0.2.0/26' }], ipv6: [] });
