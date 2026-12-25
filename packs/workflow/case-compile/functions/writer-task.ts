@@ -182,7 +182,7 @@ function commandLines(input: WriterTaskInput, commandOf: (line: string) => strin
   }
   const missing = input.brief?.materials.commands_and_manual.missing_paths ?? [];
   if (!levels.size && !missing.length) return [];
-  return ['## Commands', 'Of the command tree, those nearest to this case. The plan can send any other command of the tree as well. A look-up finds it, and gives the meaning of the parameters and the manual\'s text.',
+  return ['## Commands', 'Of the command tree, those nearest to this case. A look-up finds the others, and gives the meaning of the parameters and the manual\'s text.',
     ...[...levels].flatMap(([level, lines]) => [`${level}${sentWith(input, level)}:`, ...lines.map((line) => `- ${line}`)]), ...(missing.length ? [`Named by the recomposition, but not in this tree: ${missing.map((path) => decodeURIComponent(path)).join(', ')}`] : [])];
 }
 
