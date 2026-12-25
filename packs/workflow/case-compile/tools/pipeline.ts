@@ -2703,8 +2703,8 @@ async function backFromDefect(c: CaseState): Promise<void> {
   if (defect?.passed_later !== undefined && existsSync(defect.plan)) await takePlan(c, defect.plan);
 }
 /**
- * The plan that the device had failed runs again as it is, in the place of the later one that went around the place: one answer of a model, with fewer than DEFECT_FAILURES failures behind it, ends no case that has passed. No writer gets it, and these
- * runs use up none of its rounds.
+ * The plan that the device had failed runs again as it is, in the place of the later one that went around the place: the answers of its two readers, with fewer than DEFECT_FAILURES failures behind them, end no case that has passed. No
+ * writer gets it, and these runs use up none of its rounds.
  */
 async function runAgain(c: CaseState, { returns: failed, plan, passed_later }: DeviceDefect): Promise<void> {
   await takePlan(c, plan);
@@ -2720,8 +2720,8 @@ async function laterStands(c: CaseState): Promise<void> {
 }
 /**
  * What the round says of the plans that ran again to confirm a defect. `ends`: the device failed there often enough. `again`: they run once more, also after a run that says nothing of the plan. Of the others the later plan stands (`back`), and
- * `ran` holds no row of them any more: also where a switch is open for the plan that failed, where the third such run says nothing, where nothing of the case was sent (`unsent`), and where it passed before the rest of the round was opened anew. A case that the user has written of since goes on by
- * that, and by what this run says, as any other. So does one that is in a run for delivery.
+ * `ran` holds no row of them any more: also where a switch is open for the plan that failed, where the third such run says nothing, where nothing of the case was sent (`unsent`), and where it passed before the rest of the round was opened
+ * anew. A case that the user has written of since goes on by that, and by what this run says, as any other. So does one that is in a run for delivery.
  */
 async function confirmedIn(state: PipelineState, ran: Ran, unsent: ReadonlyMap<string, string> = new Map()): Promise<{ ends: Map<CaseState, Leaving>; again: Set<CaseState>; back: Set<CaseState> }> {
   const ends = new Map<CaseState, Leaving>(), again = new Set<CaseState>(), back = new Set<CaseState>(), mine = state.cases.filter((c) => c.confirms !== undefined && c.stage === 'ready');
