@@ -377,7 +377,7 @@ function evidence(raw: Record<string, unknown>): Record<string, unknown> {
 const HOST_WIDTH_LINE = 'stty cols 4000 2>/dev/null || true';
 const widensTerminal = (block: Record<string, unknown>): boolean => { const args = isRecord(block.call) ? block.call.args : block.cmds; return Array.isArray(args) && args.length === 1 && args[0] === HOST_WIDTH_LINE; };
 const HOST_FILE_PART = /^printf %s ([A-Za-z0-9+/=]+) (>>?)(\/tmp\/[A-Za-z0-9_.-]+)\.b64( && base64 -d <\3\.b64 (\| gzip -d )?>\3 && rm -f \3\.b64(?: && .*)?)?$/;
-type HostFile = { path: string } & ({ part: true } | { tool: true } | { content: string });
+type HostFile = { path: string } & ({ part: true } | { packed: true } | { content: string });
 /** What a command that carries a host file does, in the order of the commands: a part of it, or the block that completes it. Null for any other command. */
 function hostFiles(): (host: string, args: unknown) => HostFile | null {
   const open = new Map<string, string>();
@@ -387,20 +387,18 @@ function hostFiles(): (host: string, args: unknown) => HostFile | null {
     const [, part, how, path, last, zipped] = found, key = host + ' ' + path, held = (how === '>' ? '' : open.get(key) ?? '') + part;
     if (last === undefined) { open.set(key, held); return { path: path!, part: true }; }
     open.delete(key);
-    if (zipped) return { path: path!, tool: true };
+    if (zipped) return { path: path!, packed: true };
     try { return { path: path!, content: new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(held), (c) => c.charCodeAt(0))) }; } catch { return null; }
   };
 }
-const HOST_TOOL = 'a tool of the pack that sends requests or answers them and prints what it sees';
-/** The same with what its options do and its lines say. Of 75 plans of one compile 32 carry the tool compressed and 13 as a file of 1,040 lines, which is known by its digest. */
-const HOST_TOOL_SHA256 = 'df755ef59746b8c0f4f06fc57e1b08904fa0f51dfcff36440ba8c871956c4d67';
-const HOST_TOOL_LINES = 'a tool of the pack that sends requests (request) or answers them (serve) and ends with a SUM block. TX lines are what it sent itself, RX lines what reached it; in the SUM block of request, CONNECTIONS and STREAMS count what it opened itself, the others what came back. request opens one connection, or as many as --connections says, and sends one complete request on each, or as many at once as --streams says; --repeat sends that many rounds on the same connection, one after the other; --open leaves the requests unfinished; --hold keeps the connections open at the end; --pad adds header fields that take up that many bytes of a header table';
+/** A file that a plan of an earlier release sent compressed: its text cannot be read here. */
+const PACKED = 'Its text is not here: the plan sent it compressed.';
 function withHostFiles(blocks: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
   const read = hostFiles();
   return blocks.map((block) => {
     const call = isRecord(block.call) ? block.call : null, file = read(text(call ? call.object : block.host), call ? call.args : block.cmds);
     if (!file) return block;
-    const shown = 'part' in file ? `write ${file.path} (a part; the whole text is with the block that completes it)` : 'tool' in file ? `write ${file.path}, ${HOST_TOOL}, and print FILE_OK` : `write ${file.path} and print FILE_OK. Its text:\n${file.content}`;
+    const shown = 'part' in file ? `write ${file.path} (a part; the whole text is with the block that completes it)` : 'packed' in file ? `write ${file.path} and print FILE_OK. ${PACKED}` : `write ${file.path} and print FILE_OK. Its text:\n${file.content}`;
     return call ? { ...block, call: { ...call, args: [shown] } } : { ...block, cmds: [shown] };
   });
 }
@@ -654,7 +652,7 @@ function briefBlocks(data: Record<string, unknown>, scope: AuditScope, { checks,
     }))];
     return [{
       index, ...(text(block.id) ? { id: text(block.id) } : {}), host: text(call.object), method: text(call.method),
-      ...(file ? { writes: file.path, text: program('content' in file && createHash('sha256').update(file.content).digest('hex') !== HOST_TOOL_SHA256 ? file.content : HOST_TOOL_LINES, index) } : block.kind === 'SELECT_CELL' || !args.length ? {} : { commands: args }),
+      ...(file ? { writes: file.path, text: 'content' in file ? program(file.content, index) : PACKED } : block.kind === 'SELECT_CELL' || !args.length ? {} : { commands: args }),
       ...(Array.isArray(block.scripts) ? { scripts: block.scripts.filter(isRecord).map((script) => ({ name: text(script.name), text: program(text(script.program), index) })) } : {}),
       ...(Object.keys(keywords).length ? { keywords } : {}), ...(session ? { runs_in: session } : {}), ...(text(block.input_register) ? { fills_in: text(block.input_register) } : {}),
       ...(text(block.register) ? { [block.kind === 'RESTORE_FROM' ? 'restores' : 'keeps_as']: text(block.register) } : {}), ...(asserts.length ? { asserts } : {}),

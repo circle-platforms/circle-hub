@@ -348,11 +348,9 @@ test('a file that a plan puts on a host stands once, line by line, with the bloc
     { index: 5, host: 'h2', method: 'cmd', writes: '/tmp/a.py', text: 'the same as in block 3' },
   ]);
   assert.match(brief.blocks_left_out!, /^1-2, 4: /, 'and it says which ones it leaves out');
-  // A tool of an earlier pack travels compressed: a brief says what its options do and what its lines count, once.
-  const tool = (host: string) => ({ object: host, method: 'cmd', args: ['printf %s H4sIAAAA >/tmp/t.py.b64 && base64 -d </tmp/t.py.b64 | gzip -d >/tmp/t.py && rm -f /tmp/t.py.b64'], keywords: {} });
-  const [first, second] = fidelityBrief('r-1', RECORD, { steps: [tool('h1'), tool('h2')] })!.blocks;
-  assert.match(String(first!.text), /^a tool of the pack that sends requests .* TX lines are what it sent itself, RX lines what reached it/);
-  assert.equal(second!.text, 'the same as in block 1');
+  // What a plan of an earlier release sent compressed is told as a file whose text is not here.
+  const [packed] = fidelityBrief('r-1', RECORD, { steps: [{ object: 'h1', method: 'cmd', args: ['printf %s H4sIAAAA >/tmp/t.py.b64 && base64 -d </tmp/t.py.b64 | gzip -d >/tmp/t.py && rm -f /tmp/t.py.b64'], keywords: {} }] })!.blocks;
+  assert.deepEqual([packed!.writes, /compressed/.test(String(packed!.text))], ['/tmp/t.py', true]);
   const lines = briefText(brief).split('\n');
   assert.deepEqual(JSON.parse(lines.join('\n')), brief);
   assert.ok(lines.includes('   "print(\\"READY\\")"'), 'a line of a text has a line of its own');

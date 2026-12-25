@@ -55,7 +55,7 @@
     },
     {
       "pack": "case-fidelity",
-      "version": "1.8.0",
+      "version": "1.9.0",
       "module": "fidelity-audit"
     },
     {
@@ -489,8 +489,8 @@
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/core.ts",
-      "sha256": "e6df0a9cf959d9ff029582496a9ddfad0b5329bdaed829b87328f01277a56d9f",
-      "size": 107503
+      "sha256": "2ad16e0284a8ba4f4f2e1c828eeba8528bcf8193a4e34c8ed558e6aaf422203d",
+      "size": 106536
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/index.ts",
