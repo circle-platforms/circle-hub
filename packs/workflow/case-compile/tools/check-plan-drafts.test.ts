@@ -579,8 +579,6 @@ test('a removal has another name than the command that made the thing: it takes 
     assert.deepEqual(problems.map(({ message }) => message.includes(`the product gives no undo command for /commands/${path}: `) && message.includes('. The program finds no command of the plan before this line that it takes back, and none that made what it names; ') && message.includes(' So the plan has to give one: write')), [true], JSON.stringify(problems));
   }
   for (const plan of inBothForms(['no demo key k1 1'], [1, 'demo key import k1 1'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan)], [[], [], [['demo key import k1 1', {}]]]);
-  // What is removed from an object of the plan is nobody else's, whatever made it there: a method such as an import is no command line.
-  for (const plan of inBothForms(['demo host make k1 v1', 'no demo key k1 1'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), left(w, plan)], [[], [], []]);
   for (const plan of inBothForms(['demo key import k1 1', 'no demo key k1 1', 'no demo key k1 1'])) assert.equal(refusals(w.check(plan)).length, 1, 'the second takes away what the plan did not make');
 });
 
