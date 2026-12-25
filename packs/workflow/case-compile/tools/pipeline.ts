@@ -3519,7 +3519,7 @@ async function shownAsUnsupported(state: PipelineState, c: CaseState): Promise<b
 /**
  * Of these cases, those that are out and whose plan runs once more as it is under this version: an analysis had laid the last failure on the device, and either nobody had asked it what shows the function at work, or it has all three quotes and there
  * was no way for its case to go. An earlier version had closed the case for want of another plan, or somebody by hand. Where the case has gone to the devices with another plan since, whoever closed it knew of that, and what he found can be something else than
- * what the older plan failed at (a case of a delivered compile, 2026-12-25): his closing stands, and nothing runs. `unshown`: those closed as not supported of which nothing on record shows that. Their closing does not stand in any case.
+ * what the older plan failed at (a case of a delivered compile, 2026-12-25): his closing stands, and nothing runs, unless the plan that failed is the one in its folder. `unshown`: those closed as not supported of which nothing on record shows that. Their closing does not stand in any case.
  * What this version closed as a defect of the device, with all three quotes, stays out. A case whose rounds were used up gets no writer behind that run (`spent`).
  */
 async function runOnce(state: PipelineState, cases: readonly CaseState[], unshown: ReadonlySet<CaseState>): Promise<Map<CaseState, { plan: string; again: NonNullable<CaseState['again']>; failed: FailedRun }>> {
@@ -3528,7 +3528,8 @@ async function runOnce(state: PipelineState, cases: readonly CaseState[], unshow
     const why = c.stage === 'excluded' && !c.next_round ? c.excluded : undefined, asDefect = leftAsDefect(why);
     if (why === undefined || !asDefect && c.gave_up === undefined && !leftUnsolved(why) && !unshown.has(c) || asDefect && c.device_defect?.in_force !== undefined) continue;
     const last = await lastFailedRun(state, c), kept = last?.notes === undefined ? null : await planIn(dirname(last.dir), c.plan.item, c.plan.index);
-    if (kept === null || !last!.newest && (!asDefect && !await passedLast(state, c) || !await ranLastWith(state, c, workOf(kept.plan)))) continue;
+    // The plan in the folder of the case is the plan of the case: whoever puts the one that failed back there says that it counts, and not the later one.
+    if (kept === null || !last!.newest && (!asDefect && !await passedLast(state, c) || await workNow(c) !== workOf(kept.plan) && !await ranLastWith(state, c, workOf(kept.plan)))) continue;
     const note = await noteIn(c, last!.notes!);
     if (note?.attribution !== 'target_side' || note.defect_candidate?.in_force === null || await countOf(state, c, workOf(kept.plan) ?? undefined) === undefined) continue;
     const spent = usedRounds(c) >= MAX_ROUNDS ? roundsUsedUp(c, vocabLabel('verdict', 'fail')) : undefined, words = unshown.has(c) ? spent : why, gaveUp = unshown.has(c) ? spent : c.gave_up;
