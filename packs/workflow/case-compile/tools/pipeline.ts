@@ -74,7 +74,7 @@ import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as faile
 import { auditOpen, STOPS, stopWords, WAITS, type NotAgain, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
 import { countOf, laidElsewhere, failedAgain, nextOf, noteIn, type Count, type DeviceDefect } from '../functions/device-defect.ts';
-import { passedLast, passedReturns, ranLastWith, runsOf, type Run } from '../functions/plan-runs.ts';
+import { passedLast, passedReturns, ranLast, runsOf, type Run } from '../functions/plan-runs.ts';
 import { leftOpen, openFor, witnessesOf } from '../functions/open-settings.ts';
 import { runsShown } from '../functions/analyst-task.ts';
 import { faultNote, faultSaid, keepFault, PLAN_FAULT_DIRECTORY, PLAN_FAULT_READER, PLAN_FAULT_SCHEMA, type PlanFault } from '../functions/plan-fault.ts';
@@ -2802,11 +2802,11 @@ function closingsStand(state: PipelineState): void {
 }
 /**
  * A plan that ran in an earlier round, as a renewal would have taken it along since: of the record that the Hub has accepted now, which the plan that the case has names, and under the tree that the compile reads now. The checks refuse it
- * otherwise.
+ * otherwise. Where somebody has put that very plan back into the folder of the case, the one that ran last names the record.
  */
 async function asTakenAlong(state: PipelineState, c: CaseState, plan: unknown): Promise<unknown> {
   const recordIn = (one: unknown): Record<string, unknown> | undefined => { const data = isRecord(one) ? planDataOf(one) : undefined; return isRecord(data) && isRecord(data.recomposition) ? data.recomposition : undefined; };
-  const own = recordIn(plan), now = recordIn(await readJson(readyFile(c)).catch(() => null)), named = own && now && own.record_sha256 !== now.record_sha256 ? ofRecord(plan, now, true) : plan;
+  const own = recordIn(plan), had = recordIn(await readJson(readyFile(c)).catch(() => null)), now = had?.record_sha256 === own?.record_sha256 ? recordIn(await ranLast(state, c)) ?? had : had, named = own && now && own.record_sha256 !== now.record_sha256 ? ofRecord(plan, now, true) : plan;
   const run = await readJson(join(state.plan_dir, 'run.json')).catch(() => null), root = isRecord(run) && typeof run.root === 'string' ? run.root : '';
   if ([...JSON.stringify(plan).matchAll(/tree:([0-9a-f]{8,64})\//g)].every((one) => root.startsWith(one[1]!))) return named;
   const trees = await treesRead(state), tree = trees.find((one) => one.root === root);
@@ -3529,7 +3529,7 @@ async function runOnce(state: PipelineState, cases: readonly CaseState[], unshow
     if (why === undefined || !asDefect && c.gave_up === undefined && !leftUnsolved(why) && !unshown.has(c) || asDefect && c.device_defect?.in_force !== undefined) continue;
     const last = await lastFailedRun(state, c), kept = last?.notes === undefined ? null : await planIn(dirname(last.dir), c.plan.item, c.plan.index);
     // The plan in the folder of the case is the plan of the case: whoever puts the one that failed back there says that it counts, and not the later one.
-    if (kept === null || !last!.newest && (!asDefect && !await passedLast(state, c) || await workNow(c) !== workOf(kept.plan) && !await ranLastWith(state, c, workOf(kept.plan)))) continue;
+    if (kept === null || !last!.newest && (!asDefect && !await passedLast(state, c) || ![await workNow(c), workOf(await ranLast(state, c))].includes(workOf(kept.plan) ?? undefined))) continue;
     const note = await noteIn(c, last!.notes!);
     if (note?.attribution !== 'target_side' || note.defect_candidate?.in_force === null || await countOf(state, c, workOf(kept.plan) ?? undefined) === undefined) continue;
     const spent = usedRounds(c) >= MAX_ROUNDS ? roundsUsedUp(c, vocabLabel('verdict', 'fail')) : undefined, words = unshown.has(c) ? spent : why, gaveUp = unshown.has(c) ? spent : c.gave_up;
