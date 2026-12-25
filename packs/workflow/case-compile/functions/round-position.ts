@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { CLOSING, countsSaid, defectWritten, leftUnsolved, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, listLines, planRunsSaid, ranJob, reachedNoDevice, readNotes, rootCause, isUnproven, unjudged, unpassedRow, type CaseOutcome, type Notes, type RootCause, type Unpassed } from './delivery.ts';
+import { CLOSING, countsSaid, defectWritten, leftUnsolved, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, listLines, defectRunsSaid, ranJob, reachedNoDevice, readNotes, rootCause, isUnproven, unjudged, unpassedRow, type CaseOutcome, type Notes, type RootCause, type Unpassed } from './delivery.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { leftOut, WAITS, type LeftOut, type StopKind } from './stop-words.ts';
 import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, readableSentence } from './root-cause.ts';
@@ -229,7 +229,7 @@ async function outWithCause(state: StateView, c: CaseView): Promise<{ out: LeftO
   const kept = (await Promise.all(roundDirectories(state).map(async (round) => roundRows(await roundReturns(round).catch(() => [])).get(c.autoid)))).filter((found) => found !== undefined && found.row.not_executed === undefined).length, ran = kept || (c.device_rounds ?? 0), out: LeftOut = { ...leftOut(c), ...(ran ? { ran: true as const } : {}) }, written = defectWritten(c.excluded);
   const closing = leftForConflict(c.excluded) ? 'author_conflict' as const : leftAsUnsupported(c.excluded) ? 'unsupported' as const : c.excluded === CLOSING.ruled_defect ? 'ruled_defect' as const : leftAsDefect(c.excluded) ? 'device_defect' as const : leftUnsolved(c.excluded) || usedRounds(c) >= MAX_ROUNDS ? 'authoring_failure' as const : undefined;
   const outcome: CaseOutcome = { autoid: c.autoid, status: 'unrun', history: [], ...(ran ? { ran_before: ran } : {}), ...(closing ? { closing } : {}), ...(written === undefined ? {} : { written }), ...(closing === 'ruled_defect' ? { ruling: { words: c.defect_ruled ?? [] } } : {}) };
-  const said = (cause: RootCause) => ({ out: { ...out, cause: cause.sentence, ...(cause.by === 'model' ? { judged: true as const } : {}) }, row: unpassedRow(outcome, closing === 'device_defect' && c.device_defect ? { ...cause, sentence: cause.sentence + planRunsSaid(c.device_defect) } : cause, c.title) });
+  const said = (cause: RootCause) => ({ out: { ...out, cause: cause.sentence, ...(cause.by === 'model' ? { judged: true as const } : {}) }, row: unpassedRow(outcome, closing === 'device_defect' && c.device_defect ? { ...cause, sentence: cause.sentence + defectRunsSaid(c.device_defect) } : cause, c.title) });
   if (c.stopped !== undefined) return { out, row: unpassedRow(outcome, { sentence: out.cause!, by: out.judged ? 'model' : 'program', ...(out.compile_fault ? { compile_fault: true } : {}) }, c.title) };
   if (closing === 'author_conflict') return said({ sentence: await conflictOf(state, c), by: 'model' });
   let notes: Notes = { cases: {} };

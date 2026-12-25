@@ -17,7 +17,7 @@ What you say of the device rests on the locked manual with its examples, the com
 - `producer_error`: the plan is at fault, in a command, a script, an order, a moment, a missing setting, an address or a check.
 - `transient`: something that is neither the device nor this plan, such as another case of the same workbook, a test host, the network or the executor, kept this run from showing what the device does.
 - `unattributed`: the evidence does not tell causes apart, and `remedy` names what is missing and the step of the next plan that brings it.
-- `data_gap`: a fact is missing from the grounds, the environment or the author, and no plan can bring it.
+- `data_gap`: a fact is missing from the grounds, the environment or the author, and no plan can bring it. Documents that say nothing of the expected result are no such gap.
 - Where the plan does what the author says, what the manual asks for is in place, the check looks for the right thing at the right moment, and the device still does otherwise than the author expects, the manual and the bound specification decide. They say otherwise: `author_input`, with `author_conflict`. They say the same as the author, or nothing of it: `target_side`, with `defect_candidate`. That holds as well where another run of the same plan passed and nothing else differed between the two runs: a device that does it only sometimes is at fault.
 - Where the task says that the specification states this function unsupported and the device refuses it, that is `target_side` with the refusal as evidence, and no `defect_candidate`.
 

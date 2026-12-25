@@ -705,7 +705,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     for (const c of state?.cases ?? []) if (c.stage === 'excluded') {
       if (c.not_again !== undefined) notAgain[c.autoid] = stopWords(c.not_again);
       const count = leftUnsolved(c.excluded) ? await countOf(state!, c) : undefined;
-      if (count) counted[c.autoid] = { runs: count.defect.runs, failed: count.defect.failed };
+      if (count) counted[c.autoid] = { runs: count.defect.runs, failed: count.defect.failed, ...(count.defect.runs_in_all === undefined ? {} : { runs_in_all: count.defect.runs_in_all }), complete: count.complete };
     }
     // What the compile ended as a defect of the device, with what its runs showed (functions/device-defect.ts).
     const defects = Object.fromEntries((state?.cases ?? []).flatMap((c) => (c.stage === 'excluded' && leftAsDefect(c.excluded) ? [[c.autoid, c.device_defect ?? null] as const] : [])));

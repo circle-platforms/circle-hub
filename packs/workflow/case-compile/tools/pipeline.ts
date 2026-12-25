@@ -4014,7 +4014,7 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
   const file = join(input.dir, `${input.index}.json`);
   await replaceFile(file, JSON.stringify({ round: input.round, cases: { [input.autoid]: note } }, null, 2) + '\n');
   const item: unknown = input.item === undefined ? null : await readJson(input.item).catch(() => null), author = isRecord(item) ? wordsOfAuthor(fieldsOf(item)) : [];
-  return { file, note, left, own: Object.fromEntries(Object.entries({ root_cause: note.root_cause, repro: note.defect_candidate?.repro }).flatMap(([part, text]) => { const has = ownWordsOf(text ?? '', author); return has.length ? [[part, has]] : []; })) };
+  return { file, note, left, own: Object.fromEntries(Object.entries({ root_cause: note.root_cause, repro: note.defect_candidate?.repro }).flatMap(([part, text]) => { const has = ownWordsOf(text ?? '', author, part); return has.length ? [[part, has]] : []; })) };
 }
 
 /** The steps of the flow that a stop names. Before a compile is opened, and between two of them, it says where the compile stands. */

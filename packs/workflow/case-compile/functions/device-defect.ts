@@ -22,8 +22,8 @@ export const RUNS_IN_ALL = 8;
 export interface DeviceDefect {
   /** The sentence of the author, what came back instead, what the device or a test host printed that shows the function at work, and how to see it again. Whoever closed a case by hand, and an earlier version, left some of them out. */
   expected: string; actual: string; in_force?: string; repro: string;
-  /** How many runs of this plan on this build passed or failed, and in how many of them this check did not hold. */
-  runs: number; failed: number;
+  /** How many runs of this plan on this build passed or failed, and in how many of them this check did not hold. `runs_in_all`: how often it went to the devices there, where some of that says nothing of the device. */
+  runs: number; failed: number; runs_in_all?: number;
   /** The run with the finding, by its returns, and the plan that ran there: it is the one that is delivered. */
   returns: string; plan: string;
   /** No passed plan of its kind was there to look for a switch that this one lacks (open-settings.ts). */
@@ -115,9 +115,9 @@ export async function countOf(state: State, c: Case, of?: string): Promise<Count
   const said = seen.map(says), counts = (from: number): number => said.slice(from).filter((one) => one === 'passed' || one === 'failed').length, at = (check: string): number[] => said.flatMap((one, n) => (one === 'failed' && seen[n]!.at!.has(check) ? [n] : []));
   // Of the checks that a finding speaks of, the one that failed most often. Of equals that of the newest finding.
   const { finding, n, check } = found.flatMap((one) => one.checks.map((check) => ({ ...one, check }))).reduce((best, one) => (at(one.check).length >= at(best.check).length ? one : best));
-  const failed = at(check), outside = failed.some((one) => !seen[one]!.run.delivery), first = laid.find((one) => one.checks.includes(check))!.n, passed = seen.filter((_, one) => said[one] === 'passed'), { returns, plan } = seen[n]!.run;
+  const failed = at(check), outside = failed.some((one) => !seen[one]!.run.delivery), first = laid.find((one) => one.checks.includes(check))!.n, passed = seen.filter((_, one) => said[one] === 'passed'), { returns, plan } = seen[n]!.run, told = counts(0), all = await sentSince(state, c, undefined, work!);
   return {
-    defect: { expected: finding.expected, actual: finding.actual, ...(holds(finding) ? { in_force: finding.in_force } : {}), repro: finding.repro, runs: counts(0), failed: failed.length, returns, plan },
+    defect: { expected: finding.expected, actual: finding.actual, ...(holds(finding) ? { in_force: finding.in_force } : {}), repro: finding.repro, runs: told, failed: failed.length, ...(all > told ? { runs_in_all: all } : {}), returns, plan },
     complete: holds(finding), outside, failures: said.filter((one) => one === 'failed').length, behind: counts((outside ? first : failed.at(-1) ?? first) + 1), sent: await sentSince(state, c, seen[first]!.run.round, work!), ...(passed.length ? { passed: passed.at(-1)!.run } : {}), work: work!, last: said.at(-1)!,
   };
 }
@@ -147,11 +147,11 @@ export async function failedAgain(state: State, c: Case, returns: string): Promi
  * What the report says of a case that passed. `same`: the plan it passed with had failed as a finding on the device says. Else it had failed with other plans, the analyses of that time laid `failed` of its `runs` on the device, and none after them
  * found the plan or the test case at fault: whether a later plan put something right or went around what the device failed at, nobody has looked at.
  */
-export interface FailedBefore { runs: number; failed: number; same?: Pick<DeviceDefect, 'expected' | 'actual'> }
+export interface FailedBefore { runs: number; failed: number; runs_in_all?: number; same?: Pick<DeviceDefect, 'expected' | 'actual'> }
 export async function failedBefore(state: State, c: Case): Promise<FailedBefore | undefined> {
   const last = await newestRun(state, c), count = last?.passed ? await countOf(state, c, last.work) : undefined;
   if (!last?.passed) return undefined;
-  if (count) return { runs: count.defect.runs, failed: count.defect.failed, same: { expected: count.defect.expected, actual: count.defect.actual } };
+  if (count) return { runs: count.defect.runs, failed: count.defect.failed, ...(count.defect.runs_in_all === undefined ? {} : { runs_in_all: count.defect.runs_in_all }), same: { expected: count.defect.expected, actual: count.defect.actual } };
   const runs = await runsOf(state, c);
   let failed = 0;
   for (const run of runs) if (!run.passed) { const note = await analysisOf(state, c, run); if (laidElsewhere(note)) failed = 0; else if (note?.attribution === 'target_side') failed++; }

@@ -598,7 +598,8 @@ test("an author's step against the manual closes a failed case at its first roun
   assert.deepEqual(summary.closings, { authoring_failure: 0, device_defect: 0, missing_fact: 0, author_conflict: 2, unsupported: 0, ruled_defect: 0 });
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
   assert.ok(report.includes('| 990000000000000102 | 合成用例 102 | 测试用例的要求和手册不一致。 |\n| 990000000000000104 | 合成意图 4 | 测试用例的要求和手册不一致。 |\n\n这些原因没有经过人工确认。'), report);
-  assert.doesNotMatch(report, /裁定|合成步骤|特殊字符/, 'the two sentences stand in delivery.json');
+  // The owner's decision of 2026-12-25: the report of a case that is given up for a conflict has both sentences.
+  assert.ok(report.includes('\n\n两边的原句：\n\n- 990000000000000102\n  - 测试用例：合成步骤\n  - 手册“guide / names”一节：特殊字符仅支持“._-”\n- 990000000000000104\n  - 测试用例：合成动作\n  - 手册“guide / names”一节：特殊字符仅支持“._-”\n') && !report.includes('裁定'), report);
 });
 
 test('a line of a specification that the recomposition run is bound to closes a case as an entry of the manual does, with its place; one of a file it is not bound to does not', async (t) => {
@@ -2299,12 +2300,12 @@ test('a case that has not run since a renewal is reported by how it ended, with 
     assert.deepEqual(input.assembly.totals, { cases: 4, accepted: 0, failed: 4, unsettled: 0, unrun: 0 }, 'they ran, and did not pass');
     const report = deliveryReport(input), head = '| 编号 | 标题 | 原因 | 执行次数 |\n| --- | --- | --- | --- |', SAID = '这些原因没有经过人工确认。';
     assert.ok(report.includes('测试脑图共 4 条测试用例：通过 0 条，设备缺陷 1 条，模型未找到解决方案 2 条，因用例和手册或规格书不一致放弃 1 条。\n\n' + [
-      `## 设备缺陷\n\n### ${CASES[2]} 丙\n\n- 原因：${written}\n- 执行次数：2 次，1 次没有通过。\n\n这些结论是手工写入编译记录的。`,
+      `## 设备缺陷\n\n### ${CASES[2]} 丙\n\n- 原因：${written}（这个结论是手工写入编译记录的）\n- 执行次数：2 次，1 次没有通过。\n- 自动化用例：没有放进 Excel。`,
       `## 模型未找到解决方案\n\n${head}\n| ${CASES[0]} | 甲 | 设备的输出和预期结果不同，没有证实是设备缺陷。 | 2 次，1 次没有通过 |\n| ${CASES[1]} | 乙 | 设备的输出和预期结果不同，没有证实是设备缺陷。 | 2 次，都没有通过 |`,
-      `这些用例的预期结果和设备的输出：\n\n- ${CASES[0]}：测试用例的预期结果是“状态为 up”，设备的输出是“state down 0”。\n- ${CASES[1]}：测试用例的预期结果是“状态为 up”，设备的输出是“state gone”。`,
+      `这些用例，失败分析认为是设备的问题，但是没有算作设备缺陷：\n\n- ${CASES[0]}：测试用例的预期结果是“状态为 up”，设备的输出是“state down 0”。没有在设备的输出里找到能证明这项功能起了作用的内容。\n- ${CASES[1]}：测试用例的预期结果是“状态为 up”，设备的输出是“state gone”。没有在设备的输出里找到能证明这项功能起了作用的内容。`,
       `## 用例和手册或规格书不一致，放弃\n\n${head}\n| ${CASES[3]} | 丁 | 测试用例要 60，规格书写的是 61。 | 2 次，都没有通过 |\n\n${SAID}`].join('\n\n') + '\n\n## 交付的文件\n\n- 没有放进 Excel 的用例：设备缺陷 1 条，模型未找到解决方案 2 条，因用例和手册或规格书不一致放弃 1 条。\n'), report);
     assert.equal(unsuccessfulReport(input).split('\n').slice(0, 4).join('\n'), '# 没有通过的用例 — synthetic\n> 生成 2026-12-25 15:00\n\n测试脑图共 4 条测试用例：通过 0 条，设备缺陷 1 条，模型未找到解决方案 2 条，因用例和手册或规格书不一致放弃 1 条。');
     const reply = replyText('/out', ['delivery_report.md'], cases, input);
-    assert.ok(reply.includes(`\n\n用例和手册或规格书不一致，放弃 1 条：\n- ${CASES[3]} 丁：测试用例要 60，规格书写的是 61。\n\n其中 1 条的结论是手工写入编译记录的，其余的原因没有经过人工确认。\n交付报告：`), reply);
+    assert.ok(reply.includes(`\n\n用例和手册或规格书不一致，放弃 1 条：\n- ${CASES[3]} 丁：测试用例要 60，规格书写的是 61。\n\n其他用例的原因没有经过人工确认。\n交付报告：`) && reply.includes(` 丙：${written}（这个结论是手工写入编译记录的）\n`), reply);
   } finally { process.chdir(cwd); }
 });

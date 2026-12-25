@@ -201,7 +201,7 @@ In \`knowledge/\` and in the answers of the look-up a line \`· Ref tree:...\` s
     cliRole: 'plan-fault',
     ...PLAN_FAULT_READER,
     forbiddenTools: ['execute', 'question', 'task', 'Hub MCP', 'test-bed'],
-    stageLabel: '自动化用例复查',
+    stageLabel: '自动化用例复核',
     stageName: 'plan check',
     referenceFiles: [],
   },

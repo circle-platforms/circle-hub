@@ -9,43 +9,60 @@ const outcome = (autoid: string, status: CaseOutcome['status'], more: Partial<Ca
 const report = (cases: CaseOutcome[], more: Partial<ReportInput> = {}): ReportInput => ({ name: 'synthetic', generatedAt: '2026-12-25 12:00', build: null, notes: { cases: { b: { judged: '合成', remedy: '合成', root_cause: '设备没有报告新状态。', attribution: 'target_side' } } }, excluded: [], logs: {},
   originals: Object.fromEntries(cases.map((one) => [one.autoid, { title: `合成 ${one.autoid}`, lines: [] }])), assembly: { cases, pass: null, unsuccessful: null, totals: totalsOf(cases) }, files: { pass: null, unsuccessful: null }, ...more });
 
-test('the report has a class for the defects of the device and gives each with the author\'s sentence, the lines of the device, how often and how to see it again', () => {
-  const input = report([outcome('a', 'accepted'), outcome('b', 'failed', { closing: 'device_defect', defect: DEFECT }), outcome('c', 'failed', { closing: 'ruled_defect', ruling: { words: ['合成的决定'] } }), outcome('d', 'failed'), outcome('e', 'unrun', { unwritten: true })]);
-  assert.equal(resultLine(input), '测试脑图共 5 条测试用例：通过 1 条，设备缺陷 2 条，没有通过 1 条，没有执行 1 条。');
+const BOOK = (file: string, items: string[]) => ({ file, sha256: '0'.repeat(64), run: 'run_a', job: 'j', plan_run: 'p', items });
+test('the report has a class for the defects of the device and gives each with whose word it is, the author\'s sentence, the lines of the device, how often, how to see it again and the file with its automated case', () => {
+  const input = report([outcome('a', 'accepted'), outcome('b', 'failed', { closing: 'device_defect', defect: DEFECT }), outcome('c', 'failed', { closing: 'ruled_defect', ruling: { words: ['合成的决定'] } }), outcome('d', 'failed'), outcome('e', 'unrun', { unwritten: true })], { files: { pass: null, unsuccessful: null, executed: [BOOK('unsuccessful-1.xlsx', ['d']), BOOK('unsuccessful-2.xlsx', ['b'])] } });
+  assert.equal(resultLine(input), '测试脑图共 5 条测试用例：通过 1 条，设备缺陷 2 条，其他原因没有通过 1 条，没有执行 1 条。');
   const text = deliveryReport(input), part = text.slice(text.indexOf('### b '), text.indexOf('### c '));
   // The user's own words are in delivery.json alone.
-  assert.ok(text.includes('### c 合成 c\n\n- 原因：设备的表现和预期不一致。\n\n用例 c 由您认定是设备缺陷，其余的原因没有经过人工确认。\n') && !text.includes('合成的决定'), text);
-  assert.equal(part.trim(), ['### b 合成 b', '', '- 原因：设备没有报告新状态。', '- 测试用例的预期结果：窗口打开后状态为 up', '- 设备的输出：', '', '  ```text', '  state down', '  since 10 s', '  ```', '- 证明功能起了作用的输出：', '', '  ```text', '  widget is on', '  ```', '- 执行次数：同一份自动化用例在这个构建上执行了 9 次，其中 3 次在这一处没有通过，设备不是每次都这样。', '- 怎样重现：打开窗口后查看状态。'].join('\n'));
-  // Those that are no defect stand in the tables of their classes.
-  assert.ok(text.includes('## 没有通过的用例\n\n| 编号 | 标题 | 原因 |\n| --- | --- | --- |\n| d | 合成 d |') && !text.includes('| b | '), text);
-  assert.match(unsuccessfulReport(input), /^# 没有通过的用例 — synthetic\n[^]*## 设备缺陷\n[^]*### b 合成 b\n[^]*## 没有通过的用例\n[^]*## 没有执行的用例\n/);
-  assert.ok(replyText('/out', ['delivery_report.md'], input.assembly.cases, input).includes('设备缺陷 2 条：\n- b 合成 b：设备没有报告新状态。\n- c 合成 c：'));
-  assert.equal(replyText('/out', ['delivery_report.md'], input.assembly.cases, input).split('没有经过人工确认。').length, 2, 'said once for all lists');
+  assert.ok(text.includes('### c 合成 c\n\n- 原因：设备的表现和预期不一致。（由您认定是设备缺陷）\n- 自动化用例：没有放进 Excel。\n\n## 其他原因没有通过的用例\n') && !text.includes('合成的决定'), text);
+  assert.equal(part.trim(), ['### b 合成 b', '', '- 原因：设备没有报告新状态。（没有经过人工确认）', '- 测试用例的预期结果：窗口打开后状态为 up', '- 设备的输出：', '', '  ```text', '  state down', '  since 10 s', '  ```', '- 证明功能起了作用的输出：', '', '  ```text', '  widget is on', '  ```', '- 执行次数：同一份自动化用例在这个构建上执行了 9 次，其中 3 次在这一处没有通过，设备不是每次都这样。', '- 怎样重现：打开窗口后查看状态。', '- 自动化用例：在 unsuccessful-2.xlsx 里。'].join('\n'));
+  // Those that are no defect stand in the tables of their classes. “没有通过” alone is said of all.
+  assert.ok(text.includes('## 其他原因没有通过的用例\n\n| 编号 | 标题 | 原因 |\n| --- | --- | --- |\n| d | 合成 d |') && !text.includes('| b | '), text);
+  assert.match(unsuccessfulReport(input), /^# 没有通过的用例 — synthetic\n[^]*## 设备缺陷\n[^]*### b 合成 b\n[^]*## 其他原因没有通过的用例\n[^]*## 没有执行的用例\n/);
+  const reply = replyText('/out', ['delivery_report.md'], input.assembly.cases, input);
+  assert.ok(reply.includes('设备缺陷 2 条：\n- b 合成 b：设备没有报告新状态。\n- c 合成 c：设备的表现和预期不一致。（由您认定是设备缺陷）\n\n其他用例的原因没有经过人工确认。\n') && reply.split('没有经过人工确认。').length === 2, reply);
   // The program reads the same as fields. Where the files of the defect lie in the work folder is left out.
   const { returns: _returns, plan: _plan, ...fields } = DEFECT;
   assert.deepEqual(caseRecord(input, input.assembly.cases[1]!).device_defect, fields);
 });
 
-test('what the program could not do before it called something a defect stands beside that defect in a few words', () => {
-  const always = outcome('b', 'failed', { closing: 'device_defect', defect: { ...DEFECT, runs: 3, not_compared: true, not_read: true } }), input = report([always], { not_again: { b: '没有通过检查' } }), text = deliveryReport(input);
-  assert.ok(text.includes(['- 执行次数：同一份自动化用例在这个构建上执行了 3 次，其中 3 次在这一处没有通过。', '- 怎样重现：打开窗口后查看状态。', '- 没有已通过的同类用例可以比较，所以没有查过自动化用例是不是少了设置。', '- 结束以前又请模型检查自动化用例本身有没有错，没有得到回答。', '- 继续编译时，这一条没能用原来的自动化用例再执行一次（没有通过检查），所以还是以前的结论。', ''].join('\n')), text);
+test('a case that passed in a workbook which cannot be delivered is not called one that did not pass', () => {
+  const passed = outcome('b', 'unsettled', { history: [{ ordinal: 1, run: 'run_a', job: 'j', verdict: 'pass' }], runs: { ran: 2, failed: 0 } }), input = report([passed, outcome('d', 'failed')], { notes: { cases: {} } });
+  assert.equal(resultLine(input), '测试脑图共 2 条测试用例：通过 0 条，没有通过 1 条，通过了但没有交付 1 条。');
+  assert.ok(deliveryReport(input).includes('## 通过了但没有交付的用例\n\n| 编号 | 标题 | 原因 | 执行次数 |\n| --- | --- | --- | --- |\n| b | 合成 b | 同一份 Excel 里有别的用例没有通过，这条没有单独交付。 | 2 次，都通过了 |\n'), deliveryReport(input));
+});
+
+test('what the program could not do before it called something a defect stands beside that defect in a few words, and so do the runs that say nothing of the device', () => {
+  const of = (more: Partial<DeviceDefect>) => outcome('b', 'failed', { closing: 'device_defect', defect: { ...DEFECT, runs: 3, ...more } }), always = of({ not_compared: true, not_read: true }), input = report([always], { not_again: { b: '没有通过检查' } }), text = deliveryReport(input);
+  assert.ok(text.includes(['- 执行次数：同一份自动化用例在这个构建上执行了 3 次，其中 3 次在这一处没有通过。', '- 怎样重现：打开窗口后查看状态。', '- 自动化用例：没有放进 Excel。', '- 没有已通过的同类用例可以比较，所以没有查过自动化用例是不是少了设置。', '- 结束以前请模型复核自动化用例本身有没有错，没有得到回答。', '- 继续编译时，这一条没能用原来的自动化用例再执行一次（没有通过检查），所以还是以前的结论。', ''].join('\n')), text);
   assert.deepEqual([caseRecord(input, always).not_run_again, (caseRecord(input, always).device_defect as DeviceDefect).not_read], ['没有通过检查', true]);
+  const others = deliveryReport(report([of({ runs: 5, failed: 2, runs_in_all: 8, named_fault: '3' })]));
+  assert.ok(others.includes('- 执行次数：同一份自动化用例在这个构建上执行了 8 次，得出结论的有 5 次，其中 2 次在这一处没有通过，设备不是每次都这样。\n') && others.includes('- 结束以前请模型复核自动化用例本身有没有错：它指出步骤 3 有错，但是它引用的内容在自动化用例和设备输出里都找不到，没有采用。\n'), others);
 });
 
 test('a passed case whose very plan had failed before has a line of its own, and those that passed with another plan have one together, which says that nobody has looked at the change', () => {
   const input = report([outcome('a', 'accepted'), outcome('b', 'accepted'), outcome('c', 'accepted'), outcome('d', 'accepted')], { failed_before: { a: { runs: 5, failed: 1, same: { expected: '合成的\n预期', actual: 'x' } }, b: { runs: 4, failed: 2 }, c: { runs: 2, failed: 1 } } }), text = deliveryReport(input);
-  assert.ok(text.includes('- 通过的用例 a：同一份自动化用例执行了 5 次，其中 1 次在同一处没有通过，当时的分析认为是设备的问题。预期结果：合成的 预期\n- 2 条通过的用例以前没有通过，当时的分析认为是设备的问题，自动化用例改过以后才通过：b、c。没有查过是改对了，还是绕开了原来没有通过的那一处；各条的次数在 delivery.json 里。\n'), text);
-  assert.doesNotMatch(text, /请您复核/);
+  assert.ok(text.includes('- 通过的用例 a：同一份自动化用例在这个构建上执行了 5 次，其中 1 次在这一处没有通过，当时的分析认为是设备的问题。预期结果：合成的 预期\n- 2 条通过的用例以前没有通过，当时的分析认为是设备的问题，自动化用例改过以后才通过：b（执行 4 次，这样的有 2 次）、c（执行 2 次，这样的有 1 次）。没有查过是改对了，还是绕开了原来没有通过的那一处。\n'), text);
+  assert.doesNotMatch(text, /请您复核|delivery\.json 里/);
   assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one)), [{ failed_before: { runs: 5, failed: 1, same: { expected: '合成的\n预期', actual: 'x' } } }, { failed_before: { runs: 4, failed: 2 } }, { failed_before: { runs: 2, failed: 1 } }, {}]);
 });
 
 test('a closing that somebody wrote himself is reported by his words, and with what its runs showed only where the compile has noted that', () => {
   const note = { judged: '合成', remedy: '合成', root_cause: '一次较早的分析写的原因。', attribution: 'target_side' as const, defect_candidate: { repro: '合成', expected: '较早的预期', actual: '较早的输出' } };
   const byHand = outcome('b', 'failed', { closing: 'device_defect', written: '后端显示的流数不对。' }), input = report([outcome('a', 'accepted'), byHand], { notes: { cases: { b: note } } }), text = deliveryReport(input);
-  assert.ok(text.includes('## 设备缺陷\n\n### b 合成 b\n\n- 原因：后端显示的流数不对。\n\n这些结论是手工写入编译记录的。\n'), text);
+  assert.ok(text.includes('## 设备缺陷\n\n### b 合成 b\n\n- 原因：后端显示的流数不对。（这个结论是手工写入编译记录的）\n- 自动化用例：没有放进 Excel。\n'), text);
   assert.doesNotMatch(text, /较早|程序检查了|没有经过人工确认|都保留着/);
   assert.deepEqual([caseRecord(input, byHand).closing_words, caseRecord(input, byHand).root_cause_by], ['后端显示的流数不对。', 'program']);
-  assert.ok(deliveryReport(report([{ ...byHand, defect: DEFECT }])).includes('- 原因：后端显示的流数不对。\n- 测试用例的预期结果：窗口打开后状态为 up\n'));
+  assert.ok(deliveryReport(report([{ ...byHand, defect: DEFECT }])).includes('- 原因：后端显示的流数不对。（这个结论是手工写入编译记录的）\n- 测试用例的预期结果：窗口打开后状态为 up\n'));
+});
+
+// The owner's decision of 2026-12-25: a case that contradicts the manual or the specification is given up, and the report has both sentences.
+test('of a case that was given up for a conflict the report has both sentences, with the place of the second', () => {
+  const reference = (path: string): string => `tree:${'a'.repeat(64)}${path}@${'b'.repeat(64)}`, conflict = (manual: string, more: object) => ({ closing: 'author_conflict' as const, conflict: { author: '上限可以写成 -1', manual, ...more } as CaseOutcome['conflict'] });
+  const input = report([outcome('b', 'failed', conflict('取值范围 0 到 65535', { reference: `src:${'c'.repeat(64)}`, specification: { line: 12, heading: '取值范围', document: 'spec.md' } })), outcome('c', 'failed', conflict('上限必须大于 0。', { reference: reference('/commands/widget/limit') })), outcome('d', 'failed', conflict('上限必须大于 0。', { reference: reference('/manual/guide/%E4%B8%8A%E9%99%90') }))]);
+  const said = ['两边的原句：', '', '- b', '  - 测试用例：上限可以写成 -1', '  - 规格书 spec.md 第 12 行（“取值范围”一节）：取值范围 0 到 65535', '- c', '  - 测试用例：上限可以写成 -1', '  - 手册里命令 widget limit 的说明：上限必须大于 0。', '- d', '  - 测试用例：上限可以写成 -1', '  - 手册“guide / 上限”一节：上限必须大于 0。', ''].join('\n');
+  for (const text of [deliveryReport(input), unsuccessfulReport(input)]) assert.ok(text.includes(said), text);
 });
 
 // In the report of a real delivery of 2026-12-25 the lines of the executor filled the place that the answer of the device was to have.
@@ -57,20 +74,14 @@ test('of the lines that an analysis names in a log people are shown what the dev
   assert.ok(deliveryReport(report([outcome('b', 'failed', { closing: 'authoring_failure' })], { notes: { cases: { b: note } } })).includes('设备的输出是“widget is on state down”。'));
 });
 
-// The user asked on 2026-12-25 that no working notes of a model stand in what is delivered.
-test('what a model wrote for people stands in the report only without words of the compile, unless they are the author\'s own', () => {
-  const one = outcome('b', 'failed', { closing: 'device_defect', defect: { ...DEFECT, repro: '重新执行合成脚本。' } }), said = report([one]);
-  assert.doesNotMatch(deliveryReport(said), /脚本|怎样重现/);
-  assert.ok(deliveryReport({ ...said, originals: { b: { title: '合成 b', lines: [{ text: '执行合成脚本', expected: [] }] } } }).includes('- 怎样重现：重新执行合成脚本。'));
-});
-
-test('of a case without a solution whose failure an analysis had laid on the device people read what was expected, what came back, how often, and that no defect is shown; which settings others make stands in no file', () => {
-  const note = { judged: '合成', remedy: '合成', root_cause: '设备没有报告新状态。', attribution: 'target_side' as const, defect_candidate: { repro: '合成', expected: DEFECT.expected, actual: DEFECT.actual } }, SAID = '设备的输出和预期结果不同，没有证实是设备缺陷。';
-  const input = report([outcome('b', 'failed', { closing: 'authoring_failure' }), outcome('c', 'failed', { closing: 'authoring_failure' }), outcome('d', 'failed', { closing: 'authoring_failure' })], { notes: { cases: { b: note, c: note, d: { judged: '合成', remedy: '合成', attribution: 'producer_error' } } }, other_settings: { b: true, c: null }, counted: { b: { runs: 1, failed: 1 }, c: { runs: 6, failed: 2 } }, not_again: { c: '没有通过检查' } });
-  const said = ['', '其中 2 条用例的预期结果和设备的输出：', '', '- b：测试用例的预期结果是“窗口打开后状态为 up”，设备的输出是“state down since 10 s”。已通过的同类用例还做了别的设置，是哪些写在这次编译的答复里。', '- c：测试用例的预期结果是“窗口打开后状态为 up”，设备的输出是“state down since 10 s”。同一份自动化用例执行了 6 次，其中 2 次在这一处没有通过。没有已通过的同类用例可以比较设置。继续编译时，这一条没能用原来的自动化用例再执行一次（没有通过检查），所以还是以前的结论。', ''].join('\n');
+test('of a case without a solution whose failure an analysis had laid on the device people read what was expected, what came back, how often, and what decided that it is no defect; which settings others make stands in no file', () => {
+  const note = (in_force?: string) => ({ judged: '合成', remedy: '合成', root_cause: '设备没有报告新状态。', attribution: 'target_side' as const, defect_candidate: { repro: '合成', expected: DEFECT.expected, actual: DEFECT.actual, ...(in_force === undefined ? {} : { in_force }) } }), SAID = '设备的输出和预期结果不同，没有证实是设备缺陷。', unsolved = ['b', 'c', 'd', 'e', 'f'].map((id) => outcome(id, 'failed', { closing: 'authoring_failure' }));
+  const input = report(unsolved, { notes: { cases: { b: note(), c: note('widget is on'), d: { judged: '合成', remedy: '合成', attribution: 'producer_error' }, e: note('widget is on'), f: note('widget is on') } }, other_settings: { b: null, c: true, f: null }, counted: { b: { runs: 3, failed: 3, complete: false }, c: { runs: 1, failed: 1, complete: true }, e: { runs: 6, failed: 1, runs_in_all: 8, complete: true } }, not_again: { f: '没有通过检查' } });
+  const line = (id: string, why: string): string => `- ${id}：测试用例的预期结果是“窗口打开后状态为 up”，设备的输出是“state down since 10 s”。${why}`;
+  const said = ['', '其中 4 条用例，失败分析认为是设备的问题，但是没有算作设备缺陷：', '', line('b', '同一份自动化用例在这个构建上执行了 3 次，其中 3 次在这一处没有通过。没有在设备的输出里找到能证明这项功能起了作用的内容。'), line('c', '已通过的同类用例还做了别的设置，这一条没有做。'), line('e', '同一份自动化用例在这个构建上执行了 8 次，得出结论的有 6 次，其中 1 次在这一处没有通过。执行的结果还不足以认定是设备缺陷。'), line('f', '继续编译时，这一条没能用原来的自动化用例再执行一次（没有通过检查），所以还是以前的结论。'), ''].join('\n');
   assert.ok(deliveryReport(input).includes(said) && unsuccessfulReport(input).includes(said), deliveryReport(input));
-  assert.equal(resultLine(input), '测试脑图共 3 条测试用例：通过 0 条，模型未找到解决方案 3 条。');
-  assert.deepEqual([caseRecord(input, input.assembly.cases[1]!).runs_of_plan, caseRecord(input, input.assembly.cases[1]!).not_run_again], [{ runs: 6, failed: 2 }, '没有通过检查']);
+  assert.equal(resultLine(input), '测试脑图共 5 条测试用例：通过 0 条，模型未找到解决方案 5 条。');
+  assert.deepEqual([caseRecord(input, unsolved[3]!).runs_of_plan, caseRecord(input, unsolved[4]!).not_run_again], [{ runs: 6, failed: 1, runs_in_all: 8, complete: true }, '没有通过检查']);
   const reply = replyText('/out', ['delivery_report.md'], input.assembly.cases, input), all = [deliveryReport(input), unsuccessfulReport(input), reply, JSON.stringify(input.assembly.cases.map((one) => caseRecord(input, one)))];
   for (const text of all) assert.ok(text.includes(SAID) && !text.includes('设备没有报告新状态。'), 'the sentence of the analysis, which blames the device, stands nowhere: ' + text);
   assert.ok(reply.includes('- d 合成 d：自动化用例写得不对。'));

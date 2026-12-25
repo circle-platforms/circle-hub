@@ -44,7 +44,7 @@ Pass `booking_acquired:true` only when this compile created the booking (kept ac
 
 If the mind map cites a requirement ID, check `manual:spec-list:configured` via `source-read`, read candidate `manual:file:<path>`, match the header ID, write `spec.json` (`[{"file":"manual:file:<path>","requirement":"<id>","spec_quote":"<spec line>","subject_quote":"<mindmap segment>"}]`, up to 3), and pass `spec: "spec.json"`; omit if unmatched.
 
-Omit `contract`/`inventory`/`profile` normally (derived from booking). A start takes up newer ones where they say something new (`tools/restart.md`). After a document mismatch or an incomplete registration don't start again before an administrator has acted: `detail` of the result has the document or the command for them.
+Omit `contract`/`inventory`/`profile` normally (derived from booking). A start takes up a newer contract or profile that says something new (`tools/restart.md`). After a document mismatch or an incomplete registration don't start again before an administrator has acted: `detail` of the result has the document or the command for them.
 
 Default judge is Plumb. Pass `"judge":"jev"` or `"judge":"model"` only on explicit user request. Jev sends steps, commands, and manual excerpts to TypeSafe; its answers are unconfirmed model judgments for reference only (steps flagged for review, command-tree failures block, fidelity uses blind audit). `model` checks commands against the command tree only and uses blind audit. Client expands stdin keys; don't touch keys.
 

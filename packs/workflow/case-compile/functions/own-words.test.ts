@@ -19,3 +19,11 @@ test('the words of a sentence are named as they stand in it, each once, but for 
   assert.deepEqual(ownWordsOf('脚本没有执行，本轮也没有。', ['执行合成脚本']), ['本轮']);
   assert.deepEqual(ownWordsOf('设备不支持合成协议。', []), []);
 });
+
+// The review of 3.46.0: a reproduction that asked for a.txt was sent back for the name of the file, and stood in no report.
+test('how a failure is seen again is held only to the words that point at the compile itself', () => {
+  for (const repro of ['客户端请求 http://192.0.2.10/a.txt，查看返回的状态码。', '执行 python3 ask.py。', '每 10 秒发 3 轮。', '第 2 轮请求后查看计数。', '查看基线版本号。', '用脚本连续下载 page.js，下一批再换地址。']) assert.deepEqual(ownWordsOf(repro, [], 'repro'), [], repro);
+  assert.deepEqual(ownWordsOf('上一轮的断言没有通过，本批其他用例和本轮的判定行也一样。', [], 'repro'), ['上一轮', '本轮', '本批', '断言', '判定行']);
+  assert.deepEqual(ownWordsOf('重跑第 3 轮的脚本。', [], 'repro'), ['第 3 轮']);
+  assert.deepEqual(ownWordsOf('客户端请求 a.txt。', [], 'root_cause'), ['a.txt'], 'the sentence on the cause is held to all of them');
+});

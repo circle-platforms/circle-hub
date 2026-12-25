@@ -817,7 +817,7 @@ test('a sentence for people with a word of the compile goes back once with that 
   const w = await atPlace((nth) => nth === 1, { attributor: ({ prompt, schema }) => (both.push({ prompt, schema: schema as Asked['schema'] }) === 1 ? { ...conclusion, evidence: 'state down', attribution: 'target_side', root_cause: '本轮没有生效。', defect_candidate: { ...finding, repro: '重跑第 3 轮的脚本。' } } : { root_cause: '打开以后没有生效。', repro: '打开窗口后查看。' }) });
   assert.equal((await w.run(startArgs())).status, 'done');
   assert.deepEqual([both.length, both[1]!.schema.required], [2, ['root_cause', 'repro']]);
-  assert.match(both[1]!.prompt, /"repro": "重跑第 3 轮的脚本。"[\s\S]*\n\nIts root_cause has 本轮\. Its repro has 第 3 轮, 脚本\. Hand back root_cause and repro without these words; the rest of the conclusion is kept\.\n\n/);
+  assert.match(both[1]!.prompt, /"repro": "重跑第 3 轮的脚本。"[\s\S]*\n\nIts root_cause has 本轮\. Its repro has 第 3 轮\. Hand back root_cause and repro without these words; the rest of the conclusion is kept\.\n\n/);
   const { root_cause, defect_candidate, remedy } = readJson(join('notes', '01.json')).cases[autoidOf(1)];
   assert.deepEqual([root_cause, defect_candidate, remedy], ['打开以后没有生效。', { ...finding, repro: '打开窗口后查看。', in_force: 'widget is on' }, conclusion.remedy]);
 });
@@ -2687,10 +2687,10 @@ const sentFor = (w: World, kind: string): number => w.started.filter((label) => 
 test('a failure that the analysis lays on the device sends the same plan out again without a writer: with the third at the check the case is a defect of the device, and where the four runs behind it pass it has passed', async () => {
   const w = await atPlace(() => true), done = await w.run(startArgs()), at = (words: string): number => w.logs.findIndex((line) => line.includes(words));
   assertMatchesWorkflowCommands(w.commands);
-  assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w), sentFor(w, '编写'), sentFor(w, '失败分析'), sentFor(w, '复查')], ['done', CLOSING.device_defect, ['012', '1', '1', '02'], 1, 1, 1], 'the program counts the runs behind the finding, and nobody analyses them: ' + String(done.reason ?? ''));
-  assert.ok(at('1 条的失败分析认为是设备的问题：用同一份自动化用例再执行，看设备是不是还这样（' + casesNamed(1)) < at('正在检查自动化用例本身有没有错：检查完 0 条，共 1 条') && at('正在检查自动化用例本身有没有错') < at('1 条是设备缺陷，不再执行（' + casesNamed(1)), w.logs.join('\n'));
+  assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w), sentFor(w, '编写'), sentFor(w, '失败分析'), sentFor(w, '复核')], ['done', CLOSING.device_defect, ['012', '1', '1', '02'], 1, 1, 1], 'the program counts the runs behind the finding, and nobody analyses them: ' + String(done.reason ?? ''));
+  assert.ok(at('1 条的失败分析认为是设备的问题：用同一份自动化用例再执行，看设备是不是还这样（' + casesNamed(1)) < at('正在复核自动化用例本身有没有错：复核完 0 条，共 1 条') && at('正在复核自动化用例本身有没有错') < at('1 条是设备缺陷，不再执行（' + casesNamed(1)), w.logs.join('\n'));
   const once = await atPlace((nth) => nth === 1), over = await once.run(startArgs());
-  assert.deepEqual([over.status, caseOf(1).stage, workbooks(once), sentFor(once, '编写'), sentFor(once, '复查')], ['done', 'ready', ['012', '1', '1', '1', '1', '012'], 1, 0], String(over.reason ?? ''));
+  assert.deepEqual([over.status, caseOf(1).stage, workbooks(once), sentFor(once, '编写'), sentFor(once, '复核')], ['done', 'ready', ['012', '1', '1', '1', '1', '012'], 1, 0], String(over.reason ?? ''));
   assert.ok(once.logs.some((line) => line.includes('1 条再执行以后没有再出现那个问题，按通过计（' + casesNamed(1))), once.logs.join('\n'));
   // It comes and goes.
   const some = await atPlace((nth) => nth === 1 || nth === 3), ended = await some.run(startArgs());
@@ -2708,10 +2708,10 @@ test('whoever finds a fault in the plan before the case ends sends it to a write
     assertMatchesWorkflowCommands(again.commands);
     assert.deepEqual([over.status, caseOf(1).stage, twice.length, sentFor(again, '编写'), (caseOf(1) as { device_defect?: { named_fault?: string } }).device_defect?.named_fault], ['done', stage, 2, stage === 'ready' ? 2 : 1, stage === 'ready' ? undefined : '1'], String(over.reason ?? ''));
     assert.match(twice[1]!, /^派发提示 plan-fault \d+\n\nThe question was answered:\n\{[^]*"widget off"[^]*\}\n\nThis answer was not taken: none of the lines that it quotes stands in the plan or in an output of its runs: \["widget off"\]\. Hand the whole answer back\.\n\nHand the task back with structured_output/);
-    if (stage === 'excluded') assert.ok(again.logs.some((line) => line.includes(casesNamed(1) + ' 的复查指出自动化用例有错，但是引用的内容找不到，没有采用')), again.logs.join('\n'));
+    if (stage === 'excluded') assert.ok(again.logs.some((line) => line.includes(casesNamed(1) + ' 的复核指出自动化用例有错，但是引用的内容找不到，没有采用')), again.logs.join('\n'));
   }
   const silent = await atPlace(() => true, { reader: () => null }), ended = await silent.run(startArgs());
-  assert.deepEqual([ended.status, caseOf(1).excluded, (caseOf(1) as { device_defect?: { not_read?: true } }).device_defect?.not_read, sentFor(silent, '复查'), workbooks(silent)], ['done', CLOSING.device_defect, true, 2, ['012', '1', '1', '02']], String(ended.reason ?? ''));
+  assert.deepEqual([ended.status, caseOf(1).excluded, (caseOf(1) as { device_defect?: { not_read?: true } }).device_defect?.not_read, sentFor(silent, '复核'), workbooks(silent)], ['done', CLOSING.device_defect, true, 2, ['012', '1', '1', '02']], String(ended.reason ?? ''));
 });
 
 test('a launch that ends at any command behind the first failure is followed by one that comes to the same end, with one writer and one analysis in all', async () => {
@@ -2736,7 +2736,7 @@ test('under a newer pack the plan of a case that had ended without a solution af
   updated = true;
   const lines = w.logs.length, done = await w.run(startArgs());
   assertMatchesWorkflowCommands(w.commands);
-  assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w).slice(4), sentFor(w, '编写'), sentFor(w, '复查')], ['done', CLOSING.device_defect, ['1', '02'], 3, 1], String(done.reason ?? ''));
+  assert.deepEqual([done.status, caseOf(1).excluded, workbooks(w).slice(4), sentFor(w, '编写'), sentFor(w, '复核')], ['done', CLOSING.device_defect, ['1', '02'], 3, 1], String(done.reason ?? ''));
   assert.ok(w.logs.slice(lines).some((line) => line.includes('；1 条的失败分析认为是设备的问题，用原来那一份自动化用例再执行（' + casesNamed(1) + '）')), w.logs.slice(lines).join('\n'));
 });
 
