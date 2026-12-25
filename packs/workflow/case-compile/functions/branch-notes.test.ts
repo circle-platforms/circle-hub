@@ -105,6 +105,7 @@ test('the Hub takes a record without the list, as one that was accepted before t
   assert.deepEqual([passed.map(([verdict]) => verdict), judged([one, two])], [['pass'], passed]);
   assert.deepEqual(judged([two]), [['fail', 'recompose.atom_dropped', '/record/branch_conditions', '重组记录没有说明作者写给整个分支的条件：“新建两侧协议相同的服务”']]);
   assert.deepEqual(judged([one, two, { ...two, quote: '合成引文', source_refs: [fixture().subject.fields.atoms[0].reference] }]), [['fail', 'recompose.quote_not_verbatim', '/record/branch_conditions/2/quote', '作者写给整个分支的条件“再新建一个加密的服务”的引文不在它引用的原文里']]);
+  assert.deepEqual(judged([one, { ...two, source_refs: [fixture().subject.fields.atoms[0].reference] }]), [['fail', 'recompose.quote_not_verbatim', '/record/branch_conditions/1/quote', 'branch_conditions 第 2 行写了出处，没有写那里的原句']]);
 });
 
 test('an item of a run that was opened before there were notes has none, and a row that is no note is passed over', () => {

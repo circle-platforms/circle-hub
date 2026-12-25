@@ -244,8 +244,8 @@
     },
     {
       "path": "functions/branch-notes.ts",
-      "sha256": "cdd2c682d0dd7448a593e2d9ce61274076094ac845175c227086658e51317d1c",
-      "size": 3946
+      "sha256": "4a1baf3630e1285f588c6ee200320fc3d4e4c1c680a6bcef3cf61072d16dfb0d",
+      "size": 4463
     },
     {
       "path": "functions/call-boundaries.ts",
@@ -884,8 +884,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "16259a233ed2de86acbeb0b02f8dad47ce0c1845fdb00dc046498ce2b51578f9",
-      "size": 76821
+      "sha256": "48f4f7828f85368737642939295f89e90285f54d3981d40686b56f48711b8876",
+      "size": 77333
     },
     {
       "path": "functions/recompose-evidence.ts",
