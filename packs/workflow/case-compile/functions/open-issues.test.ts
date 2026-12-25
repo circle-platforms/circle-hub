@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { recordFor } from '../recompose/tools/submit-records.ts';
 import { earlierBriefDigest, fidelityBrief } from './fidelity.ts';
-import { openIssueLine } from './open-issues.ts';
+import { disagreementsOf, openIssueLine } from './open-issues.ts';
 
 const [FIRST, SECOND] = ['响应里只有合成地址甲', '响应里没有任何地址'];
 const atom = (id: string, kind: string, text: string) => ({ id, kind, text, content: text, reference: `src:${'a'.repeat(64)}/kityminder@1/n/${id}`, start: 0, end: text.length, after: [] });
@@ -26,6 +26,14 @@ test('an open point reaches the writer with what the recomposer concludes, what 
   // What a record of an earlier pack says of the next step is its recomposer's own; whose turn it is says nothing to the writer.
   assert.equal(openIssueLine({ atom: 'a1', missing: '缺口', next_action: '先查这个', audience: '编写模型', due: '脚本编写之前' }), '[atom a1] 缺口 | next: 先查这个');
   assert.equal(openIssueLine('a plain sentence'), 'a plain sentence');
+});
+
+test('the report gets both sentences of what does not agree: two of the author, or what he expects and one of the specification, also where that says that the function is not supported', () => {
+  const expected = `${FIRST}，\n${SECOND}`, quote = '合成功能不受支持。';
+  assert.deepEqual(disagreementsOf(record), [{ sentences: [FIRST, SECOND] }, { expected, specification: quote, unsupported: true }, { expected: '合成的第二个预期', specification: OTHERWISE.quote }], 'a row that names no expected result is about the one that the record is made for');
+  assert.deepEqual(disagreementsOf(recordOf([{ atom_id: 'a1', ...OTHERWISE }])), [{ expected, specification: OTHERWISE.quote }], 'so is one that names a step');
+  // One sentence is none too many, and a mark of a record before recompose 1.5.12 quotes nothing.
+  for (const none of [undefined, {}, { open_issues: [{ missing: '缺口' }, { contradicting_sentences: [FIRST] }, { missing: '不支持', specification_unsupported: true }] }]) assert.deepEqual(disagreementsOf(none), []);
 });
 
 test('the auditor of the plan is told which two sentences exclude each other, so that it does not send the plan back for the one it leaves out', () => {

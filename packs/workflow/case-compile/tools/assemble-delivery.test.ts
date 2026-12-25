@@ -1146,6 +1146,18 @@ test('a delivered case whose plan stands on a checkpoint the model wrote itself 
   assert.equal(summary.cases[2].model_checkpoints, undefined);
 });
 
+test('two sentences of the author that his recomposition says exclude each other go from the record of a case that passed into the report and delivery.json, and the reply asks him nothing', async (t) => {
+  const marked = { ...plan2, record: structuredClone(plan2.record) as typeof plan2.record }, sentences = ['响应里只有合成地址甲', '响应里没有任何地址'];
+  const item = (marked.record.items as Array<{ id: string; fields: Record<string, unknown> }>).find((row) => row.id === `case-${CASES[0]}`)!;
+  item.fields.recomposition = { receipt: 'rec:' + 'd'.repeat(64), record: { schema: 'recompose-record@2', open_issues: [{ atom: 'a2', missing: '两句互相排斥', contradicting_sentences: sentences }, { missing: '没有写多久生效' }] } };
+  const h = await hub(undefined, undefined, {}, { [PLAN2]: marked }); t.after(h.close);
+  const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'), { code, stdout, stderr } = await run(h, await notes(NOTES), out);
+  assert.equal(code, 0, stderr);
+  const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')), report = await readFile(join(out, 'delivery_report.md'), 'utf8');
+  assert.deepEqual(summary.cases.slice(0, 2).map((row: Record<string, unknown>) => [row.status, row.disagreements]), [['accepted', [{ sentences }]], [summary.cases[1].status, undefined]]);
+  assert.ok(sentences.every((one) => report.includes(one) && !String(JSON.parse(stdout).reply).includes(one)), report);
+});
+
 const STOPPED = Buffer.from([
   '2026-11-17 07:08:56 #######   step2: 合成分组>合成用例 101',
   '2026-11-17 07:08:58 #######   step9: 按声明的行列结构取一格',

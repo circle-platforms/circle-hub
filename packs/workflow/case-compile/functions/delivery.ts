@@ -1,5 +1,6 @@
 import { confirmedAddresses, executableParameterTexts, parameterConfirms, positionalSlot, replacementApplied, sameAddress } from './address-position.ts';
 import { clip, isRecord, failCall, inEnglish, localMinute } from './text.ts';
+import type { Disagreement } from './open-issues.ts';
 import { confirmedUnsupported, shownUnsupported, statedUnsupported } from './unsupported.ts';
 import type { MovedCase } from './channels.ts';
 import type { DeviceDefect, FailedBefore } from './device-defect.ts';
@@ -616,6 +617,8 @@ export interface ReportInput {
   /** By case, the steps whose texts a later read showed in the run that passed (repeat-log.ts). */
   later_reads?: Record<string, LaterRead[]>;
   rewrites?: Record<string, AuthorRewrite[]>;
+  /** By case, also one that passed: the sentences of its author that do not agree with each other or with a specification (open-issues.ts). */
+  disagreements?: Record<string, Disagreement[]>;
   replacements?: Record<string, Array<{ case: string; bed: string }>>;
   claims?: Record<string, Array<{ case: string; bed: string }>>;
   /** The accounts of the author whose password the executor put in (loginsOfEnvironment). */
@@ -897,12 +900,19 @@ export function deliveryReport(input: ReportInput): string {
   return [
     `# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}${input.build ? `，构建 ${input.build}` : ''}`, '', resultLine(input), ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     ...causeLists(unpassedRows(input)).flatMap((list) => ['', `## ${list.heading}`, '', ...bodyOf(input, list)]),
-    ...adviceLines(input),
+    ...disagreementLines(input), ...adviceLines(input),
     '', '## 交付的文件', '', ...fileLines(input),
     ...(trust.length ? ['', '## 使用结果前请注意', '', ...trust.map((line) => `- ${line}`)] : []),
   ].join('\n') + '\n';
 }
 
+/** The cases with two sentences that do not agree, whatever became of them, each with both word for word. Those of a conflict that ended a case stand with its class (conflictLines). */
+function disagreementLines(input: ReportInput): string[] {
+  const words = (text: string): string => `“${cell(text)}”`, rows = input.assembly.cases.filter((outcome) => !outcome.conflict && input.disagreements?.[outcome.autoid]?.length);
+  return rows.length ? ['', `## 有两句原话对不上的 ${rows.length} 条`, '', '原话都是照抄的；对不上是用例重组时模型的判断，没有经过人工确认。作者的两句互相排斥时，自动化用例只检查其中一句；和规格书对不上时，照作者的原话检查。', '',
+    ...rows.flatMap(({ autoid, status }) => [`- ${autoid} ${cell(title(input, autoid))}${status === 'accepted' ? '（执行通过）' : ''}`, ...input.disagreements![autoid]!.map((one) =>
+      'sentences' in one ? `  - 测试用例的${one.sentences.map(words).join('和')}互相排斥` : `  - 测试用例写${words(one.expected)}，规格书${one.unsupported ? '写明不支持' : '写'}${words(one.specification)}`)])] : [];
+}
 /** The delivered cases of which an audit had found something that nobody put right, each with that. */
 function adviceLines(input: ReportInput): string[] {
   const rows = acceptedOf(input).filter(({ autoid }) => input.audit_advice?.[autoid] !== undefined);
@@ -934,10 +944,11 @@ export const outputTail = (text: string): string => text.slice(-LOG_TAIL);
 export function caseRecord(input: ReportInput, outcome: CaseOutcome): Record<string, unknown> {
   const { autoid } = outcome, suspected = input.suspected?.[autoid];
   const before = input.failed_before?.[autoid], counted = input.counted?.[autoid], notAgain = input.not_again?.[autoid], advice = input.audit_advice?.[autoid] === undefined ? {} : { audit_advice: input.audit_advice[autoid], ...(input.went_back?.[autoid] === undefined ? {} : { went_back: input.went_back[autoid] }) };
-  if (outcome.status === 'accepted') return { ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}), ...advice };
+  const apart = input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {};
+  if (outcome.status === 'accepted') return { ...apart, ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}), ...advice };
   const cause = rootCause(input, outcome), steps = input.originals[autoid]?.lines ?? [], log = input.logs[autoid];
   return {
-    root_cause: cause.sentence, root_cause_by: cause.by, ...(cause.compile_fault ? { compile_fault: true } : {}), ...(outcome.passed_too ? { passed_too: outcome.passed_too } : {}), ...(steps.length ? { author_steps: steps } : {}),
+    root_cause: cause.sentence, root_cause_by: cause.by, ...apart, ...(cause.compile_fault ? { compile_fault: true } : {}), ...(outcome.passed_too ? { passed_too: outcome.passed_too } : {}), ...(steps.length ? { author_steps: steps } : {}),
     ...(log ? { device_output: { reference: log.reference, job: log.job, ...(log.text === null ? { withheld: log.withheld ?? '没有取得设备输出' } : { end: outputTail(log.text) }) } } : {}),
     ...(outcome.ran_before ? { ran_before: outcome.ran_before } : {}), ...(outcome.evidence_unverified ? { evidence_unverified: true } : {}), ...(counted ? { runs_of_plan: counted } : {}), ...(notAgain === undefined ? {} : { not_run_again: notAgain }), ...(outcome.written === undefined ? {} : { closing_words: outcome.written }), ...(outcome.defect ? { device_defect: defectRecord(outcome.defect) } : {}), ...advice,
   };

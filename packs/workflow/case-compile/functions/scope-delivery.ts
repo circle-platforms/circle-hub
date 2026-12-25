@@ -304,6 +304,7 @@ const RULES: { [K in Field]-?: (context: Context) => ReportInput[K] } = {
   checkpoints: (c) => unionPer(c.inputs, (input) => input.checkpoints),
   later_reads: (c) => unionPer(c.inputs, (input) => input.later_reads),
   rewrites: (c) => unionPer(c.inputs, (input) => input.rewrites),
+  disagreements: (c) => unionPer(c.inputs, (input) => input.disagreements),
   suspected: (c) => unionPer(c.inputs, (input) => input.suspected),
   failed_before: (c) => unionPer(c.inputs, (input) => input.failed_before),
   counted: (c) => unionPer(c.inputs, (input) => input.counted),

@@ -146,3 +146,12 @@ test('a delivered case that has the plan again that had passed says what the aud
   assert.ok(unsuccessfulReport(input).includes(line), unsuccessfulReport(input));
   assert.deepEqual(input.assembly.cases.map((one) => { const { audit_advice, went_back } = caseRecord(input, one); return [audit_advice, went_back]; }), [[found, '等待的时间写短了。'], [found, undefined]]);
 });
+
+// The owner on 2026-12-25: the compile itself says which two sentences do not agree. Of 72 cases that had passed 7 had such a pair in their records, and the report had none of them.
+test('the report has both sentences where two do not agree, also of a case that passed, and leaves out a case that ended for its conflict, for they stand with that', () => {
+  const pair = { sentences: ['合成句一', '合成句二'] as const }, other = { expected: '合成|预期', specification: '合成规格原话', unsupported: true as const };
+  const input = report([outcome('a', 'accepted'), outcome('b', 'failed'), { ...outcome('c', 'failed'), closing: 'author_conflict', conflict: { author: '甲', manual: '乙', reference: 'tree:' } } as CaseOutcome], { disagreements: { a: [pair, other], b: [pair], c: [pair] } });
+  const part = deliveryReport(input).split('\n## ').find((one) => one.startsWith('有两句原话对不上的 2 条'))!.split('\n').filter((line) => line.trimStart().startsWith('- '));
+  assert.deepEqual(part.map((line) => ['合成句一', '合成句二', '合成\\|预期', '合成规格原话'].filter((words) => line.includes(words)).length), [0, 2, 2, 0, 2]);
+  assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).disagreements), [[pair, other], [pair], [pair]]);
+});

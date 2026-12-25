@@ -1,5 +1,5 @@
 // The open points of a recomposition record (open_issues), as its readers get them. The sentences of the model, the words of a source that the check of the record
-// compared (recompose-check.ts), and what only the author can settle are kept apart.
+// compared (recompose-check.ts), and the sentences that do not agree are kept apart.
 import FORMAT from '../tables/recompose-format.json' with { type: 'json' };
 import { isRecord } from './text.ts';
 
@@ -9,6 +9,21 @@ const rows = (value: unknown): Issue[] => (Array.isArray(value) ? value.filter(i
 const within = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined);
 
 const sentencesOf = (issue: Issue): string[] => (Array.isArray(issue.contradicting_sentences) ? issue.contradicting_sentences.map(said).filter(Boolean) : []);
+/**
+ * Two sentences that do not agree: two of the author, or what he expects and one of a specification. The words are theirs and were compared with the sources when the record was checked; that they do not agree is the judgment of the model.
+ * `unsupported`: the specification says that it does not support the function under test. The report states them for the author, whatever became of the case, and nobody is asked which of them holds.
+ */
+export type Disagreement = { sentences: readonly [string, string] } | { expected: string; specification: string; unsupported?: true };
+export function disagreementsOf(record: unknown): Disagreement[] {
+  const expectations = rows(within(within(record, 'traceability'), 'source_atoms')).filter((atom) => atom.kind === 'expectation');
+  return rows(within(record, 'open_issues')).flatMap((issue): Disagreement[] => {
+    // A record made before recompose 1.5.12 can mark a function as not supported without the sentence that says so. Nothing had compared that mark with the specification.
+    const [first, second] = sentencesOf(issue), specification = said(issue.source_ref) && said(issue.quote);
+    // A row that names no expected result, or a step, is about the one that the record is made for.
+    const expected = said(expectations.find((atom) => atom.id === issue.atom)?.text) || said(within(within(within(record, 'expected_results'), 'statement'), 'text'));
+    return [...(first && second ? [{ sentences: [first, second] as const }] : []), ...(specification && expected ? [{ expected, specification, ...(issue.specification_unsupported === true ? { unsupported: true as const } : {}) }] : [])];
+  });
+}
 /** What the builder of the record fills in says nothing to the writer of the plan. */
 const FILLED_IN = new Set(Object.values(FORMAT.open_issue).map((row) => row.next_action));
 /** One open point for the writer of the plan: what nobody says, then what the recomposer concludes, each named as what it is. */
