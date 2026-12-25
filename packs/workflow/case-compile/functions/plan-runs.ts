@@ -13,9 +13,14 @@ type Rounds = Pick<StateView, 'plan_dir' | 'plan_history'>;
 type Case = Pick<CaseView, 'autoid' | 'plan'>;
 /**
  * A run that passed or failed. `returns`: the folder of its device returns; `plan`: the file of the plan that ran, and `work` what that sends and checks (same-plan.ts); `merge`: the run of its workbook. `delivery`: it was one of the runs for
- * delivery, in which the cases of a workbook, or of all, run together after each of them had passed.
+ * delivery, in which the cases of a workbook, or of all, run together after each of them had passed. `older`: its round was opened under a version of the pack whose analyses meant something else by `transient`.
  */
-export interface Run { returns: string; round: string; merge: string; passed: boolean; plan: string; work: string; steps: RunStep[]; log: string; delivery: boolean }
+export interface Run { returns: string; round: string; merge: string; passed: boolean; plan: string; work: string; steps: RunStep[]; log: string; delivery: boolean; older: boolean }
+/** Until 3.45 an analysis said `transient` of what can pass when the same plan runs again. Since 3.46.0 it says that the cause lies outside the device. */
+async function openedBefore(round: string): Promise<boolean> {
+  const pack: unknown = await readFile(join(round, 'plan-run', 'run.json'), 'utf8').then((text) => (JSON.parse(text) as { pack?: unknown }).pack, () => undefined), [major, minor] = (/@(\d+)\.(\d+)\./.exec(String(pack)) ?? []).slice(1).map(Number);
+  return major !== undefined && (major < 3 || major === 3 && minor! < 46);
+}
 type Rows = ReturnType<typeof roundRows>;
 // The returns of a round that an earlier version of the pack wrote in another form are refused where they are read: such a round says nothing here.
 const rowsIn = async (round: string): Promise<Rows> => roundRows(await roundReturns(round).catch(() => []));
@@ -25,7 +30,7 @@ async function runIn(round: string, c: Case, rows?: Rows): Promise<Run | null> {
   if (!found || found.row.not_executed !== undefined || found.row.unproven !== undefined || found.row.misread !== undefined || !concludes(found.row.verdict) || found.row.verdict === 'error') return null;
   const passed = found.row.verdict === 'pass', log = typeof found.row.log === 'string' ? await readFile(join(found.dir, found.row.log), 'utf8').catch(() => '') : '', kept = await planIn(round, c.plan.item, c.plan.index), work = kept === null ? null : workOf(kept.plan);
   if (kept === null || work === null || passed && misreadChecks(log, 'passed').length) return null;
-  return { returns: found.dir, round, merge: String(found.index.run), passed, plan: kept.file, work, steps: stepsOf(parsePriorPlanSnapshot(kept.plan, new Set(), 'the plan that ran')), log, delivery: basename(round).startsWith(DELIVER_PREFIX) };
+  return { returns: found.dir, round, merge: String(found.index.run), passed, plan: kept.file, work, steps: stepsOf(parsePriorPlanSnapshot(kept.plan, new Set(), 'the plan that ran')), log, delivery: basename(round).startsWith(DELIVER_PREFIX), older: await openedBefore(round) };
 }
 /** The rounds on the build that the compile is at, oldest first. */
 async function roundsHere(state: Rounds): Promise<string[]> {
@@ -55,6 +60,11 @@ export async function passedLast(state: Rounds & Pick<StateView, 'whole_aside'>,
 }
 /** The returns of the runs in which a case passed, whatever its plan was. */
 export async function passedReturns(state: Pick<Rounds, 'plan_dir' | 'plan_history'>, c: Pick<Case, 'autoid'>): Promise<string[]> { return (await Promise.all(roundDirectories(state).map(rowsIn))).flatMap((rows) => { const found = rows.get(c.autoid); return found?.row.verdict === 'pass' ? [found.dir] : []; }); }
+/** Whether this is the plan with which a case went to the devices the last time, whatever came of that. */
+export async function ranLastWith(state: Rounds & Pick<StateView, 'whole_aside'>, c: Case, work: string | null): Promise<boolean> {
+  for (const round of (await roundsHere(state)).reverse()) { const row = (await rowsIn(round)).get(c.autoid); if (row && !state.whole_aside?.includes(String(row.index.run))) return work !== null && workOf((await planIn(round, c.plan.item, c.plan.index))?.plan) === work; }
+  return false;
+}
 /** Whether the returns of a round have a row of a case, whatever that says. */
 export const ranIn = async (round: string, c: Pick<Case, 'autoid'>): Promise<boolean> => (await rowsIn(round)).has(c.autoid);
 /** How often this plan of a case went to the devices in the rounds behind this one, or in all where none is named, on the build that the compile is at, also where its run came to no verdict. */

@@ -12,7 +12,7 @@ interface Round {
   /** What the plan configures before it reads, what it looks for, and what the device showed. `also`: a second text it looks for in the same output, and whether that was there. */
   sends: string[]; seeks?: string; also?: { seeks: string; holds: boolean }; shows: string; described?: string; /** A second read behind the first one, with the same check: whether that held in each of the two. */ twice?: [boolean, boolean];
   verdict?: 'pass' | 'fail' | 'inconc'; build?: string; unproven?: true; /** The round is a run for delivery. */ together?: true; /** The case did not run in this round. */ absent?: true;
-  finding?: { in_force?: string | null; actual?: string }; attribution?: string;
+  finding?: { in_force?: string | null; actual?: string }; attribution?: string; /** The version of the pack under which the round was opened. */ pack?: string;
 }
 const plan = ({ sends, seeks = 'state up', also, described = '', twice }: Round) => ({ item: ITEM, slots: { plan: [{ data: { steps: [
   ...sends.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line], keywords: {}, description: described })),
@@ -42,6 +42,7 @@ async function compile(t: TestContext, rounds: Round[]) {
   const put = async (file: string, value: unknown) => { await mkdir(dirname(file), { recursive: true }); await writeFile(file, typeof value === 'string' ? value : JSON.stringify(value)); };
   for (const [n, round] of rounds.entries()) {
     await put(join(dir(n), 'open-compile.json'), { build: round.build ?? 'b1' });
+    if (round.pack) await put(join(dir(n), 'plan-run', 'run.json'), { pack: round.pack });
     if (!round.absent) await put(join(dir(n), 'plans-1', `${INDEX}.json`), plan(round));
     await put(join(returns(n), 'case', 'log.txt'), log(round));
     await put(join(returns(n), 'index.json'), { schema: 'device-returns@1', format: 3, run: `run_m${n}`, jobs: [{ outcome: 'effective', plan_run: 'run_p', rows: [{ item: round.absent ? 'another' : AUTOID, verdict: round.verdict ?? 'fail', log: 'case/log.txt', sessions: {}, ...(round.unproven ? { unproven: ['held'] } : {}) }] }] });
@@ -114,10 +115,20 @@ test('three failures at one check end the case; with fewer at most four runs cou
   assert.deepEqual([next(2, { behind: 4, sent: 4, last: 'passed', passed: PASSED }), next(1, { behind: 4, sent: 4, last: 'passed', passed: PASSED })], ['defect', 'passed'], 'it comes and goes, or it came once');
   // Seven more were sent, and most of them said nothing.
   assert.deepEqual([next(1, { behind: 1, sent: 6, last: 'passed', passed: PASSED }), next(1, { behind: 1, sent: 7, last: 'left_out', passed: PASSED }), next(2, { behind: 1, sent: 7, last: 'left_out' }), next(1, { behind: 0, sent: 7, last: 'left_out' })], ['again', 'passed', 'defect', 'as_ever']);
-  // One failure at each of two checks shows neither.
-  assert.equal(next(1, { failures: 2, behind: 4, sent: 4, last: 'passed', passed: PASSED }), 'as_ever');
+  // One failure at each of two checks shows no defect, and passes behind them are passes. A failure is not the last word.
+  assert.deepEqual([next(1, { failures: 2, behind: 4, sent: 4, last: 'passed', passed: PASSED }), next(1, { failures: 2, behind: 0, sent: 7, passed: PASSED })], ['passed', 'as_ever']);
   assert.deepEqual([next(3, { last: 'elsewhere' }), next(3, { complete: false })], ['as_ever', 'as_ever']);
 });
+// From the third review of 3.46.0 (2026-12-25): each new check that failed began the count anew, and one plan went to the devices fourteen times.
+test('the limits hold for the plan and not for each check: a finding at another check begins no new eight runs', async (t) => {
+  const also = (holds: boolean) => ({ also: { seeks: 'mode fast', holds } }), F: Round = { ...DOWN, ...also(true) }, G: Round = { ...DOWN, ...also(false) }, P: Round = { ...UP, ...also(true) }, N: Round = { ...AGAIN, ...also(true), verdict: 'inconc' };
+  assert.deepEqual(await said(t, F, P, P, P, G, P, P), [1, 7, 2, 6, 'passed', 'again']);
+  assert.deepEqual(await said(t, F, P, P, P, G, P, P, P), [1, 8, 3, 7, 'passed', 'passed']);
+  assert.deepEqual(await said(t, F, G, P, P, P, P), [1, 6, 4, 5, 'passed', 'passed']);
+  assert.deepEqual(await said(t, F, N, N, N, N, N, G, N), [1, 2, 0, 7, 'failed', 'as_ever'], 'eight were sent; a run without a verdict is not the last one that says something');
+  assert.deepEqual((await said(t, F, G, F, P, P, P, P))!.slice(-1), ['defect'], 'the first check failed twice');
+});
+
 test('failures that came in runs for delivery alone show no defect, and count with the others once the plan fails in a run of its own', async (t) => {
   assert.deepEqual([next(5, { outside: false, behind: 4, last: 'passed', passed: PASSED }), next(2, { outside: false, behind: 1, sent: 7, last: 'passed', passed: PASSED })], ['passed', 'as_ever']);
   const TOGETHER: Round = { ...AGAIN, together: true };
@@ -135,6 +146,9 @@ test('the program counts a failure by itself where the check was given the lines
   const quoted = (actual: string): Round => ({ ...DOWN, finding: { actual, in_force: '2026-12-25 08:00:09 state down' } }), heading = '2026-12-25 08:00:07 192.0.2.70 - sends command in enable: show widget\n2026-12-25 08:00:08 #### Fail Num 1: fail to find state up in : ';
   assert.deepEqual([await again(quoted(`${heading}\n2026-12-25 08:00:09 show widget\n2026-12-25 08:00:10 state down`), AGAIN), await again(quoted(`${heading}\n2026-12-25 08:00:09 state odd`), AGAIN), await again(quoted(heading), AGAIN)], [true, false, false]);
   assert.deepEqual([standsIn('state 5', ['state 6']), standsIn('state 5', ['  state   5 ok']), standsIn('#', ['#'])], [false, true, false]);
+  // How long something took is written in many ways.
+  for (const [before, now] of [['up 15(s) idle', 'up 9(s) idle'], ['up 15 (secs)', 'up 7 (secs)'], ['up 1.5 s', 'up 12 s'], ['up 15 min', 'up 9 min']] as const) assert.equal(standsIn(before, [now]), true, before);
+  assert.deepEqual([standsIn('sent 15(s)', ['sent 15(x)']), standsIn('port 15(s)', ['state 15(s)'])], [false, false]);
 });
 
 test('an analysis that was made after the rest of its round had been opened anew lies in the folder of that, and is found there', async (t) => {
@@ -151,4 +165,11 @@ test('the report has of a case that passed how often its very plan had failed, o
   assert.deepEqual([await before(DOWN, { ...AGAIN, attribution: 'producer_error' }, OTHER), await before(AGAIN, OTHER), await before(OTHER, DOWN)], [undefined, undefined, undefined], 'a later analysis found the plan at fault, no analysis, no pass');
   const aside = await compile(t, [UP, DOWN]);
   assert.equal((await newestRun({ ...aside.state, whole_aside: ['run_m1'] }, aside.c))?.returns, aside.returns(0), 'what a run of all cases that was given up says is left aside');
+});
+
+// From the second review of 3.46.0 (2026-12-25): a defect that showed now and then had been called transient, and was delivered with half of its failures.
+test('a failure that an analysis of an earlier version called transient counts where its check was given the lines of a finding, also of one without all quotes; under this version, or with other lines, it is left out', async (t) => {
+  const pack = 'case-compile@3.44.1', first: Round = { ...DOWN, finding: {}, pack }, came = (more: Partial<Round>): Round => ({ ...AGAIN, attribution: 'transient', pack, ...more });
+  assert.deepEqual(await said(t, first, came({}), UP, UP), [2, 4, 3, 3, 'passed', 'again']);
+  for (const more of [{ shows: 'state odd' }, { pack: 'case-compile@3.46.0' }, { pack: undefined }]) assert.deepEqual(await said(t, first, came(more), UP, UP), [1, 3, 2, 3, 'passed', 'again'], JSON.stringify(more));
 });

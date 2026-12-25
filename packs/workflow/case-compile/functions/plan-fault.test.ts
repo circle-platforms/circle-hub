@@ -33,7 +33,7 @@ const said = (step: unknown, lines: unknown, more: object = {}) => ({ step, line
 
 test('a fault counts where its step has that name and one of its lines stands in the plan or in an output, in whatever form the task showed it', async () => {
   const none = { why: 'The rule is not hit.' };
-  for (const line of ['widget rule "r1" fast', 'dut0.cmd_config: widget rule "r1" fast', '1  0 s  dut0.cmd_config: widget rule "r1" fast', 'step 1 dut0.cmd_config: widget rule "r1" fast', '`widget rule "r1" fast`', 'rule r1 hits 0', '  12| rule r1   hits 0', 'state "down"', 'check "state \\"up\\""', '- step 2, "state \\"up\\"": not there', 'absence of "fault"'])
+  for (const line of ['widget rule "r1" fast', 'dut0.cmd_config: widget rule "r1" fast', '1  0 s  dut0.cmd_config: widget rule "r1" fast', 'step 1 dut0.cmd_config: widget rule "r1" fast', '`widget rule "r1" fast`', '1  0 s  test-host.cmd_config: widget rule "r1" fast', 'test-host.cmd_config: widget rule "r1" fast', 'rule r1 hits 0', '  12| rule r1   hits 0', 'state "down"', 'check "state \\"up\\""', '- step 2, "state \\"up\\"": not there', 'absence of "fault"'])
     assert.deepEqual(await kept(said('1', [line])), { step: '1', lines: [line], why: 'The rule is not hit.', root_cause: '规则的条件写错了。' }, line);
   for (const [step, lines] of [[null, []], ['', ['rule r1 hits 0']], [1, ['rule r1 hits 0']]] as const) assert.deepEqual(await kept(said(step, lines)), none, JSON.stringify([step, lines]));
   // One that names a fault for which nothing is found counts for nothing either, and is kept as that.

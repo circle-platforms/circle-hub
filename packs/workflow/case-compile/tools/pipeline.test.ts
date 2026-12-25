@@ -5230,11 +5230,26 @@ test('at a renewal the plan of a case that an earlier version had closed after a
   assert.deepEqual([passes.b.stage, passes.b.device_passed, passes.planOf(), passes.written()], ['ready', true, passes.plan, []]);
 });
 
-test('one that somebody closed by hand as a defect runs with the plan of the failed run, also where a later plan had passed, and goes to a writer where the plan is at fault', async () => {
-  const byHand = await closedCase([OLD, { sends: 'widget cache on', passes: true }], BY_HAND, { device_rounds: 1 }), failed = readFileSync(join('round-1', 'plans-1', '01.json'), 'utf8');
-  assert.deepEqual([byHand.b.stage, byHand.b.again, byHand.planOf(), byHand.b.passed_before], ['ready', { closed: { why: BY_HAND } }, failed, undefined]);
+test('one that somebody closed by hand as a defect runs once more with its plan, and goes to a writer only where a round is left and the new analysis finds the plan at fault', async () => {
+  const byHand = await closedCase([OLD], BY_HAND, { device_rounds: 1 });
+  assert.deepEqual([byHand.b.stage, byHand.b.again, byHand.planOf(), byHand.b.passed_before], ['ready', { closed: { why: BY_HAND } }, byHand.plan, undefined]);
   await byHand.back({ attribution: 'producer_error', shows: 'state odd' });
   assert.deepEqual([byHand.b.stage, byHand.b.again, byHand.written().length], ['writing', undefined, 1]);
+});
+
+// From the second review of 3.46.0 (2026-12-25), on a defect of a delivered compile that somebody had closed: behind the one new run the case was out for used up rounds, or went to a writer, and his words were gone.
+test('a closing by hand stands with its words where the new run shows too little, whatever rounds are left, behind a rework as well as a renewal; so it does where the device had done it twice and does not do it again', async () => {
+  for (const device_rounds of [1, 3]) for (const [run, why] of [[{ in_force: null }, 'nothing shows the function at work'], [{ noted: false }, 'no analysis'], [{ attribution: 'transient', shows: 'state odd' }, 'something outside the device'], [{ silent: true }, 'no conclusion']] as Array<[RanOnce, string]>) for (const by of ['rework', 'renewal']) {
+    const { b, back, state, t, written } = await closedCase([OLD], BY_HAND, { device_rounds });
+    for (let n = 1; b.again !== undefined && n < 9; n++) if (by === 'rework') await back(run); else { await comesBack(state, state.cases.filter((c) => c.stage === 'ready' && c.passed_in === undefined).map((c): [CaseState, RanOnce] => { c.prior ??= []; return [c, c === b ? run : { passes: true }]; })); await renew(state, writtenOpen(state), {}, gates(t.run)); }
+    assert.deepEqual([b.stage, b.excluded, b.again, b.device_defect?.in_force, written()], ['excluded', BY_HAND, undefined, undefined, []], `${why}, ${device_rounds} rounds used, ${by}`);
+  }
+  // One failure with passes behind it is a pass, and two are not.
+  for (const [runs, stage] of [[[OLD], 'ready'], [[OLD, OLD], 'excluded']] as Array<[RanOnce[], string]>) {
+    const { b, back, written } = await closedCase(runs, BY_HAND, { device_rounds: 1 });
+    for (let n = 1; b.again !== undefined && n < 9; n++) await back({ passes: true });
+    assert.deepEqual([b.stage, b.excluded, b.device_defect?.runs, b.device_defect?.failed, written()], stage === 'ready' ? ['ready', undefined, undefined, undefined, []] : ['excluded', BY_HAND, 5, 2, []]);
+  }
 });
 
 test('what somebody closed as a defect with its rounds used up is run again for what that shows, and stays as he closed it where the runs do not settle it, with their number and without a writer', async () => {
@@ -5264,23 +5279,25 @@ test('a closing as not supported stands through a renewal where what is on recor
   }
 });
 
-// 25344 on 2026-12-25: the later plans of five cases had gone around what the device failed at, and somebody closed the cases. A renewal brought them back with those plans, which would have passed again.
-test('a case that somebody closed although its later plan had passed comes back with the plan that failed, whatever the words of the closing are, and without a writer where its rounds are used up', async () => {
+// 25344 on 2026-12-25: the later plans of five cases had gone around what the device failed at, and somebody closed the cases. A renewal brought them back with those plans, which would have passed again. The second review of 3.46.0 found a case
+// closed for another reason than the one for which its older plan had failed.
+test('where a case has gone to the devices with another plan since its last failure the closing stands and nothing runs, whatever its words are; a decision of the user brings the case back, and so does taking the plan out of its folder', async () => {
   const words = '测试执行 3 轮未通过（最后一轮判定：未通过）；后来通过的那一份没有测到这一点', LATER: RanOnce = { sends: 'widget cache on', passes: true };
-  const one = await closedCase([OLD, OLD, LATER], words, { gave_up: words, device_rounds: 3 }), failed = readFileSync(join('round-2', 'plans-1', '01.json'), 'utf8');
-  assert.deepEqual([one.b.stage, one.b.again, one.planOf(), one.written(), one.step.runs_again], ['ready', { closed: { why: usedUp(words), gave_up: usedUp(words) }, spent: usedUp(words) }, failed, [], someOf(1)]);
-  await one.back({});
-  assert.deepEqual([one.b.excluded, one.b.device_defect?.runs, one.b.device_defect?.failed, one.written()], [CLOSING.device_defect, 3, 3, []]);
-  const other = await closedCase([OLD, LATER], words, { gave_up: words, device_rounds: 3 });
-  await other.back({ attribution: 'producer_error', shows: 'state odd' });
-  assert.deepEqual([other.b.stage, other.b.excluded, other.b.gave_up, other.written()], ['excluded', usedUp(words), usedUp(words), []], 'and the report has it among those without a solution, also when the rounds are counted anew');
-  // Two more of them: the user had decided that the plan does not count, and no failure was one of the device. There is no plan to run, and the closing stands through one renewal after the other.
+  // Whoever closed it knew of the later plan, and what he found can be something else than what the older one failed at.
+  for (const [closing, more, why] of [[words, { gave_up: words, device_rounds: 3 }, usedUp(words)], [BY_HAND, { device_rounds: 3 }, BY_HAND], [BY_HAND, { device_rounds: 1 }, BY_HAND]] as const) {
+    const one = await closedCase([OLD, OLD, LATER], closing, more);
+    for (const step of [one.step, cameOf(await renew(one.state, writtenOpen(one.state), {}, gates(one.t.run)))]) assert.deepEqual([one.b.stage, one.b.excluded, one.b.again, one.written(), step.runs_again], ['excluded', why, undefined, [], undefined]);
+  }
+  // The very plan that had failed passed later: it is the one that the closing speaks of.
+  const same = await closedCase([OLD, { passes: true }], BY_HAND, { device_rounds: 3 });
+  assert.deepEqual([same.b.stage, same.b.again, same.planOf()], ['ready', { closed: { why: BY_HAND }, spent: BY_HAND }, same.plan]);
+  // The user had decided that the later plan does not count, and no failure was one of the device.
   const held = await closedCase([{ attribution: 'producer_error' }, LATER], words, { gave_up: words, device_rounds: 3 });
   for (const step of [held.step, cameOf(await renew(held.state, writtenOpen(held.state), {}, gates(held.t.run)))]) assert.deepEqual([held.b.stage, held.b.excluded, held.b.gave_up, held.b.again, held.written(), step.runs_again, step.closing_stands], ['excluded', usedUp(words), usedUp(words), undefined, [], undefined, someOf(1)]);
   await writeFile('scope.md', `# 使用者原话，由主会话记录\n\n## 用例 ${held.b.autoid}\n\n用户决定：再编写一次。\n`);
   await renew(held.state, writtenOpen(held.state), {}, gates(held.t.run));
   assert.notEqual(held.b.stage, 'excluded', 'a decision of the user brings it back');
-  // So does taking the plan out of the folder of the case: nothing is left that could pass again.
+  // Nothing is left then that could pass again.
   const gone = await found([{ attribution: 'producer_error' }, LATER]); Object.assign(gone.b, { stage: 'excluded', excluded: words, gave_up: words, device_rounds: 3 });
   for (const part of ['ready', 'plan']) renameSync(join('cases', '01', part), join('cases', '01', `${part}-before`));
   await renew(gone.state, OPENED, {}, gates(gone.t.run));
@@ -5288,12 +5305,12 @@ test('a case that somebody closed although its later plan had passed comes back 
 });
 
 // Read by the coordinator of 3.46.0 on 2026-12-25: the rounds in which the later plan had run counted as runs of the older one, and it was not sent again after two failures.
-test('the rounds in which a later plan ran are none of the runs of the older one: it is sent until its third failure ends the case', async () => {
-  const LATER: RanOnce = { sends: 'widget cache on', passes: true }, { b, back, written } = await closedCase([OLD, ...Array<RanOnce>(5).fill(LATER)], BY_HAND, { device_rounds: 1 });
+test('the rounds in which another plan ran are none of the runs of this one: it runs again as if they had not been, and its third failure ends the case', async () => {
+  const OTHER: RanOnce = { sends: 'widget cache on', passes: true }, { b, back, written } = await closedCase([OLD, ...Array<RanOnce>(6).fill(OTHER), OLD], BY_HAND, { device_rounds: 1 });
+  await back({ passes: true });
+  assert.deepEqual([b.stage, b.again !== undefined], ['ready', true], 'it went to the devices three times, and the case nine times');
   await back({});
-  assert.deepEqual([b.stage, b.again !== undefined], ['ready', true]);
-  await back({ noted: false });
-  assert.deepEqual([b.excluded, b.device_defect?.runs, b.device_defect?.failed, written()], [CLOSING.device_defect, 3, 3, []]);
+  assert.deepEqual([b.excluded, b.device_defect?.runs, b.device_defect?.failed, written()], [CLOSING.device_defect, 4, 3, []]);
 });
 
 test('where the plan of such a case cannot run the closing stands, nobody writes for it, and the state says what kept it', async () => {
@@ -5344,4 +5361,46 @@ test('a renewal for documents that say the same leaves a plan that runs again as
   await bound(state.plan_dir);
   const step = await renew(state, writtenOpen(state), { documents: true }, gates(same));
   assert.deepEqual([step.kept, b.stage, b.again, state.plan_history!.length], [true, 'ready', {}, 1]);
+});
+
+/** One case alone in its compile, with these runs of it on record. `now`: a writer hands in another plan. */
+async function alone(runs: RanOnce[]) {
+  const { state, t } = await afterDevice(([a]) => [{ item: a, verdict: 'fail' }], { count: 1 }), b = state.cases[0]!;
+  await writeFile('open-compile.json', JSON.stringify(OPENED));
+  await onRecord(state, b, runs);
+  for (const dir of ['ready', 'plan']) await writeFile(join('cases', '00', dir, '00.json'), readFileSync(join('plans-1', '00.json'), 'utf8'));
+  return {
+    state, t, b, back: async (run: RanOnce) => rework(state, ...await comesBack(state, [[b, run]]), gates(t.run)),
+    now: async (sends: string) => { const plan = readFileSync(join('cases', '00', 'ready', '00.json'), 'utf8').replace(/widget [^"]*/, sends); for (const dir of ['ready', 'plan']) await writeFile(join('cases', '00', dir, '00.json'), plan); b.stage = 'ready'; },
+    at: async () => { await writeFile('pipeline.json', JSON.stringify(state)); return (await positionOf({ state: 'pipeline.json', open: state.open ?? 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run' }, {})).state!; },
+  };
+}
+// From the third review of 3.46.0 (2026-12-25): the mark stayed with the case. Position said that a run was still due, the rework that all had passed, and no launch came to an end; without a verdict one plan went to the devices more than a hundred times.
+test('a plan runs again as it is only for as long as a run of it was laid on the device: another plan of a writer ends that, and a case that has the mark without such a run is one like any other', async () => {
+  const problem = { problems: [{ code: 'synthetic_rule', pointer: '/steps/0', message: 'synthetic: a rule that is newer than the plan' }] };
+  const { state, t, b, back, now, at } = await alone([{}]);
+  await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  assert.deepEqual([b.stage, b.again], ['ready', {}]);
+  await renew(state, writtenOpen(state), {}, gates(checkedAgain(t.run, (plan) => (/widget on"/.test(plan) ? problem : undefined))));
+  assert.deepEqual([b.stage, b.again], ['writing', undefined], 'the checks of a newer pack refuse the plan');
+  await now('widget cache on'); await back({ passes: true });
+  const { returns, counts } = await at();
+  assert.deepEqual([b.stage, b.again, returns.all_passed, counts.runs_again], ['ready', undefined, true, undefined]);
+  // As a state of before can have it.
+  const lone = await alone([{ attribution: 'producer_error' }]); lone.b.again = {};
+  await renew(lone.state, OPENED, {}, gates(lone.t.run));
+  if (lone.b.stage !== 'ready') await lone.now('widget cache on');
+  lone.b.again = {}; await lone.back({ passes: true });
+  assert.deepEqual([lone.b.stage, lone.b.again, (await lone.at()).returns.all_passed], ['ready', undefined, true]);
+});
+
+test('the runs of a plan before do not decide on the one that a case has now: the first run of a plan written by a decision of the user comes to no verdict, and no defect ends the case', async () => {
+  const { state, t, b, back, now } = await alone([{}, {}, {}]);
+  await writeFile('scope.md', `# 使用者原话，由主会话记录\n\n## 用例 ${b.autoid}\n\n用户决定：间隔改用 60。\n`);
+  await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
+  assert.deepEqual([b.stage, b.told], ['writing', ['用户决定：间隔改用 60。']]);
+  await now('widget second plan');
+  assert.equal((await askPlanFaults(state, t.run)).length, 0, 'nobody is asked of the plan before');
+  await back({ silent: true });
+  assert.deepEqual([b.excluded, b.device_defect, readFileSync(join('cases', '00', 'ready', '00.json'), 'utf8').includes('widget second plan')], [undefined, undefined, true]);
 });

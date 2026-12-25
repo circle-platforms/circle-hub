@@ -56,12 +56,12 @@ export const findingOf = (note: CaseNote | undefined): DefectCandidate | undefin
 /** A finding with all three quotes. Without the one that shows the function at work, the output can be that of a plan that never got so far. */
 export const holds = (finding: DefectCandidate | undefined): finding is DefectCandidate & { in_force: string } => typeof finding?.in_force === 'string';
 /** Whether an analysis says that the device did what it was told. */
-const laidElsewhere = (note: CaseNote | undefined): boolean => note?.attribution === 'producer_error' || note?.attribution === 'author_input';
+export const laidElsewhere = (note: CaseNote | undefined): boolean => note?.attribution === 'producer_error' || note?.attribution === 'author_input';
 
 const WEEKDAY = /\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\b,?/g, MONTH = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*';
 /** What changes in an output from run to run without saying anything of it: dates and times, how long something took, ids and ports. */
 const PASSING: readonly RegExp[] = [WEEKDAY, new RegExp(`\\b${MONTH}\\.? +\\d{1,2}\\b|\\b\\d{1,2}[ -]${MONTH}\\b`, 'g'), /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/g, /\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\b/g,
-  /\b\d+(?:\.\d+)?\s?(?:ns|us|ms|msecs?|s|secs?|seconds?|mins?|minutes?)\b/gi, /\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b/gi, /\d{4,}/g];
+  /\b\d+(?:\.\d+)?\s?(?:\((?:ns|us|ms|msecs?|s|secs?|seconds?|mins?|minutes?)\)|(?:ns|us|ms|msecs?|s|secs?|seconds?|mins?|minutes?)\b)/gi, /\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b/gi, /\d{4,}/g];
 const lasting = (line: string): string => PASSING.reduce((text, one) => text.replace(one, '#'), lineSaid(line)).replace(/\s+/g, ' ').trim();
 /** Whether every line of a quote stands in an output, but for what changes from run to run. False where nothing of the quote can be compared. */
 export function standsIn(quote: string, output: readonly string[]): boolean {
@@ -85,15 +85,17 @@ interface Seen { run: Run; note?: CaseNote; at: Map<string, Failure> | null }
 const ofDevice = (quote: string): string => { const printed = printedLines('log.txt', quote); return quote.split(/\r\n|\n|\r/).filter((_, n) => printed[n]).join('\n'); };
 /** The checks that a finding speaks of: those of its run that were given the lines it quotes as the answer of the device, or all that failed where none was. */
 const checksOf = ({ run, at }: Seen, { actual }: Pick<DefectCandidate, 'actual'>): string[] => { const lines = run.log.split(/\r\n|\n|\r/), given = [...at!].filter(([, one]) => one.lines[0] !== undefined && standsIn(ofDevice(actual), searchedText(lines, one.lines[0]))); return (given.length ? given : [...at!]).map(([check]) => check); };
+/** Whether one of these checks was given in a run what a finding quotes as the answer of the device. */
+const givenAgain = ({ run, at }: Seen, { actual }: Pick<DefectCandidate, 'actual'>, checks: readonly string[]): boolean => { const lines = run.log.split(/\r\n|\n|\r/); return checks.some((check) => { const one = at?.get(check); return one?.lines[0] !== undefined && standsIn(ofDevice(actual), searchedText(lines, one.lines[0])); }); };
 /** Whether a run failed as one with a finding did: the same check was given the same lines, and the device printed again what shows the function at work. */
-function failedSo({ run, at }: Seen, { actual, in_force }: DefectCandidate & { in_force: string }, checks: readonly string[]): boolean {
-  const lines = run.log.split(/\r\n|\n|\r/), printed = printedLines('log.txt', run.log);
-  return checks.some((check) => { const one = at?.get(check); return one?.lines[0] !== undefined && standsIn(ofDevice(actual), searchedText(lines, one.lines[0])); }) && standsIn(in_force, lines.filter((_, n) => printed[n]));
+function failedSo(seen: Seen, finding: DefectCandidate & { in_force: string }, checks: readonly string[]): boolean {
+  const printed = printedLines('log.txt', seen.run.log);
+  return givenAgain(seen, finding, checks) && standsIn(finding.in_force, seen.run.log.split(/\r\n|\n|\r/).filter((_, n) => printed[n]));
 }
 
 /**
  * What the runs of a plan say. `defect`: what was found, with the check that failed most often, and `complete` where a finding there has all three quotes. `failures`: how many runs failed at all. `outside`: one of the failures at that check came
- * in no run for delivery. `behind`: how many runs count since the first of them, or since the last where all came in runs for delivery, for each of those starts the runs again. `sent`: how often the plan went to the devices since the first of them,
+ * in no run for delivery. `behind`: how many runs count since the first of them, or since the last where all came in runs for delivery, for each of those starts the runs again. `sent`: how often the plan went to the devices since the first finding on it, at whatever check,
  * also where that says nothing. `last`: what the newest run says.
  */
 export interface Count { defect: DeviceDefect; complete: boolean; outside: boolean; failures: number; behind: number; sent: number; passed?: Run; work: string; last: 'passed' | 'failed' | 'left_out' | 'elsewhere' }
@@ -109,7 +111,8 @@ export async function countOf(state: State, c: Case, of?: string): Promise<Count
     if (one.run.passed) return 'passed';
     if (one.at === null) return 'left_out';
     if (one.note === undefined || holds(findingOf(one.note)) || whole.some(({ finding, checks }) => holds(finding) && failedSo(one, finding, checks))) return 'failed';
-    if (one.note.attribution === 'transient') return 'left_out';
+    // What an earlier version called so is also what a device looks like that does it now and then: three of five such analyses of a delivered compile said just that.
+    if (one.note.attribution === 'transient') return one.run.older && laid.some(({ finding, checks }) => givenAgain(one, finding, checks)) ? 'failed' : 'left_out';
     return !laidElsewhere(one.note) && found.some(({ checks }) => checks.some((check) => one.at!.has(check))) ? 'failed' : 'elsewhere';
   };
   const said = seen.map(says), counts = (from: number): number => said.slice(from).filter((one) => one === 'passed' || one === 'failed').length, at = (check: string): number[] => said.flatMap((one, n) => (one === 'failed' && seen[n]!.at!.has(check) ? [n] : []));
@@ -118,7 +121,7 @@ export async function countOf(state: State, c: Case, of?: string): Promise<Count
   const failed = at(check), outside = failed.some((one) => !seen[one]!.run.delivery), first = laid.find((one) => one.checks.includes(check))!.n, passed = seen.filter((_, one) => said[one] === 'passed'), { returns, plan } = seen[n]!.run, told = counts(0), all = await sentSince(state, c, undefined, work!);
   return {
     defect: { expected: finding.expected, actual: finding.actual, ...(holds(finding) ? { in_force: finding.in_force } : {}), repro: finding.repro, runs: told, failed: failed.length, ...(all > told ? { runs_in_all: all } : {}), returns, plan },
-    complete: holds(finding), outside, failures: said.filter((one) => one === 'failed').length, behind: counts((outside ? first : failed.at(-1) ?? first) + 1), sent: await sentSince(state, c, seen[first]!.run.round, work!), ...(passed.length ? { passed: passed.at(-1)!.run } : {}), work: work!, last: said.at(-1)!,
+    complete: holds(finding), outside, failures: said.filter((one) => one === 'failed').length, behind: counts((outside ? first : failed.at(-1) ?? first) + 1), sent: await sentSince(state, c, seen[laid[0]!.n]!.run.round, work!), ...(passed.length ? { passed: passed.at(-1)!.run } : {}), work: work!, last: said.at(-1)!,
   };
 }
 /**
@@ -126,13 +129,14 @@ export async function countOf(state: State, c: Case, of?: string): Promise<Count
  * other, as before there was a finding. That is so where the analysis of the newest run lays it elsewhere, or does not name all three quotes and none before did, and where the runs show neither of the two. Failures that came in runs for delivery alone
  * show no defect, however many there are: what another case left behind can have caused them.
  */
-export function nextOf({ defect, complete, outside, failures, behind, sent, passed, last }: Count): 'again' | 'defect' | 'passed' | 'as_ever' {
+export function nextOf({ defect, complete, outside, behind, sent, passed, last }: Count): 'again' | 'defect' | 'passed' | 'as_ever' {
   if (last === 'elsewhere' || last === 'failed' && !complete) return 'as_ever';
   const shown = complete && outside;
   if (shown && defect.failed >= DEFECT_FAILURES) return 'defect';
   if (behind < RUNS_BEHIND && sent + 1 < RUNS_IN_ALL) return 'again';
   if (shown && defect.failed > 1) return 'defect';
-  return passed && failures === defect.failed && (failures === 1 || behind >= RUNS_BEHIND) ? 'passed' : 'as_ever';
+  // No check failed twice, or nothing shows that the device was at fault where one did. The passes count then, also where two checks failed once each.
+  return passed && last !== 'failed' && (defect.failed === 1 || behind >= RUNS_BEHIND) ? 'passed' : 'as_ever';
 }
 /** Whether the program can say of a failed run what it says of the device without an analysis: the plan failed before with a finding, and failed so again. */
 export async function failedAgain(state: State, c: Case, returns: string): Promise<boolean> {

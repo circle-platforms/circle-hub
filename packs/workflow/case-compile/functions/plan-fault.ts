@@ -70,7 +70,7 @@ export const faultSaid = async (c: Case, work: string): Promise<PlanFault | unde
 const strings = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(strings) : isRecord(value) ? Object.values(value).flatMap(strings) : []);
 /** A line as it stands in a plan or an output, without what the task shows before it: its number there, the name and the second of a step and its call, and the words around what a check looks for. */
 function bare(line: string): { text: string; check?: true } {
-  const said = line.trim().replace(/^`+|`+$/g, '').replace(/^\d+\s*[|:\t]\s?/, '').replace(/^(?:step )?\S+\s+(?:\d+ s\s+)?(?=[A-Za-z]\w*\.\w+: )/, '').replace(/^[A-Za-z]\w*\.\w+: /, ''), check = /^(?:- )?(?:step \S+?,? )?(?:check )?(?:absence of )?("(?:[^"\\]|\\.)*")/.exec(said);
+  const said = line.trim().replace(/^`+|`+$/g, '').replace(/^\d+\s*[|:\t]\s?/, '').replace(/^(?:step )?\S+\s+(?:\d+ s\s+)?(?=[A-Za-z][\w-]*\.\w+: )/, '').replace(/^[A-Za-z][\w-]*\.\w+: /, ''), check = /^(?:- )?(?:step \S+?,? )?(?:check )?(?:absence of )?("(?:[^"\\]|\\.)*")/.exec(said);
   if (check) try { return { text: oneLine(String(JSON.parse(check[1]!))), check: true }; } catch { /* It is no check, and stands as it is. */ }
   return { text: oneLine(said) };
 }
