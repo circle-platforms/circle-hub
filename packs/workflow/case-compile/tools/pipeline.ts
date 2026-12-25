@@ -2171,7 +2171,7 @@ async function waitsForWhole(state: PipelineState): Promise<void> {
   if (!due.length || !others.length || state.cases.some((c) => roundLeft(c) || c.next_round && !due.includes(c))) return;
   const back = await lastRun(state);
   const ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map();
-  if (wholeNext(state, others) ? passesOf(others, ran).size < others.length : (await settled(others, ran)).again.length > 0) return;
+  if (wholeNext(state, others) ? passesOf(others, ran).size < others.length : (await settled(state, others, ran)).again.length > 0) return;
   for (const c of due) { c.waits_to_end = true; delete c.next_round; }
 }
 /** Whether a case that stopped is written again in the next round. Taken by a filter of all the cases. */
@@ -2256,15 +2256,16 @@ async function verdictsOf(returnsDir: string): Promise<Map<string, string>> {
  * passed with exactly the cases the batch still has is what is delivered: another run of it could only take from it (6 of 153 plans that had passed did not when
  * they ran again). `ran` is the run that has just come back.
  */
-async function settled(cases: readonly CaseState[], ran: Ran): Promise<{ whole: Map<CaseState, string>; again: CaseState[] }> {
+async function settled(state: PipelineState, cases: readonly CaseState[], ran: Ran): Promise<{ whole: Map<CaseState, string>; again: CaseState[] }> {
   // A workbook that passed before a renewal was made by the pack before.
   const passedIn = (c: CaseState): string | undefined => { const found = ran.get(c.autoid); return found ? (found.row.verdict === 'pass' ? found.dir : undefined) : c.passed_before === undefined ? c.passed_in : undefined; };
-  const whole = new Map<CaseState, string>();
+  // Nor is one delivered of which a case has run since and did not pass there (`holds` in functions/delivery.ts): a plan that ran again as it is can count as passed behind a run that says nothing.
+  const whole = new Map<CaseState, string>(), newest = once(() => newestVerdicts(process.cwd(), roundDirectories(state), state.plan_dir, state.whole_aside)), since = async (c: CaseState): Promise<boolean> => !ran.has(c.autoid) && ((await newest()).get(c.autoid)?.verdict ?? 'pass') !== 'pass';
   for (const batch of Map.groupBy(cases, (c) => c.part ?? c.batch).values()) {
     const [dir, ...others] = new Set(batch.map(passedIn));
     if (dir === undefined || others.length) continue;
     const verdicts = await verdictsOf(dir);
-    if (verdicts.size === batch.length && batch.every((c) => verdicts.get(c.autoid) === 'pass')) for (const c of batch) whole.set(c, dir);
+    if (verdicts.size === batch.length && batch.every((c) => verdicts.get(c.autoid) === 'pass') && !(await Promise.all(batch.map(since))).some(Boolean)) for (const c of batch) whole.set(c, dir);
   }
   return { whole, again: cases.filter((c) => !whole.has(c)) };
 }
@@ -2387,7 +2388,7 @@ const wholeUnderWay = (state: PipelineState): WholeRun | undefined => (state.who
 async function openVolume(state: PipelineState, open: Record<string, unknown>, inPlay: CaseState[], out: CaseState[], why: (c: CaseState) => string, g: Gates, done: (message: string) => Reworked, ran: Ran = new Map(), once: readonly CaseState[] = [], previousPlan?: string, anew: Pick<RunKept, 'notesDir' | 'misread'> & { cases: readonly CaseState[]; faults?: ReadonlyMap<CaseState, PlanFault>; said: (c: CaseState, otherwise: string) => Promise<string> } = { cases: [], notesDir: undefined, said: async (_c, otherwise) => otherwise }): Promise<Reworked> {
   const left = inPlay.filter((c) => !out.includes(c));
   if (!left.length) { for (const c of out) exclude(c, why(c)); return done(`共有 ${state.cases.length} 条，全部未通过测试执行，没有可交付的自动化用例`); }
-  const { whole, again: members } = await settled(left, ran);
+  const { whole, again: members } = await settled(state, left, ran);
   const settle = (): void => { for (const c of left) { const dir = whole.get(c); delete c.passed_before; delete c.had_passed; if (dir === undefined) { delete c.passed_in; delete c.whole; } else { c.passed_in = dir; c.whole = true; } } };
   if (!members.length) {
     for (const c of out) exclude(c, why(c));
@@ -2451,7 +2452,7 @@ const COUNTED = ['device_rounds', 'audit_rounds', 'unwritten_rounds'] as const;
  * all the cases that went into it: where one has left, it would be lost although it had passed.
  */
 async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['result']>, why?: NotWhole, ran: Ran = new Map()): Promise<void> {
-  const run = state.whole!, went = state.cases.filter((c) => run.apart[c.k] !== undefined), partOf = (c: CaseState): number => run.apart[c.k]!.part, { whole } = await settled(went.filter((c) => c.stage === 'ready'), ran);
+  const run = state.whole!, went = state.cases.filter((c) => run.apart[c.k] !== undefined), partOf = (c: CaseState): number => run.apart[c.k]!.part, { whole } = await settled(state, went.filter((c) => c.stage === 'ready'), ran);
   const passed = new Set([...whole.keys()].map(partOf).filter((part) => went.every((c) => partOf(c) !== part || whole.has(c))));
   for (const [c, dir] of whole) { c.passed_in = dir; c.whole = true; }
   for (const c of went) {
@@ -2503,7 +2504,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   if (state.whole) throw new CallFailure('invalid_parameters', '全部用例的整份执行已经开始过', '按 pipeline.ts position 给出的下一步做');
   const ready = state.cases.filter((c) => c.stage === 'ready'), busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${listed(busy)}）；等它们结束再整份执行`, '等待所有条目走完流水线后再试');
-  const back = await lastRun(state), ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map(), passes = passesOf(ready, ran), { whole } = await settled(ready, ran), failing = ready.filter((c) => !passes.has(c));
+  const back = await lastRun(state), ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map(), passes = passesOf(ready, ran), { whole } = await settled(state, ready, ran), failing = ready.filter((c) => !passes.has(c));
   if (failing.length) throw new CallFailure('invalid_parameters', `还有 ${failing.length} 条没有执行通过（${listed(failing)}）；全部通过以后再合在一起执行`, '按 pipeline.ts position 给出的下一步做');
   // Nothing has come of the cases that were at work again since the devices ran the others together and it was given up: it would begin with the same plans.
   const earlier = state.whole_before;
@@ -2859,7 +2860,7 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
       return done(`交付用的自动化用例 Excel 整份测试执行正确：${here.length} 条在同一次测试执行里逐条正确${elsewhere ? `，${elsewhere} 条沿用此前整份通过的那次` : ''}${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : ''}`);
     }
     if (state.volume.n >= MAX_VOLUMES) {
-      const kept = (await settled(inPlay.filter((c) => !outAll.includes(c)), ran)).whole.size;
+      const kept = (await settled(state, inPlay.filter((c) => !outAll.includes(c)), ran)).whole.size;
       for (const c of defects) exclude(c, CLOSING.device_defect);
       state.volume.result = 'failed';
       return done(`第 ${state.volume.n} 次交付用的测试执行仍有 ${outAll.length} 条没有通过（${outAll.map((c) => c.k).join('、')}），测试执行到此为止：${kept ? `${kept} 条所在的自动化用例 Excel 已经整份通过，照常交付` : '没有整份检查正确的交付用自动化用例 Excel'}`);
@@ -2978,7 +2979,7 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const back = await lastRun(state), ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map();
   // Of a plan that runs again as it is a pass is not the end: what came of it waits for the end of the round like a failure.
   const counted = here.filter((c) => c.again !== undefined && ran.has(c.autoid));
-  const passedNow = state.volume ? (await settled(here, ran)).whole : new Map(here.filter((c) => !counted.includes(c)).flatMap((c) => { const found = ran.get(c.autoid), dir = found ? (found.row.verdict === 'pass' ? found.dir : undefined) : c.passed_before; return dir === undefined ? [] : [[c, dir] as const]; }));
+  const passedNow = state.volume ? (await settled(state, here, ran)).whole : new Map(here.filter((c) => !counted.includes(c)).flatMap((c) => { const found = ran.get(c.autoid), dir = found ? (found.row.verdict === 'pass' ? found.dir : undefined) : c.passed_before; return dir === undefined ? [] : [[c, dir] as const]; }));
   const before = [...passedNow.keys()].filter((c) => c.passed_before !== undefined).length;
   for (const c of passedNow.keys()) delete c.had_passed;
   // Nor is what failed there sent once more with the plan that failed: on 2026-12-24 two cases of 20756 ran again so, and failed again. It waits for the end of the round.
@@ -3101,7 +3102,7 @@ export async function takeUp(state: PipelineState, open: Record<string, unknown>
   const due = state.cases.filter((c) => c.stage === 'excluded' && (WAITS.has(c.stop_kind) || anew.includes(c))), ready = state.cases.filter((c) => c.stage === 'ready');
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再接着做`, '等待所有条目走完流水线后再试');
-  const back = await lastRun(state), ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map(), { whole, again } = await settled(ready, ran), passes = passesOf(ready, ran);
+  const back = await lastRun(state), ran: Ran = back === null ? new Map() : await rowsOfRound(back.dir) ?? new Map(), { whole, again } = await settled(state, ready, ran), passes = passesOf(ready, ran);
   // Before the run of all cases it is enough that each of the others has passed: that run is to have these as well.
   const left = wholeNext(state, ready) ? ready.filter((c) => !passes.has(c)) : again;
   if (!due.length || left.length) return { ...summary(state, []), kept: true, ...(due.length ? brought('still_waiting', { cases: due.length, others: left.length }) : ruledNow.length ? brought('ruled', { cases: some(ruledNow) }) : brought('none_waiting')) };

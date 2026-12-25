@@ -2858,6 +2858,14 @@ test('a case that had passed and whose failure in a run of all cases is laid on 
   }
 });
 
+// Drawn compile 405 of the tests of 3.47.0: two cases that had passed were ready and not delivered. The compile took the workbook of the pass for delivered, and the delivery leaves out one of which a case has run since without a pass.
+test('a case that counts as passed behind a last run that says nothing is delivered in a workbook that ran after it', async () => {
+  const w: World = await atPlace((nth) => nth === 1, { batchSize: 1, whole: (batches) => ({ workbooks: batches.map((one) => ({ batches: [one], seconds: 1200 })), apart: { rows: true } }), unproven: (run) => run > 4 && run < 11 }), done = await w.run(startArgs()), ran = workbooks(w);
+  assert.deepEqual([done.status, caseOf(1).stage, ran.slice(0, 4), ran.at(-1)], ['done', 'ready', ['0', '1', '2', '1'], '1'], ran.join(' ') + ' ' + String(done.reason ?? ''));
+  const newest = readdirSync('.', { recursive: true }).map(String).filter((file) => /returns-\d+(-b\d+)?\/index\.json$/.test(file)).map((file) => readJson(file)).find((index) => index.run === [...w.merges.keys()].at(-1));
+  assert.deepEqual(newest.jobs[0].rows.map((row: { item: string; verdict: string }) => [row.item, row.verdict]), [[autoidOf(1), 'pass']], 'and nothing of it has run since');
+});
+
 test('a failure that the analysis lays on the device sends the same plan out again without a writer: with the third at the check the case is a defect of the device, and where the four runs behind it pass it has passed', async () => {
   const w = await atPlace(() => true), done = await w.run(startArgs()), at = (words: string): number => w.logs.findIndex((line) => line.includes(words));
   assertMatchesWorkflowCommands(w.commands);
