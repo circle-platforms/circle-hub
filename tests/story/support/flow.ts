@@ -484,7 +484,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       return { judged: '无结论：设备上这一条的健康检查间隔没有生效（模型的判断，未经确认）', cause: '设备输出里没有看到间隔生效', root_cause: '合成的间隔要重启组件后才生效。', remedy: '由编写模型改写自动化用例后重新上机', evidence: { excerpt: 'log', from_line: at + 1, to_line: at + 1 } };
     }
     // Whether the plan of a case has a fault of its own is asked before the case ends as a defect of the device.
-    if (kind === '复查') {
+    if (kind === '复核') {
       const { autoid } = caseOf(k);
       return options.defect?.[autoid] === 'fault' ? { step: '1', lines: [SAID(autoid)], why: 'The interval that the component had before is still set when step 1 sends the new one.', root_cause: '设置新的间隔以前没有删掉旧的。' }
         : { step: null, lines: [], why: 'The author asks for the interval to take effect, and the component is running.', root_cause: '' };
