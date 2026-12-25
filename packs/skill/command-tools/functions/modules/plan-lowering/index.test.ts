@@ -981,6 +981,32 @@ test('subnet takes the address of the device on the named subnet, and one withou
   refused(loweredLine({ anchor: { ...dut, subnet: '192.0.2.0/26' }, server: { ...server, same_subnet_as: 'anchor' } }, ctx()));
 });
 
+// Two floating groups of one plan got one address on 2026-12-26, and the check called the plan right.
+test('each binding of the role leased_ip has an address of its own, in the order of the keys, and one that a subnet has to serve comes before one that may have any', () => {
+  const held = (...addresses: string[]): PlanLoweringContext => ({ ...withRouter([]), now: '2026-01-01T00:00:00.000Z', leases: addresses.map((address) => ({ key: `bed/bed-a/ip/${address}`, until: null, mine: true })) });
+  const free = { role: 'leased_ip', family: 'ipv4' }, dut = { role: 'dut_interface', family: 'ipv4', device: 'dut0' }, near = '192.0.2.0/26', two = 'echo ${addr:a} ${addr:b}';
+  assert.equal(lineOf(loweredLine({ b: free, a: free }, held('192.0.2.13', '192.0.2.12'), two)), 'echo 192.0.2.12 192.0.2.13');
+  assert.equal(lineOf(loweredLine({ a: free, b: { ...free, subnet: near } }, held('192.0.2.12', '192.0.2.73'), two)), 'echo 192.0.2.73 192.0.2.12', 'the one address of a subnet goes to the binding that names it');
+  assert.equal(lineOf(loweredLine({ a: free, b: { ...free, same_subnet_as: 'c' }, c: { ...dut, subnet: near } }, held('192.0.2.12', '192.0.2.73'), two)), 'echo 192.0.2.73 192.0.2.12', 'and to the one that shares it with another binding');
+  // The first subnet of the device has one address, and the two groups need two.
+  for (const [a, b, vip] of [[{ ...free, same_subnet_as: 'vip' }, { ...free, same_subnet_as: 'vip' }, dut], [{ ...free, same_subnet_as: 'b' }, free, { ...dut, same_subnet_as: 'a' }]])
+    assert.equal(lineOf(loweredLine({ a, b, vip }, held('192.0.2.12', '192.0.2.73', '192.0.2.75'), `${two} \${addr:vip}`)), 'echo 192.0.2.73 192.0.2.75 192.0.2.74');
+  assert.equal(lineOf(loweredLine({ a: free, b: { role: 'custom', family: 'ipv4', literal: '192.0.2.12' } }, held('192.0.2.12', '192.0.2.13'), two)), 'echo 192.0.2.13 192.0.2.12', 'nor one that the plan names itself');
+});
+
+test('where there are fewer addresses than bindings of the role leased_ip the refusal says how many there are, and on which subnet', () => {
+  const free = { role: 'leased_ip', family: 'ipv4' }, dut = { role: 'dut_interface', family: 'ipv4', device: 'dut0', subnet: '192.0.2.0/26' };
+  const told = (bindings: Record<string, unknown>, ...addresses: string[]) => {
+    const out = loweredLine(bindings, { ...ctx(), now: '2026-01-01T00:00:00.000Z', leases: addresses.map((address) => ({ key: `bed/bed-a/ip/${address}`, until: null, mine: true })) }, 'echo ${addr:a}');
+    return out.ok ? [] : out.problems.map(({ pointer, message }) => [pointer, message]);
+  };
+  const none = 'SOURCE_ABSENT: no available test-environment address for leased_ip/ipv4';
+  assert.deepEqual(told({ a: free }), [['/address_bindings/a', `${none}: this run may use none for virtual services and floating addresses`]]);
+  assert.deepEqual(told({ a: free, b: free, c: free }, '192.0.2.12', '192.0.2.73'), [['/address_bindings/c', `${none}: this run may use 2 for virtual services and floating addresses (192.0.2.12, 192.0.2.73), and other bindings of this plan take them`]]);
+  assert.deepEqual(told({ a: { ...free, same_subnet_as: 'vip' }, b: { ...free, same_subnet_as: 'vip' }, vip: dut }, '192.0.2.12', '192.0.2.73'), [['/address_bindings/b', `${none} (subnet 192.0.2.0/26): this run may use 1 there for virtual services and floating addresses (192.0.2.12), and other bindings of this plan take it`]]);
+  assert.deepEqual(told({ a: { ...free, subnet: '192.0.2.0/26' }, b: { ...free, subnet: '192.0.2.0/26' } }, '192.0.2.12', '192.0.2.73').map(([pointer]) => pointer), ['/address_bindings/b']);
+});
+
 test('same_subnet_as meets a service-qualified backend from either side of the relationship', () => {
   const context = ctx();
   context.bed!.devices.push({ name: 'server1', type: 'server', ipv4: [{ family: 'ipv4', address: '192.0.2.20', value: 0xc0000214n, prefix: 26, subnet: '192.0.2.0/26' }], ipv6: [] });

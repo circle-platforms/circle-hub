@@ -32,7 +32,7 @@ const inventory = (bedId: string, endpoint = ENDPOINT, names = ['lb0', 'client0'
   capabilities: { labels: {}, licenses: [] },
   reserved_ips: [],
 });
-const PROFILE = { schema: 'runtime-profile@1', bed: 'program-bed', device_count: 2, seats: [{ object: 'seat-object', device: 'lb0', ordinal: 0 }], hosts: [{ object: 'host-object', method: 'run', device: 'client0' }] };
+const PROFILE = { schema: 'runtime-profile@1', bed: 'program-bed', device_count: 2, seats: [{ object: 'seat-object', device: 'lb0', ordinal: 0 }], hosts: [{ object: 'host-object', method: 'run', device: 'client0' }], case_addresses: ['192.0.2.20-192.0.2.21'] };
 const CONTRACT = Buffer.from(JSON.stringify({ schema: 'runner-contract@1' }));
 
 async function world(t: { after(fn: () => unknown): void }) {
@@ -60,7 +60,8 @@ test('an environment that names the address of a registered program is bound to 
   assert.equal(w.scripted.bound.length, 1);
   const bound = w.scripted.bound[0]!;
   assert.deepEqual([bound.environment, bound.program, bound.devices, bound.resources], ['bed-x', 'exe_scripted_program', ['lb0', 'client0'], ['bed/bed-x/lb0', 'bed/bed-x/client0']]);
-  assert.deepEqual(JSON.parse(Buffer.from(bound.documents.profile!).toString()), { ...PROFILE, bed: 'bed-x' }, 'the profile names the environment, and nothing else of it changes');
+  const { case_addresses: _others, ...rules } = PROFILE;
+  assert.deepEqual(JSON.parse(Buffer.from(bound.documents.profile!).toString()), { ...rules, bed: 'bed-x' }, 'the profile names the environment, and has no address that is free in another one');
   assert.deepEqual(Buffer.from(bound.documents.contract!), CONTRACT, 'any other document is copied as it is');
 });
 

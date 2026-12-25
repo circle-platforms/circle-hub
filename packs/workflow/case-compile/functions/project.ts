@@ -11,7 +11,7 @@ import { frozenWorkbook } from './workbook.ts';
 import { parseRuntimeContract } from './runtime-contract.ts';
 import { bookingProblem, parseProfile, templateProblem } from './profile.ts';
 import { executionCriteria } from './runner-version.ts';
-import { serviceFacts } from './bed.ts';
+import { serviceFacts, withCaseAddresses } from './bed.ts';
 import { parseManifest } from './manifest.ts';
 import WORKBOOK_FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
@@ -148,7 +148,7 @@ export function projectItems(input: unknown): unknown {
   let totalBatches = 0;
   // A later model claim cannot change the membership of an already opened recomposition run.
   // Isolate unresolved choices only when this environment actually offers incompatible destinations.
-  const authorized = profileRead.profile.execution_contexts ?? [], criteria = executionCriteria(profileRead.profile), services = serviceFacts(manifestRead.beds.find((bed) => bed.name === profileRead.profile.bed), profileRead.profile.responder_services);
+  const bed = manifestRead.beds.find((one) => one.name === profileRead.profile.bed)!, authorized = profileRead.profile.execution_contexts ?? [], criteria = executionCriteria(profileRead.profile), services = serviceFacts(bed, profileRead.profile.responder_services);
   const alternatives = new Set(authorized.map(s => JSON.stringify([s.segment,s.identity])));
   // The run of a whole compile has its cases in one batch, whatever their number and their identity: the client has seen that one workbook can hold them, and leaves the others out of the run (exclude).
   const together = parameters.whole === true;
@@ -332,7 +332,7 @@ export function projectItems(input: unknown): unknown {
   // The workbook of several cases is judged here, once, against all their plans (functions/workbook.ts), and the check of each case takes the outcome from the run. One case alone can be handed in with a plan that the run does
   // not know, so its check is given the workbook, packed: the Hub refuses an object of more than 8 MiB.
   const criteriaReview = {result:slotOf(inputs,'criteria_review')??null,run:slotOf(inputs,'criteria_review_run')??null}, manifestSha256 = typeof inventorySlot.sha256 === 'string' ? inventorySlot.sha256 : '';
-  const judged = workbook && planSet !== null ? frozenWorkbook(workbook.model, planSet, { contract: contractRead.contract, profile: profileRead.profile, plan_run: String(parameters.plan_run), build: String(context.build), ...(together ? { whole: true as const } : {}) }, { bed_services: manifestRead.beds.find((bed) => bed.name === profileRead.profile.bed)?.services, manifest_sha256: manifestSha256, criteria_review: criteriaReview }) : null;
+  const judged = workbook && planSet !== null ? frozenWorkbook(workbook.model, planSet, { contract: contractRead.contract, profile: profileRead.profile, plan_run: String(parameters.plan_run), build: String(context.build), ...(together ? { whole: true as const } : {}) }, { bed_services: bed.services, manifest_sha256: manifestSha256, criteria_review: criteriaReview }) : null;
   const contents = workbook && judged === null ? packed({ model: compactModel(readWorkbookModel(workbook.model)!) }) : null;
   if (contents && contents.packed.length > WORKBOOK_FORMAT.max_contents_bytes) return refusal('workbook_input', `自动化用例 Excel 连同其中的自动化用例压缩后有 ${contents.packed.length} 字节，超过检查一条用例时能带的 ${WORKBOOK_FORMAT.max_contents_bytes} 字节`, '减少用例内的非必要内容，或把脑图拆成几份分别上传、各开一次运行（也可填 autoid 一次编一条）后重新生成；不能截断模型或拆掉要执行的行', [], '/inputs/workbook');
   const batchSize = DISPATCH.batch_items;
@@ -368,7 +368,7 @@ export function projectItems(input: unknown): unknown {
         workbook: workbook ? { ...(judged ?? { contents }), sha256: workbook.sha256, source: `src:${workbook.sha256}` } : null,
         generation: { plan_run: parameters.plan_run ?? null, build: context.build ?? null, generator: WORKBOOK_FORMAT.generator },
         batches,
-        leases: { now: typeof frozenLeases.now === 'string' ? frozenLeases.now : new Date(0).toISOString(), entries: Array.isArray(frozenLeases.entries) ? frozenLeases.entries : [] },
+        leases: { now: typeof frozenLeases.now === 'string' ? frozenLeases.now : new Date(0).toISOString(), entries: withCaseAddresses(Array.isArray(frozenLeases.entries) ? frozenLeases.entries : [], bed, profileRead.profile) },
         case_rule: rule,
         marked_only: read.marked_only,
         rule_summary: read.rule_summary,

@@ -5,7 +5,7 @@ import FORMAT from '../tables/runtime-profile-format.json' with { type: 'json' }
 import { isRecord } from './text.ts';
 import { runtimeMethod, sourceDocument, type RuntimeContract, type DocumentProblem, type RuntimeEntry, type Problem } from './runtime-contract.ts';
 import { readAuthority } from './typed-contract.ts';
-import { addressKey, type ManifestBed } from './manifest.ts';
+import { addressKey, addressText, inOneSubnet, parseRange, type ManifestBed } from './manifest.ts';
 import type { Refusal } from './generated/skills/command-tools/command-check/grammar.ts';
 import { readManagedSessions, type ManagedSession } from './managed-sessions.ts';
 import { isRepeatMethod } from './repeat-method.ts';
@@ -32,6 +32,8 @@ export interface RuntimeProfile {
   repeats?: AllowedCall[];
   execution_contexts?: ManagedSession[];
   responder_services?: ReadonlyArray<ResponderService>;
+  /** The addresses on the subnets of the devices under test that no machine has and that a case may use for virtual services and floating addresses, one by one. The profile writes them as ranges. */
+  case_addresses?: string[];
   denied?: { device: string[]; host: string[] };
   /** Calls the deployment declares to run once before the first case of every workbook (cleaning the devices): each an allowed
    *  device call on a seat, with the arguments as they are to be written. Absent means none. */
@@ -307,6 +309,21 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
       }
     }
   }
+  const caseAddresses: string[] = [];
+  if (value.case_addresses !== undefined && !Array.isArray(value.case_addresses)) issue('/case_addresses', 'case_addresses 必须是列表，每项写成 "起始地址-结束地址"', 'case_addresses has to be a list of ranges, each with the form "first address-last address"');
+  for (const [i, raw] of (Array.isArray(value.case_addresses) ? value.case_addresses : []).entries()) {
+    const at = `/case_addresses/${i}`, range = parseRange(raw, { chinese: '给用例用的地址段', english: 'range of addresses for the cases' });
+    if ('message' in range) { issue(at, range.message, range.english); continue; }
+    if (!bed) continue;
+    const { family, addresses, text } = range, [first, last] = [addresses[0]!, addresses.at(-1)!];
+    const machine = bed.devices.flatMap((device) => device[family].map((iface) => ({ ...iface, device: device.name }))).find((iface) => iface.value >= first && iface.value <= last);
+    const reserved = bed.reserved.find((one) => one.family === family && one.addresses[0]! <= last && one.addresses.at(-1)! >= first);
+    if (!inOneSubnet(range, bed.devices.filter((device) => device.type === 'load-balancer'))) issue(at, `给用例用的地址段 ${text} 不在被测设备的一个网段里`, `the range of addresses for the cases ${text} does not lie in one subnet of a device under test`);
+    else if (machine) issue(at, `给用例用的地址段 ${text} 里的 ${machine.address} 是 ${machine.device} 的接口地址`, `${machine.address} in the range of addresses for the cases ${text} is an interface address of ${machine.device}`);
+    else if (reserved) issue(at, `给用例用的地址段 ${text} 和清单的保留段 ${reserved.text} 重叠`, `the range of addresses for the cases ${text} overlaps the reserved range ${reserved.text} of the inventory`);
+    else caseAddresses.push(...addresses.map((one) => addressText(family, one)));
+  }
+  if (caseAddresses.length > FORMAT.max_case_addresses) issue('/case_addresses', `给用例用的地址一共有 ${caseAddresses.length} 个，最多 ${FORMAT.max_case_addresses} 个`, `there are ${caseAddresses.length} addresses for the cases, and ${FORMAT.max_case_addresses} is the most`);
   const repeats = allowed.filter((call) => isRepeatMethod(contract, call)), own = <T extends { object: string; method: string }>(rows: T[]): T[] => (repeats.length ? rows.filter((row) => !isRepeatMethod(contract, row)) : rows), sessions = own(contexts);
-  return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(certified ? { certification: runtime.certification as Certification } : {}), ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, ...(value.job_seconds === undefined ? {} : { job_seconds: value.job_seconds as number }), runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed: own(allowed), ...(repeats.length ? { repeats } : {}), ...(sessions.length ? { execution_contexts: sessions } : {}), ...(responderServices.length ? { responder_services: responderServices } : {}), ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
+  return problems.length ? { ok: false, problems } : { ok: true, profile: { ...(certified ? { certification: runtime.certification as Certification } : {}), ...(value.block_model!==undefined?{block_model:value.block_model===true}:{}),synthetic: value.synthetic === true, max_wait_seconds: hasWait ? value.max_wait_seconds as number : null, ...(value.job_seconds === undefined ? {} : { job_seconds: value.job_seconds as number }), runtimeVersion: contract.runtimeVersion, digest: contract.pinned.identity, bed: String(value.bed), device_count: value.device_count as number, fold_newlines, workbook: workbook as unknown as RuntimeProfile['workbook'], seats, hosts, allowed: own(allowed), ...(repeats.length ? { repeats } : {}), ...(sessions.length ? { execution_contexts: sessions } : {}), ...(responderServices.length ? { responder_services: responderServices } : {}), ...(caseAddresses.length ? { case_addresses: [...new Set(caseAddresses)] } : {}), ...(preparation.length ? { preparation } : {}), ...(Array.isArray(value.trigger_types) ? { trigger_types: value.trigger_types as string[] } : {}) } };
 }

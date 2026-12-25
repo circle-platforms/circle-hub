@@ -1,7 +1,7 @@
 import { executionCriteria, observationFor, unboundOriginals } from './runner-version.ts';
 import { requiredContext } from './managed-sessions.ts';
 import {recompositionGaps} from './recomposition.ts';
-import {PLAN_DATA,refusalEnglish,refusalText} from './refusal-form.ts';
+import {listed,listedEnglish,PLAN_DATA,refusalEnglish,refusalText} from './refusal-form.ts';
 import {checkBlockExpected} from './block-expected.ts';
 import type {Told} from './block-checks.ts';
 import {commandEchoIsolated,timesInCommand} from './block-runtime.ts';
@@ -25,8 +25,8 @@ import { gOptions } from './generate.ts';
 import { isRecord, markers, readObjectByRef, type Outcome, opened } from './text.ts';
 import { parseRuntimeContract, runtimeMethod, type ParsedRuntimeContract, type RuntimeContract } from './runtime-contract.ts';
 import { parseProfile, allowedCall, type ParsedProfile, type RuntimeProfile } from './profile.ts';
-import { parseManifest, addressKey, type ManifestBed, type ParsedManifest } from './manifest.ts';
-import { hostReaches, inBlindSegment, interfacesOf, namesBedNetwork, readAddress, serviceFacts, triggerTypesOf, type LeaseRow } from './bed.ts';
+import { parseManifest, addressKey, addressRanges, type ManifestBed, type ParsedManifest } from './manifest.ts';
+import { bedFacts, hostReaches, inBlindSegment, interfacesOf, namesBedNetwork, readAddress, serviceFacts, triggerTypesOf, type LeaseRow } from './bed.ts';
 import { readSlots, type PlanSlots } from './slots.ts';
 import { bindArguments, hasBalancedCommandText, hasSingleLineValue, hostProgramLine } from './binding.ts';
 import { readonlyLinuxRefusal } from './readonly-linux.ts';
@@ -198,7 +198,13 @@ function contractShape(s: CheckSubject): Outcome[] {
   return out.length ? out : [support(s, `${read.slots.steps.length} 步调用符合启用的执行器规则，${read.slots.steps.some(cellInput)?'参数角色、签名和单格回填格式已检查；单格实际值在测试执行时取得':'参数角色、签名和值规则均已检查'}${runnerCleanupText(s.contract!, covered)}${destructiveText(s.contract!)}`, { runtime_version: s.contract!.runtimeVersion, contract_sha256: s.contract!.pinned.identity, ...(cleanup && covered.length ? { runner_cleanup: { source: cleanup.source, sha256: cleanup.sha256, pinned: cleanup.pinned, ...(cleanup.order ? { order: cleanup.order } : {}), covered } } : {}) })];
 }
 const ONE_TO_ONE = 'a replacement has to map one address to one address of the same declared family, by their numeric values';
-const UNREACHABLE = 'the environment cannot be reached, and this workbook will not run its test.', OFF_BED = 'The address is on the segment of no device interface and is not leased in this lineage', BLIND = 'The address is on a blind segment, one without a trigger device';
+const UNREACHABLE = 'the environment cannot be reached, and this workbook will not run its test.', BLIND = 'The address is on a blind segment, one without a trigger device';
+/** The two texts on an address that nobody has. unwritten: it is not the author's either. */
+function unownedAddress(s: CheckSubject, bed: ManifestBed, address: string, unwritten: boolean): [statement: string, english: string] {
+  const own = addressRanges(bedFacts(bed, undefined, { entries: s.leases, now: s.now }).segments.flatMap((segment) => segment.case_addresses ?? [])), some = own.length > 0, registered = s.profile!.case_addresses !== undefined;
+  return [`测试环境里没有机器使用地址 ${address}，它不是本次运行可以给虚拟服务和浮动 IP 用的地址（${some ? listed(own) : registered ? '测试环境登记的这些地址本次运行都不能用' : '测试环境没有登记这样的地址'}）${unwritten ? '，也不是作者在步骤或预期结果里写的地址（作者写的地址照原值保留并披露，只拒自动化用例自己改出来的）' : ''}。下一步：换用${some ? '这些地址中的一个，或者' : ''}被测设备在有触发设备的网段上的接口地址`,
+    `No machine of the environment has the address ${address}, ${unwritten ? '' : 'and '}it is none of those that this run may use for virtual services and floating addresses (${some ? listedEnglish(own) : registered ? 'none of those that the environment registers is free for this run' : 'the environment registers none'})${unwritten ? ', and the author did not write it in the steps or the expected results (an address that the author wrote is kept as it is and disclosed; only one that the plan made is refused)' : ''}. Next: use ${some ? 'one of those addresses, or ' : ''}an interface address of a device under test on a segment that has a trigger device`];
+}
 function useMeasured(slots: PlanSlots, row: { slot: string; to: string }): boolean {
   return parameterConfirms(slots, row.slot, row.to);
 }
@@ -239,7 +245,7 @@ function plannedAddresses(s: CheckSubject): Outcome[] {
     const source=addressKey(fromText),target=addressKey(toText);
     if(!source||!target||source.split(':')[0]!==target.split(':')[0]){out.push(refute(s,'replacement_invalid','替换必须是同一声明地址族的一一对应数值映射',ONE_TO_ONE,at));return;}
     if(!sourceValues.has(source)){const told=replacementSourceRefusal({replacement:{case:fromText,bed:toText},index:0,allowed:allowedSources(),record,catalog:s.command_catalog,place});out.push(refute(s,'replacement_invalid',told.message,told.english,at));}
-    if(readAddress(bed,s.leases,s.now,toText).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会执行测试。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',`${UNREACHABLE} ${OFF_BED}. Next: use an interface address on a segment that has a trigger device, or take a lease in this lineage first and compile then`,at));
+    if(readAddress(bed,s.leases,s.now,toText).kind==='off_bed')out.push(refute(s,'address_off_bed',...unownedAddress(s,bed,toText,false),at));
     else if(inBlindSegment(bed,toText,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段。下一步：把自动化用例的地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',`${UNREACHABLE} ${BLIND}. Next: move the address of the plan to a segment that has a trigger device, or add a trigger device to this segment, freeze the inventory again and compile then`,at));
   };
   const checked=new Set<string>();
@@ -276,7 +282,7 @@ function plannedAddresses(s: CheckSubject): Outcome[] {
     if(!off&&!blind)continue;
     // As the reference implementation does: an address the author wrote is kept and disclosed; only one the plan made up is refused.
     if(authorWrote(value)){if(!kept.includes(value))kept.push(value);continue;}
-    if(off)out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会执行测试。该地址不在任何设备接口所在网段，也不是本血缘租约地址，也不是作者在步骤或预期结果里写的地址（作者写的地址照原值保留并披露，只拒自动化用例自己改出来的）。下一步：换用有触发设备的网段里的接口地址，或用作者在步骤或预期结果里写的地址，或先取得本血缘租约后再编译',`${UNREACHABLE} ${OFF_BED}, and the author did not write it in the steps or the expected results (an address that the author wrote is kept as it is and disclosed; only one that the plan made is refused). Next: use an interface address on a segment that has a trigger device, or an address that the author wrote in the steps or the expected results, or take a lease in this lineage first and compile then`,use.pointer));
+    if(off)out.push(refute(s,'address_off_bed',...unownedAddress(s,bed,value,true),use.pointer));
     else out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会执行测试。该地址落在没有触发设备的盲网段，也不是作者在步骤或预期结果里写的地址。下一步：把自动化用例的地址改到有触发设备的网段，或用作者在步骤或预期结果里写的地址，或在该网段补一台触发设备后重新冻结清单再编译',`${UNREACHABLE} ${BLIND}, and the author did not write it in the steps or the expected results. Next: move the address of the plan to a segment that has a trigger device, or use an address that the author wrote in the steps or the expected results, or add a trigger device to this segment, freeze the inventory again and compile then`,use.pointer));
   }
   for(const [index,step]of slots.steps.entries()){
