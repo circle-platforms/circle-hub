@@ -344,8 +344,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "45ab45d7b8afe6837b5f0a9bdef158c820529752033e26b87c96dc9f38e78c20",
-      "size": 118606
+      "sha256": "d5a00538e668f2d0915a2e3c70509177fafc9e797cb9dcec729ce6eb627fc67a",
+      "size": 119959
     },
     {
       "path": "functions/device-defect.ts",
@@ -559,8 +559,8 @@
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/index.ts",
-      "sha256": "b6717b51c1eb5a1f56f4238eb74ffb58c494a12bf4b87cbca541dd4e5d85c653",
-      "size": 27433
+      "sha256": "2983578627f031e0cabcd7444b63c81d9cec71296b0545f24537bf37c3b6fe52",
+      "size": 28481
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/policy.json",
@@ -904,8 +904,8 @@
     },
     {
       "path": "functions/root-cause.ts",
-      "sha256": "8732fe1a8b2ab607686f27b957f45afb7a4fdfd500f32e59dcddf08508b91328",
-      "size": 8562
+      "sha256": "8c5b9e61ae6182a097fb27e97ea7ac1e18d7fac73b012df48344e20046b151bf",
+      "size": 8722
     },
     {
       "path": "functions/round-position.ts",
@@ -944,8 +944,8 @@
     },
     {
       "path": "functions/scope-delivery.ts",
-      "sha256": "36f3f316218d203d1abdac0daac88f781a339823d5c4c2382440350b282ef4b5",
-      "size": 42992
+      "sha256": "c8c9cd95046c3fe4ec0f8ee897f4aec912221210928c827933865a0e271b9345",
+      "size": 43070
     },
     {
       "path": "functions/scope.ts",
@@ -1484,8 +1484,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "898dcc2b2e67fa9737aaddf1f2ccbfbfa95fc709ef9e290e1807059e4319dce6",
-      "size": 109116
+      "sha256": "48ea9a2f8f89336d2639ba73c9c1535da08a172964b332615f41f650c8fbc3b3",
+      "size": 109337
     },
     {
       "path": "tools/assemble-scopes.cli.json",
@@ -1629,8 +1629,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "17786b3238eba661518e1ccfa3019ba228702377a030fa3c5b614beba8a36c63",
-      "size": 429542
+      "sha256": "f12849397c10e709312df06ea89e62358ae6c5240d29717b78bbaac56ab6dd08",
+      "size": 429517
     },
     {
       "path": "tools/plan-fields.md",

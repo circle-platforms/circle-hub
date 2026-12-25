@@ -495,15 +495,22 @@ export function modelCheckpointsOf(result: unknown, id: string): ModelCheckpoint
   return [...found.values()];
 }
 export interface LeftOnDevice { pointer: string; object: string; line: string }
-/** The commands of a plan that nothing undoes. `undos_of_plan` of the check has a row for each command that the program has no undo for: one with `undo` has an undo that the plan gives itself, one with `object_of` goes with the object that the case made, and any other stays on the device. */
-export function leftOnDeviceOf(result: unknown, id: string): LeftOnDevice[] {
-  const found = new Map<string, LeftOnDevice>();
+/** `undo`: the undo that the plan gives itself. `object_of`: the command that made the object on which this one sets something. */
+export interface UndoUnchecked extends LeftOnDevice { undo?: string; object_of?: string }
+/**
+ * The commands of a plan for which the program has no undo (`undos_of_plan` of the check). Nothing undoes those of `left`, and they stay on the device. For those of `unchecked` nobody has checked the undo:
+ * the plan gives one itself, or the command sets something on an object that the case made, and whether that goes with the object is not known.
+ */
+export function undosOf(result: unknown, id: string): { left: LeftOnDevice[]; unchecked: UndoUnchecked[] } {
+  const left = new Map<string, LeftOnDevice>(), unchecked = new Map<string, UndoUnchecked>();
   for (const { data } of passedDataOf(result, id)) for (const row of Array.isArray(data.undos_of_plan) ? data.undos_of_plan : []) {
-    if (!isRecord(row) || row.undo !== undefined || row.object_of !== undefined || typeof row.line !== 'string') continue;
-    const left = { pointer: String(row.pointer ?? ''), object: String(row.object ?? ''), line: row.line };
-    found.set(JSON.stringify(left), left);
+    if (!isRecord(row) || typeof row.line !== 'string') continue;
+    const one = { pointer: String(row.pointer ?? ''), object: String(row.object ?? ''), line: row.line };
+    if (row.undo === undefined && row.object_of === undefined) { left.set(JSON.stringify(one), one); continue; }
+    const said = { ...one, ...(row.undo === undefined ? {} : { undo: String(row.undo) }), ...(row.object_of === undefined ? {} : { object_of: String(row.object_of) }) };
+    unchecked.set(JSON.stringify(said), said);
   }
-  return [...found.values()];
+  return { left: [...left.values()], unchecked: [...unchecked.values()] };
 }
 /**
  * The steps of an original case that its recomposition record registers as changed in a value or in the way they are written (an action
@@ -649,8 +656,9 @@ export interface ReportInput {
   unsettled?: Record<string, string[]>;
   /** By case, the checks of its plan that a text is absent from an output that the plan never shows to have it (PlanDisclosures). */
   absent_only?: Record<string, AbsentOnly[]>;
-  /** By case, the commands of its plan that nothing undoes (leftOnDeviceOf). */
+  /** By case, the commands of its plan that nothing undoes, and those whose undo nobody has checked (undosOf). */
   left_on_device?: Record<string, LeftOnDevice[]>;
+  undo_unchecked?: Record<string, UndoUnchecked[]>;
   /** By case, what the auditor of its plan wrote for people (auditSaidOf). */
   audit_said?: Record<string, string>;
   /** For a case whose plan went to the devices with what an audit had found against it, for no round was left to put it right (functions/fidelity.ts, isAdvice): that, in the words of the auditor. */
@@ -865,7 +873,7 @@ function trustLines(input: ReportInput): string[] {
     ...(input.passAudit?.markers === null && input.assembly.cases.some((outcome) => outcome.history.length) ? ['设备输出里可能有没被发现的执行失败提示：这套测试环境没有登记要检查哪些提示。'] : []),
     ...(rewritten.length ? [`${rewritten.length} 条通过的用例，步骤和作者写的不完全一样：模型改了写法或取值，或者换成了测试环境的地址和账号。`] : []),
     ...(unmet.length ? [`${unmet.length} 条通过的用例，有前提条件没有在测试环境里核实。`] : []),
-    ...absentLine(input), ...leftLine(input),
+    ...absentLine(input), ...undoLines(input),
     ...(all.length ? [`请您复核这些用例：${all.join('、')}。`] : []),
     ...laterReadLine(input), ...failedBeforeLines(input),
   ];
@@ -875,10 +883,13 @@ function absentLine(input: ReportInput): string[] {
   const n = acceptedOf(input).filter(({ autoid }) => input.absent_only?.[autoid]?.length).length;
   return n ? [`${n} 条通过的用例，有检查只看输出里没有某段文字，而同一份自动化用例没有用这条命令查到过它：单看这份用例，证明不了这条命令本来看得到它。是哪几处，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`absent_only\`。`] : [];
 }
-/** The cases with a command that stays on the device. */
-function leftLine(input: ReportInput): string[] {
-  const n = input.assembly.cases.filter(({ autoid }) => input.left_on_device?.[autoid]?.length).length;
-  return n ? [`${n} 条用例有命令没有东西撤销，执行以后留在设备上。是哪几条命令，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`left_on_device\`。`] : [];
+/** The cases with a command that stays on the device, and those with one whose undo nobody has checked. */
+function undoLines(input: ReportInput): string[] {
+  const having = (by: Record<string, readonly unknown[]> | undefined): number => input.assembly.cases.filter(({ autoid }) => by?.[autoid]?.length).length, left = having(input.left_on_device), unchecked = having(input.undo_unchecked);
+  return [
+    ...(left ? [`${left} 条用例有命令没有东西撤销，执行以后留在设备上。是哪几条命令，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`left_on_device\`。`] : []),
+    ...(unchecked ? [`${unchecked} 条用例有命令的撤销没有检查过：用的是自动化用例自己给出的撤销，或者设置在用例自己建立的对象上，会不会随对象一起清掉没有检查。是哪几条命令，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`undo_unchecked\`。`] : []),
+  ];
 }
 /** How the delivered cases passed: in one test execution, or in as many as there are workbooks. */
 export const passedTogether = (cases: number, workbooks: number): string => (workbooks > 1 ? `通过的 ${cases} 条用例分在 ${workbooks} 份里，每一份各执行一次` : `${cases} 条在同一次测试执行里全部通过`);
@@ -983,7 +994,7 @@ export const outputTail = (text: string): string => text.slice(-LOG_TAIL);
 export function caseRecord(input: ReportInput, outcome: CaseOutcome): Record<string, unknown> {
   const { autoid } = outcome, suspected = input.suspected?.[autoid];
   const before = input.failed_before?.[autoid], counted = input.counted?.[autoid], notAgain = input.not_again?.[autoid], advice = input.audit_advice?.[autoid] === undefined ? {} : { audit_advice: input.audit_advice[autoid], ...(input.went_back?.[autoid] === undefined ? {} : { went_back: input.went_back[autoid] }) };
-  const apart = { ...(input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {}), ...(input.unsettled?.[autoid]?.length ? { unsettled: input.unsettled[autoid] } : {}), ...(input.absent_only?.[autoid]?.length ? { absent_only: input.absent_only[autoid] } : {}), ...(input.left_on_device?.[autoid]?.length ? { left_on_device: input.left_on_device[autoid] } : {}), ...(input.audit_said?.[autoid] === undefined ? {} : { audit_said: input.audit_said[autoid] }) };
+  const apart = { ...(input.disagreements?.[autoid]?.length ? { disagreements: input.disagreements[autoid] } : {}), ...(input.unsettled?.[autoid]?.length ? { unsettled: input.unsettled[autoid] } : {}), ...(input.absent_only?.[autoid]?.length ? { absent_only: input.absent_only[autoid] } : {}), ...(input.left_on_device?.[autoid]?.length ? { left_on_device: input.left_on_device[autoid] } : {}), ...(input.undo_unchecked?.[autoid]?.length ? { undo_unchecked: input.undo_unchecked[autoid] } : {}), ...(input.audit_said?.[autoid] === undefined ? {} : { audit_said: input.audit_said[autoid] }) };
   if (outcome.status === 'accepted') return { ...apart, ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}), ...advice };
   const cause = rootCause(input, outcome), steps = input.originals[autoid]?.lines ?? [], log = input.logs[autoid];
   return {

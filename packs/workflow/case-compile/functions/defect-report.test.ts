@@ -173,6 +173,10 @@ test('the report says how many cases have a command that nothing undoes, and del
   const left = [{ pointer: '/steps/2', object: 'dut1', line: 'widget stays c' }], input = report([outcome('a', 'accepted'), outcome('b', 'failed'), outcome('c', 'accepted')], { left_on_device: { a: left, b: left } }), text = deliveryReport(input);
   assert.deepEqual([/2 条用例有命令没有东西撤销，执行以后留在设备上/.test(text), text.includes('widget stays c'), deliveryReport(report([outcome('a', 'accepted')])).includes('没有东西撤销')], [true, false, false]);
   assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).left_on_device), [left, left, undefined]);
+  // Nobody has checked these: the report says so, and does not say that they are undone.
+  const unchecked = [{ pointer: '/steps/0', object: 'dut0', line: 'widget undo a', undo: 'no widget undo a' }], other = report([outcome('a', 'accepted'), outcome('c', 'accepted')], { undo_unchecked: { c: unchecked } }), told = deliveryReport(other);
+  assert.deepEqual([/1 条用例有命令的撤销没有检查过/.test(told), told.includes('没有东西撤销'), told.includes('no widget undo a')], [true, false, false]);
+  assert.deepEqual(other.assembly.cases.map((one) => caseRecord(other, one).undo_unchecked), [undefined, unchecked]);
 });
 
 test('what the writers of the plans could not settle stands whole in delivery.json, whatever became of the case, and the report says for how many', () => {

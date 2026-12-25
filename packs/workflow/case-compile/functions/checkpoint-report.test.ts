@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {fixture,plan,call,assertion,EXPECTED_REF,BLOCK_ROOT} from '../testing/blocks.ts';
-import {deliveryReport,leftOnDeviceOf,modelCheckpointsOf,type CaseOutcome,type ReportInput} from './delivery.ts';
+import {deliveryReport,modelCheckpointsOf,undosOf,type CaseOutcome,type ReportInput} from './delivery.ts';
 import {checkExpectedSources} from './checks.ts';
 import {replyText} from '../tools/assemble-delivery.ts';
 
@@ -24,11 +24,11 @@ test('the checkpoints a block plan stands on are read from the Hub record of its
  assert.deepEqual(modelCheckpointsOf(recordedResult('item-1'),'item-2'),[]);
 });
 
-test('the commands that nothing undoes are read from the record of a check that passed, without those that the plan undoes itself or that go with their object',()=>{
+test('the commands that nothing undoes are read from the record of a check that passed, apart from those whose undo nobody has checked',()=>{
  const rows=[{pointer:'/steps/0',object:'dut0',line:'widget undo a',undo:'no widget undo a',undo_pointer:'/steps/4'},{pointer:'/steps/1',object:'dut0',line:'widget part b',object_of:'/steps/0'},{pointer:'/steps/2',object:'dut1',line:'widget stays c'}];
  const result=(verdict:string,undos_of_plan:unknown)=>({partitions:{accepted:[{item:'i',requirements:[{requirement:'contract',claims:[{statement:{verdict,data:{undos_of_plan}}}]}]}]}});
- assert.deepEqual(leftOnDeviceOf(result('pass',rows),'i'),[{pointer:'/steps/2',object:'dut1',line:'widget stays c'}]);
- assert.deepEqual([leftOnDeviceOf(result('pass',rows),'j'),leftOnDeviceOf(result('fail',rows),'i'),leftOnDeviceOf(result('pass',undefined),'i'),leftOnDeviceOf(null,'i')],[[],[],[],[]]);
+ assert.deepEqual(undosOf(result('pass',rows),'i'),{left:[{pointer:'/steps/2',object:'dut1',line:'widget stays c'}],unchecked:[{pointer:'/steps/0',object:'dut0',line:'widget undo a',undo:'no widget undo a'},{pointer:'/steps/1',object:'dut0',line:'widget part b',object_of:'/steps/0'}]});
+ for(const [record,item] of [[result('pass',rows),'j'],[result('fail',rows),'i'],[result('pass',undefined),'i'],[null,'i']] as const)assert.deepEqual(undosOf(record,item),{left:[],unchecked:[]});
 });
 
 test('the checkpoints of a flat model_judgment expectation are read the same way, and only from a supporting expected_grounded record',()=>{

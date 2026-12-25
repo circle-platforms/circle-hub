@@ -13,6 +13,15 @@ test('a label in the full-width brackets of a Chinese keyboard is read like one 
   assert.deepEqual(read('【', '】').slice(2), [['a3', 'expectation', '第一条', ['check1'], ['a1']], ['a4', 'expectation', '第二条', ['check2'], ['a2']]]);
   assert.deepEqual(view(caseNode('动作', [node('e', '【提示】第一行\n【check1]第二行')])).cases[0].atoms.filter((a) => a.kind === 'expectation').map((a) => a.text), ['【提示】第一行\n【check1]第二行'], 'words and a pair that does not match are text');
 });
+test('a heading in full-width brackets is no label where the case has it at one end alone, and its case is read as it stands', () => {
+  const read = (steps: string, expected: string) => { const one = view(caseNode(steps, [node('e', expected)])).cases[0]!; return [one.eligible, ...one.atoms.map((a) => [a.content, a.labels, a.after])]; };
+  for (const expected of ['【IPv6】能访问', '【IPv4】一\n【IPv6】二']) assert.deepEqual(read('1.甲\n2.乙', expected), [true, ['甲', ['1'], []], ['乙', ['2'], []], [expected, [], ['a1', 'a2']]]);
+  assert.deepEqual(read('访问服务器【IPv6】', '1.成功\n2.有记录').slice(0, 2), [true, ['访问服务器【IPv6】', [], []]]);
+  // The heading stands in the text of the result whose label is before it.
+  assert.deepEqual(read('1.甲【check1】\n2.乙【check2】', '【check1】一\n【IPv6】二\n【check2】三').slice(3), [['一\n【IPv6】二', ['check1'], ['a1']], ['三', ['check2'], ['a2']]]);
+  assert.deepEqual(read('1.甲[check1]\n2.乙[check2]', '【check1】一\n【check2】二').slice(3), [['一', ['check1'], ['a1']], ['二', ['check2'], ['a2']]], 'the two ends may have other brackets');
+  assert.equal(read('1.甲\n2.乙', '[IPv6]能访问')[0], false, 'in square brackets it is a label, and its step is missing');
+});
 test('an address at the beginning of a line is no list number, and a number before one is', () => {
   const contents = (text: string, kind: string) => view(caseNode('1.动作甲\n2.动作乙', [node('e', '1.期望')])) && view(kind === 'action' ? caseNode(text, [node('e', '期望')]) : caseNode('动作', [node('e', text)])).cases[0].atoms.filter((a) => a.kind === kind).map((a) => [a.content, a.number_label]);
   for (const kind of ['action', 'expectation']) {
