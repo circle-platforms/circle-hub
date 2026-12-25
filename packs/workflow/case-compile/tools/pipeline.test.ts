@@ -25,7 +25,7 @@ import { authoringBrief, policyOf, type BriefKnowledge, type BriefNode } from '.
 import { writeBriefCommands } from './authoring-brief.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
 import { runCheckPlan } from './check-plan.ts';
-import { collect, comparePlans, compileInputs, hostsLeft, initState, main, next, onlyMissingSession, positionOf, pruneStrayPlanFiles, recordNote, recordStatus, rebook, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, stopCase, summary, takeApart, takeUp, type Came, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
+import { collect, comparePlans, compileInputs, hostsLeft, initState, main, next, onlyMissingSession, openWhole, positionOf, pruneStrayPlanFiles, recordNote, recordStatus, rebook, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, stopCase, summary, takeApart, takeUp, type Came, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 import { shortReference } from '../functions/plan-defaults.ts';
 import { MANIFEST_DOC } from '../functions/test-support.ts';
 import { ATTRIBUTION_CAUSE, lackingCause, stopCause } from '../functions/root-cause.ts';
@@ -5078,6 +5078,21 @@ test('a case that is being written again after its plan had passed is not held t
   await mkdir(join('cases', '01'), { recursive: true }); await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"another one"}');
   const findings = async (stage: CaseState['stage']) => { b.stage = stage; await writeFile('pipeline.json', JSON.stringify(state)); return (await positionOf({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run', records: true }, {})).state!.findings?.compare.length; };
   assert.deepEqual([await findings('writing'), await findings('accepted'), await findings('auditing'), await findings('ready')], [undefined, undefined, 1, 1]);
+});
+
+test('before the run of all cases a case that is out without a solution ends as a defect of the device where its runs show one by now, and stays as it is where they do not', async () => {
+  const last = '模型未找到解决方案：测试执行 3 轮仍未通过（最后一轮判定：未通过）', begun = async (runs: Parameters<typeof onRecord>[2]) => {
+    const { state, t } = await afterDevice(([a, b]) => [{ item: a, verdict: 'pass' }, { item: b, verdict: 'fail' }], { count: 4 }), [, b, c, d] = state.cases as [CaseState, CaseState, CaseState, CaseState];
+    state.cases.forEach((row, n) => { row.batch = n < 2 ? 1 : 2; });
+    await returned('returns-1-b2', [{ item: c.autoid, verdict: 'pass' }, { item: d.autoid, verdict: 'pass' }]);
+    await onRecord(state, b, runs);
+    Object.assign(b, { stage: 'excluded', excluded: last, gave_up: last });
+    const alone = JSON.stringify({ workbooks: [1, 2].map((batch) => ({ batches: [batch], seconds: null })), apart: [] });
+    return { b, step: await openWhole(state, OPENED, gates(async (pack, tool, args, stdin) => (tool === 'whole-workbooks.ts' ? { code: 0, stdout: alone + '\n', stderr: '' } : t.run(pack, tool, args, stdin)))) };
+  };
+  const shown = await begun([{}, {}, {}]), not = await begun([{}, {}]);
+  assert.deepEqual([shown.b.excluded, shown.b.gave_up, shown.b.device_defect, shown.step.came?.[0]], [CLOSING.device_defect, undefined, { ...DEFECT(3, 3, 'returns-1'), plan: join('plans-1', '01.json') }, { what: 'device_defects', cases: someOf(1) }]);
+  assert.deepEqual([not.b.excluded, not.b.device_defect, not.step.came?.some(({ what }) => what === 'device_defects')], [last, undefined, false]);
 });
 
 test('where the run of all cases is given up, the case whose third failure it had ends as a defect of the device and does not go back to the workbook it had passed in, as the others do', async () => {

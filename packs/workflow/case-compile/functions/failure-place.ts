@@ -32,13 +32,12 @@ async function kindsOf(planDir: string): Promise<Kinds> {
 }
 
 const sought = (absent: boolean, text: string): string => JSON.stringify([absent, text]);
+const calledOn = (step: RunStep): [object: string, method: string] => { const [object = '', method = ''] = step.call.split(/[. ]/); return [object, method]; };
+/** A wait, a look into a kept output and a command to a device that only reads change nothing of what the devices are asked for. A block without a call compares two outputs: it is a check. */
+const changesNothing = (step: RunStep, { onHost, reads }: Kinds): boolean => step.cell !== null || (step.wait ? step.call !== '' : !onHost(...calledOn(step)) && reads(step.line));
 /** What the devices are sent up to a step of the plan, that step with it. */
-function sentUpTo(steps: readonly RunStep[], at: number, { onHost, reads }: Kinds): string[] {
-  return steps.filter((step) => step.at <= at && !step.cleanup && !step.wait && step.cell === null).flatMap((step) => {
-    const [object = '', method = ''] = step.call.split(/[. ]/);
-    return onHost(object, method) || reads(step.line) ? [] : [`${object} ${step.line.trim()}`];
-  });
-}
+const sentUpTo = (steps: readonly RunStep[], at: number, kinds: Kinds): string[] => steps
+  .filter((step) => step.at <= at && !step.cleanup && !step.wait && !changesNothing(step, kinds) && !kinds.onHost(...calledOn(step))).map((step) => `${calledOn(step)[0]} ${step.line.trim()}`);
 const stepsIn = (plan: unknown): RunStep[] | null => { try { return stepsOf(parsePriorPlanSnapshot(plan, new Set(), 'the plan that ran')); } catch { return null; } };
 
 /** The place at which a run failed. Null where its log does not say which checks did not hold, where one of them was given the reply to another command, and where an output did not come whole: such a run cannot be compared. */
@@ -62,10 +61,11 @@ type Case = Pick<CaseView, 'autoid' | 'plan'>;
 
 /** A run that passed or failed, with its plan (`plan` is the file of it) and its log. `merge`: the run of its workbook. */
 export interface Run { returns: string; passed: boolean; plan: string; steps: RunStep[]; log: string; round: string; merge: string }
+// The returns of a round that an earlier version of the pack wrote in another form are refused where they are read: such a round says nothing here.
+const rowsIn = async (round: string): Promise<ReturnType<typeof roundRows>> => roundRows(await roundReturns(round).catch(() => []));
 /** The run of a case in a round. One that another case kept from running, that the Hub could not prove, or that passed on the reply to another command is none. */
-async function runIn(round: string, c: Case): Promise<Run | null> {
-  // The returns of a round that an earlier version of the pack wrote in another form are refused where they are read: such a round says nothing here.
-  const found = roundRows(await roundReturns(round).catch(() => [])).get(c.autoid);
+async function runIn(round: string, c: Case, rows?: Awaited<ReturnType<typeof rowsIn>>): Promise<Run | null> {
+  const found = (rows ?? await rowsIn(round)).get(c.autoid);
   if (!found || found.row.not_executed !== undefined || found.row.unproven !== undefined || found.row.misread !== undefined || !concludes(found.row.verdict) || found.row.verdict === 'error') return null;
   const passed = found.row.verdict === 'pass', log = typeof found.row.log === 'string' ? await readFile(join(found.dir, found.row.log), 'utf8').catch(() => '') : '', kept = await planIn(round, c.plan.item, c.plan.index), steps = stepsIn(kept?.plan);
   return kept === null || steps === null || passed && misreadChecks(log, 'passed').length ? null : { returns: found.dir, passed, plan: kept.file, steps, log, round, merge: String(found.index.run) };
@@ -81,6 +81,15 @@ export async function newestRun(state: Rounds & Pick<StateView, 'whole_aside'>, 
   for (const round of (await roundsHere(state)).reverse()) { const run = await runIn(round, c); if (run && !state.whole_aside?.includes(run.merge)) return run; }
   return null;
 }
+/** The newest run that passed of each of these cases, for those that have one. */
+export async function passedRuns<C extends Case>(state: Rounds & Pick<StateView, 'whole_aside'>, cases: readonly C[]): Promise<Map<C, Run>> {
+  const found = new Map<C, Run>();
+  for (const round of (await roundsHere(state)).reverse()) {
+    const rows = await rowsIn(round);
+    for (const c of cases) if (!found.has(c) && rows.get(c.autoid)?.row.verdict === 'pass') { const run = await runIn(round, c, rows); if (run?.passed && !state.whole_aside?.includes(run.merge)) found.set(c, run); }
+  }
+  return found;
+}
 /** The run with these returns. */
 export const runWith = (c: Case, returns: string): Promise<Run | null> => runIn(dirname(returns), c);
 /** The place at which the run with these returns failed, by the plan that ran there. */
@@ -88,6 +97,8 @@ export async function placeOf(state: Rounds, c: Case, returns: string): Promise<
   const run = await runWith(c, returns);
   return run === null || run.passed ? null : placeIn(run.steps, run.log, await kindsOf(state.plan_dir));
 }
+/** What tells the steps that change nothing of what the devices are asked for, by the profile and the policy of the round of a run. */
+export async function idleSteps({ round }: Pick<Run, 'round'>): Promise<(step: RunStep) => boolean> { const kinds = await kindsOf(join(round, 'plan-run')); return (step) => changesNothing(step, kinds); }
 /** Whether a plan comes to a place: the devices are sent the same lines, and the same checks are made behind them. */
 export const planComesTo = async (state: Rounds, steps: readonly RunStep[], place: FailurePlace): Promise<boolean> => comesTo(steps, place, await kindsOf(state.plan_dir));
 /** Every run of the case that came to this place, oldest first, without those that failed and cannot be compared. `after`: the returns of a run from which on the count began again; it and those before it are left out. */

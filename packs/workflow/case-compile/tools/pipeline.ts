@@ -69,11 +69,12 @@ import { recordedSessionSyntaxRejected } from '../functions/session-rejections.t
 import { deviceDefectRulings } from '../functions/scope.ts';
 import { promptAlone } from '../functions/terminal-line.ts';
 import { ownWordsOf } from '../functions/own-words.ts';
-import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, isUnproven, unjudged, type CaseNote } from '../functions/delivery.ts';
+import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, leftUnsolved, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, isUnproven, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
 import { comparisonsOf, defectOf, findingOf, goneAround, keepComparison, laidElsewhere, noteIn, shownOf, twoPlans, unasked, type DeviceDefect } from '../functions/device-defect.ts';
 import { comparisonProblem, PLAN_READER, writeComparisonTask } from '../functions/plan-comparison.ts';
+import { atTheEnd } from '../functions/open-settings.ts';
 import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, BOOKING_PREFIX, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, handInCut, itemFileIn, howFar, inRun, judgedPlanRun, latestReturns, mergedBatches, mergesNotRun, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges, type Findings, type HowFar } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
 import { GENERATOR } from '../functions/generate.ts';
@@ -2543,6 +2544,22 @@ function emptiesWhole(state: PipelineState, out: readonly CaseState[]): boolean 
  * there is to be no such run the state says why, and the batches run as wholes instead (asBatches).
  */
 export async function openWhole(state: PipelineState, open: Record<string, unknown>, g: Gates): Promise<Step> {
+  const shown = await shownByNow(state), step = await openTogether(state, open, g);
+  return shown.length ? { ...step, came: [...brought('device_defects', { cases: some(shown) }).came, ...(step.came ?? [])] } : step;
+}
+/**
+ * A case whose failures were enough for a defect of the device went on while a switch was open for its plan, and can have ended without a solution. Every plan that passes has passed before the run of all cases, and what played no part has
+ * fallen away: where nothing is left, what its runs showed is a defect after all (functions/open-settings.ts).
+ */
+async function shownByNow(state: PipelineState): Promise<CaseState[]> {
+  const shown: CaseState[] = [];
+  for (const c of state.cases) {
+    const defect = c.stage === 'excluded' && leftUnsolved(c.excluded) ? (await atTheEnd(state, c))?.defect : undefined;
+    if (defect) { c.excluded = CLOSING.device_defect; c.device_defect = defect; delete c.gave_up; shown.push(c); }
+  }
+  return shown;
+}
+async function openTogether(state: PipelineState, open: Record<string, unknown>, g: Gates): Promise<Step> {
   checkOpen(state, open); knowParts(state, open);
   if (state.whole) throw new CallFailure('invalid_parameters', '全部用例的整份执行已经开始过', '按 pipeline.ts position 给出的下一步做');
   const ready = state.cases.filter((c) => c.stage === 'ready'), busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'excluded');
