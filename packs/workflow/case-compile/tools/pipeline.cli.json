@@ -47,7 +47,7 @@
     "inputs": [
       "%HUB_TOKEN%"
     ],
-    "compare": [],
+    "plan-fault": [],
     "note": [],
     "checkpoint": [],
     "stop": [
@@ -449,30 +449,6 @@
       "multiple": false,
       "placeholder": "<plan run dir>",
       "type": "path"
-    },
-    {
-      "name": "records",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "yes",
-      "type": "text"
-    },
-    {
-      "name": "last",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "yes",
-      "type": "text"
-    },
-    {
-      "name": "leaves-out",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "<base64>",
-      "type": "text"
     }
   ]
 }

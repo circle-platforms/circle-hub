@@ -20,7 +20,7 @@ import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { checkReturnsFormat } from './returns-format.ts';
 import { jobSeconds } from './profile.ts';
 import { endedAtLimit, MAX_WHOLE_RUNS, wholeBooks, type WholeRun } from './whole-run.ts';
-import type { Confirming, DeviceDefect } from './device-defect.ts';
+import type { DeviceDefect } from './device-defect.ts';
 
 /** The names the artifacts of a plan run carry inside its directory ('.' for the first run, rework-<n>, reopen-<n>, renew-<n>, deliver-<n> after it). */
 export const PLANS_PREFIX = 'plans-';
@@ -76,10 +76,10 @@ export interface CaseView {
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
   /** The user's words by which the failure of the case is a defect of the device: it is out for that (CLOSING.ruled_defect). */
   defect_ruled?: string[];
-  /** What its runs showed of the device where it is out for that (CLOSING.device_defect; functions/device-defect.ts). `confirms`: its plan runs again as it is, to confirm that. */
-  device_defect?: DeviceDefect; confirms?: Confirming;
-  /** What a writer handed in as no longer done by the plan the case has, and why. */
-  leaves_out?: string;
+  /** What its runs showed of the device where it is out for that (CLOSING.device_defect; functions/device-defect.ts). `again`: its plan runs again as it is, because the analysis of a failed run laid that on the device. A pass alone does not end it. */
+  device_defect?: DeviceDefect; again?: object;
+  /** What kept the plan of a case that was closed before from running again (tools/pipeline.ts, renew). */
+  not_again?: StopKind;
   /** The user's decisions on the case, from scope.md, that the last subagent sent to recompose or write it was told. */
   told?: string[];
 }
@@ -88,13 +88,6 @@ export interface StateView {
   volume?: { n: number; result?: 'passed' | 'failed' }; whole?: WholeRun; whole_aside?: string[]; recomposed_together?: { run: string; record: string; before: string[] }; rounds?: number; plan_history?: Array<{ run: string; dir: string }>; renewed?: number; same_documents?: string[]; cases: CaseView[];
 }
 
-/**
- * What the runs of the cases ask of a model beside the analysis of a failure (tools/pipeline.ts, withFindings). `compare`: they passed with a plan that does not come to the place at which the device had failed, and nobody has said yet whether it still
- * tests that. `around`: it does not. `in_force`: an analysis laid a run on record on the device before it was asked what shows that the function took effect, and what becomes of the case hangs on that.
- */
-export interface Findings { compare: Array<{ k: string; autoid: string }>; around: string[]; in_force: Unasked[] }
-/** Such a run, with what its analysis said, which stands as it is. `notes_dir`: the folder that keeps it. */
-export interface Unasked extends ReturnRow { notes_dir: string; finding: { cause?: string; expected: string; actual: string; repro: string } }
 export interface ReturnRow {
   k: string; autoid: string; title: string; /** The plan index: the name of the case's plan file and of its notes file. */ index: string;
   verdict: string; failed: boolean; unjudged: boolean;
@@ -109,7 +102,7 @@ export interface ReturnRow {
   /** Of the run of all cases in one workbook: how many ran in it, and how many stood in the workbook in which this plan passed before, unless it was written since. */ whole?: { cases: number; before?: number };
   /** Of a failed run without an analysis (tools/pipeline.ts, forAnalysts): the log of the case in another run of the compile, in which the same plan passed. */ passed_log?: string;
   /** That run was made under other rules of the executor than this one (executor-rules.ts). */ passed_other_rules?: true;
-  /** Its plan ran again to confirm a defect of the device: the program compares the run, and nobody analyses it (functions/device-defect.ts, confirmation). */ confirms?: true;
+  /** The plan failed so before, and the analysis of that run laid it on the device: the program counts this one, and nobody analyses it (functions/device-defect.ts, failedAgain). */ counted?: true;
 }
 export interface ResidueCheck { device: string; line: string; out: string }
 export interface Position {
@@ -138,7 +131,7 @@ export interface Position {
     whole: { n: number; of: number; result?: 'failed' | 'none'; due?: true; gathered?: true; under_way?: true; /** How many workbooks its cases are in. */ books?: number; cut?: true; /** The items of the cases that were written again since the first of these runs. */ written?: string[] } | null;
     /** How long one job may run on the executor, in seconds. */
     job_seconds: number;
-    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back, no writer left one that the checks take, or a call brought no answer: the next round has them again. */ next_round?: number; unfinished: number; /** Of the unfinished ones, those whose record was at the Hub when the last command ended (handInCut): the next one asks for its answer again. */ asked_again?: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number };
+    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back, no writer left one that the checks take, or a call brought no answer: the next round has them again. */ next_round?: number; unfinished: number; /** Whose plan runs again as it is (functions/device-defect.ts). */ runs_again?: number; /** Of the unfinished ones, those whose record was at the Hub when the last command ended (handInCut): the next one asks for its answer again. */ asked_again?: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number };
     device_rounds: number;
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; /** What the judge failed with (PlumbGateErrorCode of functions/plumb-cli.ts). */ code?: string; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
@@ -167,7 +160,6 @@ export interface Position {
     returns: { dir: string; done: string | null; /** The batch that was asked about (`batch` of the input) is back. */ back?: true; /** What did not pass in the batches that are back, while others of the round are not. */ so_far?: ReturnRow[]; batches?: { all: number; back: number }; unsent?: boolean; /** The directory of the last attempt, where its jobs did not reach a device. */ last?: string; unsent_facts?: Array<{ fact: string; next_action: string }>; /** The job of the last submission that was not sent: what an administrator looks its state up by. */ unsent_job?: string; passed: number; all_passed: boolean; rows: ReturnRow[] };
     residue_checks?: { booking: string; inventory: string; bed?: string; checks: ResidueCheck[] };
     notes: { dir: string; have: string[] };
-    findings?: Findings;
   };
 }
 
@@ -379,7 +371,7 @@ export interface HowFar { cases: number; passed: number; out: number; together?:
 export async function howFar(state: StateView): Promise<HowFar> {
   const card = await readFile('scope.md', 'utf8').catch(() => ''), ran = roundRows(await roundReturns(roundDirectory(state.plan_dir))), whole = state.whole !== undefined && state.whole.result === undefined ? state.whole : undefined;
   // What the run says that the case is in stands before what an earlier one said of the same plan.
-  const passed = (c: CaseView): boolean => c.stage === 'ready' && c.failed_in === undefined && (c.passed_in !== undefined || (ran.has(c.autoid) ? ran.get(c.autoid)!.row.verdict === 'pass' : c.passed_before !== undefined || whole?.apart[c.k] !== undefined && !whole.written.includes(c.k)));
+  const passed = (c: CaseView): boolean => c.stage === 'ready' && c.failed_in === undefined && c.again === undefined && (c.passed_in !== undefined || (ran.has(c.autoid) ? ran.get(c.autoid)!.row.verdict === 'pass' : c.passed_before !== undefined || whole?.apart[c.k] !== undefined && !whole.written.includes(c.k)));
   const out = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round && !WAITS.has(c.stop_kind) && !rulingGone(c, card) && !decidedSince(c, card)).length, ready = state.cases.filter((c) => c.stage === 'ready');
   const together = state.whole === undefined ? state.volume?.result === undefined && new Set(ready.map((c) => c.part ?? c.batch ?? 1)).size > 1 : whole !== undefined && !(ready.length > 0 && ready.every((c) => c.passed_in !== undefined || ran.get(c.autoid)?.row.verdict === 'pass'));
   return { cases: state.cases.length, passed: state.cases.filter(passed).length, out, ...(together ? { together: true as const } : {}) };
@@ -692,7 +684,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const rowOf = (c: CaseView, row: Record<string, unknown>, dir: string, of?: { plan_dir: string; item_file: string }): ReturnRow => ({
     k: c.k, autoid: c.autoid, title: c.title, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row), ...(isUnproven(row) ? { unproven: true as const } : {}),
     output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
-    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(state.plan_dir, c), ...of, round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })), ...standing(c, dir), ...(c.confirms !== undefined && state.volume === undefined && !decidedOn(c, CLOSING.device_defect, card) ? { confirms: true as const } : {}),
+    log: typeof row.log === 'string' ? row.log : null, returns: dir, item_file: itemFile(state.plan_dir, c), ...of, round_limit: roundLimit(c), prior: (c.prior ?? []).map((p) => ({ ...p })), ...standing(c, dir),
   });
   const earlier = (await Promise.all(failedBefore.map(async (c) => {
     const found = (await rowsOfRound(c.failed_in!))?.get(c.autoid), planDir = (state.plan_history ?? []).findLast((one) => roundDirectory(one.dir) === dirname(c.failed_in!))?.dir;
@@ -728,8 +720,8 @@ export async function position(input: { state: string; open: string; recomposeDi
   const due = state.whole === undefined && state.volume?.result !== 'failed' && new Set(state.cases.filter((c) => c.stage === 'ready').map((c) => c.part ?? c.batch ?? 1)).size > 1;
   // The cases that passed in an earlier run are delivered with this one only where their workbook has passed as a whole.
   const before = state.cases.filter((c) => c.stage === 'ready' && c.passed_in !== undefined), ranPassed = done !== null && rows.length === 0 && (due && state.volume === undefined || before.every((c) => c.whole === true));
-  // A round in which everything that ran has passed is not the last one while a case has its next round to come. Nor is it where a plan ran again to confirm a defect and passed: the case goes on with its later plan.
-  const toCome = state.cases.filter((c) => c.next_round === true).length, allPassed = ranPassed && !toCome && (state.volume !== undefined || !state.cases.some((c) => c.confirms !== undefined));
+  // A round in which everything that ran has passed is not the last one while a case has its next round to come. Nor is it where the plan of one runs again as it is: a pass alone does not end that.
+  const toCome = state.cases.filter((c) => c.next_round === true).length, runsAgain = state.cases.filter((c) => c.stage !== 'excluded' && c.again !== undefined).length, allPassed = ranPassed && !toCome && !runsAgain;
   const profile = await readJson(join(state.plan_dir, 'sources', 'profile.json')), limit = jobSeconds(profile);
   const cut = underWay !== undefined && done !== null && rows.length > 0 && (await Promise.all(returned.map(({ dir }) => endedAtLimit(dir, limit)))).includes(true);
   const everyJob = returned.flatMap((r) => (r.index.jobs as unknown[]).filter(isRecord));
@@ -752,7 +744,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       volume: state.volume ? { ...state.volume } : null,
       whole: state.whole ? { n: state.whole.n, of: MAX_WHOLE_RUNS, ...(state.whole.result ? { result: state.whole.result } : {}), ...(underWay ? { under_way: true as const, books: wholeBooks(underWay), written: state.cases.filter((c) => underWay.written.includes(c.k)).map((c) => c.plan.item) } : {}), ...(cut ? { cut: true as const } : {}) } : due ? { n: 0, of: MAX_WHOLE_RUNS, due: true, ...(state.recomposed_together === undefined ? {} : { gathered: true as const }) } : null,
       job_seconds: limit,
-      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(state.cases.some(handInCut) ? { asked_again: state.cases.filter(handInCut).length } : {}), ...(leftOver ? { left_over: leftOver } : {}) },
+      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(runsAgain ? { runs_again: runsAgain } : {}), ...(state.cases.some(handInCut) ? { asked_again: state.cases.filter(handInCut).length } : {}), ...(leftOver ? { left_over: leftOver } : {}) },
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, ...(c.judge_gate?.code === undefined ? {} : { code: c.judge_gate.code }), resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),

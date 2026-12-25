@@ -7,17 +7,21 @@ import { planIn, type CaseRun } from './device-runs.ts';
 import { searchedText } from './failure-packet.ts';
 import { failuresOf, hadInstead, saysOf, stepsOf, type Failure } from './last-round.ts';
 import { numberCheck } from './number-check.ts';
-import { parsePriorPlanSnapshot } from './rework-history.ts';
+import { parsePriorPlanSnapshot, type PriorPlanSnapshot } from './rework-history.ts';
 import { roundDirectories, roundReturns, roundRows, type CaseView, type StateView } from './round-position.ts';
-import { planDataOf } from './subject.ts';
-import { isRecord } from './text.ts';
 
-/** What a plan sends and expects, whatever run and audit it carries: two runs were given the same where this is the same. Null where it is no plan. */
+/**
+ * What a plan sends and checks: the calls of its writer in their order, waits among them, with the texts that they bring to a test host, and the checks behind each. Two runs were given the same where this is the same. The sentences of the writer are
+ * not in it, nor is what the program puts into every plan: both can differ in a plan that a renewal has taken along. Null where it is no plan.
+ */
 export function workOf(plan: unknown): string | null {
-  const data = isRecord(plan) ? planDataOf(plan) : undefined;
-  if (!isRecord(data)) return null;
-  const { fidelity: _judged, ...work } = data;
-  return JSON.stringify(work);
+  let ran: PriorPlanSnapshot;
+  try { ran = parsePriorPlanSnapshot(plan, new Set(), 'the plan that ran'); } catch { return null; }
+  const rows = ran.isBlocks ? ran.blocks : ran.steps, sent = stepsOf(ran).flatMap((step) => {
+    const row = rows[step.at - 1]!;
+    return step.own === null ? [] : [['index' in row ? [row.object, row.method, row.host, row.sends?.path ?? row.args, row.keywords] : row.summary.split('\n', 1)[0]!.replace(/^\[block \d+\] /, ''), step.checks.map((one) => [one.op, one.text || one.quoteText, one.count, one.min, one.max])]];
+  });
+  return sent.length ? JSON.stringify([sent, (ran.texts ?? []).map(({ name, text }) => [name, text])]) : null;
 }
 
 /** The run in which a plan failed and one in which it passed, each by the directory of its returns. `log`: the log of the case in the run that passed. */
@@ -67,20 +71,40 @@ function readingsOf(plan: unknown, log: string): string[] {
   };
   return failuresOf(log, stepsOf(parsePriorPlanSnapshot(plan, new Set(), 'the plan that ran'))).map((one) => `${one.step === null ? '' : `step ${one.step.own ?? one.step.name}, `}${one.check === null ? JSON.stringify(one.text) : saysOf(one.check)}: ${read(one)}`);
 }
+const planOfRun = async (root: string, run: CaseRun): Promise<unknown> => (run.plan ? readFile(join(root, run.plan), 'utf8').then((text): unknown => JSON.parse(text)).catch(() => null) : null);
+/** The run that a task is about, its plan, and the other runs of that very plan which came to a verdict. `runs`: those of the compile, newest first (keptRuns); `ran`: the returns or the log of the run. Null where it is not among them. */
+async function runsBeside(root: string, runs: readonly CaseRun[], own: ReadonlySet<string>, ran: string): Promise<{ here: CaseRun; plan: unknown; same: CaseRun[] } | null> {
+  const here = runs.find((run) => own.has(run.case) && `${join(ran)}/`.startsWith(`${join(run.returns)}/`)), plan = here ? await planOfRun(root, here) : null, work = workOf(plan), same: CaseRun[] = [];
+  if (here === undefined || work === null) return null;
+  for (const run of runs) if (run !== here && run.case === here.case && concludes(run.verdict) && run.verdict !== 'error' && workOf(await planOfRun(root, run)) === work) same.push(run);
+  return { here, plan, same };
+}
+const readIn = async (root: string, plan: unknown, run: CaseRun): Promise<string[]> => { const log = await readFile(join(root, run.log), 'utf8').catch(() => ''); try { return readingsOf(plan, log); } catch { return []; } };
+const times = (n: number): string => (n === 1 ? 'once' : `${n} times`), readingsSaid = (rows: readonly string[]): string => rows.slice(0, READINGS).join('; ') + (rows.length > READINGS ? `; and ${rows.length - READINGS} more` : '');
 /**
- * How often the very plan that failed has run on this build, and what its failed checks read each time, as a section of the task of its analysis. `runs`: those of the compile, newest first (keptRuns), `ran`: the returns or the log of the run
- * that is analysed. An analyst who does not know it takes a defect that shows only sometimes for something that passes: with these lines he gave "7 runs, 5 passed" as his reason for a defect that had been called so (2026-12-25).
+ * How often the very plan that failed has run on this build, and what its failed checks read each time, as a section of the task of its analysis. An analyst who does not know it takes a defect that shows only sometimes for something that passes: with
+ * these lines he gave "7 runs, 5 passed" as his reason for a defect that had been called so (2026-12-25).
  */
 export async function runsOfThisPlan(root: string, runs: readonly CaseRun[], own: ReadonlySet<string>, ran: string): Promise<string[]> {
-  const here = runs.find((run) => own.has(run.case) && `${join(ran)}/`.startsWith(`${join(run.returns)}/`)), planOf = async (run: CaseRun): Promise<unknown> => (run.plan ? readFile(join(root, run.plan), 'utf8').then((text): unknown => JSON.parse(text)).catch(() => null) : null);
-  const plan = here ? await planOf(here) : null, work = workOf(plan);
-  if (here === undefined || work === null) return [];
-  const same: CaseRun[] = [];
-  for (const run of runs) if (run !== here && run.case === here.case && concludes(run.verdict) && run.verdict !== 'error' && workOf(await planOf(run)) === work) same.push(run);
+  const beside = await runsBeside(root, runs, own, ran);
+  if (beside === null) return [];
+  const { here, plan, same } = beside;
   if (!same.length) return ['### The runs of this very plan', 'This very plan has come to a verdict once on this build, in this run.'];
-  const read = async (run: CaseRun): Promise<string[]> => { const log = await readFile(join(root, run.log), 'utf8').catch(() => ''); try { return readingsOf(plan, log); } catch { return []; } };
-  const now = await read(here), times = (n: number): string => (n === 1 ? 'once' : `${n} times`), said = (rows: readonly string[]): string => rows.slice(0, READINGS).join('; ') + (rows.length > READINGS ? `; and ${rows.length - READINGS} more` : ''), passed = same.filter((run) => run.verdict === 'pass').length;
-  const line = async (run: CaseRun): Promise<string> => { if (run.verdict === 'pass') return 'passed, every check held.'; const theirs = await read(run); return `failed. ${theirs.join() === now.join() ? 'The same readings as in this run.' : said(theirs) || 'Its readings are not kept.'}`; };
-  return ['### The runs of this very plan', `This very plan has come to a verdict ${same.length + 1} times on this build, this run included: it passed ${times(passed)} and failed ${times(same.length + 1 - passed)}.`, `- This run: failed. ${said(now)}`,
+  const now = await readIn(root, plan, here), passed = same.filter((run) => run.verdict === 'pass').length;
+  const line = async (run: CaseRun): Promise<string> => { if (run.verdict === 'pass') return 'passed, every check held.'; const theirs = await readIn(root, plan, run); return `failed. ${theirs.join() === now.join() ? 'The same readings as in this run.' : readingsSaid(theirs) || 'Its readings are not kept.'}`; };
+  return ['### The runs of this very plan', `This very plan has come to a verdict ${same.length + 1} times on this build, this run included: it passed ${times(passed)} and failed ${times(same.length + 1 - passed)}.`, `- This run: failed. ${readingsSaid(now)}`,
     ...await Promise.all(same.map(async (run) => `- ${dirname(run.returns) === '.' ? 'the first round' : dirname(run.returns)}: ${await line(run)}`))];
+}
+/** The same for the last question on a plan (renderPlanFaultTask of analyst-task.ts): the oldest run first, each with its log. `ran` is the last one that failed, which the task tells step by step. */
+export async function planRunsTold(root: string, runs: readonly CaseRun[], own: ReadonlySet<string>, ran: string): Promise<string[]> {
+  const beside = await runsBeside(root, runs, own, ran);
+  if (beside === null || !beside.same.length) return ['This plan ran once on this build. The run is told below.'];
+  const { here, plan, same } = beside, all = runs.filter((run) => run === here || same.includes(run)).reverse(), passed = same.filter((run) => run.verdict === 'pass').length, now = await readIn(root, plan, here), last = all.at(-1) === here;
+  const line = async (run: CaseRun, n: number): Promise<string> => {
+    if (run === here) return `- Run ${n}, ${last ? 'the last one' : 'the one that is told below'}: failed. ${readingsSaid(now)}`;
+    if (run.verdict === 'pass') return `- Run ${n}: passed, every check held. Its log: ${run.log}.`;
+    const theirs = await readIn(root, plan, run);
+    return `- Run ${n}: failed. ${theirs.join() === now.join() ? 'The same readings as in the last run.' : readingsSaid(theirs) || 'Its readings are not kept.'} Its log: ${run.log}.`;
+  };
+  return [`This plan ran ${all.length} times on this build, unchanged: it passed ${passed ? times(passed) : '0 times'} and failed ${times(all.length - passed)}. ${last ? 'The last run' : 'The last one that failed'} is told below.`, ...await Promise.all(all.map((run, n) => line(run, n + 1)))];
 }

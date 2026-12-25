@@ -25,9 +25,8 @@ export const meta = {
     'node */tools/pipeline.ts renew *',
     'node */tools/pipeline.ts booking *',
     'node */tools/pipeline.ts rebook *',
-    'node */tools/pipeline.ts compare *',
+    'node */tools/pipeline.ts plan-fault *',
     'node */tools/pipeline.ts note *',
-    'node */tools/pipeline.ts in-force *',
     'node */tools/pipeline.ts left-open *',
     'node */tools/pipeline.ts stop *',
     'node */tools/open-merge.ts *',
@@ -119,7 +118,6 @@ const WRITER_SCHEMA = {
   properties: {
     outcome: { type: 'string', enum: ['written', 'blocked'], description: 'written: the plan file holds the plan you hand in, and its self-check has run. blocked: an obstacle keeps you from handing in a plan.' },
     reason: { type: 'string', description: 'When blocked, the obstacle you observed, in one or two Chinese sentences without credentials or command output. When written, empty.' },
-    leaves_out: { type: 'string', description: 'Optional, with outcome written: what the plan does not do of what the author asks for, or does not do any more that an earlier plan of this case did for it, and why, in one or two Chinese sentences for the user.' },
   },
 }
 // The pipeline names the kinds of checks that a plan can have and the executor of the run does not, from the contract of the run. Only where there are any can a writer hand one back.
@@ -152,8 +150,8 @@ const CAME = {
   taken_up: (f) => ['其他用例都已结束', ...(f.waited ? ['先放下的 ' + f.waited.n + ' 条继续处理（' + some(f.waited) + '）'] : []), ...(f.withdrawn ? ['您不再认定是设备缺陷的 ' + f.withdrawn.n + ' 条重新编写（' + some(f.withdrawn) + '）'] : []),
     ...(f.decided ? ['您写了决定的 ' + f.decided.n + ' 条照决定重新编写（' + some(f.decided) + '）'] : [])].join('；'),
   device_defects: (f) => f.cases.n + ' 条是设备缺陷，不再执行（' + some(f.cases) + '）',
-  runs_again: (f) => f.cases.n + ' 条后来通过的自动化用例绕开了设备出错的地方，换回原来没有通过的那一份再执行，不重新编写（' + some(f.cases) + '）',
-  later_stands: (f) => f.cases.n + ' 条原来的自动化用例再执行以后，没有确认是设备缺陷，仍用后来通过的那一份（' + some(f.cases) + '）',
+  runs_again: (f) => f.cases.n + ' 条的失败分析认为是设备的问题：用同一份自动化用例再执行，看设备是不是还这样（' + some(f.cases) + '）',
+  passed_since: (f) => f.cases.n + ' 条再执行以后没有再出现那个问题，按通过计（' + some(f.cases) + '）',
   nothing_to_compile: (f) => '没有需要继续编译的用例：' + [...(f.ruled ? [f.ruled + ' 条您已认定是设备的缺陷'] : []), ...(f.defects ? [f.defects + ' 条是设备缺陷'] : []), ...(f.unsupported ? [f.unsupported + ' 条设备不支持，手册或规格书也这样写明'] : []), ...(f.lacking ? [f.lacking + ' 条要等执行器有需要的检查'] : []),
     ...(f.conflicts ? [f.conflicts + ' 条用例和手册或规格书不一致，已经放弃'] : [])].join('，'),
   same_manuals: () => '手册和命令树没有变化，继续原来的编译',
@@ -165,7 +163,7 @@ const CAME = {
     + (f.passed_before ? '；' + (f.recompose ? f.passed_before + ' 条以前' : f.passed_before === f.carried ? '以前都' : '其中 ' + f.passed_before + ' 条以前') + '已经通过，交付前再执行一次' : '') + (f.back ? '；以前停下或没有放进编译的 ' + f.back + ' 条重新加入' : '') + (f.corrected ? '，其中' + some(f.corrected) + ' 引用的手册原文已经改了' : '')
     + (f.checks_now ? '，其中' + some(f.checks_now) + ' 需要的检查执行器现在有了' : '') + (f.withdrawn ? '，其中' + some(f.withdrawn) + ' 您不再认定是设备的缺陷' : '') + (f.conflicts ? '；' + f.conflicts.n + ' 条用例和手册或规格书不一致，放弃（' + some(f.conflicts) + '）' : '')
     + (f.defects ? '；' + f.defects.n + ' 条是设备缺陷，不再编写（' + some(f.defects) + '）' : '')
-    + (f.runs_again ? '；' + f.runs_again.n + ' 条后来通过的自动化用例绕开了设备出错的地方，换回原来没有通过的那一份再执行（' + some(f.runs_again) + '）' : '')
+    + (f.runs_again ? '；' + f.runs_again.n + ' 条的失败分析认为是设备的问题，用原来那一份自动化用例再执行（' + some(f.runs_again) + '）' : '') + (f.closing_stands ? '；' + f.closing_stands.n + ' 条没能再执行，还是以前的结论（' + some(f.closing_stands) + '）' : '')
     + (f.unsupported ? '；' + f.unsupported.n + ' 条设备不支持，手册或规格书也这样写明，不再编写（' + some(f.unsupported) + '）' : '') + (f.ruled ? '；' + f.ruled.n + ' 条您已认定是设备的缺陷，不再重新编写（' + some(f.ruled) + '）' : '')
     + (f.lacking ? '；' + f.lacking.n + ' 条需要执行器还没有的检查，不再编写（' + some(f.lacking) + '）' : '') + (f.to_write ? '；' + f.to_write + ' 条要编写' + (f.rewritten ? '，其中 ' + f.rewritten + ' 条按上次的设备输出和分析重新编写' : '') : ''),
 }
@@ -392,10 +390,9 @@ async function pipeline(words, label, judge, run = sh) {
   return value
 }
 /** `batch`: the one batch that is asked about, where the round is at several. */
-/** `records`: what the runs on record of all cases ask of a model is read too (findings), as before a renewal. */
-async function readPosition(batch = undefined, records = false) {
+async function readPosition(batch = undefined) {
   const names = [['scope', ctx.scope], ['autoid', ctx.autoid], ['exclude', ctx.exclude]].filter(([, v]) => v !== undefined).map(([k, v]) => ' --' + k + ' ' + q(v)).join('')
-  const value = await pipeline('position --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + names + (batch === undefined ? '' : ' --batch ' + batch) + (records ? ' --records yes' : ''), batch === undefined ? '正在读取编译进度' : '正在读取第 ' + batch + ' 份的进度')
+  const value = await pipeline('position --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + names + (batch === undefined ? '' : ' --batch ' + batch), batch === undefined ? '正在读取编译进度' : '正在读取第 ' + batch + ' 份的进度')
   if (value.schema !== 'compile-position@1') throw stopOf('fault', { detail: 'pipeline.ts position did not answer with compile-position@1.' })
   const part = value.schedule
   environment = value.state?.bed
@@ -541,8 +538,7 @@ async function writeLoop(g, told) {
         // round handed in once more, or nothing at all, and only the writer says which. Its reason goes into no command and no log, for it can hold what the writer has read: Circle shows it with the subagent.
         const blocked = byItself && result.value.outcome === 'blocked', lacking = blocked && action.lacks?.includes(result.value.lacking_check) ? result.value.lacking_check : null
         if (blocked) over(casesOf([action]) + ' 没有写成自动化用例，原因在这个子代理的结果里')
-        const without = byItself && !blocked && typeof result.value.leaves_out === 'string' ? result.value.leaves_out.trim() : ''
-        step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))) + (blocked ? ' --blocked yes' : '') + (lacking === null ? '' : ' --lacking-check ' + q(lacking)) + (usedUp ? ' --used-up yes' : '') + (without ? ' --leaves-out ' + base64(without) : ''), shownEnd(action.label)))
+        step = start(await run('next ' + stateArg + ' --finished ' + q(action.label) + (fact === null ? '' : ' --not-returned ' + q(safe(fact))) + (blocked ? ' --blocked yes' : '') + (lacking === null ? '' : ' --lacking-check ' + q(lacking)) + (usedUp ? ' --used-up yes' : ''), shownEnd(action.label)))
         if (!step.nothing_left) { if (fact !== null) over(about + '中断了，已写好的内容照常检查'); continue }
       }
       if (fact !== null) { over(about + '没有得到回答，先放下，后面再做'); silent.set(action.label, { ...lost, about, since }); continue }
@@ -754,14 +750,12 @@ const sentBack = (r, { judged, cause, root_cause, remedy, attribution, defect_ca
 const IN_FORCE = { type: 'object', additionalProperties: false, properties: { in_force: ANALYSIS.properties.defect_candidate.properties.in_force }, required: ['in_force'] }, NOT_TAKEN = 'defect_candidate.in_force: '
 const AT_WORK = '正在补 ', atWorkOf = (r) => named(AT_WORK + r.k + ' 号失败分析里的设备输出', r.autoid)
 const inForceBack = (prompt, candidate, why) => prompt + '\n\nThis run was analysed, and the conclusion has this defect_candidate:\n' + JSON.stringify(candidate, null, 1) + '\n\nIts in_force was not taken: ' + why + '. Hand back in_force alone; the rest of the conclusion is kept.'
-// An analysis that an earlier version of the pack had made was not asked for it. It is given as it is, with nothing else to settle.
-const inForceAsked = (r, file, why) => 'Test case ' + r.autoid + ' failed in a run, and the failure was analysed. The analysis stands as it is:\n' + JSON.stringify(r.finding, null, 1) + '\n\nIt was not asked which lines show the function under test at work: in_force. The task file of that run is `' + file + '`, and `read_file` reads it.' + (why === undefined ? '' : ' The in_force that was handed in was not taken: ' + why + '.') + ' Hand back in_force alone.'
 // What people call the parts of a conclusion that a check can leave out. The tool names the part in front of each reason.
 const PARTS = { cause: '原因', root_cause: '根本原因', evidence: '证据', attribution: '原因归类', defect_candidate: '设备缺陷候选', 'defect_candidate.in_force': '功能起了作用的设备输出', author_conflict: '测试用例与手册或规格书的冲突' }
 const partsLeftOut = (left) => [...new Set(left.map((line) => String(line).split(':')[0]))].map((part) => '“' + (PARTS[part] ?? part) + '”').join('、')
 
-/** The rows of a run that an analyst is sent for: they hold output to read and are not analysed yet. What the runner had reported and the Hub could not prove says nothing of the plan (functions/delivery.ts, isUnproven), and a run that confirms a defect of the device is compared by the program (functions/device-defect.ts). */
-const toAnalyse = (s, rows) => rows.filter((r) => r.output && !r.unproven && !r.confirms && !s.notes.have.includes(r.index))
+/** The rows of a run that an analyst is sent for: they did not pass, hold output to read and are not analysed yet. What the runner had reported and the Hub could not prove says nothing of the plan (functions/delivery.ts, isUnproven), and a run that failed as one before it, whose analysis laid that on the device, is counted by the program (functions/device-defect.ts). */
+const toAnalyse = (s, rows) => rows.filter((r) => r.output && r.verdict !== 'pass' && !r.unproven && !r.counted && !s.notes.have.includes(r.index))
 const ANALYST = 'failure-attribution:failure-attributor'
 /** The command that writes the task of an analyst on the run of a case, with what its rounds before came to, and lays the numbered output of the run into the folder `into`. */
 const analystTask = (s, r, into, taskFile) => {
@@ -863,67 +857,31 @@ async function analyze(g, s, rows, meanwhile = false) {
 }
 
 /**
- * What shows the function at work was not asked of an analysis that an earlier version of the pack had made, and what becomes of its case at a renewal hangs on it (functions/device-defect.ts). It is asked now, and it alone: what the analysis said of
- * the cause, of what was expected and of what came back is given and stays as it is. Made anew, an analysis can lay the failure elsewhere, although nothing new is known of the run. Lines that are none are asked for once more. Where nobody answers
- * the launch stops once, as it does for analyses, and after that the next renewal asks.
+ * Before a case ends as a defect of the device, one subagent is asked whether its plan has a fault of its own (functions/plan-fault.ts). It is told nothing of what the analyses found. The tool holds the lines that it quotes against the plan and the
+ * outputs, and any answer is kept. Where none comes it is asked for once more, and after that the case ends without one, and the report says so.
  */
-async function askInForce(g, s, rows) {
-  phase('失败分析', { total: SENT.失败分析 += rows.length })
-  const waiting = [...rows], silent = []
-  let done = 0, found = 0
-  const tell = () => now('step', '正在补充以前的失败分析（哪些设备输出证明功能起了作用）：完成 ' + done + ' 条，共 ' + rows.length + ' 条')
-  const one = async (r) => {
-    const into = r.notes_dir.replace(/[\\/]?[^\\/]+$/, '') || '.', file = 'tasks/in-force/' + r.k + '-' + (r.prior.length + 1) + '.md', made = await sh(analystTask(s, r, into, file), '正在准备 ' + r.k + ' 号要补充的一项')
-    if (made.code !== EX.OK) return over(casesOf([r]) + ' 的失败分析没有补充成')
-    for (let said; ;) {
-      const result = await invokeAgent(inForceAsked(r, file, said) + '\n\n' + HAND_BACK, { agentType: ANALYST, label: atWorkOf(r), phase: '失败分析', schema: IN_FORCE })
-      if (result.value?.in_force === undefined) { silent.push(missingResult('失败分析 ' + r.k, r.autoid, result.refused).english); return }
-      const ran = await sh(nodeCmd('pipeline.ts') + ' in-force --dir ' + q(r.notes_dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --returns ' + q(r.returns) + ' --result ' + base64(JSON.stringify({ in_force: result.value.in_force })) + (said === undefined ? '' : ' --last yes'), '正在保存 ' + r.k + ' 号补充的一项'), kept = lastJson(ran.output)
-      if (ran.code !== EX.OK) return over(casesOf([r]) + ' 的失败分析没有补充成')
-      if (kept?.left_out === undefined) { if (result.value.in_force !== null) found++; return }
-      if (said !== undefined) return
-      said = kept.left_out
-    }
-  }
-  tell()
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(Number(s.width) || 1, rows.length)) }, async () => { for (let row = waiting.shift(); row !== undefined; row = waiting.shift()) { await one(row); if (++done < rows.length) tell() } }))
-  const key = idemKey(s.round_dir, 'in_force_unanswered', 'all')
-  if (silent.length > 1 && silent.length === rows.length && !Object.hasOwn(g.cp.idempotency, key)) {
-    g.cp.idempotency[key] = String(silent.length)
-    await saveCheckpoint(g.cp); g.dirty = false
-    throw stopOf('analyses_silent', { facts: { n: silent.length }, detail: clip(silent[0], 800) })
-  }
-  over('以前的失败分析已补充：' + rows.length + ' 条里 ' + found + ' 条有证明功能起了作用的设备输出' + (silent.length ? '，' + silent.length + ' 条没有得到回答' : ''), 'step')
-}
-
-/**
- * A plan passed without coming to the place at which the device had failed in an earlier run of its case. Two subagents beside each other read both plans, and each says whether the later one still tests that: that it does not counts where both say so.
- * The tool holds the steps they quote against the plans (functions/plan-comparison.ts), and an answer that does not hold is asked for once more. A case can have more than one such place, and the tool gives them one after the other. A case of which
- * nobody gave an answer (`compared`) goes on as one that passed, and the next launch asks again.
- */
-async function comparePlans(g, s, rows) {
-  phase('失败分析', { total: SENT.失败分析 += 2 * rows.length })
-  const waiting = [...rows]
+async function askOfPlans(g, s) {
+  if (!s.counts.runs_again && ![...s.returns.rows, ...(s.returns.so_far ?? [])].some((r) => r.failed)) return
+  const words = 'plan-fault --state ' + q(ctx.state), { cases } = await pipeline(words, '正在统计同一份自动化用例的执行结果')
+  if (!cases.length) return
+  phase('失败分析', { total: SENT.失败分析 += cases.length })
+  const waiting = [...cases], tell = () => now('step', '正在检查自动化用例本身有没有错：检查完 ' + done + ' 条，共 ' + cases.length + ' 条')
   let done = 0
-  const tell = () => now('write', done < rows.length ? '正在比较前后两份自动化用例：比较完 ' + done + ' 条，共 ' + rows.length + ' 条' : '')
-  const one = async ({ k, autoid }) => {
-    const words = 'compare --state ' + q(ctx.state) + ' --case ' + q(k)
-    for (;;) {
-      const task = await pipeline(words, '正在准备比较 ' + k + ' 号的两份自动化用例')
-      if (!task.prompt) return
-      const ask = async (n, why) => (await invokeAgent(task.prompt + (why ? '\n\nThe answer that was handed in does not count: ' + why + '.' : '') + '\n\n' + HAND_BACK, { agentType: task.subagent_type, label: named((n ? '正在另外比较 ' : '正在比较 ') + k + ' 号的两份自动化用例', autoid), phase: '失败分析', schema: task.schema })).value ?? null
-      const keep = (answers, last = '') => pipeline(words + ' --result ' + base64(JSON.stringify(answers)) + last, '正在保存 ' + k + ' 号的比较结果')
-      let answers = await Promise.all([0, 1].map((n) => ask(n))), kept = await keep(answers)
-      if (kept.again) { answers = await Promise.all(answers.map((one, n) => (kept.again[n] === null ? one : ask(n, one === null ? '' : kept.again[n])))); kept = await keep(answers, ' --last yes') }
-      if (!kept.kept) { g.compared.add(k); over(casesOf([{ k, autoid }]) + ' 的两份自动化用例没有比较出结果'); return }
+  const one = async (row) => {
+    for (let tries = 0; tries < 2; tries++) {
+      const { value } = await invokeAgent(row.prompt + '\n\n' + HAND_BACK, { agentType: row.subagent_type, label: named('正在复查 ' + row.k + ' 号自动化用例', row.autoid), phase: '失败分析', schema: row.schema })
+      if (value === null || typeof value !== 'object') continue
+      const kept = await pipeline(words + ' --case ' + q(row.k) + ' --result ' + base64(JSON.stringify(value)), '正在保存 ' + row.k + ' 号的复查结果')
+      if (kept.step !== undefined) over(casesOf([row]) + ' 的自动化用例本身有错，不算设备缺陷')
+      return
     }
+    over(casesOf([row]) + ' 的自动化用例没有复查成，没有得到回答')
   }
   tell()
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(Math.floor((Number(s.width) || 1) / 2), rows.length)) }, async () => {
-    for (let row = waiting.shift(); row !== undefined; row = waiting.shift()) { try { await one(row) } catch (error) { g.compared.add(row.k); over(casesOf([row]) + ' 的两份自动化用例没有比较成' + why(error)) } done++; tell() }
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(Number(s.width) || 1, cases.length)) }, async () => {
+    for (let row = waiting.shift(); row !== undefined; row = waiting.shift()) { try { await one(row) } catch (error) { over(casesOf([row]) + ' 的自动化用例没有复查成' + why(error)) } if (++done < cases.length) tell() }
   }))
 }
-const toCompare = (g, s) => (s.findings?.compare ?? []).filter(({ k }) => !g.compared.has(k))
 
 // The open record names the booking of the launch that opened the compile, or the one its first round goes on under (rebook). A later launch in the same work folder carries on from that state and may be given
 // another booking (the user asked for the case again and the model booked the environment anew): the closing tools settle the booking this launch was given,
@@ -1138,7 +1096,7 @@ async function compile() {
   if (ctx.stop) return stopCompile()
   phase('创建运行')
   begin('正在检查工作目录里已有的进度')
-  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, goesOn: false, along: 0, changed: [], resumeJudge: [], waitingAsked: false, takenUp: new Set(), booking: null, newer: [], compare: false, unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 }, compared: new Set() }
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null, inputsAsked: false, goesOn: false, along: 0, changed: [], resumeJudge: [], waitingAsked: false, takenUp: new Set(), booking: null, newer: [], compare: false, unanswered: {}, refusedCalls: {}, analyses: { silent: new Map(), before: 0 } }
   /** The folder of the plans of a merge: the one it was begun with, or a new one with the plans that are ready now. `meanwhile`: others are still written. */
   async function plansFor(g, s, meanwhile = false) {
     const resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
@@ -1220,7 +1178,7 @@ async function compile() {
     if (pendingResidueChecks(g, s).length) return { event: 'residue_check' }
     if (!s.returns.done) return { event: returnsStep(g, s) }
     if (s.whole?.cut) return { event: 'run_whole' }
-    return s.returns.all_passed && !toCompare(g, s).length && !s.findings?.around.length || s.volume?.result ? over : { event: 'analyze_and_rework' }
+    return s.returns.all_passed || s.volume?.result ? over : { event: 'analyze_and_rework' }
   }
   const nodes = {
     async load_position(g) {
@@ -1261,7 +1219,7 @@ async function compile() {
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
       if (first) g.resumeJudge = s.stopped.filter(r => r.kind === 'judge_refused' && r.resume_judge === true).map(r => r.k)
-      const mark = JSON.stringify([s.plan_run, s.booking, s.counts, s.merge, s.returns, s.volume, s.whole, s.notes, s.stopped, s.unjudged, s.waiting, s.findings, [...g.compared], g.cp.relaunch_resubmits, g.cp.stopped_unsent, g.cp.unsent_tries, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
+      const mark = JSON.stringify([s.plan_run, s.booking, s.counts, s.merge, s.returns, s.volume, s.whole, s.notes, s.stopped, s.unjudged, s.waiting, g.cp.relaunch_resubmits, g.cp.stopped_unsent, g.cp.unsent_tries, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
       if (mark === g.lastMark) throw stopOf('fault', { detail: 'The last step (' + g.cp.node + ') changed nothing in ' + ctx.state + ', and the flow would take it again.' })
       g.lastMark = mark; return { event: 'route' }
     },
@@ -1296,11 +1254,7 @@ async function compile() {
       // The failures of the round that is back, whole or in part, are analysed first, as a rework would have done: their writers are given what the analysis kept.
       const todo = toAnalyse(s, [...s.returns.rows, ...(s.returns.so_far ?? [])]).filter((r) => r.failed)
       if (todo.length) await analyze(g, s, todo)
-      // The runs on record can end a case with the renewal. What they ask of a model for that is asked before it.
-      let { findings } = (await readPosition(undefined, true)).state
-      // Two plans are compared only where the finding on the first one holds. An older analysis is asked first what shows that.
-      if (findings?.in_force.length) { await askInForce(g, s, findings.in_force); findings = (await readPosition(undefined, true)).state.findings }
-      if (findings?.compare.length) await comparePlans(g, s, findings.compare)
+      await askOfPlans(g, s)
       now('step', DOING.renew(g)); g.rewriting = false
       const renewed = await pipeline(['renew --state ' + q(ctx.state), '--open ' + q(s.open), '--opened ' + q(ctx.open), ...(recompose ? ['--recompose yes'] : []), ...(documents ? (g.compare ? ['--documents yes'] : []) : launchBooking(recorded))].join(' '), ALONG + '（' + s.counts.cases + ' 条）', s.judge, opening)
       sayCame(renewed)
@@ -1483,9 +1437,8 @@ async function compile() {
       return { event: 'next' }
     },
     async analyze_and_rework(g) {
-      const s = g.pos.state, todo = toAnalyse(s, s.returns.rows), pairs = toCompare(g, s), [written] = await Promise.all([todo.length ? analyze(g, s, todo) : 0, pairs.length ? comparePlans(g, s, pairs) : undefined])
-      // What came of the comparisons is with the files. Where every case has passed there is nothing else to do here.
-      if (s.returns.all_passed && pairs.length) return { event: 'next' }
+      const s = g.pos.state, todo = toAnalyse(s, s.returns.rows), written = todo.length ? await analyze(g, s, todo) : 0
+      await askOfPlans(g, s)
       const wrong = s.returns.rows.filter((r) => r.failed).length, open = s.returns.rows.length - wrong
       now('step', wrong || open ? '正在安排' + [...(wrong ? ['没有通过的 ' + wrong + ' 条'] : []), ...(open ? ['没有得出结论的 ' + open + ' 条'] : [])].join('和') + '用例的下一步' : '正在准备交付前的测试执行：同一份 Excel 里的用例要一起通过')
       if (g.dirty) { await saveCheckpoint(g.cp); g.dirty = false }

@@ -29,9 +29,9 @@ import { fetchLate } from '../functions/refresh-late.ts';
 import { recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { readBatchRuns } from '../functions/batch-runs.ts';
 import { keptBooks, passShowsNothing } from '../functions/device-runs.ts';
-import { failedThere, unconfirmed } from '../functions/device-defect.ts';
-import { ranHere } from '../functions/failure-place.ts';
-import { atTheEnd, witnessesOf } from '../functions/open-settings.ts';
+import { analysisOf, countOf, failedBefore as failedBeforeOf } from '../functions/device-defect.ts';
+import { openAtEnd } from '../functions/open-settings.ts';
+import { faultNote, faultSaid } from '../functions/plan-fault.ts';
 import { laterReads, type LaterRead } from '../functions/repeat-log.ts';
 import { passesOfFailedPlans, type PassedToo } from '../functions/same-plan.ts';
 import { misreadChecks } from '../functions/host-reply.ts';
@@ -197,9 +197,11 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     // A case that stayed out through a renewal was run and analysed before it: its rounds are those of the whole compile.
     const earlierRuns = c && before.length && !(await ranIn(rounds, autoid)) ? await ranIn(before, autoid) : 0, own = earlierRuns ? whole_compile : rounds;
     if (earlierRuns) ranBefore[autoid] = earlierRuns;
-    // What a case ended with as a defect of the device was found in one run, which need not be its last one: a later plan can have passed. The quote and the number of its round are left to the defect itself.
-    const found = c?.stage === 'excluded' && leftAsDefect(c.excluded) && c.device_defect ? await noteOf(dirname(c.device_defect.analysed ?? c.device_defect.returns), c) : null;
-    if (found) { const { evidence: _quote, round: _round, ...kept } = found; candidates.push({ autoid, source: 'analysis', analysis: found, note: kept }); continue; }
+    // What a case ended with as a defect of the device was found in one run, which need not be its last one: a device can do it only sometimes. The quote and the number of its round are left to the defect itself.
+    const found = c?.stage === 'excluded' && leftAsDefect(c.excluded) && c.device_defect ? await analysisOf(state, c, { returns: c.device_defect.returns, round: dirname(c.device_defect.returns) }) : undefined;
+    // Where the last question on its plan found that at fault, that is why the case has no solution, and not what the analyses of its runs had said.
+    const count = c?.stage === 'excluded' && leftUnsolved(c.excluded) ? await countOf(state, c) : undefined, fault = count && await faultSaid(c!, count.work), said = fault?.step === undefined ? found : faultNote(fault);
+    if (said) { const { evidence: _quote, round: _round, ...kept } = said; candidates.push({ autoid, source: 'analysis', analysis: said, note: kept }); continue; }
     if (c) for (const round of own) {
       const note = await noteOf(round, c), row = (await rowsInRound(round)).get(autoid)?.row;
       if (row !== undefined && noVerdict(row)) { if (row.not_executed === undefined) open = true; latest ??= note; continue; }
@@ -265,7 +267,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
       const note = await noteOf(round, c);
       if (note && (note.defect_candidate || note.attribution === 'target_side')) (suspected[c.autoid] ??= []).push({ ...(note.round === undefined ? {} : { round: note.round }), judged: note.judged });
     }
-    const there = suspected[c.autoid] ? await failedThere(state, c) : undefined;
+    const there = suspected[c.autoid] ? await failedBeforeOf(state, c) : undefined;
     if (there) failedBefore[c.autoid] = there;
   }
   return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })), suspected, failed_before: failedBefore, rulings, said_before: saidBefore, unsupported: new Set(state.cases.flatMap((c) => (leftAsUnsupported(c.excluded) ? [c.autoid] : []))), ran_before: ranBefore, ended: Object.fromEntries(candidates.flatMap((row) => (row.ended ? [[row.autoid, row.ended]] : []))), passed_too: passedToo, claims_by_program: Object.fromEntries(candidates.map((row) => [row.autoid, programTexts(row.note, row.analysis).filter((text) => text !== 'root_cause' || row.ended?.by !== 'model')] as const).filter(([, texts]) => texts.length)), stopped: Object.fromEntries(state.cases.filter((c) => c.stopped !== undefined && wanted.includes(c.autoid)).map((c) => [c.autoid, { ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped! }])) };
@@ -688,15 +690,17 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const combineDisjointPasses = dispatches.length > 1 && (ownWorkbooks || planMetas.some((m) => m.key !== primaryKey || (isRecord(m.run.parameters) && (typeof m.run.parameters.autoid === 'string' || typeof m.run.parameters.batch === 'number'))));
     // Where no run of all cases in one workbook passed, the workbooks that had passed before are delivered: what failed when their cases ran together says nothing against them.
     const setAside = dispatches.filter((d) => state?.whole_aside?.includes(d.run));
-    // Every plan that passes has passed by now. A case that ended without a solution, though an analysis laid its failure on the device, is shown to be a defect of it, or has switches left that nobody has ruled out (functions/open-settings.ts).
+    // Every plan that passes has passed by now. Of a case that ended without a solution though an analysis laid its failure on the device, the report says whether passed plans of its kind make settings that its own does not (functions/open-settings.ts).
     // Which ones is written into no file: the last reply has them (pipeline.ts left-open).
-    const other: NonNullable<ReportInput['other_settings']> = {}, unsolved = (state?.cases ?? []).filter((c) => c.stage === 'excluded' && leftUnsolved(c.excluded)), witnesses = unsolved.length ? await witnessesOf(state!) : null;
-    for (const c of unsolved) {
-      const end = await atTheEnd(state!, c, witnesses);
-      if (end?.defect) Object.assign(c, { excluded: CLOSING.device_defect, device_defect: end.defect }); else if (end && end.open?.length !== 0) other[c.autoid] = end.open === null ? null : true;
+    const other: NonNullable<ReportInput['other_settings']> = {}, counted: NonNullable<ReportInput['counted']> = {}, notAgain: NonNullable<ReportInput['not_again']> = {};
+    for (const [c, open] of state ? await openAtEnd(state) : []) if (open?.length !== 0) other[c.autoid] = open === null ? null : true;
+    for (const c of state?.cases ?? []) if (c.stage === 'excluded') {
+      if (c.not_again !== undefined) notAgain[c.autoid] = stopWords(c.not_again);
+      const count = leftUnsolved(c.excluded) ? await countOf(state!, c) : undefined;
+      if (count) counted[c.autoid] = { runs: count.defect.runs, failed: count.defect.failed };
     }
-    // What the compile ended as a defect of the device, with what its runs showed (functions/device-defect.ts), and of these the ones whose later plan had passed without testing it: the plan that failed is delivered.
-    const defects = Object.fromEntries((state?.cases ?? []).flatMap((c) => (c.stage === 'excluded' && leftAsDefect(c.excluded) ? [[c.autoid, c.device_defect ?? null] as const] : []))), around = new Map(Object.entries(defects).flatMap(([autoid, defect]) => (defect?.passed_later ? [[autoid, dirname(defect.returns)] as const] : [])));
+    // What the compile ended as a defect of the device, with what its runs showed (functions/device-defect.ts).
+    const defects = Object.fromEntries((state?.cases ?? []).flatMap((c) => (c.stage === 'excluded' && leftAsDefect(c.excluded) ? [[c.autoid, c.device_defect ?? null] as const] : [])));
     const assembly = assemble(inScope, dispatches.filter((d) => !setAside.includes(d)), { combineDisjointPasses, ended: new Set(Object.keys(defects)) });
     const undelivered = assembly.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const deliveredIds = assembly.cases.filter((c) => c.status === 'accepted').map((c) => c.autoid);
@@ -707,7 +711,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       drop: deliveredIds,
     });
     const notes = readNotes(notesValue ?? made!.notes, undelivered);
-    if (assembly.unsuccessful && around.size) { const items = assembly.unsuccessful.items.filter((autoid) => !around.has(autoid)); assembly.unsuccessful = items.length ? { ...assembly.unsuccessful, items } : null; }
     const unissuedPlans = assembly.cases.filter(c => c.status === 'unrun' && (unsent.some(u => u.items.includes(c.autoid)) || c.not_executed?.length));
     if (unissuedPlans.length) {
       const volume = assembly.unsuccessful ?? { items: [], sources: {} };
@@ -781,7 +784,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       }
     }
     // Every case that ran has its workbook here. One that has not run since the compile went on under a newer pack ended in one of the pack before, which is delivered as it ran.
-    const before = made && isRecord(pipelineState) ? [...await keptBooks(roundDirectories(pipelineState as unknown as StateView).reverse(), assembly.cases.filter((c) => c.status === 'unrun' && made.ran_before[c.autoid] && !around.has(c.autoid)).map((c) => c.autoid)), ...(await Promise.all([...around].map(([autoid, round]) => keptBooks([round], [autoid])))).flat()] : [];
+    const before = made && isRecord(pipelineState) ? await keptBooks(roundDirectories(pipelineState as unknown as StateView).reverse(), assembly.cases.filter((c) => c.status === 'unrun' && made.ran_before[c.autoid]).map((c) => c.autoid)) : [];
     for (const { autoid, bytes, ...book } of before) {
       const held = executed.find((one) => one.sha256 === book.sha256);
       if (held) { held.items.push(autoid); continue; }
@@ -942,14 +945,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const repeats = await repeatedDelivery(args.out, dispatches, started);
     // Of the run in which the case passed last.
     const later_reads = Object.fromEntries(assembly.cases.flatMap((c): Array<[string, LaterRead[]]> => { const run = c.status === 'accepted' ? c.history.findLast((h) => h.verdict === 'pass')?.run : undefined, reads = run === undefined ? undefined : later.get(auditKey(run, c.autoid)); return reads ? [[c.autoid, reads]] : []; }));
-    // How often a case ran on this build, for a reader of the count at one place, and what kept an earlier plan from running again to confirm a defect.
-    const ran: Record<string, number> = {}, open: Record<string, string> = {};
-    for (const c of state?.cases ?? []) {
-      const outcome = assembly.cases.find((one) => one.autoid === c.autoid), why = outcome?.status === 'accepted' ? await unconfirmed(state!, c) : undefined;
-      if (outcome?.closing === 'device_defect' || outcome?.closing === 'ruled_defect' || made?.failed_before[c.autoid]) ran[c.autoid] = await ranHere(state!, c);
-      if (why) open[c.autoid] = stopWords(why);
-    }
-    const input: ReportInput = { judge, ...(Object.keys(ran).length ? { ran } : {}), ...(Object.keys(open).length ? { unconfirmed: open } : {}), ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(made && Object.keys(made.failed_before).length ? { failed_before: made.failed_before } : {}), ...(Object.keys(other).length ? { other_settings: other } : {}), ...(state?.cases.some((c) => c.leaves_out) ? { leaves_out: Object.fromEntries(state.cases.flatMap((c) => (c.leaves_out ? [[c.autoid, c.leaves_out]] : []))) } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(later_reads).length ? { later_reads } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(whole === undefined ? {} : { whole }) };
+    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(made && Object.keys(made.failed_before).length ? { failed_before: made.failed_before } : {}), ...(Object.keys(other).length ? { other_settings: other } : {}), ...(Object.keys(counted).length ? { counted } : {}), ...(Object.keys(notAgain).length ? { not_again: notAgain } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(later_reads).length ? { later_reads } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(whole === undefined ? {} : { whole }) };
     // delivery-input.json is the report input as it is now, with the artifacts it will be listed with: a final step over several scopes reads it back (assemble-scopes.ts).
     input.artifacts = [...outputs.map(output => output.name), ...WRITTEN_REPORT_FILES, ...(args['keep-input'] === undefined ? [] : [REPORT_FILES.input])];
     const keptInput = args['keep-input'] === undefined ? null : keptInputBytes(input);

@@ -2,7 +2,7 @@ import { confirmedAddresses, executableParameterTexts, parameterConfirms, positi
 import { clip, isRecord, failCall, inEnglish, localMinute } from './text.ts';
 import { confirmedUnsupported, shownUnsupported, statedUnsupported } from './unsupported.ts';
 import type { MovedCase } from './channels.ts';
-import type { DeviceDefect } from './device-defect.ts';
+import type { DeviceDefect, FailedBefore } from './device-defect.ts';
 import type { PassedToo } from './same-plan.ts';
 import { STOPS } from './stop-words.ts';
 import { placeIn, type QuotePlace } from './specification-quote.ts';
@@ -610,16 +610,14 @@ export interface ReportInput {
   repeats?: Repeats;
   /** What there is to say of a delivery of several workbooks: why their cases did not run in one (whyDelivered of whole-run.ts). */
   whole?: string;
-  /** By case, what its writer handed in as not done by the plan, and why. */
-  leaves_out?: Record<string, string>;
-  /** For a delivered case: its plan had failed on the device at the same place before, by the analysis of one of these runs, and passes there now. */
-  failed_before?: Record<string, { runs: number; failed: number; expected: string; actual: string }>;
-  /** For a defect of the device and for such a case: how often the case ran on this build and came to a verdict, at that place or not. */
-  ran?: Record<string, number>;
-  /** For a delivered case that two readers found not to test any more what the device had failed: why its earlier plan did not run again to confirm that. */
-  unconfirmed?: Record<string, string>;
+  /** For a delivered case: analyses laid earlier failures on the device, of the very plan that passed (`same`), or of others (functions/device-defect.ts). */
+  failed_before?: Record<string, FailedBefore>;
+  /** For a case that ended without a solution: how often its last plan ran as it was on this build, and in how many of these runs the check of an analysis that had laid it on the device did not hold. */
+  counted?: Record<string, { runs: number; failed: number }>;
+  /** For a case that was closed before a renewal: what kept its plan from running again there, so that the closing stands (tools/pipeline.ts, renew). */
+  not_again?: Record<string, string>;
   /**
-   * For a case that ended without a solution although an analysis laid its failure on the device: that passed plans of its kind make settings that its own does not (open-settings.ts), or null where there was no command tree to look for them in.
+   * For a case that ended without a solution although an analysis laid its failure on the device: that passed plans of its kind make settings that its own does not (open-settings.ts), or null where no such plan was there to compare it with.
    * Which settings these are stands in the last reply alone: the files of a delivery lie in the folder in which subagents work, and no program tells a model what a plan lacks.
    */
   other_settings?: Record<string, true | null>;
@@ -694,11 +692,15 @@ export function causeLists(input: ReportInput, cases: readonly CaseOutcome[] = i
 const cell = (text: string): string => text.replace(/\s+/gu, ' ').trim().replace(/[\\|<]/gu, '\\$&');
 const causeTable = ({ rows }: CauseList): string[] => ['| 编号 | 标题 | 原因 |', '| --- | --- | --- |', ...rows.map(({ autoid, title: name, sentence }) => `| ${autoid} | ${cell(name)} | ${cell(sentence)} |`)];
 
+/** How often one plan ran as it was, where that was more than once. */
+const countedSaid = (input: ReportInput, autoid: string): string => ((one) => (one && one.runs > 1 ? `同一份自动化用例执行了 ${one.runs} 次，其中 ${one.failed} 次在这一处没有通过。` : ''))(input.counted?.[autoid]);
+/** Why the plan of a case that was closed before did not run again. */
+const notAgainSaid = (input: ReportInput, autoid: string): string => (input.not_again?.[autoid] ? `继续编译时，这一条没能用原来的自动化用例再执行一次（${input.not_again[autoid]}），所以还是以前的结论。` : '');
 /** The cases that ended without a solution although an analysis laid the failure on the device: where the output of the device differs from what the author expects, and that this does not show a defect. */
 function unshownLines(input: ReportInput, cases: readonly CaseOutcome[]): string[] {
   const short = (text: string): string => cell(clip(text.replace(/\s+/g, ' ').trim(), 200)), lines = cases.flatMap(({ autoid, closing }) => {
     const finding = closing === 'authoring_failure' ? input.notes.cases[autoid]?.defect_candidate : undefined, other = input.other_settings?.[autoid];
-    return finding === undefined ? [] : [`- ${autoid} ${cell(title(input, autoid))}：测试用例的预期结果是“${short(finding.expected)}”，设备的输出是“${short(finding.actual)}”。${other === null ? '这次没有命令树可查，没能和已通过的自动化用例比较设置。' : other ? '已通过的同类用例还做了别的设置，是哪些写在这次编译的答复里。' : ''}`];
+    return finding === undefined ? [] : [`- ${autoid} ${cell(title(input, autoid))}：测试用例的预期结果是“${short(finding.expected)}”，设备的输出是“${short(finding.actual)}”。${countedSaid(input, autoid)}${other === null ? '没有已通过的同类用例可以比较设置。' : other ? '已通过的同类用例还做了别的设置，是哪些写在这次编译的答复里。' : ''}${notAgainSaid(input, autoid)}`];
   });
   return lines.length ? ['', `其中 ${lines.length} 条的设备输出和预期结果不同，没有证实是设备缺陷：`, '', ...lines] : [];
 }
@@ -707,21 +709,20 @@ function forPeople(input: ReportInput, autoid: string, text: string | undefined)
   const said = text?.replace(/\s+/g, ' ').trim(), author = input.originals[autoid];
   return said && !ownWordsOf(said, author ? [author.title, ...author.lines.flatMap((line) => [line.text, ...line.expected])] : []).length ? said : undefined;
 }
-/** What the writer of a case handed in as not done by its plan, for the user. */
-const leftOutOf = (input: ReportInput, autoid: string): string | undefined => (input.leaves_out?.[autoid] ? forPeople(input, autoid, input.leaves_out[autoid]) ?? '原文在 delivery.json 的 leaves_out 里。' : undefined);
 /** Each defect of the device with what a reader needs to look at it: what the author expects, what came back, how often, and how to see it again. The plan and the expected result are in the workbook of the cases that did not pass. */
 function defectLines(input: ReportInput, cases: readonly CaseOutcome[] = input.assembly.cases): string[] {
   const quote = (text: string): string[] => ['', '  ```text', ...text.replace(/```/g, "'''").split(/\r?\n/).map((line) => `  ${line}`), '  ```'];
   return cases.filter((outcome) => outcome.status !== 'accepted' && isDefect(outcome)).flatMap((outcome) => {
     // Beside a closing that somebody wrote himself stands only what was noted with it: the last analysis can be of something else.
-    const { autoid, defect } = outcome, finding = outcome.written === undefined ? input.notes.cases[autoid]?.defect_candidate : undefined, ran = input.ran?.[autoid], expected = defect?.expected ?? finding?.expected, actual = defect?.actual ?? finding?.actual, shown = defect?.in_force ?? finding?.in_force, repro = forPeople(input, autoid, defect?.repro ?? finding?.repro), later = forPeople(input, autoid, defect?.passed_later?.reason), left = leftOutOf(input, autoid);
+    const { autoid, defect } = outcome, finding = outcome.written === undefined ? input.notes.cases[autoid]?.defect_candidate : undefined, expected = defect?.expected ?? finding?.expected, actual = defect?.actual ?? finding?.actual, shown = defect?.in_force ?? finding?.in_force, repro = forPeople(input, autoid, defect?.repro ?? finding?.repro), kept = notAgainSaid(input, autoid);
     return ['', `### ${autoid} ${title(input, autoid)}`, '', `- 原因：${rootCause(input, outcome).sentence}`, ...(outcome.ruling ? [`- 您的决定：${outcome.ruling.words.map((words) => words.replace(/\s+/g, ' ').trim()).join('；')}`] : []),
       ...(expected ? [`- 测试用例的预期结果：${expected.replace(/\s+/g, ' ').trim()}`] : []),
       ...(actual ? ['- 设备的输出：', ...quote(actual)] : []), ...(shown ? ['- 证明功能起了作用的输出：', ...quote(shown)] : []),
-      ...(defect || ran ? [`- ${ran ? `在这个构建上得出结论的执行有 ${ran} 次${defect ? '；' : '。'}` : ''}${defect ? `最近走到这一处的 ${defect.runs} 次里，有 ${defect.failed} 次和预期不符。` : ''}`] : []),
+      ...(defect ? [`- 执行次数：同一份自动化用例在这个构建上执行了 ${defect.runs} 次，其中 ${defect.failed} 次在这一处没有通过${defect.failed < defect.runs ? '，设备不是每次都这样' : ''}。`] : []),
       ...(repro ? [`- 怎样重现：${repro}`] : []),
-      ...(defect?.passed_later ? [`- 后来有一份自动化用例执行通过了，但它不再测这一点，所以交付的是没有通过的这一份。${later ?? ''}`] : []),
-      ...(left ? [`- 编写时写明没有测到的部分：${left}`] : [])];
+      ...(defect?.not_compared ? ['- 没有已通过的同类用例可以比较，所以没有查过自动化用例是不是少了设置。'] : []),
+      ...(defect?.not_read ? ['- 结束以前又请模型检查自动化用例本身有没有错，没有得到回答。'] : []),
+      ...(kept ? [`- ${kept}`] : [])];
   });
 }
 /** What stands above the defects of a report. Whose judgement each is depends on how it ended: by its runs, because the user has ruled so, or by the words of somebody who closed it himself. */
@@ -738,10 +739,10 @@ export function resultLine(input: ReportInput): string {
   return whole === cases ? `测试脑图共 ${cases} 条测试用例：${counts}` : `测试脑图共 ${whole} 条测试用例，这次编译了其中 ${cases} 条：${counts}`;
 }
 /** The cases that passed and that a person should look at again, by what the reason is. The lists behind the counts are in delivery.json. */
-export function toReview(input: ReportInput): { rewritten: string[]; unmet: string[]; left: string[]; all: string[] } {
+export function toReview(input: ReportInput): { rewritten: string[]; unmet: string[]; all: string[] } {
   const passed = input.assembly.cases.filter((outcome) => outcome.status === 'accepted').map((outcome) => outcome.autoid), having = (...lists: Array<Record<string, readonly unknown[]> | undefined>): string[] => passed.filter((id) => lists.some((list) => list?.[id]?.length));
-  const rewritten = having(input.rewrites, input.replacements, input.logins), unmet = having(input.unmet), left = passed.filter((id) => input.leaves_out?.[id] || input.unconfirmed?.[id]);
-  return { rewritten, unmet, left, all: passed.filter((id) => [rewritten, unmet, left].some((list) => list.includes(id))) };
+  const rewritten = having(input.rewrites, input.replacements, input.logins), unmet = having(input.unmet);
+  return { rewritten, unmet, all: passed.filter((id) => [rewritten, unmet].some((list) => list.includes(id))) };
 }
 /** The cases that passed at a later read of a command and not at the first one: read once, they would have failed (repeat-read.ts). */
 function laterReadLine(input: ReportInput): string[] {
@@ -749,12 +750,15 @@ function laterReadLine(input: ReportInput): string[] {
   return cases.length ? [`有 ${cases.reduce((sum, id) => sum + input.later_reads![id]!.length, 0)} 个步骤，第一次读设备输出时要找的文字还没有出齐，隔几秒再读才出齐，用例编号：${cases.join('、')}。`] : [];
 }
 const acceptedOf = (input: ReportInput): CaseOutcome[] => input.assembly.cases.filter((outcome) => outcome.status === 'accepted');
-/** What the writers of the delivered plans handed in as not done by them. */
-const leftOutLines = (input: ReportInput): string[] => acceptedOf(input).flatMap(({ autoid }) => { const left = leftOutOf(input, autoid); return left ? [`通过的用例 ${autoid} 有没测到的部分，编写时写明：${left}`] : []; });
-/** The delivered cases whose very plan had failed on the device before. */
-const failedBeforeLines = (input: ReportInput): string[] => acceptedOf(input).flatMap(({ autoid }) => { const before = input.failed_before?.[autoid]; return before ? [`通过的用例 ${autoid} 有时不通过：${input.ran?.[autoid] ? `在这个构建上得出结论的执行有 ${input.ran[autoid]} 次，` : ''}走到同一处的 ${before.runs} 次里，有 ${before.failed} 次和预期不符，分析认为是设备的问题。预期结果：${before.expected.replace(/\s+/g, ' ').trim()}`] : []; });
-/** The delivered cases whose earlier plan was to run again, because the device had failed it at a place that the delivered one does not come to, and did not. */
-const unconfirmedLines = (input: ReportInput): string[] => acceptedOf(input).flatMap(({ autoid }) => { const why = input.unconfirmed?.[autoid]; return why ? [`通过的用例 ${autoid}：以前的一份自动化用例没有通过，模型认为那是设备的问题，而后来通过的这一份不再测那一点。以前那一份没能再次执行（${why}），所以没有确认是不是设备缺陷，这里按通过的这一份计。`] : []; });
+/**
+ * The delivered cases of which analyses had laid earlier failures on the device. A line for each whose very plan failed so, and one for all those that passed with another plan: nobody has looked at whether that put something right or went around what
+ * the device had failed at.
+ */
+function failedBeforeLines(input: ReportInput): string[] {
+  const before = acceptedOf(input).flatMap(({ autoid }) => { const one = input.failed_before?.[autoid]; return one ? [{ autoid, ...one }] : []; }), others = before.filter((one) => one.same === undefined).map(({ autoid }) => autoid);
+  return [...before.flatMap(({ autoid, runs, failed, same }) => (same ? [`通过的用例 ${autoid}：同一份自动化用例执行了 ${runs} 次，其中 ${failed} 次在同一处没有通过，当时的分析认为是设备的问题。${same.expected ? `预期结果：${same.expected.replace(/\s+/g, ' ').trim()}` : ''}`] : [])),
+    ...(others.length ? [`${others.length} 条通过的用例以前没有通过，当时的分析认为是设备的问题，自动化用例改过以后才通过：${others.join('、')}。没有查过是改对了，还是绕开了原来没有通过的那一处；各条的次数在 delivery.json 里。`] : [])];
+}
 /** What a reader has to know before relying on the result, one sentence for each thing that is so in this delivery. */
 function trustLines(input: ReportInput): string[] {
   const { rewritten, unmet, all } = toReview(input);
@@ -764,7 +768,7 @@ function trustLines(input: ReportInput): string[] {
     ...(rewritten.length ? [`${rewritten.length} 条通过的用例，步骤和作者写的不完全一样：模型改了写法或取值，或者换成了测试环境的地址和账号。`] : []),
     ...(unmet.length ? [`${unmet.length} 条通过的用例，有前提条件没有在测试环境里核实。`] : []),
     ...(all.length ? [`请您复核这些用例：${all.join('、')}。`] : []),
-    ...laterReadLine(input), ...leftOutLines(input), ...failedBeforeLines(input), ...unconfirmedLines(input),
+    ...laterReadLine(input), ...failedBeforeLines(input),
   ];
 }
 /** How the delivered cases passed: in one test execution, or in as many as there are workbooks. */
@@ -831,10 +835,7 @@ export function unsuccessfulReport(input: ReportInput): string {
 }
 
 /** The fields of a defect in delivery.json. Where its files lie in the work folder is no matter of the delivery. */
-function defectRecord({ returns: _returns, plan: _plan, analysed: _analysed, passed_later, ...defect }: DeviceDefect): Record<string, unknown> {
-  const { returns: _later, plan: _file, ...later } = passed_later ?? { returns: '', plan: '' };
-  return { ...defect, ...(passed_later ? { passed_later: later } : {}) };
-}
+const defectRecord = ({ returns: _returns, plan: _plan, ...defect }: DeviceDefect): Record<string, unknown> => defect;
 const LOG_TAIL = 1500;
 /** The end of the device output of the last run of a case that did not pass, as delivery.json and junit.xml keep it. */
 export const outputTail = (text: string): string => text.slice(-LOG_TAIL);
@@ -844,14 +845,13 @@ export const outputTail = (text: string): string => text.slice(-LOG_TAIL);
  */
 export function caseRecord(input: ReportInput, outcome: CaseOutcome): Record<string, unknown> {
   const { autoid } = outcome, suspected = input.suspected?.[autoid];
-  const left = input.leaves_out?.[autoid] === undefined ? {} : { leaves_out: input.leaves_out[autoid] }, before = input.failed_before?.[autoid];
-  const ran = input.ran?.[autoid] ? { ran_on_build: input.ran[autoid] } : {}, open = input.unconfirmed?.[autoid] === undefined ? {} : { defect_unconfirmed: input.unconfirmed[autoid] };
-  if (outcome.status === 'accepted') return { ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}), ...ran, ...open, ...left };
+  const before = input.failed_before?.[autoid], counted = input.counted?.[autoid], notAgain = input.not_again?.[autoid];
+  if (outcome.status === 'accepted') return { ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}) };
   const cause = rootCause(input, outcome), steps = input.originals[autoid]?.lines ?? [], log = input.logs[autoid];
   return {
     root_cause: cause.sentence, root_cause_by: cause.by, ...(cause.compile_fault ? { compile_fault: true } : {}), ...(outcome.passed_too ? { passed_too: outcome.passed_too } : {}), ...(steps.length ? { author_steps: steps } : {}),
     ...(log ? { device_output: { reference: log.reference, job: log.job, ...(log.text === null ? { withheld: log.withheld ?? '没有取得设备输出' } : { end: outputTail(log.text) }) } } : {}),
-    ...(outcome.ran_before ? { ran_before: outcome.ran_before } : {}), ...(outcome.evidence_unverified ? { evidence_unverified: true } : {}), ...ran, ...left, ...(outcome.written === undefined ? {} : { closing_words: outcome.written }), ...(outcome.defect ? { device_defect: defectRecord(outcome.defect) } : {}),
+    ...(outcome.ran_before ? { ran_before: outcome.ran_before } : {}), ...(outcome.evidence_unverified ? { evidence_unverified: true } : {}), ...(counted ? { runs_of_plan: counted } : {}), ...(notAgain === undefined ? {} : { not_run_again: notAgain }), ...(outcome.written === undefined ? {} : { closing_words: outcome.written }), ...(outcome.defect ? { device_defect: defectRecord(outcome.defect) } : {}),
   };
 }
 

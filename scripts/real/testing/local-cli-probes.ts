@@ -268,7 +268,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
       argv: ['rebook', '--state', 'pipeline.json', '--open', 'open-compile.json', '--booking', RUN_ID_2], cwd: dirs.rebook, subcommand: 'rebook', stdinValues: [],
       complete: { status: 0, stdout: line({ actions: [], running: [], ready: ['00'], stopped: [], queued: 0, all_done: true, message: '就绪 1 条', pending: { recompose: 0, write: 0, audit: 0 }, progress: { of: 1, recomposed: 1, written: 1 }, came: [{ what: 'rebooked' }] }), stderr: '' },
     },
-    { argv: ['compare', '--state', 'pipeline.json', '--case', '00'], cwd: dirs.resume, subcommand: 'compare', stdinValues: [], complete: { status: 0, stdout: line({ k: '00', autoid: autoid(0), kept: true }), stderr: '' } },
+    { argv: ['plan-fault', '--state', 'pipeline.json'], cwd: dirs.resume, subcommand: 'plan-fault', stdinValues: [], complete: { status: 0, stdout: line({ cases: [] }), stderr: '' } },
     { argv: ['note', '--dir', 'notes', '--autoid', autoid(0), '--index', '00', '--round', '1', '--returns', 'returns-1', '--result', notePayload], cwd: dirs.note, subcommand: 'note', stdinValues: [], complete: { status: 0, stdout: line({ written: join('notes', '00.json'), autoid: autoid(0), round: 1 }), stderr: '' } },
     { argv: ['checkpoint', '--state', 'pipeline.json', '--result', cpPayload], cwd: dirs.checkpoint, subcommand: 'checkpoint', stdinValues: [], complete: { status: 0, stdout: line({ schema: 'compile-checkpoint@1', written: 'compile-checkpoint.json', node: 'write_cases' }), stderr: '' } },
     { argv: ['stop', '--state', 'pipeline.json', '--hub', 'https://hub.example.invalid/mcp'], cwd: dirs.stop, subcommand: 'stop', stdinValues: ['synthetic-hub-token'], complete: { status: 0, stderr: '' }, empty: NO_KEY },

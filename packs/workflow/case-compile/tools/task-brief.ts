@@ -3,13 +3,13 @@ import { HOST_READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HOSTS_LEFT_FILE, keptLeft, leftForModels } from '../functions/host-left.ts';
 import { codeDigest, frozenConfig, loadRunObjects } from './check-plan.ts';
 import { keptRuns } from '../functions/device-runs.ts';
-import { runsOfThisPlan } from '../functions/same-plan.ts';
+import { planRunsTold, runsOfThisPlan } from '../functions/same-plan.ts';
 import { stepsOf } from '../functions/last-round.ts';
 import { askedOf, outputTrial, pastRunsOf } from '../functions/output-trial.ts';
 import { readSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { makeFailurePacket, type FailurePacketBuilt } from './failure-packet-inputs.ts';
-import { renderAnalystTask, type TextFile } from '../functions/analyst-task.ts';
+import { renderAnalystTask, renderPlanFaultTask, type AnalystTaskInput, type TextFile } from '../functions/analyst-task.ts';
 import { WHAT_STAYS_ON_A_HOST } from '../functions/failure-packet.ts';
 import { specificationSection, specificationsOf } from '../functions/specification.ts';
 import { fidelityScope } from '../functions/fidelity.ts';
@@ -101,7 +101,7 @@ export const TASK_OPTIONS: Record<string, boolean> = {
   'refused-pass': false,
 };
 const USAGE =
-  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--rules <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] [--given '<lines of reference>'] [--held <passed|ran|silent|new>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
+  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution|plan-fault>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--rules <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] [--given '<lines of reference>'] [--held <passed|ran|silent|new>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
 const DEFAULT_SCOPE = 'scope.md';
 const MAX_SCOPE_BYTES = 16_384;
 export const VERBATIM_LINE_DISCLOSURE_THRESHOLD = 1_800;
@@ -295,6 +295,8 @@ function resolveRelativeTarget(cwdRoot: ReturnType<typeof resolveCwdRoots>, valu
 
 type ResolvedRoleSpec = NonNullable<ReturnType<typeof resolveSubagentRole>>;
 
+/** The roles whose task is about one run of a case on the devices: `--brief` is its log, or the folder of its returns. */
+const aboutRun = (key: ResolvedRoleSpec['key']): boolean => key === 'attribute' || key === 'fault';
 async function assertExistingBriefPath(
   cwd: ReturnType<typeof resolveCwdRoots>,
   briefRelative: string,
@@ -313,7 +315,7 @@ async function assertExistingBriefPath(
     } catch {
       entries = null;
     }
-    const kindLabel = roleKey === 'attribute' ? 'path' : 'file';
+    const kindLabel = aboutRun(roleKey) ? 'path' : 'file';
     if (entries !== null) {
       const listing = entries.length
         ? entries.slice(0, 10).join(', ') + (entries.length > 10 ? ` (+${entries.length - 10} more, ${entries.length} total)` : '')
@@ -326,7 +328,7 @@ async function assertExistingBriefPath(
     throw new CallFailure('invalid_parameters', `--brief path ${briefRelative} cannot be a symlink`, RETRY_NEXT);
   }
   if (stat.isDirectory()) {
-    if (roleKey !== 'attribute') {
+    if (!aboutRun(roleKey)) {
       throw new CallFailure('invalid_parameters', `--brief path ${briefRelative} is a directory; pass a file path (e.g. briefs/0.md)`, RETRY_NEXT);
     }
     resolveExistingDirInsideCwd(cwd, briefRelative, '--brief');
@@ -594,7 +596,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
 }> {
   const role = resolveSubagentRole(options.role);
   if (!role) {
-    throw new CallFailure('invalid_parameters', `Unknown subagent role ${options.role}; valid roles: recompose, write, fidelity, attribution`, RETRY_NEXT);
+    throw new CallFailure('invalid_parameters', `Unknown subagent role ${options.role}; valid roles: recompose, write, fidelity, attribution, plan-fault`, RETRY_NEXT);
   }
   const caseRef = options.caseRef.trim();
   if (!caseRef || /[\0\r\n]/.test(options.caseRef)) {
@@ -631,7 +633,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
 
   const { item: readItem, caseIds } = await maybeReadSiblingItem(cwd, briefPath, options.itemPath, caseRef, options.runDir);
 
-  const runCtx = role.key === 'plan' || role.key === 'attribute'
+  const runCtx = role.key === 'plan' || aboutRun(role.key)
     ? await resolveOptionalRunContext(cwd, options, briefPath)
     : null;
   const allowAllScope = role.key === 'recompose' && /^(?:all|全部|整份|整批)$/i.test(caseRef);
@@ -699,7 +701,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     throw new CallFailure('invalid_parameters', `Round ${round} ${role.stageName} requires prior history (--brief-json or --prior-plans/--prior-returns/--prior-answers/--prior-notes); cannot dispatch without history`, RETRY_NEXT);
   }
 
-  if (!compileBrief && runCtx && siblingItem !== undefined && (role.key === 'plan' || role.key === 'attribute')) {
+  if (!compileBrief && runCtx && siblingItem !== undefined && (role.key === 'plan' || aboutRun(role.key))) {
     const inferredMode = options.priorAnswers && !options.priorReturns
       ? 'rework_gate'
       : round > 1
@@ -768,21 +770,21 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     add(said);
     add(listed?.said ?? []);
     add(before);
-  } else if (role.key === 'attribute') {
+  } else if (aboutRun(role.key)) {
     // Decision 263. The analysis is handed its run: what the program can establish from the device returns of this round, checked against the files.
     const packName = 'case-compile@' + String(JSON.parse(await readFile(join(packReal, 'pack.json'), 'utf8').catch(() => '{}')).version ?? '');
     const made = await makeFailurePacket({ cwd: cwd.canonical, returnsHint: briefPath, outPath, caseIds, round, pack: packName, knowledge: runCtx?.knowledge ?? null, priorRounds: priorRounds ?? [], ...(runCtx ? { markers: runCtx.failureMarkers } : {}) });
     if (!('skipped' in made)) packet = made;
     const commands = [...(compileBrief?.materials.commands_and_manual.named_commands ?? []), ...(packet?.packet.commands ?? [])].map((command) => command.path);
-    const others = await deviceWords();
-    const told = renderAnalystTask({
+    const others = role.key === 'fault' ? [] : await deviceWords();
+    const input: AnalystTaskInput = {
       autoid: compileBrief?.identity.autoid || caseRef, path: scope?.path ?? (caseTitle === undefined ? [] : [caseTitle]), branchNotes: branchNoteLines(siblingFields, shortReference), atoms: compileBrief?.materials.original_case.atoms ?? extractOriginalAtoms(siblingItem),
       rulings: (compileBrief?.task.user_rulings ?? []).map((row) => row.ruling), round, limit: compileBrief?.identity.attempt_limit ?? streak?.attemptLimit ?? 0, brief: compileBrief ?? null, run: packet?.run ?? null, ...('skipped' in made ? { skipped: `${made.skipped}. The task was asked for ${briefPath}. In the index.json of device returns the row of a case names its \`log\` and its \`sessions\`, and has what the device did not take in \`syntax_rejected\` and \`execution_refused\`, with the measured length of a long name in \`names[].chars\`` } : {}), ...(options.note?.trim() ? { note: options.note.trim() } : {}),
       rounds: priorRounds ?? [], logs: await Promise.all((priorRounds ?? []).map((one) => logOf(cwd.canonical, one.deviceEvidence?.logFile))), texts: join(dirname(outPath), `${basename(outPath, '.json')}.texts`), said: [...others, ...(others.length && listed ? [''] : []), ...(listed?.said ?? [])], ofPlan: packet ? await runsOfThisPlan(cwd.canonical, runs, caseIds, briefPath) : [], tried: runCtx && packet ? await triedOnOutputs(cwd, runCtx, packet.run, packet.packet.case.autoid) : [], workDir: cwd.canonical, scope: scopeText,
       specifications: runCtx ? await specificationSection({ root: cwd.canonical, planRun: runCtx.directory, commands, asked: (packet?.run.asked ?? []).map((one) => one.path), knowledge: runCtx.knowledge }) : [], before,
       left: runCtx ? leftForModels(keptLeft(await readFile(join(cwd.canonical, HOST_READS_DIRECTORY, HOSTS_LEFT_FILE), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null), runCtx.runMeta.run)) : [],
       executorFacts, files: await lookUpFiles(cwd, runCtx, (packet?.packet.commands ?? []).map((command) => command.path)),
-    });
+    }, told = role.key === 'fault' ? renderPlanFaultTask(input, await planRunsTold(cwd.canonical, runs, caseIds, briefPath)) : renderAnalystTask(input);
     brief = told.text; texts = told.files;
   } else {
     const resolvedReferences = await readVerifiedRoleReferences(packReal, role);
@@ -809,7 +811,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     });
     add(before);
   }
-  if (listed) texts = [...texts, { path: RUNS_FILE, text: listed.text }];
+  if (listed && role.key !== 'fault') texts = [...texts, { path: RUNS_FILE, text: listed.text }];
   return {
     brief,
     cwd,
@@ -945,7 +947,7 @@ async function stageTaskBrief(options: WriteTaskBriefOptions): Promise<{
   ]);
   const formatted = formatTaskBriefFileContent(meta.brief);
   const bytes = Buffer.from(formatted.content, 'utf8');
-  const dispatchPrompt = renderTaskDispatchPrompt({
+  const dispatchPrompt = meta.role.key === 'fault' ? `Answer the question of the task file \`${taskResolved.relative}\` (${formatted.lineCount} lines). Read it completely with \`read_file\` first. Write no file.` : renderTaskDispatchPrompt({
     subagentType: subagentTypeFor(meta.role),
     roleStageLabel: meta.role.stageName,
     caseRef: meta.caseRef,
@@ -998,7 +1000,7 @@ async function resolveBatchItems(
 ): Promise<WriteTaskBriefOptions[]> {
   const role = resolveSubagentRole(args.role!);
   if (!role) {
-    throw new CallFailure('invalid_parameters', `Unknown subagent role ${args.role}; valid roles: recompose, write, fidelity, attribution`, RETRY_NEXT);
+    throw new CallFailure('invalid_parameters', `Unknown subagent role ${args.role}; valid roles: recompose, write, fidelity, attribution, plan-fault`, RETRY_NEXT);
   }
   const batchTarget = resolveInsideCwd(cwd, args.batch!, '--batch');
   const st = await lstat(batchTarget.lexical).catch((err: NodeJS.ErrnoException) => {
@@ -1130,6 +1132,7 @@ const HELP_TEXT = [
   '  fidelity      Generate blind scenario-fidelity audit task brief (--out must end in .json; disallows --brief-json/--run/--prior-*)',
   '                --rules <run dir> puts what the rules of the executor of that run say of it into the audit task, and nothing else of the run',
   '  attribution   Generate task brief for single-case test-execution failure attribution (alias: attribute)',
+  '  plan-fault    Generate the task of the last question on a plan before its case ends as a defect of the device; --brief is the log or the returns of the last run that failed',
   '',
   'Batch mode:',
   '  --batch <manifest.json>                              Generate task files for multiple cases and emit task-brief-batch@1 JSON on stdout',

@@ -2,6 +2,7 @@ import { FAILURE_ATTRIBUTOR_ROLE } from './generated/skills/failure-attribution/
 import type { ExecutionScope } from './execution-context.ts';
 import { AS_A_NOTE, executorFactLines } from './executor-rules.ts';
 import { FIDELITY_AUDITOR_ROLE } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
+import { PLAN_FAULT_READER } from './plan-fault.ts';
 import { dirname, join } from 'node:path';
 import { CallFailure, wrapProseLine } from './text.ts';
 import { renderRecomposeTask, type RecomposeTask } from './recompose-task.ts';
@@ -14,8 +15,8 @@ import {
   type StreakAnalysis,
 } from './rework-history.ts';
 
-export type SubagentRoleKey = 'recompose' | 'plan' | 'fidelity' | 'attribute';
-export type SubagentCliRole = 'recompose' | 'write' | 'fidelity' | 'attribution';
+export type SubagentRoleKey = 'recompose' | 'plan' | 'fidelity' | 'attribute' | 'fault';
+export type SubagentCliRole = 'recompose' | 'write' | 'fidelity' | 'attribution' | 'plan-fault';
 
 export const PACK_ID = 'case-compile';
 
@@ -195,6 +196,15 @@ In \`knowledge/\` and in the answers of the look-up a line \`· Ref tree:...\` s
     aliases: ['分析'],
     referenceFiles: [],
   },
+  {
+    key: 'fault',
+    cliRole: 'plan-fault',
+    ...PLAN_FAULT_READER,
+    forbiddenTools: ['execute', 'question', 'task', 'Hub MCP', 'test-bed'],
+    stageLabel: '自动化用例复查',
+    stageName: 'plan check',
+    referenceFiles: [],
+  },
 ];
 
 const ROLE_ALIAS_MAP: ReadonlyMap<string, SubagentRoleSpec> = new Map(
@@ -213,7 +223,7 @@ export function resolveSubagentRole(roleArg: string): SubagentRoleSpec | null {
   return ROLE_ALIAS_MAP.get(roleArg.trim()) ?? null;
 }
 
-export function renderAgentDefinition(role: Pick<SubagentRoleSpec, 'agentName' | 'description' | 'tools' | 'maxTurns' | 'body'>): string {
+export function renderAgentDefinition(role: SubagentRoleSpec): string {
   return [
     '---',
     `name: ${role.agentName}`,

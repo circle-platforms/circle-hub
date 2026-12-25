@@ -1,0 +1,89 @@
+// The last question before a case ends as a defect of the device (functions/device-defect.ts): whether its plan has a fault of its own, for which its checks fail on a device that does everything right, too. One reader is asked, once for each plan, and is
+// told nothing of what an analysis found: he reads the plan, its runs and the documents (renderPlanFaultTask of analyst-task.ts). Where he names a fault, and the program finds the lines that he quotes, that takes the place of the finding, and the case
+// goes on as one whose plan is at fault. Everything else that he says is that he found none. The texts here were measured with the real model on plans that were at fault and on plans that were not (2026-12-25).
+import { createHash } from 'node:crypto';
+import { mkdir, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type { CaseNote } from './delivery.ts';
+import { oneLine, saysOf } from './last-round.ts';
+import { ownWordsOf } from './own-words.ts';
+import type { Run } from './plan-runs.ts';
+import { parsePriorPlanSnapshot } from './rework-history.ts';
+import type { SubagentRoleSpec } from './subagent-roles.ts';
+import { isRecord } from './text.ts';
+import { replaceFile } from './whole-file.ts';
+
+/** The folder of a case that keeps the answers, and what its next writer is given of one that names a fault. */
+export const PLAN_FAULT_DIRECTORY = 'plan-fault';
+/** Its name and its description are read by the model that starts it and by the one that is started. */
+export const PLAN_FAULT_READER: Pick<SubagentRoleSpec, 'agentName' | 'description' | 'tools' | 'maxTurns' | 'body'> = {
+  agentName: 'plan-fault-reader',
+  description: 'Say whether the plan of a failed test case has a fault of its own, from its task file. Dispatched per case by compile-flow (workflows/compile-flow.js).',
+  tools: ['read_file', 'grep'],
+  maxTurns: 40,
+  body: `You are plan-fault-reader. The plan of one test case ran on real devices and some of its checks failed. You answer one question: can a device that does everything right have given this output to this plan? If it can, the plan has a fault of its own, and you name it.
+
+Your task file has what the author of the test case wrote, each step as it was sent, and what came back. You change no file and run no command, and nobody answers a question here.
+
+## The plan
+
+The words that the task file gives as the author's are right. They speak of a device that is set up for what they ask, and of real clients and servers. A model made the plan from them. What the author did not write is the model's own and can be wrong: a command, a value, an address, the order and the moment of the steps, each line of the clients, servers and scripts that it puts on the test hosts, and the text or the number that a check looks for.
+
+## A device that does everything right
+
+For exactly what the plan sent, it gives what the author's words, the locked manual with its examples, the command tree, the bound specification and the standards of the protocols ask for. Where these leave room, every output within it is right, also one that a check does not take.
+
+## A fault of the plan
+
+Where a device that does everything right can have given the output at the failed checks, the plan has a fault, and lines of the plan or of its outputs show it:
+
+- A step is missing, or a step does not do what the author asks for.
+- A client, a server or a script of the plan does something that the standard of its protocol does not allow, or that a real one does not do.
+- A check looks for something that the device does not have to give there, or not yet.
+
+Where the author's words, a document or a standard rule that output out, the device did wrong and the plan has no fault. That a plan could be written in another way is no fault.`,
+};
+export const PLAN_FAULT_QUESTION = 'Can a device that does everything right have given this output to this plan? If it can, name the fault of the plan.';
+export const PLAN_FAULT_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['step', 'lines', 'why', 'root_cause'],
+  properties: {
+    step: { type: ['string', 'null'], description: 'The name of the step at fault, as the task file shows it. For a missing step, the one it has to come before. null where the plan has no fault.' },
+    lines: { type: 'array', items: { type: 'string' }, description: 'The lines that show the fault, each copied word for word from the plan or from the output of a run. A program looks for them there, and a fault whose lines it does not find does not count. Empty where the plan has no fault.' },
+    why: { type: 'string', description: 'In English, for the model that writes the plan again. With a fault: what is wrong, and why a device that does everything right can give this output to it. Without one: the words of the author, of a document or of a standard that rule out the output at the failed checks, for exactly what the plan sent.' },
+    root_cause: { type: 'string', maxLength: 80, description: 'With a fault, for the user: one short Chinese sentence, of about 30 characters, that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there. Empty where the plan has no fault.' },
+  },
+} as const;
+
+/** An answer. `work`: the plan it is about, by what that sends and checks (same-plan.ts). `step`: the step at fault by its name, with the lines that show it; without one the plan has none. */
+export interface PlanFault { work: string; step?: string; lines?: string[]; why?: string; root_cause?: string }
+type Case = { k: string; plan: { index: string } };
+const digest = (work: string): string => createHash('sha256').update(work).digest('hex');
+const kept = (c: Case): string => join('cases', c.k, PLAN_FAULT_DIRECTORY, 'answers.json');
+const answersOf = async (c: Case): Promise<PlanFault[]> => { try { const value: unknown = JSON.parse(await readFile(kept(c), 'utf8')); return Array.isArray(value) ? value.filter(isRecord) as unknown as PlanFault[] : []; } catch { return []; } };
+/** The answer on this plan of a case. Undefined where nobody has given one. */
+export const faultSaid = async (c: Case, work: string): Promise<PlanFault | undefined> => (await answersOf(c)).findLast((one) => one.work === digest(work));
+
+const strings = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(strings) : isRecord(value) ? Object.values(value).flatMap(strings) : []);
+/** A line as it stands in a plan or an output, without what the task shows before it: its number there, the name and the second of a step and its call, and the words around what a check looks for. */
+function bare(line: string): { text: string; check?: true } {
+  const said = line.trim().replace(/^`+|`+$/g, '').replace(/^\d+\s*[|:\t]\s?/, '').replace(/^(?:step )?\S+\s+(?:\d+ s\s+)?(?=[A-Za-z]\w*\.\w+: )/, '').replace(/^[A-Za-z]\w*\.\w+: /, ''), check = /^(?:- )?(?:step \S+?,? )?(?:check )?(?:absence of )?("(?:[^"\\]|\\.)*")/.exec(said);
+  if (check) try { return { text: oneLine(String(JSON.parse(check[1]!))), check: true }; } catch { /* It is no check, and stands as it is. */ }
+  return { text: oneLine(said) };
+}
+/** Keeps an answer. `runs`: those of the plan, the last failed one last; `outputs`: what came back in them; `author`: what the author wrote. A name that the program does not find among the steps, and a quote that it finds nowhere, is an answer without a fault. */
+export async function keepFault(c: Case, answer: unknown, { runs, outputs, author }: { runs: readonly Run[]; outputs: readonly string[]; author: readonly string[] }): Promise<PlanFault> {
+  const { steps, plan, work } = runs.at(-1)!, sent: unknown = JSON.parse(await readFile(plan, 'utf8')), said = isRecord(answer) ? answer : {}, text = (key: string): string => (typeof said[key] === 'string' ? said[key].trim() : '');
+  const name = text('step').replace(/^step\s+/i, ''), step = steps.find((one) => name !== '' && (one.own ?? one.name) === name);
+  const all = [...strings(sent), JSON.stringify(sent), ...(parsePriorPlanSnapshot(sent, new Set(), 'the plan that ran').texts ?? []).map((one) => one.text), ...steps.flatMap((one) => [one.line, ...one.checks.map(saysOf)]), ...outputs].map(oneLine);
+  const lines = (Array.isArray(said.lines) ? said.lines : []).filter((line): line is string => typeof line === 'string' && (({ text: own, check }) => (check || own.length > 3) && all.some((one) => one.includes(own)))(bare(line)));
+  // The user reads the sentence in the report, and a word of the compile's own workings says nothing there.
+  const sentence = text('root_cause'), readable = /\p{Script=Han}/u.test(sentence) && !ownWordsOf(sentence, author).length;
+  const fault: PlanFault = { work: digest(work), ...(step && lines.length ? { step: step.own ?? step.name, lines, why: text('why'), root_cause: readable ? sentence : UNSAID } : { why: text('why') }) };
+  await mkdir(dirname(kept(c)), { recursive: true });
+  await replaceFile(kept(c), JSON.stringify([...await answersOf(c), fault], null, 2) + '\n');
+  return fault;
+}
+/** What the user reads of a plan at fault where the answer has no sentence for him. */
+const UNSAID = '自动化用例有错，没有改好。';
+/** The answer in the place of the analysis that had laid the failure on the device: the next writer, the report and the count read it there. */
+export const faultNote = ({ step, lines, why, root_cause }: PlanFault): CaseNote => ({ judged: `The plan has a fault of its own at step ${step}.`, cause: why || `The fault is at step ${step}.`, root_cause: root_cause ?? UNSAID, remedy: `Put step ${step} right, by the cause and the lines that show it, and keep the rest of the plan.`, evidence: (lines ?? []).join('\n'), attribution: 'producer_error' });
