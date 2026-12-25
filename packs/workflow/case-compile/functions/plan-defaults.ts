@@ -40,15 +40,25 @@ const names = (short: string, whole: string): boolean => {
   const cut = short.match(HASH) ?? [], full = whole.match(HASH) ?? [];
   return short === whole || cut.length > 0 && short.replace(HASH, '#') === whole.replace(HASH, '#') && full.every((hash, i) => hash.startsWith(cut[i] ?? '-'));
 };
+/** Where the part of a cell begins and ends that a locator by reference picks, lines first and characters of them then, as the lowering cuts it; null where it picks none. */
+function partOf({ line_range: lines, span }: Row, cell: string): [number, number] | null {
+  let from = 0, to = cell.length;
+  if (Array.isArray(lines)) {
+    const ends = [...cell.matchAll(/\r?\n|$/g)], first = Number(lines[0]) - 1, end = ends[Number(lines[1]) - 1], before = ends[first - 1];
+    if (first < 0 || !end || first > 0 && !before) return null;
+    from = before ? before.index + before[0].length : 0; to = end.index;
+  } else if (!Array.isArray(span)) return null;
+  return Array.isArray(span) ? [from + Number(span[0]), from + Number(span[1])] : [from, to];
+}
 /** Whether a locator by reference can mean this one of a cell: where the cell has several, the part it picks lies in the sentence. */
-const picks = ({ span }: Row, one: Expected): boolean => !one.shared || Array.isArray(span) && Number(span[0]) >= one.start && Number(span[1]) <= one.start + one.text.length;
+const picks = (locator: Row, one: Expected): boolean => { const part = one.shared ? partOf(locator, one.cell) : null; return !one.shared || part !== null && part[0] >= one.start && part[1] <= one.start + one.text.length; };
 const nodeOf = (locator: unknown, expected: readonly Expected[]): Expected | undefined => {
   if (!isRecord(locator)) return undefined;
   const found = expected.filter((one) => (word(locator.reference) ? names(locator.reference, one.reference) && picks(locator, one) : word(locator.atom_id) && one.atom === locator.atom_id));
   return found.length === 1 ? found[0] : undefined;
 };
 /** The words of the expected result that a locator picks: a part of the cell by reference, a part of the sentence by atom. */
-const wordsOf = (locator: unknown, node: Expected): string => (isRecord(locator) && Array.isArray(locator.span) ? (word(locator.reference) ? node.cell : node.text).slice(Number(locator.span[0]), Number(locator.span[1])) : node.text);
+const wordsOf = (locator: unknown, node: Expected): string => (isRecord(locator) && node.shared && word(locator.reference) ? node.cell.slice(...partOf(locator, node.cell) ?? [0]) : isRecord(locator) && Array.isArray(locator.span) ? (word(locator.reference) ? node.cell : node.text).slice(Number(locator.span[0]), Number(locator.span[1])) : node.text);
 const nameOf = (one: Expected): string => `${one.atom ?? one.reference} (${JSON.stringify(one.text.length > 60 ? `${one.text.slice(0, 60)}...` : one.text)})`;
 const locatorOf = (one: Expected): Row => (one.atom === null ? { reference: one.reference } : { atom_id: one.atom });
 

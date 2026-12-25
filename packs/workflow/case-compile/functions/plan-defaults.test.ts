@@ -65,9 +65,13 @@ test('each sentence of a cell with several is an expected result of its own, wit
   const lower = (draft: Rows, { item, record }: { item: Rows; record: Rows } = both) => withDefaults({ schema: 'plan-ir@1', item: 'doc:01', handling: 'handled', ...draft }, item, record) as { plan: Rows; problems: Array<{ code: string; pointer: string; message: string }> };
   const steps = [{ ...call, description: '查看同步' }, { ...call, description: '查看部件' }], sync = { after: 1, text: 'in step' }, up = { after: 2, text: 'state: up' };
 
-  const flat = lower({ steps, expects: [{ ...sync, locator: { atom_id: 'a4' } }, { ...up, locator: { atom_id: 'a5' } }, { ...up, text: 'answers', locator: { reference: CELL, span: [FIRST.length, (FIRST + SECOND).length] } }] });
-  assert.deepEqual([flat.problems, flat.plan.slot_bindings], [[], [{ slot: 'e1', assertions: ['1'] }, { slot: 'e2', assertions: ['2', '3'] }]]);
-  assert.deepEqual(flat.plan.expects.map((one: Rows) => one.basis), [undefined, 'model_judgment', undefined], 'the words of the author are looked for in the sentence that the check serves');
+  const flat = lower({ steps, expects: [{ ...sync, locator: { atom_id: 'a4' } }, { ...up, locator: { atom_id: 'a5' } }, { ...up, text: 'answers', locator: { reference: CELL, span: [FIRST.length, (FIRST + SECOND).length] } }, { ...sync, locator: { reference: CELL, line_range: [1, 1] } }, { ...up, text: 'answers', locator: { reference: CELL, line_range: [2, 2], span: [3, 13] } }] });
+  assert.deepEqual([flat.problems, flat.plan.slot_bindings], [[], [{ slot: 'e1', assertions: ['1', '4'] }, { slot: 'e2', assertions: ['2', '3', '5'] }]]);
+  assert.deepEqual(flat.plan.expects.map((one: Rows) => one.basis), [undefined, 'model_judgment', undefined, undefined, undefined], 'the words of the author are looked for in the sentence that the check serves');
+
+  const whole = lower({ blocks: [{ id: 'look', kind: 'OBSERVE_ASSERT', description: '查看两处', call, assertions: [{ locator: { reference: CELL, line_range: [1, 1] } }, { locator: { atom_id: 'a5' } }] }] });
+  assert.deepEqual([whole.problems, whole.plan.slot_bindings], [[], [{ slot: 'e1', assertions: ['look_1'] }, { slot: 'e2', assertions: ['look_2'] }]]);
+  assert.deepEqual(whole.plan.criteria.map((one: Rows) => one.literal), ['1. the pair is in step', SECOND], 'the words that a locator picks, where the check has none of its own');
 
   const blocks = lower({ blocks: [{ id: 'look', kind: 'OBSERVE_ASSERT', description: '查看两处', call, assertions: [{ literal: 'in step', locator: { atom_id: 'a4' } }, { literal: 'state: up', locator: { atom_id: 'a5' } }] }] });
   assert.deepEqual([blocks.problems, blocks.plan.slot_bindings], [[], [{ slot: 'e1', assertions: ['look_1'] }, { slot: 'e2', assertions: ['look_2'] }]]);
@@ -77,7 +81,7 @@ test('each sentence of a cell with several is an expected result of its own, wit
   assert.deepEqual(withDefaults(short, both.item, both.record).plan, blocks.plan);
 
   // A check that names no sentence is told which there are, and a sentence that nothing checks is named.
-  for (const locator of [undefined, { reference: CELL }, { reference: CELL, span: [3, 30] }, { atom_id: 'a1' }]) {
+  for (const locator of [undefined, { reference: CELL }, { reference: CELL, span: [3, 30] }, { reference: CELL, line_range: [1, 2] }, { reference: CELL, line_range: [3, 3] }, { atom_id: 'a1' }]) {
     const [problem] = lower({ steps, expects: [{ ...sync, ...(locator ? { locator } : {}) }] }).problems;
     assert.deepEqual([problem!.code, problem!.pointer], ['invalid_ir', '/expects/0/locator']);
     assert.match(problem!.message, /The case has a4 \("1\. the pair is in step\\n"\), a5 \("2\. the widget answers"\): write locator \{"atom_id": "<id>"\} with one of these ids/);
