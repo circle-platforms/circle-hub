@@ -48,9 +48,9 @@ test('a fault of the compile itself stands in a class of its own, told apart fro
   const over = { originals: { a: { title: '合成甲', lines: [] }, b: { title: '合成乙', lines: [] }, c: { title: '合成丙', lines: [] } }, notes: { cases: { a: note({ root_cause: '设备不支持合成协议。', attribution: 'target_side' }), b: note({ root_cause: sentence }), c: note({ root_cause: stopCause('no_session') }) } } };
   const of = (cases: CaseOutcome[]) => input(failed(), undefined, { ...over, assembly: { cases, pass: null, unsuccessful: null, totals: { cases: cases.length, accepted: 0, failed: 0, unsettled: 0, unrun: 0 } } });
   const made = of([failed(), fault('b'), { ...fault('c'), ended: { by: 'program' } }]), head = '| 编号 | 标题 | 原因 |\n| --- | --- | --- |', lines = replyText('/out', ['delivery_report.md'], made.assembly.cases, made);
-  assert.ok(deliveryReport(made).includes(`测试脑图共 3 条测试用例：通过 0 条，没有通过 1 条，这次没有执行 1 条，因为编译工作流的问题没有做完 1 条。\n\n## 没有通过和没有执行的用例\n\n${head}\n| a | 合成甲 | 设备不支持合成协议。 |\n| c | 合成丙 | ${stopCause('no_session')} |\n\n这些原因没有经过人工确认。\n\n## 编译工作流的问题\n\n${head}\n| b | 合成乙 | ${sentence} |\n\n## 交付的文件\n`), deliveryReport(made));
+  assert.ok(deliveryReport(made).includes(`测试脑图共 3 条测试用例：通过 0 条，没有通过 1 条，没有执行 1 条，因为编译工作流的问题没有做完 1 条。\n\n## 没有通过的用例\n\n${head}\n| a | 合成甲 | 设备不支持合成协议。 |\n\n这些原因没有经过人工确认。\n\n## 没有执行的用例\n\n${head}\n| c | 合成丙 | ${stopCause('no_session')} |\n\n## 编译工作流的问题\n\n${head}\n| b | 合成乙 | ${sentence} |\n\n## 交付的文件\n`), deliveryReport(made));
   assert.ok(unsuccessfulReport(made).endsWith(`\n\n## 编译工作流的问题\n\n${head}\n| b | 合成乙 | ${sentence} |\n`), unsuccessfulReport(made));
-  assert.ok(lines.includes(`\n\n没有通过和没有执行的 2 条：\n- a 合成甲：设备不支持合成协议。\n- c 合成丙：${stopCause('no_session')}\n\n这些原因没有经过人工确认。\n\n编译工作流的问题 1 条：\n- b 合成乙：${sentence}\n`), lines);
+  assert.ok(lines.includes(`\n\n没有通过的 1 条：\n- a 合成甲：设备不支持合成协议。\n\n这些原因没有经过人工确认。\n\n没有执行的 1 条：\n- c 合成丙：${stopCause('no_session')}\n\n编译工作流的问题 1 条：\n- b 合成乙：${sentence}\n`), lines);
   assert.deepEqual(made.assembly.cases.map((outcome) => caseRecord(made, outcome).compile_fault), [undefined, true, undefined]);
   assert.equal(junitXmlReport(made).split('<property name="compile_fault" value="true"/>').length, 2);
   const alone = of([fault('b')]);
@@ -63,7 +63,7 @@ test('the list of files counts the cases that did not pass by the classes of the
   const counts = (line: string) => [...line.matchAll(/(没有通过|没有执行|没有做完)的? (\d+) 条/gu)].map(([, kind, n]) => [kind, Number(n)]);
   const lines = (items: string[], artifacts: string[]) => { const report = deliveryReport(input(failed(), undefined, { ...over, artifacts, assembly: { cases, pass: null, unsuccessful: { items, sources: {} }, totals: { cases: 4, accepted: 0, failed: 2, unsettled: 0, unrun: 2 } } })).split('\n'); return [report[3]!, report.find((line) => line.startsWith('- '))!]; };
   for (const [result, list] of [lines(['a', 'b', 'c', 'd'], ['unsuccessful_cases.xlsx']), lines([], ['delivery.json'])]) assert.deepEqual([counts(result!), counts(list!)], Array(2).fill([['没有通过', 2], ['没有执行', 1], ['没有做完', 1]]), list);
-  assert.deepEqual(counts(lines(['a', 'b'], ['unsuccessful_cases.xlsx'])[1]!), [['没有通过', 2]]);
+  assert.match(lines(['a', 'b'], ['unsuccessful_cases.xlsx'])[1]!, /：没有通过的用例（没有通过 2 条）。另外 2 条没有放进 Excel（没有执行 1 条，因为编译工作流的问题没有做完 1 条）。$/);
 });
 
 test('where the plan that failed has passed as it is in another run, nothing is said against the device or the test case, and a cause that lies in the plan is shown', () => {

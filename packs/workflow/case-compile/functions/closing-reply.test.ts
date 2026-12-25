@@ -24,14 +24,14 @@ test('every case succeeded: the reply is the result, the workbook and the report
 });
 
 test('a case that did not pass has one line, its number, its title and the root cause, and that a model judged is said once below them', () => {
-  const lines = reply([passed('a'), thrice], { b: { judged: '合成的长说明：第一轮怎样，第二轮怎样，第三轮怎样', remedy: '合成下一步', cause: '合成的经过', root_cause: '设备不支持合成协议。', attribution: 'target_side' } }, [...FILES, 'unsuccessful_cases.xlsx']);
+  const lines = reply([passed('a'), thrice], { b: { judged: '合成的长说明：第一轮怎样，第二轮怎样，第三轮怎样', remedy: '合成下一步', cause: '合成的经过', root_cause: '自动化用例没有打开合成协议。', attribution: 'producer_error' } }, [...FILES, 'unsuccessful_cases.xlsx']);
   assert.deepEqual(lines, [
-    '测试脑图共 2 条测试用例：通过 1 条，没有通过 1 条。',
+    '测试脑图共 2 条测试用例：通过 1 条，模型未找到解决方案 1 条。',
     `自动化用例 Excel：${join('/out', 'case.xlsx')}`,
     '1 条在同一次测试执行里全部通过。',
     '',
-    '没有通过的 1 条：',
-    '- b 合成乙：设备不支持合成协议。',
+    '模型未找到解决方案 1 条：',
+    '- b 合成乙：自动化用例没有打开合成协议。',
     '',
     '这些原因没有经过人工确认。',
     `没有通过的用例的 Excel：${join('/out', 'unsuccessful_cases.xlsx')}`,
@@ -53,7 +53,7 @@ test('a case the compile has left out is closed when its rounds that ended witho
 
 test('nothing succeeded: the reply says there is no workbook', () => {
   const lines = reply([thrice], { b: { judged: '合成说明', remedy: '合成下一步' } }, ['delivery_report.md', 'unsuccessful_cases.md', 'delivery.json']);
-  assert.deepEqual(lines.slice(0, 2), ['测试脑图共 1 条测试用例：通过 0 条，没有通过 1 条。', '没有用例通过，所以没有自动化用例 Excel。']);
+  assert.deepEqual(lines.slice(0, 2), ['测试脑图共 1 条测试用例：通过 0 条，模型未找到解决方案 1 条。', '没有用例通过，所以没有自动化用例 Excel。']);
 });
 
 test('a compile of part of the mind map counts the whole document and the part', () => {
@@ -72,13 +72,13 @@ test('the cause is kept as it was written, on one line', () => {
   assert.equal(readNotes({ cases: { b: { judged: '合成说明', remedy: '合成下一步' } } }, ['b']).cases.b.cause, undefined);
 });
 
-test('a case of a managed run that did not pass is delivered with the workbook it was executed in last', () => {
+test('a case of a managed run that did not pass is delivered with the workbook of the last run in which it did not pass', () => {
   const ran = (run: string, ...rows: Array<[item: string, verdict: string]>): Dispatch => ({ run, job: 'job-' + run, plan_run: 'plan-' + run, sha256: 'd'.repeat(64), items: rows.map(([item]) => item), rows: rows.map(([item, verdict]) => ({ item, verdict, ...(verdict === 'none' ? { not_executed: { aborted_at: 'a', aborted_title: null } } : {}) })) as Dispatch['rows'] });
-  // b was in the second workbook too, which was cut off before its turn.
-  const books = lastExecuted(['b', 'c', 'd', 'e'], [ran('r1', ['a', 'pass'], ['b', 'fail'], ['e', 'inconc']), ran('r2', ['c', 'fail'], ['b', 'none'])]);
+  // b was in the second workbook too, which was cut off before its turn, and c passed later with another plan than the one that failed. f passed in every run.
+  const books = lastExecuted(['b', 'c', 'd', 'e', 'f'], [ran('r1', ['a', 'pass'], ['b', 'fail'], ['e', 'inconc']), ran('r2', ['c', 'fail'], ['b', 'none']), ran('r3', ['c', 'pass'], ['f', 'pass'])]);
   assert.deepEqual(books.map((book) => [book.file, book.plan_run, book.items]), [['unsuccessful-1.xlsx', 'plan-r1', ['b', 'e']], ['unsuccessful-2.xlsx', 'plan-r2', ['c']]]);
   const given = input([passed('a'), thrice], { b: { judged: '合成说明', remedy: '合成下一步' } }), failed: ReportInput = { ...given, files: { ...given.files, executed: books }, assembly: { ...given.assembly, unsuccessful: { items: ['b', 'c', 'd', 'e'], sources: {} } } };
   const names = ['unsuccessful-1.xlsx', 'unsuccessful-2.xlsx'], report = deliveryReport({ ...failed, artifacts: [...FILES, ...names] });
-  assert.ok(report.includes('- unsuccessful-1.xlsx、unsuccessful-2.xlsx：没有通过的用例最后一次执行用的文件。'), report);
-  assert.deepEqual(replyText('/out', [...FILES, ...names], [passed('a'), thrice], failed).split('\n').filter((line) => line.includes('最后一次执行用的')), names.map((name) => `没有通过的用例最后一次执行用的 Excel：${join('/out', name)}`));
+  assert.ok(report.includes('- unsuccessful-1.xlsx、unsuccessful-2.xlsx：没有通过的用例最后一次没有通过时用的文件（模型未找到解决方案 1 条）。'), report);
+  assert.deepEqual(replyText('/out', [...FILES, ...names], [passed('a'), thrice], failed).split('\n').filter((line) => line.includes('最后一次没有通过时用的')), names.map((name) => `没有通过的用例最后一次没有通过时用的 Excel：${join('/out', name)}`));
 });

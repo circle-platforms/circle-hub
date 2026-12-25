@@ -159,7 +159,7 @@ export async function newestVerdicts(root: string, rounds: readonly string[], ru
 /** A workbook that a case ran in: the file the compile kept beside the round, by the digest that the job of the run names. */
 export interface KeptBook { autoid: string; sha256: string; run: string; job: string; plan_run: string; bytes: Uint8Array }
 /**
- * The workbook each of these cases ran in last, in rounds that are given newest first. A delivery makes the workbooks of its own runs again from their plans, which holds only under the version of the pack they ran
+ * The workbook of the last run in which each of these cases did not pass (lastExecuted of delivery.ts), in rounds that are given newest first. A delivery makes the workbooks of its own runs again from their plans, which holds only under the version of the pack they ran
  * under. A case that has not run since the compile went on under a newer one ended in a file of the version before, and that file still stands beside its round. Without it, or where it is another than the job names,
  * the case has none.
  */
@@ -167,7 +167,7 @@ export async function keptBooks(rounds: readonly string[], autoids: readonly str
   const out: KeptBook[] = [];
   for (const autoid of autoids) for (const round of rounds) {
     const ran = roundRows(await roundReturns(round).catch(() => [])).get(autoid);
-    if (ran === undefined || ran.row.not_executed !== undefined) continue;
+    if (ran === undefined || ran.row.not_executed !== undefined || ran.row.verdict === 'pass') continue;
     const job = (Array.isArray(ran.index.jobs) ? ran.index.jobs : []).filter(isRecord).findLast((one) => Array.isArray(one.rows) && one.rows.some((row) => isRecord(row) && row.item === autoid));
     if (typeof job?.workbook_sha256 === 'string') for (const name of (await names(round)).filter((one) => one.startsWith(MERGE_PREFIX))) {
       const bytes = await readFile(join(round, name, 'case.xlsx')).catch(() => null);

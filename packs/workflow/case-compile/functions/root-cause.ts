@@ -41,6 +41,8 @@ const STOP_CAUSE = {
   check_lacking: '执行器还没有这条用例需要的检查。',
 } as const satisfies Record<StopKind, string>;
 
+/** What people are told of a case that ended without a solution although its last analysis laid the failure on the device: nobody has shown a defect. */
+export const UNSHOWN = '设备的输出和预期结果不同，没有证实是设备缺陷。';
 /** Where the cause of a case that was closed is named by its closing and no sentence was handed in. */
 export const CLOSED_CAUSE = { device_defect: DIFFERS, unsupported: '设备不支持这项功能。', conflict_manual: '测试用例的要求和手册不一致。', conflict_specification: '测试用例的要求和规格书不一致。' } as const;
 
