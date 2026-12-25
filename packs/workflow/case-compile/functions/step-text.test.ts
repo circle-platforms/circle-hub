@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { HOST_WIDTH_LINE, HOST_WIDTH_TEXT } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 import { callFacts, programText, purposeText, textsUnder, workbookTexts, type StepSeen } from './step-text.ts';
 
 const step = (description: string | undefined, more: Partial<StepSeen> = {}): StepSeen => ({ description, where: 'APV_0.cmd_config', line: 'service add "rs1" 192.0.2.10 80', does: 'device', ...more });
@@ -121,7 +122,8 @@ test('the profile says what a call is, and the policy of the product which devic
   assert.equal(textsUnder(steps, callFacts(allowed, undefined))[0], '步骤：在设备上执行 display  listener');
 });
 
-test('what the program itself wrote stays', () => {
+test('what the program itself wrote stays, and its line that widens a terminal has one text', () => {
+  assert.equal(text('先在主机上落一条命令占住读窗', { ...host, line: HOST_WIDTH_LINE }), HOST_WIDTH_TEXT);
   assert.equal(text('程序加的一步：把测试主机的终端设宽，长命令不折行，后面的步骤不会读错位', host), '程序加的一步：把测试主机的终端设宽，长命令不折行，后面的步骤不会读错位');
   assert.equal(text('查询：查看连接表（重组前置pre-a1-1）（要找的文字还没有出现就隔 2 秒再读，最多读 10 次）', { line: 'show connection', looks: true }), '查看：查看连接表（要找的文字还没有出现就隔 2 秒再读，最多读 10 次）');
 });

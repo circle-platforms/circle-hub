@@ -21,7 +21,7 @@ test('each fault in the form of a flat plan has an English text for its writer b
     [(d) => { d.steps = []; }, '/steps', '步骤必须是非空数组', 'at least one step'],
     [(d) => { d.steps[0] = 'x'; }, '/steps/0', '步骤不是对象', 'an object'],
     [(d) => { d.steps[0].cleanup = 'yes'; }, '/steps/0/cleanup', 'cleanup 必须是显式布尔声明', 'true or false'],
-    [(d) => { d.steps[0].description = 'a\nb'; }, '/steps/0/description', 'description 是这一步的一句单行描述，写入工作簿 D 列', 'column D'],
+    [(d) => { d.steps[0].description = 'a\nb'; }, '/steps/0/description', 'description 是这一步的一句单行描述', 'one line that says what the step does'],
     [(d) => { d.steps[0].precondition_source = { reference: '', text: 'x' }; }, '/steps/0/precondition_source', 'precondition_source 必须带非空 reference 和逐字 text', 'word for word'],
     [(d) => { d.steps[0].author_step_refs = []; }, '/steps/0/author_step_refs', 'author_step_refs 必须是 1..32 条非空测试步骤编号', '1 to 32'],
     [(d) => { d.steps[0].object = ''; }, '/steps/0/object', '缺少对象或方法原名', 'object is missing'],

@@ -12,7 +12,7 @@
 // The rule knows how a sentence is built, and no word of one product. A text in another language than Chinese is said by its call. The plan keeps its words, nothing goes back to a writer, and a plan of an earlier release gets the
 // same text as a new one.
 import { sourcePlan } from './blocks.ts';
-import { HOST_WIDTH_TEXT } from './generated/skills/command-tools/plan-lowering/host-file.ts';
+import { HOST_WIDTH_LINE, HOST_WIDTH_TEXT } from './generated/skills/command-tools/plan-lowering/host-file.ts';
 import { readonlyLinuxProblem } from './readonly-linux.ts';
 import { readSlots, type PlanSlots, type PlanStep } from './slots.ts';
 import { isRecord } from './text.ts';
@@ -185,7 +185,8 @@ function headOf(written: string): RegExpExecArray | null {
 
 function stepText(step: StepSeen, known: string): string {
   const given = (step.description ?? '').trim().replace(AGAIN, ''), part = PART_OF.test(given), written = given.replace(PART_OF, '').trim();
-  if (written === HOST_WIDTH_TEXT) return written;
+  // Writers copy this line of the program into their plans and word it anew. It does the same there.
+  if (written === HOST_WIDTH_TEXT || step.line?.trim() === HOST_WIDTH_LINE) return HOST_WIDTH_TEXT;
   const label = headOf(written), body = unbracketed(label ? written.slice(label[0].length) : UNDONE.test(written) ? '' : written);
   const said = step.does === 'wait' ? waitIn(body, known) : step.does === 'pick' ? takeIn(body, known) : part ? putIn(body, known) : actIn(body, known), own = said !== null && !misstates(said, step.line ?? '') ? said : null;
   const act = own ?? byCall(step), named = labelOf(step, label?.[1] ?? '', act, own !== null);
