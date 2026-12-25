@@ -5,8 +5,8 @@ export const FIDELITY_VERDICTS = ['preserved', 'changed', 'unrealized'] as const
 export type FidelityVerdict = typeof FIDELITY_VERDICTS[number];
 export const BRIEF_SCHEMA = 'scenario-fidelity-brief@4' as const;
 const BRIEF_SCHEMA_V3 = 'scenario-fidelity-brief@3' as const, BRIEF_SCHEMA_V2 = 'scenario-fidelity-brief@2' as const;
-/** The earlier briefs whose digests are still recomputed: scenario-fidelity-brief@2, @3 as releases 1.3.0 and 1.4.0 of this pack wrote it, and @4 as 1.5.0 and 1.6.0 did. That of 1.6.1 is the same as that of 1.6.0. */
-export type EarlierBrief = '@2' | '1.3.0' | '1.4.0' | '1.5.0' | '1.6.0';
+/** The earlier briefs whose digests are still recomputed: scenario-fidelity-brief@2, @3 as releases 1.3.0 and 1.4.0 of this pack wrote it, and @4 as 1.5.0, 1.6.0 and 1.7.0 did. That of 1.6.1 is the same as that of 1.6.0. */
+export type EarlierBrief = '@2' | '1.3.0' | '1.4.0' | '1.5.0' | '1.6.0' | '1.7.0';
 
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -50,13 +50,16 @@ const sha = (value: unknown): string => createHash('sha256').update(canonicalJso
  * showed an expected fact, and more than half of the thinking went to added steps, their grounds and their undo, which a program checks or which change no result.
  * Before a text of it changes, scripts/real/audit-set.ts measures both texts on plans whose faults are known.
  * Two clauses keep "each of them" to the words of the author. What a step says of an answer that it presupposes was taken for a result in 11 audits of 44, for the step also says to look at the answer; since the
- * text says that it stays a condition, in 1 of 102. And a plan that shows by its effect that a limit holds, and prints a counter besides, went back in each of seven measurements, for nothing reads the counter;
+ * text says that it is a condition there too, in 1 of 102. And a plan that shows by its effect that a limit holds, and prints a counter besides, went back in each of seven measurements, for nothing reads the counter;
  * since no value counts that the plan alone prints, in none of three.
+ * The third paragraph is about what a step asks the device to do. The text of 1.7.0 spoke only of what a step names. Of 60 plans that had configured on the device the answer it was to get from elsewhere, and that had
+ * all passed there, one auditor sent six back with it and two auditors one; 34 of 45 auditors who let such a plan go named in disclosure what it lacked (2026-12-25).
  */
 const AUDIT_QUESTION = [
-  'The plan under blocks passes a device when every entry under asserts holds; nobody reads any other output. Would it pass a device that does not do what the author of the test case expects? Such a device is a counterexample and sends the plan back to its writer. If there is none, the plan is released.',
-  'The steps of the author say what is done and under which conditions. What a step names without saying to check it is a condition, even where it reads like an outcome: a value, a size, a number of something, an order, the state that something is changed from, what is left unset. It stays a condition where the step also says to look at an output: what has to be seen there is said by the expected results. Look for each condition in the commands and scripts of the plan, not under asserts: nothing has to read it. What is left unset is kept by setting nothing. Where a condition is not brought about, or with another value, a device that fails only under this condition passes, and that is a counterexample.',
-  'Then take each expected result, and what a step says to check. Where one names several things in words of its own, take each of them, but no value that the plan prints and the author never names. Think of the one device that fails this one in the most likely way and does everything else right: what should happen does not, what must not happen does, what should fail goes through, a value or a number that is expected is another one. Go through the entries under asserts as they turn out with this device; one that names another side, row or place than the author does still holds. Where the author names a value and no place to see it, an entry settles it that reads it in what the device sends or does; the echo of a setting settles nothing. Where all of them hold, it is a counterexample. Judge by this device alone: one that fails in a rarer way, such as with a number that begins with the right one, sends no plan back. Where the words leave open what belongs to them, name in disclosure what nothing reads.',
+  'The plan under blocks passes a device when every entry under asserts holds; nobody reads any other output. Would it pass a device that does not do what the author of the test case expects? Such a device is a counterexample and sends the plan back to its writer.',
+  'The steps say what is done and under which conditions. What a step names without saying to check it is a condition, even where it reads like an outcome or the step also says to look at an output: a value, a size, a number, an order, an earlier state, what is left unset. Look for it in the commands and scripts of the plan, not under asserts: nothing has to read it. What is left unset is kept by setting nothing.',
+  'What a step asks the device to do, also through the request of a client, is a condition too. It is brought about where the device does it to get its answer; where the plan configures this answer on the device itself, it is not, whatever else is switched on. Where a condition is not brought about, or with another value, a device that fails only under it passes, and is a counterexample.',
+  'Then take each expected result, and what a step says to check. Where one names several things in words of its own, take each of them, but no value that the plan prints and the author never names. Think of the one device that fails this one in the most likely way and does everything else right. An entry that names another side, row or place than the author does still holds with it. Where the author names a value and no place to see it, an entry settles it that reads it in what the device sends or does; the echo of a setting settles nothing. Where all entries hold, it is a counterexample. One that fails in a rarer way, such as with a number that begins with the right one, sends no plan back. Where the words leave open what belongs to them, disclosure names what nothing reads.',
   'Nothing else sends a plan back: names, addresses and tools of its own, steps that only read or wait, the order of reads, an extra setting that changes none of this, an entry that a right device may fail.',
 ] as const;
 /**
@@ -68,8 +71,10 @@ const AUDIT_RANGES = 'A number that the case or the plan itself settles is check
 /**
  * Asked besides where the author wrote something for a whole branch. Such a note stands above many cases, and none has to do all of it. On 2026-12-24 none of six auditors who saw only the note
  * said that the plan leaves half of it out; asked this too, seven of eight did. None of them sent a plan back for it.
+ * In 1.7.0 it said only that a part left out sends no plan back. Of 114 faulty plans that were let go then, 49 went with these words, also where the plan did something else than the note says. So the text says first
+ * what the note is (2026-12-25).
  */
-const NOTES_QUESTION = 'branch_notes is what the author wrote once for every case below a level of the path. A part of it that the plan leaves out sends no plan back: disclosure names it.';
+const NOTES_QUESTION = 'branch_notes is what the author wrote once for every case below a level of the path: conditions like those of a step, unless a step says otherwise. In another form than the author\'s a condition is not brought about; of several forms one is enough. A part that is left out sends no plan back by itself: disclosure names it.';
 /**
  * Asked besides where the plan goes to services of the test environment. Without it a plan that two earlier audits had released, and that had passed on the device twice, was sent back by four auditors of four
  * on 2026-12-24: they took the port, the file and the login of the service for conditions of the author that the writer had changed.
@@ -91,15 +96,37 @@ const ENTRY_HOLDS: Readonly<Record<string, string>> = {
   differs: 'the two kept texts are not the same',
   registered: 'the executor, which makes this check of the block by itself, finds it met',
 };
-interface Asked { question: readonly string[]; readings: string; holds: Readonly<Record<string, string>>; ranges: string }
-const ASKED: Asked = { question: AUDIT_QUESTION, readings: AUDIT_READINGS, holds: ENTRY_HOLDS, ranges: AUDIT_RANGES };
+/** How it answers. The form is the one a judgment has had since scenario-fidelity-brief@2, so what takes a verdict over reads old and new ones alike. */
+const AUDIT_ANSWER: readonly string[] = [
+  'Write one JSON object with the keys steps and disclosure, and no other key.',
+  'steps has one row for each author step: {"n", "verdict", "step_indices", "rationale"}. verdict is "changed" for the step that your counterexample concerns and "preserved" for every other one. step_indices: for "changed" the index of the blocks that the counterexample is about, for "preserved" of at least one block that carries the step out.',
+  'rationale of a preserved step is what you found: each condition with the command that brings it about and its value, where the device gets its answer from, and each expected result with the entry that fails and what the failing device shows.',
+  'rationale of a changed step is the counterexample itself, in one or two sentences: what the device does wrong or what the plan does not bring about, and which block still passes. It is all that the writer of the plan is told; name a block by its id, or by its command where it has none.',
+  'disclosure tells people the result of the audit in one or two sentences. rationale and disclosure are in Chinese.',
+];
+/** What a release asks. `ahead` is the number of paragraphs of the question that stand before the text on readings: those on the plan and on the conditions. */
+interface Asked { question: readonly string[]; ahead: number; readings: string; holds: Readonly<Record<string, string>>; ranges: string; notes: string; answer: readonly string[] }
+const ASKED: Asked = { question: AUDIT_QUESTION, ahead: 3, readings: AUDIT_READINGS, holds: ENTRY_HOLDS, ranges: AUDIT_RANGES, notes: NOTES_QUESTION, answer: AUDIT_ANSWER };
+/** What release 1.7.0 asked, word for word, where it differs. What it let go is audited anew under the text of today. */
+const ASKED_170: Asked = {
+  ...ASKED,
+  question: [
+    'The plan under blocks passes a device when every entry under asserts holds; nobody reads any other output. Would it pass a device that does not do what the author of the test case expects? Such a device is a counterexample and sends the plan back to its writer. If there is none, the plan is released.',
+    'The steps of the author say what is done and under which conditions. What a step names without saying to check it is a condition, even where it reads like an outcome: a value, a size, a number of something, an order, the state that something is changed from, what is left unset. It stays a condition where the step also says to look at an output: what has to be seen there is said by the expected results. Look for each condition in the commands and scripts of the plan, not under asserts: nothing has to read it. What is left unset is kept by setting nothing. Where a condition is not brought about, or with another value, a device that fails only under this condition passes, and that is a counterexample.',
+    'Then take each expected result, and what a step says to check. Where one names several things in words of its own, take each of them, but no value that the plan prints and the author never names. Think of the one device that fails this one in the most likely way and does everything else right: what should happen does not, what must not happen does, what should fail goes through, a value or a number that is expected is another one. Go through the entries under asserts as they turn out with this device; one that names another side, row or place than the author does still holds. Where the author names a value and no place to see it, an entry settles it that reads it in what the device sends or does; the echo of a setting settles nothing. Where all of them hold, it is a counterexample. Judge by this device alone: one that fails in a rarer way, such as with a number that begins with the right one, sends no plan back. Where the words leave open what belongs to them, name in disclosure what nothing reads.',
+    'Nothing else sends a plan back: names, addresses and tools of its own, steps that only read or wait, the order of reads, an extra setting that changes none of this, an entry that a right device may fail.',
+  ],
+  ahead: 2,
+  notes: 'branch_notes is what the author wrote once for every case below a level of the path. A part of it that the plan leaves out sends no plan back: disclosure names it.',
+  answer: AUDIT_ANSWER.with(2, 'rationale of a preserved step is what you found: each condition with the command that brings it about and the value it has there, and each expected result with the entry that fails and what the failing device shows it.'),
+};
 /**
- * What releases 1.6.0 and 1.6.1 asked, word for word, where it differs. One thing that is read was enough for them, however many the author names: of 12 plans that read all but one of these things two auditors let
- * all 12 go, and with the text of today they sent 11 back. Of 41 plans held for sound they sent one back with those texts and two with these, and of 42 with another fault 37 with either (2026-12-24). What these
- * releases let go is audited anew under this one.
+ * What releases 1.6.0 and 1.6.1 asked, word for word, where it differs from 1.7.0. One thing that is read was enough for them, however many the author names: of 12 plans that read all but one of these things two
+ * auditors let all 12 go, and with the text of 1.7.0 they sent 11 back. Of 41 plans held for sound they sent one back with those texts and two with that of 1.7.0, and of 42 with another fault 37 with either
+ * (2026-12-24).
  */
 const ASKED_160: Asked = {
-  ...ASKED,
+  ...ASKED_170,
   question: [
     'The plan under blocks passes a device when every entry under asserts holds; nobody reads any other output. Would it pass a device that does not do what the author of the test case expects? Such a device is a counterexample and sends the plan back to its writer. If there is none, the plan is released.',
     'The steps of the author say what is done and under which conditions. What a step names without saying to check it is a condition, even where it reads like an outcome: a value, a size, a number of something, an order, the state that something is changed from, what is left unset. Look for each condition in the commands and scripts of the plan, not under asserts: nothing has to read it. What is left unset is kept by setting nothing. Where a condition is not brought about, or with another value, a device that fails only under this condition passes, and that is a counterexample.',
@@ -118,14 +145,6 @@ const ASKED_150: Asked = {
     found: 'its text stands somewhere in the output of the block; a name alone is found whatever value stands behind it',
     abs_found: 'its text stands somewhere in the output of the block, blank for blank; a name alone is found whatever value stands behind it' },
 };
-/** How it answers. The form is the one a judgment has had since scenario-fidelity-brief@2, so what takes a verdict over reads old and new ones alike. */
-const AUDIT_ANSWER = [
-  'Write one JSON object with the keys steps and disclosure, and no other key.',
-  'steps has one row for each author step: {"n", "verdict", "step_indices", "rationale"}. verdict is "changed" for the step that your counterexample concerns and "preserved" for every other one. step_indices: for "changed" the index of the blocks that the counterexample is about, for "preserved" of at least one block that carries the step out.',
-  'rationale of a preserved step is what you found: each condition with the command that brings it about and the value it has there, and each expected result with the entry that fails and what the failing device shows it.',
-  'rationale of a changed step is the counterexample itself, in one or two sentences: what the device does wrong or what the plan does not bring about, and which block still passes. It is all that the writer of the plan is told; name a block by its id, or by its command where it has none.',
-  'disclosure tells people the result of the audit in one or two sentences. rationale and disclosure are in Chinese.',
-] as const;
 
 // What a judgment service is told of added and of adapted steps, one author step at a time (render.ts). Both texts are from the rules of scenario-fidelity-brief@3.
 export const EXEMPTION_RULE = 'Grounded precondition steps and paired undo cleanups are exempted from changed (added_precondition exemption): author_steps and test_inputs.actions[].adaptation are not a step whitelist. If an added setup step (global switches, listener prerequisites, symmetric local/peer configuration, or dependent objects required for the author command to succeed on the device) or its paired cleanup:true undo step has a matching ground in mechanical.exemptions — origin "record.preconditions" (missing/unmet preconditions and source_refs registered during recomposition) or origin "plan.precondition_source" / "block_context.preconditions" (Hub-checked verbatim quotes from locked knowledge/ manuals or examples requiring that setup) — or is the paired cleanup:true undo step for an authorized setup or author step, mark it preserved when the author\'s target under test, action, constraints, and negative ("precondition absent") scenario are kept. An added step with no ground, or whose quote has no bearing on that step, is changed. mechanical.unmet only discloses preconditions that are not confirmed; never use it to exempt or to reject a step.';
@@ -264,7 +283,7 @@ export interface FidelityBrief {
    */
   author_steps: Array<{ n: string; text: string; read_as?: string; why?: string }>; expectations: Array<{ expectation_id: string; text: string; read_as?: string; contradiction?: string[] }>;
   addresses?: string[]; services?: readonly string[]; blocks_left_out?: string; blocks: BriefBlock[]; lengths_counted_by_program?: LiteralLength[];
-  answer: typeof AUDIT_ANSWER; brief_sha256: string;
+  answer: readonly string[]; brief_sha256: string;
 }
 
 /** Recompute the whole persisted brief, including the author's scope and the actual call bindings. */
@@ -600,7 +619,7 @@ const recorded = (schema: string, { item, intent, author_steps, expectations, bl
 
 /** The digest of the brief that an earlier release made of the same plan. */
 export function earlierBriefDigest(form: EarlierBrief, item: string, original: unknown, plan: unknown, scope: AuditScope = {}): string | null {
-  if (form === '1.5.0' || form === '1.6.0') { const made = briefBodies(item, original, plan, scope); return made && sha(made.asked[form]()); }
+  if (form === '1.5.0' || form === '1.6.0' || form === '1.7.0') { const made = briefBodies(item, original, plan, scope); return made && sha(made.asked[form]()); }
   // Release 1.3.0 said nothing of the checks registered with the runner, nor how a check of a step looks for its text.
   const read = readPlan(item, original, plan, form === '@2' ? {} : form === '1.3.0' ? { ...scope, checks: undefined } : scope, form);
   return read && (form === '@2' ? digestV2(read.state) : digestV3(read.state, form));
@@ -685,20 +704,20 @@ function briefBodies(item: string, original: unknown, plan: unknown, scope: Audi
   const names = literalLengths(blocks.flatMap((block) => [...strings(block.commands), ...(block.asserts ?? []).map((one) => text(one.text))]).flatMap((line) => line.match(NAME_RUN) ?? []));
   const words = JSON.stringify([scope.path ?? [], title, author_steps.map((step) => step.text), state.expectations]);
   const read_as = (id: string): { read_as?: string } => { const said = read.readings.get(id); return said === undefined ? {} : { read_as: said }; };
-  const bodyWith = ({ question, readings, holds, ranges }: Asked, addresses: string[], services: readonly string[], expectations: FidelityBrief['expectations']) => {
-    const asked = [...author_steps, ...expectations].some((one) => 'read_as' in one) ? [...question.slice(0, 2), readings, ...question.slice(2)] : [...question], held = kinds.flatMap((op) => (holds[op] ? [[op, holds[op]] as const] : []));
+  const bodyWith = ({ question, ahead, readings, holds, ranges, notes, answer }: Asked, addresses: string[], services: readonly string[], expectations: FidelityBrief['expectations']) => {
+    const asked = [...author_steps, ...expectations].some((one) => 'read_as' in one) ? [...question.slice(0, ahead), readings, ...question.slice(ahead)] : [...question], held = kinds.flatMap((op) => (holds[op] ? [[op, holds[op]] as const] : []));
     return {
-    schema: BRIEF_SCHEMA, item, question: [...asked.slice(0, -1), ...(services.length ? [SERVICES_QUESTION] : []), ...asked.slice(-1), ...(read.checks.some((check) => check.min !== undefined) ? [ranges] : []), ...(scope.notes?.length ? [NOTES_QUESTION] : [])], ...(held.length ? { an_entry_holds_when: Object.fromEntries(held) } : {}),
+    schema: BRIEF_SCHEMA, item, question: [...asked.slice(0, -1), ...(services.length ? [SERVICES_QUESTION] : []), ...asked.slice(-1), ...(read.checks.some((check) => check.min !== undefined) ? [ranges] : []), ...(scope.notes?.length ? [notes] : [])], ...(held.length ? { an_entry_holds_when: Object.fromEntries(held) } : {}),
     ...(scope.path?.length ? { path: scope.path } : {}), ...(scope.notes?.length ? { branch_notes: scope.notes } : {}), ...(title && !scope.path?.includes(title) && !author_steps.some((step) => step.text === title) ? { intent: title } : {}),
     ...(scope.declared !== undefined ? { runs_in: scope.declared } : {}),
-    author_steps, expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer: AUDIT_ANSWER,
+    author_steps, expectations, ...(addresses.length ? { addresses } : {}), ...(services.length ? { services } : {}), ...(left ? { blocks_left_out: left } : {}), blocks, ...(names.length ? { lengths_counted_by_program: names } : {}), answer,
     };
   };
-  const addresses = addressLines(state, words, scope.placed ?? []), services = scope.services ?? [], expectations = state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) }));
+  const addresses = addressLines(state, words, scope.placed ?? []), services = scope.services ?? [], expectations = state.expectations.map((one) => ({ ...one, ...read_as(one.expectation_id) })), told = withContradictions(expectations, original);
   return {
-    today: bodyWith(ASKED, addresses, services, withContradictions(expectations, original)),
+    today: bodyWith(ASKED, addresses, services, told),
     // As those releases wrote them: what an auditor is told from now on goes into today's brief alone, for the judgments that were recorded with these are found by their digests.
-    asked: { '1.6.0': () => bodyWith(ASKED_160, addresses, services, expectations), '1.5.0': () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations) },
+    asked: { '1.7.0': () => bodyWith(ASKED_170, addresses, services, told), '1.6.0': () => bodyWith(ASKED_160, addresses, services, expectations), '1.5.0': () => bodyWith(ASKED_150, addressLines(state, words), [], state.expectations) },
     indices: new Set<unknown>(state.blocks.map((block) => block.index)),
   };
 }
@@ -708,7 +727,7 @@ export function fidelityBrief(item: string, original: unknown, plan: unknown, sc
   const made = briefBodies(item, original, plan, scope);
   if (!made) return null;
   const brief: FidelityBrief = { ...made.today, brief_sha256: sha(made.today) };
-  EARLIER.set(brief, () => ({ digests: (['1.6.0', '1.5.0', '1.4.0', '1.3.0', '@2'] as const).flatMap((form) => earlierBriefDigest(form, item, original, plan, scope) ?? []), indices: made.indices }));
+  EARLIER.set(brief, () => ({ digests: (['1.7.0', '1.6.0', '1.5.0', '1.4.0', '1.3.0', '@2'] as const).flatMap((form) => earlierBriefDigest(form, item, original, plan, scope) ?? []), indices: made.indices }));
   return brief;
 }
 

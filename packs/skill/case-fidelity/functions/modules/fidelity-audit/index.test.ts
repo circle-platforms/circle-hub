@@ -269,32 +269,39 @@ test('an expected result stands with what the recomposition made of it, as a ste
   assert.deepEqual(told.expectations, [{ expectation_id: 'e1', text: '接口 eth0 显示 192.0.2.30 UP', read_as: '合成依据：UP 是接口的状态\n不看对端' }]);
   assert.deepEqual(told.author_steps, silent.author_steps, 'what has to be in place for a step is no reading of it');
   assert.deepEqual([says(told).length, says(silent).length, silent.brief_sha256], [1, 0, of().brief_sha256]);
+  assert.deepEqual(told.question.toSpliced(3, 1), silent.question, 'and the question says behind the three paragraphs on the plan and on the conditions what a reading is');
 });
 
 // The digests are those that the published packs made.
-test('the briefs of 1.5.0 and 1.6.0 are recomputed, and what was recorded with them still answers its plan', () => {
+test('the briefs of 1.5.0, 1.6.0 and 1.7.0 are recomputed, and what was recorded with them still answers its plan', () => {
   const call = (line: string) => ({ object: 'dut0', method: 'cmd', args: [line], keywords: {} });
   const read = { ...RECORD, test_inputs: { actions: RECORD.test_inputs.actions.map((one) => ({ ...one, adaptation: { adapted_text: `在设备上${one.text}`, commands: ['set eth0'], equivalence_reason: '合成依据' } })) } };
   const steps = { steps: [call('show interface eth0')], expects: [{ text: 'DOWN', after: 1, op: 'not_found' }, { text: 'UP', after: 1, op: 'found_times', count: 2 }, { text: 'eth0', after: 1 }, { text: 'took=', after: 1, op: 'number_after', min: 1, max: 9 }] };
   const scope = { path: ['a', 'b'], notes: [{ below: 'b', text: '合成说明' }], declared: { segment: null, identity: 'admin' }, sessions: new Map([[1, { segment: 's', identity: 'i' }]]) };
   const moved = { ...steps, recomposition: { rebindings: [{ slot: 's', from: '192.0.2.30', to: '192.0.2.99' }] } };
   const explained = { ...RECORD, preconditions: [reading('e1', '合成依据：UP 是接口的状态')] };
-  // What a later release tells of a record besides, such as two sentences of the author that exclude each other, is no part of these.
+  // Two sentences of the author that exclude each other are told since 1.7.0.
   const excluding = { ...RECORD, open_issues: [{ audience: '用户', missing: '合成', next_action: '合成', due: '合成', atom: 'e1', contradicting_sentences: ['合成甲', '合成乙'] }] };
-  // That of 1.5.0, that of 1.6.0, and that of 1.6.0 for a plan that goes to a service and has another address: what is said of services and of placed addresses was not said by 1.5.0.
+  // That of 1.5.0, that of 1.6.0, that of 1.6.0 for a plan that goes to a service and has another address, and the same two of 1.7.0: what is said of services and of placed addresses was not said by 1.5.0.
   const made = [
-    [excluding, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8', '9c9fbf09623bf65272b51edb7cd9716f4935b4a796775d7c46078068aa4a13fc', 'afcdde58379674bd6998b4fbb43a00bb3987b9f5e79807ee726f5554e58a55b5'],
-    [RECORD, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8', '9c9fbf09623bf65272b51edb7cd9716f4935b4a796775d7c46078068aa4a13fc', 'afcdde58379674bd6998b4fbb43a00bb3987b9f5e79807ee726f5554e58a55b5'],
-    [explained, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8', '50ae5bfd46ec1fb71664a5204edfc65c29b3a9f30ec0714374be2a03882039da', 'f08e154563e7e9fa7581e0516e09ee7d8840deb760e09a555c497104695465fc'],
-    [read, steps, {}, '43d8254b91e804a546ef817a49bdf9facbbdcf1f46eaa147d6b6baa75a4f1911', '950ccbd804999eff3f0a9f270000c992543153a9948527144669aad793a7ec71', '778159c8ff8b6e97fb463e28f56d91454b69eac109bbe2790d4627b946a7a027'],
-    [RECORD, steps, scope, '4b0da97c6e85f191b43da0b2fcba1609b13d6f6bcf2878ad6c11f58112b24ce1', '70146a5fcde318dc90bd0ec899b4d9dc27290acd050a2efe7bd50d373053a275', 'ccec799d5d9cf9081477aa649c0b9a16a754e268593f157e603adeae9f7a86ff'],
-    [RECORD, moved, {}, '0abd2eac93ef25b417d8a920a1ef6425ee3ae9b7e7b605eaf87c276968de3632', '8abe56baeb3389269350c23d0a1f4d201cd56d42580e6364fddaff3d3cbf129c', 'afcdde58379674bd6998b4fbb43a00bb3987b9f5e79807ee726f5554e58a55b5'],
+    [excluding, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8', '9c9fbf09623bf65272b51edb7cd9716f4935b4a796775d7c46078068aa4a13fc', 'afcdde58379674bd6998b4fbb43a00bb3987b9f5e79807ee726f5554e58a55b5',
+      '46b7cf59938dfc3cd557a560e19714d7408aacf9022fbdae32eb90ed47d357db', 'ab7856a62cf507060a22a584abf979e848036df502f97cbd9dac2610b445e3a2'],
+    [RECORD, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8', '9c9fbf09623bf65272b51edb7cd9716f4935b4a796775d7c46078068aa4a13fc', 'afcdde58379674bd6998b4fbb43a00bb3987b9f5e79807ee726f5554e58a55b5',
+      'a63a92a0cd9468d2cb395a82a196ac5a0684df05d05068b740af28df6805db50', '950fde5ee65f0f28ed1d369da4d3bbbcc2ca4b0511c15c1328ca32b7eed1a7a9'],
+    [explained, steps, {}, '2ab3344b0a81d980e66700b8c107fb87f85072b091b16863cb938c94aa29f2e8', '50ae5bfd46ec1fb71664a5204edfc65c29b3a9f30ec0714374be2a03882039da', 'f08e154563e7e9fa7581e0516e09ee7d8840deb760e09a555c497104695465fc',
+      'e1ac9a0b186a750e96cfd08dea6400b6c6dff64e216fce023f8fe3cc4a1fe678', '3ea11bdc4c34209e4d93a100fe883a6564e296fd86794da56a21cd9604cf8c98'],
+    [read, steps, {}, '43d8254b91e804a546ef817a49bdf9facbbdcf1f46eaa147d6b6baa75a4f1911', '950ccbd804999eff3f0a9f270000c992543153a9948527144669aad793a7ec71', '778159c8ff8b6e97fb463e28f56d91454b69eac109bbe2790d4627b946a7a027',
+      'a951c69061db08571d9e77e5aa18b4a3c7cda5aadebfd293f1f7f9a7b2faefc8', '79f2981e36915c8b8d4e8e28701599bc846f511b8064e7894a84d4fecdadcbcb'],
+    [RECORD, steps, scope, '4b0da97c6e85f191b43da0b2fcba1609b13d6f6bcf2878ad6c11f58112b24ce1', '70146a5fcde318dc90bd0ec899b4d9dc27290acd050a2efe7bd50d373053a275', 'ccec799d5d9cf9081477aa649c0b9a16a754e268593f157e603adeae9f7a86ff',
+      '0f65937d9283c4f0b2392c4a9a030ecf8224f352b72b3f8e793819f4975527b1', '222acf7efa4ce2eb9cd43998f17f8797c9b661bc80d0bbe68b808e46fc7cf8fa'],
+    [RECORD, moved, {}, '0abd2eac93ef25b417d8a920a1ef6425ee3ae9b7e7b605eaf87c276968de3632', '8abe56baeb3389269350c23d0a1f4d201cd56d42580e6364fddaff3d3cbf129c', 'afcdde58379674bd6998b4fbb43a00bb3987b9f5e79807ee726f5554e58a55b5',
+      'd1637b9494c529a01dc8f5b1ab567a4dd0c746aaeb99255dd9e37999f98f4db6', '950fde5ee65f0f28ed1d369da4d3bbbcc2ca4b0511c15c1328ca32b7eed1a7a9'],
   ] as const;
   const row = (n: string) => ({ n, verdict: 'preserved', step_indices: [1], rationale: 'ok' });
-  for (const [record, plan, where, of150, of160, told160] of made) for (const [today, before] of [[where, of160], [{ ...where, services: ['http service s at 192.0.2.5:80'], placed: [{ from: '192.0.2.30', to: '192.0.2.77' }] }, told160]] as const) {
-    assert.deepEqual((['1.5.0', '1.6.0'] as const).map((form) => earlierBriefDigest(form, 'doc:1', record, plan, today)), [of150, before]);
+  for (const [record, plan, where, of150, of160, told160, of170, told170] of made) for (const [today, ...before] of [[where, of160, of170], [{ ...where, services: ['http service s at 192.0.2.5:80'], placed: [{ from: '192.0.2.30', to: '192.0.2.77' }] }, told160, told170]] as const) {
+    assert.deepEqual((['1.5.0', '1.6.0', '1.7.0'] as const).map((form) => earlierBriefDigest(form, 'doc:1', record, plan, today)), [of150, ...before]);
     const brief = fidelityBrief('doc:1', record, plan, today)!;
-    for (const brief_sha256 of [of150, before]) {
+    for (const brief_sha256 of [of150, ...before]) {
       assert.notEqual(brief.brief_sha256, brief_sha256);
       assert.deepEqual(fidelityProblems(brief, { brief_sha256, steps: [row('a1'), row('a2')], disclosure: '合成说明' }).problems, []);
     }

@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-fidelity",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "kind": "skill",
   "title": "场景保真检查",
   "description": "对照测试用例与自动化实现生成场景保真简报、渲染题面并检查独立审核的判断，不依赖任何具体工作流",
@@ -23,8 +23,8 @@
     },
     {
       "path": "functions/modules/fidelity-audit/core.ts",
-      "sha256": "755220077c64a7a96b8d9795be160b57c1a2fedb1ff3e06d743c758dd419f321",
-      "size": 101454
+      "sha256": "f4e34f51b2e45efeff1c373abe08e5f9541b633f3c2b7f9d9a71dd49b1bc60a4",
+      "size": 105365
     },
     {
       "path": "functions/modules/fidelity-audit/index.ts",

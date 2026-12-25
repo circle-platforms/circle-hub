@@ -635,7 +635,7 @@ test('a judgment handed in to a run of an earlier pack carries the digest that i
 
   const forUnknown = formatFidelityForRunPack(outboundInput, held, null, () => v2Digest);
   assert.equal(forUnknown, outboundInput);
-  for (const [release, form] of [['3.39.0', '1.3.0'], ['3.40.0', '1.4.0'], ['3.40.2', '1.4.0'], ['3.41.0', '1.5.0'], ['3.42.0', '1.6.0'], ['3.42.1', '1.6.0']] as const) {
+  for (const [release, form] of [['3.39.0', '1.3.0'], ['3.40.0', '1.4.0'], ['3.40.2', '1.4.0'], ['3.41.0', '1.5.0'], ['3.42.0', '1.6.0'], ['3.42.1', '1.6.0'], ['3.43.0', '1.7.0'], ['3.44.1', '1.7.0'], ['3.45.0', '1.7.0']] as const) {
     const sent = (formatFidelityForRunPack(outboundInput, held, parseRunPackVersion(`case-compile@${release}`))[0]!.slots as any).plan[0].data.fidelity;
     assert.deepEqual([sent.brief_sha256, sent.model_disclosure.status], [earlierBriefDigest(form, 'doc:a', record, plan), 'unconfirmed'], release);
   }

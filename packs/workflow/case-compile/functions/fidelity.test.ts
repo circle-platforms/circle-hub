@@ -113,7 +113,7 @@ test('the check recomputes the brief from the frozen record and the submitted pl
 test('a judgment recorded under an earlier text of the audit still answers the same plan on the Hub, and no other', () => {
   const data = plan(), input = subjectOf(data) as unknown as { subject: Record<string, unknown> };
   input.subject.recomposition = { record: RECORD };
-  for (const form of ['@2', '1.3.0', '1.4.0', '1.5.0', '1.6.0'] as const) {
+  for (const form of ['@2', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0'] as const) {
     (data.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.90'];
     delete data.fidelity;
     data.fidelity = { ...verdict(fidelityBrief('doc-1:c-1', RECORD, data)!, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]), brief_sha256: earlierBriefDigest(form, 'doc-1:c-1', RECORD, data) };
