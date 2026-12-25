@@ -72,7 +72,7 @@ import { ownWordsOf } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, isUnproven, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
-import { comparisonsOf, defectOf, findingOf, goneAround, keepComparison, laidElsewhere, noteIn, twoPlans, unasked, type DeviceDefect } from '../functions/device-defect.ts';
+import { comparisonsOf, defectOf, findingOf, goneAround, keepComparison, laidElsewhere, noteIn, shownOf, twoPlans, unasked, type DeviceDefect } from '../functions/device-defect.ts';
 import { comparisonProblem, PLAN_READER, writeComparisonTask } from '../functions/plan-comparison.ts';
 import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, BOOKING_PREFIX, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, handInCut, itemFileIn, howFar, inRun, judgedPlanRun, latestReturns, mergedBatches, mergesNotRun, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges, type Findings, type HowFar } from '../functions/round-position.ts';
 import { SCOPES, FINAL_DELIVERY, activeScope, finishScope, readSchedule, scopePaths, scopeSummary, subjectOf, type Schedule } from '../functions/compile-schedule.ts';
@@ -2670,11 +2670,13 @@ async function backFromDefect(c: CaseState): Promise<void> {
   const plan = defect?.passed_later === undefined ? null : await readFile(defect.plan).catch(() => null);
   if (plan) for (const file of [readyFile(c), writerFile(c)]) { await mkdir(dirname(file), { recursive: true }); await replaceFile(file, plan); }
 }
+/** Whether the plan of a case is still the one of its last run, or the one a writer handed in after it. Where it is being written again, what that run passed with is not what is delivered. */
+const keepsPlan = (c: CaseState): boolean => c.stage === 'ready' || c.stage === 'auditing' || c.stage === 'excluded';
 /** The defects that the runs on record of these cases show, at whatever stage a case is. */
 async function defectsOnRecord(state: PipelineState, cases: readonly CaseState[]): Promise<Map<CaseState, DeviceDefect>> {
   const laid: CaseState[] = [], found = new Map<CaseState, DeviceDefect>();
   for (const c of cases) if (await hasFinding(state, c)) laid.push(c);
-  const around = await plansAround(state, laid);
+  const around = await plansAround(state, laid.filter(keepsPlan));
   for (const c of laid) if (!around.has(c)) {
     const last = await lastFailedRun(state, c), defect = last?.newest && last.notes !== undefined ? await defectOf(state, c, last.dir, await noteIn(c, last.notes)) : undefined;
     if (defect) found.set(c, defect);
@@ -3423,6 +3425,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const failedNow = said === null ? [] : state.cases.filter((c) => { const row = c.stage === 'ready' && (inRun(c) || c.failed_in !== undefined) && !ruledOff.has(c) ? said.get(c.autoid)?.row : undefined; return row !== undefined && failedRow(row, blamed); });
   const waitsNow = await toRuleOn(state, failedNow, said ?? new Map(), join(roundDirectory(state.plan_dir), NOTES_DIRECTORY), g);
   for (const [c, defect] of await defectsOnRecord(state, state.cases.filter((c) => !leftBefore.has(c) && !waitsNow.has(c) && c.after_record === undefined))) waitsNow.set(c, { why: CLOSING.device_defect, defect });
+  // A closing that somebody wrote into the state by hand says nothing of the runs. What they show goes into the report.
+  for (const c of waiting) if (leftAsDefect(leftFor(c)) && c.device_defect === undefined) { const last = await lastFailedRun(state, c), shown = last?.notes === undefined ? undefined : await shownOf(state, c, last.dir, await noteIn(c, last.notes)); if (shown) c.device_defect = shown; }
   const toRule = [...waitsNow.keys()], closedAs = (why: string): CaseState[] => toRule.filter((c) => waitsNow.get(c)!.why === why), refusedNow = [...closedAs(CLOSING.unsupported), ...shownBefore], defectsNow = closedAs(CLOSING.device_defect), conflictsNow = closedAs(CLOSING.author_conflict);
   for (const c of [...toRule, ...ruledOff.keys()]) staysOut.add(c);
   // Left out by whoever launched the compile, not by the flow: the cases the open record leaves out that the pipeline never had.
@@ -4129,7 +4133,7 @@ async function withFindings<T extends LaunchPosition>(at: T, stateFile: string, 
   for (const c of state.cases) {
     if (records ? staysOutWith(leftFor(c)) || c.after_record !== undefined : c.stage !== 'ready' || c.failed_in !== undefined) continue;
     if (decidedOn(c, CLOSING.device_defect, card) || !(await hasFinding(state, c))) continue;
-    const two = await twoPlans(state, c);
+    const two = keepsPlan(c) ? await twoPlans(state, c) : undefined;
     if (two) { if (two.answer) findings.around.push(c.k); else findings.compare.push({ k: c.k, autoid: c.autoid }); continue; }
     const last = records ? await lastFailedRun(state, c) : null;
     if (!last?.newest || last.notes === undefined || !(await unasked(state, c, last.dir, await noteIn(c, last.notes)))) continue;

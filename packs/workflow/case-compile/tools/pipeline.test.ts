@@ -5063,6 +5063,21 @@ test('a renewal ends a case by what is on record, asks again for the finding of 
   const step = await renew(state, OPENED, {}, gates(t.run));
   assert.deepEqual([b.stage, b.excluded, b.gave_up, b.device_defect?.failed, c.stage, c.excluded], ['excluded', CLOSING.device_defect, undefined, 3, 'excluded', '设备缺陷：同一份自动化用例执行 10 次，3 次没有转发。']);
   assert.deepEqual([cameOf(step).defects, flagOf(openCalls(t.calls).at(-1)!, '--exclude')], [someOf(1), [c, b].map((one) => one.autoid).join(',')]);
+  // What the runs of such a case show is noted with the closing, for the report.
+  const other = await failing(), byHand = other.state.cases[1]!;
+  await onRecord(other.state, byHand, [{ asked: false }, { passes: true }, { asked: false }]);
+  Object.assign(byHand, { stage: 'excluded', excluded: '设备缺陷：合成。' });
+  await renew(other.state, OPENED, {}, gates(other.t.run));
+  const { in_force: _asked, ...shown } = DEFECT(3, 2, 'returns-1');
+  assert.deepEqual([byHand.excluded, byHand.device_defect], ['设备缺陷：合成。', { ...shown, plan: join('plans-1', '01.json') }]);
+});
+
+test('a case that is being written again after its plan had passed is not held to what that plan left out', async () => {
+  const { state } = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' }))), [, b] = state.cases as [CaseState, CaseState, CaseState];
+  await onRecord(state, b, [{}, { sends: 'widget cache on', passes: true }]);
+  await mkdir(join('cases', '01'), { recursive: true }); await writeFile(join('cases', '01', 'plan', '01.json'), '{"plan":"another one"}');
+  const findings = async (stage: CaseState['stage']) => { b.stage = stage; await writeFile('pipeline.json', JSON.stringify(state)); return (await positionOf({ state: 'pipeline.json', open: 'open-compile.json', recomposeDir: 'recompose-run', planDir: 'plan-run', records: true }, {})).state!.findings?.compare.length; };
+  assert.deepEqual([await findings('writing'), await findings('accepted'), await findings('auditing'), await findings('ready')], [undefined, undefined, 1, 1]);
 });
 
 test('where the run of all cases is given up, the case whose third failure it had ends as a defect of the device and does not go back to the workbook it had passed in, as the others do', async () => {

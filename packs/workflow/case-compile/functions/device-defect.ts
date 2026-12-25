@@ -49,17 +49,20 @@ async function counted(state: State, c: Case, place: FailurePlace): Promise<{ ru
   const runs = await runsAt(state, c, place, c.defect_after);
   return { runs: runs.length, failed: runs.filter((run) => run.failed).length };
 }
+/** What the runs on record say of the finding on the run with these returns; undefined where the analysis has none, or the run cannot be compared with others. */
+export async function shownOf(state: State, c: Case, returns: string, note: CaseNote | undefined): Promise<DeviceDefect | undefined> {
+  const finding = findingOf(note), place = finding === undefined ? null : await placeOf(state, c, returns);
+  return place === null ? undefined : { ...told(finding!), ...await counted(state, c, place), returns, plan: (await runWith(c, returns))!.plan };
+}
 /** The defect that a case ends with after the run with these returns, by the note of its analysis; undefined where it goes on. */
 export async function defectOf(state: State, c: Case, returns: string, note: CaseNote | undefined): Promise<DeviceDefect | undefined> {
-  const finding = findingOf(note), place = holds(finding) ? await placeOf(state, c, returns) : null;
-  if (place === null) return undefined;
-  const count = await counted(state, c, place);
-  return count.failed < DEFECT_FAILURES ? undefined : { ...told(finding!), ...count, returns, plan: (await runWith(c, returns))!.plan };
+  const shown = holds(findingOf(note)) ? await shownOf(state, c, returns, note) : undefined;
+  return shown !== undefined && shown.failed >= DEFECT_FAILURES ? shown : undefined;
 }
 /** Whether only the question that earlier analyses were not asked keeps the case from ending with what is on record: its newest run failed so often at the same place, and the finding on it says nothing of what was in force. */
 export async function unasked(state: State, c: Case, returns: string, note: CaseNote | undefined): Promise<boolean> {
-  const finding = findingOf(note), place = finding !== undefined && finding.in_force === undefined ? await placeOf(state, c, returns) : null;
-  return place !== null && (await counted(state, c, place)).failed >= DEFECT_FAILURES;
+  const finding = findingOf(note), shown = finding !== undefined && finding.in_force === undefined ? await shownOf(state, c, returns, note) : undefined;
+  return shown !== undefined && shown.failed >= DEFECT_FAILURES;
 }
 
 /** What was answered on two plans of a case (functions/plan-comparison.ts). `failed` and `passed`: the returns of the two runs; `plan`: the digest of what the second one sends and checks. `not_known`: nobody gave an answer that holds. */

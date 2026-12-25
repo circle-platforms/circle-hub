@@ -48,7 +48,9 @@ const sends = (step: RunStep): string => (step.cell !== null ? `a cell of a kept
 /** What the writer of a plan put into it, a step after the other, with the texts that it puts on a test host. */
 const own = (steps: readonly RunStep[]): RunStep[] => steps.filter((step) => step.own !== null);
 function planLines(steps: readonly RunStep[], plan: PriorPlanSnapshot): string[] {
-  return [...own(steps).flatMap((step) => [`${nameOf(step)}  ${sends(step)}`, ...step.checks.map((check) => `    check ${saysOf(check)}`)]),
+  // How long a wait is stands in the call alone.
+  const rows = plan.isBlocks ? plan.blocks : plan.steps, wait = (step: RunStep): string => /\w[\w.]*\(.*\)/.exec(rows[step.at - 1]?.summary.split('\n', 1)[0] ?? '')?.[0] ?? 'wait';
+  return [...own(steps).flatMap((step) => [`${nameOf(step)}  ${step.wait && step.cell === null ? wait(step) : sends(step)}`, ...step.checks.map((check) => `    check ${saysOf(check)}`)]),
     ...(plan.texts ?? []).flatMap((one) => ['', `The text ${one.name}${one.at === null ? '' : `, of step ${steps[one.at]?.own ?? one.at + 1}`}:`, ...one.text.split('\n')])];
 }
 /** The log of a run without what the writer says of a step. */
@@ -76,7 +78,7 @@ export async function writeComparisonTask(c: { k: string; autoid: string }, { fi
   const failures = failuresOf(first.log, first.steps), lines = first.log.split(/\r\n|\n|\r/);
   let room = REPLY_CHARS * 3;
   const missed = failures.flatMap((one) => {
-    const had = hadInstead(one, first.log, null), came = one.lines[0] === undefined ? [] : searchedText(lines, one.lines[0]).filter((line) => line.trim() !== ''), said = clipMiddle(came.join('\n'), Math.min(REPLY_CHARS, Math.max(0, room)));
+    const had = hadInstead(one, first.log, null), came = one.lines[0] === undefined ? [] : searchedText(lines, one.lines[0]).filter((line) => line.trim() !== ''), said = room > 0 ? clipMiddle(came.join('\n'), Math.min(REPLY_CHARS, room)) : '';
     room -= said.length;
     return [`- ${one.step === null ? '' : `${nameOf(one.step)}, ${clipMiddle(oneLine(withoutPacked(sends(one.step))), COMMAND_CHARS)}: `}check ${one.check === null ? JSON.stringify(one.text) : saysOf(one.check)}${had ? `; ${had}` : ''}`, ...(said ? ['  What came back there:', ...said.split('\n').map((line) => `    ${line}`)] : [])];
   });

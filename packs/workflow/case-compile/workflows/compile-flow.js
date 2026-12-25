@@ -816,8 +816,8 @@ async function analyze(g, s, rows, meanwhile = false) {
     await noting
     if (untaken !== undefined) {
       phase('失败分析', { total: SENT.失败分析 += 1 })
-      const again = await invokeAgent(inForceBack(prompt, conclusion.defect_candidate, untaken) + '\n\n' + HAND_BACK, { agentType: ASK, label: named('正在补 ' + r.k + ' 号失败分析里的设备输出', r.autoid), phase: '失败分析', schema: IN_FORCE }), named_ = again.value?.in_force
-      if (named_) { conclusion = { ...conclusion, defect_candidate: { ...conclusion.defect_candidate, in_force: named_ } }; noting = noting.then(() => note(conclusion)); await noting }
+      const again = await invokeAgent(inForceBack(prompt, conclusion.defect_candidate, untaken) + '\n\n' + HAND_BACK, { agentType: ASK, label: named('正在补 ' + r.k + ' 号失败分析里的设备输出', r.autoid), phase: '失败分析', schema: IN_FORCE }), in_force = again.value?.in_force
+      if (in_force) { conclusion = { ...conclusion, defect_candidate: { ...conclusion.defect_candidate, in_force } }; noting = noting.then(() => note(conclusion)); await noting }
     }
     if (!Array.isArray(words)) return
     over(casesOf([r]) + ' 的失败原因要改写一次：“' + words.join('”、“') + '”不好懂')
@@ -850,30 +850,33 @@ async function analyze(g, s, rows, meanwhile = false) {
 
 /**
  * A plan passed without coming to the place at which the device had failed in an earlier run of its case. One subagent reads both plans and says whether the later one still tests that; the tool holds the step it quotes against the plans
- * (functions/plan-comparison.ts), and an answer that does not hold is asked for once more. Each case is asked about once in a launch: without an answer it goes on as one that passed.
+ * (functions/plan-comparison.ts), and an answer that does not hold is asked for once more. A case can have more than one such place, and the tool gives them one after the other. A case of which nobody gave an answer (`compared`) goes on as one
+ * that passed, and the next launch asks again.
  */
 async function comparePlans(g, s, rows) {
   phase('失败分析', { total: SENT.失败分析 += rows.length })
   const waiting = [...rows]
   let done = 0
-  const tell = () => now('step', '正在比较前后两份自动化用例：比较完 ' + done + ' 条，共 ' + rows.length + ' 条')
+  const tell = () => now('write', done < rows.length ? '正在比较前后两份自动化用例：比较完 ' + done + ' 条，共 ' + rows.length + ' 条' : '')
   const one = async ({ k, autoid }) => {
-    g.compared.add(k)
-    const words = 'compare --state ' + q(ctx.state) + ' --case ' + q(k), task = await pipeline(words, '正在准备比较 ' + k + ' 号的两份自动化用例')
-    if (!task.prompt) return
-    let why = ''
-    for (const last of ['', ' --last yes']) {
-      const { value } = await invokeAgent(task.prompt + why + '\n\n' + HAND_BACK, { agentType: task.subagent_type, label: named('正在比较 ' + k + ' 号的两份自动化用例', autoid), phase: '失败分析', schema: task.schema })
-      if (value === null || value === undefined) continue
-      const kept = await pipeline(words + ' --result ' + base64(JSON.stringify(value)) + last, '正在保存 ' + k + ' 号的比较结果')
-      if (kept.kept) return
-      why = '\n\nThe answer that was handed in does not count: ' + kept.again + '.'
+    const words = 'compare --state ' + q(ctx.state) + ' --case ' + q(k)
+    for (;;) {
+      const task = await pipeline(words, '正在准备比较 ' + k + ' 号的两份自动化用例')
+      if (!task.prompt) return
+      let why = '', kept = null
+      for (const last of ['', ' --last yes']) {
+        const { value } = await invokeAgent(task.prompt + why + '\n\n' + HAND_BACK, { agentType: task.subagent_type, label: named('正在比较 ' + k + ' 号的两份自动化用例', autoid), phase: '失败分析', schema: task.schema })
+        if (value === null || value === undefined) continue
+        kept = await pipeline(words + ' --result ' + base64(JSON.stringify(value)) + last, '正在保存 ' + k + ' 号的比较结果')
+        if (kept.kept) break
+        why = '\n\nThe answer that was handed in does not count: ' + kept.again + '.'
+      }
+      if (!kept?.kept) { g.compared.add(k); over(casesOf([{ k, autoid }]) + ' 的两份自动化用例没有比较出结果'); return }
     }
-    over(casesOf([{ k, autoid }]) + ' 的两份自动化用例没有比较出结果')
   }
   tell()
   await Promise.all(Array.from({ length: Math.max(1, Math.min(Number(s.width) || 1, rows.length)) }, async () => {
-    for (let row = waiting.shift(); row !== undefined; row = waiting.shift()) { try { await one(row) } catch (error) { over(casesOf([row]) + ' 的两份自动化用例没有比较成' + why(error)) } done++; tell() }
+    for (let row = waiting.shift(); row !== undefined; row = waiting.shift()) { try { await one(row) } catch (error) { g.compared.add(row.k); over(casesOf([row]) + ' 的两份自动化用例没有比较成' + why(error)) } done++; tell() }
   }))
 }
 const toCompare = (g, s) => (s.findings?.compare ?? []).filter(({ k }) => !g.compared.has(k))
@@ -983,7 +986,7 @@ async function nothingDelivered(pos) {
   // out since the compile was opened or last went on under a newer pack: a delivery calls such cases not executed.
   // One that ran before that did not pass, and what its runs showed of the device is told of it.
   const s = pos.state, n = s.excluded.length, faults = s.excluded.filter((r) => r.compile_fault), own = s.excluded.filter((r) => !r.compile_fault), failed = own.filter((r) => r.ran), idle = own.filter((r) => !r.ran), defects = failed.filter((r) => r.device_defect).length
-  const list = (name, rows) => (rows.length ? ['', name + ' ' + rows.length + ' 条：', ...rows.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + (r.device_defect ? '设备缺陷。' : '') + r.cause), ...(rows.some((r) => r.judged) ? ['', '这些原因没有经过人工确认。'] : [])] : [])
+  const list = (name, rows) => (rows.length ? ['', name + ' ' + rows.length + ' 条：', ...rows.map((r) => '- ' + r.autoid + ' ' + r.title + '：' + (r.device_defect ? '设备缺陷。' : '') + r.cause + (r.device_defect?.runs ? '在设备上执行 ' + r.device_defect.runs + ' 次，' + r.device_defect.failed + ' 次在同一处和预期不符。' : '')), ...(rows.some((r) => r.judged) ? ['', '这些原因没有经过人工确认。'] : [])] : [])
   const closed = await settleBookings('nothing_delivered')
   return {
     status: 'done', delivery: null, reply: ['这次编译了 ' + n + ' 条测试用例：通过 0 条' + (failed.length ? '，没有通过 ' + failed.length + ' 条' + (defects ? '，其中设备缺陷 ' + defects + ' 条' : '') : '') + (idle.length ? '，没有执行 ' + idle.length + ' 条' : '') + (faults.length ? '，因为编译工作流的问题没有做完 ' + faults.length + ' 条' : '') + '。', '没有用例通过，所以没有自动化用例 Excel。',
