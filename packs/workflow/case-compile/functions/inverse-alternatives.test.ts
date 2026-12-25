@@ -22,11 +22,12 @@ test('a cleanup that repeats the same value instead of the paired alternative is
   assert.ok(result.some(row => row.verdict === 'fail' && row.statement.includes('缺同设备、逆序的清理操作')), JSON.stringify(result));
 });
 
-/** The undo commands that the check takes from the plan alone, for want of one of the product. */
-const byPlan = (value: ReturnType<typeof fixture>) => ((checkContractShape(value)[0]!.data as { undos_of_plan?: Array<{ undo: string }> } | undefined)?.undos_of_plan ?? []).map((row) => row.undo);
-test('an enum pair the product did not declare is no inverse: demo mode auto is refused without an undo, and one that the plan gives counts as the plan\'s', () => {
-  const alone = checkCommandsKnown(fixture(['demo mode auto'], policyWithoutPairs));
-  assert.ok(alone.some(row => row.verdict !== 'pass'), JSON.stringify(alone));
+/** What undoes the commands that the product gives no undo for: the command of the plan, or null where nothing does. */
+const byPlan = (value: ReturnType<typeof fixture>) => ((checkContractShape(value)[0]!.data as { undos_of_plan?: Array<{ undo?: string }> } | undefined)?.undos_of_plan ?? []).map((row) => row.undo ?? null);
+test('an enum pair the product did not declare is no inverse: demo mode auto stays on the device without an undo, and one that the plan gives counts as the plan\'s', () => {
+  const alone = fixture(['demo mode auto'], policyWithoutPairs);
+  assert.ok(checkCommandsKnown(alone).every(row => row.verdict === 'pass'), JSON.stringify(checkCommandsKnown(alone)));
+  assert.deepEqual(byPlan(alone), [null]);
   const value = fixture(['demo mode auto', cleanup('demo mode manual')], policyWithoutPairs);
   assert.ok(checkCommandsKnown(value).every(row => row.verdict === 'pass'), JSON.stringify(checkCommandsKnown(value)));
   assert.deepEqual([byPlan(value), byPlan(fixture(['demo feature on', cleanup('demo feature off')]))], [['demo mode manual'], []]);
@@ -39,8 +40,8 @@ test('declared sibling leaf paths invert by last segment: demo switch on cleans 
   assert.ok(checkCommandsKnown(reversed).every(row => row.verdict === 'pass'), JSON.stringify(checkCommandsKnown(reversed)));
 });
 
-test('sibling leaves whose pair is not declared are no inverse either: demo lamp bright is refused without an undo, and one that the plan gives counts as the plan\'s', () => {
-  assert.ok(checkCommandsKnown(fixture(['demo lamp bright'], policyWithoutPairs)).some(row => row.verdict !== 'pass'));
+test('sibling leaves whose pair is not declared are no inverse either: demo lamp bright stays on the device without an undo, and one that the plan gives counts as the plan\'s', () => {
+  assert.deepEqual(byPlan(fixture(['demo lamp bright'], policyWithoutPairs)), [null]);
   const value = fixture(['demo lamp bright', cleanup('demo lamp dim')], policyWithoutPairs);
   assert.ok(checkCommandsKnown(value).every(row => row.verdict === 'pass'), JSON.stringify(checkCommandsKnown(value)));
   assert.deepEqual(byPlan(value), ['demo lamp dim']);

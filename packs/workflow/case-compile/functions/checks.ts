@@ -153,11 +153,14 @@ function runnerCleanupText(contract: RuntimeContract, covered: readonly RunnerCo
   const beforeText = c.order?.before.length ? `；顺序约束：${c.order.before.map(([a, b]) => `“${a}”先于“${b}”`).join('、')}` : '';
   return `；其中 ${covered.length} 条配置命令由执行器自己清理，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
 }
-/** The commands that the product gives no undo for, each with what the plan undoes it by. That it really undoes the command is not known here, and is not said to be. */
+/** The commands that the product gives no undo for, each with what undoes it in the plan, or that nothing does. That an undo of the plan really undoes the command is not known here, and is not said to be. */
 function undosOfPlanText(rows: readonly UndoOfPlan[]): string {
   if (!rows.length) return '';
-  const listed = rows.slice(0, 5).map((row) => `${row.object} 的“${row.line}”${row.object_of === undefined ? `用“${row.undo}”撤销` : `设置的是“${row.object_of}”建立的对象，这个对象用“${row.undo}”撤销`}`).join('、');
-  return `；产品没有给出 ${rows.length} 条配置命令的撤销命令，用的是自动化用例自己给出的：${listed}${rows.length > 5 ? ` 等 ${rows.length} 条` : ''}。程序检查了设备、位置、命令树和对象名，没有检查它们是否真的撤销了这些配置`;
+  const how = ({ undo, object_of }: UndoOfPlan): string => (object_of !== undefined ? `设置的是“${object_of}”建立的对象，${undo === undefined ? '随这个对象一起清掉' : `这个对象用“${undo}”撤销`}` : undo !== undefined ? `用自动化用例自己给出的“${undo}”撤销，程序检查了设备、位置、命令树和对象名，没有检查它是否真的撤销了这条配置` : '没有东西撤销它，用例结束后留在设备上');
+  // What stays on the device stands first, then what a person can still check.
+  const rank = ({ undo, object_of }: UndoOfPlan): number => (object_of !== undefined ? 2 : undo !== undefined ? 1 : 0);
+  const listed = [...rows].sort((a, b) => rank(a) - rank(b)).slice(0, 5).map((row) => `${row.object} 的“${row.line}”${how(row)}`).join('；');
+  return `；产品没有给出 ${rows.length} 条配置命令的撤销命令：${listed}${rows.length > 5 ? ` 等 ${rows.length} 条` : ''}`;
 }
 /** How device commands are authorised (decision 114): by the locked command tree except the declared destructive commands. */
 function destructiveText(contract: RuntimeContract): string {

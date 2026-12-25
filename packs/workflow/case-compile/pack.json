@@ -179,8 +179,8 @@
     },
     {
       "path": "functions/authoring-brief.ts",
-      "sha256": "fc86bb77bfe0315181e4ae1ae804e95a099834e4d0506624617fb871fd71d802",
-      "size": 105708
+      "sha256": "a755b507423c890caa601d36be653a2c13b8c31c5806e24675377f7eba24894c",
+      "size": 105735
     },
     {
       "path": "functions/batch-runs.ts",
@@ -204,8 +204,8 @@
     },
     {
       "path": "functions/block-checks.ts",
-      "sha256": "47292341eab0ab8f93aab98ccad07ffdcf92a9ec2c2d89f28ee85d4fdf514390",
-      "size": 24549
+      "sha256": "cb4e1f8b2c1050c390437dad4456f70abe9877adec82287419a9e5decde21e81",
+      "size": 24594
     },
     {
       "path": "functions/block-expected.ts",
@@ -294,8 +294,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "6d438afb2c9f884a088385e34ea329a06ce3170c5b4bc714e3aa864827219026",
-      "size": 69072
+      "sha256": "cd9422eb54a8d4ece96b5603856fc5c365021b52eb1bc6b34fbf4ba31664d3ab",
+      "size": 69528
     },
     {
       "path": "functions/client-cli.ts",
@@ -309,8 +309,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "c41d61b59160df222b8a08c7fe323b069f980559b5c0e2c4f1dbc70b3dfb07ed",
-      "size": 46668
+      "sha256": "8e7cc1f42b7955af29826f78cb99ad33cfe3c2e88d56b3912c660911496f9a27",
+      "size": 51314
     },
     {
       "path": "functions/command-tree-steps.ts",
@@ -524,8 +524,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "0bd1caceeee15db4c2d6057168f537a7a2297af9be9070a5b9bfe49dce5858ca",
-      "size": 94685
+      "sha256": "0d5b15655c352a9aef7c287f3559e1dc41a946e94655eb26c60f15eb9d45ee94",
+      "size": 94778
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -749,8 +749,8 @@
     },
     {
       "path": "functions/plan-boundary.ts",
-      "sha256": "b51740377e4ff3d05b9b2b7829967c5d1e459eeb4cdfd17c1057d1c2d37234f5",
-      "size": 16017
+      "sha256": "40d1dc8134922ee6f85d2e5b091fdab9b11c0122c0ba7996d04ceac4422f2d25",
+      "size": 16635
     },
     {
       "path": "functions/plan-commands.ts",
@@ -1044,8 +1044,8 @@
     },
     {
       "path": "functions/typed-authority.ts",
-      "sha256": "205d9535080226df0e860f5ba3cdc560788e8d02fca1d5f9a21fce4543ab8e3b",
-      "size": 23942
+      "sha256": "0bd8126f23c1381fd866260cc0c2779feae9fe16176f65c3cdac692c478f3de1",
+      "size": 24085
     },
     {
       "path": "functions/typed-contract.ts",
@@ -1089,8 +1089,8 @@
     },
     {
       "path": "requirements.json",
-      "sha256": "05d0f80cc559be7cbabe1f35d1a1bf3e9ae83a73c0d0fda2ca840f6f4e587b64",
-      "size": 14877
+      "sha256": "86165ddbe119e78b6c12b7615887b4f32766070ffa131229639bc7758630417a",
+      "size": 15123
     },
     {
       "path": "samples/negative/quote.json",
@@ -1374,8 +1374,8 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "57aea97559ab9aa301c88c04708a1f79e6d6d71d38faab363bb638f7b037c86e",
-      "size": 14398
+      "sha256": "10c40d57f7755cb38a3b3aa117d06c342412e7412593879e9c340d895ab43ea1",
+      "size": 14431
     },
     {
       "path": "tables/command-identity.schema.json",
@@ -1414,8 +1414,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "d906fcdddcbb551f45835202a24e27df107a3b933d0def88d3925348f09a8d3d",
-      "size": 15890
+      "sha256": "0326f1895e4934ffc4dcba759f9c95cf07896a636057d125e9b0ef4793bd8ff4",
+      "size": 16044
     },
     {
       "path": "tables/quotes.json",
@@ -1499,8 +1499,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "db44df94ad39f5aed6bd1e80dd2af174d2dd1487b2b5ce151f676bc1d5197127",
-      "size": 70156
+      "sha256": "5facf4ae1b1de0cfaa10f5432a931f86f529ec37f433615d3edf5c625db57de9",
+      "size": 70517
     },
     {
       "path": "tools/contract-lookup.cli.json",
@@ -1629,8 +1629,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "3bf901cf463bb0dc691d6b7fe78c23662351aa4a917688fbff5b2886b0f375a3",
-      "size": 16859
+      "sha256": "5354297f3d748babe226231b867c1101494752d1710276c9b9ea60972b4e320d",
+      "size": 17013
     },
     {
       "path": "tools/restart.md",

@@ -366,7 +366,7 @@ function commandPlaces(source: LookupSource, index: Index, path: string, head: s
 const CLEARED = 'the executor clears it by itself';
 const isCleared = (source: Pick<LookupSource, 'cleared'>, line: string): boolean => source.cleared?.some((start) => line.startsWith(start)) === true;
 /** Of 26 writers whose plan was refused for such a command, 19 had looked it up before: they had been told OK, or that the tree does not have the undo, and not what follows from it. */
-const BY_PLAN = 'a plan that has to undo it gives an undo of its own in manual_cleanup_blocks, with cleanup_mode "manual"';
+const BY_PLAN = 'a plan can give its own in manual_cleanup_blocks, with cleanup_mode "manual"';
 const DESTRUCTIVE = 'the contract declares the command destructive: it is not sent, and a plan with it is refused';
 const isDestructive = ({ destructive }: Pick<LookupSource, 'destructive'>, path: string): boolean => destructive !== undefined && (destructive.exact.includes(path) || destructive.prefixes.some((prefix) => within(path, prefix)) || path.split('/').some((word) => destructive.segments.includes(decodeURIComponent(word))));
 /** Given the two words alone, 7 writers of a compile thought in 43 requests on what a plan does with them. */

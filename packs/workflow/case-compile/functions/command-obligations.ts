@@ -33,13 +33,14 @@ export const definitionKey=(identity:Pick<CommandIdentity,'tree_root'|'path'|'si
 export interface Operation {line:string;pointer:string;object:string;cleanup:boolean;input_register?:string}
 /** A line the tree gives no one command: why, or null where it says no more than that the line matches none. */
 export interface UnreadLine {unread:string|null}
-/** A command without one undo command: why, and the first forms where the locked tree has more than one, of which whoever wrote the plan takes the right one. by_plan: the product gives none, and the text says how the plan gives it. */
+/** A command without one undo command: why, and the first forms where the locked tree has more than one, of which whoever wrote the plan takes the right one. by_plan: the product gives none, so the plan can give one, and needs none. */
 export interface NoUndo {no_undo:string;forms:string[];by_plan?:boolean}
 /**
- * A command that the product gives no undo for, and the one of the plan that stands for it. The program knows the device, the place and the object of that one, and does not know whether it undoes the command. `object_of`: the command by
- * which the plan had made the object that this one names. The undo takes that object back in the body of the plan, and nothing of its own undoes this command.
+ * A command that the product gives no undo for, and what the plan has in its place. `undo`: the command of the plan that stands for it. The program knows its device, its place and its object, and does not know whether it undoes the command.
+ * `object_of`: the command by which the plan had made the object that this one names. Nothing of its own undoes this command: it goes with the object, which `undo` takes back in the body of the plan, or the cleanup at its end. With
+ * neither, nothing undoes it. Such a plan was refused until 3.47.0, and no plan could test a command that leaves nothing to undo, or one whose undo nobody knows.
  */
-export interface UndoOfPlan {pointer:string;object:string;line:string;undo:string;undo_pointer:string;object_of?:string}
+export interface UndoOfPlan {pointer:string;object:string;line:string;undo?:string;undo_pointer?:string;object_of?:string}
 export interface UndoneConfiguration {object:string;configured:number;inverse:number;until?:number;literals:string[];direction_known:boolean}
 export type CatalogCommandDefinition=CommandDefinition&{reference:string};
 function definitions(raw:unknown):CatalogCommandDefinition[]{
@@ -249,6 +250,11 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
    :line!==null&&inversesRead.has(line)?{message:`产品规则给出的撤销命令 ${path} 不在锁定命令树里`,english:`the undo command of its rule, ${path}, is not in the locked command tree`}:null;
   missing.set(operation.pointer,why);return why;
  };
+ // The rules by which the product declares a command as the undo of others, as no X is that of X. Of a pair that is declared both ways, the undo is the one with the longer name. Where nothing that the plan has set before is taken back
+ // by such a command, it removes or stops what the plan did not make, and the environment lacks that after the case.
+ const reverseOf=(rule:Rule,other:Rule)=>other.source_prefix===rule.inverse_prefix&&other.inverse_prefix===rule.source_prefix;
+ const removals=policy.inverse_rules.filter(rule=>{const from=pathSegments(rule.source_prefix)!.length,to=pathSegments(rule.inverse_prefix)!.length;return to>1&&(to>from||!policy.inverse_rules.some(other=>reverseOf(rule,other)));});
+ const removalRules=(identity:Pick<ResolvedCommand,'path'>)=>removals.filter(rule=>within(identity.path,rule.inverse_prefix));
  // The first argument of a command names the object it is about, as far as a program can tell.
  const valueOf=(parameter:ResolvedCommand['parameters'][number])=>parameter.parsed.kind==='runtime_cell'?JSON.stringify(parameter.parsed):commandTokens(parameter.raw,lexer)?.[0]?.value;
  const firstOf=(identity:ResolvedCommand)=>[...identity.parameters].sort((a,b)=>a.position-b.position)[0];
@@ -265,6 +271,22 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
   const identity=operation.identity!,object=objectOf(identity);
   return !!step.identity&&sameSession(operation,step)&&resolvedKey(step.identity)!==resolvedKey(identity)&&(object===undefined||names(step.identity,object)||setsValue(operation)&&step.identity.path===identity.path);
  };
+ // Whether a plan may leave the command without an undo.
+ const mayStay=(operation:typeof main[number],none:Missing)=>!none.unfilled&&!removalRules(operation.identity!).length;
+ // A removal can have another name than the command that made the thing: "ssl import certificate" makes what "no ssl certificate" removes. The tree then has no command of the name without the "no", and the product declares no pair. The one that
+ // is taken back is an earlier command of the plan with all the words of that name, about the same object, and with no undo of its name: the one with the most arguments in common, the first of several.
+ const takenBackBy=(removal:typeof main[number],live:typeof main)=>{
+  const none=productGivesNone(removal),own=sourceRule(removal.identity!),object=objectOf(removal.identity!);
+  if(!none||none.unfilled||!own||!removalRules(removal.identity!).some(rule=>reverseOf(rule,own)))return undefined;
+  const words=pathSegments(inversePath(removal.identity!,own))!;let best:typeof main[number]|undefined,most=-1;
+  for(const other of live){
+   const identity=other.identity!,named=pathSegments(identity.path)!;
+   if(!sameSession(other,removal)||object!==undefined&&objectOf(identity)!==object||removalRules(identity).length||!words.every(word=>named.includes(word))||!productGivesNone(other)&&!alternativeInverses(identity,undefined,other.segmentScope).identities.length)continue;
+   const same=removal.identity!.parameters.filter(parameter=>identity.parameters.some(given=>given.position===parameter.position&&valueOf(given)===valueOf(parameter))).length;
+   if(same>most){best=other;most=same;}
+  }
+  return best;
+ };
  // Whether `received` is the declared inverse of the configured `operation` (null) or why not. The same rule decides a cleanup
  // step and an execution step that undoes an earlier one.
  const inverseProblem=(operation:typeof main[number],received:(typeof actual)[number]|undefined):Problem|null=>{
@@ -279,10 +301,10 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
   if(alternative!==undefined)return !received||received.object!==operation.object||received.segmentScope!==operation.segmentScope||received.scopeKey!==operation.scopeKey||resolvedKey(received.identity!)!==resolvedKey(alternative)?{pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作（声明的枚举互逆：${resolvedLine(alternative)}）`,english:`the configuring command ${identity.path} has no cleanup on the same device in reverse order (by the declared pair of opposite values: "${resolvedLine(alternative)}")`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse:alternative,missing_count:1}}:null;
   const none=productGivesNone(operation);
   if(none){
-   const first=firstOf(identity),shown=first&&commandTokens(first.raw,lexer)?.[0]?.value,value=setsValue(operation);
+   const first=firstOf(identity),shown=first&&commandTokens(first.raw,lexer)?.[0]?.value,value=setsValue(operation),stays=mayStay(operation,none);
    return {pointer:operation.pointer,verdict:'fail',obligation:{cleanup_for:operation.pointer,missing_count:1},
-    message:`产品没有给出配置命令 ${identity.path} 的撤销命令：${none.message}。撤销命令由自动化用例给出：同一设备上、放在逆序位置的一条配置命令，锁定命令树能完整解析，${first?`参数里有“${shown}”${value?'或者是换了值的同一条命令':''}，`:''}并且不是自动化用例里别的命令的撤销命令${received?`；收到的是“${received.line}”`:''}`,
-    english:`the product gives no undo command for ${identity.path}: ${none.english}. The plan gives it: write the command that undoes this line into manual_cleanup_blocks, with cleanup_mode "manual". Accepted is a configuring command of the locked command tree on the same device that ${first?`has ${JSON.stringify(shown)} among its arguments${value?', or is this command with another value,':''} and `:''}is the undo of no other command of the plan${received?`. Received: ${JSON.stringify(received.line)}`:''}`};
+    message:`产品没有给出配置命令 ${identity.path} 的撤销命令：${none.message}。${stays?'自动化用例可以不撤销它，也可以自己给出撤销命令':'这一行收回的是自动化用例前面设置的东西时，不用再撤销；不是的话，撤销命令由自动化用例给出'}：同一设备上、放在逆序位置的一条配置命令，锁定命令树能完整解析，${first?`参数里有“${shown}”${value?'或者是换了值的同一条命令':''}，`:''}并且不是自动化用例里别的命令的撤销命令${received?`；收到的是“${received.line}”`:''}`,
+    english:`the product gives no undo command for ${identity.path}: ${none.english}. ${stays?'The plan needs none for it, and can give one':'Where this line takes back what the plan has set before it, it needs no undo. Else the plan gives one'}: write the command that undoes this line into manual_cleanup_blocks, with cleanup_mode "manual". Accepted is a configuring command of the locked command tree on the same device that ${first?`has ${JSON.stringify(shown)} among its arguments${value?', or is this command with another value,':''} and `:''}is the undo of no other command of the plan${received?`. Received: ${JSON.stringify(received.line)}`:''}`};
   }
   const rule=sourceRule(identity)!,path=inversePath(identity,rule);
   if(!received||received.object!==operation.object||received.segmentScope!==operation.segmentScope||received.scopeKey!==operation.scopeKey||received.identity!.path!==path)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作 ${path}（清理命令必须由锁定树完整解析）`,english:`the configuring command ${identity.path} has no cleanup ${path} on the same device in reverse order (the locked tree has to read a cleanup command as a complete command)`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse_path:path,missing_count:1}};
@@ -323,7 +345,11 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
      const direction_known=!!sourceRule(configured.identity!)&&!policy.inverse_rules.some(rule=>within(configured.identity!.path,rule.inverse_prefix))&&!alternatives.ambiguous&&!alternatives.identities.length;
      removed.push({proof:{object:operation.object,configured:ordinal(configured.pointer),inverse:ordinal(operation.pointer),literals:literalValues(configured.identity!).filter(value=>inverseValues.has(value)),direction_known},inverse:operation});
     }
-   }else live.push(operation);
+   }else{
+    const made=takenBackBy(operation,live);if(!made){live.push(operation);continue;}
+    live.splice(live.indexOf(made),1);
+    if(!collect&&productGivesNone(made)&&!runnerRule(runner,made.object,made.line))undosOfPlan?.push({pointer:made.pointer,object:made.object,line:made.line,undo:operation.line,undo_pointer:operation.pointer});
+   }
   }
   if(collect)undoneConfigurations!.push(...removed.map(row=>row.proof));
   return live;
@@ -376,6 +402,11 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
    rest.push(step);
   }
   type Written=typeof own[number];
+  // The first command of the plan about an object made it, as far as a program can tell, unless it switches something or has no undo itself.
+  const makerOf=(operation:typeof main[number])=>{
+   const object=objectOf(operation.identity!),maker=object===undefined?undefined:mine.findLast(other=>sameSession(other,operation)&&objectOf(other.identity!)===object);
+   return maker&&maker!==operation&&!productGivesNone(maker)&&!alternativeInverses(maker.identity!,undefined,maker.segmentScope).identities.length?maker:undefined;
+  };
   const undoes=(operation:typeof main[number],step:Written|undefined)=>step!==undefined&&inverseProblem(operation,step)===null;
   // A left-over step that is the declared inverse of a live configuration of the same device stands out of reverse order; only
   // one that undoes nothing still live there is without an executed command.
@@ -388,8 +419,13 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
   for(const [n,operation]of ordered.entries()){
    if(undoes(operation,rest[next])){placed.add(rest[next++]);continue;}
    if(clearsLater(operation))continue;
-   const byPlan=productGivesNone(operation)!==null;
+   const none=productGivesNone(operation),byPlan=none!==null;
    if(byPlan&&rest[next]&&mayUndo(operation,rest[next])&&!mine.some(other=>undoes(other,rest[next]))){undosOfPlan?.push({pointer:operation.pointer,object:operation.object,line:operation.line,undo:rest[next].line,undo_pointer:rest[next].pointer});placed.add(rest[next++]);continue;}
+   // No undo is asked for that nobody can name. What the plan has set on an object goes with it, whoever clears the object in the end; the rest stays on the device, and that is said and refuses nothing. Only where the plan gives an undo that
+   // fits no command of it, the answer below says what one for this command has to be.
+   if(none&&!proposed&&mayStay(operation,none)&&(!rest[next]||ordered.slice(n+1).some(later=>undoes(later,rest[next])||!!productGivesNone(later)&&mayUndo(later,rest[next])))){
+    const maker=makerOf(operation);undosOfPlan?.push({pointer:operation.pointer,object:operation.object,line:operation.line,...(maker?{object_of:maker.line}:{})});continue;
+   }
    if(proposed){
     // With no written cleanup, only a single fully parsed inverse is an automatic choice.
     const identity=operation.identity!,alternatives=alternativeInverses(identity,undefined,operation.segmentScope);
@@ -401,7 +437,7 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
       if(choices.size===1)candidate=choices.values().next().value;else forms=[...choices.values()].map(resolvedLine);
      }
     }
-    proposed.set(operation.pointer,candidate&&modifies(candidate)?candidate:{no_undo:inverseProblem(operation,undefined)?.english??'no undo command is known for it',forms,by_plan:byPlan});
+    proposed.set(operation.pointer,candidate&&modifies(candidate)?candidate:{no_undo:inverseProblem(operation,undefined)?.english??'no undo command is known for it',forms,by_plan:!!none&&mayStay(operation,none)});
     continue;
    }
    // An undo command that is missing, or one too many, moves none of the others from its place, and all of them can be there and only their order be wrong: told that three commands had no cleanup, a writer read the

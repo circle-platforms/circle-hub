@@ -404,6 +404,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
 
   const cfg = frozenConfig(run, objects);
   let turned: string[] = [], again: string[] = [];
+  let leftOnDevice: string[] = [];
   let written: Record<string, unknown> | null = null, author: unknown = null;
   // A script that Python does not take, or a name that a package lacks, does not keep the rest of the plan from being checked. Its place is one of the file as the writer has it.
   let missing: CheckProblem[] = [];
@@ -496,6 +497,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       if (brief && written !== null) lists.push(...stepLists(brief, authored, written));
       if (brief) for (const ref of unknownAuthorStepRefs(brief, authored)) problems.push({ pointer: ref.pointer, message: `author_step_refs has "${ref.value}", but this case's author step ids are ${brief.author_steps.map((step) => step.n).join(', ')}; set it to the matching step id or omit author_step_refs if this step does not map to an author step` });
     }
+    leftOnDevice = boundary.left_on_device.map(({ object, line }) => `Nothing undoes ${JSON.stringify(line)} on ${object}: the product gives no undo for it, and this plan gives none. What it sets stays on the device after the case. A plan can give one in manual_cleanup_blocks, with cleanup_mode "manual".`);
     coverage = boundary.coverage;
     structureOk = checked.ok && boundary.structure_ok;
     authorityChecked = cfg.valid && coverage.some(row => row.check === 'contract_shape' && row.ran);
@@ -503,7 +505,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     if (cfg.valid && checked.ok && catalog !== undefined) again = readAgainNote(checked.slots, repeatedInTree(cfg.contract!, cfg.profile!, checked.slots, catalog, run.command_policy).keys());
     if (cfg.valid && checked.ok) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...advice];
   }
-  advice = [...turned, ...adviceOnRepeats(expandedRecord, priorRejections), ...advice];
+  advice = [...turned, ...leftOnDevice, ...adviceOnRepeats(expandedRecord, priorRejections), ...advice];
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
 
   function result(slots: PlanSlots | null, state: { structureOk: boolean; authorityChecked: boolean; cleanupChecked: boolean; coverage: HubCheckCoverage[] | undefined }): PlanCheckResult {

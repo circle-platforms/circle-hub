@@ -83,7 +83,8 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
   gaps.splice(blockGaps.length+callGaps.length,0,...executionContextGaps(profile,slots.steps,executionContext,{...contextOptions,engineeringReadStepIndexes:reads}));
  }
  covered?.push(...discharged.map(row=>({...row,pointer:blockPointer(slots,row.pointer)})));
- undosOfPlan?.push(...byPlan.map(row=>({...row,pointer:blockPointer(slots,row.pointer),undo_pointer:blockPointer(slots,row.undo_pointer)})));
+ const place=(row:UndoOfPlan):number=>Number(row.pointer.split('/')[2]);
+ undosOfPlan?.push(...byPlan.sort((a,b)=>place(a)-place(b)).map(row=>({...row,pointer:blockPointer(slots,row.pointer),...(row.undo_pointer===undefined?{}:{undo_pointer:blockPointer(slots,row.undo_pointer)})})));
  return gaps.map(gap=>({...gap,pointer:blockPointer(slots,gap.pointer)}));
 }
 export function cleanupOperations(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,answers:ReadonlySet<number>){return deviceCommandLines(contract,profile,slots,answers).map(({line,pointer,object,stepIndex,input_register})=>({line,pointer,object,cleanup:slots.steps[stepIndex].cleanup===true,...(input_register!==undefined?{input_register}:{})}));}
