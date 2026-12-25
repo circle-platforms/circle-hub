@@ -683,7 +683,7 @@ test('authoringBrief and compile-brief disclose non-DUT task-provisioned respond
   assert.match(md, new RegExp(peerObj));
 });
 
-test('single-context segment case allows read-only same-DUT global_only managed steps without satisfying DUT segment execution, and refuses mutating global_only config', () => {
+test('in a case whose one scope is a partition, what the product runs in the global session alone may stand there on the same device, whether it reads, configures or undoes: it is no call in the partition, and any other command is refused there', () => {
   const { contractDoc, profileDoc } = documents();
   const globalSess = { id: 'seat-global', object: session.object, method: session.method, segment: null, identity: 'admin' };
   const extended = structuredClone(contractDoc) as Record<string, any>;
@@ -720,6 +720,12 @@ test('single-context segment case allows read-only same-DUT global_only managed 
     executionContextGaps(parsed.profile, [readOnlyGlobalStep, { ...segStep, cleanup: true }], required, {
       globalOnlyStepIndexes: new Set([0]),
     }).map(g => g.verdict),
+    ['inconc'],
+  );
+  // Nor does one that configures, also where it names the action of the author. What undoes it stands in the same session (matrix row 616).
+  assert.deepEqual(executionContextGaps(parsed.profile, [mutatingGlobalStep, segStep, mutatingGlobalCleanup], required, { globalOnlyChangeIndexes: new Set([0, 2]) }), []);
+  assert.deepEqual(
+    executionContextGaps(parsed.profile, [{ ...mutatingGlobalStep, author_step_refs: ['a1'] }, { ...segStep, cleanup: true }], required, { globalOnlyChangeIndexes: new Set([0]) }).map(g => g.verdict),
     ['inconc'],
   );
 
@@ -779,14 +785,17 @@ test('single-context segment case allows read-only same-DUT global_only managed 
   const read = readWorkbook(coreModel(generateWorkbook(recipe)), recipe);
   assert.ok(read.ok, JSON.stringify(read));
 
-  // Mutating global_only config command on same-DUT global session MUST be refused in a single-context segment case.
+  // A command that the product runs in the global session alone configures there, and is undone there. Until 3.44.1 it was refused in both sessions, and no plan of a case that needs one could pass.
   const mutatingSlots = structuredClone(slots);
   mutatingSlots.steps = [mutatingGlobalStep, segStep, mutatingGlobalCleanup];
   mutatingSlots.expects[0].after = 1;
   const mutatingDocs = withSubjectDocsForManaged({ subject: { ...input.subject, data: mutatingSlots }, objects: base.input.objects }, signed, profDoc, MANIFEST_DOC);
-  assert.ok(checkContractShape(mutatingDocs).some(o => o.verdict === 'fail'), JSON.stringify(checkContractShape(mutatingDocs)));
-  const mutatingRecipe = { ...recipe, slots: mutatingSlots };
-  assert.throws(() => generateWorkbook(mutatingRecipe), /第 1 步的命名参数.*第 3 步的命名参数/su);
+  assert.deepEqual([...checkContractShape(mutatingDocs), ...checkCommandsKnown(mutatingDocs)].map(o => o.verdict), ['pass', 'pass'], JSON.stringify(checkContractShape(mutatingDocs)));
+  const mutatingRecipe = { ...recipe, slots: mutatingSlots }, mutatingRead = readWorkbook(coreModel(generateWorkbook(mutatingRecipe)), mutatingRecipe);
+  assert.ok(mutatingRead.ok, JSON.stringify(mutatingRead));
+  const inside = structuredClone(mutatingSlots);
+  inside.steps = [mutatingGlobalStep, mutatingGlobalCleanup].map(step => ({ ...step, keywords: { context: session.id } }));
+  assert.ok(checkCommandsKnown(withSubjectDocsForManaged({ subject: { ...input.subject, data: inside }, objects: base.input.objects }, signed, profDoc, MANIFEST_DOC)).some(o => o.verdict === 'fail'), 'the partition does not take it');
 
   // Read-only global_only command inside a segment session MUST still fail globalOnlyRefusal.
   const segGlobalQuerySlots = structuredClone(slots);
@@ -799,6 +808,34 @@ test('single-context segment case allows read-only same-DUT global_only managed 
   badSlots.steps = [{ object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: globalSess.id } }, segStep];
   const badDocs = withSubjectDocsForManaged({ subject: { ...input.subject, data: badSlots }, objects: base.input.objects }, signed, profDoc, MANIFEST_DOC);
   assert.ok(checkContractShape(badDocs).some(o => o.verdict === 'fail'), JSON.stringify(checkContractShape(badDocs)));
+});
+
+test('the global session of another device takes no command of a case in a partition, nor one that the product runs in the global session alone', () => {
+  const { profile, peerObj, peerGlobal } = twoSeatManagedFixture();
+  const foreign = { object: peerObj, method: session.method, args: ['widget global-setup enable'], keywords: { context: peerGlobal.id } }, segStep = { object: session.object, method: session.method, args: ['widget health interval 60'], keywords: { context: session.id } };
+  assert.deepEqual(executionContextGaps(profile, [foreign, segStep], required, { globalOnlyChangeIndexes: new Set([0]) }).map(g => [g.verdict, g.pointer]), [['fail', '/steps/0/keywords/context']]);
+});
+
+test('where every part of a case lies in one partition, what the product runs in the global session alone may stand there, whether the record has the parts or the program made them of one execution context; not where two partitions are named', () => {
+  const second = { id: 'seat-a-2', object: session.object, method: session.method, segment: session.segment, identity: 'operator' };
+  const { profile } = twoSeatManagedFixture([second, { id: 'dut0-global', object: session.object, method: session.method, segment: null, identity: 'admin' }]);
+  const call = (context: string, line: string, atom?: string) => ({ object: session.object, method: session.method, args: [line], keywords: { context }, ...(atom === undefined ? { cleanup: true } : { author_step_refs: [atom] }) });
+  const setup = call('dut0-global', 'widget global-setup enable', 'a1'), undo = call('dut0-global', 'no widget global-setup enable'), first = call(session.id, 'widget health interval 60', 'a1'), then = call(second.id, 'widget health interval 60', 'a2');
+  const named = { segment: { named: false }, identity: { from_plan: true }, depth: 2, quote: '分区内测试' }, one = { record: { execution_context: named } }, recorded = { record: { execution_parts: ['a1', 'a2'].map(atom_id => ({ atom_id, ...named })) } };
+  type Steps = Array<ReturnType<typeof call>>;
+  const changes = (steps: Steps) => ({ globalOnlyChangeIndexes: new Set(steps.flatMap((step, n) => (step.args[0]!.includes('global-setup') ? [n] : []))) });
+  const parts = [{ atom_id: 'a1', segment: session.segment, identity: session.identity }, { atom_id: 'a2', segment: second.segment, identity: second.identity }], steps = [setup, first, then, undo];
+  for (const record of [one, recorded]) {
+    const scope = requiredContext(undefined, record, profile.execution_contexts, steps);
+    assert.deepEqual(scope, parts);
+    assert.deepEqual(executionContextGaps(profile, steps, scope, changes(steps)), []);
+    assert.deepEqual(executionContextGaps(profile, steps, scope).map(g => [g.verdict, g.pointer]), [['fail', '/steps/0']], 'any other command is refused there');
+  }
+  // It carries out no part, also where it names the action of one.
+  assert.deepEqual(executionContextGaps(profile, [setup, then, undo], parts, changes([setup, then, undo])).map(g => g.verdict), ['inconc']);
+  const elsewhere = [setup, first, call(other.id, 'widget health interval 60', 'a2'), undo], two = requiredContext(undefined, recorded, profile.execution_contexts, elsewhere);
+  assert.deepEqual(two, [parts[0], { atom_id: 'a2', segment: other.segment, identity: other.identity }]);
+  assert.deepEqual(executionContextGaps(profile, elsewhere, two, changes(elsewhere)).map(g => [g.verdict, g.pointer]), [['fail', '/steps/0']]);
 });
 
 test('multi-part execution_parts with segment: null and unnamed segment on the same atom_id resolves and verifies cleanly', () => {

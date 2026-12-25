@@ -193,7 +193,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
     const gaps = recipeGaps(recipe, plan, findings);
     for (const gap of gaps) issue('execution', gap.pointer, gap.message);
   } else {
-    for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { contract: recipe.contract, sourceAtoms: recipe.fields.source_atoms, bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements, globalOnlyStepIndexes: resolved.globalOnlyStepIndexes })) issue('execution', gap.pointer, gap.message);
+    for (const gap of executionContextGaps(profile, plan.steps, recipe.fields.execution_context, { contract: recipe.contract, sourceAtoms: recipe.fields.source_atoms, bedServices: recipe.fields.bed_services, executionRequirements: plan.execution_requirements, globalOnlyStepIndexes: resolved.globalOnlyStepIndexes, globalOnlyChangeIndexes: resolved.globalOnlyChangeIndexes })) issue('execution', gap.pointer, gap.message);
     for (const gap of captureLifecycleGaps(recipe.contract, profile, plan)) issue('execution', gap.pointer, gap.message);
     for (const gap of isLegacyRoute(recipe.fields.execution_context) ? resolved.problems : resolved.sessionTransitionProblems) issue('execution', gap.pointer, gap.message);
   }

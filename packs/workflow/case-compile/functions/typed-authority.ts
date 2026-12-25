@@ -33,7 +33,7 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  if(blockGaps.length&&(meta?.deferred.length||!runtimeBlocks(contract)||profile.block_model!==true))return blockGaps;
  const resolution=planCommands(contract,profile,slots,catalog,executionContext);
  const lexer=readCommandPolicy(isRecord(catalog)?catalog.policy:undefined)?.lexer;
- const contextOptions={contract,sourceAtoms,bedServices:services,executionRequirements:slots.execution_requirements,globalOnlyStepIndexes:resolution.globalOnlyStepIndexes};
+ const contextOptions={contract,sourceAtoms,bedServices:services,executionRequirements:slots.execution_requirements,globalOnlyStepIndexes:resolution.globalOnlyStepIndexes,globalOnlyChangeIndexes:resolution.globalOnlyChangeIndexes};
  const globalWithEngineering=isLegacyGlobalRoute(executionContext)&&slots.steps.some(step=>step.method==='cmd_eng');
  const callGaps=callBoundaryGaps(contract,profile,slots);
  const contextGaps=globalWithEngineering?[]:executionContextGaps(profile,slots.steps,executionContext,contextOptions);

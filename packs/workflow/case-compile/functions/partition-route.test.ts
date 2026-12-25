@@ -305,16 +305,18 @@ test('legacy route rejects undeclared methods, cross-device use, engineering, co
   assert.equal(legacyCall(contract, closedProfile, selected), undefined);
 });
 
-test('a call in the global session of the device of a partition case is allowed only for a command the product declares read-only', () => {
+test('a call in the global session of the device of a partition case is allowed only for a read, and for a command that the product runs in the global session alone', () => {
   const { contract, profile } = fixture(), steps = [selected, global];
   const opts = { contract, profile };
   assert.deepEqual(requiredContext(undefined, recomposition(), [], steps, opts), route);
   assert.equal(executionContextGaps(profile, steps, route, { contract }).find(gap => gap.pointer === '/steps/1/method')?.verdict, 'fail');
-  const at = (order: PlanStep[], index: number, rule = contract) => executionContextGaps(profile, order, route, { contract: rule, globalOnlyStepIndexes: new Set([index]) });
-  assert.deepEqual(at([global, selected], 0), [], 'before the partition is switched on');
-  const [late, ...others] = at(steps, 1);
-  assert.deepEqual([late!.pointer, late!.verdict, others.length], ['/steps/1/method', 'fail', 0]); assert.match(late!.message, /把这次读取放到第 1 步前面，或者在分区里读/);
-  assert.deepEqual(at(steps, 1, fixture(false, { global_session_after_partition: true }).contract), [], 'an executor that says it logs in again');
+  for (const kind of ['globalOnlyStepIndexes', 'globalOnlyChangeIndexes'] as const) {
+    const at = (order: PlanStep[], index: number, rule = contract) => executionContextGaps(profile, order, route, { contract: rule, [kind]: new Set([index]) });
+    assert.deepEqual(at([global, selected], 0), [], 'before the partition is switched on');
+    const [late, ...others] = at(steps, 1);
+    assert.deepEqual([late!.pointer, late!.verdict, others.length], ['/steps/1/method', 'fail', 0]); assert.match(late!.message, /它的全局会话只接受第 1 步前面的命令/);
+    assert.deepEqual(at(steps, 1, fixture(false, { global_session_after_partition: true }).contract), [], 'an executor that says it logs in again');
+  }
   const policy = { ...COMMAND_CATALOG.policy, global_only_prefixes: ['/commands/widget/health'] };
   const run = (step: PlanStep, catalog = { ...COMMAND_CATALOG, policy }) => planCommands(contract, profile, { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [step] }, catalog, route);
   const partition = run(selected), read = run(global);
@@ -324,7 +326,9 @@ test('a call in the global session of the device of a partition case is allowed 
   assert.deepEqual([...run(global, undeclared).globalOnlyStepIndexes], [0], 'a read the product does not reserve to the global session');
   assert.equal(read.problems.length, 0);
   const notReadOnly = run(global, { ...COMMAND_CATALOG, policy: { ...policy, read_only: [] } });
-  assert.equal(notReadOnly.globalOnlyStepIndexes.size, 0);
+  assert.deepEqual([[...notReadOnly.globalOnlyStepIndexes], [...notReadOnly.globalOnlyChangeIndexes]], [[], [0]]);
+  const free = run(global, { ...COMMAND_CATALOG, policy: { ...policy, read_only: [], global_only_prefixes: [] } });
+  assert.deepEqual([free.globalOnlyStepIndexes.size, free.globalOnlyChangeIndexes.size], [0, 0], 'a change that the partition takes as well');
 });
 
 test('the legacy partition route preserves existing command level, scope and session-transition prohibitions', () => {
@@ -423,7 +427,7 @@ test('what a legacy route refuses is said to both readers, and the English one n
   const cases = [
     { gaps: legacyGlobalGaps(contract, profile, [globalAction, selected], sourceAtoms), said: '收到 widget-seat.cmd_seg_config；选定的设备 dut0 上登记过的全局方法是 ', head: 'Received widget-seat.cmd_seg_config. The registered global methods on selected device dut0 are ', methods: names('cmd_config', 'cmd_enable') },
     { gaps: legacyPartitionGaps(contract, profile, [selected, global]), said: '收到 widget-seat.cmd_enable；选定的设备 dut0 上，在这个分区里操作，登记过的方法是 ', head: 'Received widget-seat.cmd_enable. The registered methods for the unnamed partition on selected device dut0 are ', methods: names('cmd_seg_config', 'cmd_seg_enable') },
-    { gaps: legacyPartitionGaps(contract, profile, [selected, foreign], new Set([1])), said: '收到 widget-peer.cmd_enable；选定的设备 dut0 上，在全局会话里做这次读取，登记过的方法是 ', head: 'Received widget-peer.cmd_enable. The registered methods for this read in the global session on selected device dut0 are ', methods: names('cmd_config', 'cmd_enable') },
+    { gaps: legacyPartitionGaps(contract, profile, [selected, foreign], new Set([1])), said: '收到 widget-peer.cmd_enable；选定的设备 dut0 上，在全局会话里执行这条命令，登记过的方法是 ', head: 'Received widget-peer.cmd_enable. The registered methods for this command in the global session on selected device dut0 are ', methods: names('cmd_config', 'cmd_enable') },
   ];
   for (const { gaps, said, head, methods } of cases) {
     saidToBoth(gaps, [`${said}${methods.join('、')}`]);
@@ -433,7 +437,7 @@ test('what a legacy route refuses is said to both readers, and the English one n
   for (const [origin, at] of [[undefined, '/steps/1'], ['/blocks/4/call', '/blocks/4/call']] as const) {
     const [late, ...rest] = legacyPartitionGaps(contract, profile, [host, { ...selected, ...(origin ? { origin } : {}) }, global], new Set([2]));
     assert.deepEqual(rest, []);
-    saidToBoth([late!], ['widget-seat.cmd_enable 排在分区的第一条命令（第 2 步）后面，在全局会话里读取。这个执行器切换到分区时会断开全局会话，再登录一次，并把用例记成失败。把这次读取放到第 2 步前面，或者在分区里读']);
-    assert.ok(late!.english!.includes(`the first command of the partition (${at}).`) && late!.english!.includes(`Put this read in front of ${at}, or`), late!.english);
+    saidToBoth([late!], ['widget-seat.cmd_enable 用全局会话，排在分区的第一条命令（第 2 步）后面。这个执行器切换到分区时会断开全局会话，再登录一次，并把用例记成失败，所以它的全局会话只接受第 2 步前面的命令']);
+    assert.ok(late!.english!.includes(`the first command of the partition (${at}).`) && late!.english!.endsWith(`only in front of ${at}.`), late!.english);
   }
 });

@@ -210,7 +210,10 @@ export interface ExecutionContextGapOptions {
   sourceAtoms?: unknown;
   bedServices?: unknown;
   executionRequirements?: ReadonlyArray<{ criterion: string; after: number }>;
+  /** The steps that read what the product shows in the global session alone; for a partition of no name every step that reads there. */
   globalOnlyStepIndexes?: ReadonlySet<number>;
+  /** The steps that change something with a command that the product runs in the global session alone. */
+  globalOnlyChangeIndexes?: ReadonlySet<number>;
   engineeringReadStepIndexes?: ReadonlySet<number>;
 }
 
@@ -327,7 +330,7 @@ function responderMaterialSplitGaps(
 }
 
 export function executionContextGaps(profile: RuntimeProfile, steps: readonly PlanStep[], required: VerifiedScope | null | undefined, options?: ExecutionContextGapOptions): AuthorityGap[] {
-  if (isPartitionRoute(required)) return legacyPartitionGaps(options?.contract, profile, steps, options?.globalOnlyStepIndexes);
+  if (isPartitionRoute(required)) return legacyPartitionGaps(options?.contract, profile, steps, options?.globalOnlyStepIndexes, options?.globalOnlyChangeIndexes);
   if (isLegacyGlobalRoute(required)) return legacyGlobalGaps(options?.contract, profile, steps, options?.sourceAtoms, options?.engineeringReadStepIndexes);
   const missing = (message: string, english: string): AuthorityGap[] => [{ document: 'profile', pointer: '/execution_contexts', message, english, verdict: 'inconc' }];
   const unbound = (index: number): AuthorityGap[] => [{ document: 'profile', pointer: '/steps/' + index, message: '这一步设备调用没有对应到作者原动作的执行身份', english: 'the device call is not bound to the execution identity of the original action', verdict: 'fail' }];
@@ -346,6 +349,9 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
     const responderHostDevices = activeResponderHostDevices(profile, steps, options);
     const splitGaps = responderMaterialSplitGaps(profile, steps, responderHostDevices, dutDevices, seatDeviceOf);
     if (splitGaps.length) return splitGaps;
+    // All parts in one partition: the program made them out of one execution context whose plan uses two levels of it, or the record has them so. As in a case of one scope, the record then names no place for a command that no session of the
+    // partition takes. A global part names one.
+    const onePartition = required.every(part => part.segment !== null && part.segment === required[0]!.segment);
     const covered = new Set<number>();
     const partDevices = new Map<number, Set<string>>();
     let dutCovered = false;
@@ -380,7 +386,7 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
         session.segment === null &&
         stepDevice &&
         dutDevices.has(stepDevice) &&
-        options?.globalOnlyStepIndexes?.has(index) === true
+        (options?.globalOnlyStepIndexes?.has(index) === true || onePartition && options?.globalOnlyChangeIndexes?.has(index) === true)
       ) {
         continue;
       }
@@ -429,13 +435,15 @@ export function executionContextGaps(profile: RuntimeProfile, steps: readonly Pl
       if (!step.cleanup && (!stepDevice || dutDevices.has(stepDevice))) dutExecution = true;
       continue;
     }
+    // The partition is the one scope of the case, and by the rule of the product no session of it takes these commands. Until 3.44.1 one that configures was refused in the global session as well, so on 2026-12-25 no plan of a case with an
+    // address translation of its partition could pass. They carry out nothing in the partition: a call that does is asked for below.
     if (
       required.segment !== null &&
       session &&
       session.segment === null &&
       stepDevice &&
       dutDevices.has(stepDevice) &&
-      options?.globalOnlyStepIndexes?.has(i) === true
+      (options?.globalOnlyStepIndexes?.has(i) === true || options?.globalOnlyChangeIndexes?.has(i) === true)
     ) {
       continue;
     }

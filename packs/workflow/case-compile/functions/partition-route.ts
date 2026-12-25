@@ -147,7 +147,7 @@ export function legacyGlobalGaps(contract: RuntimeContract | undefined, profile:
 export const keepsGlobalSession = (contract: RuntimeContract): boolean => { const runtime = sourceDocument(contract)?.runtime; return isRecord(runtime) && runtime.global_session_after_partition === true; };
 
 /** Re-run all calls against the current plan and locked catalog, including workbook regeneration. */
-export function legacyPartitionGaps(contract: RuntimeContract | undefined, profile: RuntimeProfile, steps: readonly PlanStep[], globalOnly: ReadonlySet<number> = new Set()): AuthorityGap[] {
+export function legacyPartitionGaps(contract: RuntimeContract | undefined, profile: RuntimeProfile, steps: readonly PlanStep[], reads: ReadonlySet<number> = new Set(), changes: ReadonlySet<number> = new Set()): AuthorityGap[] {
   const device = contract && selectedDevice(contract, profile, steps);
   if (!contract || device === undefined) return [{
     document: 'profile', pointer: '/execution_contexts', verdict: 'inconc',
@@ -159,29 +159,30 @@ export function legacyPartitionGaps(contract: RuntimeContract | undefined, profi
   for (const [index, step] of steps.entries()) {
     if (!deviceCall(contract, profile, step)) continue;
     const route = legacyCall(contract, profile, step);
-    const readException = globalOnly.has(index);
+    // What only reads may stand in the global session, and so may a command that the product runs there alone.
+    const outside = reads.has(index) || changes.has(index);
     if (route?.device === device && route.partition) continue;
-    if (route?.device === device && readException) {
+    if (route?.device === device && outside) {
       if (keeps || index < first) continue;
       const call = `${step.object}.${step.method}`, place = steps[first]!.origin ?? '/steps/' + first;
       gaps.push({
         document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail', requested: { object: step.object, method: step.method },
         // The writer of a plan does not count the steps the program put in, so it is given the pointer of that command.
-        message: `${call} 排在分区的第一条命令（第 ${first + 1} 步）后面，在全局会话里读取。这个执行器切换到分区时会断开全局会话，再登录一次，并把用例记成失败。把这次读取放到第 ${first + 1} 步前面，或者在分区里读`,
-        english: `${call} reads in the global session after the first command of the partition (${place}). This executor loses the global session when it switches the partition on, logs in again and records the case as failed. Put this read in front of ${place}, or make it in the partition.`,
+        message: `${call} 用全局会话，排在分区的第一条命令（第 ${first + 1} 步）后面。这个执行器切换到分区时会断开全局会话，再登录一次，并把用例记成失败，所以它的全局会话只接受第 ${first + 1} 步前面的命令`,
+        english: `${call} uses the global session after the first command of the partition (${place}). This executor loses the global session when it switches the partition on, logs in again and records the case as failed: it takes commands in the global session only in front of ${place}.`,
       });
       continue;
     }
     const allowed = profile.allowed.flatMap(call => {
       const declared = declaredRoute(contract, profile, call.object, call.method);
-      return declared?.device === device && (readException ? !declared.partition : declared.partition) ? [{object: call.object, method: call.method}] : [];
+      return declared?.device === device && (outside ? !declared.partition : declared.partition) ? [{object: call.object, method: call.method}] : [];
     });
     const names = allowed.map(call => `${call.object}.${call.method}`), received = `${step.object}.${step.method}`;
     gaps.push({
       document: 'profile', pointer: '/steps/' + index + '/method', verdict: 'fail',
       requested: { object: step.object, method: step.method }, allowed_calls: allowed, allowed_seats: [device],
-      message: `收到 ${received}；选定的设备 ${device} 上，${readException ? '在全局会话里做这次读取' : '在这个分区里操作'}，登记过的方法是 ${listed(names)}`,
-      english: `Received ${received}. The registered methods for ${readException ? 'this read in the global session' : 'the unnamed partition'} on selected device ${device} are ${listedEnglish(names)}.`,
+      message: `收到 ${received}；选定的设备 ${device} 上，${outside ? '在全局会话里执行这条命令' : '在这个分区里操作'}，登记过的方法是 ${listed(names)}`,
+      english: `Received ${received}. The registered methods for ${outside ? 'this command in the global session' : 'the unnamed partition'} on selected device ${device} are ${listedEnglish(names)}.`,
     });
   }
   return gaps;

@@ -227,7 +227,7 @@ function checkLines(checks: RunChecks | null): string[] {
 
 const has = (role: string) => (call: AllowedCall): boolean => Object.values(call.parameters).includes(role);
 /**
- * The calls a step of this case can make, by what they send. The methods of a partition are there for a case in one. Of the others the check takes two there, for a line that only reads (legacyPartitionGaps): listed with those
+ * The calls a step of this case can make, by what they send. The methods of a partition are there for a case in one. Of the others the check takes two there, for a line that only reads or that the product runs in the global session alone (legacyPartitionGaps): listed with those
  * of the partition they were taken for any line, and the check sent the plan back. What only the program writes is left out.
  */
 function callLines(input: WriterTaskInput): string[] {
@@ -236,7 +236,7 @@ function callLines(input: WriterTaskInput): string[] {
   const calls = input.calls.filter((call) => !has('literal_assertion')(call) && !has('cell_source')(call) && (inside || !partition(call)) && (!outside(call) || ['cmd_config', 'cmd_enable'].includes(call.method)));
   if (!calls.length) return [];
   const kinds: Array<[string, (call: AllowedCall) => boolean]> = [
-    ['a line on the command line of a device', (call) => line(call) && !outside(call)], ['a line that only reads, outside the partition', outside],
+    ['a line on the command line of a device', (call) => line(call) && !outside(call)], ['a line that only reads or that runs in the global session only, outside the partition', outside],
     ['a line that only reads, in the Linux shell of a device', has('device_readonly_shell')],
     ['a line in the shell of a test host', has('host_shell')], ['a wait of so many seconds', has('wait')], ['a Python script on a test host', has('script_name')]];
   const rest = calls.filter((call) => !kinds.some(([, is]) => is(call)));
