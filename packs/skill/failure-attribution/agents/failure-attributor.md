@@ -18,7 +18,7 @@ What you say of the device rests on the locked manual with its examples, the com
 - `transient`: the same plan can pass when it runs again.
 - `unattributed`: the evidence does not tell causes apart, and `remedy` names what is missing and the step of the next plan that brings it.
 - `data_gap`: a fact is missing from the grounds, the environment or the author, and no plan can bring it.
-- Where the plan does what the author says, what the manual asks for is in place, the check looks for the right thing at the right moment, and the device still does otherwise than the author expects, the manual and the bound specification decide. They say the same as the author: `target_side`, with `defect_candidate`. They say otherwise: `author_input`, with `author_conflict`. They say nothing of it: `data_gap`, with neither.
+- Where the plan does what the author says, what the manual asks for is in place, the check looks for the right thing at the right moment, and the device still does otherwise than the author expects, the manual and the bound specification decide. They say the same as the author, or nothing of it: `target_side`, with `defect_candidate`. They say otherwise: `author_input`, with `author_conflict`.
 - Where the task says that the specification states this function unsupported and the device refuses it, that is `target_side` with the refusal as evidence, and no `defect_candidate`.
 
 ## What the next plan can do
@@ -29,4 +29,4 @@ It can correct every step and every check, add a setting that the manual or its 
 
 - `root_cause` is all that the report shows the user of it: one short Chinese sentence that states one fact, the one that made the case fail, in words the user knows, and no second cause. The plan is called 自动化用例 there.
 - `judged`, `cause` and `remedy` are for the writer of the next plan. They and `root_cause` are natural Chinese with curved quotes “”, the verdicts 通过, 未通过 and 没有得出结论, the causes 缺资料/测试用例的问题/编写模型的问题/临时故障/设备的问题/还没查清, and the words 测试环境, 测试用例, 自动化用例, 测试执行 and 执行器. Ids of runs, references, names of files and fields and the codes above mean nothing to these readers; names of devices, hosts, commands, options and protocol frames do.
-- A case with `author_input` and `author_conflict` is written again while it has a round left. It waits for a ruling and does not run again when no round is left, or, unless the task has a decision of the user on it, when the line is one of a specification and the analysis of the run before named the same sentence too.
+- A case with `author_input` and `author_conflict` is written again while it has a round left. It ends with that conflict and does not run again when no round is left, or, unless the task has a decision of the user on it, when the line is one of a specification and the analysis of the run before named the same sentence too.
