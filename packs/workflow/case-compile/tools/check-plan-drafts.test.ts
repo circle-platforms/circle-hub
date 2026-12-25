@@ -456,7 +456,7 @@ test('a plan may have as many different device commands as the check of the sent
  */
 const askingWorld = (cleared: string[] = []) => {
   const f = fixture(), tree = f.catalog as Record<string, any>, param = (type: string) => ({ type, native_type: { name: type, declaration: `src:${tree.root}/json@1/p/types/${type}`, grammar: 'synthetic-tree@1' } }), text = param('string'), number = param('int');
-  for (const [line, ...types] of [['demo host make', text, text], ['demo host drop', text], ['demo host start', text], ['demo host stop', text], ['demo cert bind', text, number], ['demo cert release', text, text], ['demo key import', text, number], ['demo key use', text, number], ['no demo key', text, number], ['demo tls level', text, text], ['demo timer', number], ['demo pool add', text, number], ['no demo pool add', text],
+  for (const [line, ...types] of [['demo host make', text, text], ['demo host drop', text], ['demo host start', text], ['demo host stop', text], ['demo cert bind', text, number], ['demo cert release', text, text], ['demo key import', text, number], ['demo key use', text, number], ['no demo key', text, number], ['demo limit', number, text], ['demo tls level', text, text], ['demo timer', number], ['demo pool add', text, number], ['no demo pool add', text],
     ['demo pool drop', text], ['demo pool make', text, number], ['demo relay on', text, number], ['demo relay off', text], ['demo fetch', text], ['no demo fetch', text], ['reboot']] as Array<[string, ...Array<Record<string, unknown>>]>)
     tree.entries.push({ words: line.split(' '), reference: `tree:${tree.root}/commands/${line.replaceAll(' ', '/')}`, signatures: [{ id: '1', reference: `src:${tree.root}/xml@1/x/${line.replaceAll(' ', '/')}/arguments`, params: types.map((type, n) => ({ name: `p${n}`, ...type })) }] });
   const rule = (source: string, inverse: string, leading_parameters?: number) => ({ source_prefix: `/commands/${source}`, inverse_prefix: `/commands/${inverse}`, ...(leading_parameters === undefined ? {} : { leading_parameters }) });
@@ -560,7 +560,11 @@ test('where the executor clears the object by itself, its undo by hand is sent w
 
 test('what the plan sets on an object that it makes goes with the object, and what it sets elsewhere stays on the device', async () => {
   const w = askingWorld(), drop: Line = ['demo host drop h1', { prompt: 'sure:' }];
-  for (const plan of [...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES']), ...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', 'demo host make h1 v2', drop, 'YES']), ...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES'], [2, 'demo cert release h1 all'])]) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan).some(([line]) => String(line).startsWith('demo cert')), left(w, plan)], [[], [], false, []], 'an undo on an object that is gone would only fail there');
+  for (const plan of [...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES']), ...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', 'demo host make h1 v2', drop, 'YES'])]) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan).some(([line]) => String(line).startsWith('demo cert')), left(w, plan)], [[], [], false, []]);
+  // Whether the setting is gone with the object is not known, so an undo that the writer gives is sent.
+  for (const plan of inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES'], [2, 'demo cert release h1 all'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan)], [[], [], [['demo cert release h1 all', {}]]]);
+  // A number is no object: a timer of 5 has nothing to do with a host of the name 5.
+  for (const [byHand, sent, stays] of [[[[2, 'demo timer 3']], [['demo timer 3', {}]], []], [[], [], ['demo timer 5']]] as Array<[Array<[number, Line]>, unknown[], string[]]>) for (const plan of inBothForms(['demo host make 5 v1', 'demo timer 5', ['demo host drop 5', { prompt: 'sure:' }], 'YES'], ...byHand)) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan), left(w, plan)], [[], [], sent, stays]);
   for (const [lines, stays, why] of [
     [['demo host make h1 v1', 'demo host start h1', 'demo cert bind h1 1', 'demo host stop h1'], [], 'the undo at the end takes the host back'], [['demo host make h1 v1', 'demo cert bind h2 1', drop, 'YES'], ['demo cert bind h2 1'], 'it is about another one'],
     [['demo cert bind h1 1', 'demo host make h1 v1', drop, 'YES'], ['demo cert bind h1 1'], 'it was set before the plan made this one'],
@@ -578,6 +582,17 @@ test('a removal has another name than the command that made the thing: it takes 
   // What is removed from an object of the plan is nobody else's, whatever made it there: a method such as an import is no command line.
   for (const plan of inBothForms(['demo host make k1 v1', 'no demo key k1 1'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), left(w, plan)], [[], [], []]);
   for (const plan of inBothForms(['demo key import k1 1', 'no demo key k1 1', 'no demo key k1 1'])) assert.equal(refusals(w.check(plan)).length, 1, 'the second takes away what the plan did not make');
+});
+
+test('an undo by hand is the one that the product names, or it is about the same thing, also where the executor clears what begins like it', async () => {
+  const w = askingWorld(), cleared = askingWorld(['demo pool make']);
+  for (const [world, line, undo, taken] of [
+    [w, 'demo pool drop p1', 'demo pool make p1 5', true], [w, 'demo pool drop p1', 'demo cert release p1 all', false], [cleared, 'demo pool drop p1', 'demo pool make p1 5', true],
+    [w, 'demo limit 1024 v1', 'demo limit 2048 v1', true], [w, 'demo limit 1024 v1', 'demo limit 2048 v2', false], [w, 'demo tls level h1 v13', 'demo tls level h1 v12', true], [w, 'demo tls level h1 v13', 'demo tls level h2 v12', false],
+  ] as const) for (const plan of inBothForms([line], [1, undo])) {
+    const problems = refusals(world.check(plan)); assert.deepEqual([problems.length === 0, (await world.hub(plan)).length === 0], [taken, taken], `${line} | ${undo}: ${problems.join()}`);
+    if (taken) assert.deepEqual(undone(world, plan), [[undo, {}]]);
+  }
 });
 
 test('a value that the plan sets again is told once, and an undo by hand for one of two commands leaves the other told', async () => {

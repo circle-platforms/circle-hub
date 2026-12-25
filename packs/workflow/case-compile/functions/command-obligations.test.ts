@@ -35,7 +35,7 @@ test('a cleanup that is missing, wrong or cannot be written is said to both read
  saidToBoth(gapsOf([POOL,cleanup('')],catalog,{steps:[{},{restore_for:1}]}),['缺同设备、逆序且绑定该配置的捕获恢复守卫']);
  saidToBoth(gapsOf(['demo both on enable'],catalogWith({'demo both':[[native('enum',['on','off']),native('enum',['enable','disable'])]]})),['声明的枚举互逆不能在同一签名中得到唯一完整身份；下一步由产品包作者修正互逆声明或命令树后重核']);
  saidToBoth(gapsOf(['demo feature on']),['配置命令 /commands/demo/feature 缺同设备、逆序的清理操作（声明的枚举互逆：demo feature off）']);
- const own=(path:string,why:string,name='',received='')=>`产品没有给出配置命令 ${path} 的撤销命令：${why}。自动化用例在它前面没有一条命令是这一行收回的，也没有一条建立了它所指的对象（导入这类不是命令行的调用，程序看不出设置了什么），所以撤销命令要由自动化用例给出：同一设备上、放在逆序位置的一条配置命令，锁定命令树能完整解析，${name&&`参数里有${name}，`}并且不是自动化用例里别的命令的撤销命令${received&&`；收到的是“${received}”`}`;
+ const own=(path:string,why:string,name='',received='')=>`产品没有给出配置命令 ${path} 的撤销命令：${why}。自动化用例在它前面没有一条命令是这一行收回的，也没有一条建立了它所指的对象（导入这类不是命令行的调用，程序看不出设置了什么），所以撤销命令要由自动化用例给出：同一设备上、放在逆序位置的一条配置命令，锁定命令树能完整解析，${why.includes('写不成完整的命令')?`就是 ${why.split(' ')[1]}，参数写全，`:''}${name&&`参数里有${name}，`}并且不是自动化用例里别的命令的撤销命令${received&&`；收到的是“${received}”`}`;
  // Nobody can name an undo for these: nothing is asked for, and what stays on the device is told.
  for(const raw of [catalog,catalogWith({},{inverse_rules:[{source_prefix:'/commands/demo/lamp',inverse_prefix:'/commands/no/demo/lamp'}]})]){
   const undos:UndoOfPlan[]=[];assert.deepEqual([gapsOf(['demo lamp dim'],raw,{undos}),undos],[[],[{pointer:'/steps/0/args/0',object:'D',line:'demo lamp dim'}]]);
@@ -86,6 +86,11 @@ test('a closer rule of the product gives a thing its undo: that one takes back a
  for(const [lines,literals] of [[[...twice,'wipe demo host h'],[['h']]],[[...twice,'demo host make other','wipe demo host h',cleanup('wipe demo host other')],[['h'],['other']]]] as Array<[Line[],string[][]]>){
   const undone:UndoneConfiguration[]=[];assert.deepEqual([gapsOf(lines,two,{undone}),undone.map(row=>row.literals)],[[],literals],lines.join(' | '));
  }
+});
+
+test('an undo that belongs to a command of its own as well stands in the plan once for each',()=>{
+ const rules={inverse_rules:[{source_prefix:'/commands/demo/sync/to',inverse_prefix:'/commands/demo/sync/back',leading_parameters:1}]},one=[[native('string')]],raw=catalogWith({'demo sync to':one,'demo sync more':one,'demo sync back':one},rules),back=cleanup('demo sync back a');
+ for(const [undoneTwice,told] of [[[back,back],[['demo sync more a','demo sync back a']]],[[back],[['demo sync more a',null]]]] as Array<[Line[],unknown]>){const undos:UndoOfPlan[]=[];assert.deepEqual([gapsOf(['demo sync to a','demo sync more a',...undoneTwice],raw,{undos}),undos.map(({line,undo})=>[line,undo??null])],[[],told]);}
 });
 
 test('people read of each command without an undo of the product what is known of it, first of all that stay',()=>{

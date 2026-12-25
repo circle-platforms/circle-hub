@@ -314,8 +314,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "d93e6a83a2295355341b119ec1f738b348ec9f6a972ef63cabb5ab5839d2e74e",
-      "size": 57479
+      "sha256": "c742c33338432fe01ffe35b084eb0bd700231bf8a9bbc8c201e2fd7074d2b1b5",
+      "size": 58874
     },
     {
       "path": "functions/command-tree-steps.ts",
@@ -339,8 +339,8 @@
     },
     {
       "path": "functions/contract-lookup.ts",
-      "sha256": "4ef749bebbcd9a92d54474e4ccec9510649c913bd6918abc91d0457822c30351",
-      "size": 56907
+      "sha256": "d6de123066170f7c490d2b0a03d315aded86203aea1775ef08f06243613593c9",
+      "size": 56929
     },
     {
       "path": "functions/delivery.ts",

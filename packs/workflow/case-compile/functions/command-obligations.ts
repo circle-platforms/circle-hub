@@ -245,14 +245,14 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
   return inverses;
  };
  // Why the product gives no undo command that a plan can send. Null where it gives one or several, or where that is not known: the selection of a plan with very many commands leaves the undo commands out.
- // unfilled: the tree has the command of the rule, and this line does not say all that it takes, as with the removal of an object that the plan did not make.
- type Missing={message:string;english:string;unfilled?:true};
+ // unfilled: the path of the command that the rule makes. The tree has it, and this line does not say all that it takes, as with the removal of an object that the plan did not make.
+ type Missing={message:string;english:string;unfilled?:string};
  const missing=new Map<string,Missing|null>();
  const productGivesNone=(operation:typeof main[number]):Missing|null=>{
   const known=missing.get(operation.pointer);if(known!==undefined)return known;
   const identity=operation.identity!,alternatives=alternativeInverses(identity,undefined,operation.segmentScope),rule=sourceRule(identity),path=rule&&inversePath(identity,rule),line=inverseLineOf(operation.line);
   const why:Missing|null=alternatives.ambiguous||alternatives.identities.length?null:!rule||path===null?{message:'产品没有为它声明唯一的撤销命令规则',english:'it declares no single undo rule for it'}
-   :native.some(definition=>definition.path===path)?prefixInverses(identity,path,rule,undefined,operation.segmentScope).size?null:{message:`产品规则给出的撤销命令 ${path} 用这条命令的参数写不成完整的命令`,english:`the undo command of its rule, ${path}, is no complete command with the arguments of this line`,unfilled:true}
+   :native.some(definition=>definition.path===path)?prefixInverses(identity,path,rule,undefined,operation.segmentScope).size?null:{message:`产品规则给出的撤销命令 ${path} 用这条命令的参数写不成完整的命令`,english:`the undo command of its rule, ${path}, is no complete command with the arguments of this line`,unfilled:path}
    :line!==null&&inversesRead.has(line)?{message:`产品规则给出的撤销命令 ${path} 不在锁定命令树里`,english:`the undo command of its rule, ${path}, is not in the locked command tree`}:null;
   missing.set(operation.pointer,why);return why;
  };
@@ -266,35 +266,39 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
  // The first argument of a command names the object it is about, as far as a program can tell.
  const valueOf=(parameter:ResolvedCommand['parameters'][number])=>parameter.parsed.kind==='runtime_cell'?JSON.stringify(parameter.parsed):commandTokens(parameter.raw,lexer)?.[0]?.value;
  const firstOf=(identity:ResolvedCommand)=>[...identity.parameters].sort((a,b)=>a.position-b.position)[0];
- const objectOf=(identity:ResolvedCommand)=>{const first=firstOf(identity);return first&&valueOf(first);};
+ // A text or an address can be a name. A number is a value, and two commands with the same number are about nothing they have in common.
+ const isName=(parameter:ResolvedCommand['parameters'][number])=>parameter.parsed.kind==='address'||parameter.parsed.kind==='runtime_cell'||TEXT_PARAMETER_TYPES.includes(parameter.type.catalog_type??'');
+ const objectOf=(identity:ResolvedCommand)=>{const first=firstOf(identity);return first&&isName(first)?valueOf(first):undefined;};
  const names=(identity:ResolvedCommand,object:string|undefined)=>object!==undefined&&identity.parameters.some(parameter=>valueOf(parameter)===object);
  const sameSession=(a:Pick<typeof main[number],'object'|'segmentScope'|'scopeKey'>,b:typeof a)=>a.object===b.object&&a.segmentScope===b.segmentScope&&a.scopeKey===b.scopeKey;
- // Where that is no text, or the only argument and in no other command of the session, it can as well be the value that a setting takes, and the same command with another value sets it back.
- const setsValue=(operation:typeof main[number])=>{
-  const identity=operation.identity!,first=firstOf(identity);
-  return !!first&&!productGivesNone(operation)?.unfilled&&(!TEXT_PARAMETER_TYPES.includes(first.type.catalog_type??'')||identity.parameters.length===1&&!main.some(other=>sameSession(other,operation)&&other.identity!.path!==identity.path&&names(other.identity!,valueOf(first))));
- };
- // Whether a command of the plan may stand for the undo that the product does not give: all that a program can know of it. Whether it undoes the command, it does not know.
+ // Where the first argument is a value, the same command with another value sets it back.
+ const setsValue=(operation:typeof main[number])=>{const first=firstOf(operation.identity!);return !!first&&!isName(first)&&productGivesNone(operation)?.unfilled===undefined;};
+ // Whether a command of the plan may stand for the undo that the product does not give: all that a program can know of it. Whether it undoes the command, it does not know. The one that the product names, and only this line cannot fill, is
+ // the only one. Else it names what the command names first; or it is the same command with another value, about the same things. The only text of a command can be a name or a value: another value is taken there, and is not proposed.
  const mayUndo=(operation:typeof main[number],step:(typeof actual)[number])=>{
-  const identity=operation.identity!,object=objectOf(identity);
-  return !!step.identity&&sameSession(operation,step)&&resolvedKey(step.identity)!==resolvedKey(identity)&&(object===undefined||names(step.identity,object)||setsValue(operation)&&step.identity.path===identity.path);
+  const identity=operation.identity!,undo=step.identity,named=productGivesNone(operation)?.unfilled,first=firstOf(identity);
+  if(!undo||!sameSession(operation,step)||resolvedKey(undo)===resolvedKey(identity)||named!==undefined&&undo.path!==named)return false;
+  if(!first||names(undo,valueOf(first)))return true;
+  if(undo.path!==identity.path||isRemoval(identity))return false;
+  return setsValue(operation)?identity.parameters.filter(isName).every(parameter=>names(undo,valueOf(parameter))):identity.parameters.length===1&&!main.some(other=>sameSession(other,operation)&&other.identity!.path!==identity.path&&names(other.identity!,valueOf(first)));
  };
- // What an undo that the plan gives for the command has to have: its first argument, or where that can be a value, the same command with another value.
+ // What an undo that the plan gives for the command has to be, for the two readers.
  const acceptedUndo=(operation:typeof main[number])=>{
-  const first=firstOf(operation.identity!),shown=first&&commandTokens(first.raw,lexer)?.[0]?.value,value=setsValue(operation);
-  return first?{message:`参数里有“${shown}”${value?'或者是换了值的同一条命令':''}，`,english:`has ${JSON.stringify(shown)} among its arguments${value?', or is this command with another value,':''} and `}:{message:'',english:''};
+  const first=firstOf(operation.identity!),shown=first&&commandTokens(first.raw,lexer)?.[0]?.value,value=setsValue(operation),named=productGivesNone(operation)?.unfilled;
+  return {message:`${named===undefined?'':`就是 ${named}，参数写全，`}${first?`参数里有“${shown}”${value?'或者是换了值的同一条命令':''}，`:''}`,
+   english:`${named===undefined?'':`is ${named} with all its arguments and `}${first?`has ${JSON.stringify(shown)} among its arguments${value?', or is this command with another value,':''} and `:''}`};
  };
  // Whether a plan may leave the command without an undo.
- const mayStay=(operation:typeof main[number],none:Missing)=>!none.unfilled&&!isRemoval(operation.identity!);
+ const mayStay=(operation:typeof main[number],none:Missing)=>none.unfilled===undefined&&!isRemoval(operation.identity!);
  // A removal can have another name than the command that made the thing: "ssl import certificate" makes what "no ssl certificate" removes. The tree then has no command of the name without the "no", and the product declares no pair. The one that
  // is taken back is an earlier command of the plan with all the words of that name, about the same object, and with no undo of its name: the one with the most arguments in common, and with it each that has as many, such as the activation of the same certificate.
  const takenBackBy=(removal:typeof main[number],live:typeof main):typeof main=>{
-  const none=productGivesNone(removal),name=removedName(removal.identity!),object=objectOf(removal.identity!);
-  if(!none||none.unfilled||name===undefined)return [];
+  const none=productGivesNone(removal),name=removedName(removal.identity!),about=firstOf(removal.identity!);
+  if(!none||none.unfilled!==undefined||name===undefined)return [];
   const words=pathSegments(name)!;let best:typeof main=[],most=0;
   for(const other of live){
    const identity=other.identity!,named=pathSegments(identity.path)!;
-   if(!sameSession(other,removal)||object!==undefined&&objectOf(identity)!==object||isRemoval(identity)||!words.every(word=>named.includes(word))||!productGivesNone(other)&&!alternativeInverses(identity,undefined,other.segmentScope).identities.length)continue;
+   if(!sameSession(other,removal)||about&&(!firstOf(identity)||valueOf(firstOf(identity)!)!==valueOf(about))||isRemoval(identity)||!words.every(word=>named.includes(word))||!productGivesNone(other)&&!alternativeInverses(identity,undefined,other.segmentScope).identities.length)continue;
    const same=removal.identity!.parameters.filter(parameter=>identity.parameters.some(given=>given.position===parameter.position&&valueOf(given)===valueOf(parameter))).length;
    if(same>most){best=[other];most=same;}else if(same===most)best.push(other);
   }
@@ -349,20 +353,20 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
   if(parameter.parsed.kind!=='text'||!TEXT_PARAMETER_TYPES.includes(parameter.type.catalog_type??''))return [];
   const tokens=commandTokens(parameter.raw,lexer);return tokens?.length===1?[tokens[0].value]:[];
  });
+ // The settings on an object that the body of the plan takes back, each with the command that made the object and the one that takes it back.
+ const takenBack=new Map<string,Required<Pick<UndoOfPlan,'object_of'|'undo'|'undo_pointer'>>>();
  const replay=(operations:typeof parsed,collect=false)=>{
   const live:typeof main=[],removed:Array<{proof:UndoneConfiguration;inverse:typeof main[number]}>=[];
   for(const operation of operations.filter(operation=>modifies(operation.identity!))){
    if(collect)for(const row of removed)if(row.proof.until===undefined&&row.proof.object===operation.object&&inverseProblem(operation,{...row.inverse,restore:undefined})===null)row.proof.until=ordinal(operation.pointer);
    let undone=-1;for(let k=live.length-1;k>=0;k--)if(live[k].object===operation.object&&inverseProblem(live[k],{...operation,restore:undefined})===null){undone=k;break;}
    if(undone>=0){
-    const object=objectOf(live[undone].identity!),about=(other:typeof main[number])=>sameSession(other,operation)&&objectOf(other.identity!)===object,maker=live.find(about)!,[configured]=live.splice(undone,1);
+    const object=objectOf(live[undone].identity!),about=(other:typeof main[number])=>object!==undefined&&sameSession(other,operation)&&objectOf(other.identity!)===object,maker=live.find(about),[configured]=live.splice(undone,1);
     // An undo that the product declares by the leading parameters alone names the thing and not one of the commands that made it, as "clear ssl host h" after "ssl host virtual h" and "ssl host virtual h v": it takes all of it back at once.
     if(sourceRule(configured.identity!)?.leading_parameters!==undefined&&!alternativeInverses(configured.identity!,undefined,configured.segmentScope).identities.length)for(let k=live.length-1;k>=0;k--)if(live[k].object===operation.object&&inverseProblem(live[k],{...operation,restore:undefined})===null)live.splice(k,1);
-    // The first command of the plan about an object is the one that made it, as far as a program can tell. Where that one is taken back, what the plan has set on the object goes with it, if the product gives no undo for it. To stop an
-    // object or to turn it off takes back a later command, or none that made it.
-    if(names(operation.identity!,object)&&inverseProblem(maker,{...operation,restore:undefined})===null&&!alternativeInverses(maker.identity!,undefined,maker.segmentScope).identities.length)for(let k=live.length-1;k>=0;k--)if(about(live[k])&&productGivesNone(live[k])&&!runnerRule(runner,live[k].object,live[k].line)){
-     const [setting]=live.splice(k,1);if(!collect)undosOfPlan?.push({pointer:setting.pointer,object:setting.object,line:setting.line,undo:operation.line,undo_pointer:operation.pointer,object_of:maker.line});
-    }
+    // The first command of the plan about an object is the one that made it, as far as a program can tell. Where that one is taken back, what the plan has set on the object may go with it: no undo is asked for it then, and one that the plan
+    // gives is sent all the same. To stop an object or to turn it off takes back a later command, or none that made it.
+    if(maker&&names(operation.identity!,object)&&inverseProblem(maker,{...operation,restore:undefined})===null&&!alternativeInverses(maker.identity!,undefined,maker.segmentScope).identities.length)for(const setting of live)if(about(setting)&&productGivesNone(setting))takenBack.set(setting.pointer,{object_of:maker.line,undo:operation.line,undo_pointer:operation.pointer});
     if(collect&&!live.some(other=>other.object===operation.object&&inverseProblem(other,{...operation,restore:undefined})===null)){
      const inverseValues=new Set(literalValues(operation.identity!));
      const alternatives=alternativeInverses(configured.identity!,operation.identity!,configured.segmentScope);
@@ -422,7 +426,7 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
   const rest:typeof own=[];
   for(const step of own.filter((_,index)=>!taken.has(index))){
    const owned=runnerCleanupAction(runner,step.object,step.line);
-   if(owned&&!ordered.some(operation=>inverseProblem(operation,step)===null)){
+   if(owned&&!ordered.some(operation=>inverseProblem(operation,step)===null||!!productGivesNone(operation)&&mayUndo(operation,step))){
     const clearsText=owned.clears?.length?`，清理命令 ${owned.clears.map(c=>`“${c}”`).join('、')}`:'';
     const last=runner!.order?.tail.some(t=>t===step.line||owned.clears?.includes(t)),tailText=last?'，在清理的末尾执行':'';
     const by=`rule ${owned.rule+1}${owned.source_line!==null?`, ${runner!.source} line ${owned.source_line}`:''}, prefix "${owned.prefix}"${owned.clears?.length?`, clearing commands ${owned.clears.map(c=>`"${c}"`).join(', ')}`:''}${last?', run at the end of its cleanup':''}`;
@@ -439,8 +443,8 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
   };
   // A later command of the plan that sets the same thing again: what stays in the end is that one.
   const setAgain=(operation:typeof main[number])=>{
-   const identity=operation.identity!,object=objectOf(identity),number=identity.parameters.length===1&&firstOf(identity)!.type.catalog_type==='int';
-   return object!==undefined&&mine.slice(0,mine.indexOf(operation)).some(later=>sameSession(later,operation)&&later.identity!.path===identity.path&&(number||objectOf(later.identity!)===object));
+   const identity=operation.identity!,object=objectOf(identity),number=identity.parameters.length===1&&!isName(firstOf(identity)!);
+   return (number||object!==undefined)&&mine.slice(0,mine.indexOf(operation)).some(later=>sameSession(later,operation)&&later.identity!.path===identity.path&&(number||objectOf(later.identity!)===object));
   };
   const undoes=(operation:typeof main[number],step:Written|undefined)=>step!==undefined&&inverseProblem(operation,step)===null;
   // The commands that an undo of the plan stands for.
@@ -459,11 +463,13 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
   for(const [n,operation]of ordered.entries()){
    if(undoes(operation,rest[next])){placed.add(rest[next++]);continue;}
    if(clearsLater(operation))continue;
-   const none=productGivesNone(operation),byPlan=none!==null,maker=none?makerOf(operation):undefined;
-   if(byPlan&&rest[next]&&mayUndo(operation,rest[next])&&!mine.some(other=>undoes(other,rest[next]))){given.add(operation);undosOfPlan?.push({pointer:operation.pointer,object:operation.object,line:operation.line,undo:rest[next].line,undo_pointer:rest[next].pointer});placed.add(rest[next++]);continue;}
+   const none=productGivesNone(operation),byPlan=none!==null,maker=none?makerOf(operation):undefined,gone=none?takenBack.get(operation.pointer):undefined;
+   // The same undo can stand for a command of its own too: then the plan has it once for each.
+   const free=(step:Written)=>rest.slice(next).filter(other=>other.line===step.line).length>ordered.slice(n+1).filter(other=>undoes(other,step)).length;
+   if(byPlan&&rest[next]&&mayUndo(operation,rest[next])&&free(rest[next])){given.add(operation);undosOfPlan?.push({pointer:operation.pointer,object:operation.object,line:operation.line,undo:rest[next].line,undo_pointer:rest[next].pointer});placed.add(rest[next++]);continue;}
    // No undo is asked for that nobody can name, and none for what is about an object of the plan: that is undone, and whether this goes with it is said not to be known. The rest stays on the device, and that is said and refuses nothing.
-   const stays=none!==null&&(maker!==undefined||mayStay(operation,none));
-   if(stays&&!proposed){if(maker||!setAgain(operation))undosOfPlan?.push({pointer:operation.pointer,object:operation.object,line:operation.line,...(maker?{object_of:maker.line}:{})});continue;}
+   const stays=none!==null&&(gone!==undefined||maker!==undefined||mayStay(operation,none));
+   if(stays&&!proposed){if(gone||maker||!setAgain(operation))undosOfPlan?.push({pointer:operation.pointer,object:operation.object,line:operation.line,...(gone??(maker?{object_of:maker.line}:{}))});continue;}
    if(proposed){
     // With no written cleanup, only a single fully parsed inverse is an automatic choice.
     const identity=operation.identity!,alternatives=alternativeInverses(identity,undefined,operation.segmentScope);
