@@ -459,8 +459,8 @@
     },
     {
       "path": "functions/generate.ts",
-      "sha256": "fdf90ea70b8997417edd08b68dcac934748e1ddcc47538e24e0d4ba37c72e7ca",
-      "size": 24351
+      "sha256": "0ab36f8d3b798e066be3afa7f050dfd618e59681461494e1dfa2b509f800dbbf",
+      "size": 23683
     },
     {
       "path": "functions/generated/skills/case-fidelity/fidelity-audit/agent.ts",
@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/managed-sessions.ts",
-      "sha256": "640639ff567adfe513f37e4b48354b99431ca1b8dab02cc97cfacd2710cb0b76",
-      "size": 34497
+      "sha256": "a4cd5a4f94fbd8ec104c036d6d46d77fbf6f1ccb7c657638d157c4b76925f17a",
+      "size": 34408
     },
     {
       "path": "functions/manifest.ts",
@@ -744,8 +744,8 @@
     },
     {
       "path": "functions/partition-route.ts",
-      "sha256": "49aa2546dbef215f4a7395da02fe5cde687215a3ddf5275cfa8f4582cf1145dd",
-      "size": 13310
+      "sha256": "1574b8d7020debbe31ba826b807a37dd2c67d85c6e738d305408ef9ad85f83a8",
+      "size": 12715
     },
     {
       "path": "functions/plan-advice.ts",
@@ -759,8 +759,8 @@
     },
     {
       "path": "functions/plan-commands.ts",
-      "sha256": "562cc7035787e709c343da2d0321ab996f8d992d7820904a3cfef8c12ab5de54",
-      "size": 33181
+      "sha256": "06e59080804a881f7a6b973de93bb98a8e03c497e5dc81b13d982754bb728aff",
+      "size": 30984
     },
     {
       "path": "functions/plan-defaults.ts",
@@ -1054,8 +1054,8 @@
     },
     {
       "path": "functions/typed-authority.ts",
-      "sha256": "c168834a725b7081cdab08c90282b2007b478521663828d040829c967a6564c1",
-      "size": 24196
+      "sha256": "045556ea884e5940f4bd9b4e905b5ba05459ffb85043930c4b25223330e60726",
+      "size": 23205
     },
     {
       "path": "functions/typed-contract.ts",
@@ -1084,8 +1084,8 @@
     },
     {
       "path": "functions/workbook.ts",
-      "sha256": "f0e665aa3e2c4ad2bd44df3f4051191bf98fd1eaf21249b8de50d7fa2576b969",
-      "size": 42070
+      "sha256": "bf44ca62508e260b16a577224a79f7d9e43788cccff25565be4c1f5ccffaba75",
+      "size": 41627
     },
     {
       "path": "functions/writer-task.ts",

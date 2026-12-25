@@ -1,4 +1,4 @@
-import { isLegacyGlobalRoute, type VerifiedScope, legacyCall } from './partition-route.ts';
+import { legacyCall, type VerifiedScope } from './partition-route.ts';
 import { executionContextGaps } from './managed-sessions.ts';
 import {callBoundaryGaps,type CallBoundaryGap} from './call-boundaries.ts';
 import {blockMeta,blockPointer} from './blocks.ts';
@@ -9,7 +9,7 @@ import {blockGraphGaps,captureLifecycleGaps} from './block-checks.ts';
 import {blockRuntimeGaps,assertionTarget,assertionCells,runtimeBlocks,stepOps} from './block-runtime.ts';
 import {prepareRestores} from './block-restore.ts';
 import {commandObligations,definitionKey,type RunnerCovered,type UndoOfPlan} from './command-obligations.ts';
-import {deviceCommandLines,engineeringReadStepIndexes,planCommands} from './plan-commands.ts';
+import {deviceCommandLines,planCommands} from './plan-commands.ts';
 import {readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 // One authority boundary is shared by checks, generation, workbook verification and dispatch.
 import { destructiveHit, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
@@ -33,11 +33,9 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  if(blockGaps.length&&(meta?.deferred.length||!runtimeBlocks(contract)||profile.block_model!==true))return blockGaps;
  const resolution=planCommands(contract,profile,slots,catalog,executionContext);
  const lexer=readCommandPolicy(isRecord(catalog)?catalog.policy:undefined)?.lexer;
- const contextOptions={contract,sourceAtoms,bedServices:services,executionRequirements:slots.execution_requirements,globalOnlyStepIndexes:resolution.globalOnlyStepIndexes,globalOnlyChangeIndexes:resolution.globalOnlyChangeIndexes};
- const globalWithEngineering=isLegacyGlobalRoute(executionContext)&&slots.steps.some(step=>step.method==='cmd_eng');
- const callGaps=callBoundaryGaps(contract,profile,slots);
- const contextGaps=globalWithEngineering?[]:executionContextGaps(profile,slots.steps,executionContext,contextOptions);
- const gaps:AuthorityGap[]=[...blockGaps,...callGaps,...contextGaps,...captureLifecycleGaps(contract,profile,slots),...scriptGaps(contract,profile,slots)];const note=(pointer:string,message:string,english:string,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,english,verdict});
+ const gaps:AuthorityGap[]=[...blockGaps,...callBoundaryGaps(contract,profile,slots),
+  ...executionContextGaps(profile,slots.steps,executionContext,{contract,sourceAtoms,bedServices:services,executionRequirements:slots.execution_requirements,globalOnlyStepIndexes:resolution.globalOnlyStepIndexes,globalOnlyChangeIndexes:resolution.globalOnlyChangeIndexes}),
+  ...captureLifecycleGaps(contract,profile,slots),...scriptGaps(contract,profile,slots)];const note=(pointer:string,message:string,english:string,verdict:Verdict='inconc')=>gaps.push({document:'contract',pointer,message,english,verdict});
  gaps.push(...resolution.problems);gaps.push(...prepareRestores(contract,profile,slots,catalog,resolution.byPointer,manifestSha));gaps.push(...blockGraphGaps(contract,profile,slots,catalog,resolution.byPointer,services));const knownIds=Array.isArray(known)?known.map(item=>identityOf(item,lexer)):known===undefined?[]:null;
  const keys=new Set((knownIds??[]).filter((i):i is CommandIdentity=>i!==null).map(i=>definitionKey(replacedIdentity(i,slots))));
  for(const [index,step]of slots.steps.entries()){
@@ -75,13 +73,6 @@ export function typedAuthorityGaps(contract: RuntimeContract, profile: RuntimePr
  }
  const discharged:RunnerCovered[]=[],byPlan:UndoOfPlan[]=[];
  gaps.push(...commandObligations((cleanupOperations(contract,profile,slots,resolution.answers)),slots,catalog,caseTexts,contract.cleanup,discharged,undefined,contract.cellOutputType,resolution.byPointer,path=>destructiveHit(contract,path)!==null,byPlan));
- // An engineering read supplements a legacy global action only after the command, role, effect and cleanup checks of its own step pass.
- // A gap of another step still refuses the plan, but says nothing about the method of this one.
- if(globalWithEngineering){
-  const found=gaps.map(gap=>blockPointer(slots,gap.pointer)+'/');
-  const reads=new Set([...engineeringReadStepIndexes(contract,profile,slots,resolution)].filter(index=>{const own=blockPointer(slots,`/steps/${index}`)+'/';return !found.some(pointer=>pointer.startsWith(own));}));
-  gaps.splice(blockGaps.length+callGaps.length,0,...executionContextGaps(profile,slots.steps,executionContext,{...contextOptions,engineeringReadStepIndexes:reads}));
- }
  covered?.push(...discharged.map(row=>({...row,pointer:blockPointer(slots,row.pointer)})));
  const place=(row:UndoOfPlan):number=>Number(row.pointer.split('/')[2]);
  undosOfPlan?.push(...byPlan.sort((a,b)=>place(a)-place(b)).map(row=>({...row,...(row.undo===undefined&&legacyCall(contract,profile,slots.steps[place(row)]!)?.partition?{in_partition:true as const}:{}),pointer:blockPointer(slots,row.pointer),...(row.undo_pointer===undefined?{}:{undo_pointer:blockPointer(slots,row.undo_pointer)})})));

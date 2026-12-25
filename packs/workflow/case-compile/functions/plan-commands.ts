@@ -13,7 +13,7 @@ import {managedSession} from './managed-sessions.ts';
 import type {RuntimeProfile} from './profile.ts';
 import type {PlanSlots,PlanStep} from './slots.ts';
 import {identityOf,identityKey} from './typed-contract.ts';
-import {isGlobalOnlyCommand,isSessionTransitionCommand,readCommandPolicy,pathSegments,signatureAccess,within,writesConfiguration,type CommandPolicy,type Confirmation} from './generated/skills/command-tools/command-check/command-policy.ts';
+import {isGlobalOnlyCommand,isSessionTransitionCommand,readCommandPolicy,pathSegments,within,type CommandPolicy,type Confirmation} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {readValueDomainClaims,valueDomainRefusals,TEXT_PARAMETER_TYPES,type ValueDomainClaim} from './generated/skills/command-tools/command-check/value-domain.ts';
 import {clip} from './text.ts';
 import type {Refusal} from './generated/skills/command-tools/command-check/grammar.ts';
@@ -213,29 +213,4 @@ export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slo
  const identities=[...new Map([...byPointer.values()].map(row=>row.identity).filter((identity):identity is CommandIdentity=>!isCommandTemplate(identity)).map(identity=>[identityKey(identity),identity])).values()],templates=[...new Map(allTemplates.map(template=>[resolvedKey(template),template])).values()];
  declarations(identities);
  return {identities,templates,byLine,byPointer,problems,sessionTransitionProblems,catalog:{root:catalog.root,complete:catalog.complete,entries:[...candidates],...evidence,covered_lines:[...new Set(lines.map(value=>value.line))]},answers,globalOnlyStepIndexes,globalOnlyChangeIndexes};
-}
-
-/** Fully resolved engineering reads. The caller must also check the invocation's typed authority and the selected legacy route. */
-export function engineeringReadStepIndexes(contract: RuntimeContract, profile: RuntimeProfile, slots: PlanSlots, resolution: ReturnType<typeof planCommands>): ReadonlySet<number> {
-  const indexes = new Set<number>();
-  const catalog = resolution.catalog;
-  const policy = readCommandPolicy(catalog?.policy);
-  // A downloaded locked tree is intentionally marked incomplete. Each selected line still needs its own unique complete parse.
-  // A problem of one command says nothing about the reads of other steps; one that names no step says that nothing was resolved.
-  const own = resolution.problems.map(({ pointer }) => /^\/steps\/(\d+)(?:\/|$)/.exec(pointer)?.[1]);
-  if (!catalog || !policy || own.includes(undefined)) return indexes;
-  for (const { line, pointer, method, stepIndex, input_register } of deviceCommandLines(contract, profile, slots, resolution.answers)) {
-    if (method !== 'cmd_eng' || own.includes(String(stepIndex)) || input_register !== undefined || slots.steps[stepIndex].cleanup || Object.hasOwn(slots.steps[stepIndex].keywords, 'context')) continue;
-    const parsed = resolution.byPointer.get(pointer);
-    if (!catalog.covered_lines?.includes(line) || !parsed || parsed.line !== line || parsed.segmentScope || isCommandTemplate(parsed.identity)) continue;
-    const identity = parsed.identity;
-    const signatures = [...catalog.entries, ...(catalog.authority_entries ?? [])].flatMap(entry =>
-      isRecord(entry) && Array.isArray(entry.words) && entry.words.every(word => typeof word === 'string') && Array.isArray(entry.signatures) &&
-      '/commands/' + entry.words.map(encodeURIComponent).join('/') === identity.path ? entry.signatures : []);
-    const level = signatureAccess(signatures, identity.signature);
-    if (level !== 'CLI_LEVEL_ENGINEER' || !policy.read_only.some(prefix => within(identity.path, prefix)) ||
-        writesConfiguration(policy, identity.path, level) || destructiveHit(contract, identity.path) !== null) continue;
-    indexes.add(stepIndex);
-  }
-  return indexes;
 }
