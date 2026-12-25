@@ -1024,8 +1024,8 @@
     },
     {
       "path": "functions/step-text.ts",
-      "sha256": "30abe111c1813bdfaf83a9d262fd5291493efbeaeede69d4be2ada55bcb1443b",
-      "size": 29231
+      "sha256": "38a3701abe3a7685b8433009b6d549ef50a2ffd596ff2f525d1bee83399e87f0",
+      "size": 29478
     },
     {
       "path": "functions/stop-words.ts",

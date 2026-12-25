@@ -15,8 +15,8 @@ import { readonlyLinuxProblem } from './readonly-linux.ts';
 import { readSlots, type PlanSlots, type PlanStep } from './slots.ts';
 import { isRecord } from './text.ts';
 
-/** One step as the workbook has it. where: the object and the method that it calls. line: the command or the text that it sends. does: what its call says of it. setsUp: the plan names it as what a precondition needs. checked: a check reads its output. */
-export interface StepSeen { description?: string; where: string; line?: string; does?: 'wait' | 'undo' | 'pick' | 'device' | 'host'; setsUp?: boolean; checked?: boolean }
+/** One step as the workbook has it. where: the object and the method that it calls. line: the command or the text that it sends. does: what its call says of it. observes: the plan keeps its output. setsUp: the plan names it as what a precondition needs. checked: a check reads its output. */
+export interface StepSeen { description?: string; where: string; line?: string; does?: 'wait' | 'undo' | 'pick' | 'device' | 'host'; observes?: boolean; setsUp?: boolean; checked?: boolean }
 
 const NUMBER = '[0-9０-９一二三四五六七八九十两几]+';
 /** Words of the workings of a compile: its rounds, its record, its stages and roles, its statements to an auditor. 轮询 is a method, and 三轮 is no round of a compile: only one that is counted or pointed at is meant. */
@@ -54,8 +54,9 @@ const REASON = new RegExp([
   '^(?!从|由|在|按|用|对|以|把|将|向|再|先|并|只|仅)[^，取]{1,14}(?<![读提获抓选截拉调摘采收])取(?!出|回|得|格|证|消|样|自)',
   '^(?:因|故|则|若|如果?|当|即|其中|其|该(?=[^\\p{L}]|值|行|步|处)|此|这|避免|防止|确保|保证|使(?!能|用)|以便|以免|从而|供|便于|用于|用来|作为|不(?!带|加|指定)|未|无需|仅|需|须|应当)',
 ].join('|'), 'u');
+const LOOKS = '查看|查询|回读|回查|再查|查|读取|读回|读出|读|列出|显示|回显|观察|观测|核对|检查|核验|校验|确认|验证|采集|抓取|轮询|统计|对照|对比|比较|比对|测量|检索';
 /** A clause that begins with a thing and says how it is: 响应体已收完, 两端不再有数据. */
-const STATE = new RegExp(`^(?!(?:${LEADS})|.{0,40}?(?:查|读|回显|显示|列出|观察|观测|核对|核验|确认|验证|统计|记录|采集|检索|过滤|提取|输出|打印|执行|运行|启动))[^，]{1,24}?(?:已(?:经)?(?![^，、]{0,14}的)|不再|尚未)`, 'u');
+const STATE = new RegExp(`^(?!(?:${LEADS})|.{0,40}?(?:${LOOKS}|记录|过滤|提取|输出|打印|执行|运行|启动))[^，]{1,24}?(?:已(?:经)?(?![^，、]{0,14}的)|不再|尚未)`, 'u');
 /** What follows an act to say what it is for or what becomes of it. */
 const PURPOSE = /(?:以便|以免|以防|从而|使得|使(?=[^用能])|(?<!提)供(?=[^应])|用于|用来|便于|确保|保证|避免|防止|作为(?!客户端|服务端)|留作|以(?=确认|核对|观察|观测|证明|验证|区分|排除|避免|便|免|使|供|满足|保证|确保|防)|，?再由|来(?=确认|核对|观察|证明|验证|区分|排除)|(?:并|且)(?=确保|保证|避免|使|不)|(?:并|且)(?:保存|记录|留存)[^，]{0,8}原文$).*$/u;
 const LABEL = /^((?:[^，。；：:（(“‘]|“[^”，。；：]{1,20}”){1,24}?)\s*(?:（[^（）]*(?:（[^（）]*）[^（）]*)*）\s*)?(?:：|:(?=\s|\p{Script=Han}))\s*/u;
@@ -67,12 +68,14 @@ function unbracketed(text: string): string {
   for (const c of text) { if (c === '（') depth++; else if (c === '）') depth = Math.max(0, depth - 1); else if (depth === 0) out += c; }
   return out;
 }
+/** Quotation marks, each with the one that ends it; those of a plan of an earlier release, too. */
+const QUOTES = ['“”', '‘’', '《》', '【】', '『』', '「」'];
 /** The clauses of a text. What stands in quotation marks is not taken apart. */
 function clausesOf(text: string): string[] {
   const found: string[] = [];
   let depth = 0, said = '';
   for (const c of text) {
-    if ('“‘《【『「'.includes(c)) depth++; else if ('”’》】』」'.includes(c)) depth = Math.max(0, depth - 1);
+    if (QUOTES.some(([open]) => open === c)) depth++; else if (QUOTES.some(([, end]) => end === c)) depth = Math.max(0, depth - 1);
     if (depth === 0 && /[，；。：;]/u.test(c)) { found.push(said); said = ''; } else said += c;
   }
   return [...found, said].flatMap((one) => one.split(/——+|--+(?=\s*\p{Script=Han})/u)).map((one) => one.trim()).filter(Boolean);
@@ -98,7 +101,7 @@ function actOf(clause: string, known: string): string | null {
   // What the next step does, or what then holds, is not this one's act: "启用X后客户端才…", "确认端口监听后再下发配置".
   const cut = trim(/^(.{8,}?)(?:以?后|之后)(?:[^，]{0,16}?才|再(?!次))/u.exec(first)?.[1] ?? first), said = cut.length >= LEAST && acts(cut) ? cut : first;
   const closed = ([open, end]: string): boolean => said.split(open!).length === said.split(end!).length;
-  return said.length < LEAST || said.length > MOST || WORKINGS.test(said) || REASON.test(said) || !acts(said) || !grounded(said, known) || !['“”', '‘’', '「」', '()'].every(closed) || /^(?:[的与和及由供次、]|后(?!台|端|续|面)|按(?:在|把|将|对|为|执行|客户端进行)|取值(?:关|启|执))/u.test(said) ? null : said;
+  return said.length < LEAST || said.length > MOST || WORKINGS.test(said) || REASON.test(said) || !acts(said) || !grounded(said, known) || ![...QUOTES, '()'].every(closed) || /^(?:[的与和及由供次、]|后(?!台|端|续|面)|按(?:在|把|将|对|为|执行|客户端进行)|取值(?:关|启|执))/u.test(said) ? null : said;
 }
 const nounLess = /^[^，]{0,6}(?:其(?![他它余中实])|它)/u;
 /** The act of a description: its first clause that is one. A later clause does not stand in for one that may not stand, for it says why or what comes of it. null: none, or one that may not stand. */
@@ -124,7 +127,7 @@ function waitIn(body: string, known: string): string | null {
   const said = clausesOf(body).map(bare).find((one) => !REASON.test(one) || /^(?:让|使)/u.test(one)), rest = said?.replace(/^(?:短暂|再|继续|加长)?等待(?!\s*\d)/u, '').replace(/(?:(?:以?后|之后)(?:(?:再|才)[^，]*)?|(?:再|才)[^，]*)$/u, '').trim();
   return rest === undefined || rest.length < LEAST || rest.length > MOST || WORKINGS.test(rest) || !grounded(rest, known) || rest.split('“').length !== rest.split('”').length ? null : rest;
 }
-const LOOKS = '查看|查询|回读|回查|再查|查|读取|读回|读出|读|列出|显示|回显|观察|观测|核对|检查|核验|校验|确认|验证|采集|抓取|轮询|统计|对照|对比|比较|比对|测量|检索', NOT_SENDS = '(?:(?!发起|发送|发出|启动|写入|放置)[^，])';
+const NOT_SENDS = '(?:(?!发起|发送|发出|启动|写入|放置)[^，])';
 const READS = new RegExp(`^(?:[^，]{0,12}?(?:以?前|以?后)(?!端|台|缀)|(?:在|由|用|从|对)${NOT_SENDS}{0,40}?|[^，]{0,16}?再次?|只读|重新?)*(?:${LOOKS})(?!主机|脚本|工具|进程|程序|端)`, 'u');
 const FAMILIES: ReadonlyArray<[string, RegExp]> = [
   ['前置', /前置|前提|准备|预检|环境|补齐|补配|链路|登记|构造|场景|补充|加固/u], ['清理', /清理|收尾(?!转存|判定|捕获)|恢复|还原|撤销/u], ['等待', /等待|等候|延时|间隔|推进|占用窗口/u], ['取值', /取格|取数|取值|留值|转存|留底|判数/u],
@@ -137,7 +140,7 @@ function labelOf(step: StepSeen, label: string, act: string): string {
   if (step.does === 'undo') return '清理';
   if (step.does === 'wait') return '等待';
   if (step.does === 'pick') return '取值';
-  const family = FAMILIES.find(([, words]) => words.test(label))?.[0], looks = onlyLooks(step);
+  const family = FAMILIES.find(([, words]) => words.test(label))?.[0], looks = onlyLooks(step) || step.does === 'device' && step.observes === true && READS.test(act);
   if (/^(?:再|短暂|继续)?等待/u.test(act) || family === '等待' && /停留|休眠|暂停/u.test(act)) return '等待';
   if (looks) return family === '步骤' && !READS.test(act) ? '步骤' : '查看';
   if (step.does === undefined && READS.test(act)) return '查看';
@@ -209,7 +212,7 @@ function doesOf(roles: readonly string[], undo: boolean): StepSeen['does'] {
 export function stepsSeen(slots: PlanSlots, roles: RolesOf): StepSeen[] {
   const plan = sourcePlan(slots), context = isRecord(plan) && isRecord(plan.block_context) ? plan.block_context : {}, setUp = new Set((Array.isArray(context.preconditions) ? context.preconditions.filter(isRecord) : []).flatMap((one) => (Array.isArray(one.established_by) ? one.established_by.map(String) : [])));
   return slots.steps.map((step, i) => ({
-    description: step.description, where: `${step.object}.${step.method}`, line: typeof step.args[0] === 'string' ? step.args[0] : '', does: doesOf(roles(step.object, step.method), step.cleanup === true),
+    description: step.description, where: `${step.object}.${step.method}`, line: typeof step.args[0] === 'string' ? step.args[0] : '', does: doesOf(roles(step.object, step.method), step.cleanup === true), observes: step.output === true,
     setsUp: step.precondition_source !== undefined || step.id !== undefined && setUp.has(step.id.replace(/_(?:part\d+|width)$/, '')), checked: slots.expects.some((expect) => expect.after === i + 1),
   }));
 }
