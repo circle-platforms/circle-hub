@@ -157,7 +157,7 @@ function runnerCleanupText(contract: RuntimeContract, covered: readonly RunnerCo
 /** The commands that the product gives no undo for, each with what undoes it in the plan, or that nothing does. That an undo of the plan really undoes the command is not known here, and is not said to be. */
 function undosOfPlanText(rows: readonly UndoOfPlan[]): string {
   if (!rows.length) return '';
-  const how = ({ undo, object_of }: UndoOfPlan): string => (object_of !== undefined ? `设置的是“${object_of}”建立的对象，${undo === undefined ? '随这个对象一起清掉' : `这个对象用“${undo}”撤销`}` : undo !== undefined ? `用自动化用例自己给出的“${undo}”撤销，程序检查了设备、位置、命令树和对象名，没有检查它是否真的撤销了这条配置` : '没有东西撤销它，用例结束后留在设备上');
+  const how = ({ undo, object_of }: UndoOfPlan): string => (object_of !== undefined ? `用在“${object_of}”建立的对象上，${undo === undefined ? '' : `这个对象用“${undo}”撤销，`}会不会随它一起清掉没有检查` : undo !== undefined ? `用自动化用例自己给出的“${undo}”撤销，程序检查了设备、位置、命令树和对象名，没有检查它是否真的撤销了这条配置` : '没有东西撤销它，用例结束后留在设备上');
   // What stays on the device stands first, then what a person can still check.
   const rank = ({ undo, object_of }: UndoOfPlan): number => (object_of !== undefined ? 2 : undo !== undefined ? 1 : 0);
   const listed = [...rows].sort((a, b) => rank(a) - rank(b)).slice(0, 5).map((row) => `${row.object} 的“${row.line}”${how(row)}`).join('；');

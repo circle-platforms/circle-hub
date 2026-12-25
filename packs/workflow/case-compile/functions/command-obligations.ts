@@ -37,8 +37,9 @@ export interface UnreadLine {unread:string|null}
 export interface NoUndo {no_undo:string;forms:string[];by_plan?:boolean}
 /**
  * A command that the product gives no undo for, and what the plan has in its place. `undo`: the command of the plan that stands for it. The program knows its device, its place and its object, and does not know whether it undoes the command.
- * `object_of`: the command by which the plan had made the object that this one names. Nothing of its own undoes this command: it goes with the object, which `undo` takes back in the body of the plan, or the cleanup at its end. With
- * neither, nothing undoes it. Such a plan was refused until 3.47.0, and no plan could test a command that leaves nothing to undo, or one whose undo nobody knows.
+ * `object_of`: the command by which the plan had made the object that this one names. Nothing of its own undoes this command. The object is taken back, by `undo` in the body of the plan or by the cleanup at its end; whether what this command
+ * did goes with it is not known here: a setting of the object does, and what the command did elsewhere, as on the device that received a copy, does not. With neither, nothing undoes it. Such a plan was refused until 3.47.0, and no plan could
+ * test a command that leaves nothing to undo, or one whose undo nobody knows.
  */
 export interface UndoOfPlan {pointer:string;object:string;line:string;undo?:string;undo_pointer?:string;object_of?:string}
 /** `one_way`: no undo rule of the product leads to a command such as the configuring one. Of a plan with blocks a removal counts for evidence of an absence only then, as before the direction was read off the rules of the two commands. */
@@ -255,7 +256,12 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
  // by such a command, it removes or stops what the plan did not make, and the environment lacks that after the case.
  const reverseOf=(rule:Rule,other:Rule)=>other.source_prefix===rule.inverse_prefix&&other.inverse_prefix===rule.source_prefix;
  const removals=policy.inverse_rules.filter(rule=>{const from=pathSegments(rule.source_prefix)!.length,to=pathSegments(rule.inverse_prefix)!.length;return to>1&&(to>from||!policy.inverse_rules.some(other=>reverseOf(rule,other)));});
- const removalRules=(identity:Pick<ResolvedCommand,'path'>)=>removals.filter(rule=>within(identity.path,rule.inverse_prefix));
+ // Where such a rule puts a first word in front of the name of what it undoes, as "clear ssl host" is the undo of "ssl host virtual", that word takes away whatever it stands in front of: "clear vlan" is the undo of no one command, and no plan
+ // makes all that it removes.
+ const removalPrefixes=removals.flatMap(rule=>{const from=pathSegments(rule.source_prefix)!.slice(1),[verb,...rest]=pathSegments(rule.inverse_prefix)!.slice(1);return [rule.inverse_prefix,...(verb!==from[0]&&rest.every((word,index)=>word===from[index])?['/commands/'+verb]:[])];});
+ const isRemoval=(identity:Pick<ResolvedCommand,'path'>)=>removalPrefixes.some(prefix=>within(identity.path,prefix));
+ // The name of what a removal such as "no X" removes, which is X, where the product has the one rule for all commands and its way back.
+ const removedName=(identity:ResolvedCommand)=>{const own=sourceRule(identity);return own&&removals.some(rule=>within(identity.path,rule.inverse_prefix)&&reverseOf(rule,own))?inversePath(identity,own):undefined;};
  // The first argument of a command names the object it is about, as far as a program can tell.
  const valueOf=(parameter:ResolvedCommand['parameters'][number])=>parameter.parsed.kind==='runtime_cell'?JSON.stringify(parameter.parsed):commandTokens(parameter.raw,lexer)?.[0]?.value;
  const firstOf=(identity:ResolvedCommand)=>[...identity.parameters].sort((a,b)=>a.position-b.position)[0];
@@ -273,20 +279,26 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
   return !!step.identity&&sameSession(operation,step)&&resolvedKey(step.identity)!==resolvedKey(identity)&&(object===undefined||names(step.identity,object)||setsValue(operation)&&step.identity.path===identity.path);
  };
  // Whether a plan may leave the command without an undo.
- const mayStay=(operation:typeof main[number],none:Missing)=>!none.unfilled&&!removalRules(operation.identity!).length;
+ const mayStay=(operation:typeof main[number],none:Missing)=>!none.unfilled&&!isRemoval(operation.identity!);
  // A removal can have another name than the command that made the thing: "ssl import certificate" makes what "no ssl certificate" removes. The tree then has no command of the name without the "no", and the product declares no pair. The one that
  // is taken back is an earlier command of the plan with all the words of that name, about the same object, and with no undo of its name: the one with the most arguments in common, the first of several.
  const takenBackBy=(removal:typeof main[number],live:typeof main)=>{
-  const none=productGivesNone(removal),own=sourceRule(removal.identity!),object=objectOf(removal.identity!);
-  if(!none||none.unfilled||!own||!removalRules(removal.identity!).some(rule=>reverseOf(rule,own)))return undefined;
-  const words=pathSegments(inversePath(removal.identity!,own))!;let best:typeof main[number]|undefined,most=-1;
+  const none=productGivesNone(removal),name=removedName(removal.identity!),object=objectOf(removal.identity!);
+  if(!none||none.unfilled||name===undefined)return undefined;
+  const words=pathSegments(name)!;let best:typeof main[number]|undefined,most=-1;
   for(const other of live){
    const identity=other.identity!,named=pathSegments(identity.path)!;
-   if(!sameSession(other,removal)||object!==undefined&&objectOf(identity)!==object||removalRules(identity).length||!words.every(word=>named.includes(word))||!productGivesNone(other)&&!alternativeInverses(identity,undefined,other.segmentScope).identities.length)continue;
+   if(!sameSession(other,removal)||object!==undefined&&objectOf(identity)!==object||isRemoval(identity)||!words.every(word=>named.includes(word))||!productGivesNone(other)&&!alternativeInverses(identity,undefined,other.segmentScope).identities.length)continue;
    const same=removal.identity!.parameters.filter(parameter=>identity.parameters.some(given=>given.position===parameter.position&&valueOf(given)===valueOf(parameter))).length;
    if(same>most){best=other;most=same;}
   }
   return best;
+ };
+ // A closer rule can name another undo for X than "no X", as "clear ssl host" is that of "ssl host virtual". Where the plan has sent X with the same arguments, "no X" still removes what the plan made, and owes no undo that would make it
+ // again. X keeps the undo that its own rule names, which removes at the end what "no X" may have left.
+ const removesOwn=(removal:typeof main[number],live:typeof main)=>{
+  const name=removedName(removal.identity!);
+  return name!==undefined&&live.some(other=>sameSession(other,removal)&&other.identity!.path===name&&removal.identity!.parameters.every(parameter=>other.identity!.parameters.some(given=>given.position===parameter.position&&valueOf(given)===valueOf(parameter))));
  };
  // Whether `received` is the declared inverse of the configured `operation` (null) or why not. The same rule decides a cleanup
  // step and an execution step that undoes an earlier one.
@@ -335,6 +347,8 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
    let undone=-1;for(let k=live.length-1;k>=0;k--)if(live[k].object===operation.object&&inverseProblem(live[k],{...operation,restore:undefined})===null){undone=k;break;}
    if(undone>=0){
     const object=objectOf(live[undone].identity!),about=(other:typeof main[number])=>sameSession(other,operation)&&objectOf(other.identity!)===object,maker=live.find(about)!,[configured]=live.splice(undone,1);
+    // An undo that the product declares by the leading parameters alone names the thing and not one of the commands that made it, as "clear ssl host h" after "ssl host virtual h" and "ssl host virtual h v": it takes all of it back at once.
+    if(sourceRule(configured.identity!)?.leading_parameters!==undefined&&!alternativeInverses(configured.identity!,undefined,configured.segmentScope).identities.length)for(let k=live.length-1;k>=0;k--)if(live[k].object===operation.object&&inverseProblem(live[k],{...operation,restore:undefined})===null)live.splice(k,1);
     // The first command of the plan about an object is the one that made it, as far as a program can tell. Where that one is taken back, what the plan has set on the object goes with it, if the product gives no undo for it. To stop an
     // object or to turn it off takes back a later command, or none that made it.
     if(names(operation.identity!,object)&&inverseProblem(maker,{...operation,restore:undefined})===null&&!alternativeInverses(maker.identity!,undefined,maker.segmentScope).identities.length)for(let k=live.length-1;k>=0;k--)if(about(live[k])&&productGivesNone(live[k])&&!runnerRule(runner,live[k].object,live[k].line)){
@@ -350,6 +364,7 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
      removed.push({proof:{object:operation.object,configured:ordinal(configured.pointer),inverse:ordinal(operation.pointer),literals:literalValues(configured.identity!).filter(value=>inverseValues.has(value)),direction_known,one_way:direction_known&&!policy.inverse_rules.some(rule=>within(configured.identity!.path,rule.inverse_prefix))},inverse:operation});
     }
    }else{
+    if(removesOwn(operation,live))continue;
     const made=takenBackBy(operation,live);if(!made){live.push(operation);continue;}
     live.splice(live.indexOf(made),1);
     if(!collect&&productGivesNone(made)&&!runnerRule(runner,made.object,made.line))undosOfPlan?.push({pointer:made.pointer,object:made.object,line:made.line,undo:operation.line,undo_pointer:operation.pointer});
@@ -377,7 +392,7 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
  }
  const configured=replay(main).reverse();
  if(undoneConfigurations)replay(parsed,true);
- const clearsLater=(removal:typeof main[number])=>main.some(later=>later.object===removal.object&&ordinal(later.pointer)>ordinal(removal.pointer)&&modifies(later.identity!)&&inverseProblem(later,{...removal,restore:undefined})===null&&inverseProblem(removal,{...later,restore:undefined})!==null);
+ const clearsLater=(removal:typeof main[number])=>isRemoval(removal.identity!)&&main.some(later=>later.object===removal.object&&ordinal(later.pointer)>ordinal(removal.pointer)&&modifies(later.identity!)&&inverseProblem(later,{...removal,restore:undefined})===null&&inverseProblem(removal,{...later,restore:undefined})!==null);
  // Reverse order binds within one device: a device does not undo another's state, so the order between devices is free
  // sent line against the runner's prefix rules, first hit) needs none, and its explicit inverse is accepted wherever it
  // stands on that device, the runner tearing down whatever is left anyway; the case then undid it itself. Each other live

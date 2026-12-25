@@ -1,7 +1,7 @@
 // What a plan owes for the commands it sends, in the words of both readers. Synthetic commands only; the catalog is that of testing/inverse-alternatives.ts.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {commandObligations,type Operation,type UndoOfPlan} from './command-obligations.ts';
+import {commandObligations,type Operation,type UndoneConfiguration,type UndoOfPlan} from './command-obligations.ts';
 import type {PlanSlots,PlanStep} from './slots.ts';
 import {ROOT,catalog,cleanup,policy} from '../testing/inverse-alternatives.ts';
 import {saidToBoth} from '../testing/both-readers.ts';
@@ -13,10 +13,10 @@ function catalogWith(commands:Record<string,unknown[][]>,rules:Record<string,unk
  const added=Object.entries(commands).map(([words,signatures])=>({words:words.split(' '),reference:`tree:${ROOT}/commands/${words.replaceAll(' ','/')}`,signatures:signatures.map((params,i)=>({id:String(i),reference:`src:${ROOT}/xml@1/x/${words.replaceAll(' ','_')}/${i}`,params}))}));
  return {...catalog,policy:{...policy,...rules},entries:[...catalog.entries.filter(entry=>!Object.hasOwn(commands,entry.words.join(' '))),...added]};
 }
-function gapsOf(lines:readonly Line[],raw:unknown=catalog,more:{texts?:string[];runner?:unknown;steps?:Partial<PlanStep>[];undos?:UndoOfPlan[]}={}){
+function gapsOf(lines:readonly Line[],raw:unknown=catalog,more:{texts?:string[];runner?:unknown;steps?:Partial<PlanStep>[];undos?:UndoOfPlan[];undone?:UndoneConfiguration[]}={}){
  const steps=lines.map((value,i)=>({object:'D',method:'m',args:[typeof value==='string'?value:value.line],keywords:{},...(typeof value==='string'?{}:{cleanup:true}),...more.steps?.[i]}));
  const operations:Operation[]=steps.flatMap((step,i)=>step.object==='D'&&step.args[0]?[{line:step.args[0],pointer:`/steps/${i}/args/0`,object:'D',cleanup:step.cleanup===true}]:[]);
- return commandObligations(operations,{bucket:'b',blocks:[],expects:[],replacements:[],steps} as PlanSlots,raw,more.texts??[],more.runner as never,undefined,undefined,undefined,undefined,undefined,more.undos);
+ return commandObligations(operations,{bucket:'b',blocks:[],expects:[],replacements:[],steps} as PlanSlots,raw,more.texts??[],more.runner as never,undefined,more.undone,undefined,undefined,undefined,more.undos);
 }
 const POOL='demo pool add a 1',UNDO='no demo pool add a';
 
@@ -65,6 +65,24 @@ test('a removal under another name takes back the earlier command on the same ob
  assert.deepEqual(told('demo box a','demo key import a 1','demo key import a 2','no demo key a 2','demo box colour a',cleanup('no demo box a')),[['demo key import a 2','no demo key a 2',null],['demo box colour a',null,'demo box a'],['demo key import a 1',null,'demo box a']]);
  assert.deepEqual([told('demo speed fast','no demo speed'),told('demo echo off','no demo echo')],[[['demo speed fast','no demo speed',null]],[]],'without an object the words are all there is; and off has an undo of the product, which this plan does not need');
  for(const lines of [['no demo key a 1'],['demo note a','demo key import b 1','no demo key a 1'],['no demo key a 1','demo key import a 1'],['demo speed fast','no demo key a 1']])assert.match(gapsOf(lines,raw).map(gap=>gap.english).join(' | '),/^the product gives no undo command for \/commands\/no\/demo\/key: /,lines.join(' | '));
+});
+
+test('a word that the product puts in front of a name to undo it takes away whatever it stands in front of, and is not let through as a command without an undo',()=>{
+ const one=[[native('string')]],rules={inverse_rules:[{source_prefix:'/commands',inverse_prefix:'/commands/no'},{source_prefix:'/commands/no',inverse_prefix:'/commands'},{source_prefix:'/commands/demo/host/make',inverse_prefix:'/commands/wipe/demo/host',leading_parameters:1}]};
+ const raw=catalogWith({'demo host make':[[native('string'),native('string')]],'no demo host make':[[native('string')],[native('string'),native('string')]],'wipe demo host':one,'wipe demo vlan':[[]],'demo host level':one,'demo vlan':[[native('int')]],'no demo vlan':[[native('int')]]},rules),make='demo host make h v',wipe=cleanup('wipe demo host h');
+ for(const lines of [['wipe demo vlan'],['demo vlan 5','wipe demo vlan',cleanup('no demo vlan 5')]])assert.deepEqual(gapsOf(lines,raw).map(gap=>/^the product gives no undo command for (\S+): .* Where this line takes back what the plan has set before it, it needs no undo\. Else the plan gives one: /.exec(gap.english)?.[1]),['/commands/wipe/demo/vlan'],lines.join(' | '));
+ for(const lines of [[make,'wipe demo host h'],[make,wipe]])assert.deepEqual(gapsOf(lines,raw),[]);
+ // To take the plan's own host away by its general name owes no undo that would make it again, and the undo of the closer rule stays: it removes what may be left.
+ for(const removal of ['no demo host make h','no demo host make h v']){
+  const undos:UndoOfPlan[]=[];assert.deepEqual([gapsOf([make,'demo host level h',removal,wipe],raw,{undos}),undos.map(({line,object_of})=>[line,object_of])],[[],[['demo host level h',make]]]);
+  assert.deepEqual(gapsOf([make,removal],raw).map(gap=>gap.english.includes('/commands/wipe/demo/host')),[true],removal);
+ }
+ assert.ok(gapsOf([make,'no demo host make other',wipe],raw).length,'the host of another');
+ // The undo names the host and not the command that made it: one takes back both, and shows that the host is gone.
+ const twice=['demo host make h',make],two=catalogWith({'demo host make':[[native('string')],[native('string'),native('string')]],'no demo host make':[[native('string')],[native('string'),native('string')]],'wipe demo host':one},rules);
+ for(const [lines,literals] of [[[...twice,'wipe demo host h'],[['h']]],[[...twice,'demo host make other','wipe demo host h',cleanup('wipe demo host other')],[['h'],['other']]]] as Array<[Line[],string[][]]>){
+  const undone:UndoneConfiguration[]=[];assert.deepEqual([gapsOf(lines,two,{undone}),undone.map(row=>row.literals)],[[],literals],lines.join(' | '));
+ }
 });
 
 test('a cleanup at the wrong place is said to both readers, and the English one names the other step by its pointer',()=>{

@@ -299,8 +299,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "ad6ed4323c8495aee69b66a2d171f7bf835cf154a3e2864b91e8b18dcd4ac5dc",
-      "size": 70982
+      "sha256": "5597e06b338e6822ea5b539768dfda949ede40638ec5c76b5dfee60d45d496a1",
+      "size": 70994
     },
     {
       "path": "functions/client-cli.ts",
@@ -314,8 +314,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "7e44441bdf61075279cdbcd0e76c6fcfb2ef63587b2d022e60086e73d0ac766d",
-      "size": 52178
+      "sha256": "08099a0f9bb34660f561523dc90874b3878c75014639f1dfcd67532902d9867f",
+      "size": 54503
     },
     {
       "path": "functions/command-tree-steps.ts",
