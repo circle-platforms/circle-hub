@@ -623,6 +623,8 @@ export interface ReportInput {
   counted?: Record<string, PlanRuns & { complete?: boolean }>;
   /** For a case that was closed before a renewal: what kept its plan from running again there, so that the closing stands (tools/pipeline.ts, renew). */
   not_again?: Record<string, string>;
+  /** For a case whose plan went to the devices with what an audit had found against it, for no round was left to put it right (functions/fidelity.ts, isAdvice): that, in the words of the auditor. */
+  audit_advice?: Record<string, string>;
   /**
    * For a case that ended without a solution although an analysis laid its failure on the device: that passed plans of its kind make settings that its own does not (open-settings.ts), or null where no such plan was there to compare it with.
    * Which settings these are stands in the last reply alone: the files of a delivery lie in the folder in which subagents work, and no program tells a model what a plan lacks.
@@ -876,9 +878,17 @@ export function deliveryReport(input: ReportInput): string {
   return [
     `# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}${input.build ? `，构建 ${input.build}` : ''}`, '', resultLine(input), ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     ...causeLists(unpassedRows(input)).flatMap((list) => ['', `## ${list.heading}`, '', ...bodyOf(input, list)]),
+    ...adviceLines(input),
     '', '## 交付的文件', '', ...fileLines(input),
     ...(trust.length ? ['', '## 使用结果前请注意', '', ...trust.map((line) => `- ${line}`)] : []),
   ].join('\n') + '\n';
+}
+
+/** The delivered cases of which an audit had found something that nobody put right, each with that. */
+function adviceLines(input: ReportInput): string[] {
+  const rows = acceptedOf(input).filter(({ autoid }) => input.audit_advice?.[autoid] !== undefined);
+  return rows.length ? ['', `## 审核提了意见、没有改掉的 ${rows.length} 条`, '', '这些用例执行通过了，已经交付。它们的自动化用例，审核提过意见，到最后也没有改掉。意见是模型提的，没有经过人工确认，请您看一下这些用例有没有测到您要测的内容。', '',
+    ...rows.map(({ autoid }) => `- ${autoid} ${cell(title(input, autoid))}：${cell(input.audit_advice![autoid]!)}`)] : [];
 }
 
 export function unsuccessfulReport(input: ReportInput): string {
@@ -900,13 +910,13 @@ export const outputTail = (text: string): string => text.slice(-LOG_TAIL);
  */
 export function caseRecord(input: ReportInput, outcome: CaseOutcome): Record<string, unknown> {
   const { autoid } = outcome, suspected = input.suspected?.[autoid];
-  const before = input.failed_before?.[autoid], counted = input.counted?.[autoid], notAgain = input.not_again?.[autoid];
-  if (outcome.status === 'accepted') return { ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}) };
+  const before = input.failed_before?.[autoid], counted = input.counted?.[autoid], notAgain = input.not_again?.[autoid], advice = input.audit_advice?.[autoid] === undefined ? {} : { audit_advice: input.audit_advice[autoid] };
+  if (outcome.status === 'accepted') return { ...(suspected?.length ? { suspected_before: suspected } : {}), ...(before ? { failed_before: before } : {}), ...advice };
   const cause = rootCause(input, outcome), steps = input.originals[autoid]?.lines ?? [], log = input.logs[autoid];
   return {
     root_cause: cause.sentence, root_cause_by: cause.by, ...(cause.compile_fault ? { compile_fault: true } : {}), ...(outcome.passed_too ? { passed_too: outcome.passed_too } : {}), ...(steps.length ? { author_steps: steps } : {}),
     ...(log ? { device_output: { reference: log.reference, job: log.job, ...(log.text === null ? { withheld: log.withheld ?? '没有取得设备输出' } : { end: outputTail(log.text) }) } } : {}),
-    ...(outcome.ran_before ? { ran_before: outcome.ran_before } : {}), ...(outcome.evidence_unverified ? { evidence_unverified: true } : {}), ...(counted ? { runs_of_plan: counted } : {}), ...(notAgain === undefined ? {} : { not_run_again: notAgain }), ...(outcome.written === undefined ? {} : { closing_words: outcome.written }), ...(outcome.defect ? { device_defect: defectRecord(outcome.defect) } : {}),
+    ...(outcome.ran_before ? { ran_before: outcome.ran_before } : {}), ...(outcome.evidence_unverified ? { evidence_unverified: true } : {}), ...(counted ? { runs_of_plan: counted } : {}), ...(notAgain === undefined ? {} : { not_run_again: notAgain }), ...(outcome.written === undefined ? {} : { closing_words: outcome.written }), ...(outcome.defect ? { device_defect: defectRecord(outcome.defect) } : {}), ...advice,
   };
 }
 

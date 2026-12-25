@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fidelityJudgmentProblems, isFidelityBrief, embedFidelity, type FidelityRow } from './fidelity.ts';
 import { verdictForWriter } from './fidelity-bind.ts';
@@ -20,7 +20,8 @@ export interface FidelityApplyRow { file: string; n: string; verdict: FidelityRo
  */
 export interface FidelityApplyResult { ready: boolean; merged: Array<Record<string, unknown>>; attention: Array<{ file: string; state: string; advice?: readonly string[] } & BothTexts>; skipped: Array<{ file: string; reason: string }>; rows: FidelityApplyRow[] }
 
-export async function applyFidelityBriefs(input: { run: string; plans: string; briefs: string }): Promise<FidelityApplyResult> {
+/** `into`: a folder that takes each judged plan as it is sent, with the judgment in it, whatever that found; the plans themselves stay as they are where it found something. */
+export async function applyFidelityBriefs(input: { run: string; plans: string; briefs: string; into?: string }): Promise<FidelityApplyResult> {
   const { cases, skipped } = await planCases(input.run, input.plans);
   const merged: Array<Record<string, unknown>> = [], attention: FidelityApplyResult['attention'] = [], rows: FidelityApplyRow[] = [];
   for (const { file, base, value, brief, wasIr } of cases) {
@@ -43,7 +44,9 @@ export async function applyFidelityBriefs(input: { run: string; plans: string; b
     const data = planData(value);
     if (!data) { note('未知', '原因编写模型的问题。文件里缺少自动化用例；下一步由编写模型补齐自动化用例再合并检查结果', 'Plan file is missing slots.plan data; complete the plan JSON before applying fidelity.'); continue; }
     data.fidelity = embedFidelity(brief, verdict as Record<string, unknown>);
-    if (!wasIr || judged.problems.length === 0) await replaceFile(join(input.plans, file), JSON.stringify(value, null, 2) + '\n');
+    const judgedPlan = JSON.stringify(value, null, 2) + '\n';
+    if (input.into !== undefined) { await mkdir(input.into, { recursive: true }); await replaceFile(join(input.into, file), judgedPlan); }
+    if (!wasIr || judged.problems.length === 0) await replaceFile(join(input.plans, file), judgedPlan);
     const count = (verdictName: string) => judged.rows.filter((row) => row.verdict === verdictName).length;
     merged.push({ file, preserved: count('preserved'), changed: count('changed'), unrealized: count('unrealized') });
     for (const row of judged.rows) rows.push({ file, n: row.n, verdict: row.verdict, step_indices: row.step_indices, rationale: row.rationale });

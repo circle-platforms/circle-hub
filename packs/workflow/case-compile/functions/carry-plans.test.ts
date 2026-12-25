@@ -175,6 +175,21 @@ test('carry-plans selectively carries verified unchanged plans and fidelity arti
   }
 });
 
+test('a judgment that found something goes along with a plan only where the case is named as one whose plan goes on with it', async () => {
+  const w = await setupWorkspace(), prevCwd = process.cwd();
+  process.chdir(w.root);
+  try {
+    const file = join(w.sourcePlans, '00.json'), plan = JSON.parse(await readFile(file, 'utf8')) as { slots: { plan: Array<{ data: { fidelity: { steps: Array<{ verdict: string }> } } }> } };
+    plan.slots.plan[0]!.data.fidelity.steps[0]!.verdict = 'changed';
+    await writeFile(file, JSON.stringify(plan, null, 2) + '\n');
+    for (const [n, advised, said] of [[1, undefined, 'stripped'], [2, ['100000000000000004'], 'stripped'], [3, ['100000000000000001'], 'reused']] as const) {
+      const out = await carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: `plans_${n}`, rework: ['100000000000000002'], ...(advised ? { advised } : {}) }), own = out.carried.find((one) => one.item === 'doc:c1')!;
+      const kept = (JSON.parse(await readFile(join(w.root, `plans_${n}`, '00.json'), 'utf8')) as typeof plan).slots.plan[0]!.data.fidelity;
+      assert.deepEqual([own.fidelity, kept?.steps[0]!.verdict], [said, said === 'reused' ? 'changed' : undefined], String(advised));
+    }
+  } finally { process.chdir(prevCwd); }
+});
+
 test('carry-plans fails closed on mismatched build or sources, changed item spec, collisions, symlinks, escapes, or SHA readback mismatch', async () => {
   const w = await setupWorkspace();
   const prevCwd = process.cwd();

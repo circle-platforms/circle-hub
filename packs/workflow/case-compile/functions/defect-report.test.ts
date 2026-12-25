@@ -100,3 +100,11 @@ test('no workbook that holds a case which ended otherwise is delivered, and its 
   assert.deepEqual(statuses({ combineDisjointPasses: true, ended: new Set(['b']) }), [['accepted', 'failed'], ['r2']]);
   assert.deepEqual(assemble(['b'], [book('r1', ['b'])], { ended: new Set(['b']) }).cases[0]!.status, 'failed', 'also where it stood in a workbook of its own');
 });
+
+// The owner's decision of 2026-12-25: an audit advises and refuses nothing.
+test('the report has a part for the delivered cases in whose plans an audit had found something that nobody put right, each with that, and delivery.json has it for every case whose plan went to the devices so', () => {
+  const found = '测试步骤 2（设备做错了，自动化用例也会通过）：合成理由', input = report([outcome('a', 'accepted'), outcome('b', 'failed'), outcome('c', 'accepted')], { audit_advice: { a: found, b: found } }), text = deliveryReport(input);
+  assert.ok(text.includes(`\n\n## 审核提了意见、没有改掉的 1 条\n\n这些用例执行通过了，已经交付。它们的自动化用例，审核提过意见，到最后也没有改掉。意见是模型提的，没有经过人工确认，请您看一下这些用例有没有测到您要测的内容。\n\n- a 合成 a：${found}\n\n## 交付的文件\n`), text);
+  assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).audit_advice), [found, found, undefined]);
+  assert.doesNotMatch(deliveryReport(report([outcome('a', 'accepted')])), /审核提了意见/);
+});

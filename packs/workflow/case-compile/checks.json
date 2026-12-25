@@ -122,7 +122,7 @@
     },
     {
       "id": "scenario_fidelity",
-      "title": "审计判断对得上这份自动化用例，作者场景逐条保留",
+      "title": "审核的判断对得上这份自动化用例，提的意见记在结果里",
       "function": {
         "module": "functions/checks.ts",
         "export": "checkScenarioFidelity"
@@ -134,7 +134,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "要求 scenario_kept：场景保真审计的判断须针对按同一规则重算的这份自动化用例的简报（摘要相等），每条测试步骤原句恰好一行、结论属闭集、判保留的引用自动化用例的步骤；改了、没实现、保留却未引用的退回编写"
+      "basis": "要求 scenario_kept：场景保真审核的判断须针对按同一规则重算的这份自动化用例的简报（摘要相等），每条测试步骤原句恰好一行、结论属闭集、判保留的引用自动化用例的步骤，不符合的退回编写；判改了、没实现的是审核的意见，只作记录"
     },
     {
       "id": "workbook_verified",

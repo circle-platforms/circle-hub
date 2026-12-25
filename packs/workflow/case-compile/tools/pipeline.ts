@@ -20,6 +20,7 @@ import { filesOnHosts, HOSTS_LEFT_FILE, leftOnHost, leftToTell, PROCESS_LINE, ty
 import { hostShellOf, jobSeconds } from '../functions/profile.ts';
 import { readDevice } from './device-read.ts';
 import { buildFidelityBriefs } from '../functions/fidelity-brief.ts';
+import { adviceIn } from '../functions/fidelity.ts';
 import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { ATTRIBUTION, isAttribution, isVerdict, labelOf as vocabLabel, type Attribution } from '../functions/generated/vocabulary.ts';
@@ -187,6 +188,8 @@ export interface CaseState {
   audit_refusal?: string;
   /** The same for a writer, as long as the plan file is the one that audit was about: handed in unchanged, it is not audited again. */
   audit_note?: string;
+  /** What an audit found against the plan that the case has, for people: the plan went to the devices with that, for the case had no round left to put it right (goesWithAdvice). It goes with the plan and not with the case. */
+  audit_advice?: string;
   /** The plan file holds the plan that the Hub judged wrong at the merge: handed in unchanged, it is not given to the Hub again. */
   hub_refused?: true;
   /** What an audit found before the compile went on under another pack (renew), in the words for a writer. A writer is told it as that, until one has left another plan or an audit of this pack has judged the plan. */
@@ -347,11 +350,11 @@ function defaultRunner(skillsRoot: string): RunTool {
       if (tool === 'open-batch.ts' && val('--whole') === 'yes') return { code: 0, stdout: JSON.stringify(await openForAllCasesOf({ hub: val('--hub')!, bearer: lines[0] ?? '', openFile: val('--open')! })) + '\n', stderr: '' };
       if (tool === 'open-batch.ts') return { code: 0, stdout: JSON.stringify(await openBatchRunsToFile({ hub: val('--hub')!, bearer: lines[0] ?? '', openFile: val('--open')!, batch: Number(val('--batch')), also: splitCsv(val('--also')) })) + '\n', stderr: '' };
       if (tool === 'fidelity-brief.ts') return { code: 0, stdout: JSON.stringify(await buildFidelityBriefs({ run: val('--run')!, plans: val('--plans')!, out: val('--out')! })) + '\n', stderr: '' };
-      if (tool === 'fidelity-apply.ts') return { code: 0, stdout: JSON.stringify(await applyFidelityBriefs({ run: val('--run')!, plans: val('--plans')!, briefs: val('--briefs')! })) + '\n', stderr: '' };
+      if (tool === 'fidelity-apply.ts') return { code: 0, stdout: JSON.stringify(await applyFidelityBriefs({ run: val('--run')!, plans: val('--plans')!, briefs: val('--briefs')!, ...pickOpts(args, { into: 'into' }) })) + '\n', stderr: '' };
       if (tool === 'download-run.ts') return { code: 0, stdout: JSON.stringify(await downloadRunToDir({ hub: val('--hub')!, bearer: lines[0] ?? '', run: val('--run')!, out: val('--out')!, ...pickOpts(args, { 'history-reuse': 'historyReuse' }) })) + '\n', stderr: '' };
       if (tool === 'carry-plans.ts') {
-        const exclude = splitCsv(val('--exclude')), rework = splitCsv(val('--rework'));
-        return { code: 0, stdout: JSON.stringify(await carryPlansRun({ source: val('--source')!, target: val('--target')!, plans: val('--plans')!, sourcePlans: val('--source-plans')!, ...(exclude ? { exclude } : {}), ...(rework ? { rework } : {}) })) + '\n', stderr: '' };
+        const exclude = splitCsv(val('--exclude')), rework = splitCsv(val('--rework')), advised = splitCsv(val('--advised'));
+        return { code: 0, stdout: JSON.stringify(await carryPlansRun({ source: val('--source')!, target: val('--target')!, plans: val('--plans')!, sourcePlans: val('--source-plans')!, ...(exclude ? { exclude } : {}), ...(rework ? { rework } : {}), ...(advised ? { advised } : {}) })) + '\n', stderr: '' };
       }
       if (tool === 'open-compile.ts') {
         const j = val('--judge'), scopePath = val('--scope'), exclude = splitCsv(val('--exclude')), reuseRun = val('--recompose-run'), reuseRec = val('--recompose-record');
@@ -1629,8 +1632,28 @@ async function setReady(c: CaseState): Promise<null> {
   await mkdir(dirname(kept), { recursive: true });
   await replaceFile(kept, await readFile(join('cases', c.k, 'plan', name)));
   c.ready_sha256 = await sha256File(kept);
-  c.stage = 'ready'; delete c.pending; judgedAnew(c);
+  c.stage = 'ready'; delete c.pending; await noteAdvice(c); if (c.audit_advice === undefined) judgedAnew(c);
   return null;
+}
+/** What the audit in the finished plan of a case found against it, noted with the case for as long as it has that plan. */
+async function noteAdvice(c: CaseState): Promise<void> {
+  const plan = await readJson(readyFile(c)).catch(() => null), found = adviceIn(isRecord(plan) ? planDataOf(plan) : undefined);
+  if (found === undefined) delete c.audit_advice; else c.audit_advice = found;
+}
+const advisedFile = (c: CaseState): string => join('cases', c.k, 'advised', `${c.plan.index}.json`);
+/** Whether an audit that finds something against the plan of a case has no writer to tell it to: its last round is this one, or its plan runs again as it is. */
+const noWriterFor = (c: CaseState): boolean => c.again !== undefined || usedRounds(c) + 1 >= MAX_ROUNDS;
+/**
+ * An audit advises and refuses nothing (functions/fidelity.ts). Until 2026-12-25 a case left the compile whose rounds the audits had used up, and its plans had never run. Now the plan that the last audit judged goes to the devices, with that judgment in
+ * it. It is the newest one that the checks have passed.
+ */
+async function goesWithAdvice(c: CaseState): Promise<boolean> {
+  if (!noWriterFor(c) || !existsSync(advisedFile(c))) return false;
+  await replaceFile(writerFile(c), await readFile(advisedFile(c)));
+  for (const key of ['audit_note', 'audit_refusal', 'carry', 'stopped', 'stop_kind'] as const) delete c[key];
+  await setReady(c);
+  (c.review ??= []).push(`${planName(c)}还有审核提的意见没有改掉，照样测试执行（${itsEnd(c.audit_advice ?? '', NOTE_CHARS)}）`);
+  return true;
 }
 /**
  * Whether the audit that released a plan taken along still holds: an auditor would be given the very brief that was judged. Without this a new recomposition pack, or manuals published again, had every plan
@@ -1641,7 +1664,7 @@ async function stillReleased(state: PipelineState, c: CaseState, g: Gates): Prom
   const data = isRecord(plan) ? planDataOf(plan) : undefined;
   if (!isRecord(data) || data.fidelity === undefined) return false;
   const briefed = await g.run('case-compile', 'fidelity-brief.ts', ['--run', state.plan_dir, '--plans', plans, '--out', audits]);
-  const said: unknown = briefed.code === 0 && briefed.stdout.includes('{') ? JSON.parse(briefed.stdout.slice(briefed.stdout.indexOf('{'))) : null, released = isRecord(said) && Array.isArray(said.briefs) && said.briefs.some((row) => isRecord(row) && row.released === true);
+  const said: unknown = briefed.code === 0 && briefed.stdout.includes('{') ? JSON.parse(briefed.stdout.slice(briefed.stdout.indexOf('{'))) : null, released = isRecord(said) && Array.isArray(said.briefs) && said.briefs.some((row) => isRecord(row) && (row.released === true || c.audit_advice !== undefined && row.judged === true));
   // The brief that nobody is asked about would be taken for one that waits for its auditor.
   if (released) await rm(audits, { recursive: true, force: true });
   else { delete data.fidelity; await replaceFile(file, JSON.stringify(plan, null, 2) + '\n'); }
@@ -1663,7 +1686,8 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     return null;
   }
   await makeWhole(c);
-  const applied = await g.run('case-compile', 'fidelity-apply.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits]);
+  // The judged plan is kept beside the draft, which its writer goes on from (goesWithAdvice).
+  const applied = await g.run('case-compile', 'fidelity-apply.ts', ['--run', state.plan_dir, '--plans', plans, '--briefs', audits, '--into', dirname(advisedFile(c))]);
   if (applied.code !== 0) return rejected(`场景保真审计没有做完：${words(applied)}`, `The scenario fidelity audit could not be completed: ${toldModel(applied)}`, 'audit_unfinished');
   const refused = auditRefusal(applied), { findings, advice } = auditForWriter(applied);
   // One more auditor, who is not told of the first, judges the same brief before a plan goes back, and where a verdict cannot be used, which is no fault of the plan. In two trials one
@@ -1693,12 +1717,14 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
     const numbers = existsSync(draftFile(c)) ? await numbersIn(state, plan, [findings, first ?? '']) : null;
     c.carry = c.audit_note = ['An independent audit sent the plan of this case back: change what it names and keep the rest.', ...advice, `- ${findings}`, ...(first === undefined || first === findings ? [] : [`- Another auditor, who judged the same plan apart: ${first}`]), ...(numbers ? [numbers] : [])].join('\n');
     judgedAnew(c, foundIn(c.audit_note));
+    if (c.again !== undefined && await goesWithAdvice(c)) return null;
     if (c.audit_rewrite !== round) {
       c.audit_rewrite = round;
       (c.review ??= []).push(`${planName(c)}没有通过审核，带着原因又写了一次（${auditFindings(applied, afterAudit, NOTE_CHARS)}）`);
       c.stage = 'accepted'; delete c.pending;
       return null;
     }
+    if (await goesWithAdvice(c)) return null;
     stop(c, `场景保真审计没有通过：${c.audit_refusal}`, 'audit_refused');
     return null;
   }
@@ -1827,7 +1853,7 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false, u
   // Undefined: a file that cannot be taken. writeEnded says why.
   const file = writerFile(c), found = await writerPlan(file).catch(() => undefined), bytes = found?.bytes ?? null;
   const asFound = c.draft_sha256 === undefined ? undefined : bytes ? isPlan(c.draft_sha256, bytes) : c.draft_sha256 === '';
-  if (asFound === false) { delete c.audit_note; delete c.audit_before; delete c.hub_refused; delete c.unsettled_rounds; delete c.refused_pass?.again; }
+  if (asFound === false) { delete c.audit_advice; delete c.audit_note; delete c.audit_before; delete c.hub_refused; delete c.unsettled_rounds; delete c.refused_pass?.again; }
   if (notReturned === undefined || usedUp || asFound === false) delete c.taken_up;
   if (lacks !== undefined) { c.lacks = lacks; stop(c, lackingCause(lacks), 'check_lacking'); return 'nothing'; }
   const nothing = (reason: string, forWriter: string): 'nothing' => { c.left_nothing = forWriter; if (!writeAgain(c, stopWords('plan_missing'))) stop(c, reason, 'plan_missing'); return 'nothing'; };
@@ -1841,7 +1867,7 @@ async function writerLeft(c: CaseState, notReturned?: string, blocked = false, u
   if (blocked && asFound !== false) return nothing(`编写模型交回“没有写成”，${bytes ? '自动化用例没有改动' : '没有写出自动化用例文件'}`, `The writer before you handed back that it was blocked, and ${left}.`);
   if (found === null) return nothing(`没有写出 ${file}`, `The writer before you ${left}.`);
   // The draft an audit sent back is not audited again as it is: another auditor's opinion of the same plan is no repair of it.
-  if (bytes && asFound && c.audit_note !== undefined) { stop(c, `独立审核退回后，编写模型没有改动自动化用例，不再重复审核。退回原因：${c.audit_refusal ?? '见复核记录'}`, 'audit_refused'); return 'nothing'; }
+  if (bytes && asFound && c.audit_note !== undefined) { if (await goesWithAdvice(c)) return 'nothing'; stop(c, `独立审核退回后，编写模型没有改动自动化用例，不再重复审核。退回原因：${c.audit_refusal ?? '见复核记录'}`, 'audit_refused'); return 'nothing'; }
   if (bytes && asFound && c.hub_refused) return nothing('编写模型没有改动 Hub 判为错误的自动化用例，没有再交给 Hub', 'The writer before you handed in the plan that the Hub had judged wrong as it was. It is not given to the Hub again unchanged.');
   if (!bytes || !isPlan(c.ran_sha256, bytes) || !c.prior?.length || sameAgain(c) !== null) return plan();
   return nothing(`编写模型没有写出新的自动化用例，自动化用例和上一轮测试执行用的相同，没有再次测试执行`, 'The writer before you handed in the plan of the last round as it was. It does not run again unchanged.');
@@ -2084,7 +2110,8 @@ function knowParts(state: PipelineState, open: Record<string, unknown>): void {
 }
 
 async function carryPlans(state: PipelineState, base: string, planDir: string, which: string[], g: Pick<Gates, 'run'>, from: { source: string; plans: string; into: string } = { source: state.plan_dir, plans: join(base, 'source-plans'), into: join(base, 'carried') }): Promise<Carried> {
-  const carry = await g.run('case-compile', 'carry-plans.ts', ['--source', from.source, '--target', planDir, '--plans', from.into, '--source-plans', from.plans, ...which]);
+  const advised = state.cases.filter((c) => c.audit_advice !== undefined).map((c) => c.autoid);
+  const carry = await g.run('case-compile', 'carry-plans.ts', ['--source', from.source, '--target', planDir, '--plans', from.into, '--source-plans', from.plans, ...which, ...(advised.length ? ['--advised', advised.join(',')] : [])]);
   if (carry.code !== 0) throw new CallFailure('invalid_parameters', `沿用没有做成：${words(carry)}`, '修正沿用条件后重试');
   const manifest = JSON.parse(carry.stdout.slice(carry.stdout.indexOf('{'))) as { carried?: Array<{ autoid?: string; file?: string; sha256?: string; fidelity?: string }> };
   return new Map((manifest.carried ?? []).map((row) => [String(row.autoid), row]));
@@ -2169,7 +2196,7 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
       if (row.fidelity === 'stripped') { regate.push(c); continue; }
       const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
       await replaceFile(kept, plan);
-      c.ready_sha256 = await sha256File(kept); carried.push(c.k); judgedAnew(c);
+      c.ready_sha256 = await sha256File(kept); carried.push(c.k); if (c.audit_advice === undefined) judgedAnew(c);
     } else if (!handedIn.includes(c)) regate.push(c);
   }
   for (const c of regate) {
@@ -2546,7 +2573,7 @@ async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['re
     const plan = await readFile(was.plan);
     for (const file of [readyFile(c), writerFile(c)]) { await mkdir(dirname(file), { recursive: true }); await replaceFile(file, plan); }
     for (const key of ['excluded', 'stopped', 'stop_kind', 'gave_up', 'defect_ruled', 'lacks', 'next_round', 'waits_to_end', 'failed_in', 'passed_before', 'volume_fails', 'carry', 'left_nothing', 'pending', 'audit_waits', 'audit_note', 'audit_refusal', 'audit_rewrite', 'first_findings', 'write_again', 'hub_refused', 'taken_up', 'part'] as const) delete c[key];
-    c.stage = 'ready'; c.ready_sha256 = digestOf(plan); c.passed_in = was.passed_in; c.device_passed = true;
+    c.stage = 'ready'; c.ready_sha256 = digestOf(plan); c.passed_in = was.passed_in; c.device_passed = true; await noteAdvice(c);
     delete c.whole; if (was.before) c.passed_before = was.passed_in;
     if (was.part_before !== undefined) c.part = was.part_before;
     // The rounds it used since are those of the run that is given up, and go with it.
@@ -2748,7 +2775,7 @@ async function asTakenAlong(state: PipelineState, c: CaseState, plan: unknown): 
 async function takePlan(state: PipelineState, c: CaseState, from: string): Promise<void> {
   const ran = await readFile(from), own = await readJson(from), now = await asTakenAlong(state, c, own), plan = now === own ? ran : collapseJsonText(planText(now));
   for (const file of [readyFile(c), writerFile(c)]) { await mkdir(dirname(file), { recursive: true }); await replaceFile(file, plan); }
-  c.ready_sha256 = await sha256File(readyFile(c));
+  c.ready_sha256 = await sha256File(readyFile(c)); await noteAdvice(c);
 }
 interface Leaving { why: string; words?: string[]; defect?: DeviceDefect; gave_up?: string }
 /** What goes with the closing of a case, noted before it leaves. */
