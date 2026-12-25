@@ -4,7 +4,7 @@ import { turnedNetworks } from '../functions/turned-networks.ts';
 import { readAgainNote, repeatedInTree } from '../functions/repeat-read.ts';
 import {frozenRunProblem,planBoundary,refusedShape,type HubCheckCoverage} from '../functions/plan-boundary.ts';
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
-import { escapedTexts, ownTextAdvice } from '../functions/idle-checks.ts';
+import { escapedTexts, ownTextAdvice, unusedReadings } from '../functions/idle-checks.ts';
 import { deviceCommandLines } from '../functions/plan-commands.ts';
 import {lockedTree,type LockedTree} from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
 import {parseRuntimeContract} from '../functions/runtime-contract.ts';
@@ -226,7 +226,7 @@ const NAMED_PLACE = new RegExp(String.raw`(?<![\w.~-])${PLAN_POINTER}|第 (\d+) 
 const TO_DATA = /^(?:\/slots\/plan\/0(?:\/data)?|\/data|\/slots(?:\/plan)?)(?=\/|$)/;
 /** Problems whose message names no place of the plan: a number or a path in one is quoted from a command, from what a check looks for or from what the device said. */
 const ABSENCE_ALONE = 'this observation is only checked for a text that is not found, which holds for an empty output too. Next: add an assertion of the same output, for the same expected result, that finds a line the device prints when the expectation holds';
-const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_alone', 'host_command_open', 'host_command_left_running', 'host_history_reference']);
+const NAMES_NO_PLACE: ReadonlySet<string> = new Set(['text_already_escaped', 'absence_alone', 'host_command_open', 'host_command_left_running', 'host_history_reference', 'reading_unused']);
 const stringsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(stringsIn) : isRecord(value) ? Object.values(value).flatMap(stringsIn) : []);
 export interface WriterTerms { nameOf(step: number): string; pointer(pointer: string): string; text(message: string): string; problems(found: readonly CheckProblem[]): CheckProblem[] }
 /**
@@ -473,7 +473,9 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     for (const { step, message } of leftRunning(checked.slots.steps, isShell)) problems.push({ code: 'host_command_left_running', verdict: 'fail', pointer: at(step), message });
     for (const { step, message } of historyReferences(checked.slots.steps, isShell)) problems.push({ code: 'host_history_reference', verdict: 'fail', pointer: at(step), message });
     const escapes = (expect: PlanSlots['expects'][number]): boolean => ['escaped_literal', 'literal'].includes(String(assertionTarget(cfg.contract!, cfg.profile!, expect)?.matching));
-    for (const { expect, message } of escapedTexts(checked.slots.expects, checked.slots.steps, escapes)) problems.push({ code: 'text_already_escaped', verdict: 'fail', pointer: `/slots/plan/0/data${checked.slots.expects[expect]!.origin ?? `/expects/${expect}`}`, message });
+    const asked = (expect: number): string => `/slots/plan/0/data${checked.slots.expects[expect]!.origin ?? `/expects/${expect}`}`;
+    for (const { expect, message } of escapedTexts(checked.slots.expects, checked.slots.steps, escapes)) problems.push({ code: 'text_already_escaped', verdict: 'fail', pointer: asked(expect), message });
+    for (const { expect, message } of unusedReadings(checked.slots.expects, checked.slots.steps)) problems.push({ code: 'reading_unused', verdict: 'fail', pointer: asked(expect), message });
   }
   const items = isRecord(run) && Array.isArray(run.items) ? run.items : [];
   let coverage: HubCheckCoverage[] | undefined, structureOk = checked.ok, authorityChecked = false, cleanupChecked = false;

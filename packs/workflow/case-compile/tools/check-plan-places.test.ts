@@ -80,6 +80,16 @@ test('what a refusal quotes from a command, from the author, from a check or fro
  assert.deepEqual([terms(null),terms([{expected:'step 5 returns ready'}])],['用例原句是 "/steps/1 returns ready"','用例原句是 "step 5 returns ready"']);
 });
 
+test('a number held against a range alone is told with the two blocks that read the command, by the names of the file',()=>{
+ const w=world(),plan=blocks([device(),device('demo set 5'),device()]) as unknown as {blocks:Array<Record<string,unknown>>},[first,,last]=plan.blocks;
+ const number={id:'more',output:'b2',op:'number_after',literal:EXPECTED,min:1,max:99,expectation:EXPECTED_REF,locator:LOCATOR};
+ Object.assign(first!,{kind:'CAPTURE',register:'kept'});(last!.assertions as unknown[]).push(number);
+ const rows=()=>w.check(plan).problems.filter(row=>row.code==='reading_unused');
+ assert.deepEqual(rows().map(row=>row.pointer),['/blocks/2/assertions/1']);
+ assert.ok(rows()[0]!.message.startsWith('b0 and b2 both read "demo show", and nothing in the plan uses what the first of them got.'),rows()[0]!.message);
+ number.max=1;assert.deepEqual(rows(),[],'one number alone needs no reading before it');
+});
+
 test('every member of an answer that names a place names it in the file: the members of a problem, a quote that was not read, the step a hint names, and a field that is missing',()=>{
  const w=world({recomposed:true}),steps=[{...FILE,author_step_refs:['a1']},{...device('demo set 5'),author_step_refs:['a2']},device()],bound={slot_bindings:[{slot:'e1',assertions:['1']}]};
  const lowered=w.lower(flat(steps,bound)),read=readSlots(planDataOf(lowered as unknown as Record<string,unknown>));assert.ok(read.ok);

@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.44.0",
+  "version": "3.44.1",
   "kind": "workflow",
   "dependencies": [
     {
@@ -684,8 +684,8 @@
     },
     {
       "path": "functions/idle-checks.ts",
-      "sha256": "cb2cced24e57c7600a4b26de52b3f6589b82e50f7e333cfceee69be35440f399",
-      "size": 3679
+      "sha256": "911277c11de2aa054121a4cb058536c9216788e9b790efe68dc8c84a7760cbea",
+      "size": 5578
     },
     {
       "path": "functions/install-readiness.ts",
@@ -1194,7 +1194,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "cb70012c835871b35442e787d20d223897350e705279afe3a759328a354c1d18",
+      "sha256": "1682da6e89388976ec2201c25717565f237143797debc3f73ce82d60046086fa",
       "size": 26962
     },
     {
@@ -1234,7 +1234,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "7b716d5899c2b54671c8e2ffe7c5f37c56d45d7ce1adea8a0151d8acce25bf2c",
+      "sha256": "18cfbe271c9c9df4a154790993e1a6a235cdb4383b96266feba9eb7df827c2a3",
       "size": 196529
     },
     {
@@ -1324,7 +1324,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "9793a022646c3615cb3639d6ec724235e2b08bcedb50b5c644482db5af0b13af",
+      "sha256": "5b075b88579ff6a4ecb18c38cae39acb1db4965a9d83fc5b5f9ac835c4200810",
       "size": 26915
     },
     {
@@ -1369,7 +1369,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "17648988443f47b438120c769a0d1270134ce5fa65ef76d79666c197a8bab753",
+      "sha256": "89e5a67c5fcaa28faa9a4de2189f51f290ba21bbcecfd5cbaf1b8899af25a791",
       "size": 196482
     },
     {
@@ -1479,7 +1479,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "c59fdf11459e3f0a0c32e2f9fbe0efa711187377ee20ce7c1f4d51e9c41f3c50",
+      "sha256": "8e228b4e5eeb8e8f2d1e9f4325d17e8f2c94935b94404e50defd8ed61f163894",
       "size": 557
     },
     {
@@ -1524,8 +1524,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "cf716fbabde2a03c2419725148300c8777d09c6d3e7474f321056c4a73942abf",
-      "size": 69870
+      "sha256": "db44df94ad39f5aed6bd1e80dd2af174d2dd1487b2b5ce151f676bc1d5197127",
+      "size": 70156
     },
     {
       "path": "tools/contract-lookup.cli.json",
