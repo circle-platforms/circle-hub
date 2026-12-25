@@ -1,13 +1,16 @@
 // Gathers what failure-packet@1 is made from, for one case in one round: its device returns (the runner log and the device sessions), the
 // plan that ran, and the entries of the command tree the run locked for the commands of that plan. Reads only under the work folder, and
 // checks the packet against the files on disk before it is handed out: a packet that does not hold is not attached.
+//
+// A plan that ran is the one its round merged. cases/<k>/ready has the plan a case has now, and the round that is asked about can be an earlier one: before a renewal the tasks on nine failed runs had the log of the run
+// beside the later plan that had passed, and called most of its failed checks none of the plan (2026-12-25).
 import { readFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { buildFailurePacket, checkedCall, checkedStep, failedChecksOfLog, packetProblems, type FailurePacket, type FailurePacketInput, type PacketFile, type PacketSameCommand, type PlanSent, type PacketRejection, type PacketRound } from '../functions/failure-packet.ts';
 import type { AnalysedRun, AskedCommand } from '../functions/analyst-task.ts';
 import { commandPath, nodeBlock, policyOf, type BriefKnowledge } from '../functions/authoring-brief.ts';
-import { readPlaces } from '../functions/device-runs.ts';
+import { plansIn, readPlaces } from '../functions/device-runs.ts';
 import type { DeviceCall } from '../functions/packet-facts.ts';
 import { callName, extractCaseDeviceEvidence, parsePriorPlanSnapshot, scriptHost, type DeviceReturnEvidence, type PriorPlanSnapshot, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { isRecord } from '../functions/text.ts';
@@ -76,21 +79,18 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const piece = async (name: unknown): Promise<PacketFile | null> => { if (typeof name !== 'string' || name === '') return null; const file = join(returns!, name), body = await text(file); return body === null ? null : { file, text: body }; };
   const log = await piece(row.log), sessions: PacketFile[] = [], sessionTexts = new Map<string, { path: string; text: string }>();
   for (const [name, path] of isRecord(row.sessions) ? Object.entries(row.sessions) : []) { const s = await piece(path); if (s) { sessions.push(s); sessionTexts.set(name, { path: s.file, text: s.text }); } }
-  // The plan that ran: cases/<k>/ready/<index>.json, where <index> is the name of the analysis this task asks for.
+  const record = await text(join(dirname(returns), 'plan-run', 'run.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null);
+  // The device names a case by its autoid and a plan by the item of its run: the run record of the round has both.
+  const autoidOf = new Map((isRecord(record) && Array.isArray(record.items) ? record.items.filter(isRecord) : []).map((item) => [String(item.id), isRecord(item.fields) ? String(item.fields.autoid ?? item.id) : String(item.id)]));
+  const ran = new Map([...await plansIn(join(root, dirname(returns)))].map(([item, one]) => [autoidOf.get(item) ?? item, one] as const)), sentPlan = [String(row.item), ...params.caseIds].map((id) => ran.get(id)).find((one) => one !== undefined);
   let plan: FailurePacketInput['plan'] = null, snapshot: PriorPlanSnapshot | null = null;
-  const planName = basename(params.outPath, '.json') + '.json';
-  for (const k of await readdir(join(root, 'cases')).catch(() => [] as string[])) {
-    const file = join('cases', k, 'ready', planName), body = await text(file);
-    if (body === null) continue;
-    try {
-      snapshot = parsePriorPlanSnapshot(JSON.parse(body), params.caseIds, 'the plan that ran');
-      plan = { file, text: body, summary: snapshot.text };
-      break;
-    } catch { }
-  }
+  if (sentPlan) try {
+    snapshot = parsePriorPlanSnapshot(JSON.parse(sentPlan.text), new Set(), 'the plan that ran');
+    plan = { file: relative(root, sentPlan.file), text: sentPlan.text, summary: snapshot.text };
+  } catch { }
   const profile = await text(join(dirname(returns), 'plan-run', 'sources', 'profile.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null), allowed = isRecord(profile) && Array.isArray(profile.allowed) ? profile.allowed.filter(isRecord) : [], onHost: OnHost = hostShellOf({ allowed: allowed as never });
   const idle: OnHost = (object, method) => { const roles = Object.values(allowed.find((one) => one.object === object && one.method === method)?.parameters ?? {}).map(String); return roles.length > 0 && roles.every((role) => role === 'wait' || role.startsWith('cell_')); };
-  const record = await text(join(dirname(returns), 'plan-run', 'run.json')).then((body): unknown => JSON.parse(body ?? 'null')).catch(() => null), facts = callFacts(allowed as never, isRecord(record) ? record.command_policy : undefined), sent = plan ? planSent(plan.text, onHost, facts) : null;
+  const facts = callFacts(allowed as never, isRecord(record) ? record.command_policy : undefined), sent = plan ? planSent(plan.text, onHost, facts) : null;
   let device_calls: DeviceCall[] = [], evidence: DeviceReturnEvidence | null = null, counted: NonNullable<FailurePacketInput['counted']> = [];
   try {
     evidence = extractCaseDeviceEvidence({ round: params.round, returnsIndex: index, caseIds: new Set([String(row.item)]), sessionTexts, logText: log?.text ?? null, logPath: log?.file ?? null, ...(params.markers ? { markers: params.markers } : {}), priorPlan: snapshot && { ...snapshot, planRun: typeof job.plan_run === 'string' ? job.plan_run : '' }, deviceLine: deviceLineOf({ allowed: allowed as never }), facts });
@@ -108,13 +108,6 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
   const read = new Map<string, PacketSameCommand>();
   for (const check of ownChecks) { const path = placeOf(checkedStep(check, sent)); if (path !== null && !read.has(path)) read.set(path, { kind: 'computed', command: decodeURIComponent(path.split('/').slice(2).join(' ')), failed: [], passed: [] }); }
   if (own.size || read.size) {
-    // The device names a case by its autoid and a plan by the item of its run: the run record of the round has both.
-    const autoidOf = new Map((isRecord(record) && Array.isArray(record.items) ? record.items.filter(isRecord) : []).map((item) => [String(item.id), isRecord(item.fields) ? String(item.fields.autoid ?? item.id) : String(item.id)]));
-    const readyPlans = new Map<string, string>();
-    for (const k of await readdir(join(root, 'cases')).catch(() => [] as string[])) for (const name of await readdir(join(root, 'cases', k, 'ready')).catch(() => [] as string[])) {
-      const body = name.endsWith('.json') ? await text(join('cases', k, 'ready', name)) : null;
-      try { const item = body === null ? undefined : (JSON.parse(body) as Record<string, unknown>).item; if (typeof item === 'string') readyPlans.set(autoidOf.get(item) ?? item, body!); } catch { }
-    }
     // A round runs in more than one batch, and each keeps its returns in a folder of its own beside the others.
     const others = new Map<string, { row: Record<string, unknown>; dir: string }>();
     for (const name of (await readdir(join(root, dirname(returns))).catch(() => [] as string[])).filter((name) => /^returns-/.test(name)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) {
@@ -125,7 +118,7 @@ export async function makeFailurePacket(params: { cwd: string; returnsHint: stri
     }
     others.delete(String(row.item));
     for (const [autoid, other] of others) {
-      const plan = readyPlans.get(autoid), theirs = plan === undefined ? null : planSent(plan, onHost, facts), file = typeof other.row.log === 'string' ? join(other.dir, other.row.log) : null;
+      const plan = ran.get(autoid), theirs = plan === undefined ? null : planSent(plan.text, onHost, facts), file = typeof other.row.log === 'string' ? join(other.dir, other.row.log) : null;
       if (theirs === null || file === null) continue;
       if (other.row.verdict === 'pass') {
         for (const path of new Set(theirs.expects.map((e) => placeOf(theirs.steps[e.after - 1])))) if (path !== null) read.get(path)?.passed.push({ case: autoid, log: file });

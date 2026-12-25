@@ -12,6 +12,7 @@ import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-
 import { replyOwner } from './host-reply.ts';
 import { collapseText } from './length-literals.ts';
 import { programsOf } from './packet-facts.ts';
+import { PLAN_FAULT_QUESTION } from './plan-fault.ts';
 import { isCutRead, readsSaid, stoodSaid } from './repeat-log.ts';
 import { waitNumbers } from './repeat-read.ts';
 import { diffPlanSnapshots, MISSING_STEP_TRUNCATION_MSG, OPEN_END, sanitizeTerminalExcerptLine, sessionRows, type PlanText, type PriorRoundRecord } from './rework-history.ts';
@@ -34,6 +35,8 @@ export interface AnalystTaskInput {
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>;
   /** The folder for the texts of the plan that are too long to stand here. */
   texts: string;
+  /** How often the very plan of this run ran on this build and what each run read (runsOfThisPlan). */
+  ofPlan: readonly string[];
   /** What the plan asks of a device output, tried on those of the compile (outputTrial): a text that none has, how often one stood there, a cell that the executor does not take. */
   tried: readonly string[];
   /** What the other runs of the compile say (deviceSaid), the specifications (specificationSection), what was left on the hosts, and what there is from before the compile. */
@@ -51,13 +54,17 @@ export interface AnalystTaskInput {
 const readingsOf = ({ brief, rulings }: AnalystTaskInput, atom: Atom): string[] => (atom.kind === 'expectation' ? brief?.materials.prerequisites.from_recompose_states ?? [] : [])
   .filter((row) => row.atom === atom.atom_id && conditionKind(row) === 'settled' && row.reason.trim() !== '' && !rulings.includes(row.reason)).map((row) => `  How another model read it for this build: ${clip(oneLine(row.reason), CONDITION_CHARS)}`);
 /** The first entry of a path is the title of the mind map. Without a word on whose it is, analysts of 3.42.1 took one for a sentence of the specification, and two cases were closed as not supported (matrix row 150). */
+function toShow(input: AnalystTaskInput, readings: boolean): string[] {
+  const { path, branchNotes, atoms, rulings } = input;
+  return ['## What the case has to show', ...(path.length ? [`Path${path.length > 1 ? ' in the mind map of the author, its title first' : ''}: ${path.join(' > ')}`] : []), ...(branchNotes ?? []),
+    ...atoms.flatMap((atom) => [`- ${atom.atom_id}, ${atom.kind === 'expectation' ? 'expected result' : 'step'}: ${atom.text}`, ...(readings ? readingsOf(input, atom) : [])]),
+    ...rulings.map((ruling) => `- Decided by the user: ${oneLine(ruling)}`)];
+}
 function goal(input: AnalystTaskInput): string[] {
-  const { autoid, path, branchNotes, atoms, rulings, round, limit, note } = input;
+  const { autoid, round, limit, note } = input;
   return [`# Why test case ${autoid} failed in round ${round}${limit ? ` of at most ${limit}` : ''}`, '',
     'What kept the device from showing in this run what the author expects, and what has to change in the plan? Or why can no plan show it?', '',
-    '## What the case has to show', ...(path.length ? [`Path${path.length > 1 ? ' in the mind map of the author, its title first' : ''}: ${path.join(' > ')}`] : []), ...(branchNotes ?? []),
-    ...atoms.flatMap((atom) => [`- ${atom.atom_id}, ${atom.kind === 'expectation' ? 'expected result' : 'step'}: ${atom.text}`, ...readingsOf(input, atom)]),
-    ...rulings.map((ruling) => `- Decided by the user: ${oneLine(ruling)}`), ...(note ? [`- ${note}`] : [])];
+    ...toShow(input, true), ...(note ? [`- ${note}`] : [])];
 }
 
 /** One line of output with its number in the file it stands in. */
@@ -132,9 +139,9 @@ function logReplies(log: string, numbers: ReturnType<typeof numbered>): Map<RunS
 /** What the executor does of its own between two cases, by its rules (decision 112). Analysts of 3.42.1 spent 12,500 characters of thinking on what an earlier case could have left on the devices, which no line told them. */
 const betweenCases = ({ brief }: AnalystTaskInput): string[] => ((own) => (own ? [`- Behind the last step of a case, before the next one begins, the executor clears ${own.objects.join(', ')} with commands of its own. What these do not clear, the plan of the case undoes at its end.`] : []))(brief?.materials.commands_and_manual?.runner_cleanup);
 
-/** The run step by step: what was sent, when, and what came back, each line of output with its number. */
-function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[]; facts: string[]; files: TextFile[] } {
-  const { packet, record, log, sessions } = run, evidence = record.deviceEvidence, plan = record.plan, out = [`## The run: ${packet.verdict.value}`];
+/** The run step by step: what was sent, when, and what came back, each line of output with its number. `head`: the heading of a reader who names no `evidence`. */
+function runLines(input: AnalystTaskInput, run: AnalysedRun, head?: string): { lines: string[]; facts: string[]; files: TextFile[] } {
+  const { packet, record, log, sessions } = run, evidence = record.deviceEvidence, plan = record.plan, out = [head ?? `## The run: ${packet.verdict.value}`];
   if (packet.verdict.basis) out.push(`What the returns say of this verdict: ${packet.verdict.basis.join('; ')}.`);
   if (evidence?.notExecuted) out.push(`It was not carried out: ${oneLine(evidence.notExecuted.reason)}`);
   const steps = plan ? stepsOf(plan) : [], numbers = numbered(log ?? '', steps), failures = failuresOf(log, steps, numbers), failed = new Set(failures.flatMap((one) => one.check ?? []));
@@ -224,7 +231,7 @@ function runLines(input: AnalystTaskInput, run: AnalysedRun): { lines: string[];
   else out.push('The plan of this run cannot be read here, so its steps are not told.');
   if (log && !failures.length && !evidence?.stepExcerpts.some((one) => one.found)) { const last = logRows.map((text, n) => ({ line: n + 1, text: sanitizeTerminalExcerptLine(text) })).filter((row) => row.text.trim() !== '').slice(-30); out.push(`No step can be told apart in the log. Its end, in ${logName}:`, ...shownRows(last, 3_000)); }
   out.push(...(under.get(null)?.length ? ['Texts of the plan that no step names:', ...under.get(null)!] : []), HOW_A_ROUND_RUNS[0]!, ...betweenCases(input), ...HOW_A_ROUND_RUNS.slice(1),
-    `The whole output of the run: ${packet.excerpts.map((one) => `${one.id} ${one.source.file} (${one.source.lines} lines${one.cut ? ', without its beginning' : ''})`).join('; ')}. \`evidence\` names lines of these files.${packet.plan ? ` The plan as it was sent: ${packet.plan.source.file}.` : ''}`);
+    `The whole output of the run: ${packet.excerpts.map((one) => `${one.id} ${one.source.file} (${one.source.lines} lines${one.cut ? ', without its beginning' : ''})`).join('; ')}.${head === undefined ? ' `evidence` names lines of these files.' : ''}${packet.plan ? ` The plan as it was sent: ${packet.plan.source.file}.` : ''}`);
   if (packet.unknown.length) out.push(...packet.unknown.map((line) => `Not established: ${line}`));
   const nameOf: StepName = (number) => { const step = steps.find((one) => String(one.at) === /(\d+)\]$/.exec(number)?.[1]); return step ? { name: `step ${step.own ?? step.name}`, at: times.get(step.at) } : { name: number }; };
   const checkOf: CheckName = (id) => { const one = failures.find(({ n }) => `F${n}` === id); return one?.check ? looksFor(one.check) : JSON.stringify(one?.text); };
@@ -293,13 +300,24 @@ function hosts({ brief, run }: AnalystTaskInput): string[] {
   return rows.length || away.length ? ['## The hosts of this plan', ...(rows.length ? ['On a subnet with the device, so that both reach each other directly:', ...rows] : []), ...(away.length ? [`On no subnet of the device: ${away.join(', ')}. The inventory states no route between them and the device, and the device cannot answer them without a route back.`] : [])] : [];
 }
 
+const wrapped = (lines: readonly string[]): string => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)).join('\n');
+/**
+ * The task of the last question on a plan before its case ends as a defect of the device (plan-fault.ts): the run in the form that an analyst has it, the other runs of the same plan (`runs`, planRunsTold of same-plan.ts), and the documents. Whoever answers
+ * is told nothing of what an analysis found, nor how a model read an expected result, nor what the runs of other cases say.
+ */
+export function renderPlanFaultTask(input: AnalystTaskInput, runs: readonly string[]): { text: string; files: TextFile[] } {
+  const { run, autoid } = input, told = run ? runLines(input, run, runs.length > 1 ? '## The last run' : '## The run') : { lines: ['## The run', `Not attached: ${input.skipped ?? 'nothing of it can be read here'}.`], files: [] };
+  const sections = [[`# The plan of test case ${autoid}`, '', PLAN_FAULT_QUESTION, '', ...toShow(input, false), '', '## The runs of this plan', ...runs], told.lines, askedCommands(input), input.specifications, hosts(input),
+    ['## Where to look things up', `Relative paths start at ${input.workDir}.`, ...input.files.map((line) => `- ${line}`)]];
+  return { text: sections.filter((lines) => lines.some(Boolean)).map((lines) => (lines === told.lines ? lines.join('\n') : wrapped(lines))).join('\n\n') + '\n', files: told.files };
+}
+
 export function renderAnalystTask(input: AnalystTaskInput): { text: string; files: TextFile[] } {
   const { run, brief } = input, told = run ? runLines(input, run) : { lines: ['## The run', `Not attached: ${input.skipped ?? 'nothing of it can be read here'}.`], facts: [], files: [] }, history = brief?.prior_device_history;
-  const earlier = earlierRoundLines(input.rounds, input.logs), { facts } = told, tried = input.tried.length ? [...(facts.length ? [] : ['## What the program computed from this run']), '### What the plan asks of an output, tried on those of this compile so far, this run included', ...input.tried.map((line) => `- ${line}`)] : [];
-  const sections = [goal(input), told.lines, executorFactLines(input.executorFacts), [...facts, ...tried], input.said, earlier.length ? [...earlier, ...lastChange(input)] : [],
+  const earlier = earlierRoundLines(input.rounds, input.logs), tried = input.tried.length ? ['### What the plan asks of an output, tried on those of this compile so far, this run included', ...input.tried.map((line) => `- ${line}`)] : [], computed = [...input.ofPlan, ...told.facts.slice(1), ...tried];
+  const sections = [goal(input), told.lines, executorFactLines(input.executorFacts), computed.length ? ['## What the program computed from this run', ...computed] : [], input.said, earlier.length ? [...earlier, ...lastChange(input)] : [],
     history?.status === 'available' && history.entries.some((entry) => entry.verdict === 'pass') ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)] : [], askedCommands(input), input.specifications, conditions(input), hosts(input), input.left, input.before,
     ['## Where to look things up', `Relative paths start at ${input.workDir}.`, ...input.files.map((line) => `- ${line}`)]];
-  const wrapped = (lines: readonly string[]): string => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)).join('\n');
   // Lines of output and of a script stand as they are, for a conclusion names them by their numbers; and so do the words of the user.
   return { text: [...sections.filter((lines) => lines.some(Boolean)).map((lines) => (lines === told.lines ? lines.join('\n') : wrapped(lines))), ...(input.scope.trim() ? [`## What the user asked for, word for word\n${input.scope.trim()}`] : [])].join('\n\n') + '\n', files: told.files };
 }

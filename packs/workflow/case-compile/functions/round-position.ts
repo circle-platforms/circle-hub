@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { CLOSING, countsSaid, defectWritten, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, listLines, ranJob, reachedNoDevice, readNotes, rootCause, isUnproven, unjudged, unpassedRow, type CaseOutcome, type Notes, type RootCause, type Unpassed } from './delivery.ts';
+import { CLOSING, countsSaid, defectWritten, leftUnsolved, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, listLines, planRunsSaid, ranJob, reachedNoDevice, readNotes, rootCause, isUnproven, unjudged, unpassedRow, type CaseOutcome, type Notes, type RootCause, type Unpassed } from './delivery.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { leftOut, WAITS, type LeftOut, type StopKind } from './stop-words.ts';
 import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, readableSentence } from './root-cause.ts';
@@ -20,6 +20,7 @@ import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { checkReturnsFormat } from './returns-format.ts';
 import { jobSeconds } from './profile.ts';
 import { endedAtLimit, MAX_WHOLE_RUNS, wholeBooks, type WholeRun } from './whole-run.ts';
+import type { DeviceDefect } from './device-defect.ts';
 
 /** The names the artifacts of a plan run carry inside its directory ('.' for the first run, rework-<n>, reopen-<n>, renew-<n>, deliver-<n> after it). */
 export const PLANS_PREFIX = 'plans-';
@@ -29,6 +30,8 @@ export const ANALYSIS_DIRECTORY = 'analysis';
 export const MERGE_PREFIX = 'merge-';
 export const RETURNS_PREFIX = 'returns-';
 export const DELIVERY_PREFIX = 'delivery-';
+/** A run for delivery: cases that have passed run there once more, all in one workbook or in as few as hold them. */
+export const DELIVER_PREFIX = 'deliver-';
 /** What a round had merged under a booking that is over and that had not run (tools/pipeline.ts, rebook), numbered from 1. */
 export const BOOKING_PREFIX = 'booking-';
 /** The plans as they passed in the workbooks before the whole run, by the number of the case (tools/pipeline.ts, openWhole): those are delivered where no whole run passes. */
@@ -38,7 +41,7 @@ export const WHOLE_PLANS_DIRECTORY = 'whole-plans';
  * pipeline by name, and those of its rounds by prefix. A delivery is not among them: it is what the member was handed, and it stays where it was made.
  */
 export const COMPILE_DIRECTORIES = ['cases', 'tasks', NOTES_DIRECTORY, ANALYSIS_DIRECTORY, READS_DIRECTORY, HOST_READS_DIRECTORY, HISTORY_DIRECTORY, ANSWERS_DIRECTORY, WHOLE_PLANS_DIRECTORY];
-export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, BOOKING_PREFIX, 'rework-', 'reopen-', 'renew-', 'deliver-'];
+export const ROUND_PREFIXES = [PLANS_PREFIX, MERGE_PREFIX, RETURNS_PREFIX, BOOKING_PREFIX, 'rework-', 'reopen-', 'renew-', DELIVER_PREFIX];
 /** What the Hub said of a merge it judged none of the cases of against, nor all of them, when their plans had gone in twice (tools/open-merge.ts writes it into the directory of the merge). */
 export const UNJUDGED_FILE = 'unjudged.json';
 /** Where a compile that is no longer gone on with is kept, numbered from 1. */
@@ -73,6 +76,10 @@ export interface CaseView {
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
   /** The user's words by which the failure of the case is a defect of the device: it is out for that (CLOSING.ruled_defect). */
   defect_ruled?: string[];
+  /** What its runs showed of the device where it is out for that (CLOSING.device_defect; functions/device-defect.ts). `again`: its plan runs again as it is, because the analysis of a failed run laid that on the device. A pass alone does not end it. */
+  device_defect?: DeviceDefect; again?: object;
+  /** What kept the plan of a case that was closed before from running again (tools/pipeline.ts, renew). */
+  not_again?: StopKind;
   /** The user's decisions on the case, from scope.md, that the last subagent sent to recompose or write it was told. */
   told?: string[];
 }
@@ -95,6 +102,7 @@ export interface ReturnRow {
   /** Of the run of all cases in one workbook: how many ran in it, and how many stood in the workbook in which this plan passed before, unless it was written since. */ whole?: { cases: number; before?: number };
   /** Of a failed run without an analysis (tools/pipeline.ts, forAnalysts): the log of the case in another run of the compile, in which the same plan passed. */ passed_log?: string;
   /** That run was made under other rules of the executor than this one (executor-rules.ts). */ passed_other_rules?: true;
+  /** The plan failed so before, and the analysis of that run laid it on the device: the program counts this one, and nobody analyses it (functions/device-defect.ts, failedAgain). */ counted?: true;
 }
 export interface ResidueCheck { device: string; line: string; out: string }
 export interface Position {
@@ -123,7 +131,7 @@ export interface Position {
     whole: { n: number; of: number; result?: 'failed' | 'none'; due?: true; gathered?: true; under_way?: true; /** How many workbooks its cases are in. */ books?: number; cut?: true; /** The items of the cases that were written again since the first of these runs. */ written?: string[] } | null;
     /** How long one job may run on the executor, in seconds. */
     job_seconds: number;
-    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back, no writer left one that the checks take, or a call brought no answer: the next round has them again. */ next_round?: number; unfinished: number; /** Of the unfinished ones, those whose record was at the Hub when the last command ended (handInCut): the next one asks for its answer again. */ asked_again?: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number };
+    counts: { cases: number; in_play: number; ready: number; /** Of the cases in play, those the plan run of this round has: the others passed in an earlier one. */ in_run: number; stopped: number; excluded: number; /** Left out of this round alone, because the audit sent their plans back, no writer left one that the checks take, or a call brought no answer: the next round has them again. */ next_round?: number; unfinished: number; /** Whose plan runs again as it is (functions/device-defect.ts). */ runs_again?: number; /** Of the unfinished ones, those whose record was at the Hub when the last command ended (handInCut): the next one asks for its answer again. */ asked_again?: number; /** Ready since their batch went to the devices without them: they run in a run opened for them. */ left_over?: number };
     device_rounds: number;
     stopped: Array<{ k: string; autoid: string; reason: string; kind?: 'judge_refused'; /** What the judge failed with (PlumbGateErrorCode of functions/plumb-cli.ts). */ code?: string; resume_judge?: boolean }>;
     /** The registered causes of a failure with their labels: the hand-back of a failure analysis takes one of these codes. */
@@ -215,13 +223,13 @@ async function conflictOf(state: StateView, c: CaseView): Promise<string> {
 }
 /**
  * A case that is out of a compile that delivers nothing, and how a delivery would have it. Where no stop ended it, its cause is the sentence that a delivery would give (rootCause of delivery.ts), from its newest analysis or its closing. It can have
- * run before the compile went on under a newer pack.
+ * run before the compile went on under a newer pack. There is no report then: how often the plan of a defect ran stands behind its cause.
  */
 async function outWithCause(state: StateView, c: CaseView): Promise<{ out: LeftOut; row: Unpassed }> {
-  const out = leftOut(c), ran = (await Promise.all(roundDirectories(state).map(async (round) => roundRows(await roundReturns(round).catch(() => [])).get(c.autoid)))).filter((found) => found !== undefined && found.row.not_executed === undefined).length, written = defectWritten(c.excluded);
-  const closing = leftForConflict(c.excluded) ? 'author_conflict' as const : leftAsUnsupported(c.excluded) ? 'unsupported' as const : c.excluded === CLOSING.ruled_defect ? 'ruled_defect' as const : leftAsDefect(c.excluded) ? 'device_defect' as const : usedRounds(c) >= MAX_ROUNDS ? 'authoring_failure' as const : undefined;
+  const kept = (await Promise.all(roundDirectories(state).map(async (round) => roundRows(await roundReturns(round).catch(() => [])).get(c.autoid)))).filter((found) => found !== undefined && found.row.not_executed === undefined).length, ran = kept || (c.device_rounds ?? 0), out: LeftOut = { ...leftOut(c), ...(ran ? { ran: true as const } : {}) }, written = defectWritten(c.excluded);
+  const closing = leftForConflict(c.excluded) ? 'author_conflict' as const : leftAsUnsupported(c.excluded) ? 'unsupported' as const : c.excluded === CLOSING.ruled_defect ? 'ruled_defect' as const : leftAsDefect(c.excluded) ? 'device_defect' as const : leftUnsolved(c.excluded) || usedRounds(c) >= MAX_ROUNDS ? 'authoring_failure' as const : undefined;
   const outcome: CaseOutcome = { autoid: c.autoid, status: 'unrun', history: [], ...(ran ? { ran_before: ran } : {}), ...(closing ? { closing } : {}), ...(written === undefined ? {} : { written }), ...(closing === 'ruled_defect' ? { ruling: { words: c.defect_ruled ?? [] } } : {}) };
-  const said = (cause: RootCause) => ({ out: { ...out, cause: cause.sentence, ...(cause.by === 'model' ? { judged: true as const } : {}) }, row: unpassedRow(outcome, cause, c.title) });
+  const said = (cause: RootCause) => ({ out: { ...out, cause: cause.sentence, ...(cause.by === 'model' ? { judged: true as const } : {}) }, row: unpassedRow(outcome, closing === 'device_defect' && c.device_defect ? { ...cause, sentence: cause.sentence + planRunsSaid(c.device_defect) } : cause, c.title) });
   if (c.stopped !== undefined) return { out, row: unpassedRow(outcome, { sentence: out.cause!, by: out.judged ? 'model' : 'program', ...(out.compile_fault ? { compile_fault: true } : {}) }, c.title) };
   if (closing === 'author_conflict') return said({ sentence: await conflictOf(state, c), by: 'model' });
   let notes: Notes = { cases: {} };
@@ -369,7 +377,7 @@ export interface HowFar { cases: number; passed: number; out: number; together?:
 export async function howFar(state: StateView): Promise<HowFar> {
   const card = await readFile('scope.md', 'utf8').catch(() => ''), ran = roundRows(await roundReturns(roundDirectory(state.plan_dir))), whole = state.whole !== undefined && state.whole.result === undefined ? state.whole : undefined;
   // What the run says that the case is in stands before what an earlier one said of the same plan.
-  const passed = (c: CaseView): boolean => c.stage === 'ready' && c.failed_in === undefined && (c.passed_in !== undefined || (ran.has(c.autoid) ? ran.get(c.autoid)!.row.verdict === 'pass' : c.passed_before !== undefined || whole?.apart[c.k] !== undefined && !whole.written.includes(c.k)));
+  const passed = (c: CaseView): boolean => c.stage === 'ready' && c.failed_in === undefined && c.again === undefined && (c.passed_in !== undefined || (ran.has(c.autoid) ? ran.get(c.autoid)!.row.verdict === 'pass' : c.passed_before !== undefined || whole?.apart[c.k] !== undefined && !whole.written.includes(c.k)));
   const out = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round && !WAITS.has(c.stop_kind) && !rulingGone(c, card) && !decidedSince(c, card)).length, ready = state.cases.filter((c) => c.stage === 'ready');
   const together = state.whole === undefined ? state.volume?.result === undefined && new Set(ready.map((c) => c.part ?? c.batch ?? 1)).size > 1 : whole !== undefined && !(ready.length > 0 && ready.every((c) => c.passed_in !== undefined || ran.get(c.autoid)?.row.verdict === 'pass'));
   return { cases: state.cases.length, passed: state.cases.filter(passed).length, out, ...(together ? { together: true as const } : {}) };
@@ -670,7 +678,7 @@ export async function position(input: { state: string; open: string; recomposeDi
     }
   }
   let passed = 0;
-  const rows: ReturnRow[] = [];
+  const rows: ReturnRow[] = [], card = await readFile('scope.md', 'utf8').catch(() => '');
   const byCase = roundRows(returned), blamed = culprits([...byCase.values()].map((found) => found.row));
   // The cases of the workbook in which each plan of the whole run had passed before.
   const casesIn = new Map(await Promise.all([...new Set(Object.values(underWay?.apart ?? {}).map((one) => one.passed_in))].map(async (dir) => { const index = await readIndex(dir).catch(() => null); return [dir, reached(index) ? (ranJob((index.jobs as unknown[]).filter(isRecord))!.rows as unknown[]).length : 0] as const; })));
@@ -718,8 +726,8 @@ export async function position(input: { state: string; open: string; recomposeDi
   const due = state.whole === undefined && state.volume?.result !== 'failed' && new Set(state.cases.filter((c) => c.stage === 'ready').map((c) => c.part ?? c.batch ?? 1)).size > 1;
   // The cases that passed in an earlier run are delivered with this one only where their workbook has passed as a whole.
   const before = state.cases.filter((c) => c.stage === 'ready' && c.passed_in !== undefined), ranPassed = done !== null && rows.length === 0 && (due && state.volume === undefined || before.every((c) => c.whole === true));
-  // A round in which everything that ran has passed is not the last one while a case has its next round to come.
-  const toCome = state.cases.filter((c) => c.next_round === true).length, allPassed = ranPassed && !toCome;
+  // A round in which everything that ran has passed is not the last one while a case has its next round to come. Nor is it where the plan of one runs again as it is: a pass alone does not end that.
+  const toCome = state.cases.filter((c) => c.next_round === true).length, runsAgain = state.cases.filter((c) => c.stage !== 'excluded' && c.again !== undefined).length, allPassed = ranPassed && !toCome && !runsAgain;
   const profile = await readJson(join(state.plan_dir, 'sources', 'profile.json')), limit = jobSeconds(profile);
   const cut = underWay !== undefined && done !== null && rows.length > 0 && (await Promise.all(returned.map(({ dir }) => endedAtLimit(dir, limit)))).includes(true);
   const everyJob = returned.flatMap((r) => (r.index.jobs as unknown[]).filter(isRecord));
@@ -728,7 +736,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   const have = (await readdir(notesDir).catch(() => [] as string[])).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort();
   // A batch of which no case is left in the run is not taken apart.
   const unjudgedFile = run === null && latest !== undefined && !nothingLeft ? join(latest.dir, UNJUDGED_FILE) : undefined;
-  const card = await readFile('scope.md', 'utf8').catch(() => ''), gone = state.cases.filter((c) => rulingGone(c, card)), decided = state.cases.filter((c) => decidedSince(c, card)), since = await ruledSince(state, card), waits = [...state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind)), ...gone, ...decided];
+  const gone = state.cases.filter((c) => rulingGone(c, card)), decided = state.cases.filter((c) => decidedSince(c, card)), since = await ruledSince(state, card), waits = [...state.cases.filter((c) => c.stage === 'excluded' && WAITS.has(c.stop_kind)), ...gone, ...decided];
   const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length, out = state.cases.filter((c) => c.stage === 'excluded' && !c.next_round);
   const already = state.cases.filter((c) => c.stage === 'ready' && c.passed_in === undefined && c.passed_before !== undefined).length;
   const nothing = count('ready') || everyRun.length ? undefined : await Promise.all(out.map((c) => outWithCause(state, c)));
@@ -743,7 +751,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       volume: state.volume ? { ...state.volume } : null,
       whole: state.whole ? { n: state.whole.n, of: MAX_WHOLE_RUNS, ...(state.whole.result ? { result: state.whole.result } : {}), ...(underWay ? { under_way: true as const, books: wholeBooks(underWay), written: state.cases.filter((c) => underWay.written.includes(c.k)).map((c) => c.plan.item) } : {}), ...(cut ? { cut: true as const } : {}) } : due ? { n: 0, of: MAX_WHOLE_RUNS, due: true, ...(state.recomposed_together === undefined ? {} : { gathered: true as const }) } : null,
       job_seconds: limit,
-      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(state.cases.some(handInCut) ? { asked_again: state.cases.filter(handInCut).length } : {}), ...(leftOver ? { left_over: leftOver } : {}) },
+      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), in_run: inPlay.filter((c) => c.passed_in === undefined).length, ...(already ? { passed_already: already } : {}), stopped: count('stopped'), excluded: count('excluded') - toCome, ...(toCome ? { next_round: toCome } : {}), unfinished: state.cases.filter(unfinished).length, ...(runsAgain ? { runs_again: runsAgain } : {}), ...(state.cases.some(handInCut) ? { asked_again: state.cases.filter(handInCut).length } : {}), ...(leftOver ? { left_over: leftOver } : {}) },
       device_rounds: state.rounds ?? Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(judgeRefusedStop(c) ? { kind: 'judge_refused' as const, ...(c.judge_gate?.code === undefined ? {} : { code: c.judge_gate.code }), resume_judge: c.judge_gate !== undefined } : {}) })),
       attribution_codes: ATTRIBUTION.map((code) => ({ code, label: labelOf('attribution', code) })),

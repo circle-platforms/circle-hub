@@ -387,8 +387,8 @@ test('S12-6 上机没跑通，原因是原始用例本身有问题：不硬改�
 test('S12-7 上机没跑通，原因是设备的问题：报告写明，delivery.json 里有设备输出', T, async () => {
   const m = await mixed();
   const one = failedCase(m, m.device);
-  assert.equal(one?.closing, 'device_defect', '标成设备缺陷：' + JSON.stringify(one?.closing));
-  assert.equal(caseCause(m.delivery.report ?? '', m.device), '设备的表现和预期不一致。');
+  assert.equal(one?.closing, undefined, '一次分析不结束一条用例，设备缺陷由多次执行确认：' + JSON.stringify(one?.closing));
+  assert.equal(caseCause(m.delivery.report ?? '', m.device), '设备没有应答。', '报告写的是这次分析自己的那一句');
   assert.ok(one?.device_output?.end?.includes(DEVICE_LOG.device), 'delivery.json 里有设备输出');
   assert.ok(m.deviceOutput.get(m.device)?.includes(DEVICE_LOG.device), '这段设备输出就是 Hub 里留着的那一份');
   assert.ok(one?.anomaly_classification?.some((row) => row.label === ATTRIBUTION_UI.target_side), '原因归类的说法是词表里的');
@@ -731,8 +731,8 @@ test('S12-8 设备拒绝了原始用例要求的命令：不问使用者，同�
     const delivery = await bed.deliver(compiles[0], runs, { [x]: { round: 3, judged: '模型的判断：设备拒绝了原始用例要求的间隔', cause: '设备拒绝了这条命令', remedy: '如实报告；是否报设备的问题由使用者定', evidence: refusal, attribution: 'target_side', defect_candidate: { repro: GOOD_STEP, expected: GOOD_EXPECTED, actual: refusal } } });
     const one = (delivery.summary?.cases ?? []).find((row) => row.autoid === x) as { status: string; closing?: string; dispatches?: unknown[] } | undefined;
     assert.equal(one?.dispatches?.length, 3, '交付里列出三次上机：' + JSON.stringify(one?.dispatches?.length));
-    assert.equal(one?.closing, 'device_defect', '这一条标成设备的问题：' + JSON.stringify(one?.closing));
-    assert.equal(caseCause(delivery.report ?? '', x), '设备的表现和预期不一致。');
+    assert.equal(one?.closing, undefined, '设备缺陷由流水线的状态写明，这里没有：' + JSON.stringify(one?.closing));
+    assert.equal(caseCause(delivery.report ?? '', x), '设备拒绝了这条命令。', '报告写的是这次分析自己的那一句');
     assert.ok(JSON.stringify(one).includes(JSON.stringify(refusal).slice(1, -1)), 'delivery.json 里有设备原话');
   } finally {
     await bed.release(booked.run);

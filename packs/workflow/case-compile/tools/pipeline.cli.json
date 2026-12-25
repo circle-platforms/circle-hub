@@ -47,6 +47,7 @@
     "inputs": [
       "%HUB_TOKEN%"
     ],
+    "plan-fault": [],
     "note": [],
     "checkpoint": [],
     "stop": [

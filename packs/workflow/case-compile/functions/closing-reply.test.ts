@@ -45,7 +45,7 @@ test('a case that did not pass has one line, its number, its title and the root 
 test('a case the compile has left out is closed when its rounds that ended without a run and the versions that ran use up its rounds, and waits as long as it can still be written', () => {
   const closed = (runs: number, left?: { device_rounds?: number; audit_rounds?: number; unwritten_rounds?: number }, versions = runs): CaseOutcome => {
     const notes = { b: { judged: '合成说明', remedy: '合成下一步' } }, outcome: CaseOutcome = { autoid: 'b', status: 'failed', history: thrice.history.slice(0, runs) };
-    return closeFailed([outcome], { cases: notes }, { b: versions }, {}, {}, undefined, undefined, undefined, left === undefined ? undefined : new Map([['b', left]])).cases[0]!;
+    return closeFailed([outcome], { cases: notes }, { b: versions }, {}, undefined, undefined, undefined, left === undefined ? undefined : new Map([['b', left]])).cases[0]!;
   };
   for (const [one, why] of [[closed(2, { audit_rounds: 1 }), 'an audit'], [closed(1, { audit_rounds: 1, unwritten_rounds: 1 }), 'no plan'], [closed(3, {}), 'three versions'], [closed(3, { device_rounds: 3 }, 2), 'a plan that ran once more as it was']] as const) assert.deepEqual([one.closing, one.pending], ['authoring_failure', undefined], why);
   assert.deepEqual([closed(1, { audit_rounds: 1 }).pending, closed(1).pending], [['执行过 1 版自动化用例，都没有通过，原因还没有查明'], ['执行过 1 版自动化用例，都没有通过，原因还没有查明；一条用例最多写 3 版，还可以再写']], 'without a state nobody has said that it is left out');

@@ -14,7 +14,7 @@ import { isManaged } from '../functions/scope-delivery.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { hostDevices, sessionSyntaxRejected } from '../functions/session-rejections.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { deliveryEvidence, lastExecuted, passedTogether, type ExecutedWorkbook, defectWritten, leftAsDefect, leftAsUnsupported, leftForConflict, MAX_ROUNDS, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, caseRecord, countsOf, listLines, unpassedRows, neverSent, toReview, neverReachedBed, parseSuccessors, unsentOf, type Unsent, type DefectRuling, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type DeliveryGround, type DefectCandidate, type Dispatch, type Ended, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type RecordedEnds, type Repeats, type ReportInput, type RowAudit, type Runs, type ScopeSummary } from '../functions/delivery.ts';
+import { deliveryEvidence, lastExecuted, passedTogether, type ExecutedWorkbook, asCounted, defectWritten, leftAsDefect, leftAsUnsupported, leftForConflict, leftUnsolved, MAX_ROUNDS, totalsOf, assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, concludes, deviceOutputs, fidelityJudgeOf, judgeLine, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, authorRewritesOf, loginsOfEnvironment, planDisclosuresOf, caseRecord, countsOf, listLines, unpassedRows, neverSent, toReview, neverReachedBed, parseSuccessors, unsentOf, type Unsent, type DefectRuling, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseBasisOf, REPORT_FILES, WRITTEN_REPORT_FILES, keptInputBytes, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, parseRunJobs, programTexts, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type AuthorRewrite, type DeliveryGround, type Dispatch, type Ended, type FidelityJudges, type JobRow, type MissingFact, type NoteText, type Original, type OutOfScopeCase, type RecordedEnds, type Repeats, type ReportInput, type RowAudit, type Runs, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, rulingGone, sentWorkbooks, usedRounds, type CaseView, type StateView } from '../functions/round-position.ts';
 import { asTheyRan, passVolumeOf } from '../functions/put-together.ts';
 import { whyDelivered } from '../functions/whole-run.ts';
@@ -29,6 +29,9 @@ import { fetchLate } from '../functions/refresh-late.ts';
 import { recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { readBatchRuns } from '../functions/batch-runs.ts';
 import { keptBooks, passShowsNothing } from '../functions/device-runs.ts';
+import { analysisOf, countOf, failedBefore as failedBeforeOf } from '../functions/device-defect.ts';
+import { openAtEnd } from '../functions/open-settings.ts';
+import { faultNote, faultSaid } from '../functions/plan-fault.ts';
 import { laterReads, type LaterRead } from '../functions/repeat-log.ts';
 import { passesOfFailedPlans, type PassedToo } from '../functions/same-plan.ts';
 import { misreadChecks } from '../functions/host-reply.ts';
@@ -134,7 +137,7 @@ function ranBeforeNote(c: CaseView, ran: number, last: CaseNote | null, over: bo
 /** An analysis of an earlier round, as the words of a report whose last round came to no conclusion: its quote belongs to the output of its own round. */
 const earlierWords = (round: number | undefined, judged: string): string => `${round === undefined ? '较早一轮' : `第 ${round} 轮`}测试执行未通过，当时的失败分析：${judged}`;
 
-export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[]; /** The expected results of a case as its author wrote them. */ authored?: (autoid: string) => readonly string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; accepted: string[]; undelivered: Array<{ autoid: string; source: string }>; suspected: NonNullable<ReportInput['suspected']>; ran_before: Record<string, number>; ended: Record<string, Ended>; passed_too: Record<string, PassedToo>; claims_by_program: Record<string, NoteText[]>; stopped: Record<string, { kind?: StopKind; said: string }>; rulings: Record<string, DefectRuling>; said_before: Record<string, string>; unsupported: ReadonlySet<string>; ends: RecordedEnds; runs: Record<string, Runs> }> {
+export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; accepted: string[]; undelivered: Array<{ autoid: string; source: string }>; suspected: NonNullable<ReportInput['suspected']>; failed_before: NonNullable<ReportInput['failed_before']>; ran_before: Record<string, number>; ended: Record<string, Ended>; passed_too: Record<string, PassedToo>; claims_by_program: Record<string, NoteText[]>; stopped: Record<string, { kind?: StopKind; said: string }>; rulings: Record<string, DefectRuling>; said_before: Record<string, string>; unsupported: ReadonlySet<string>; ends: RecordedEnds; runs: Record<string, Runs> }> {
   const raw = await readJsonOrNull(input.state);
   if (!isRecord(raw) || raw.schema !== 'compile-pipeline@1' || !Array.isArray(raw.cases)) failCall('invalid_parameters', `--state ${input.state} 不是流水线的状态文件`, '写 pipeline.json');
   const state = raw as unknown as StateView;
@@ -186,13 +189,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     }
     return undefined;
   };
-  // How the state says that a case ended, where no run of this delivery shows it (RecordedEnds). That its rounds are used up is known by their number, and what the last analysis laid on the device then holds as in a delivery that has the runs: with both quotes.
   const ends: Record<string, RecordedEnds[string]> = {}, runs: Record<string, Runs> = {};
-  const holds = async (c: CaseView, found: DefectCandidate | undefined): Promise<boolean> => {
-    if (found === undefined || !(input.authored?.(c.autoid) ?? []).some((text) => text.replace(/\r/g, '').includes(found.expected.replace(/\r/g, '')))) return false;
-    for (const round of whole_compile) { const ran = (await rowsInRound(round)).get(c.autoid); if (ran && ran.row.not_executed === undefined && (await deviceOutputs(ran.dir, c.autoid)).some((text) => deviceQuoteMatches(text, found.actual))) return true; }
-    return false;
-  };
   for (const autoid of wanted) {
     const c = state.cases.find((row) => row.autoid === autoid), passes = c ? await passedElsewhere(c) : null;
     if (passes) passedToo[autoid] = passes;
@@ -202,6 +199,17 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     const earlierRuns = c && before.length && !(await ranIn(rounds, autoid)) ? await ranIn(before, autoid) : 0, own = earlierRuns ? whole_compile : rounds;
     if (earlierRuns) ranBefore[autoid] = earlierRuns;
     if (c) runs[autoid] = await runsIn(whole_compile, autoid);
+    // How the state says that it ended, where no run of this delivery shows it. A defect of the device and a ruling of the user are read apart from these.
+    if (c?.stage === 'excluded') {
+      if (leftForConflict(c.excluded)) ends[autoid] = 'author_conflict';
+      else if (leftAsUnsupported(c.excluded)) ends[autoid] = 'unsupported';
+      else if (!leftAsDefect(c.excluded) && (leftUnsolved(c.excluded) || usedRounds(c) >= MAX_ROUNDS) && (earlierRuns || !runs[autoid]!.ran)) ends[autoid] = 'authoring_failure';
+    }
+    // What a case ended with as a defect of the device was found in one run, which need not be its last one: a device can do it only sometimes. The quote and the number of its round are left to the defect itself.
+    const found = c?.stage === 'excluded' && leftAsDefect(c.excluded) && c.device_defect ? await analysisOf(state, c, { returns: c.device_defect.returns, round: dirname(c.device_defect.returns) }) : undefined;
+    // Where the last question on its plan found that at fault, that is why the case has no solution, and not what the analyses of its runs had said.
+    const count = c?.stage === 'excluded' && leftUnsolved(c.excluded) ? await countOf(state, c) : undefined, fault = count && await faultSaid(c!, count.work), said = fault?.step === undefined ? found : faultNote(fault);
+    if (said) { const { evidence: _quote, round: _round, ...kept } = said; candidates.push({ autoid, source: 'analysis', analysis: said, note: kept }); continue; }
     if (c) for (const round of own) {
       const note = await noteOf(round, c), row = (await rowsInRound(round)).get(autoid)?.row;
       if (row !== undefined && noVerdict(row)) { if (row.not_executed === undefined) open = true; latest ??= note; continue; }
@@ -219,20 +227,14 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     };
     // A ruling the user has taken back is none, also where the case could not be taken up again.
     if (c?.stage === 'excluded' && c.excluded === CLOSING.ruled_defect && c.defect_ruled?.length && !rulingGone(c, card)) rulings[autoid] = { words: c.defect_ruled };
-    if (c?.stage === 'excluded') {
-      if (leftAsDefect(c.excluded)) { const written = defectWritten(c.excluded); ends[autoid] = { closing: 'device_defect', ...(written === undefined ? {} : { written }) }; }
-      else if (leftForConflict(c.excluded)) ends[autoid] = { closing: 'author_conflict' };
-      else if (leftAsUnsupported(c.excluded)) ends[autoid] = { closing: 'unsupported' };
-      else if (usedRounds(c) >= MAX_ROUNDS && (earlierRuns || !runs[autoid]!.ran)) ends[autoid] = { closing: await holds(c, note?.defect_candidate) ? 'device_defect' : 'authoring_failure' };
-    }
     const output = earlierRuns && note ? await lastSaid(whole_compile, autoid, note.evidence) : undefined;
     if (output !== undefined) saidBefore[autoid] = output;
     // A check that sent the plan of a rework back is why the case ends here; what the analysis said of the round before comes after it.
     const halted = c?.stage === 'excluded' && c.stopped !== undefined ? `没有得出结论：重新编写时停在编写和检查，没有再次测试执行。停下的原因（取自编译流水线的记录）：${stopReason(c)}` : null;
     if (earlierRuns && halted === null) {
       // The quote and the number of its round belong to output this delivery does not hold.
-      const { evidence: _quote, round: _round, ...said } = note ?? { judged: '', remedy: '' }, { author_conflict: _open, ...found } = said, kept = leftForConflict(c!.excluded) || leftAsUnsupported(c!.excluded) || c!.excluded === CLOSING.ruled_defect ? said : found;
-      candidates.push({ autoid, source: note ? 'analysis' : 'pipeline', analysis: note, ...(note && (ends[autoid] || c!.excluded === CLOSING.ruled_defect) ? { note: kept } : ranBeforeNote(c!, earlierRuns, note, state.volume?.result === 'failed')) });
+      const { evidence: _quote, round: _round, ...said } = note ?? { judged: '', remedy: '' }, { author_conflict: _open, ...found } = said, kept = ends[autoid] === 'authoring_failure' ? found : said;
+      candidates.push({ autoid, source: note ? 'analysis' : 'pipeline', analysis: note, ...(note && (ends[autoid] || leftAsDefect(c!.excluded) || c!.excluded === CLOSING.ruled_defect) ? { note: kept } : ranBeforeNote(c!, earlierRuns, note, state.volume?.result === 'failed')) });
       continue;
     }
     if (note) {
@@ -266,15 +268,17 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     });
   }
   // A case that is delivered although an earlier round laid its failure on the device: the way round it is the author's to know. A round under an earlier pack counts too.
-  const suspected: NonNullable<ReportInput['suspected']> = {};
+  const suspected: NonNullable<ReportInput['suspected']> = {}, failedBefore: NonNullable<ReportInput['failed_before']> = {};
   for (const c of state.cases) {
     if (!dropped.has(c.autoid) && !accepted.includes(c.autoid)) continue;
     for (const round of roundDirectories(state)) {
       const note = await noteOf(round, c);
       if (note && (note.defect_candidate || note.attribution === 'target_side')) (suspected[c.autoid] ??= []).push({ ...(note.round === undefined ? {} : { round: note.round }), judged: note.judged });
     }
+    const there = suspected[c.autoid] ? await failedBeforeOf(state, c) : undefined;
+    if (there) failedBefore[c.autoid] = there;
   }
-  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })), suspected, rulings, said_before: saidBefore, ends, runs, unsupported: new Set(state.cases.flatMap((c) => (leftAsUnsupported(c.excluded) ? [c.autoid] : []))), ran_before: ranBefore, ended: Object.fromEntries(candidates.flatMap((row) => (row.ended ? [[row.autoid, row.ended]] : []))), passed_too: passedToo, claims_by_program: Object.fromEntries(candidates.map((row) => [row.autoid, programTexts(row.note, row.analysis).filter((text) => text !== 'root_cause' || row.ended?.by !== 'model')] as const).filter(([, texts]) => texts.length)), stopped: Object.fromEntries(state.cases.filter((c) => c.stopped !== undefined && wanted.includes(c.autoid)).map((c) => [c.autoid, { ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped! }])) };
+  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })), suspected, failed_before: failedBefore, rulings, said_before: saidBefore, ends, runs, unsupported: new Set(state.cases.flatMap((c) => (leftAsUnsupported(c.excluded) ? [c.autoid] : []))), ran_before: ranBefore, ended: Object.fromEntries(candidates.flatMap((row) => (row.ended ? [[row.autoid, row.ended]] : []))), passed_too: passedToo, claims_by_program: Object.fromEntries(candidates.map((row) => [row.autoid, programTexts(row.note, row.analysis).filter((text) => text !== 'root_cause' || row.ended?.by !== 'model')] as const).filter(([, texts]) => texts.length)), stopped: Object.fromEntries(state.cases.filter((c) => c.stopped !== undefined && wanted.includes(c.autoid)).map((c) => [c.autoid, { ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped! }])) };
 }
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 export function hubDocument(bytes: Uint8Array): unknown {
@@ -694,7 +698,18 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const combineDisjointPasses = dispatches.length > 1 && (ownWorkbooks || planMetas.some((m) => m.key !== primaryKey || (isRecord(m.run.parameters) && (typeof m.run.parameters.autoid === 'string' || typeof m.run.parameters.batch === 'number'))));
     // Where no run of all cases in one workbook passed, the workbooks that had passed before are delivered: what failed when their cases ran together says nothing against them.
     const setAside = dispatches.filter((d) => state?.whole_aside?.includes(d.run));
-    const assembly = assemble(inScope, dispatches.filter((d) => !setAside.includes(d)), { combineDisjointPasses });
+    // Every plan that passes has passed by now. Of a case that ended without a solution though an analysis laid its failure on the device, the report says whether passed plans of its kind make settings that its own does not (functions/open-settings.ts).
+    // Which ones is written into no file: the last reply has them (pipeline.ts left-open).
+    const other: NonNullable<ReportInput['other_settings']> = {}, counted: NonNullable<ReportInput['counted']> = {}, notAgain: NonNullable<ReportInput['not_again']> = {};
+    for (const [c, open] of state ? await openAtEnd(state) : []) if (open?.length !== 0) other[c.autoid] = open === null ? null : true;
+    for (const c of state?.cases ?? []) if (c.stage === 'excluded') {
+      if (c.not_again !== undefined) notAgain[c.autoid] = stopWords(c.not_again);
+      const count = leftUnsolved(c.excluded) ? await countOf(state!, c) : undefined;
+      if (count) counted[c.autoid] = { runs: count.defect.runs, failed: count.defect.failed };
+    }
+    // What the compile ended as a defect of the device, with what its runs showed (functions/device-defect.ts).
+    const defects = Object.fromEntries((state?.cases ?? []).flatMap((c) => (c.stage === 'excluded' && leftAsDefect(c.excluded) ? [[c.autoid, c.device_defect ?? null] as const] : [])));
+    const assembly = assemble(inScope, dispatches.filter((d) => !setAside.includes(d)), { combineDisjointPasses, ended: new Set(Object.keys(defects)) });
     const undelivered = assembly.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const deliveredIds = assembly.cases.filter((c) => c.status === 'accepted').map((c) => c.autoid);
     const made = notesValue ? null : await finalNotes({
@@ -702,7 +717,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ...(args.returns ? { returns: args.returns } : {}),
       add: undelivered,
       drop: deliveredIds,
-      authored: (autoid) => (originals[autoid]?.lines ?? []).flatMap((line) => line.expected),
     });
     const notes = readNotes(notesValue ?? made!.notes, undelivered);
     const unissuedPlans = assembly.cases.filter(c => c.status === 'unrun' && (unsent.some(u => u.items.includes(c.autoid)) || c.not_executed?.length));
@@ -818,7 +832,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     }
     const rounds: Record<string, number> = {};
     for (const outcome of assembly.cases.filter(reworked)) rounds[outcome.autoid] = new Set(outcome.history.filter((h) => h.verdict === 'fail' || h.audit).map((h) => planDigest(plans.get(dispatches[h.ordinal - 1].plan_run)!, outcome.autoid)).filter((digest): digest is string => digest !== null)).size;
-    const authored = Object.fromEntries(Object.entries(originals).map(([autoid, original]) => [autoid, original.lines.flatMap((line) => line.expected)]));
     // A conflict names the manuals its run read. After a renewal on other manuals only the plan runs from before it hold them.
     const cited = new Set(Object.values(notes.cases).flatMap((note) => (note.author_conflict ? [note.author_conflict.reference] : [])));
     const trees = new Map<string, unknown>([...dispatches, ...unsent].map((d) => [d.plan_run, plans.get(d.plan_run)?.run.root])), held = (reference: string): boolean => [...trees.values()].some((root) => typeof root === 'string' && reference.startsWith(`tree:${root}/`));
@@ -844,7 +857,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     // The cases the compile has left out, by its state file, each with its rounds, on the devices and without a run.
     const left = new Map(isRecord(pipelineState) && Array.isArray(pipelineState.cases) ? pipelineState.cases.flatMap((c) => isRecord(c) && c.stage === 'excluded' && typeof c.autoid === 'string'
       ? [[c.autoid, { ...(typeof c.device_rounds === 'number' ? { device_rounds: c.device_rounds } : {}), ...(typeof c.audit_rounds === 'number' ? { audit_rounds: c.audit_rounds } : {}), ...(typeof c.unwritten_rounds === 'number' ? { unwritten_rounds: c.unwritten_rounds } : {}) }] as const] : []) : []);
-    const closed = closeFailed(assembly.cases, notes, rounds, authored, deviceTexts, conflictGround, recompositions, syntaxRejected, left, made?.rulings, made?.ends);
+    const closed = closeFailed(assembly.cases, notes, rounds, deviceTexts, conflictGround, recompositions, syntaxRejected, left, made?.rulings, defects);
     const facts: Record<string, MissingFact> = {};
     const unrun = closed.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const bases = new Map<string, NonNullable<ReturnType<typeof caseBasisOf>>>();
@@ -874,13 +887,15 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     };
     // The cases the pipeline stopped and left out before a plan of theirs was accepted: its state file is the record.
     const unwritten = new Set<string>([...left.keys()].filter((autoid) => !compiledIds.has(autoid)));
-    const settled = closeUnrun(closed.cases.map(outcome => ({ ...outcome, ...(outcome.status !== 'accepted' && made?.runs[outcome.autoid]?.ran ? { runs: made.runs[outcome.autoid]! } : {}), ...(made?.ran_before[outcome.autoid] ? { ran_before: made.ran_before[outcome.autoid] } : {}), ...(made?.said_before[outcome.autoid] ? { said_before: made.said_before[outcome.autoid] } : {}), ...(made?.ended[outcome.autoid] ? { ended: made.ended[outcome.autoid] } : {}), ...(made?.passed_too[outcome.autoid] ? { passed_too: made.passed_too[outcome.autoid] } : {}), ...(made?.claims_by_program[outcome.autoid] ? { claims_by_program: made.claims_by_program[outcome.autoid] } : {}), ...(basisFor(outcome) ? { basis: basisFor(outcome) } : {}) })), facts, notes, conflictGround, unwritten, made?.rulings, made?.unsupported, made?.ends);
-    assembly.cases = settled.cases.map(outcome => {
+    const byHand = new Map((state?.cases ?? []).flatMap((c) => { const words = c.stage === 'excluded' ? defectWritten(c.excluded) : undefined; return words === undefined ? [] : [[c.autoid, words] as const]; }));
+    const settled = closeUnrun(closed.cases.map(outcome => ({ ...outcome, ...(byHand.has(outcome.autoid) ? { written: byHand.get(outcome.autoid)! } : {}), ...(outcome.status !== 'accepted' && made?.runs[outcome.autoid]?.ran ? { runs: made.runs[outcome.autoid]! } : {}), ...(made?.ran_before[outcome.autoid] ? { ran_before: made.ran_before[outcome.autoid] } : {}), ...(made?.said_before[outcome.autoid] ? { said_before: made.said_before[outcome.autoid] } : {}), ...(made?.ended[outcome.autoid] ? { ended: made.ended[outcome.autoid] } : {}), ...(made?.passed_too[outcome.autoid] ? { passed_too: made.passed_too[outcome.autoid] } : {}), ...(made?.claims_by_program[outcome.autoid] ? { claims_by_program: made.claims_by_program[outcome.autoid] } : {}), ...(basisFor(outcome) ? { basis: basisFor(outcome) } : {}) })), facts, notes, conflictGround, unwritten, made?.rulings, made?.unsupported, defects, made?.ends);
+    assembly.cases = asCounted(settled.cases).map(outcome => {
       const note = notes.cases[outcome.autoid];
       const problems = evidenceProblems({ ...notes, cases: note ? { [outcome.autoid]: note } : {} }, { [outcome.autoid]: deviceTexts[outcome.autoid] ?? [] });
       // A quote of the device output that does not hold is no evidence and is shown as such. It takes nothing from a conclusion that rests on other quotes, and it does not hold the delivery back (decision 218).
       return problems.length && note?.evidence !== undefined ? { ...outcome, evidence_unverified: true as const } : outcome;
     });
+    assembly.totals = totalsOf(assembly.cases);
     const lastPlan = plans.get((assembly.pass ?? dispatches.at(-1) ?? unsent.at(-1)!).plan_run)!.run;
     const userRulings:NonNullable<ReportInput['userRulings']>={};
     if(assembly.cases.some(outcome=>outcome.closing==='author_conflict')){
@@ -938,7 +953,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const repeats = await repeatedDelivery(args.out, dispatches, started);
     // Of the run in which the case passed last.
     const later_reads = Object.fromEntries(assembly.cases.flatMap((c): Array<[string, LaterRead[]]> => { const run = c.status === 'accepted' ? c.history.findLast((h) => h.verdict === 'pass')?.run : undefined, reads = run === undefined ? undefined : later.get(auditKey(run, c.autoid)); return reads ? [[c.autoid, reads]] : []; }));
-    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(later_reads).length ? { later_reads } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(whole === undefined ? {} : { whole }) };
+    const input: ReportInput = { judge, ...(Object.keys(fidelityJudges).length ? { fidelityJudges } : {}), ...(made && Object.keys(made.suspected).length ? { suspected: made.suspected } : {}), ...(made && Object.keys(made.failed_before).length ? { failed_before: made.failed_before } : {}), ...(Object.keys(other).length ? { other_settings: other } : {}), ...(Object.keys(counted).length ? { counted } : {}), ...(Object.keys(notAgain).length ? { not_again: notAgain } : {}), ...(repeats ? { repeats } : {}), ...(Object.keys(later_reads).length ? { later_reads } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(Object.keys(rewrites).length ? { rewrites } : {}),...(Object.keys(replaced).length ? { replacements: replaced } : {}),...(Object.keys(claimed).length ? { claims: claimed } : {}),...(Object.keys(logins).length ? { logins } : {}),...(Object.keys(unmet).length ? { unmet } : {}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile, ...(executed.length ? { executed } : {}) }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}), ...(whole === undefined ? {} : { whole }) };
     // delivery-input.json is the report input as it is now, with the artifacts it will be listed with: a final step over several scopes reads it back (assemble-scopes.ts).
     input.artifacts = [...outputs.map(output => output.name), ...WRITTEN_REPORT_FILES, ...(args['keep-input'] === undefined ? [] : [REPORT_FILES.input])];
     const keptInput = args['keep-input'] === undefined ? null : keptInputBytes(input);

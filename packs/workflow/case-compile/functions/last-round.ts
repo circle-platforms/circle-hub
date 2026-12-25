@@ -69,7 +69,7 @@ export function numbered(log: string, steps: readonly RunStep[]): Map<number, { 
 const words = (text: string): string => oneLine(text.replaceAll('[ \\t]+', ' ').replace(/\\([^\w\s])/g, '$1'));
 const textOf = (check: PlanExpectSummary): string => check.text || check.quoteText || '';
 /** What the log names a check by: its text, with the count where it asks for one, or the pattern of the number that it wants beside the text. */
-const loggedAs = (check: PlanExpectSummary): string => words(numberCheck(check) ? searchPattern({ text: textOf(check), operator: check.op, min: check.min, max: check.max }) : textOf(check)) + (check.count === undefined ? '' : ` ${check.count} times`);
+export const loggedAs = (check: PlanExpectSummary): string => words(numberCheck(check) ? searchPattern({ text: textOf(check), operator: check.op, min: check.min, max: check.max }) : textOf(check)) + (check.count === undefined ? '' : ` ${check.count} times`);
 /** What a check looks for: its text, cut short where that is asked for, and how often, or the number beside it. */
 export const looksFor = (check: PlanExpectSummary, chars = Infinity): string => { const text = JSON.stringify(clip(textOf(check), chars)), number = numberCheck(check); return number ? numberSaidEnglish(number, text) : check.count === undefined ? text : `${text} ${check.count} time${check.count === 1 ? '' : 's'}`; };
 export const saysOf = (check: PlanExpectSummary): string => `${check.op === 'not_found' ? 'absence of ' : ''}${looksFor(check)}`;

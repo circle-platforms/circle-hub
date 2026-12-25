@@ -62,6 +62,18 @@ test('a line of a bound specification is kept as its file has it, and one on a c
   assert.deepEqual([long.given, long.left.length], [said, 1], 'a passage that a note cannot hold is left out, and the conclusion stays'); assert.match(long.left[0]!, /author_conflict\.manual has \d+ characters \(limit: 4000\)/);
 });
 
+test('what shows that the function took effect is what a device or a test host printed: the words of a step, a command and the result of a check are the executor\'s own', async () => {
+  const at = (...lines: string[]) => lines.map((line) => `2026-12-25 08:00:02 ${line}`), run = at('***********************    case discription    ***********************', '#######   step2: 查看日志，里面应该有', 'widget has been opened', '192.0.2.70 - sends command in enable: show widget log', '#### Success Num 1: successed to find widget has been opened in : ', 'show widget log', 'start of buffer', '', 'INFO widget has been opened.', 'DUT#').join('\n');
+  const here = { ...base, deviceTexts: [run], packet: buildFailurePacket({ pack: 'case-compile@0', autoid: AUTOID, round: 1, verificationRun: 'run_x', job: 'j', verdict: 'fail', log: { file: 'returns-1/j/log.txt', text: run }, sessions: [{ file: 'returns-1/j/host1.txt', text: 'show widget log\n[test@host1 ~]$ show widget log\nwidget is open' }], rejected: [], plan: null, commands: [], batch: null, rounds: [] }) };
+  const settle = async (in_force: unknown) => { const { given, left } = await settleNoteParts({ ...said, defect_candidate: { repro: '合成', expected: '打开成功', actual: { excerpt: 'log', from_line: 9, to_line: 9 }, in_force } }, here); return [(given.defect_candidate as { in_force?: unknown }).in_force, left]; };
+  const lines = (from_line: number, to_line: number, excerpt = 'log') => ({ excerpt, from_line, to_line }), own = (from: number, to: number, of = 'log') => [null, [`defect_candidate.in_force: lines ${from}-${to} of ${of} are the executor's own, the words of a step, a command that it sent or the result of a check, and no device or test host printed them`]];
+  assert.deepEqual(await settle(lines(2, 10)), [at('start of buffer', '', 'INFO widget has been opened.').join('\n'), []], 'of the lines that are named those that were printed, an empty one among them');
+  assert.deepEqual([await settle(lines(1, 6)), await settle(lines(1, 2, 'host1'))], [own(1, 6), own(1, 2, 'host1')], 'the words of the step have the text, and the echo of a command is none');
+  assert.deepEqual(await settle(null), [null, []]);
+  assert.match(String((await settle(lines(40, 41)))[1]), /not inside log/);
+  assert.match(String((await settle('INFO widget has been opened.'))[1]), /names no lines of a device output/);
+});
+
 test('a claim against the device takes the answer by its lines; what does not hold is left out and the conclusion stays', async () => {
   const claim = { repro: '执行 widget open', expected: '打开成功（原句）', actual: { excerpt: 'log', from_line: 2, to_line: 2 } };
   assert.deepEqual((await settleNoteParts({ ...said, defect_candidate: claim }, base)).given.defect_candidate, { repro: claim.repro, expected: '打开成功', actual: '% Unknown command: widget open' });

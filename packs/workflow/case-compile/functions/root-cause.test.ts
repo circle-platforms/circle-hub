@@ -69,7 +69,7 @@ test('the list of files counts the cases that did not pass by the classes of the
 test('where the plan that failed has passed as it is in another run, nothing is said against the device or the test case, and a cause that lies in the plan is shown', () => {
   const both = (over: Partial<CaseOutcome> = {}) => failed({ passed_too: { failed: 'rework-1/returns-1', passed: 'returns-1' }, ...over }), varies = [RECORDED_CAUSE.varies, 'program'];
   for (const attribution of ATTRIBUTION) assert.deepEqual(said(both(), note({ root_cause: '合成请求发得太早。', attribution })), attribution === 'producer_error' ? ['合成请求发得太早。', 'model'] : varies, attribution);
-  assert.deepEqual([said(both()), said(both({ closing: 'device_defect' }), note({ root_cause: '设备丢弃了合成请求。', attribution: 'target_side' })), said(both({ ended: { by: 'program' } }), note({ root_cause: stopCause('plan_refused') }))], [varies, varies, varies]);
+  assert.deepEqual([said(both()), said(both({ closing: 'device_defect' }), note({ root_cause: '设备丢弃了合成请求。', attribution: 'target_side' })), said(both({ ended: { by: 'program' } }), note({ root_cause: stopCause('plan_refused') }))], [varies, ['设备丢弃了合成请求。', 'model'], varies], 'a device that fails now and then fails in some of the runs of one plan');
   // What came to no end after that run, and what the user has ruled, is why the case has no result.
   assert.deepEqual(said(both({ ended: { by: 'program', compile_fault: true } }), note({ root_cause: stopCause('audit_unanswered') })), [stopCause('audit_unanswered'), 'program']);
   assert.deepEqual(said(both({ closing: 'ruled_defect' }), note({ root_cause: '设备丢弃了合成请求。', attribution: 'target_side' })), ['设备丢弃了合成请求。', 'model']);

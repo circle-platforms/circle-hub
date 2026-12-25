@@ -582,8 +582,9 @@ export interface CompileBed {
 
 /** The sentence a delivery report has for a case that did not pass: the last cell of its row. Empty where the report has no row for it. */
 export function caseCause(report: string, autoid: string): string {
-  const row = report.split('\n').find((line) => line.startsWith(`| ${autoid} | `));
-  return row === undefined ? '' : row.slice(0, -2).split(' | ')[2]!;
+  const lines = report.split('\n'), row = lines.find((line) => line.startsWith(`| ${autoid} | `)), own = lines.findIndex((line) => line.startsWith(`### ${autoid} `)), why = '- 原因：';
+  // A defect of the device has a part of the report to itself.
+  return row !== undefined ? row.slice(0, -2).split(' | ')[2]! : own < 0 ? '' : lines.slice(own).find((line) => line.startsWith(why))!.slice(why.length);
 }
 
 /** The last line of a printout that is a JSON object, read; null when there is none. */

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { CLOSING, MAX_ROUNDS, MAX_VOLUMES } from './delivery.ts';
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
-import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, stopCause } from './root-cause.ts';
+import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, stopCause, UNSHOWN } from './root-cause.ts';
 import { STOPS } from './stop-words.ts';
 import { main } from '../tools/pipeline.ts';
 import { capturing } from '../testing/flow-bench.ts';
@@ -71,11 +71,11 @@ test('the plan run\'s directory holds what has been done for it: the plans, the 
 
 test('where nothing can be delivered, every case that is out has the sentence that a delivery would give for it, and not the words of the state', async () => {
   const out = (n: number, excluded: string, extra: Record<string, unknown> = {}) => c(n, { stage: 'excluded', excluded, ...extra });
-  const cases = [out(0, CLOSING.unsupported), out(1, CLOSING.ruled_defect), out(2, CLOSING.author_conflict), out(3, '合成：3 轮仍未通过'), out(4, STOPS.audit_refused, { stopped: '合成：审核的原话', stop_kind: 'audit_refused' }), out(5, STOPS.hub_unjudged, { stopped: '合成：Hub 的答复', stop_kind: 'hub_unjudged' })];
+  const cases = [out(0, CLOSING.unsupported), out(1, CLOSING.ruled_defect), out(2, CLOSING.author_conflict), out(3, `${CLOSING.authoring_failure}：测试执行 3 轮仍未通过`), out(4, STOPS.audit_refused, { stopped: '合成：审核的原话', stop_kind: 'audit_refused' }), out(5, STOPS.hub_unjudged, { stopped: '合成：Hub 的答复', stop_kind: 'hub_unjudged' })];
   const told = async () => (await ask()).state!.excluded.map(({ cause, judged, compile_fault }) => [cause, judged === true, compile_fault === true]), refused = [stopCause('audit_refused'), true, false], unjudged = [stopCause('hub_unjudged'), false, true];
   world({ cases });
   mkdirSync('notes'); writeFileSync(join('notes', '03.json'), JSON.stringify({ cases: { [autoid(3)]: { judged: '合成的长说明', remedy: '合成下一步', root_cause: '设备丢弃了合成请求。', attribution: 'target_side' } } }));
-  assert.deepEqual(await told(), [[CLOSED_CAUSE.unsupported, true, false], [CLOSED_CAUSE.device_defect, false, false], [ATTRIBUTION_CAUSE.author_input, true, false], ['设备丢弃了合成请求。', true, false], refused, unjudged]);
+  assert.deepEqual(await told(), [[CLOSED_CAUSE.unsupported, true, false], [CLOSED_CAUSE.device_defect, false, false], [ATTRIBUTION_CAUSE.author_input, true, false], [UNSHOWN, false, false], refused, unjudged], 'that the rounds are used up shows nothing of the device, whatever an analysis said');
   // Another case is delivered: its report has the sentences.
   world({ cases: [c(6), ...cases] });
   assert.deepEqual(await told(), [...Array(4).fill([undefined, false, false]), refused, unjudged]);

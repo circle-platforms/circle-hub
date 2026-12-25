@@ -104,6 +104,8 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-batches.test.ts': 293,
   'tests/story/step-12-compile.test.ts': 1114,
   'tests/story/step-12-flow-analysis-width.test.ts': 540,
+  // Not measured on the runner yet: 708 s on macOS beside other test runs.
+  'tests/story/step-12-flow-defects.test.ts': 708,
   'tests/story/step-12-flow-large.test.ts': 234,
   // Not measured on the runner yet: 377 s on macOS, and 500 s and 280 s beside another file on a busy one.
   'tests/story/step-12-flow-new-booking.test.ts': 377,

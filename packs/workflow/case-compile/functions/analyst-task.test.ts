@@ -34,7 +34,7 @@ function ran(steps: readonly Step[], over: { scripts?: Array<{ name: string; pro
   const packet = buildFailurePacket({ pack: 'case-compile@test', autoid: CASE, round: 2, verificationRun: 'run_synthetic', job: 'j', verdict: 'fail', log: { file: LOG, text: logText }, sessions: files.map(({ file, text }) => ({ file, text })), rejected: [], plan: { file: 'cases/00/ready/00.json', text: '{}', summary: '编写者的话' }, sent, programs: plan.texts ?? [], commands: [], batch: null, rounds: [] });
   return { packet, record: { round: 2, plan, deviceEvidence, gateRefusals: [], errorSignatures: [] }, log: logText, sessions: Object.fromEntries(files.map((one) => [one.name, { path: one.file, text: one.text }])) };
 }
-const told = (run: AnalysedRun | null, over: Partial<AnalystTaskInput> = {}) => renderAnalystTask({ autoid: CASE, path: ['合成文档', '部件'], atoms: [{ atom_id: 'a1', kind: 'step', text: '开启部件' }, { atom_id: 'a2', kind: 'expectation', text: '显示 w1  up' }], rulings: ['只看 w1'], round: 2, limit: 3, brief: null, run, rounds: [], logs: [], texts: 'round/analysis/00.texts', tried: [], said: [], specifications: [], left: [], before: [], files: ['The manual: manual.txt'], workDir: '/work', scope: '用户的话', ...over });
+const told = (run: AnalysedRun | null, over: Partial<AnalystTaskInput> = {}) => renderAnalystTask({ autoid: CASE, path: ['合成文档', '部件'], atoms: [{ atom_id: 'a1', kind: 'step', text: '开启部件' }, { atom_id: 'a2', kind: 'expectation', text: '显示 w1  up' }], rulings: ['只看 w1'], round: 2, limit: 3, brief: null, run, rounds: [], logs: [], texts: 'round/analysis/00.texts', ofPlan: [], tried: [], said: [], specifications: [], left: [], before: [], files: ['The manual: manual.txt'], workDir: '/work', scope: '用户的话', ...over });
 /** The lines of output of a task, each with its number and the file that it stands under. */
 function named(text: string): Array<{ id: string; line: number; said: string }> {
   let file = '';
@@ -206,4 +206,9 @@ test('a run that cannot be read is said to be missing, with the reason', () => {
   const { text, files } = told(null, { skipped: 'no index.json' });
   assert.ok(text.includes('## The run\nNot attached: no index.json.') && text.includes('- a2, expected result: 显示 w1  up'));
   assert.deepEqual(files, []);
+});
+
+test('what the program computed begins with the runs of the very plan, and has one heading whatever of it there is', () => {
+  const ofPlan = ['### The runs of this very plan', 'This very plan has run once on this build, in this run.'], heads = (over: Partial<AnalystTaskInput>): string[] => told(null, over).text.split('\n').flatMap((line) => /^##+ (What the program computed|The runs of this very plan|What the plan asks of an output)/.exec(line)?.[1] ?? []), [head, runs, asks] = ['What the program computed', 'The runs of this very plan', 'What the plan asks of an output'];
+  assert.deepEqual([heads({}), heads({ ofPlan }), heads({ tried: ['合成'] }), heads({ ofPlan, tried: ['合成'] })], [[], [head, runs], [head, asks], [head, runs, asks]]);
 });

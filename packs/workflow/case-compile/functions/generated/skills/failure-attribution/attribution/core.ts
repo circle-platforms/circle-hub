@@ -44,7 +44,8 @@ export interface RunnerAbort { step: number | null }
 export interface LongName { chars: number; in: 'command' | 'reply'; head: string; tail: string; final_dot?: true }
 export interface SyntaxRejection { command: string; token?: string; prompt?: string; names?: LongName[] }
 export interface ExecutionRefusal { command: string; prompt: string; reply: string[]; echo_cut?: true; names?: LongName[] }
-export interface DefectCandidate { repro: string; expected: string; actual: string }
+/** `in_force`: what the device printed that shows that the function under test took effect in this run; null where the analysis names nothing of the kind. An analysis made before it was asked for has no such field. */
+export interface DefectCandidate { repro: string; expected: string; actual: string; in_force?: string | null }
 export interface AuthorConflict { author: string; manual: string; reference: string }
 /** `root_cause`: the one sentence the reports show of the case. `cause`: how the device answered, for whoever writes the next plan. */
 export interface CaseNote { attribution?: Attribution; absent?: true; judged: string; remedy: string; cause?: string; root_cause?: string; round?: number; evidence?: string; defect_candidate?: DefectCandidate; author_conflict?: AuthorConflict }
@@ -322,10 +323,10 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
       );
     }
     const candidate = note.defect_candidate, conflict = note.author_conflict;
-    if (candidate !== undefined && (!isRecord(candidate) || Object.keys(candidate).sort().join() !== 'actual,expected,repro')) {
+    if (candidate !== undefined && (!isRecord(candidate) || Object.keys(candidate).filter((key) => key !== 'in_force').sort().join() !== 'actual,expected,repro')) {
       fail(
         'invalid_parameters',
-        model ? `cases.${autoid}.defect_candidate must contain exactly: repro, expected, actual` : `用例 ${autoid} 判断设备的问题时，请只写复现步骤、测试用例预期结果原句和设备输出三项`,
+        model ? `cases.${autoid}.defect_candidate must contain exactly: repro, expected, actual, and in_force where it is known` : `用例 ${autoid} 判断设备的问题时，请只写复现步骤、测试用例预期结果原句和设备输出三项，有的话再写证明功能起了作用的设备输出`,
         nextHint,
       );
     }
@@ -351,7 +352,7 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
       ...(note.root_cause === undefined ? {} : { root_cause: oneLine(note.root_cause, model ? `cases.${autoid}.root_cause` : `用例 ${autoid} 的根本原因`) }),
       ...(note.round === undefined ? {} : { round: parseRound(note.round, model ? `cases.${autoid}` : `用例 ${autoid}`) }),
       ...(note.evidence === undefined ? {} : { evidence: readText(note.evidence, model ? `cases.${autoid}.evidence` : `用例 ${autoid} 的设备输出`, true) }),
-      ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, model ? `cases.${autoid}.defect_candidate.repro` : `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, model ? `cases.${autoid}.defect_candidate.expected` : `用例 ${autoid} 的预期结果原句`), actual: readText(candidate.actual, model ? `cases.${autoid}.defect_candidate.actual` : `用例 ${autoid} 的设备输出`, true) } } : {}),
+      ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, model ? `cases.${autoid}.defect_candidate.repro` : `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, model ? `cases.${autoid}.defect_candidate.expected` : `用例 ${autoid} 的预期结果原句`), actual: readText(candidate.actual, model ? `cases.${autoid}.defect_candidate.actual` : `用例 ${autoid} 的设备输出`, true), ...(candidate.in_force === undefined ? {} : { in_force: candidate.in_force === null ? null : readText(candidate.in_force, model ? `cases.${autoid}.defect_candidate.in_force` : `用例 ${autoid} 证明功能起了作用的设备输出`, true) }) } } : {}),
       ...(isRecord(conflict) ? { author_conflict: { author: readText(conflict.author, model ? `cases.${autoid}.author_conflict.author` : `用例 ${autoid} 的测试用例原句`), manual: readText(conflict.manual, model ? `cases.${autoid}.author_conflict.manual` : `用例 ${autoid} 的手册原话`), reference: conflictReference(readText(conflict.reference, model ? `cases.${autoid}.author_conflict.reference` : `用例 ${autoid} 对应的手册`)) } } : {}),
     };
   }

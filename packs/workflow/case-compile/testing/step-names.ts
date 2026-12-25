@@ -8,12 +8,12 @@ export const stageOf = (title: string): string => STAGES[title] ?? title;
 
 const TASKS: ReadonlyArray<readonly [stage: string, shown: RegExp]> = [
   ['重组', /^正在重组 (\d+) 号(?= · |$)/], ['编写', /^正在编写 (\d+) 号(?= · |$)/], ['审计', /^正在审核 (\d+) 号(?= · |$)/],
-  ['失败分析', /^正在(?:分析 (\d+) 号为什么没有通过|改写 (\d+) 号失败分析里的一句话)(?= · |$)/],
+  ['失败分析', /^正在(?:分析 (\d+) 号为什么没有通过|改写 (\d+) 号失败分析里的一句话|补 (\d+) 号失败分析里的设备输出)(?= · |$)/], ['复查', /^正在复查 (\d+) 号自动化用例(?= · |$)/],
 ];
 /** The name of a subagent as the pipeline has it, with the mind map's id: “正在编写 12 号 · 2075” is “编写 12 · 2075”. */
 export function taskOf(name: string): string {
   assertStepName(name);
-  for (const [stage, shown] of TASKS) { const found = shown.exec(name); if (found) return stage + ' ' + (found[1] ?? found[2]) + name.slice(found[0].length); }
+  for (const [stage, shown] of TASKS) { const found = shown.exec(name); if (found) return stage + ' ' + (found[1] ?? found[2] ?? found[3]) + name.slice(found[0].length); }
   throw new Error('no stage has a subagent of this name: ' + name);
 }
 

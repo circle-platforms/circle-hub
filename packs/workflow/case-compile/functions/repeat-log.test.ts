@@ -27,7 +27,7 @@ function ran(outputs: readonly string[], cut?: string) {
   const deviceEvidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: index, caseIds: new Set([CASE]), sessionTexts: new Map([['dut0.txt', { path: 'j/dut0.txt', text: sessionText }]]), logText, logPath: 'j/log.txt', priorPlan: plan })!;
   const packet = buildFailurePacket({ pack: 'case-compile@test', autoid: CASE, round: 1, verificationRun: 'run_synthetic', job: 'j', verdict: 'fail', log: { file: 'j/log.txt', text: logText }, sessions: [{ file: 'j/dut0.txt', text: sessionText }], rejected: [], plan: null, sent: { steps: plan.steps.map((one, n) => ({ number: `[${n + 1}]`, description: one.description!, command: `dut0.enable: ${LINE}` })), expects: TOLD }, programs: [], commands: [], batch: null, rounds: [] });
   const run: AnalysedRun = { packet, record: { round: 1, plan, deviceEvidence, gateRefusals: [], errorSignatures: [] }, log: logText, sessions: { 'dut0.txt': { path: 'j/dut0.txt', text: sessionText } } };
-  const task = renderAnalystTask({ autoid: CASE, path: [], atoms: [], rulings: [], round: 1, limit: 3, brief: null, run, rounds: [], logs: [], texts: 'texts', tried: [], said: [], specifications: [], left: [], before: [], files: [], workDir: '/work', scope: '' }).text;
+  const task = renderAnalystTask({ autoid: CASE, path: [], atoms: [], rulings: [], round: 1, limit: 3, brief: null, run, rounds: [], logs: [], texts: 'texts', ofPlan: [], tried: [], said: [], specifications: [], left: [], before: [], files: [], workDir: '/work', scope: '' }).text;
   return { logText, plan, deviceEvidence, run, task };
 }
 const DOWN = 'w1  down\nw2  down', HALF = 'w1  up\nw2  down', UP = 'w1  up\nw2  up';
