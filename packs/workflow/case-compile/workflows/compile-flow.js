@@ -674,6 +674,9 @@ const LOST_WORDS = '的测试执行结果不明，请管理员在 Hub 上处理�
 const executing = (s, minutes = 0) => '正在做测试执行：' + [ofAll(s) || s.merge.batch === undefined ? '' : bookOf(s), s.merge.cases ? (ofAll(s) ? '全部 ' : '') + s.merge.cases + ' 条用例' : bookOf(s), minutes ? '已等 ' + minutes + ' 分钟' : ''].filter(Boolean).join('，')
 /** What came back, by the verdicts of its cases. */
 const verdictsOf = ({ pass = 0, fail = 0, ...others } = {}) => { const open = Object.values(others).reduce((sum, n) => sum + Number(n), 0); return ['通过 ' + pass + ' 条', ...(fail ? ['没有通过 ' + fail + ' 条'] : []), ...(open ? ['没有得出结论 ' + open + ' 条'] : [])].join('，') }
+/** Whether nothing of what was waited for was sent to the devices. */
+const nothingSent = (waited) => Number(waited?.unsent ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
+const cameBack = (s, waited) => bookOf(s) + '的测试执行已结束：' + verdictsOf(waited?.verdicts)
 /** `halted`: whether the launch is ending. It then waits for no further slice (null), and the next launch fetches the returns. */
 async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted = () => false) {
   phase('测试执行')
@@ -1226,7 +1229,7 @@ async function compile() {
       const at = g.pos.state, sent = at.merge.run ?? at.merge.started
       if (sent && !at.returns.done && returnsStep(g, at) === 'wait_returns') {
         over(changedWords(g) + '已更新；先等上一份测试执行的结果，再按更新后的继续', 'step')
-        try { await waitReturns(at, sent) }
+        try { const waited = await waitReturns(at, sent); if (nothingSent(waited)) GOING.device = ''; else over(cameBack(at, waited), 'device') }
         catch (error) {
           // The Hub shows a job it has lost sight of as running, or as one whose outcome it does not know, until an administrator takes it up. A launch that has used up its wait, or is told so, stops as in any round, but only
           // once: no batch measured took more than 34 minutes.
@@ -1369,11 +1372,11 @@ async function compile() {
       }
       finally { await ahead }
       if (waited === null) return { event: 'next' }
-      const unsentOnly = Number(waited?.unsent ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
+      const unsentOnly = nothingSent(waited)
       g.lastUnsent = unsentOnly ? waited : null
       if (!unsentOnly) {
         g.cp.idempotency[idemKey(s.merge.run, 'returns', s.returns.dir)] = 'effective'; g.dirty = true
-        over(bookOf(s) + '的测试执行已结束：' + verdictsOf(waited.verdicts), 'device')
+        over(cameBack(s, waited), 'device')
       }
       return { event: 'next' }
     },
