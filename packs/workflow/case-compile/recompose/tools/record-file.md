@@ -1,6 +1,6 @@
 # The record of a test case
 
-One JSON object for one test case. The model that writes the automated plan gets it beside the author's sentences. `check-record.ts` names each fault with its place, what stands there and what is taken.
+One JSON object for one test case. `check-record.ts` names each fault with its place, what stands there and what is taken.
 
 A record keeps three things apart: what a source says, what you conclude from it, and what nobody says. The sources are the author's text, the manual and the command tree of the build, and the specification where the task names one. The mind map is the author's text, its title included.
 
@@ -33,6 +33,9 @@ The author's steps and expected results stay what they are. The record weakens, 
       "source_refs": ["src:<64 hex>"]
     }
   ],
+  "branch_conditions": [
+    { "line": "探测发到 8081 端口", "summary": "默认是业务端口，要先执行 widget health port 8081", "quote": "port：默认与业务端口相同", "source_refs": ["tree:<root>/manual/<chapter>@<digest>"] }
+  ],
   "adapted": [
     {
       "atom_id": "a1",
@@ -56,13 +59,14 @@ The author's steps and expected results stay what they are. The record weakens, 
 
 ## Fields
 
-`item` and `method` are required. Leave out what has nothing to say. `atom_id` is the `id` of one of the author's sentences in `fields.atoms`; in every list several rows can have the same one.
+`item` and `method` are required. Leave out what has nothing to say. `atom_id` is the `id` of one of the author's sentences in `fields.atoms`; several rows can have the same one.
 
 - `item`: the `id` at the top level of the item file.
 - `method`: how the expected result is seen. `kind` is `declared` when the author says it, also when he writes only the result; `recomposed` when the manual or the specification says it; `missing` when nobody does, with a row in `open_issues`.
 - `preconditions`: one row for each thing that a source says and the plan has to keep to.
   - `missing_prerequisite`: the step needs it and the case does not say it. `summary` names the command that sets it up, and the writer builds it. It is no row where the case tests that it is absent. The level or view that a command runs in (`级别`) needs no row either: the methods of the plan enter it.
   - `settled`: a definition or a rule that a source states, such as what a column of an output means. `quote` is its sentence, word for word. `summary` is yours: what the sentence means for this case, or nothing.
+- `branch_conditions`: each line of `fields.branch_notes` is a condition of this case like its own steps, and has a row or more. `summary` says what it asks here and what brings it about; `quote` with `source_refs` is the sentence of a source on it, where one is needed. `replaced_by` is the `atom_id` of a sentence of this case that says otherwise: then the line does not hold.
 - `adapted`: the commands of a step of the author that cannot be sent to the device as he wrote them. The writer works from his own words where a step has no row. Several rows for one step are its commands in order, each with its own `action`.
   - `equivalent_form`: the same command written otherwise. Added quotes are such a form; `cmd-lookup.ts --check` tells whether a value needs them.
   - `structural_completion`: a command that the author implies and does not write; a name in it that he does not give can be any.
@@ -71,11 +75,11 @@ The author's steps and expected results stay what they are. The record weakens, 
   - These have no row, because the writer makes them: what runs on a test host or in the Linux shell of the device; a command that only enters a partition; a command that needs an address which the author did not write, also where it is the step itself. A `missing_prerequisite` row names the last one and what it needs.
 - `parameter_bindings`: one row for each address of the author's own lab. It stays in his command and stands again in `original_literal`; the plan has one of the test environment in its place. An address that is itself tested, such as a value to match, has no row.
 - `execution_context`: where a level of `fields.path` names the scope or the identity that the steps run in. `segment` is `null` for the global scope, the name of the partition, or `{"named": false}` for a partition without a name. `identity` is the word for it, or `{"from_plan": true}` where no level names one. `depth` is the level (the root is 0) and `quote` its whole text; `identity_depth` and `identity_quote` stand beside them when another level names the identity.
-- `execution_parts`: in place of `execution_context` when the steps run in different scopes. A list, one row for each step with its `atom_id` and the same fields.
+- `execution_parts`: in place of `execution_context` when the steps run in different scopes: one row for each step with its `atom_id` and the same fields.
 - `open_issues`: what the plan needs and no source says. `missing` names it. `conclusion` is what you take instead, where you conclude something; the writer sees that it is yours. Contradictions stand here too. The author's sentences stay as they are and the case goes on:
   - Two of his sentences exclude each other, so that no device can satisfy both: both in `contradicting_sentences`, word for word.
   - The specification says otherwise than he expects: its sentence in `quote`, word for word, and its reference in `source_ref`. Only where it says that the device does not have the function under test at all, also `specification_unsupported: true`.
 
-`sources`, `source_refs` and `equivalence_refs` take references, copied whole: the `reference` of a sentence in `fields.atoms`, or of one in `fields.branch_notes`, which the author wrote once for every case of a branch; `tree:...@<digest>` behind `· Ref`; the reference of the specification from the task file.
+`sources`, `source_refs` and `equivalence_refs` take references, copied whole: the `reference` of a sentence in `fields.atoms` or of a note in `fields.branch_notes`; `tree:...@<digest>` behind `· Ref`; the reference of the specification from the task file.
 
 `text`, `basis`, `summary`, `missing`, `conclusion` and the reasons are in Chinese, without references and run ids: people read them too.

@@ -29,7 +29,7 @@ node '<skill directory>/tools/download-run.ts' --hub %HUB_URL% --run '<recompose
 EOF
 ```
 
-The directory holds `items/<index>.json` (one test case each, the author's sentences in `fields.atoms` and, where there are any, in `fields.branch_notes` what he wrote once for every case of a branch), `sources.json` with the files it names in `sources/`, and `knowledge/` with the manual and the command tree. A line `· Ref tree:...` above an entry there is its reference, not manual text. Entries with `src <hex> line <a>-<b>` stand in the order of the manual, those without it do not.
+The directory holds `items/<index>.json` (one test case each, the author's sentences in `fields.atoms` and, where there are any, in `fields.branch_notes` what he wrote once for every case of a branch, each line of it a condition of the case like one of its own steps), `sources.json` with the files it names in `sources/`, and `knowledge/` with the manual and the command tree. A line `· Ref tree:...` above an entry there is its reference, not manual text. Entries with `src <hex> line <a>-<b>` stand in the order of the manual, those without it do not.
 
 ## 2. Write the records
 
