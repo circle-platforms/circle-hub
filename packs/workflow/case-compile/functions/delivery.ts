@@ -860,7 +860,7 @@ function trustLines(input: ReportInput): string[] {
 /** The delivered cases with a check that a text is absent from an output that the plan never shows to have it. */
 function absentLine(input: ReportInput): string[] {
   const n = acceptedOf(input).filter(({ autoid }) => input.absent_only?.[autoid]?.length).length;
-  return n ? [`${n} 条通过的用例，有检查只看输出里没有某段文字，而同一份自动化用例没有用这条命令查到过它，证明不了这条命令本来看得到它。是哪几处，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`absent_only\`。`] : [];
+  return n ? [`${n} 条通过的用例，有检查只看输出里没有某段文字，而同一份自动化用例没有用这条命令查到过它：单看这份用例，证明不了这条命令本来看得到它。是哪几处，在 \`${REPORT_FILES.summary}\` 里每条用例的 \`absent_only\`。`] : [];
 }
 /** How the delivered cases passed: in one test execution, or in as many as there are workbooks. */
 export const passedTogether = (cases: number, workbooks: number): string => (workbooks > 1 ? `通过的 ${cases} 条用例分在 ${workbooks} 份里，每一份各执行一次` : `${cases} 条在同一次测试执行里全部通过`);

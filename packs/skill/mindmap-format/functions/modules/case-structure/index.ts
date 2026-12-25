@@ -41,7 +41,7 @@ function isNote(n: unknown): boolean {
   return !declared(data.autoid) && !declared(data.auto) && (POLICY.node_roles.includes(role) ? role === 'note' : Number(data.priority) === POLICY.precondition_priority);
 }
 function lineStarts(text: string) { const out = [0]; for (let i = 0; i < text.length; i++) if (text[i] === '\n') out.push(i + 1); return out; }
-/** A line that begins with an IPv4 address has no list number: 43.43.43.9 was read as item 43, and the address that was left is none the author wrote. */
+/** A line that begins with an IPv4 address has no list number: 192.0.2.9 was read as item 192, and the address that was left is none the author wrote. */
 const ADDRESS = /\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/y;
 function numberEnd(text: string, start: number) { let at = start; while (white(text[at] ?? '')) at++; ADDRESS.lastIndex = at; if (ADDRESS.test(text)) return null; const first = at; while (text[at] >= '0' && text[at] <= '9') at++; return at > first && POLICY.number_separators.includes(text[at]) ? at + 1 : null; }
 function numberLabel(text: string, start: number) { const end = numberEnd(text, start); if (end === null) return null; let at = start; while (white(text[at] ?? '')) at++; return text.slice(at, end - 1); }

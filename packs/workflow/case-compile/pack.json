@@ -344,8 +344,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "5bd449ca29441046d9b9bd668c3ae0a6175ba4320d618a023112d57a831e0df6",
-      "size": 116791
+      "sha256": "1919c9556ce16ef7fceb1a52d57178fef303a061ac053312bccf582887f08700",
+      "size": 116812
     },
     {
       "path": "functions/device-defect.ts",
@@ -559,7 +559,7 @@
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/index.ts",
-      "sha256": "595aac00036f85f818b37793d87ff50db563209fb5d7e94c4a14ebef4f78de42",
+      "sha256": "b6717b51c1eb5a1f56f4238eb74ffb58c494a12bf4b87cbca541dd4e5d85c653",
       "size": 27433
     },
     {
