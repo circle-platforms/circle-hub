@@ -156,10 +156,9 @@ test('the report has both sentences where two do not agree, also of a case that 
   assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).disagreements), [[pair, other], [pair], [pair]]);
 });
 
-test('what the auditor of a plan wrote of it is in the report for every case that has it, with the names of its form as people know them', () => {
-  const input = report([outcome('a', 'accepted'), outcome('b', 'failed'), outcome('c', 'accepted')], { audit_said: { a: '判为 preserved；branch_notes 里的第二台设备没有检查', b: '合成说明' } });
-  const lines = deliveryReport(input).split('\n').filter((line) => /第二台设备|合成说明/.test(line));
-  assert.deepEqual([lines.length, lines[0]!.startsWith('- a '), lines[1]!.startsWith('- b '), /preserved|branch_notes/.test(lines[0]!)], [2, true, true, false]);
+test('what the auditors of the plans wrote stands whole in delivery.json, and the report says for how many cases', () => {
+  const input = report([outcome('a', 'accepted'), outcome('b', 'failed'), outcome('c', 'accepted')], { audit_said: { a: '判为 preserved；branch_notes 里的第二台设备没有检查', b: '合成说明' } }), text = deliveryReport(input);
+  assert.deepEqual([/审核给 2 条用例写了说明/.test(text), /第二台设备|合成说明/.test(text)], [true, false]);
   assert.deepEqual(input.assembly.cases.map((one) => caseRecord(input, one).audit_said), ['判为 preserved；branch_notes 里的第二台设备没有检查', '合成说明', undefined], 'delivery.json has it as it was written');
 });
 

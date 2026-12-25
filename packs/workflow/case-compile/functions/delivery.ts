@@ -571,8 +571,6 @@ export function auditSaidOf(submission: unknown, id: string): string | undefined
   const fidelity = fidelityOf(submission, id), steps = Array.isArray(fidelity?.steps) ? fidelity.steps.filter(isRecord) : [], said = steps.some((step) => !isRecord(step.model_judgment)) ? fidelity!.disclosure : undefined;
   return typeof said === 'string' && said.trim() ? said.trim() : undefined;
 }
-/** Names of the form that an auditor fills in, as people know them. `changed` is not among them: it can be a word of an output that he quotes. */
-const AUDIT_WORDS: Readonly<Record<string, string>> = { preserved: '保留', unrealized: '没有落实', branch_notes: '分支上的说明' };
 export function openedJudge(record: unknown): JudgeMode {
   if (!isRecord(record) || record.schema !== 'open-compile@1') failCall('invalid_parameters', '--open 不是 open-compile.ts 写的创建运行记录（没有 schema open-compile@1）', '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不手改');
   // An earlier version opened the compile for Plumb (no field) or Jev. The model has audited its plans since.
@@ -926,11 +924,10 @@ function unsettledLines(input: ReportInput): string[] {
   return rows.length ? ['', `## 脚本编写时有事情没有定下来的 ${rows.length} 条`, '', '这些是编写自动化用例的模型写下的，没有经过人工确认。', '',
     ...rows.map(({ autoid }) => `- ${autoid} ${cell(title(input, autoid))}：${input.unsettled![autoid]!.map((one) => cell(one).replace(/[。；;]+$/u, '')).join('；')}。`)] : [];
 }
-/** What the auditors wrote of the plans, a line for each case. It comes last: every case has one. */
+/** What the auditors wrote of the plans is long, and every case has it: the report says for how many, and where it stands. */
 function auditSaidLines(input: ReportInput): string[] {
-  const rows = input.assembly.cases.filter(({ autoid }) => input.audit_said?.[autoid] !== undefined);
-  return rows.length ? ['', '## 审核给每条用例写的说明', '', '自动化用例有没有测到作者要测的内容，由模型审核。下面是审核写的说明，包括哪些内容没有检查，没有经过人工确认。说明里的步骤号和块号是审核时的编号。', '',
-    ...rows.map(({ autoid }) => `- ${autoid} ${cell(title(input, autoid))}：${cell(input.audit_said![autoid]!.replace(/\b(?:preserved|unrealized|branch_notes)\b/g, (word) => AUDIT_WORDS[word]!))}`)] : [];
+  const n = input.assembly.cases.filter(({ autoid }) => input.audit_said?.[autoid] !== undefined).length;
+  return n ? ['', `审核给 ${n} 条用例写了说明，包括哪些内容没有检查，没有经过人工确认。全文在 \`${REPORT_FILES.summary}\` 里每条用例的 \`audit_said\`。`] : [];
 }
 /** What an audit found in the plan of a case, and what became of the plans that were written for it where the case has the one again that had passed. */
 const adviceSaid = (input: ReportInput, autoid: string): string => cell(input.audit_advice![autoid]!) + (input.went_back?.[autoid] === undefined ? '' : `。按这条意见重新编写过，没有写出能通过的自动化用例（${cell(input.went_back[autoid].replace(/[。；]$/, ''))}），所以用的还是以前通过的那一份`);
