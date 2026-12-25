@@ -2,6 +2,7 @@
 // 16 failed runs of a compile whose cause a real model was asked for in one sentence, three ended in a fault of the device that another run of the compile disproves (2026-12-24).
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { concludes } from './delivery.ts';
 import { planIn, type CaseRun } from './device-runs.ts';
 import { searchedText } from './failure-packet.ts';
 import { failuresOf, hadInstead, saysOf, stepsOf, type Failure } from './last-round.ts';
@@ -75,7 +76,7 @@ export async function runsOfThisPlan(root: string, runs: readonly CaseRun[], own
   const plan = here ? await planOf(here) : null, work = workOf(plan);
   if (here === undefined || work === null) return [];
   const same: CaseRun[] = [];
-  for (const run of runs) if (run !== here && run.case === here.case && (run.verdict === 'pass' || run.verdict === 'fail') && workOf(await planOf(run)) === work) same.push(run);
+  for (const run of runs) if (run !== here && run.case === here.case && concludes(run.verdict) && run.verdict !== 'error' && workOf(await planOf(run)) === work) same.push(run);
   if (!same.length) return ['### The runs of this very plan', 'This very plan has run once on this build, in this run.'];
   const read = async (run: CaseRun): Promise<string[]> => { const log = await readFile(join(root, run.log), 'utf8').catch(() => ''); try { return readingsOf(plan, log); } catch { return []; } };
   const now = await read(here), times = (n: number): string => (n === 1 ? 'once' : `${n} times`), said = (rows: readonly string[]): string => rows.slice(0, READINGS).join('; ') + (rows.length > READINGS ? `; and ${rows.length - READINGS} more` : ''), passed = same.filter((run) => run.verdict === 'pass').length;
