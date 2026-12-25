@@ -995,6 +995,13 @@ test('subnet takes the address of the device on the named subnet, and one withou
   refused(loweredLine({ anchor: { ...dut, subnet: '192.0.2.0/26' }, server: { ...server, same_subnet_as: 'anchor' } }, ctx()));
 });
 
+test('a subnet is the one of the inventory however it is written, and another prefix or an address within it is not', () => {
+  const at = (address: string, subnet: string) => ({ family: 'ipv6' as const, address, value: 0xfd000db8000000000000000000000007n, prefix: 64, subnet }), bed = { ...ctx().bed!, devices: [{ name: 'dut0', type: 'load-balancer', ipv4: [], ipv6: [at('fd00:db8::7', 'fd00:db8:0:0:0:0:0:0/64')] }] };
+  const on = (subnet: string) => loweredLine({ anchor: { role: 'dut_interface', family: 'ipv6', device: 'dut0', subnet } }, { ...ctx(), bed }, 'echo ${addr:anchor}');
+  for (const subnet of ['fd00:db8::/64', 'FD00:DB8:0:0::/64', 'fd00:db8:0:0:0:0:0:0/64']) assert.equal(lineOf(on(subnet)), 'echo fd00:db8::7', subnet);
+  for (const subnet of ['fd00:db8::/63', 'fd00:db8::8/64', 'fd00:db8:1::/64', 'inside']) { const none = on(subnet); assert.deepEqual(none.ok ? [] : none.problems.map(({ message }) => message), [`subnet received "${subnet}"; this binding has an address on: fd00:db8:0:0:0:0:0:0/64`]); }
+});
+
 // Two floating groups of one plan got one address on 2026-12-26, and the check called the plan right.
 test('each binding of the role leased_ip has an address of its own, in the order of the keys, and one that a subnet has to serve comes before one that may have any', () => {
   const held = (...addresses: string[]): PlanLoweringContext => ({ ...withRouter([]), now: '2026-01-01T00:00:00.000Z', leases: addresses.map((address) => ({ key: `bed/bed-a/ip/${address}`, until: null, mine: true })) });

@@ -529,8 +529,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "bb03e92cbcd73416f57a005ac0b807f4f8f442d9f825624cb295dcacdf6eea93",
-      "size": 99193
+      "sha256": "c53c3ea4d6f5e1cbec8d1304ca09942b4fb8a22429f5ec8136e3fc744ca2845a",
+      "size": 100054
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -1424,8 +1424,8 @@
     },
     {
       "path": "tables/plan-ir-notes.json",
-      "sha256": "5d603d43242a93ab491bc6f4490c5c7eaaa677388ce959b4042f1c05f2b4869c",
-      "size": 16515
+      "sha256": "65e53f5be6bfa7a1751532496d4d3fdbd7d503200f151d825ba4ec91b2b6719a",
+      "size": 16468
     },
     {
       "path": "tables/quotes.json",
@@ -1639,8 +1639,8 @@
     },
     {
       "path": "tools/plan-ir.md",
-      "sha256": "26d0e3131a88d5839dd55cef22aef9adc163f200d8e22f66a0855e2d29ae93d9",
-      "size": 17484
+      "sha256": "ce389111bac67d540223750e6dba60d9c09b62effe1979b70e2b6ed4eb7f594f",
+      "size": 17437
     },
     {
       "path": "tools/restart.md",

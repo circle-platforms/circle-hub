@@ -93,6 +93,8 @@ const addressKeyOf = (text: string): { family: AddressFamily; key: string; value
   if (v6 === null) return null;
   return (v6 >> 32n) === 0xffffn ? { family: 'ipv4', key: `ipv4:${(v6 & 0xffffffffn).toString(16)}`, value: v6 & 0xffffffffn } : { family: 'ipv6', key: `ipv6:${v6.toString(16)}`, value: v6 };
 };
+/** A subnet by its value: 3ffc::/64 and 3ffc:0:0:0:0:0:0:0/64 are one. Undefined for a text that is none. */
+const subnetKeyOf = (text: string): string | undefined => { const [, address, prefix] = /^([^/]+)\/(\d{1,3})$/.exec(text) ?? [], key = address === undefined ? undefined : addressKeyOf(address)?.key; return key === undefined ? undefined : `${key}/${Number(prefix)}`; };
 const isRfc3849Literal = (text: string): boolean => { const v6 = parseV6(text); return v6 !== null && (v6 >> 96n) === 0x20010db8n; };
 const extractIpTokens = (text: string): string[] => [...text.matchAll(/(?<![0-9a-fA-F:.])((?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:]*:[0-9a-fA-F:.]*)(?![0-9a-fA-F:.])/g)].map((m) => m[1]!).filter(Boolean);
 const COMMAND_TOKEN = /'([^']*)'|"((?:\\.|[^"\\])*)"|(\S+)/g;
@@ -510,9 +512,12 @@ function pickServiceAddress(
   return { ok: true, pick: { ip: match.ip, subnet: match.subnet } };
 }
 
-function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | undefined, ctx: PlanLoweringContext) {
+function resolveAddressBindings(written: Record<string, AddressBindingSpec> | undefined, ctx: PlanLoweringContext) {
   const resolved = new Map<string, { ip: string; subnet: string | null }>(), problems: PlanLoweringProblem[] = [];
-  if (!bindings) return { resolved, problems };
+  if (!written) return { resolved, problems };
+  // Below, subnets are compared as the inventory writes them.
+  const inventoryText = new Map((ctx.bed?.devices ?? []).flatMap((dev) => [...dev.ipv4, ...dev.ipv6]).map(({ subnet }) => [subnetKeyOf(subnet), subnet]));
+  const bindings = Object.fromEntries(Object.entries(written).map(([key, spec]) => { const as = spec.subnet === undefined ? undefined : subnetKeyOf(spec.subnet); return [key, as === undefined ? spec : { ...spec, subnet: inventoryText.get(as) ?? spec.subnet }]; }));
   const seatOrdinal = new Map((ctx.profile?.seats ?? []).map((s) => [s.device, s.ordinal]));
   const wrong = new Map(Object.keys(bindings).flatMap((key) => { const problem = bindingProblem(key, bindings[key]!, ctx.bed); return problem ? [[key, problem] as const] : []; }));
   const offered = new Map(Object.keys(bindings).map((key) => [key, wrong.has(key) ? [] : addressCandidates(bindings[key]!, ctx, seatOrdinal)]));
