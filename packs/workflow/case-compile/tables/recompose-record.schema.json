@@ -653,6 +653,46 @@
       "minItems": 0,
       "maxItems": 2048
     },
+    "branch_conditions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "line": {
+            "type": "string",
+            "minLength": 1
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0,
+            "maxItems": 2048
+          },
+          "replaced_by": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "line",
+          "summary"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 2048
+    },
     "test_inputs": {
       "type": "object",
       "additionalProperties": false,

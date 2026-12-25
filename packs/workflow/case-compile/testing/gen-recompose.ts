@@ -37,6 +37,8 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
   const actionInput = obj({ atom_id: str, text: str, quote_ref: str, span, adaptation: withParts(adaptation), parameter_bindings: array(paramBinding) }, ['atom_id', 'text', 'quote_ref', 'parameter_bindings']);
   // quote is a sentence of one of source_refs, compared with it (recompose-check.ts); summary is the model's own.
   const precondition = obj({ id: str, atom_id: str, quote: str, summary: { type: 'string' }, status: choice(T.precondition_statuses), source_refs: array(str), missing_fact: str, next_action: str, adjudication_state: choice(T.states), adjudicated_by: nullable(str), exit: nullable(exit), conflicts: array(str), conflict_field: str }, ['id', 'summary', 'status', 'source_refs']);
+  // What one line of the author's note for a branch asks of this case (functions/branch-notes.ts). The list is not required: a record that was accepted before there was one is handed in again as it is.
+  const branchCondition = obj({ line: str, summary: str, quote: str, source_refs: array(str), replaced_by: str }, ['line', 'summary']);
   const postcondition = obj({ action_atom_id: str, policy_expectation: choice(T.postcondition_expectations), source_refs: array(str) }, ['action_atom_id', 'policy_expectation', 'source_refs']);
   const location = { type: 'integer', minimum: 0 };
   const claim = {
@@ -62,6 +64,7 @@ export function recomposeFiles(): { writes: Array<{ path: string; text: string }
       requirement_refs: array(str),
     }, ['source_atoms', 'coverage', 'governing_sources', 'candidates', 'requirement_refs']),
     preconditions: array(withParts(precondition)),
+    branch_conditions: array(branchCondition),
     test_inputs: obj({ actions: array(actionInput) }, ['actions']),
     expected_results: obj({
       statement: obj({ text: str, quote_ref: str, verbatim: { const: true } }),

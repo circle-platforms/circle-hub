@@ -244,8 +244,8 @@
     },
     {
       "path": "functions/branch-notes.ts",
-      "sha256": "d63166d4446bcf1e7c1e82cfbaeb8d5fe19a19eb9db7d6e25ec3e56e094eb064",
-      "size": 2037
+      "sha256": "a0d92dd434c708d0f85c535cb80225090d313751546ebe45317bf04f0f21fb4a",
+      "size": 3884
     },
     {
       "path": "functions/call-boundaries.ts",
@@ -884,8 +884,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "448212eb2e3745d5bd67eaabc938c8ffbb938bed022c1e1a9efeb2681ec46c2b",
-      "size": 74585
+      "sha256": "16259a233ed2de86acbeb0b02f8dad47ce0c1845fdb00dc046498ce2b51578f9",
+      "size": 76821
     },
     {
       "path": "functions/recompose-evidence.ts",
@@ -1044,8 +1044,8 @@
     },
     {
       "path": "functions/specification-quote.ts",
-      "sha256": "ff58fe4208bbdd0b5ca9dee1cd979906644990826587cf318a91b5e1b55066de",
-      "size": 1837
+      "sha256": "a572310e2b26421106c68f3ba3ced70dde3469b55519514abd821a4554181d3d",
+      "size": 2021
     },
     {
       "path": "functions/specification.ts",
@@ -1489,8 +1489,8 @@
     },
     {
       "path": "tables/recompose-record.schema.json",
-      "sha256": "3bbf493eff2df629142836c3f4bb0d0c3d54c0b945d6c4accb50642b137dbb5f",
-      "size": 35177
+      "sha256": "61682547d1f53fcbf857aa601463938ac266c2453b267ded37aaee1243cdf81a",
+      "size": 36068
     },
     {
       "path": "tables/recompose-sources.schema.json",

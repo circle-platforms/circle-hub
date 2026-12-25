@@ -1,5 +1,6 @@
 // What the author of a mind map wrote once for all the cases of a branch (BranchNote of the skill mindmap-format), on its way from the frozen item of a case to whoever works on that
 // case. The reader of the map finds it. Nothing is made of it here: it goes on in the author's words, with the text of the level of the path it stands under.
+import { sameWords } from './specification-quote.ts';
 import { isRecord } from './text.ts';
 
 /** What the item of a case carries of it. An item without any has no such field, and neither has one that was frozen before there was one. */
@@ -18,3 +19,20 @@ export function authorTexts(fields: unknown): string[] {
 export function branchNoteLines(fields: unknown, cite: (reference: string) => string = (reference) => reference): string[] {
   return branchNotesOf(fields).map(({ below, text, reference }) => `- Written by the author for every case below ${JSON.stringify(below)}: ${JSON.stringify(text)} (${cite(reference)})`);
 }
+
+/** The lines of a note as the author broke it. An empty line is none. */
+export const linesOfNote = (text: string): string[] => text.split(/\r\n|\n|\r/).map((line) => line.trim()).filter(Boolean);
+/** The lines of all notes of a case, in the order of the author, with the level each stands below and the reference of its note. Each is a condition of the case, as if it stood in it. */
+export const branchLinesOf = (fields: unknown): Array<{ line: string; below: string; reference: string }> =>
+  branchNotesOf(fields).flatMap(({ below, text, reference }) => linesOfNote(text).map((line) => ({ line, below, reference })));
+
+/** What a record says of one of these lines (branch_conditions): quote is a sentence of a source, summary the recomposer's own, replaced_by the sentence of the case that says otherwise. */
+export interface BranchCondition { line: string; summary: string; quote?: string; source_refs?: string[]; replaced_by?: string }
+/** The rows of a record for a line of a note. One that was accepted before there was this list has none. */
+export function conditionsOf(record: unknown, line: string): BranchCondition[] {
+  const rows: unknown = isRecord(record) ? record.branch_conditions : undefined;
+  return (Array.isArray(rows) ? rows : []).filter((row): row is BranchCondition => isRecord(row) && typeof row.line === 'string' && sameWords(row.line, line));
+}
+/** Of the lines of these notes, each once, those of which a record says something, with what it says. */
+export const saidOfLines = (notes: ReadonlyArray<{ text: string }>, record: unknown): Array<{ line: string; rows: BranchCondition[] }> =>
+  [...new Set(notes.flatMap(({ text }) => linesOfNote(text)))].flatMap((line) => { const rows = conditionsOf(record, line); return rows.length ? [{ line, rows }] : []; });

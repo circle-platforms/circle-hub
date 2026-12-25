@@ -112,6 +112,14 @@ test('a condition keeps the words of a source apart from those of the recomposer
   assert.deepEqual([cited([{ ...row, quote: '合成定义' }, { ...row, source_refs: [other], summary: '合成' }]), cited([{ ...row, summary: '合成' }])], [[manual], undefined]);
 });
 
+test('what a record says of the lines of a note goes to the Hub as it stands, with the places it quotes, and a record without the list is built as it was before there was one', () => {
+  const manual = `tree:${'b'.repeat(64)}/manual/widget@${'d'.repeat(64)}`, rows = [{ line: '探测发到 8081 端口', summary: '合成读法', quote: '合成定义', source_refs: [manual] }, { line: '每 10 秒探测一次', summary: '合成读法', replaced_by: 'a1' }];
+  const [sent] = submissionFor({ run: 'run_x', items: [item('one')] }, [{ item: 'one', method, branch_conditions: rows }], 'scripted').items[0].slots.record;
+  assert.deepEqual([sent.data.branch_conditions, sent.grounds], [rows, [manual]]);
+  const { branch_conditions: _rows, ...rest } = sent.data, before = recordFor(item(), { method }, 'scripted');
+  assert.deepEqual([Object.hasOwn(before, 'branch_conditions'), rest], [false, before], 'its digest stays, and so do the plans that name it');
+});
+
 test('an open issue says what is missing; who settles it and when is filled in, and what the file says of it stays', () => {
   const issues = (rows: unknown[]) => recordFor(item(), { method, open_issues: rows }, 'scripted').open_issues;
   assert.deepEqual(issues([{ atom_id: 'a3', missing: '没有写怎么看', conclusion: '推断：看列表的第二列' }]),

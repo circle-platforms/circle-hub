@@ -13,7 +13,7 @@ export function placeInFile(pointer: string | undefined, file: Row, record: Row)
   const inside = /^(?:\/slots\/record\/0\/data|\/record\/0\/data|\/record)(\/.*)$/.exec(pointer ?? '')?.[1];
   if (inside === undefined) return null;
   const keys = inside.slice(1).split('/').map((key) => key.replaceAll('~1', '/').replaceAll('~0', '~')), [first, second, third, ...more] = keys;
-  if (first === 'open_issues' || first === 'execution_context' || first === 'execution_parts') return file[first] === undefined ? null : first + rest(keys.slice(1));
+  if (first === 'open_issues' || first === 'branch_conditions' || first === 'execution_context' || first === 'execution_parts') return file[first] === undefined ? null : first + rest(keys.slice(1));
   if (first === 'expected_results' && second === 'method') return 'method' + rest(keys.slice(2));
   if (first === 'expected_results' && second === 'slots') {
     const at = rowsOf(file.slots, list(record.expected_results?.slots)[Number(third)]?.atom_id)[0];

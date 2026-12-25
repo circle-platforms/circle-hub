@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.5.13",
+  "version": "1.5.14",
   "kind": "workflow",
   "title": "用例重组",
   "description": "把测试脑图里的测试用例按锁定命令目录与手册整理为与测试环境解耦的重组记录，检查结构、逐字引文、命令语法与整批封批完整性",
@@ -40,8 +40,8 @@
     },
     {
       "path": "functions/branch-notes.ts",
-      "sha256": "d63166d4446bcf1e7c1e82cfbaeb8d5fe19a19eb9db7d6e25ec3e56e094eb064",
-      "size": 2037
+      "sha256": "a0d92dd434c708d0f85c535cb80225090d313751546ebe45317bf04f0f21fb4a",
+      "size": 3884
     },
     {
       "path": "functions/canonical-json.ts",
@@ -125,8 +125,8 @@
     },
     {
       "path": "functions/local-checks.ts",
-      "sha256": "c178eb3ad3aaf20d417b3260c2fe9670bd1382b42b6619aa0cd8fa8001fd6bd5",
-      "size": 21740
+      "sha256": "ffc888ff715e65ebb9cabeb272528aa54dde8d829a8edaa822724cb35160de76",
+      "size": 21787
     },
     {
       "path": "functions/project.ts",
@@ -135,8 +135,8 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "448212eb2e3745d5bd67eaabc938c8ffbb938bed022c1e1a9efeb2681ec46c2b",
-      "size": 74585
+      "sha256": "16259a233ed2de86acbeb0b02f8dad47ce0c1845fdb00dc046498ce2b51578f9",
+      "size": 76821
     },
     {
       "path": "functions/recompose-evidence.ts",
@@ -150,8 +150,8 @@
     },
     {
       "path": "functions/record-place.ts",
-      "sha256": "947fb801b270f0f5f6ab3760878c1d02eed259c6b9eec9585c8a95aa489ff837",
-      "size": 3108
+      "sha256": "ceb349b667320bf3f68710b5c05635b3268f288101453870ce740db370125722",
+      "size": 3141
     },
     {
       "path": "functions/record-shape.ts",
@@ -180,8 +180,8 @@
     },
     {
       "path": "functions/specification-quote.ts",
-      "sha256": "ff58fe4208bbdd0b5ca9dee1cd979906644990826587cf318a91b5e1b55066de",
-      "size": 1837
+      "sha256": "a572310e2b26421106c68f3ba3ced70dde3469b55519514abd821a4554181d3d",
+      "size": 2021
     },
     {
       "path": "functions/subject.ts",
@@ -230,8 +230,8 @@
     },
     {
       "path": "slots.schema.json",
-      "sha256": "a286002c3f43cf51380f33b5ce9e36987731e86870bcfe4dbb24baf7feda5de2",
-      "size": 42981
+      "sha256": "946b8f310f3afd32ad7d86e1ab66e6c58041b815d0eec08b15e4287eab14db61",
+      "size": 44112
     },
     {
       "path": "tables/codes.json",
@@ -255,8 +255,8 @@
     },
     {
       "path": "tables/recompose-record.schema.json",
-      "sha256": "3bbf493eff2df629142836c3f4bb0d0c3d54c0b945d6c4accb50642b137dbb5f",
-      "size": 35177
+      "sha256": "61682547d1f53fcbf857aa601463938ac266c2453b267ded37aaee1243cdf81a",
+      "size": 36068
     },
     {
       "path": "tools/check-record.cli.json",
@@ -290,8 +290,8 @@
     },
     {
       "path": "tools/submit-records.ts",
-      "sha256": "7de12b6e2152733ff8d6650d009a6bb8993abbacbeff536498ee92b1ff1a9b39",
-      "size": 29129
+      "sha256": "0d028042aaac08f648eacca86c24fe6322e863e2b734d421339de41b3ddc4e22",
+      "size": 29309
     },
     {
       "path": "workflow.json",
