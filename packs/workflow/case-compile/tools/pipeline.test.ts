@@ -28,8 +28,8 @@ import { runCheckPlan } from './check-plan.ts';
 import { askPlanFaults, collect, compileInputs, hostsLeft, initState, main, next, onlyMissingSession, openWhole, positionOf, keepPlanFault, pruneStrayPlanFiles, recordNote, recordStatus, rebook, renew, reopen, resume, resumeJudge, rework, setAside, siblingReference, stopCase, summary, takeApart, takeUp, type Came, type CaseState, type Gates, type PipelineState, type RunTool, type ToolRun } from './pipeline.ts';
 import { shortReference } from '../functions/plan-defaults.ts';
 import { MANIFEST_DOC } from '../functions/test-support.ts';
-import { ATTRIBUTION_CAUSE, lackingCause, stopCause } from '../functions/root-cause.ts';
-import { STOPS } from '../functions/stop-words.ts';
+import { ATTRIBUTION_CAUSE, lackingCause, stopCause, stopJudged } from '../functions/root-cause.ts';
+import { COMPILE_FAULTS, STOPS } from '../functions/stop-words.ts';
 import { HOST_PACKAGES_LINE } from '../functions/device-read-lines.ts';
 import { packageLines } from '../functions/package-names.ts';
 import { isPlan, planText } from '../functions/plan-files.ts';
@@ -159,6 +159,16 @@ test('init queues every case paired by node and starts six recomposers; the seve
   assert.deepEqual(await asked(), first);
   assert.equal(t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts').length, briefs);
   assert.deepEqual((JSON.parse(readFileSync('pipeline.json', 'utf8')) as PipelineState).cases.map((c) => c.attempts.recompose), [1, 1, 1, 1, 1, 1, 0, 0]);
+});
+
+test('a case for which its author wrote no expected result ends before anybody recomposes it, with what the program read of it as the reason that people get', async () => {
+  await world(3);
+  const missing = ['用例节点下没有动作或预期结果；作者在脑图里补节点后重读'], item = (n: number, fields: Record<string, unknown>) => writeFile(join('recompose-run', 'items', `0${n}.json`), JSON.stringify({ id: `n/r0${n}`, fields: { case_id: stateAutoid(n), node: `n/0${n}`, ...fields } }));
+  await item(0, { atoms: [], missing, layout: null }); await item(1, { atoms: [{ id: 'a1', kind: 'expectation' }], missing: ['预期结果 a1 缺作者动作定位'] });
+  const t = tools(() => undefined), state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model'), started = await resume(state, gates(t.run)), [c] = state.cases as [CaseState];
+  // What else is missing in a mind map is for the check of the record, as before.
+  assert.deepEqual([started.actions.map((a) => a.label), c.stage, c.stop_kind, c.attempts.recompose], [['重组 01', '重组 02'], 'stopped', 'expectation_missing', 0]);
+  assert.deepEqual([stopCause(c.stop_kind, c.stopped), stopJudged(c.stop_kind, c.stopped), COMPILE_FAULTS.has(c.stop_kind)], [`${missing[0]}。`, false, false]);
 });
 
 test('resume lists the task of every running case, the one a gate just dispatched among them, and refuses a state that kept no tasks', async () => {

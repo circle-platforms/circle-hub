@@ -521,6 +521,11 @@ export async function pruneStrayPlanFiles(plansDir: string, expectedFile: string
     if (name !== expectedFile && (beside ? !isAmong(name, beside) : name.endsWith('.json'))) await rm(join(plansDir, name), { force: true }).catch(() => undefined);
   }
 }
+/** What the program read of a case for which its author wrote no expected result, in its own words for people: there is nothing to check, and the check of the record refuses every recomposition of it. Undefined for any other case. */
+async function withoutExpectation(state: PipelineState, c: CaseState): Promise<string | undefined> {
+  const item: unknown = await readJson(join(state.recompose_dir, 'items', `${c.recompose.index}.json`)).catch(() => null), { atoms, missing } = isRecord(item) ? fieldsOf(item) : {};
+  return Array.isArray(atoms) && !atoms.some((atom) => isRecord(atom) && atom.kind === 'expectation') && Array.isArray(missing) && missing.length ? missing.join('；') : undefined;
+}
 const digestOf = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
 
 function writerFile(c: CaseState): string {
@@ -1798,6 +1803,8 @@ async function fill(state: PipelineState, g: Pick<Gates, 'run'> & Partial<Gates>
   for (const c of state.cases) {
     if (running() >= state.width) break;
     if (c.stage !== 'queued') continue;
+    const lacks = await withoutExpectation(state, c);
+    if (lacks !== undefined) { stop(c, lacks, 'expectation_missing'); continue; }
     try { actions.push(await dispatchRecompose(state, c, g)); }
     catch (error) { stop(c, `重组任务没有生成：${error instanceof Error ? error.message : String(error)}`, 'record_task_not_made'); }
   }

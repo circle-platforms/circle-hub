@@ -12,6 +12,8 @@ export const STOPS = {
   record_unanswered: 'Hub 没有确认收到重组后的用例',
   record_unverified: 'Hub 收到的重组结果和本机保存的不一致',
   record_task_not_made: '给用例重组子代理的任务没有生成',
+  // What the program read of the case in the mind map stands behind it (`said`), with what its author has to add.
+  expectation_missing: '作者没有写预期结果',
   task_not_made: '给编写子代理的任务没有生成',
   no_session: '测试环境没有这条用例需要的分区或账号',
   plan_missing: '编写没有交出新的自动化用例',
@@ -54,7 +56,7 @@ export const auditOpen = (kind: StopKind | undefined): boolean => kind === 'audi
  * known of a case it did not judge. A state written before the kinds were recorded has no kind.
  */
 export const stopWords = (kind: StopKind | undefined, said?: string): string =>
-  (kind === undefined ? '编写或检查没有做完' : kind === 'writer_skipped' && said ? said : (kind === 'record_unjudged' || kind === 'hub_unjudged') && said ? `${STOPS[kind]}（Hub 的答复：${said}）` : STOPS[kind]);
+  (kind === undefined ? '编写或检查没有做完' : (kind === 'writer_skipped' || kind === 'expectation_missing') && said ? said : (kind === 'record_unjudged' || kind === 'hub_unjudged') && said ? `${STOPS[kind]}（Hub 的答复：${said}）` : STOPS[kind]);
 
 export const notAgainWords = (kind: NotAgain): string => (kind === 'not_sent' ? '测试执行没有发到设备' : stopWords(kind));
 

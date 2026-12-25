@@ -113,7 +113,7 @@ function noOutputNote(c: CaseView, sent: number, over: boolean): NotedEnd {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${reason}`,
     cause: `没有写成，没有测试执行：${reason}`,
     root_cause,
-    remedy: c.stop_kind === 'check_lacking' ? '执行器有了这项检查以后再编译这一条。' : `${over ? ALONE : AGAIN}${c.stopped === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
+    remedy: c.stop_kind === 'check_lacking' ? '执行器有了这项检查以后再编译这一条。' : c.stop_kind === 'expectation_missing' ? '作者在脑图里补上预期结果以后再编译这一条。' : `${over ? ALONE : AGAIN}${c.stopped === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
   } };
 }
 /**
