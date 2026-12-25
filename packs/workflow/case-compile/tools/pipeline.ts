@@ -3900,6 +3900,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const { along, audited } = tree ? { along: [] as CaseState[], audited: [] as CaseState[] } : await takeCarried(state, members, carriedBy, g, actions, passed, handedIn);
   if (tree && records) await takeRecordsAlong(state, records, new Map([...members.map((c) => [c, 'ready'] as const), ...handedIn.map((c) => [c, 'handed_in'] as const)]), stale, passed, trees, tree, g, actions);
   const taken = state.cases.filter((c) => c.after_record?.taken), plansTaken = taken.filter((c) => c.after_record?.plan).length;
+  // The plan of a record that is made again is kept as well, and is checked under the new one.
+  const plansKept = state.cases.filter((c) => c.after_record?.plan !== undefined && !c.after_record.taken).length;
   // Of the records the compile had, those that a recomposer makes again. The one of a case that stays out is not among them, whatever became of it (waitOutside).
   const anew = records ? [...records.accepted.keys(), ...records.drafts.keys()].filter((c) => c.stage !== 'excluded' && !c.after_record?.taken).length : 0;
   // The plans of records taken along are judged by the commands that follow, a part in each: there can be more of them than one command has time for.
@@ -3907,7 +3909,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const step = summary(state, actions), at = (...stages: Stage[]): number => state.cases.filter((c) => stages.includes(c.stage) && !c.after_record?.plan).length, toWrite = at('queued', 'recomposing', 'accepted', 'writing');
   const resting = state.cases.filter((c) => c.passed_before !== undefined).length, stillLacking = lacking.filter((c) => staysOut.has(c));
   return { ...step, ...brought('renewed', {
-    ...(opened.recompose ? { recompose: true, taken: taken.length, plans: plansTaken, recomposed_again: anew } : { ...(otherPack ? {} : { documents: await otherDocuments(open, opened.openFile) }), carried: along.length, audited_again: audited.length }), passed_before: tree ? resting : along.filter((c) => c.passed_before !== undefined).length, back: back.length,
+    ...(opened.recompose ? { recompose: true, taken: taken.length, plans: plansTaken, recomposed_again: anew, ...(plansKept ? { plans_kept: plansKept } : {}) } : { ...(otherPack ? {} : { documents: await otherDocuments(open, opened.openFile) }), carried: along.length, audited_again: audited.length }), passed_before: tree ? resting : along.filter((c) => c.passed_before !== undefined).length, back: back.length,
     corrected: some(corrected), checks_now: some(checkedNow), withdrawn: some([...withdrawn]), conflicts: some(conflictsNow), defects: some(defectsNow), runs_again: some([...goesOn, ...ranOnce.keys()].filter((c) => c.again !== undefined)), closing_stands: some([...[...ranOnce.keys()].filter((c) => c.not_again !== undefined), ...heldBack.filter((c) => staysOut.has(c))]), unsupported: some(refusedNow), ruled: some([...ruledOff.keys()]), lacking: some(stillLacking), to_write: toWrite, rewritten: toWrite ? again.size : 0,
   }) };
 }

@@ -154,7 +154,7 @@ const CAME = {
   same_documents: () => '测试环境的规则和配置只换了编号，内容没有变化，继续原来的编译',
   rebooked: () => '原来的测试环境预订已经到期或者释放，改用新的预订',
   renewed: (f) => (f.recompose
-    ? '手册、命令树或用例重组工作流已更新：' + (f.taken ?? 0) + ' 条用例沿用重组结果并重新检查，其中 ' + (f.plans ?? 0) + ' 条的自动化用例也沿用' + (f.recomposed_again ? '；' + f.recomposed_again + ' 条重新做用例重组' : '')
+    ? '手册、命令树或用例重组工作流已更新：' + (f.taken ?? 0) + ' 条用例沿用重组结果并重新检查，其中 ' + (f.plans ?? 0) + ' 条的自动化用例也沿用' + (f.recomposed_again ? '；' + f.recomposed_again + ' 条重新做用例重组' + (f.plans_kept ? '，其中 ' + f.plans_kept + ' 条写好的自动化用例留着，重组以后重新检查' : '') : '')
     : (f.documents ? '测试环境的' + (f.documents.map((slot) => DOCUMENTS[slot]).join('、') || '规则或配置') + '有了新版本：' : '编译工作流已更新：') + (f.carried ?? 0) + ' 条写好的自动化用例沿用' + (f.audited_again && f.audited_again === f.carried ? '，重新检查和审核' : '并重新检查' + (f.audited_again ? '，其中 ' + f.audited_again + ' 条重新审核' : '')))
     + (f.passed_before ? '；' + (f.recompose ? f.passed_before + ' 条以前' : f.passed_before === f.carried ? '以前都' : '其中 ' + f.passed_before + ' 条以前') + '已经通过，交付前再执行一次' : '') + (f.back ? '；以前停下或没有放进编译的 ' + f.back + ' 条重新加入' : '') + (f.corrected ? '，其中' + some(f.corrected) + ' 引用的手册原文已经改了' : '')
     + (f.checks_now ? '，其中' + some(f.checks_now) + ' 需要的检查执行器现在有了' : '') + (f.withdrawn ? '，其中' + some(f.withdrawn) + ' 您不再认定是设备的缺陷' : '') + (f.conflicts ? '；' + f.conflicts.n + ' 条用例和手册或规格书不一致，放弃（' + some(f.conflicts) + '）' : '')
@@ -503,7 +503,7 @@ async function writeLoop(g, told) {
   // The first command of a launch that finds the compile at this step takes up what the launch before left. Any other hands out what is to be done next.
   const HAND_OUT = '正在安排各条用例的下一步'
   const { unfinished, asked_again: asked } = g.pos.state.counts
-  now('write', (g.goesOn ? '正在从上次停下的地方继续：' : '正在安排各条用例的下一步：') + '还有 ' + unfinished + ' 条用例没有写完' + (g.goesOn && asked ? '，其中 ' + asked + ' 条的重组结果上次停下时还没有收到 Hub 的答复，正在重新确认' : ''))
+  now('write', (g.goesOn ? '正在从上次停下的地方继续：' : '正在安排各条用例的下一步：') + '还有 ' + unfinished + ' 条用例没有写完或检查完' + (g.goesOn && asked ? '，其中 ' + asked + ' 条的重组结果上次停下时还没有收到 Hub 的答复，正在重新确认' : ''))
   // What a renewal took along needs no subagent: the records go to the Hub and the plans through the checks, some in each command, beside the subagents. The name of a command says which case it begins with, of how
   // many (`along`, the most that this launch has seen left). After a command that brought nothing further (`tried`: what was left before it) there is another when a subagent has ended, or nobody is at work.
   const alongName = (left) => { g.along = Math.max(g.along, left); return ALONG + '（第 ' + (g.along - left + 1) + ' 条，共 ' + g.along + ' 条）' }

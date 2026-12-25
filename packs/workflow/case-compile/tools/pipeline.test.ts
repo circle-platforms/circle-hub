@@ -3925,7 +3925,7 @@ test('manuals published again: a record whose texts stand is handed in again wit
   assert.deepEqual(state.cases.map((row) => [row.stage, row.after_record?.plan]), [['accepted', 'ready'], ['queued', 'ready'], ['accepted', undefined], ['recomposing', 'ready'], ['accepted', undefined]]);
   assert.match(b.carry!, /It is in place as it was: .*\. The manual text behind these references is not the same any more: manual\/limits$/);
   assert.deepEqual([step.actions, step.running, step.queued, step.all_done, step.to_check], [[], [], 5, false, 4]);
-  assert.deepEqual([cameOf(step).recompose, cameOf(step).taken, cameOf(step).plans, cameOf(step).recomposed_again], [true, 4, 2, 1]);
+  assert.deepEqual([cameOf(step).recompose, cameOf(step).taken, cameOf(step).plans, cameOf(step).recomposed_again, cameOf(step).plans_kept], [true, 4, 2, 1, 1]);
 
   clock.now = 400;
   const went = await resume(state, g);
