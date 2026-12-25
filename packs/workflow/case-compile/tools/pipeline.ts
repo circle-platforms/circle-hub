@@ -73,7 +73,7 @@ import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as faile
 import { auditOpen, STOPS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause } from '../functions/root-cause.ts';
 import { countOf, failedAgain, nextOf, noteIn, type Count, type DeviceDefect } from '../functions/device-defect.ts';
-import { runsOf, type Run } from '../functions/plan-runs.ts';
+import { passedLast, runsOf, type Run } from '../functions/plan-runs.ts';
 import { leftOpen, openFor, witnessesOf } from '../functions/open-settings.ts';
 import { faultNote, faultSaid, keepFault, PLAN_FAULT_DIRECTORY, PLAN_FAULT_READER, PLAN_FAULT_SCHEMA, type PlanFault } from '../functions/plan-fault.ts';
 import { ANALYSIS_DIRECTORY, batchesOut, batchesToSend, BOOKING_PREFIX, COMPILE_DIRECTORIES, decidedOn, decidedSince, decisionsOn, handInCut, itemFileIn, howFar, inRun, judgedPlanRun, latestReturns, mergedBatches, mergesNotRun, namesOf, NOTES_DIRECTORY, PLANS_PREFIX, position, ROUND_PREFIXES, roundDirectories, roundDirectory, roundLimit, roundUnsentBatches, rowsOfRound, rulingGone, sentWorkbooks, SET_ASIDE_PREFIX, usedRounds, WHOLE_PLANS_DIRECTORY, wholeMerges, type HowFar } from '../functions/round-position.ts';
@@ -3426,19 +3426,19 @@ const lacksCheck = (c: CaseState): boolean => c.lacks !== undefined && (c.stage 
 
 /**
  * Of these cases, those that are out and whose plan runs once more as it is under this version, with the plan of that run: an analysis had laid the last failure on the device, and either nobody had asked it what shows the function at work, or it has all
- * three quotes and there was no way for its case to go. An earlier version had closed the case for want of another plan, or somebody by hand as a defect of the device: that closing alone can speak of a plan that is not the newest. What this version
- * closed as such a defect, with all three quotes, stays out. A case whose rounds were used up gets no writer behind that run (`spent`).
+ * three quotes and there was no way for its case to go. An earlier version had closed the case for want of another plan, or somebody by hand. Where a later plan had passed all the same, somebody had found that it goes around what the device fails
+ * at (five cases of a compile were closed so on 2026-12-25): it is the plan that failed that runs, and not the one that passed. What this version closed as a defect of the device, with all three quotes, stays out. A case whose rounds were used up gets no writer behind that run (`spent`).
  */
 async function runOnce(state: PipelineState, cases: readonly CaseState[]): Promise<Map<CaseState, { plan: string; again: NonNullable<CaseState['again']>; failed: FailedRun }>> {
   const out = new Map<CaseState, { plan: string; again: NonNullable<CaseState['again']>; failed: FailedRun }>();
   for (const c of cases) {
     const why = c.stage === 'excluded' && !c.next_round ? c.excluded : undefined, asDefect = leftAsDefect(why);
-    if (why === undefined || !asDefect && !leftUnsolved(why) || asDefect && c.device_defect?.in_force !== undefined) continue;
-    const last = await lastFailedRun(state, c), note = last?.notes === undefined || !last.newest && !asDefect ? undefined : await noteIn(c, last.notes);
+    if (why === undefined || !asDefect && c.gave_up === undefined && !leftUnsolved(why) || asDefect && c.device_defect?.in_force !== undefined) continue;
+    const last = await lastFailedRun(state, c), note = last?.notes === undefined || !last.newest && !asDefect && !await passedLast(state, c) ? undefined : await noteIn(c, last.notes);
     if (note?.attribution !== 'target_side' || note.defect_candidate?.in_force === null) continue;
     const kept = await planIn(dirname(last!.dir), c.plan.item, c.plan.index);
     if (kept === null) continue;
-    out.set(c, { plan: kept.file, failed: last!, again: { closed: { why, ...(c.device_defect ? { defect: c.device_defect } : {}), ...(c.gave_up === undefined ? {} : { gave_up: c.gave_up }) }, ...(usedRounds(c) >= MAX_ROUNDS ? { spent: leftUnsolved(why) ? why : roundsUsedUp(c, vocabLabel('verdict', 'fail')) } : {}) } });
+    out.set(c, { plan: kept.file, failed: last!, again: { closed: { why, ...(c.device_defect ? { defect: c.device_defect } : {}), ...(c.gave_up === undefined ? {} : { gave_up: c.gave_up }) }, ...(!asDefect ? { spent: why } : usedRounds(c) >= MAX_ROUNDS ? { spent: roundsUsedUp(c, vocabLabel('verdict', 'fail')) } : {}) } });
   }
   return out;
 }
@@ -3510,6 +3510,10 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (ranIn === undefined || (await inConflict(state, [c], new Map([[c.autoid, ranIn]]), last!.notes, g)).get(c) !== CLOSING.unsupported) continue;
     delete c.gave_up; c.excluded = CLOSING.unsupported; shownBefore.push(c); leftBefore.add(c); staysOut.add(c);
   }
+  // Somebody closed a case although it had passed the last time it ran: the plan goes around what the author asks for, or the user has decided that it does not count (seven cases of a compile on 2026-12-25). Nothing brings it back with that plan. The
+  // program closes a case so only where an audit has refused the plan.
+  const heldBack: CaseState[] = [];
+  for (const c of state.cases) if (c.stage === 'excluded' && c.gave_up !== undefined && !leftBefore.has(c) && !c.refused_pass && c.audit_note === undefined && !c.audit_rounds && !c.unwritten_rounds && !decidedOn(c, leftFor(c), card) && await passedLast(state, c)) { heldBack.push(c); leftBefore.add(c); staysOut.add(c); }
   // What ended with the round that is back stays out from here on, as a rework would have left it. What the runs show of the device is counted as there.
   const failedNow = said === null ? [] : state.cases.filter((c) => { const row = c.stage === 'ready' && (inRun(c) || c.failed_in !== undefined) && !ruledOff.has(c) ? said.get(c.autoid)?.row : undefined; return row !== undefined && failedRow(row, blamed); });
   const waitsNow = await toRuleOn(state, failedNow, said ?? new Map(), join(roundDirectory(state.plan_dir), NOTES_DIRECTORY), g);
@@ -3664,7 +3668,9 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     delete c.deferred_record;
     // What the devices said was said of the workbooks of the runs before: under the new run every case is verified again, what passed in the run for delivery (passed_before) and the rest with its rounds. That a plan has
     // passed stays known until then: it is shown to the writers of cases like it, and a plan sent through a second renewal is still one that passed.
+    const closed = staysOut.has(c) ? c.gave_up : undefined;
     newRounds(c);
+    if (closed !== undefined) c.gave_up = closed;
     delete c.next_round; delete c.passed_in; delete c.whole; delete c.passed_before; delete c.failed_in; delete c.hub_refused;
     if (c.stage !== 'excluded') { delete c.defect_ruled; delete c.device_defect; }
     if (passed.has(c) && c.stage === 'ready') c.device_passed = true; else delete c.device_passed;
@@ -3750,7 +3756,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   const resting = state.cases.filter((c) => c.passed_before !== undefined).length, stillLacking = lacking.filter((c) => staysOut.has(c));
   return { ...step, ...brought('renewed', {
     ...(opened.recompose ? { recompose: true, taken: taken.length, plans: plansTaken, recomposed_again: anew } : { ...(otherPack ? {} : { documents: await otherDocuments(open, opened.openFile) }), carried: along.length, audited_again: audited.length }), passed_before: tree ? resting : along.filter((c) => c.passed_before !== undefined).length, back: back.length,
-    corrected: some(corrected), checks_now: some(checkedNow), withdrawn: some([...withdrawn]), conflicts: some(conflictsNow), defects: some(defectsNow), runs_again: some([...goesOn, ...ranOnce.keys()].filter((c) => c.again !== undefined)), closing_stands: some([...ranOnce.keys()].filter((c) => c.not_again !== undefined)), unsupported: some(refusedNow), ruled: some([...ruledOff.keys()]), lacking: some(stillLacking), to_write: toWrite, rewritten: toWrite ? again.size : 0,
+    corrected: some(corrected), checks_now: some(checkedNow), withdrawn: some([...withdrawn]), conflicts: some(conflictsNow), defects: some(defectsNow), runs_again: some([...goesOn, ...ranOnce.keys()].filter((c) => c.again !== undefined)), closing_stands: some([...[...ranOnce.keys()].filter((c) => c.not_again !== undefined), ...heldBack.filter((c) => staysOut.has(c))]), unsupported: some(refusedNow), ruled: some([...ruledOff.keys()]), lacking: some(stillLacking), to_write: toWrite, rewritten: toWrite ? again.size : 0,
   }) };
 }
 

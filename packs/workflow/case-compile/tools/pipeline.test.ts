@@ -5230,6 +5230,24 @@ test('one that somebody closed by hand as a defect runs with the plan of the fai
   assert.deepEqual([byHand.b.stage, byHand.b.again, byHand.written().length], ['writing', undefined, 1]);
 });
 
+// 25344 on 2026-12-25: the later plans of five cases had gone around what the device failed at, and somebody closed the cases. A renewal brought them back with those plans, which would have passed again.
+test('a case that somebody closed although its later plan had passed comes back with the plan that failed, whatever the words of the closing are, and without a writer where its rounds are used up', async () => {
+  const words = '测试执行 3 轮未通过（最后一轮判定：未通过）；后来通过的那一份没有测到这一点', LATER: RanOnce = { sends: 'widget cache on', passes: true };
+  const one = await closedCase([OLD, OLD, LATER], words, { gave_up: words, device_rounds: 3 }), failed = readFileSync(join('round-2', 'plans-1', '01.json'), 'utf8');
+  assert.deepEqual([one.b.stage, one.b.again, one.planOf(), one.written(), one.step.runs_again], ['ready', { closed: { why: words, gave_up: words }, spent: words }, failed, [], someOf(1)]);
+  await one.back({});
+  assert.deepEqual([one.b.excluded, one.b.device_defect?.runs, one.b.device_defect?.failed, one.written()], [CLOSING.device_defect, 3, 3, []]);
+  const other = await closedCase([OLD, LATER], words, { gave_up: words, device_rounds: 3 });
+  await other.back({ attribution: 'producer_error', shows: 'state odd' });
+  assert.deepEqual([other.b.stage, other.b.excluded, other.b.gave_up, other.written()], ['excluded', words, words, []]);
+  // Two more of them: the user had decided that the plan does not count, and no failure was one of the device. There is no plan to run, and the closing stands through one renewal after the other.
+  const held = await closedCase([{ attribution: 'producer_error' }, LATER], words, { gave_up: words, device_rounds: 3 });
+  for (const step of [held.step, cameOf(await renew(held.state, writtenOpen(held.state), {}, gates(held.t.run)))]) assert.deepEqual([held.b.stage, held.b.excluded, held.b.gave_up, held.b.again, held.written(), step.runs_again, step.closing_stands], ['excluded', words, words, undefined, [], undefined, someOf(1)]);
+  await writeFile('scope.md', `# 使用者原话，由主会话记录\n\n## 用例 ${held.b.autoid}\n\n用户决定：再编写一次。\n`);
+  await renew(held.state, writtenOpen(held.state), {}, gates(held.t.run));
+  assert.notEqual(held.b.stage, 'excluded', 'a decision of the user brings it back');
+});
+
 // Read by the coordinator of 3.46.0 on 2026-12-25: the rounds in which the later plan had run counted as runs of the older one, and it was not sent again after two failures.
 test('the rounds in which a later plan ran are none of the runs of the older one: it is sent until its third failure ends the case', async () => {
   const LATER: RanOnce = { sends: 'widget cache on', passes: true }, { b, back, written } = await closedCase([OLD, ...Array<RanOnce>(5).fill(LATER)], BY_HAND, { device_rounds: 1 });

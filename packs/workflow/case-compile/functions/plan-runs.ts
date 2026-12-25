@@ -48,6 +48,11 @@ export async function passedRuns<C extends Case>(state: Rounds & Pick<StateView,
   }
   return found;
 }
+/** Whether a case passed the last time it ran, whatever its runs before said. */
+export async function passedLast(state: Rounds & Pick<StateView, 'whole_aside'>, c: Case): Promise<boolean> {
+  for (const round of (await roundsHere(state)).reverse()) { const row = (await rowsIn(round)).get(c.autoid); if (row && !state.whole_aside?.includes(String(row.index.run))) return (await runIn(round, c))?.passed === true; }
+  return false;
+}
 /** Whether the returns of a round have a row of a case, whatever that says. */
 export const ranIn = async (round: string, c: Pick<Case, 'autoid'>): Promise<boolean> => (await rowsIn(round)).has(c.autoid);
 /** How often this plan of a case went to the devices in the rounds behind this one, on the build that the compile is at, also where its run came to no verdict. */

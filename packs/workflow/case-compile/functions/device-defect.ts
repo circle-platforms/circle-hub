@@ -6,7 +6,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readNotesForModel, type CaseNote, type DefectCandidate } from './delivery.ts';
-import { printedLines, searchedText } from './failure-packet.ts';
+import { lineSaid, printedLines, searchedText } from './failure-packet.ts';
 import { cutRead, failuresOf, numbered, type Failure } from './last-round.ts';
 import { newestRun, ranIn, runsOf, sentSince, type Run } from './plan-runs.ts';
 import { NOTES_DIRECTORY, roundDirectories, type CaseView, type StateView } from './round-position.ts';
@@ -60,7 +60,7 @@ const WEEKDAY = /\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\b,?/g, MONTH = '(?:Jan|
 /** What changes in an output from run to run without saying anything of it: dates and times, how long something took, ids and ports. */
 const PASSING: readonly RegExp[] = [WEEKDAY, new RegExp(`\\b${MONTH}\\.? +\\d{1,2}\\b|\\b\\d{1,2}[ -]${MONTH}\\b`, 'g'), /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/g, /\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\b/g,
   /\b\d+(?:\.\d+)?\s?(?:ns|us|ms|msecs?|s|secs?|seconds?|mins?|minutes?)\b/gi, /\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b/gi, /\d{4,}/g];
-const lasting = (line: string): string => PASSING.reduce((text, one) => text.replace(one, '#'), line).replace(/\s+/g, ' ').trim();
+const lasting = (line: string): string => PASSING.reduce((text, one) => text.replace(one, '#'), lineSaid(line)).replace(/\s+/g, ' ').trim();
 /** Whether every line of a quote stands in an output, but for what changes from run to run. False where nothing of the quote can be compared. */
 export function standsIn(quote: string, output: readonly string[]): boolean {
   const lines = quote.split(/\r?\n/).map(lasting).filter((line) => /[\p{L}\p{N}]/u.test(line)), all = output.map(lasting).join('\n');
@@ -79,12 +79,14 @@ function failedAt(run: Run): Map<string, Failure> | null {
   return at.size ? at : null;
 }
 interface Seen { run: Run; note?: CaseNote; at: Map<string, Failure> | null }
+/** What an analysis quotes as the output is a part of a file. Of a log it can have what the runner wrote itself between the lines of the device: the command, and the result of the check. */
+const ofDevice = (quote: string): string => { const printed = printedLines('log.txt', quote); return quote.split(/\r\n|\n|\r/).filter((_, n) => printed[n]).join('\n'); };
 /** The checks that a finding speaks of: those of its run that were given the lines it quotes as the answer of the device, or all that failed where none was. */
-const checksOf = ({ run, at }: Seen, { actual }: Pick<DefectCandidate, 'actual'>): string[] => { const lines = run.log.split(/\r\n|\n|\r/), given = [...at!].filter(([, one]) => one.lines[0] !== undefined && standsIn(actual, searchedText(lines, one.lines[0]))); return (given.length ? given : [...at!]).map(([check]) => check); };
+const checksOf = ({ run, at }: Seen, { actual }: Pick<DefectCandidate, 'actual'>): string[] => { const lines = run.log.split(/\r\n|\n|\r/), given = [...at!].filter(([, one]) => one.lines[0] !== undefined && standsIn(ofDevice(actual), searchedText(lines, one.lines[0]))); return (given.length ? given : [...at!]).map(([check]) => check); };
 /** Whether a run failed as one with a finding did: the same check was given the same lines, and the device printed again what shows the function at work. */
 function failedSo({ run, at }: Seen, { actual, in_force }: DefectCandidate & { in_force: string }, checks: readonly string[]): boolean {
   const lines = run.log.split(/\r\n|\n|\r/), printed = printedLines('log.txt', run.log);
-  return checks.some((check) => { const one = at?.get(check); return one?.lines[0] !== undefined && standsIn(actual, searchedText(lines, one.lines[0])); }) && standsIn(in_force, lines.filter((_, n) => printed[n]));
+  return checks.some((check) => { const one = at?.get(check); return one?.lines[0] !== undefined && standsIn(ofDevice(actual), searchedText(lines, one.lines[0])); }) && standsIn(in_force, lines.filter((_, n) => printed[n]));
 }
 
 /**
