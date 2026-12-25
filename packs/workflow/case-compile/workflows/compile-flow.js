@@ -218,7 +218,7 @@ const TOLD = {
   judge_denied: ({ judge }) => [judge + ' 没有接受这次请求，写好的自动化用例都保留着', '请检查 ' + judge + ' 的密钥和证书设置'],
   model_silent: ({ n }) => ['模型服务没有回答（连续 ' + n + ' 个子代理）', '请等模型服务恢复'],
   case_silent: ({ about }) => [about + '没有得到回答，没有别的用例可以继续', LATER],
-  analyses_silent: ({ n }) => [n + ' 条用例的失败分析都没有得到回答', '请等模型服务恢复'],
+  analyses_silent: ({ n, what = '失败分析' }) => [n + ' 条用例的' + what + '都没有得到回答', '请等模型服务恢复'],
   unfinished: ({ n }) => [n + ' 条用例还没有检查完', LATER],
   nothing_yet: ({ n }) => ['还没有可以交付的用例，' + n + ' 条没有得到回答或者检查结论', LATER],
   merge_unfinished: ({ book }) => [book + '还没有提交完', null],
@@ -860,19 +860,23 @@ async function analyze(g, s, rows, meanwhile = false) {
 
 /**
  * Before a case ends as a defect of the device, one subagent is asked whether its plan has a fault of its own (functions/plan-fault.ts). It is told nothing of what the analyses found. The tool holds the lines that it quotes against the plan and the
- * outputs, and any answer is kept. Where none comes it is asked for once more, and after that the case ends without one, and the report says so.
+ * outputs, and any answer is kept. Where none comes it is asked for once more, and after that the case ends without one, and the report says so. That holds for a case. Where nobody was answered since the readers were sent, it is the model service, as with the
+ * analyses: the launch stops once for the round, and the next one asks again, for a case that has ended so is asked about no more. A case whose task cannot be made ends without an answer too.
  */
 async function askOfPlans(g, s) {
   if (!s.counts.runs_again && ![...s.returns.rows, ...(s.returns.so_far ?? [])].some((r) => r.failed)) return
-  const words = 'plan-fault --state ' + q(ctx.state), { cases } = await pipeline(words, '正在统计同一份自动化用例的执行结果')
+  const words = 'plan-fault --state ' + q(ctx.state), { cases, not_made = [] } = await pipeline(words, '正在统计同一份自动化用例的执行结果')
+  for (const row of not_made) over(casesOf([row]) + ' 的自动化用例没有复核成，复核的任务没有生成')
   if (!cases.length) return
   phase('失败分析', { total: SENT.失败分析 += cases.length })
   const waiting = [...cases], tell = () => now('step', '正在复核自动化用例本身有没有错：复核完 ' + done + ' 条，共 ' + cases.length + ' 条')
   let done = 0
+  const before = answered, silent = new Map()
   const one = async (row) => {
     let back = ''
     for (let tries = 0; tries < 2; tries++) {
-      const { value } = await invokeAgent(row.prompt + back + '\n\n' + HAND_BACK, { agentType: row.subagent_type, label: named('正在复核 ' + row.k + ' 号自动化用例', row.autoid), phase: '失败分析', schema: row.schema })
+      const { value, refused } = await invokeAgent(row.prompt + back + '\n\n' + HAND_BACK, { agentType: row.subagent_type, label: named('正在复核 ' + row.k + ' 号自动化用例', row.autoid), phase: '失败分析', schema: row.schema })
+      if (value === null || value === undefined) silent.set(row, refused ?? 'Whoever was to read the plan of the case ' + row.autoid + ' handed back no result.')
       if (value === null || typeof value !== 'object') continue
       const kept = await pipeline(words + ' --case ' + q(row.k) + ' --result ' + base64(JSON.stringify(value)) + (tries ? ' --last yes' : ''), '正在保存 ' + row.k + ' 号的复核结果')
       // It names a fault, and nothing that it quotes is there: it is asked for once more, with what was not found.
@@ -887,6 +891,12 @@ async function askOfPlans(g, s) {
   await Promise.all(Array.from({ length: Math.max(1, Math.min(Number(s.width) || 1, cases.length)) }, async () => {
     for (let row = waiting.shift(); row !== undefined; row = waiting.shift()) { try { await one(row) } catch (error) { over(casesOf([row]) + ' 的自动化用例没有复核成' + why(error)) } if (++done < cases.length) tell() }
   }))
+  const key = idemKey(s.round_dir, 'plans_unanswered', 'all'), [said] = silent.values()
+  if (silent.size > (answered ? 1 : 0) && answered === before && !Object.hasOwn(g.cp.idempotency, key)) {
+    g.cp.idempotency[key] = String(silent.size)
+    await saveCheckpoint(g.cp); g.dirty = false
+    throw silent.size > 1 ? stopOf('analyses_silent', { facts: { n: silent.size, what: '自动化用例复核' }, detail: clip(said, 800) }) : stopOf('case_silent', { facts: { about: casesOf([...silent.keys()]) + ' 的自动化用例复核' }, detail: clip(said, 800) })
+  }
 }
 
 // The open record names the booking of the launch that opened the compile, or the one its first round goes on under (rebook). A later launch in the same work folder carries on from that state and may be given

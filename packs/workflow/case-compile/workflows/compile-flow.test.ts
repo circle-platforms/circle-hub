@@ -2790,6 +2790,26 @@ test('whoever finds a fault in the plan before the case ends sends it to a write
   assert.deepEqual([ended.status, caseOf(1).excluded, (caseOf(1) as { device_defect?: { not_read?: true } }).device_defect?.not_read, sentFor(silent, '复核'), workbooks(silent)], ['done', CLOSING.device_defect, true, 2, ['012', '1', '1', '02']], String(ended.reason ?? ''));
 });
 
+// Both from the fourth review of 3.46.0 (2026-12-25).
+test('where the service answers nobody at the last question the launch stops once for the round, and the next one asks again', async () => {
+  let launch = 1;
+  const asked: number[] = [], w = await atPlace(() => true, { reader: () => { asked.push(launch); return launch < 3 ? null : { step: null, lines: [], why: 'synthetic', root_cause: '' }; }, intercept: (tool, argv) => (launch === 1 && tool === 'pipeline.ts' && argv[0] === 'plan-fault' && w.deviceRuns.n > 2 ? Promise.reject(new Error('合成：客户端停下了')) : undefined) });
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  launch = 2;
+  const stopped = await w.run(startArgs());
+  assert.deepEqual([stopped.status, stopped.kind, /自动化用例复核没有得到回答/.test(String(stopped.reason)), caseOf(1).stage], ['stopped', 'case_silent', true, 'ready'], String(stopped.reason));
+  launch = 3;
+  const done = await w.run(startArgs());
+  assert.deepEqual([done.status, caseOf(1).excluded, (caseOf(1) as { device_defect?: { not_read?: true } }).device_defect?.not_read, asked], ['done', CLOSING.device_defect, undefined, [2, 2, 3]], String(done.reason ?? ''));
+});
+
+test('a plan that runs again as it is does so still where the Hub gave no judgement of one of its merges and the case had to wait', async () => {
+  let left = 2;
+  const w = await atPlace((nth) => nth === 1, { unjudged: ({ cases, stage }) => (stage === 'merge' && cases.length === 1 && cases[0] === autoidOf(1) && left-- > 0 ? cases : undefined) }), done = await w.run(startArgs());
+  assert.deepEqual([done.status, caseOf(1).stage, sentFor(w, '编写'), left < 0], ['done', 'ready', 1, true], String(done.reason ?? ''));
+  assert.equal([...w.merges.values()].filter((merge) => merge.cases.includes(autoidOf(1))).length >= 6, true, 'four passes behind the failure and the run for delivery, as without the wait: ' + workbooks(w).join(' '));
+});
+
 test('a launch that ends at any command behind the first failure is followed by one that comes to the same end, with one writer and one analysis in all', async () => {
   const ends: string[] = [];
   for (let at = 1; ends.at(-1) !== 'assemble-delivery.ts'; at++) {

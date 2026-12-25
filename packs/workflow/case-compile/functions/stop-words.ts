@@ -34,6 +34,8 @@ export const STOPS = {
   check_lacking: '执行器没有预期结果需要的检查，有了以后再编译这一条',
 } as const;
 export type StopKind = keyof typeof STOPS;
+/** What kept the plan of a case that was closed before from running again: a stop, or that its workbook did not reach the devices. */
+export type NotAgain = StopKind | 'not_sent';
 /**
  * Stops that say nothing of the case: whoever was to judge it gave no judgement. The Hub took what was handed in, twice, and came to none, or never answered for a record; the call of its
  * subagent brought no answer; or the audit of a plan was not made, or left no verdict that can be used, from a second auditor either. Only a judgement that was made ends a case, so this one waits: what was
@@ -53,6 +55,8 @@ export const auditOpen = (kind: StopKind | undefined): boolean => kind === 'audi
  */
 export const stopWords = (kind: StopKind | undefined, said?: string): string =>
   (kind === undefined ? '编写或检查没有做完' : kind === 'writer_skipped' && said ? said : (kind === 'record_unjudged' || kind === 'hub_unjudged') && said ? `${STOPS[kind]}（Hub 的答复：${said}）` : STOPS[kind]);
+
+export const notAgainWords = (kind: NotAgain): string => (kind === 'not_sent' ? '测试执行没有发到设备' : stopWords(kind));
 
 /**
  * A case that is left out, as a position, the result of a launch and the index of the scopes hold it: the reason people are told, and what the tool, the Hub or the model said where one stopped the case.

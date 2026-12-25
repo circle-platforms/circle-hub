@@ -7,7 +7,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { CLOSING, countsSaid, defectWritten, leftUnsolved, MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, listLines, defectRunsSaid, ranJob, reachedNoDevice, readNotes, rootCause, isUnproven, unjudged, unpassedRow, type CaseOutcome, type Notes, type RootCause, type Unpassed } from './delivery.ts';
 import { HOST_READS_DIRECTORY, readFileName, READS_DIRECTORY } from './device-read-lines.ts';
-import { leftOut, WAITS, type LeftOut, type StopKind } from './stop-words.ts';
+import { leftOut, WAITS, type LeftOut, type NotAgain, type StopKind } from './stop-words.ts';
 import { ATTRIBUTION_CAUSE, CLOSED_CAUSE, readableSentence } from './root-cause.ts';
 import { deviceDefectRulings, extractScopeUserRulings } from './scope.ts';
 import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
@@ -81,7 +81,7 @@ export interface CaseView {
   /** What its runs showed of the device where it is out for that (CLOSING.device_defect; functions/device-defect.ts). `again`: its plan runs again as it is, because the analysis of a failed run laid that on the device. A pass alone does not end it. */
   device_defect?: DeviceDefect; again?: object;
   /** What kept the plan of a case that was closed before from running again (tools/pipeline.ts, renew). */
-  not_again?: StopKind;
+  not_again?: NotAgain;
   /** The user's decisions on the case, from scope.md, that the last subagent sent to recompose or write it was told. */
   told?: string[];
 }

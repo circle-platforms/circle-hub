@@ -18,7 +18,7 @@ import { deliveryEvidence, didNotPass, everRan, lastExecuted, passedTogether, ty
 import { DELIVERY_PREFIX, NOTES_DIRECTORY, deliveredRoundDirectories, roundDirectories, roundReturns, roundRows, rowsOfRound, rulingGone, sentWorkbooks, usedRounds, type CaseView, type StateView } from '../functions/round-position.ts';
 import { asTheyRan, passVolumeOf } from '../functions/put-together.ts';
 import { whyDelivered } from '../functions/whole-run.ts';
-import { COMPILE_FAULTS, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
+import { COMPILE_FAULTS, notAgainWords, stopWords, WAITS, type StopKind } from '../functions/stop-words.ts';
 import { RECORDED_CAUSE, stopCause, stopJudged } from '../functions/root-cause.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { deviceQuoteMatches, quotesSpecification } from '../functions/generated/skills/failure-attribution/attribution/index.ts';
@@ -29,7 +29,7 @@ import { fetchLate } from '../functions/refresh-late.ts';
 import { recompositionRecordOf, type RunLate } from '../functions/late.ts';
 import { readBatchRuns } from '../functions/batch-runs.ts';
 import { keptBooks, passShowsNothing } from '../functions/device-runs.ts';
-import { analysisOf, countOf, failedBefore as failedBeforeOf } from '../functions/device-defect.ts';
+import { analysisOf, countOf, failedBefore as failedBeforeOf, nextOf as comesNext } from '../functions/device-defect.ts';
 import { openAtEnd } from '../functions/open-settings.ts';
 import { faultNote, faultSaid } from '../functions/plan-fault.ts';
 import { laterReads, type LaterRead } from '../functions/repeat-log.ts';
@@ -700,16 +700,18 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const setAside = dispatches.filter((d) => state?.whole_aside?.includes(d.run));
     // Every plan that passes has passed by now. Of a case that ended without a solution though an analysis laid its failure on the device, the report says whether passed plans of its kind make settings that its own does not (functions/open-settings.ts).
     // Which ones is written into no file: the last reply has them (pipeline.ts left-open).
-    const other: NonNullable<ReportInput['other_settings']> = {}, counted: NonNullable<ReportInput['counted']> = {}, notAgain: NonNullable<ReportInput['not_again']> = {};
+    const other: NonNullable<ReportInput['other_settings']> = {}, counted: NonNullable<ReportInput['counted']> = {}, notAgain: NonNullable<ReportInput['not_again']> = {}, unsettled: string[] = [];
     for (const [c, open] of state ? await openAtEnd(state) : []) if (open?.length !== 0) other[c.autoid] = open === null ? null : true;
     for (const c of state?.cases ?? []) if (c.stage === 'excluded') {
-      if (c.not_again !== undefined) notAgain[c.autoid] = stopWords(c.not_again);
-      const count = leftUnsolved(c.excluded) ? await countOf(state!, c) : undefined;
+      if (c.not_again !== undefined) notAgain[c.autoid] = notAgainWords(c.not_again);
+      const shown = leftAsDefect(c.excluded) ? undefined : await countOf(state!, c), count = leftUnsolved(c.excluded) ? shown : undefined;
+      // It is out for another reason, and the runs of its last plan have not settled what an analysis laid on the device: a single pass is no pass there either.
+      if (leftUnsolved(c.excluded) || c.again !== undefined || shown && comesNext(shown) !== 'passed') unsettled.push(c.autoid);
       if (count) counted[c.autoid] = { runs: count.defect.runs, failed: count.defect.failed, ...(count.defect.runs_in_all === undefined ? {} : { runs_in_all: count.defect.runs_in_all }), complete: count.complete };
     }
     // What the compile ended as a defect of the device, with what its runs showed (functions/device-defect.ts).
     const defects = Object.fromEntries((state?.cases ?? []).flatMap((c) => (c.stage === 'excluded' && leftAsDefect(c.excluded) ? [[c.autoid, c.device_defect ?? null] as const] : [])));
-    const assembly = assemble(inScope, dispatches.filter((d) => !setAside.includes(d)), { combineDisjointPasses, ended: new Set([...Object.keys(defects), ...(state?.cases ?? []).flatMap((c) => (c.stage === 'excluded' && leftUnsolved(c.excluded) ? [c.autoid] : []))]) });
+    const assembly = assemble(inScope, dispatches.filter((d) => !setAside.includes(d)), { combineDisjointPasses, ended: new Set([...Object.keys(defects), ...unsettled]) });
     const undelivered = assembly.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const deliveredIds = assembly.cases.filter((c) => c.status === 'accepted').map((c) => c.autoid);
     const made = notesValue ? null : await finalNotes({

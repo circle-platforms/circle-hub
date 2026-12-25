@@ -5250,8 +5250,24 @@ test('a closing by hand stands with its words where the new run shows too little
   for (const [runs, stage] of [[[OLD], 'ready'], [[OLD, OLD], 'excluded']] as Array<[RanOnce[], string]>) {
     const { b, back, written } = await closedCase(runs, BY_HAND, { device_rounds: 1 });
     for (let n = 1; b.again !== undefined && n < 9; n++) await back({ passes: true });
-    assert.deepEqual([b.stage, b.excluded, b.device_defect?.runs, b.device_defect?.failed, written()], stage === 'ready' ? ['ready', undefined, undefined, undefined, []] : ['excluded', BY_HAND, 5, 2, []]);
+    assert.deepEqual([b.stage, b.excluded, b.device_defect?.runs, b.device_defect?.failed, written()], stage === 'ready' ? ['ready', undefined, undefined, undefined, []] : ['excluded', BY_HAND, 6, 2, []]);
   }
+});
+
+// From the fourth review of 3.46.0 (2026-12-25): the test environment was taken, and a defect that somebody had closed with its evidence was out as one whose run had not been sent.
+test('the closing that a case had before an update stands where its extra run is not sent, or its plan gets no judgement, and the state says what kept it from running', async () => {
+  const device_defect = { expected: '合成', actual: '合成', repro: '合成', runs: 10, failed: 3, returns: 'returns-1', plan: 'plans-1/01.json' };
+  for (const [closing, more] of [[BY_HAND, { device_defect }], [CLOSED, { gave_up: CLOSED, device_rounds: 3 }]] as const) {
+    const { b, state, t, written } = await closedCase([OLD], closing, structuredClone(more)), others = state.cases.filter((c) => c !== b), round = dirname(state.plan_dir);
+    const back = await comesBack(state, others.map((c): [CaseState, RanOnce] => { c.prior ??= []; return [c, { passes: true }]; }));
+    await put(join(round, 'returns-1-b2', 'index.json'), { schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', ended: 'done', missing_facts: [{ fact: '合成：测试环境正被占用' }], rows: [] }] });
+    await rework(state, { ...back[0], batches: [{ batch: 1, cases: others.map((c) => c.autoid) }, { batch: 2, cases: [b.autoid] }] }, back[1], back[2], gates(t.run));
+    assert.deepEqual([b.stage, b.excluded, b.not_again, b.again, b.device_defect, written()], ['excluded', closing === CLOSED ? usedUp(CLOSED) : closing, 'not_sent', undefined, 'device_defect' in more ? device_defect : undefined, []]);
+  }
+  const held = await closedCase([OLD], BY_HAND, { device_rounds: 3 });
+  Object.assign(held.b, { stage: 'stopped', stopped: '合成：没有判断', stop_kind: 'hub_unjudged' });
+  await reopen(held.state, writtenOpen(held.state), undefined, gates(held.t.run));
+  assert.deepEqual([held.b.stage, held.b.excluded, held.b.not_again, held.b.stop_kind], ['excluded', BY_HAND, 'hub_unjudged', undefined]);
 });
 
 test('what somebody closed as a defect with its rounds used up is run again for what that shows, and stays as he closed it where the runs do not settle it, with their number and without a writer', async () => {
@@ -5363,6 +5379,15 @@ test('a renewal for documents that say the same leaves a plan that runs again as
   await bound(state.plan_dir);
   const step = await renew(state, writtenOpen(state), { documents: true }, gates(same));
   assert.deepEqual([step.kept, b.stage, b.again, state.plan_history!.length], [true, 'ready', {}, 1]);
+});
+
+// From the fourth review of 3.46.0 (2026-12-25): the task of one case could not be made, and no start of the compile came past it.
+test('a case whose last question cannot be put ends as one that nobody has read, and is told apart', async () => {
+  const { state, t, b, play } = await found([{}, {}, {}]), notMade: Array<{ k: string; autoid: string; title: string; why: string }> = [];
+  const run: RunTool = async (skill, tool, args, stdin) => (tool === 'task-brief.ts' && args.includes('plan-fault') ? { code: 64, stdout: '', stderr: '合成：任务不能生成' } : t.run(skill, tool, args, stdin));
+  assert.deepEqual([(await askPlanFaults(state, run, notMade)).length, notMade.map(({ k, why }) => [k, why.includes('合成：任务不能生成')])], [0, [['01', true]]]);
+  await play();
+  assert.deepEqual([b.excluded, b.device_defect?.not_read], [CLOSING.device_defect, true]);
 });
 
 /** One case alone in its compile, with these runs of it on record. `now`: a writer hands in another plan. */
