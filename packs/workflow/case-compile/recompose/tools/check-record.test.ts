@@ -634,7 +634,7 @@ test('a new record has a row for each line that the author wrote for a branch, e
     }
     // A place alone is refused: who audits the plan would get nothing, and the recomposer has the sentence before him.
     const placed = await check({ branch_conditions: [{ ...rows[0], source_refs: [entry.reference] }, { ...rows[1], replaced_by: a1, source_refs: [entry.reference] }, rows[2]] });
-    assert.deepEqual(placed.problems.map(({ at, code, message }: Row) => [at, code, message]), [0, 1].map((n) => [`branch_conditions[${n}].quote`, 'recompose.quote_not_verbatim', `branch_conditions[${n}].quote: quote is missing; source_refs stand beside a sentence of one of these places, word for word`]));
+    assert.deepEqual(placed.problems.map(({ at, code, message }: Row) => [at, code, message]), [0, 1].map((n) => [`branch_conditions[${n}].quote`, 'recompose.quote_not_verbatim', `branch_conditions[${n}].quote: quote is missing; beside source_refs it takes a sentence of one of these places, word for word`]));
     assert.deepEqual(placed.notes.map((row: Row) => row.at), ['branch_conditions[2]'], 'what is refused is not noted besides');
 
     // One that leaves the list out: the caller of the check says whether it is new.
