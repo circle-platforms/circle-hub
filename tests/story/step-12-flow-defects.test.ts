@@ -60,13 +60,13 @@ test('S12 the last question before a case ends as a defect finds a fault of its 
   assert.deepEqual([run.result.status, accepted(run), run.submissions, given(run, id)], ['done', 2, [2, 1, 1, 1, 2], ['重组', '编写', '审计', '失败分析', '复核', '编写', '审计']], JSON.stringify(run.result));
   const { k } = caseIn(run, id), folder = (name: string): string => join(run.folder, 'tasks', name), asked = readdirSync(folder('plan-fault')), task = readFileSync(join(folder('plan-fault'), asked[0]!), 'utf8');
   // Whoever is asked has the three runs of the plan and the output, and nothing of the analysis. The writer behind him has his answer as what is said of the last run.
-  assert.deepEqual([asked.length, task.includes('This plan ran 3 times on this build, unchanged: it passed 0 times and failed 3 times.'), task.includes('synthetic interval was not applied on pool-a ' + id), /设备收下了|target_side|defect/.test(task)], [1, true, true, false], task);
+  assert.deepEqual([asked.length, task.includes('This plan ran 3 times on this build, unchanged: it passed 0 times and failed 3 times.'), task.includes('synthetic interval was not applied on pool-a ' + id), /设备收下了|target_side|defect/.test(task.replace(/\/[^\s`]+/g, ''))], [1, true, true, false], task);
   const written = readdirSync(folder('write')).filter((name) => name.startsWith(`${k}-`)).sort().map((name) => readFileSync(join(folder('write'), name), 'utf8')).at(-1)!;
   const said = written.slice(written.indexOf('What an analysis says of this run.'), written.indexOf('\n## Earlier rounds'));
   assert.deepEqual([said.includes('names step 1: that step is wrong, or one is missing before it.'), said.includes('- Cause: The interval that the component had before is still set when step 1 sends the new one.'), /It proposes|间隔写进去以后没有生效/.test(said)], [true, true, false], written);
 });
 
-test('S12 two cases that an older version had closed as defects without the lines that show the function at work run again with the plan that failed under the next pack: one is closed again with all that a defect has, the other passes and is delivered', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
+test('S12 two cases that an older version had closed as defects without the lines that show the function at work run again with the plan that failed under the next pack: one is closed again with all that a defect has, the other passes now, and for its three failures the words of the person who closed it stand', { skip: COMPILE_SKIP, timeout: 1_500_000 }, async () => {
   const cases = standardCases(autoids(3)), [still, gone] = [cases[0]!.autoid!, cases[1]!.autoid!];
   const first = await runCompileFlow(bed, { cases, fail: [{ batch: 1, at: 0, rounds: 9 }, { batch: 1, at: 1, rounds: 9 }], defect: { [still]: 'fails', [gone]: 'fails' } });
   assert.deepEqual([first.result.status, accepted(first), first.submissions], ['done', 1, [3, 2, 2, 1]], JSON.stringify(first.result));
@@ -82,7 +82,10 @@ test('S12 two cases that an older version had closed as defects without the line
 
   await bed.newerPack();
   const next = await runCompileFlow(bed, { cases, folder: first.folder, fail: [{ batch: 1, at: 0, rounds: 9 }], defect: { [still]: 'fails', [gone]: 'fails' } });
-  assert.deepEqual([next.result.status, accepted(next), writers(next, still) + writers(next, gone), given(next, still)], ['done', 2, 0, ['审计', '失败分析', '复核']], JSON.stringify(next.result));
-  assert.deepEqual([caseIn(next, still).excluded, rowOf(next, still).device_defect.in_force, counted(next, still), rowOf(next, gone).status], [CLOSING.device_defect, FIELDS(still).in_force, { runs: 4, failed: 4, not_read: undefined }, 'accepted'], JSON.stringify(rowOf(next, still)));
-  assert.match(report(next), new RegExp(`${gone}：同一份自动化用例在这个构建上执行了 \\d 次，其中 3 次在这一处没有通过`));
+  assert.deepEqual([next.result.status, accepted(next), writers(next, still) + writers(next, gone), given(next, still)], ['done', 1, 0, ['审计', '失败分析', '复核']], JSON.stringify(next.result));
+  assert.deepEqual([caseIn(next, still).excluded, rowOf(next, still).device_defect.in_force, counted(next, still)], [CLOSING.device_defect, FIELDS(still).in_force, { runs: 4, failed: 4, not_read: undefined }], JSON.stringify(rowOf(next, still)));
+  // A device that did it three times does it sometimes: passes behind them take nothing from what somebody has found.
+  const { runs, failed } = rowOf(next, gone).device_defect;
+  assert.deepEqual([caseIn(next, gone).excluded, rowOf(next, gone).status, failed, runs > 3], [`${CLOSING.device_defect}：组件没有按间隔检查。`, 'failed', 3, true], JSON.stringify(rowOf(next, gone)));
+  assert.ok(report(next).includes('- 原因：组件没有按间隔检查。（这个结论是手工写入编译记录的）') && report(next).includes(`执行了 ${runs} 次，其中 3 次在这一处没有通过，设备不是每次都这样。`), report(next));
 });
