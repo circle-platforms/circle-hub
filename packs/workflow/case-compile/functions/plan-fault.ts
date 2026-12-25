@@ -11,7 +11,7 @@ import { ownWordsOf } from './own-words.ts';
 import type { Run } from './plan-runs.ts';
 import { NO_PROPOSAL, parsePriorPlanSnapshot } from './rework-history.ts';
 import type { SubagentRoleSpec } from './subagent-roles.ts';
-import { clip, isRecord } from './text.ts';
+import { clip, isRecord, namesNone } from './text.ts';
 import { replaceFile } from './whole-file.ts';
 
 /** The folder of a case that keeps the answers, and what its next writer is given of one that names a fault. */
@@ -56,8 +56,8 @@ export const PLAN_FAULT_SCHEMA = {
 } as const;
 
 /**
- * An answer. `work`: the plan it is about, by what that sends and checks (same-plan.ts). `step`: the step at fault by its name, with the lines that show it; without one the plan has none. `named`: the answer named that step, and nothing that it
- * quotes was found, the second time too. It counts for nothing then, and the report says so.
+ * An answer. `work`: the plan it is about, by what that sends and checks (same-plan.ts). `step`: the step at fault by its name, with the lines that show it; without one the plan has none. `named`: the answer named that step of the plan, and nothing that
+ * it quotes was found, the second time too. It counts for nothing then, and the report says so. An answer that names no step of the plan names no fault.
  */
 export interface PlanFault { work: string; step?: string; lines?: string[]; why?: string; root_cause?: string; named?: string }
 type Case = { k: string; plan: { index: string } };
@@ -81,12 +81,12 @@ const unescaped = (text: string): string => text.replaceAll('\\"', '"').replaceA
  * stands there; `author`: what the author wrote. An answer that names a step which the plan has not, or quotes nothing that is found, is not kept but for the last one that is asked for: `unfound` says what was not found.
  */
 export async function keepFault(c: Case, answer: unknown, { runs, outputs, shown = '', author, last = true }: { runs: readonly Run[]; outputs: readonly string[]; shown?: string; author: readonly string[]; last?: boolean }): Promise<PlanFault | { unfound: string }> {
-  const { steps, plan, work } = runs.at(-1)!, sent: unknown = JSON.parse(await readFile(plan, 'utf8')), said = isRecord(answer) ? answer : {}, text = (key: string): string => (typeof said[key] === 'string' ? said[key].trim() : '');
-  const name = (text('step').replace(/^step\s+/i, '').split(/\s+/)[0] ?? '').replace(/[:,]+$/, ''), step = steps.find((one) => name !== '' && (one.own ?? one.name) === name);
+  const { steps, plan, work } = runs.at(-1)!, sent: unknown = JSON.parse(await readFile(plan, 'utf8')), said = isRecord(answer) ? answer : {}, text = (key: string): string => (typeof said[key] === 'string' ? said[key].trim() : ''), given = namesNone(text('step')) ? '' : text('step');
+  const name = (given.replace(/^step\s+/i, '').split(/\s+/)[0] ?? '').replace(/[:,]+$/, ''), step = steps.find((one) => name !== '' && (one.own ?? one.name) === name);
   const all = [...strings(sent), JSON.stringify(sent), ...(parsePriorPlanSnapshot(sent, new Set(), 'the plan that ran').texts ?? []).map((one) => one.text), ...steps.flatMap((one) => [one.line, ...one.checks.map(saysOf)]), ...outputs, shown].map(oneLine);
   const quoted = (Array.isArray(said.lines) ? said.lines : []).filter((line): line is string => typeof line === 'string'), lines = quoted.filter((line) => { const { text: own, check } = bare(line), whole = oneLine(line.trim().replace(/^`+|`+$/g, '')); return [...(check || own.length > 3 ? [own, unescaped(own)] : []), ...(whole.length > 3 ? [whole] : [])].some((form) => all.some((one) => one.includes(form))); });
-  const named = text('step') !== '' && !(step && lines.length) ? step?.own ?? step?.name ?? clip(text('step'), 40) : undefined;
-  if (named !== undefined && !last) return { unfound: step ? `none of the lines that it quotes stands in the plan or in an output of its runs: ${clip(JSON.stringify(quoted), 1200)}` : `the plan has no step with the name ${JSON.stringify(clip(text('step'), 200))}` };
+  const named = step && !lines.length ? step.own ?? step.name : undefined;
+  if (given !== '' && !(step && lines.length) && !last) return { unfound: step ? `none of the lines that it quotes stands in the plan or in an output of its runs: ${clip(JSON.stringify(quoted), 1200)}` : `the plan has no step with the name ${JSON.stringify(clip(text('step'), 200))}` };
   // The user reads the sentence in the report, and a word of the compile's own workings says nothing there.
   const sentence = text('root_cause'), readable = /\p{Script=Han}/u.test(sentence) && !ownWordsOf(sentence, author).length;
   const fault: PlanFault = { work: digest(work), ...(step && lines.length ? { step: step.own ?? step.name, lines, why: text('why'), root_cause: readable ? sentence : UNSAID } : { why: text('why'), ...(named === undefined ? {} : { named }) }) };

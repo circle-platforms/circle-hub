@@ -2224,11 +2224,30 @@ test('finalNotes says what kept a case from a result where no analysis does: wha
     await back(join('rework-1', 'returns-1'), [{ item: CASES[2]!, verdict: 'fail', log: 'log.txt' }]); await writeFile(join('rework-1', 'returns-1', 'log.txt'), '合成输出');
     await plan('.', 2, 'x'); await plan('rework-1', 2, 'x');
     const made = await finalNotes({ state: 'pipeline.json', returns: join('rework-1', 'returns-1') }), fault = { by: 'program', compile_fault: true };
-    assert.deepEqual(CASES.map((autoid) => [made.notes.cases[autoid!]!.root_cause, made.ended[autoid!]]), [['执行器没有交回设备输出。', fault], ['执行器没有把这条用例发到设备。', fault], [undefined, undefined], ['测试环境没有准备好，用例没有执行。', { by: 'program' }]]);
+    assert.deepEqual(CASES.map((autoid) => [made.notes.cases[autoid!]!.root_cause, made.ended[autoid!]]), [['执行器没有交回设备输出。', fault], [RECORDED_CAUSE.not_sent, fault], [undefined, undefined], ['测试环境没有准备好，用例没有执行。', { by: 'program' }]]);
     assert.deepEqual(made.passed_too, { [CASES[2]!]: { failed: join('rework-1', 'returns-1'), passed: 'returns-1', log: join('returns-1', 'log.txt') } }, 'the plan it failed with had passed in the round before');
   } finally {
     process.chdir(cwd);
   }
+});
+
+test('three runs whose commands the executor refused are told with what it wrote and with the analysis of such a run; a run that read the output of other commands counts as one without a result', async () => {
+  const cwd = process.cwd(); process.chdir(await mkdtemp(join(tmpdir(), 'cc-final-notes-refused-')));
+  try {
+    const gave_up = '自动化用例里有执行器不执行的命令，3 次都没有得到这条用例的结果', c = (n: number, extra: Record<string, unknown>) => ({ k: '0' + n, autoid: CASES[n]!, title: `合成用例 0${n}`, plan: { index: '0' + n, item: 'doc:0' + n }, stage: 'excluded', attempts: { recompose: 1, write: 1 }, ...extra });
+    await writeFile('open-compile.json', '{}');
+    await writeFile('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', plan_run: PLAN1, plan_dir: 'plan-run', open: 'open-compile.json', cases: [c(0, { gave_up, excluded: gave_up, unsent_rounds: 3 }), c(1, { gave_up, excluded: gave_up, unsent_rounds: 3 }), c(2, { gave_up: 'x', excluded: 'x', misread_rounds: 3 })] }));
+    await mkdir(join('returns-1'), { recursive: true }); await mkdir('notes', { recursive: true });
+    const sent = { progress: [{ command_sha256: 'a', sent_sha256: 'b' }] };
+    await writeFile(join('returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows: [0, 1].map((n) => ({ item: CASES[n], verdict: 'inconc', execution_contexts: sent, sessions: { 'diag-35.txt': 'diag.txt' } })).concat([{ item: CASES[2], verdict: 'fail', misread: ['host0: ls'] } as never]) }] }));
+    await writeFile(join('returns-1', 'diag.txt'), 'row=35\nunpaired_material: certificate without its key\n');
+    await writeFile(join('notes', '00.json'), JSON.stringify({ cases: { [CASES[0]!]: { judged: '合成分析', cause: '合成', root_cause: '先导入了证书，后导入私钥。', remedy: '合成的改法', attribution: 'producer_error', round: 1 } } }));
+    const made = await finalNotes({ state: 'pipeline.json', returns: 'returns-1' }), of = (n: number) => made.notes.cases[CASES[n]!]!;
+    assert.deepEqual([of(0).root_cause, of(0).remedy, made.ended[CASES[0]!]], ['先导入了证书，后导入私钥。', '合成的改法', { by: 'model', compile_fault: true }]);
+    assert.deepEqual([of(1).root_cause, made.ended[CASES[1]!]], [RECORDED_CAUSE.not_sent, { by: 'program', compile_fault: true }]);
+    for (const n of [0, 1]) assert.ok(of(n).cause!.includes('执行器写的原因：row=35; unpaired_material: certificate without its key') && !JSON.stringify(of(n)).includes('没有发到设备'), of(n).cause);
+    assert.deepEqual([of(2).root_cause, made.runs[CASES[2]!]], [RECORDED_CAUSE.misread, { ran: 0, failed: 0, open: 1 }]);
+  } finally { process.chdir(cwd); }
 });
 
 test('the reply says that the delivered cases passed in one test execution, or in how many workbooks they are and why', () => {

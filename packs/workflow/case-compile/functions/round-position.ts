@@ -70,7 +70,7 @@ export interface CaseView {
   after_record?: { taken?: true }; hand_in?: unknown;
   /** It waits for a place: its audit has not been handed to anybody, or its record goes to the Hub with those of others. */
   audit_waits?: boolean; deferred_record?: unknown;
-  prior?: Array<{ plans: string; returns: string; notes?: string }>;
+  prior?: Array<{ plans: string; returns: string; notes?: string; /** Its checks were given the output of other commands. */ misread?: true }>;
   /** The user's words by which the failure of the case is a defect of the device: it is out for that (CLOSING.ruled_defect). */
   defect_ruled?: string[];
   /** What its runs showed of the device where it is out for that (CLOSING.device_defect; functions/device-defect.ts). `again`: its plan runs again as it is, because the analysis of a failed run laid that on the device. A pass alone does not end it. */

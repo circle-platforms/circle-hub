@@ -38,6 +38,7 @@ test('what the program could not do before it called something a defect stands b
   assert.ok(text.includes(['- 执行次数：同一份自动化用例在这个构建上执行了 3 次，其中 3 次在这一处没有通过。', '- 怎样重现：打开窗口后查看状态。', '- 自动化用例：没有放进 Excel。', '- 没有已通过的同类用例可以比较，所以没有查过自动化用例是不是少了设置。', '- 结束以前请模型复核自动化用例本身有没有错，没有得到回答。', '- 继续编译时，这一条没能用原来的自动化用例再执行一次（没有通过检查），所以还是以前的结论。', ''].join('\n')), text);
   assert.deepEqual([caseRecord(input, always).not_run_again, (caseRecord(input, always).device_defect as DeviceDefect).not_read], ['没有通过检查', true]);
   const others = deliveryReport(report([of({ runs: 5, failed: 2, runs_in_all: 8, named_fault: '3' })]));
+  assert.doesNotMatch(deliveryReport(report([of({ named_fault: 'None' })])), /模型复核/, 'a word for no step, in a state of an earlier version');
   assert.ok(others.includes('- 执行次数：同一份自动化用例在这个构建上执行了 8 次，得出结论的有 5 次，其中 2 次在这一处没有通过，设备不是每次都这样。\n') && others.includes('- 结束以前请模型复核自动化用例本身有没有错：它指出步骤 3 有错，但是它引用的内容在自动化用例和设备输出里都找不到，没有采用。\n'), others);
 });
 

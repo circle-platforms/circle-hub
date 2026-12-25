@@ -1,5 +1,5 @@
 import { confirmedAddresses, executableParameterTexts, parameterConfirms, positionalSlot, replacementApplied, sameAddress } from './address-position.ts';
-import { clip, isRecord, failCall, inEnglish, localMinute } from './text.ts';
+import { clip, isRecord, failCall, inEnglish, localMinute, namesNone } from './text.ts';
 import type { Disagreement } from './open-issues.ts';
 import { confirmedUnsupported, shownUnsupported, statedUnsupported } from './unsupported.ts';
 import type { MovedCase } from './channels.ts';
@@ -807,7 +807,7 @@ function defectLines(input: ReportInput, rows: readonly Unpassed[]): string[] {
       `- 自动化用例：${file ? `在 ${file} 里` : '没有放进 Excel'}。`,
       ...(defect?.not_compared ? ['- 没有已通过的同类用例可以比较，所以没有查过自动化用例是不是少了设置。'] : []),
       ...(defect?.not_read ? ['- 结束以前请模型复核自动化用例本身有没有错，没有得到回答。'] : []),
-      ...(defect?.named_fault ? [`- 结束以前请模型复核自动化用例本身有没有错：它指出步骤 ${defect.named_fault} 有错，但是它引用的内容在自动化用例和设备输出里都找不到，没有采用。`] : []),
+      ...(defect?.named_fault && !namesNone(defect.named_fault) ? [`- 结束以前请模型复核自动化用例本身有没有错：它指出步骤 ${defect.named_fault} 有错，但是它引用的内容在自动化用例和设备输出里都找不到，没有采用。`] : []),
       ...(kept ? [`- ${kept}`] : [])];
   });
 }
@@ -907,10 +907,10 @@ export function deliveryReport(input: ReportInput): string {
 
 /** The cases with two sentences that do not agree, whatever became of them, each with both word for word. Those of a conflict that ended a case stand with its class (conflictLines). */
 function disagreementLines(input: ReportInput): string[] {
-  const words = (text: string): string => `“${cell(text)}”`, rows = input.assembly.cases.filter((outcome) => !outcome.conflict && input.disagreements?.[outcome.autoid]?.length);
+  const words = (text: string): string => `“${cell(text)}”`, rows = input.assembly.cases.filter((outcome) => !(outcome.closing === 'author_conflict' && outcome.conflict) && input.disagreements?.[outcome.autoid]?.length);
   return rows.length ? ['', `## 有两句原话对不上的 ${rows.length} 条`, '', '原话都是照抄的；对不上是用例重组时模型的判断，没有经过人工确认。作者的两句互相排斥时，自动化用例只检查其中一句；和规格书对不上时，照作者的原话检查。', '',
     ...rows.flatMap(({ autoid, status }) => [`- ${autoid} ${cell(title(input, autoid))}${status === 'accepted' ? '（执行通过）' : ''}`, ...input.disagreements![autoid]!.map((one) =>
-      'sentences' in one ? `  - 测试用例的${one.sentences.map(words).join('和')}互相排斥` : `  - 测试用例写${words(one.expected)}，规格书${one.unsupported ? '写明不支持' : '写'}${words(one.specification)}`)])] : [];
+      'sentences' in one ? `  - 测试用例的${one.sentences.map(words).join('和')}互相排斥` : `  - 测试用例写${words(one.expected)}，规格书${one.unsupported ? '写明不支持这项功能：' : '写'}${words(one.specification)}`)])] : [];
 }
 /** The delivered cases of which an audit had found something that nobody put right, each with that. */
 function adviceLines(input: ReportInput): string[] {
@@ -987,7 +987,7 @@ export function culprits(rows: Iterable<ReturnRowRaw>): Set<string> {
   for (const row of all) if (isUnproven(row)) named.delete(String(row.item));
   return named;
 }
-/** The runner sent the device nothing of this case: the return holds the runner's own diagnoses (diag-<row>.txt) and no session with a device or a host. */
+/** The runner did not carry out commands of this case: the return holds its own diagnoses (diag-<row>.txt) and no session with a device or a host. Whether a command before those was sent is in the progress of the row, where there is one. */
 export const neverSent = (row: ReturnRowRaw): boolean => {
   const kept = row.verdict === 'inconc' && isRecord(row.sessions) ? Object.keys(row.sessions) : [];
   return kept.length > 0 && kept.every((name) => name.startsWith('diag-'));

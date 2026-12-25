@@ -1331,14 +1331,14 @@ test('a run in which the runner sent the device nothing of a case takes none of 
   const once = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   assert.deepEqual([once.reworked, state.cases.map((row) => [row.device_rounds ?? 0, row.unsent_rounds ?? 0])], [['01'], [[0, 0], [0, 1], [0, 0]]]);
   const note = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.ok(note[note.indexOf('--note') + 1]!.includes(`The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said}`), note[note.indexOf('--note') + 1]);
+  assert.ok(note[note.indexOf('--note') + 1]!.includes(`The runner did not carry the last plan out to its end and handed back no output of a device. That run is not counted as a device round. Its reason: ${said}`), note[note.indexOf('--note') + 1]);
   // A writer that says it is blocked has made no use of that reason, which stands nowhere else in its task: the next one is given it as well.
   await next(state, '编写 01', gates(t.run), false, undefined, true);
-  assert.ok(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!.includes(`it was blocked, and left the plan as it was. The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${said}`));
+  assert.ok(flagOf(t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args, '--note')!.includes(`it was blocked, and left the plan as it was. The runner did not carry the last plan out to its end and handed back no output of a device. That run is not counted as a device round. Its reason: ${said}`));
   Object.assign(state.cases[1]!, { stage: 'ready', unsent_rounds: 2 });
   await returned('returns-2', [unsent(state.cases[1]!.autoid)]);
   const last = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
-  assert.deepEqual([last.gave_up.map((g) => g.reason), state.cases[1]!.excluded], [['执行器 3 次都没有把这条用例发到设备'], '执行器 3 次都没有把这条用例发到设备']);
+  assert.deepEqual([last.gave_up.map((g) => g.reason), state.cases[1]!.excluded], [['自动化用例里有执行器不执行的命令，3 次都没有得到这条用例的结果'], '自动化用例里有执行器不执行的命令，3 次都没有得到这条用例的结果']);
 });
 
 test('a rework whose writer left the plan of the last round as it was sends nothing to the device; where the analysis laid the failure on the device or on something that passes, the same plan is the confirmation', async () => {
@@ -2855,7 +2855,7 @@ test('a compile that goes on under a new pack sends no plan to the device that i
     { name: 'stopped in a rework with nothing new', row: { verdict: 'fail' }, set: stopped, stale: true, unchanged: same },
     { name: 'stopped in a rework with nothing new, the cause at the device', row: { verdict: 'fail' }, set: { ...stopped, prior: [{ ...stopped.prior[0], attribution: 'target_side' }] }, stale: true, told: /puts the cause at the device\. The plan may be handed in as it is/, unchanged: '' },
     { name: 'used its device rounds', row: { verdict: 'fail' }, set: { gave_up: 'x', excluded: 'x', device_rounds: 3 }, told: /used its device rounds under an earlier version/, unchanged: same },
-    { name: 'never sent', row: { verdict: 'inconc', sessions: { 'diag-34.txt': 'd.txt' }, report_check: { resolved: false } }, set: { gave_up: 'x', excluded: 'x', unsent_rounds: 3 }, told: /The runner sent the device nothing of the last plan\. Its reason: row=34 not_sent/, unchanged: same },
+    { name: 'never sent', row: { verdict: 'inconc', sessions: { 'diag-34.txt': 'd.txt' }, report_check: { resolved: false } }, set: { gave_up: 'x', excluded: 'x', unsent_rounds: 3 }, told: /The runner did not carry the last plan out to its end and handed back no output of a device\. Its reason: row=34 not_sent/, unchanged: same },
     { name: 'read other commands', row: { verdict: 'fail', log: 'm.txt' }, set: { gave_up: 'x', excluded: 'x', misread_rounds: 3 }, told: /were given the replies of other host commands \(ls \/tmp\/first\).*may be handed in as it is/, unchanged: '' },
     { name: 'a writer was at work, the cause at the device', row: { verdict: 'fail' }, set: { ...atWork, prior: [{ ...stopped.prior[0], attribution: 'target_side' }] }, stale: true, told: /^The failure analysis puts the cause at the device\. The plan may be handed in as it is/, unchanged: '' },
     { name: 'a writer was at work, the cause at the plan', row: { verdict: 'fail' }, set: { ...atWork, prior: [{ ...stopped.prior[0], attribution: 'producer_error' }] }, stale: true, unchanged: same },
@@ -4694,12 +4694,13 @@ test('the cases that end with the round are asked for the last question on their
   const kept = JSON.parse(readFileSync(join('cases', '01', 'plan-fault', '01.json'), 'utf8')).cases[one.b.autoid];
   assert.deepEqual([kept.cause, kept.root_cause, kept.evidence, kept.attribution, kept.round], ['synthetic: the setting comes too late', '设置下发得太晚。', 'dut0.cmd_config: widget on', 'producer_error', 3]);
   assert.doesNotMatch(one.written()[0]!, /handed in as it is/, 'another plan is asked for');
-  // No fault, a step that the plan does not have, and lines that stand nowhere: the case ends.
-  for (const [answer, named, why] of [[{ step: null, lines: [], why: 'synthetic: the author expects otherwise', root_cause: '' }, undefined, 'no fault'], [{ step: '9', lines: ['widget on'], why: '', root_cause: '' }, '9', 'no such step'], [{ step: '1', lines: ['widget off'], why: '', root_cause: '' }, '1', 'no such line']] as const) {
+  // No fault, also in a word where null is asked for, a step that the plan does not have, and lines that stand nowhere: the case ends. The report names a step only where the plan has it.
+  for (const [answer, again, named, why] of [[{ step: null, lines: [], why: 'synthetic: the author expects otherwise', root_cause: '' }, false, undefined, 'no fault'], [{ step: 'None', lines: ['widget off'], why: 'synthetic: not a fault of the plan', root_cause: '' }, false, undefined, 'no fault in a word'],
+    [{ step: '9', lines: ['widget on'], why: '', root_cause: '' }, true, undefined, 'no such step'], [{ step: '1', lines: ['widget off'], why: '', root_cause: '' }, true, '1', 'no such line']] as const) {
     const none = await due(), first = await keepPlanFault(none.state, '01', answer, false);
     // One that names a fault for which nothing is found is asked for once more, and until then nothing is kept of it.
-    assert.deepEqual([first.kept, first.unfound !== undefined, (await askPlanFaults(none.state, none.t.run)).length], named === undefined ? [true, false, 0] : [false, true, 1], why);
-    if (named !== undefined) assert.deepEqual(await keepPlanFault(none.state, '01', answer), { k: '01', autoid: none.b.autoid, kept: true, named });
+    assert.deepEqual([first.kept, first.unfound !== undefined, (await askPlanFaults(none.state, none.t.run)).length], again ? [false, true, 1] : [true, false, 0], why);
+    if (again) assert.deepEqual(await keepPlanFault(none.state, '01', answer), { k: '01', autoid: none.b.autoid, kept: true, ...(named === undefined ? {} : { named }) });
     await none.play();
     assert.deepEqual([none.b.excluded, none.b.device_defect], [CLOSING.device_defect, DEFECT(3, 3, 'returns-1', { not_compared: true, ...(named === undefined ? {} : { named_fault: named }) })], why);
   }

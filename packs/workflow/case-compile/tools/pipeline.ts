@@ -1,6 +1,4 @@
 import { withoutDefaults } from '../functions/plan-defaults.ts';
-import { failedChecksOfLog } from '../functions/failure-packet.ts';
-import { misreadChecks } from '../functions/host-reply.ts';
 import { IN_FORCE, settleNoteParts, type NoteSources } from '../functions/note-parts.ts';
 import { NOTE_MAX, quotesSpecification } from '../functions/generated/skills/failure-attribution/attribution/core.ts';
 import { commandsDescribedAt, specificationsOf } from '../functions/specification.ts';
@@ -72,6 +70,7 @@ import { ownWordsOf } from '../functions/own-words.ts';
 import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as failedRow, leftAsDefect, leftAsUnsupported, leftForConflict, leftUnsolved, lockedStatements, MAX_ROUNDS, MAX_VOLUMES, VOLUMES_CLOSING, VOLUMES_WRITTEN_AGAIN, hadNoTurn, neverSent, parseRunJobs, parseSuccessors, ranJob, readNotesForModel, isUnproven, unjudged, type CaseNote } from '../functions/delivery.ts';
 import { auditOpen, STOPS, stopWords, WAITS, type NotAgain, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause, plainSentence } from '../functions/root-cause.ts';
+import { repliesOfOthers, runnerSaid } from '../functions/runner-said.ts';
 import { countOf, DEFECT_FAILURES, laidElsewhere, failedAgain, nextOf, noteIn, type Count, type DeviceDefect } from '../functions/device-defect.ts';
 import { passedLast, passedReturns, ranLast, runsOf, type Run } from '../functions/plan-runs.ts';
 import { leftOpen, openFor, witnessesOf } from '../functions/open-settings.ts';
@@ -2700,27 +2699,6 @@ async function toRuleOn(state: PipelineState, failed: readonly CaseState[], ran:
   return waits;
 }
 
-/** The host commands whose replies the failed checks of a case were given instead of their own, when that is true of every one of them; otherwise none. A run like that says nothing of the plan. */
-async function repliesOfOthers(found: { dir: string; row: Record<string, unknown> }): Promise<string[]> {
-  // The passed checks are reviewed where the returns are read (download-returns.ts).
-  if (Array.isArray(found.row.misread) && found.row.misread.length) return found.row.misread.map(String);
-  if (found.row.verdict !== 'fail' || typeof found.row.log !== 'string') return [];
-  const text = await readFile(resolveInsideCwd(resolveCwdRoots(), join(found.dir, found.row.log), 'returns').canonical, 'utf8').catch(() => '');
-  const { checks } = failedChecksOfLog(text), misread = new Map(misreadChecks(text).map((row) => [row.n, row.command]));
-  const read = checks.map((check) => misread.get(check.n) ?? check.late);
-  return read.length && read.every((command) => command !== undefined) ? [...new Set(read as string[])] : [];
-}
-
-/** What the runner wrote of the rows it did not send, each reason once. */
-async function diagnosesOf(found: { dir: string; row: Record<string, unknown> }): Promise<string> {
-  const said = new Set<string>();
-  for (const name of Object.values(isRecord(found.row.sessions) ? found.row.sessions : {})) {
-    const text = await readFile(resolveInsideCwd(resolveCwdRoots(), join(found.dir, String(name)), 'returns').canonical, 'utf8').catch(() => '');
-    for (const line of text.split(/\r?\n/)) if (line.trim()) said.add(line.trim());
-  }
-  return [...said].join('; ').slice(0, NOTE_CHARS / 2);
-}
-
 /** Why a case that has used up its rounds goes no further, for the people who read the report. */
 const roundsUsedUp = (c: CaseState, verdict: string): string => `${CLOSING.authoring_failure}：测试执行 ${c.device_rounds} 轮仍未通过${c.audit_rounds ? `，另有 ${c.audit_rounds} 轮写好的自动化用例没有通过独立审核，没有测试执行` : ''}${c.unwritten_rounds ? `，另有 ${c.unwritten_rounds} 轮没有写出通过检查的自动化用例，没有测试执行` : ''}（最后一轮判定：${verdict}）`;
 
@@ -2820,14 +2798,14 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
     restored.push(c); gaveUp.splice(gaveUp.indexOf(c), 1); ran.delete(c.autoid);
     if (c.passed_before !== undefined) c.passed_in = c.passed_before;
   }
-  for (const c of gaveUp) c.gave_up = leaves.get(c) ?? (spent(usedRounds(c)) ? roundsUsedUp(c, verdictLabel(verdictOf(c))) : spent(c.unsent_rounds) ? `执行器 ${c.unsent_rounds} 次都没有把这条用例发到设备` : spent(c.misread_rounds) ? `测试执行 ${c.misread_rounds} 次，检查读到的是别的主机命令的输出，没有得到这条用例自己的结果` : await noConclusion(c, rows.get(c.autoid)));
+  for (const c of gaveUp) c.gave_up = leaves.get(c) ?? (spent(usedRounds(c)) ? roundsUsedUp(c, verdictLabel(verdictOf(c))) : spent(c.unsent_rounds) ? `自动化用例里有执行器不执行的命令，${c.unsent_rounds} 次都没有得到这条用例的结果` : spent(c.misread_rounds) ? `测试执行 ${c.misread_rounds} 次，检查读到的是别的主机命令的输出，没有得到这条用例自己的结果` : await noConclusion(c, rows.get(c.autoid)));
   // Somebody had closed it as a defect of the device, and what has run since does not settle it: his closing stands, with what the runs show.
   for (const c of gaveUp) { const shown = leftAsDefect(leaves.get(c)) ? ways.get(c)?.defect ?? ranAgain.get(c)?.closed?.defect : undefined; if (shown) c.device_defect = shown; }
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   /** What a writer is told of the run its case comes back from: that it says nothing of the plan where that is so, `otherwise` how the plan did. */
   const said = async (c: CaseState, otherwise: string): Promise<string> => {
-    const verdict = String(rows.get(c.autoid)!.verdict), unsent = neverSent(rows.get(c.autoid)!) ? await diagnosesOf(ran.get(c.autoid)!) : '', others = misread.get(c);
-    const why = others ? `${verdict === 'fail' ? 'Every check that failed' : 'A check that passed'} in the last run did not get the reply of its own host command (what it was given belongs to ${others.slice(0, 3).join('; ').slice(0, 300)}). That run is not counted as a device round` : unsent ? `The runner sent the device nothing of the last plan, which is not counted as a device round. Its reason: ${unsent}` : otherwise;
+    const verdict = String(rows.get(c.autoid)!.verdict), unsent = neverSent(rows.get(c.autoid)!) ? await runnerSaid(ran.get(c.autoid)!) : '', others = misread.get(c);
+    const why = others ? `${verdict === 'fail' ? 'Every check that failed' : 'A check that passed'} in the last run did not get the reply of its own host command (what it was given belongs to ${others.slice(0, 3).join('; ').slice(0, 300)}). That run is not counted as a device round` : unsent ? `The runner did not carry the last plan out to its end and handed back no output of a device. That run is not counted as a device round. Its reason: ${unsent}` : otherwise;
     return decided.includes(c) ? `${why}. ${DECIDED_ON}` : why;
   };
   const together = wholeUnderWay(state);
@@ -3717,8 +3695,8 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
     if (fault) await layOnPlan(c, fault);
     if (ways.get(c)?.settled) c.prior!.at(-1)!.settled = true;
     if (!recorded) await giveBackRun(state, c);
-    const unsent = neverSent(failed.row) ? await diagnosesOf(failed) : '';
-    const why = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)})` : unsent ? `The runner sent the device nothing of the last plan. Its reason: ${unsent}` : unread.has(c) ? `This case did not pass its last run, and is written again${otherPack ? ' under a newer version of the pack' : ''}. See the task file for its last plan, device returns and failure analysis` : corrected.includes(c) ? 'The manual text that this case was in conflict with is another one now, and the case is written again with new rounds. Nobody has ruled on the conflict. See the task file for its last plan, device returns and failure analysis' : withdrawn.has(c) ? RULING_GONE : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'This case was left out for a conflict that its failure analyses had not settled. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : `This case used its device rounds${otherPack ? ' under an earlier version of the pack' : ''} without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis`;
+    const unsent = neverSent(failed.row) ? await runnerSaid(failed) : '';
+    const why = others.length ? `The checks of the last run were given the replies of other host commands (${others.slice(0, 3).join('; ').slice(0, 300)})` : unsent ? `The runner did not carry the last plan out to its end and handed back no output of a device. Its reason: ${unsent}` : unread.has(c) ? `This case did not pass its last run, and is written again${otherPack ? ' under a newer version of the pack' : ''}. See the task file for its last plan, device returns and failure analysis` : corrected.includes(c) ? 'The manual text that this case was in conflict with is another one now, and the case is written again with new rounds. Nobody has ruled on the conflict. See the task file for its last plan, device returns and failure analysis' : withdrawn.has(c) ? RULING_GONE : ruled.has(c) ? 'The user has ruled on what this case was left out for, and it is written again with new rounds. The ruling is in the task file, beside its last plan, device returns and failure analysis' : unsettled.has(c) ? 'This case was left out for a conflict that its failure analyses had not settled. Nobody has ruled on it. It is written again with new rounds: see the task file for its last plan, device returns and failure analysis' : `This case used its device rounds${otherPack ? ' under an earlier version of the pack' : ''} without passing, and is written again with new rounds. See the task file for its last plan, device returns and failure analysis`;
     c.carry = [why, recorded ? c.carry : sameAgain(c)].filter(Boolean).join('. ');
   }
   for (const c of recordBefore) {

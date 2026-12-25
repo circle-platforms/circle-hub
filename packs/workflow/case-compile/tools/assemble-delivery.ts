@@ -33,6 +33,7 @@ import { keptBooks, passShowsNothing } from '../functions/device-runs.ts';
 import { analysisOf, countOf, failedBefore as failedBeforeOf, nextOf as comesNext } from '../functions/device-defect.ts';
 import { openAtEnd } from '../functions/open-settings.ts';
 import { faultNote, faultSaid } from '../functions/plan-fault.ts';
+import { repliesOfOthers, runnerSaid } from '../functions/runner-said.ts';
 import { isPlanIr } from '../functions/plan-ir.ts';
 import { laterReads, type LaterRead } from '../functions/repeat-log.ts';
 import { passesOfFailedPlans, type PassedToo } from '../functions/same-plan.ts';
@@ -114,7 +115,7 @@ function noOutputNote(c: CaseView, sent: number, over: boolean): NotedEnd {
     judged: `没有得出结论：这条测试用例的自动化用例没有写成，没有测试执行。停下的原因（取自编译流水线的记录）：${reason}`,
     cause: `没有写成，没有测试执行：${reason}`,
     root_cause,
-    remedy: c.stop_kind === 'check_lacking' ? '执行器有了这项检查以后再编译这一条。' : c.stop_kind === 'expectation_missing' ? '作者在脑图里补上预期结果以后再编译这一条。' : `${over ? ALONE : AGAIN}${c.stopped === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
+    remedy: c.stop_kind === 'check_lacking' ? '执行器有了这项检查以后再编译这一条。' : c.stop_kind === 'expectation_missing' ? '作者照上面的原因改好脑图以后，再编译这一条。' : `${over ? ALONE : AGAIN}${c.stopped === undefined ? '' : '停下时的原话在 delivery.json 里。'}`,
   } };
 }
 /**
@@ -138,12 +139,16 @@ function ranBeforeNote(c: CaseView, ran: number, last: CaseNote | null, over: bo
 }
 /**
  * A case that three runs ended of which none says anything of it. That is a fault of the compile and none of the case, whatever an analysis had said of a run before them: a report gave the cause of that analysis, and called the case one that had
- * not passed. Undefined where its rounds were used up or something else has ended it.
+ * not passed. `unsent`: the last run in which the executor carried commands of the plan out no further, with what it wrote of that itself and what the analysis of that very run found. The report had told people that nothing had been sent, and
+ * to look for a fault of the executor, where four commands had been and the plan had imported a certificate before its key. Undefined where its rounds were used up or something else has ended it.
  */
-function endedBySilence(c: CaseView): NotedEnd | undefined {
+function endedBySilence(c: CaseView, unsent?: { said: string; note: CaseNote | null }): (NotedEnd & { analysis?: CaseNote }) | undefined {
   if (c.stage !== 'excluded' || c.gave_up === undefined || c.excluded !== c.gave_up || usedRounds(c) >= MAX_ROUNDS) return undefined;
   const kind = (c.unsent_rounds ?? 0) >= MAX_ROUNDS ? 'not_sent' : (c.misread_rounds ?? 0) >= MAX_ROUNDS ? 'misread' : undefined, reason = stopReason(c);
-  return kind && { ended: { by: 'program', compile_fault: true }, note: { judged: `没有得出结论：${reason}。`, cause: reason, root_cause: RECORDED_CAUSE[kind], remedy: '由测试环境管理员检查执行器，处理后再编译这一条。' } };
+  if (kind === undefined) return undefined;
+  const { said, note } = kind === 'not_sent' && unsent ? unsent : { said: '', note: null }, found = note?.attribution === 'unattributed' ? undefined : note?.root_cause, cause = clipText(`${reason}${said ? `。执行器写的原因：${said}` : ''}`, NOTE_CHARS);
+  return { ended: { by: found === undefined ? 'program' : 'model', compile_fault: true }, ...(found === undefined ? {} : { analysis: note! }),
+    note: { judged: `没有得出结论：${cause}。`, cause, root_cause: found ?? RECORDED_CAUSE[kind], remedy: kind === 'misread' ? '由测试环境管理员检查执行器，处理后再编译这一条。' : found !== undefined && note?.remedy ? note.remedy : '照执行器写的原因处理以后，再编译这一条。' } };
 }
 /** An analysis of an earlier round, as the words of a report whose last round came to no conclusion: its quote belongs to the output of its own round. */
 const earlierWords = (round: number | undefined, judged: string): string => `${round === undefined ? '较早一轮' : `第 ${round} 轮`}测试执行未通过，当时的失败分析：${judged}`;
@@ -184,8 +189,8 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
   // Runs under an earlier version of the pack, of a case that has not run since: they are not this delivery's, and they are how the case ended.
   const whole_compile = roundDirectories(state).reverse(), before = whole_compile.filter((round) => !rounds.includes(round)), ranBefore: Record<string, number> = {};
   const runsIn = async (among: string[], autoid: string): Promise<Runs> => {
-    const runs: Runs = { ran: 0, failed: 0 };
-    for (const round of among) { const row = await rowsInRound(round).then((rows) => rows.get(autoid)?.row, () => undefined); if (row === undefined || row.not_executed !== undefined) continue; if (row.verdict !== 'pass' && !didNotPass(row)) runs.open = (runs.open ?? 0) + 1; else { runs.ran++; if (row.verdict !== 'pass') runs.failed++; } }
+    const runs: Runs = { ran: 0, failed: 0 }, c = state.cases.find((row) => row.autoid === autoid), misread = (c?.misread_rounds ?? 0) > 0 || c?.prior?.some((one) => one.misread === true);
+    for (const round of among) { const found = await rowsInRound(round).then((rows) => rows.get(autoid), () => undefined), row = found?.row; if (row === undefined || row.not_executed !== undefined) continue; if (row.verdict !== 'pass' && (!didNotPass(row) || misread && (await repliesOfOthers(found!)).length > 0)) runs.open = (runs.open ?? 0) + 1; else { runs.ran++; if (row.verdict !== 'pass') runs.failed++; } }
     return runs;
   }, ranIn = async (among: string[], autoid: string): Promise<number> => { const { ran, open = 0 } = await runsIn(among, autoid); return ran + open; };
   // `analysis`: what a model said of the case, where the note was made from it. The other texts of the note are the program's.
@@ -198,6 +203,11 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
       const texts = await deviceOutputs(ran.dir, autoid);
       return quote !== undefined && texts.some((text) => deviceQuoteMatches(text, quote)) ? quote : lastOwnLine(texts);
     }
+    return undefined;
+  };
+  /** The newest run of the case, where the executor carried commands of its plan out no further. */
+  const lastUnsent = async (c: CaseView, among: string[]): Promise<{ said: string; note: CaseNote | null } | undefined> => {
+    for (const round of among) { const ran = (await rowsInRound(round)).get(c.autoid); if (ran && ran.row.not_executed === undefined) return neverSent(ran.row) ? { said: await runnerSaid(ran), note: await noteOf(round, c) } : undefined; }
     return undefined;
   };
   const ends: Record<string, RecordedEnds[string]> = {}, runs: Record<string, Runs> = {}, silent = new Set<string>();
@@ -221,7 +231,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     // Where the last question on its plan found that at fault, that is why the case has no solution, and not what the analyses of its runs had said.
     const count = c?.stage === 'excluded' && leftUnsolved(c.excluded) ? await countOf(state, c) : undefined, fault = count && await faultSaid(c!, count.work), said = fault?.step === undefined ? found : faultNote(fault);
     if (said) { const { evidence: _quote, round: _round, ...kept } = said; candidates.push({ autoid, source: 'analysis', analysis: said, note: kept }); continue; }
-    const nothing = c && endedBySilence(c);
+    const nothing = c && endedBySilence(c, (c.unsent_rounds ?? 0) >= MAX_ROUNDS ? await lastUnsent(c, own) : undefined);
     if (nothing) { silent.add(autoid); candidates.push({ autoid, source: 'pipeline', ...nothing }); continue; }
     if (c) for (const round of own) {
       const note = await noteOf(round, c), row = (await rowsInRound(round)).get(autoid)?.row;
