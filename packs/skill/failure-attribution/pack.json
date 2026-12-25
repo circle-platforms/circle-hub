@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "failure-attribution",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "kind": "skill",
   "title": "测试执行失败分析",
   "description": "从设备终端会话、返回索引和日志提取语法拒绝、执行拒绝与超长标识证据，并按生成词表检查模型失败分析结论与逐字引文",
@@ -13,13 +13,13 @@
     },
     {
       "path": "agents/failure-attributor.md",
-      "sha256": "d03f526efaae135a0026f5c98e1367b77a3fb483815610a62ba65547fda3e6cd",
-      "size": 3594
+      "sha256": "91b49b8682c9da2e233683241a44c0961089575d017ccf8d93d6954d3a90d934",
+      "size": 4004
     },
     {
       "path": "functions/modules/attribution/agent.ts",
-      "sha256": "c09761bd9985d92bd17ef1a017b035a5af4f08f46ae3c1eae5abb02ce075d1ca",
-      "size": 5111
+      "sha256": "8949c85566f574c3e7275dc326a1d42a86b6f24a39c1e4c0eaa4e0dfac11ba3f",
+      "size": 5766
     },
     {
       "path": "functions/modules/attribution/core.ts",

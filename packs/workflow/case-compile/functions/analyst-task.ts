@@ -34,6 +34,8 @@ export interface AnalystTaskInput {
   rounds: readonly PriorRoundRecord[]; logs: ReadonlyArray<string | null>;
   /** The folder for the texts of the plan that are too long to stand here. */
   texts: string;
+  /** How often the very plan of this run ran on this build and what each run read (runsOfThisPlan). */
+  ofPlan: readonly string[];
   /** What the plan asks of a device output, tried on those of the compile (outputTrial): a text that none has, how often one stood there, a cell that the executor does not take. */
   tried: readonly string[];
   /** What the other runs of the compile say (deviceSaid), the specifications (specificationSection), what was left on the hosts, and what there is from before the compile. */
@@ -295,8 +297,8 @@ function hosts({ brief, run }: AnalystTaskInput): string[] {
 
 export function renderAnalystTask(input: AnalystTaskInput): { text: string; files: TextFile[] } {
   const { run, brief } = input, told = run ? runLines(input, run) : { lines: ['## The run', `Not attached: ${input.skipped ?? 'nothing of it can be read here'}.`], facts: [], files: [] }, history = brief?.prior_device_history;
-  const earlier = earlierRoundLines(input.rounds, input.logs), { facts } = told, tried = input.tried.length ? [...(facts.length ? [] : ['## What the program computed from this run']), '### What the plan asks of an output, tried on those of this compile so far, this run included', ...input.tried.map((line) => `- ${line}`)] : [];
-  const sections = [goal(input), told.lines, executorFactLines(input.executorFacts), [...facts, ...tried], input.said, earlier.length ? [...earlier, ...lastChange(input)] : [],
+  const earlier = earlierRoundLines(input.rounds, input.logs), tried = input.tried.length ? ['### What the plan asks of an output, tried on those of this compile so far, this run included', ...input.tried.map((line) => `- ${line}`)] : [], computed = [...input.ofPlan, ...told.facts.slice(1), ...tried];
+  const sections = [goal(input), told.lines, executorFactLines(input.executorFacts), computed.length ? ['## What the program computed from this run', ...computed] : [], input.said, earlier.length ? [...earlier, ...lastChange(input)] : [],
     history?.status === 'available' && history.entries.some((entry) => entry.verdict === 'pass') ? ['## Runs of this case before this compile', ...renderPriorDeviceHistoryLines(history)] : [], askedCommands(input), input.specifications, conditions(input), hosts(input), input.left, input.before,
     ['## Where to look things up', `Relative paths start at ${input.workDir}.`, ...input.files.map((line) => `- ${line}`)]];
   const wrapped = (lines: readonly string[]): string => lines.join('\n').split('\n').flatMap((line) => wrapProseLine('', line)).join('\n');

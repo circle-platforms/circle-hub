@@ -85,10 +85,10 @@ function heldWords(input: WriterTaskInput): string {
 }
 
 /**
- * What a writer is told of a case whose last analysis laid the failure on the device and could show it (functions/device-defect.ts). Without it writers took a failure that showed a defect of the device for one of their plan, and looked for a plan
- * that passes. These words stand in this one place: a measurement with the real model gives the last of them.
+ * What a writer is told, behind the cause, of a case whose last analysis laid the failure on the device with all that shows it (functions/device-defect.ts). Without it writers took such a failure for one of their plan, and looked for a plan that
+ * passes: three that had gone around a defect of the device kept every line to it with these words, and one whose plan was at fault put it right all the same (measured with the real model, 2026-12-25).
  */
-export const HONEST_FAILURE = 'It puts the cause on the device, and an honest failure is then the result of this case. A plan that does what the author says and shows the device doing otherwise is a right result: the case ends as a defect of the device, and the plan and the expected result are kept. A plan that passes because it no longer does the step at which the device failed does not count as passed. The plan may be handed in as it is and is run again, or it is changed where it is at fault.';
+export const HONEST_FAILURE = 'A plan that does what the author says and shows the device doing otherwise is a right result: the case ends as a defect of the device, and the plan and the expected result are kept. A plan that passes because it no longer does the step at which the device failed does not count as passed. The plan may be handed in as it is, or changed where it is at fault';
 /** Whether the case passed in its last run: the rounds in its history, which failed, all came before. */
 const passedLast = ({ held, passed }: WriterTaskInput): boolean => held?.was === 'passed' || Boolean(passed?.length);
 function lastRun(input: WriterTaskInput): string[] {
@@ -102,7 +102,7 @@ function lastRun(input: WriterTaskInput): string[] {
   if (!last) return other.length ? ['## An analysis of an earlier run', ...other] : [];
   return [...lastRoundLines({ record: last, log: input.logs[input.rounds.length - 1] ?? null, sessions: input.sessions, another, silent, asSent: input.held?.form === 'sent' }), ...other,
     // Both sentences are about the plan that ran.
-    ...(another ? [] : label === 'target_side' && last.attribution?.defectCandidate?.inForce !== undefined ? [HONEST_FAILURE] : label === 'target_side' || label === 'transient' ? [`It puts the cause ${label === 'transient' ? 'on something that passes' : 'on the device'}: the plan is run again as it is when you leave it unchanged.`] : last.attribution ? ['A plan that is left unchanged is not run again.'] : [])];
+    ...(another ? [] : label === 'target_side' || label === 'transient' ? [`It puts the cause ${label === 'transient' ? 'on something that passes' : 'on the device'}: the plan is run again as it is when you leave it unchanged.`] : last.attribution ? ['A plan that is left unchanged is not run again.'] : [])];
 }
 
 /** The conditions of a record by whose words they are: the plan sets the first up, the check of the record compared the second with their source, and nothing compared the third. */
