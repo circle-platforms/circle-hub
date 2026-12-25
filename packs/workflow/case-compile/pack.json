@@ -1574,8 +1574,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "186612f2dd2ba904b3c2a4d8d9d9f970d961346090148f9905e05b2b772c04fa",
-      "size": 22573
+      "sha256": "838adf493996e5db49429c625ab24b8f31eb2d42ef82841d70ac1b34611b2069",
+      "size": 22649
     },
     {
       "path": "tools/device-read.cli.json",
