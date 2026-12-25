@@ -30,8 +30,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "707f53007147d7c771d9f2e8d0c08a093b61b1a101a2a3bc5117ec19397faa82",
-      "size": 4454
+      "sha256": "c5d6ea225b1ee93c45b921cf3a609c8f2e3b5b7173ce2273020e56b0d2bcb7e6",
+      "size": 4464
     },
     {
       "path": "checks.json",
@@ -260,13 +260,13 @@
     },
     {
       "path": "tools/check-record.cli.json",
-      "sha256": "74d6698e184df0999ab94d406d0a80606e05d3791e406a2f7cf500489f88c62f",
-      "size": 1015
+      "sha256": "2f61cf933c43426483d3d24f658f8648493a27db7b1fa78711455214d26b10ef",
+      "size": 1382
     },
     {
       "path": "tools/check-record.ts",
-      "sha256": "2c923cf6a257b0691dbc394dc78b06e31e591181afa8cb1d5e50b90f86690b1a",
-      "size": 14957
+      "sha256": "f705a231e50b218aa797addcfafc0688161f30d16537cdbe42ea23b06e26fbb9",
+      "size": 15847
     },
     {
       "path": "tools/download-run.cli.json",

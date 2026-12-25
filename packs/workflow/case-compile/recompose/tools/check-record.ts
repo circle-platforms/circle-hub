@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { branchLinesOf } from '../functions/branch-notes.ts';
 import { parseSubmittedJson, readSubmittedFileBytes } from '../functions/hub-retry.ts';
 import { readFrozenEvidence, readKnowledgeNodes, runLocalChecks, type CheckedOutcome, type KnowledgeNodes } from '../functions/local-checks.ts';
 import { recordNotes } from '../functions/record-notes.ts';
@@ -11,14 +12,15 @@ import type { CallErrorCategory } from '../functions/generated/vocabulary.ts';
 import { assertValidRecomposeShape, boundEvidenceSources, itemSubmission, placeOf, submissionFor } from './submit-records.ts';
 import type { Verdict } from '../../../../../contracts/generated/vocabulary.ts';
 
-const OPTIONS: Record<string, boolean> = { file: true, run: false };
-const USAGE = 'node <skill dir>/tools/check-record.ts --file <record JSON or dir> [--run <run dir>]';
+const OPTIONS: Record<string, boolean> = { file: true, run: false, new: false };
+const USAGE = 'node <skill dir>/tools/check-record.ts --file <record JSON or dir> [--run <run dir>] [--new yes]';
 const HELP_TEXT = [
   `Usage: ${USAGE}`,
   '',
   'Offline check before submit-records.ts: validates UTF-8 JSON and compact record shape (rejects full recompose-record@2 shape, missing item/method, or duplicate item).',
   'With --run <run dir> (downloaded dir containing run.json and knowledge/nodes.jsonl): checks full item coverage and runs Hub pack checks (record, full_set) against the frozen run and locked command tree.',
   'Without --run: checks shape only (hub_checks.ran is false); passing shape check does not confirm Hub acceptance.',
+  'With --new yes: the records are new ones, and branch_conditions that a record leaves out is checked as an empty list. Without it a record may lack the list, as one does that was accepted before there was any.',
 ].join('\n');
 
 export interface RecordProblem {
@@ -141,7 +143,7 @@ interface CheckedFile {
   notes?: ReturnType<typeof recordNotes>;
 }
 
-async function checkFile(name: string, path: string, label: string, frozen: FrozenRun | null, seen: Map<string, string> | null): Promise<CheckedFile> {
+async function checkFile(name: string, path: string, label: string, frozen: FrozenRun | null, seen: Map<string, string> | null, fresh: boolean): Promise<CheckedFile> {
   const problems: RecordProblem[] = [];
   let itemId: string | null = null;
   let methodKind: string | null = null;
@@ -165,8 +167,8 @@ async function checkFile(name: string, path: string, label: string, frozen: Froz
           const meant = items.find((it) => it.label === itemId || it.fields?.case_id === itemId);
           problems.push({ file: name, at: 'item', pointer: '/item', message: `item is ${JSON.stringify(itemId)}, which is no item of this run. Allowed: the \`id\` of the item file${meant ? `, for this test case ${JSON.stringify(meant.id)}` : items.length ? `, such as ${JSON.stringify(items[0]!.id)}` : ''}` });
         } else {
-          const built = itemSubmission(matched, validated, 'check-record', frozen.run);
-          row = validated;
+          row = fresh && branchLinesOf(matched.fields).length ? { branch_conditions: [], ...validated } : validated;
+          const built = itemSubmission(matched, row, 'check-record', frozen.run);
           submitted = { item: itemId, slots: built.slots };
           notes = recordNotes(validated, matched);
         }
@@ -178,7 +180,8 @@ async function checkFile(name: string, path: string, label: string, frozen: Froz
   return { entry: { file: name, ok: problems.length === 0, item: itemId, method_kind: methodKind, problems }, ...(problems.length === 0 && submitted !== undefined ? { row, submitted } : {}), ...(notes?.length ? { notes } : {}) };
 }
 
-export async function checkRecordTarget(options: { file: string; run?: string }): Promise<CheckRecordReport> {
+/** fresh: the records are new. One that was accepted before there was branch_conditions looks like a new one that leaves it out, and is handed in again to a new run like that. Only whoever has them checked knows which it is. */
+export async function checkRecordTarget(options: { file: string; run?: string; fresh?: boolean }): Promise<CheckRecordReport> {
   const targetStat = await lstat(options.file).catch((error) => { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null; throw error; });
   if (!targetStat) {
     throw new CallFailure("not_found", `--file path not found: ${options.file}`, "Write the recomposed record JSON or directory first, then pass it to --file");
@@ -203,7 +206,7 @@ export async function checkRecordTarget(options: { file: string; run?: string })
   }
   const seen = directory ? new Map<string, string>() : null;
   const files: CheckedFile[] = [];
-  for (const name of names) files.push(await checkFile(name, directory ? join(options.file, name) : options.file, directory ? `--file/${name}` : `record ${name}`, frozen, seen));
+  for (const name of names) files.push(await checkFile(name, directory ? join(options.file, name) : options.file, directory ? `--file/${name}` : `record ${name}`, frozen, seen, options.fresh === true));
 
   const dirProblems: RecordProblem[] = [];
   let hub: CheckRecordReport['hub_checks'] = { ran: false, why: 'Without --run: checked compact shape only; Hub checks did not run and acceptance is unconfirmed. Re-run with --run <run dir>', structure: [], checks: [], not_run: [], assumed: [] };
@@ -258,9 +261,11 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     }
     const args = parseCliOptions(argv, OPTIONS, USAGE);
+    if (args.new !== undefined && args.new !== 'yes') throw new CallFailure('invalid_parameters', `--new is ${JSON.stringify(args.new.slice(0, 40))}`, 'Allowed: --new yes, or no --new');
     const report = await checkRecordTarget({
       file: args.file!,
       ...(args.run !== undefined ? { run: args.run } : {}),
+      fresh: args.new === 'yes',
     });
     process.stdout.write(JSON.stringify(report) + '\n');
     if (!report.ok) {

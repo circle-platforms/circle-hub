@@ -1127,7 +1127,7 @@ test('the writer is taught the command lookup: its task file prints the command 
     assert.ok(recomposerTask.includes(`\`node ${shellQuote(join(commandToolsDir, 'tools', 'cmd-lookup.ts'))} --run ${shellQuote(join(workDir, 'recompose-run'))} --param '<command words, optional args>'\``), recomposerTask);
     for (const form of ["`--heads '<first words>'`", "`--text '<words>'`", "`--node '<path or reference>'`", "`--check '<whole line>'`"]) assert.ok(recomposerTask.includes(form), form);
     for (const word of ['--method', '--block', 'contract.json', 'contract-lookup']) assert.ok(!recomposerTask.includes(word) && !recomposerRole.includes(word), `the recomposer is told nothing of ${word}`);
-    assert.ok(recomposerTask.includes(`\`node ${shellQuote(join(realpathSync(root), 'recompose', 'tools', 'check-record.ts'))} --file ${shellQuote('records/01.json')} --run ${shellQuote(join(workDir, 'recompose-run'))}\``), recomposerTask);
+    assert.ok(recomposerTask.includes(`\`node ${shellQuote(join(realpathSync(root), 'recompose', 'tools', 'check-record.ts'))} --file ${shellQuote('records/01.json')} --run ${shellQuote(join(workDir, 'recompose-run'))} --new yes\``), recomposerTask);
     for (const role of SUBAGENT_ROLES.filter((candidate) => candidate.key !== 'plan' && candidate.key !== 'recompose')) {
       assert.ok(!renderAgentDefinition(role).includes('cmd-lookup'), `${role.agentName} role text`);
       if (role.key === 'fidelity') assert.ok(!renderTaskBrief({ role, caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'out.json', skillDir: packDir, scopeText: '范围' }).includes('cmd-lookup'), `${role.agentName} task file`);

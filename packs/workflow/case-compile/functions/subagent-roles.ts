@@ -54,7 +54,8 @@ export interface SubagentRoleSpec {
   forbiddenTools: readonly string[];
   referenceFiles: readonly RoleReferenceFile[];
   body: string;
-  localCheck?: { script: string; withBrief: boolean; skill?: string };
+  /** more: what the command has behind the paths. */
+  localCheck?: { script: string; withBrief: boolean; skill?: string; more?: string };
   maxTurns?: number;
   localLookup?: { script: string; skill?: string; forms?: 'commands' };
 }
@@ -110,7 +111,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
     agentName: 'compile-recomposer',
     description:
       'Recompose one test case of a mind map into the JSON record that its automated plan is written from. Dispatched per case by compile-flow (workflows/compile-flow.js).',
-    localCheck: { script: 'check-record.ts', withBrief: false, skill: 'recompose' },
+    localCheck: { script: 'check-record.ts', withBrief: false, skill: 'recompose', more: '--new yes' },
     maxTurns: 80,
     localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools', forms: 'commands' },
     tools: ['read_file', 'write_file', 'edit_file', 'grep', 'execute'],
@@ -329,7 +330,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   const checkSkillDir = role.localCheck?.skill ? siblingDir(role.localCheck.skill) : skillDir;
   const checkScriptPath = checkPlanRef?.fullPath ?? (role.localCheck ? resolveSkillReferencePath(checkSkillDir, `tools/${role.localCheck.script}`) : null);
   const check = role.localCheck && checkScriptPath
-    ? `node ${quote(checkScriptPath)} --file ${quote(outPath)}${role.localCheck.withBrief ? ' --brief ' + quote(briefPath) : input.frozenRunDir ? ' --run ' + quote(input.frozenRunDir) : ''}`
+    ? `node ${quote(checkScriptPath)} --file ${quote(outPath)}${role.localCheck.withBrief ? ' --brief ' + quote(briefPath) : input.frozenRunDir ? ' --run ' + quote(input.frozenRunDir) : ''}${role.localCheck.more ? ' ' + role.localCheck.more : ''}`
     : null;
   const runArg = quote(input.frozenRunDir ?? '<run dir>');
   const lookupSkillDir = role.localLookup?.skill ? siblingDir(role.localLookup.skill) : skillDir;

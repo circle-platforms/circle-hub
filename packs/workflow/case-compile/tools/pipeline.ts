@@ -1287,7 +1287,8 @@ async function recomposeEnded(state: PipelineState, c: CaseState, g: Gates, fini
   await mkdir(dirname(file), { recursive: true });
   await rm(file, { force: true });
   await writeFile(file, snapshot, { flag: 'wx', mode: 0o600 });
-  const checked = await g.run('recompose', 'check-record.ts', ['--file', file, '--run', state.recompose_dir]);
+  // One that was taken along was accepted before, and need not have what a new record has to have since. Only this program knows which it is.
+  const checked = await g.run('recompose', 'check-record.ts', ['--file', file, '--run', state.recompose_dir, ...(takenAlong(c) ? [] : ['--new', 'yes'])]);
   // A finished record is not made again because its check did not run: the command ends, and the next one checks it.
   if (checked.code !== 0 && c.after_record?.taken && ![checked.stdout, checked.stderr].some((said) => said.includes('{"ok"'))) throw stepFailure(`沿用的重组记录 ${c.k} 没有检查成`, checked);
   if (checked.code !== 0 && !onlyUnknown(checked)) return stopRecomposition(c, words(checked), `Local recomposition check failed: ${toldModel(checked)}`);

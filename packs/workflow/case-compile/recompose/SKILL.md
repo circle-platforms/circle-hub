@@ -38,7 +38,7 @@ One JSON file for each test case. `tools/record-file.md` of this skill says what
 ## 3. Check and hand in
 
 ```sh
-node '<skill directory>/tools/check-record.ts' --file '<recomposed dir>' --run '<downloaded run dir>'
+node '<skill directory>/tools/check-record.ts' --file '<recomposed dir>' --run '<downloaded run dir>' --new yes
 node '<skill directory>/tools/submit-records.ts' --hub %HUB_URL% --run '<recompose run id>' --model '<model>' --records '<recomposed dir>' <<'EOF'
 %HUB_TOKEN%
 EOF

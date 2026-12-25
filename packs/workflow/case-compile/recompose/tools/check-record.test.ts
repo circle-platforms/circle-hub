@@ -609,6 +609,49 @@ test('two sentences of the author that exclude each other are his own words, and
   });
 });
 
+// In 9 of 75 real records nobody was told what had become of a line of such a note: the recomposer had decided that something else would do, and the plan did that.
+test('a new record has a row for each line that the author wrote for a branch, each fault is named with its place, and one that was accepted before there were such rows is taken as it is', async () => {
+  await withFrozenRun(async ({ runDir, recDir, frozen }) => {
+    const [first, ...others] = structuredClone(frozen.items), file = join(recDir, '01.json'), note = (id: string, text: string, depth: number) => ({ text, reference: `${first.fields.source_ref}/kityminder@1/n/${id}`, node_id: id, depth });
+    const entry = (await readFile(join(runDir, 'knowledge/nodes.jsonl'), 'utf8')).split('\n').slice(1).filter(Boolean).flatMap((line) => JSON.parse(line).entries as Row[])[0]!, [a1, a2] = first.fields.atoms.map((atom: Row) => atom.id);
+    const LINES = ['探测发到 8081 端口', '每 10 秒探测一次', '只看一侧'], rows = LINES.map((line): Row => ({ line, summary: '合成：这一行要的事' }));
+    first.fields.branch_notes = [note('outer', `${LINES[0]}\r\n\n  ${LINES[1]}\n`, 0), note('inner', LINES[2]!, 1)];
+    const check = async (extra: Record<string, unknown>, more: string[] = ['--new', 'yes'], items: Row[] = [first, ...others]): Promise<Row> => {
+      await writeFile(join(runDir, 'run.json'), JSON.stringify({ ...frozen.run, items }));
+      await writeFile(file, JSON.stringify(lite(first, {}, extra)));
+      const report = JSON.parse((await runCli(['--file', file, '--run', runDir, ...more])).out);
+      for (const problem of report.problems) assertEnglish(problem.message);
+      return report;
+    };
+    const faults = async (branch_conditions: unknown): Promise<Array<[string, string]>> => (await check({ branch_conditions })).problems.map((problem: Row) => [problem.at, problem.message]);
+
+    for (const taken of [rows, [...rows].reverse(), [...rows, rows[0]], [{ ...rows[0], line: '“探测发到8081端口”' }, ...rows.slice(1)], [{ ...rows[0], quote: entry.statement, source_refs: [entry.reference] }, { ...rows[1], replaced_by: a1 }, { ...rows[2], replaced_by: a2 }]]) {
+      const report = await check({ branch_conditions: taken });
+      assert.deepEqual([report.ok, report.notes], [true, undefined], JSON.stringify(report.problems));
+    }
+
+    // One that leaves the list out: the caller of the check says whether it is new.
+    const without = 'branch_conditions has no row for "探测发到 8081 端口", "每 10 秒探测一次", "只看一侧", which the author wrote for the branch; it takes at least one row for each line of fields.branch_notes';
+    assert.deepEqual((await check({})).problems.map(({ at, code, verdict, message }: Row) => [at, code, verdict, message]), [['branch_conditions', 'recompose.atom_dropped', 'fail', without]]);
+    assert.deepEqual(await faults([]), [['branch_conditions', without]]);
+    assert.equal((await check({}, [])).ok, true, 'handed in again under a newer pack, as it was accepted');
+    assert.deepEqual((await check({ branch_conditions: rows.slice(1) }, [])).problems.map((problem: Row) => problem.at), ['branch_conditions'], 'a record that has the list has it whole, whoever asks');
+
+    assert.deepEqual(await faults([rows[0], { ...rows[1], line: '每 10 秒' }, rows[2]]), [['branch_conditions', without.replace(/"探测发.*一侧"/, '"每 10 秒探测一次"')],
+      ['branch_conditions[1].line', 'branch_conditions[1].line: line is "每 10 秒", which is no line of fields.branch_notes. Allowed: one of "探测发到 8081 端口", "每 10 秒探测一次", "只看一侧"']]);
+    assert.deepEqual(await faults([rows[0], rows[1], { ...rows[2], replaced_by: 'a9' }]), [['branch_conditions[2].replaced_by', `branch_conditions[2].replaced_by: replaced_by is "a9", which is no sentence of this case. Allowed: ${a1}, ${a2}`]]);
+    assert.deepEqual(await faults([rows[0], { ...rows[1], quote: '合成：没有写过的一句', source_refs: [entry.reference] }, rows[2]]), [['branch_conditions[1].quote', 'branch_conditions[1].quote: quote is "合成：没有写过的一句", and these words stand in none of the source_refs of the row. Quote the source as it stands there; your own words go into summary']]);
+    assert.deepEqual(await faults([{ ...rows[0], quote: entry.statement }, rows[1], rows[2]]), [['branch_conditions[0].source_refs', 'branch_conditions[0].source_refs: source_refs is missing; a quote stands beside the reference of the text that it is from']]);
+    assert.deepEqual((await faults([{ line: LINES[0] }, { ...rows[1], reason: '合成' }, rows[2]])).map(([at]) => at), ['branch_conditions[0].summary', 'branch_conditions[1].reason']);
+    assert.deepEqual(await faults('合成'), [['branch_conditions', 'record 01.json: branch_conditions is "合成". It takes a list of rows']]);
+
+    // A case for whose branches the author wrote nothing.
+    assert.equal((await check({}, undefined, frozen.items)).ok, true);
+    assert.match((await check({ branch_conditions: [rows[0]] }, undefined, frozen.items)).problems[0].message, /Allowed: no row, because this case has no fields\.branch_notes$/);
+    assert.match((await runCli(['--file', file, '--run', runDir, '--new', 'no'])).err, /--new is "no"\. Allowed: --new yes, or no --new/);
+  });
+});
+
 test('an address that the author did not write is named in the self-check, and his own stays in his command', async () => {
   await withFrozenRun(async ({ runDir, recDir, frozen }) => {
     const file = join(recDir, '01.json'), [first] = structuredClone(frozen.items), action = first.fields.atoms.find((atom: Row) => atom.kind === 'action')!;
