@@ -194,7 +194,7 @@ export interface CaseState {
    * The plan with which the case had passed before an audit found something in it, kept with that judgment (passedFile): its name in a note for people, the returns of a run that it passed in, and how many runs the case had behind it then. It is
    * the plan of the case again where nothing better comes of it (backToPassed).
    */
-  had_passed?: { name: string; in?: string; since: number };
+  had_passed?: { name: string; in?: string; since: number; told?: string[] };
   /** Why no plan that was written for what an audit found took the place of the one that had passed, for people. It stands with audit_advice. */
   went_back?: string;
   /** Which plan is kept with what its last audit found in it (advisedFile), as a note for people names it. The checks took it, and no plan of the case has gone to the devices since. */
@@ -674,7 +674,7 @@ async function dispatchWrite(state: PipelineState, c: CaseState, gates: Pick<Gat
   // The plan of the run that passed ends here. What an audit found in it is said beside that run from now on.
   const passedIn = c.passed_before ?? c.passed_in, why = foundIn(c.audit_note ?? c.audit_before);
   if (held === 'passed' && passedIn !== undefined && why !== undefined) c.refused_pass = { in: passedIn, why };
-  if (held === 'passed' && why !== undefined && c.advised !== undefined && existsSync(advisedFile(c))) await keepPassed(state, c, passedIn);
+  if (held === 'passed' && why !== undefined && state.volume === undefined && c.advised !== undefined && existsSync(advisedFile(c))) await keepPassed(state, c, passedIn);
   const brief = await gates.run('case-compile', 'task-brief.ts', ['--role', 'write', '--case', c.autoid, '--brief', join(state.plan_dir, 'briefs', `${runIndex(c)}.md`), '--out', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--task-file', task, '--run', state.plan_dir, ...history, ...(note ? ['--note', note] : []), ...(given ? ['--given', given] : []), ...(held ? ['--held', held] : []), ...(c.refused_pass ? ['--refused-pass', JSON.stringify(c.refused_pass)] : [])]);
   if (brief.code !== 0) throw new Error(`生成编写任务失败（${c.autoid}）：${words(brief)}`);
   c.draft_sha256 = found ? planDigest(found) : '';
@@ -1672,7 +1672,7 @@ async function keepPassed(state: PipelineState, c: CaseState, passedIn: string |
   await rm(passedDraft(c), { force: true });
   if (existsSync(advisedDraft(c))) await replaceFile(passedDraft(c), await readFile(advisedDraft(c)));
   await replaceFile(passedFile(c), plan);
-  c.had_passed = { name: c.advised!, ...(dir === undefined ? {} : { in: dir }), since: c.had_passed?.since ?? c.prior?.length ?? 0 };
+  c.had_passed = { name: c.advised!, ...(dir === undefined ? {} : { in: dir }), since: c.had_passed?.since ?? c.prior?.length ?? 0, ...(c.had_passed ? (c.had_passed.told ? { told: c.had_passed.told } : {}) : c.told ? { told: c.told } : {}) };
 }
 /**
  * An audit advises, and its advice takes no case away that had passed (the owner's decision of 2026-12-25; in one review two of seven such cases were lost). Where nothing better has come of the case it has the plan again that had passed, with what the
@@ -1682,6 +1682,9 @@ async function keepPassed(state: PipelineState, c: CaseState, passedIn: string |
 async function backToPassed(c: CaseState, why: string): Promise<boolean> {
   const { had_passed: had } = c, file = writerFile(c);
   if (had === undefined || !existsSync(passedFile(c)) || c.prior?.slice(had.since).some((run) => run.attribution === 'target_side')) return false;
+  // What the user has decided since that plan was written it does not know, and a failure that he has ruled a defect of the device is one.
+  const card = await scopeCard();
+  if (decisionsOn(c, card).some((words) => !had.told?.includes(words)) || deviceDefectRulings(card, namesOf(c)).length > 0 && (c.prior?.length ?? 0) > had.since) return false;
   await replaceFile(file, await readFile(passedFile(c)));
   await pruneStrayPlanFiles(dirname(file), basename(file), []);
   if (existsSync(passedDraft(c))) await replaceFile(draftFile(c), await readFile(passedDraft(c))); else await rm(draftFile(c), { force: true });
@@ -2573,7 +2576,7 @@ async function openVolume(state: PipelineState, open: Record<string, unknown>, i
   const left = inPlay.filter((c) => !out.includes(c));
   if (!left.length) { for (const c of out) exclude(c, why(c)); return done(`共有 ${state.cases.length} 条，全部未通过测试执行，没有可交付的自动化用例`); }
   const { whole, again: members } = await settled(left, ran);
-  const settle = (): void => { for (const c of left) { const dir = whole.get(c); delete c.passed_before; if (dir === undefined) { delete c.passed_in; delete c.whole; } else { c.passed_in = dir; c.whole = true; } } };
+  const settle = (): void => { for (const c of left) { const dir = whole.get(c); delete c.passed_before; delete c.had_passed; if (dir === undefined) { delete c.passed_in; delete c.whole; } else { c.passed_in = dir; c.whole = true; } } };
   if (!members.length) {
     for (const c of out) exclude(c, why(c));
     settle();
@@ -2647,7 +2650,7 @@ async function leaveWhole(state: PipelineState, result: NonNullable<WholeRun['re
     const plan = await readFile(was.plan);
     for (const file of [readyFile(c), writerFile(c)]) { await mkdir(dirname(file), { recursive: true }); await replaceFile(file, plan); }
     for (const key of ['excluded', 'stopped', 'stop_kind', 'gave_up', 'defect_ruled', 'lacks', 'next_round', 'waits_to_end', 'failed_in', 'passed_before', 'volume_fails', 'carry', 'left_nothing', 'pending', 'audit_waits', 'audit_note', 'audit_refusal', 'audit_rewrite', 'first_findings', 'write_again', 'hub_refused', 'taken_up', 'part'] as const) delete c[key];
-    c.stage = 'ready'; c.ready_sha256 = digestOf(plan); c.passed_in = was.passed_in; c.device_passed = true; await noteAdvice(c);
+    c.stage = 'ready'; c.ready_sha256 = digestOf(plan); c.passed_in = was.passed_in; c.device_passed = true; await noteAdvice(c); if (was.went_back !== undefined) c.went_back = was.went_back;
     delete c.whole; if (was.before) c.passed_before = was.passed_in;
     if (was.part_before !== undefined) c.part = was.part_before;
     // The rounds it used since are those of the run that is given up, and go with it.
@@ -2711,7 +2714,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
   let part = lastNumber(state, batchRows(state, open));
   await mkdir(kept, { recursive: true });
   const books = [...go.map(({ batches }) => batches), ...workbooks.filter((book) => !go.includes(book)).flatMap(({ batches }) => batches.map((one) => [one]))].map((batches) => ready.filter((c) => batches.includes(bookOf(c))));
-  const before = new Set(ready.filter((c) => !ran.has(c.autoid) && c.passed_before !== undefined));
+  const before = new Set(ready.filter((c) => c.passed_before !== undefined && (!ran.has(c.autoid) || c.went_back !== undefined)));
   keepPasses(passes);
   for (const c of whole.keys()) c.whole = true;
   for (const own of books.filter((cases) => cases.some((c) => !whole.has(c)) || new Set(cases.map(bookOf)).size > 1)) {
@@ -2719,7 +2722,7 @@ export async function openWhole(state: PipelineState, open: Record<string, unkno
     for (const c of own) {
       const plan = join(kept, `${c.plan.index}.json`);
       await replaceFile(plan, await readFile(readyFile(c)));
-      run.apart[c.k] = { passed_in: passes.get(c)!, ...(before.has(c) ? { before: true } : {}), ...(c.part === undefined ? {} : { part_before: c.part }), plan, part, ...(new Set(own.map(bookOf)).size > 1 ? {} : { alone: true }) };
+      run.apart[c.k] = { passed_in: passes.get(c)!, ...(before.has(c) ? { before: true } : {}), ...(c.went_back === undefined ? {} : { went_back: c.went_back }), ...(c.part === undefined ? {} : { part_before: c.part }), plan, part, ...(new Set(own.map(bookOf)).size > 1 ? {} : { alone: true }) };
       run.used![c.k] = Object.fromEntries(COUNTED.map((key) => [key, c[key]]));
       // An audit advises: the rounds that went with its advice take nothing from a case that has passed (leaveWhole gives them back).
       if (c.went_back !== undefined) for (const key of COUNTED) delete c[key]; else if (c.audit_advice !== undefined) delete c.audit_rounds;

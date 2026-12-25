@@ -1829,6 +1829,27 @@ test('a case that has gone back and fails once in the run of all cases is writte
   assert.deepEqual([done.status, done.excluded, caseOf(1).stage, NTH(readFileSync(join('cases', '01', 'ready', '01.json'), 'utf8')), writersOf(w, 1).length, adviceOn(1), since.slice(-2)], ['done', [], 'ready', 2 + MAX_ROUNDS, 2 + MAX_ROUNDS, undefined, ['012', '012']], String(done.reason ?? '') + ' ' + since.join(' '));
 });
 
+// The review of the way back (2026-12-25): the plan that had passed was kept behind a later one that passed, and the flow asked for a new run forty times and more.
+const SKIPS = (from: number): Pick<Options, 'writes' | 'writerResult'> => ({ writes: (label, start) => { if (!label.startsWith('编写 01') || start < from) return true; writeFileSync(join('cases', '01', 'plan', '01.json'), JSON.stringify({ item: 'doc:01', handling: 'skipped', reason: '测试环境里没有第二台设备' })); return false; }, writerResult: () => ({ outcome: 'written', reason: '' }) });
+const allTogether = (): boolean => { const { whole, renewed } = readJson('pipeline.json'); return Boolean(renewed) && whole !== undefined && whole.result === undefined; };
+test('no case goes back to an older plan in the run of all cases once a later one has passed, and the compile comes to its end', { timeout: 120_000 }, async () => {
+  let reopens = 0;
+  const { done, since } = await advisedAfterPass({ ...SKIPS(4), intercept: (tool, words) => (tool === 'pipeline.ts' && words[0] === 'reopen' && ++reopens > 12 ? { code: 1, output: 'endless' } : undefined), verdict: (_run, autoid, plan) => (autoid === autoidOf(1) && (NTH(plan) === 2 || NTH(plan) === 3 && allTogether()) ? 'fail' : 'pass') }, 1);
+  assert.deepEqual([done.status, caseOf(1).stage, caseOf(1).excluded, wentBack(), since.at(-1), reopens <= 12], ['done', 'excluded', '测试环境里没有第二台设备', undefined, '02', true], String(done.reason ?? '') + ' ' + since.join(' '));
+});
+test('where the run of all cases is given up, a case that had gone back runs once more in its own workbook, and the report still says why it has the older plan', { timeout: 120_000 }, async () => {
+  // Under the pack before each had passed in a workbook of its own alone.
+  const { done, since } = await advisedAfterPass({ whole: (batches) => ({ workbooks: readJson('pipeline.json').renewed ? [{ batches, seconds: 1200 }] : batches.map((one) => ({ batches: [one], seconds: 1200 })), apart: {} }), verdict: (_run, autoid, plan) => (autoid === autoidOf(1) && NTH(plan) > 1 || autoid === autoidOf(0) && allTogether() ? 'fail' : 'pass') }, 1);
+  assert.deepEqual([done.status, caseOf(1).stage, wentBack(), since.slice(since.lastIndexOf('012') + 1).includes('1')], ['done', 'ready', '等待的时间写短了。', true], String(done.reason ?? '') + ' ' + since.join(' '));
+});
+test('no case goes back to a plan that was written before the user decided on it, nor where the user has ruled the failure of a later one a defect of the device', { timeout: 120_000 }, async () => {
+  const tells = (words: string, when: number, writes: Options['writes']): Options['writes'] => (label, start) => { if (label.startsWith('编写 01') && start === when) decide({ 1: words }); return writes?.(label, start) ?? true; };
+  const decided = await advisedAfterPass({ writes: tells(DECISION, 2, undefined) }, 1);
+  assert.deepEqual([decided.done.status, caseOf(1).stage, caseOf(1).excluded?.startsWith('模型未找到解决方案'), wentBack(), decided.since.at(-1)], ['done', 'excluded', true, undefined, '02'], String(decided.done.reason ?? ''));
+  const ruled = await advisedAfterPass({ bound: () => executorThat(false), writes: tells('用户决定（设备缺陷）：设备没有按手册写的那样回应。', 4, (label, start) => !(label.startsWith('编写 01') && start >= 4)), writerResult: (label, start) => (label.startsWith('编写 01') && start >= 4 ? CANNOT_COMPARE : { outcome: 'written', reason: '' }) }, 1);
+  assert.deepEqual([ruled.done.status, caseOf(1).stage, caseOf(1).excluded, wentBack(), ruled.since.at(-1)], ['done', 'excluded', CLOSING.ruled_defect, undefined, '02'], String(ruled.done.reason ?? ''));
+});
+
 test('where such a plan fails on the device the case has no round left, and the state keeps what the audit had found; a newer pack with the same question takes a plan that passed along with its judgment, without an auditor or a writer', async () => {
   const fails = await makeWorld({ cases: 2, ...twoAuditors((k) => k === '01'), verdict: (_run, autoid) => (autoid === autoidOf(1) ? 'fail' : 'pass'), assemble: () => assembled(2, 1) });
   assert.equal((await fails.run(startArgs())).status, 'done');
