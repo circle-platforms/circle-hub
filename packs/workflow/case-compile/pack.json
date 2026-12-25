@@ -1574,8 +1574,8 @@
     },
     {
       "path": "tools/delivery.md",
-      "sha256": "c24f33e21e0bfde22d428bf80ea0a2c5042df535beba6fc00792f9d71fc26eba",
-      "size": 22026
+      "sha256": "186612f2dd2ba904b3c2a4d8d9d9f970d961346090148f9905e05b2b772c04fa",
+      "size": 22573
     },
     {
       "path": "tools/device-read.cli.json",
@@ -1704,8 +1704,8 @@
     },
     {
       "path": "tools/restart.md",
-      "sha256": "538f860cb8be57aa0c1c27a01468f62e231698987241c3899f00b06a8e8d2c64",
-      "size": 4157
+      "sha256": "d7e154e23296263e73fd96190d3a32ab83c1494ce54f2049c0ef9d0d9ed7082e",
+      "size": 4471
     },
     {
       "path": "tools/rework-inputs.ts",
