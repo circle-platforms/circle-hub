@@ -135,10 +135,19 @@ function ranBeforeNote(c: CaseView, ran: number, last: CaseNote | null, over: bo
     ...(last?.attribution ? { attribution: last.attribution } : {}),
   } };
 }
+/**
+ * A case that three runs ended of which none says anything of it. That is a fault of the compile and none of the case, whatever an analysis had said of a run before them: a report gave the cause of that analysis, and called the case one that had
+ * not passed. Undefined where its rounds were used up or something else has ended it.
+ */
+function endedBySilence(c: CaseView): NotedEnd | undefined {
+  if (c.stage !== 'excluded' || c.gave_up === undefined || c.excluded !== c.gave_up || usedRounds(c) >= MAX_ROUNDS) return undefined;
+  const kind = (c.unsent_rounds ?? 0) >= MAX_ROUNDS ? 'not_sent' : (c.misread_rounds ?? 0) >= MAX_ROUNDS ? 'misread' : undefined, reason = stopReason(c);
+  return kind && { ended: { by: 'program', compile_fault: true }, note: { judged: `没有得出结论：${reason}。`, cause: reason, root_cause: RECORDED_CAUSE[kind], remedy: '由测试环境管理员检查执行器，处理后再编译这一条。' } };
+}
 /** An analysis of an earlier round, as the words of a report whose last round came to no conclusion: its quote belongs to the output of its own round. */
 const earlierWords = (round: number | undefined, judged: string): string => `${round === undefined ? '较早一轮' : `第 ${round} 轮`}测试执行未通过，当时的失败分析：${judged}`;
 
-export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; accepted: string[]; undelivered: Array<{ autoid: string; source: string }>; suspected: NonNullable<ReportInput['suspected']>; failed_before: NonNullable<ReportInput['failed_before']>; ran_before: Record<string, number>; ended: Record<string, Ended>; passed_too: Record<string, PassedToo>; claims_by_program: Record<string, NoteText[]>; stopped: Record<string, { kind?: StopKind; said: string }>; rulings: Record<string, DefectRuling>; said_before: Record<string, string>; unsupported: ReadonlySet<string>; ends: RecordedEnds; runs: Record<string, Runs> }> {
+export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; accepted: string[]; undelivered: Array<{ autoid: string; source: string }>; suspected: NonNullable<ReportInput['suspected']>; failed_before: NonNullable<ReportInput['failed_before']>; ran_before: Record<string, number>; ended: Record<string, Ended>; passed_too: Record<string, PassedToo>; claims_by_program: Record<string, NoteText[]>; stopped: Record<string, { kind?: StopKind; said: string }>; rulings: Record<string, DefectRuling>; said_before: Record<string, string>; unsupported: ReadonlySet<string>; ends: RecordedEnds; runs: Record<string, Runs>; silent: ReadonlySet<string> }> {
   const raw = await readJsonOrNull(input.state);
   if (!isRecord(raw) || raw.schema !== 'compile-pipeline@1' || !Array.isArray(raw.cases)) failCall('invalid_parameters', `--state ${input.state} 不是流水线的状态文件`, '写 pipeline.json');
   const state = raw as unknown as StateView;
@@ -190,7 +199,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     }
     return undefined;
   };
-  const ends: Record<string, RecordedEnds[string]> = {}, runs: Record<string, Runs> = {};
+  const ends: Record<string, RecordedEnds[string]> = {}, runs: Record<string, Runs> = {}, silent = new Set<string>();
   for (const autoid of wanted) {
     const c = state.cases.find((row) => row.autoid === autoid), passes = c ? await passedElsewhere(c) : null;
     if (passes) passedToo[autoid] = passes;
@@ -211,6 +220,8 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     // Where the last question on its plan found that at fault, that is why the case has no solution, and not what the analyses of its runs had said.
     const count = c?.stage === 'excluded' && leftUnsolved(c.excluded) ? await countOf(state, c) : undefined, fault = count && await faultSaid(c!, count.work), said = fault?.step === undefined ? found : faultNote(fault);
     if (said) { const { evidence: _quote, round: _round, ...kept } = said; candidates.push({ autoid, source: 'analysis', analysis: said, note: kept }); continue; }
+    const nothing = c && endedBySilence(c);
+    if (nothing) { silent.add(autoid); candidates.push({ autoid, source: 'pipeline', ...nothing }); continue; }
     if (c) for (const round of own) {
       const note = await noteOf(round, c), row = (await rowsInRound(round)).get(autoid)?.row;
       if (row !== undefined && noVerdict(row)) { if (row.not_executed === undefined) open = true; latest ??= note; continue; }
@@ -279,7 +290,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     const there = suspected[c.autoid] ? await failedBeforeOf(state, c) : undefined;
     if (there) failedBefore[c.autoid] = there;
   }
-  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })), suspected, failed_before: failedBefore, rulings, said_before: saidBefore, ends, runs, unsupported: new Set(state.cases.flatMap((c) => (leftAsUnsupported(c.excluded) ? [c.autoid] : []))), ran_before: ranBefore, ended: Object.fromEntries(candidates.flatMap((row) => (row.ended ? [[row.autoid, row.ended]] : []))), passed_too: passedToo, claims_by_program: Object.fromEntries(candidates.map((row) => [row.autoid, programTexts(row.note, row.analysis).filter((text) => text !== 'root_cause' || row.ended?.by !== 'model')] as const).filter(([, texts]) => texts.length)), stopped: Object.fromEntries(state.cases.filter((c) => c.stopped !== undefined && wanted.includes(c.autoid)).map((c) => [c.autoid, { ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped! }])) };
+  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })), suspected, failed_before: failedBefore, rulings, said_before: saidBefore, ends, runs, silent, unsupported: new Set(state.cases.flatMap((c) => (leftAsUnsupported(c.excluded) ? [c.autoid] : []))), ran_before: ranBefore, ended: Object.fromEntries(candidates.flatMap((row) => (row.ended ? [[row.autoid, row.ended]] : []))), passed_too: passedToo, claims_by_program: Object.fromEntries(candidates.map((row) => [row.autoid, programTexts(row.note, row.analysis).filter((text) => text !== 'root_cause' || row.ended?.by !== 'model')] as const).filter(([, texts]) => texts.length)), stopped: Object.fromEntries(state.cases.filter((c) => c.stopped !== undefined && wanted.includes(c.autoid)).map((c) => [c.autoid, { ...(c.stop_kind ? { kind: c.stop_kind } : {}), said: c.stopped! }])) };
 }
 /** What the writers of the plans could not settle, by case. What goes to the Hub has that field no more (submit-plans.ts), so it is read from the plan as its writer handed it in. */
 export async function unsettledOf(cases: ReadonlyArray<Pick<CaseView, 'k' | 'autoid' | 'plan'>>): Promise<Record<string, string[]>> {
@@ -867,7 +878,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     // The cases the compile has left out, by its state file, each with its rounds, on the devices and without a run.
     const left = new Map(isRecord(pipelineState) && Array.isArray(pipelineState.cases) ? pipelineState.cases.flatMap((c) => isRecord(c) && c.stage === 'excluded' && typeof c.autoid === 'string'
       ? [[c.autoid, { ...(typeof c.device_rounds === 'number' ? { device_rounds: c.device_rounds } : {}), ...(typeof c.audit_rounds === 'number' ? { audit_rounds: c.audit_rounds } : {}), ...(typeof c.unwritten_rounds === 'number' ? { unwritten_rounds: c.unwritten_rounds } : {}) }] as const] : []) : []);
-    const closed = closeFailed(assembly.cases, notes, rounds, deviceTexts, conflictGround, recompositions, syntaxRejected, left, made?.rulings, defects, made?.ends);
+    const closed = closeFailed(assembly.cases, notes, rounds, deviceTexts, conflictGround, recompositions, syntaxRejected, left, made?.rulings, defects, made?.ends, made?.silent);
     const facts: Record<string, MissingFact> = {};
     const unrun = closed.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const bases = new Map<string, NonNullable<ReturnType<typeof caseBasisOf>>>();

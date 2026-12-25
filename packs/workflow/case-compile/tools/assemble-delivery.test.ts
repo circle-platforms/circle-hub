@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { test, after } from 'node:test';
 const priorTZ=process.env.TZ;process.env.TZ='Asia/Tokyo';after(()=>{if(priorTZ===undefined)delete process.env.TZ;else process.env.TZ=priorTZ;});
-import { lackingCause, stopCause } from '../functions/root-cause.ts';
+import { lackingCause, RECORDED_CAUSE, stopCause } from '../functions/root-cause.ts';
 import { STOPS } from '../functions/stop-words.ts';
 import { GENERATOR, generateWorkbookSet } from '../functions/generate.ts';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -235,6 +235,13 @@ test('the cause of a case comes from the one who knows it: the analysis of its l
     assert.deepEqual([lacking.causes[0], lacking.rows[1].compile_fault], [['执行器还不能比较前后两次读数。', 'model'], undefined]);
     const settled = await deliver('delivery-9', unjudged);
     assert.deepEqual([settled.causes[0], settled.rows[1].compile_fault], [['合成的命令在这个版本里没有。', 'model'], undefined]);
+    // Three runs that say nothing of the case ended it: that is the compile's fault, and what an analysis had said of a run before them is not why. Once its rounds are used up, it is.
+    for (const [n, rounds, cause] of [[11, { unsent_rounds: 3 }, RECORDED_CAUSE.not_sent], [12, { misread_rounds: 3 }, RECORDED_CAUSE.misread]] as const) {
+      const row = (await deliver(`delivery-${n}`, { excluded: '合成的理由', gave_up: '合成的理由', ...rounds })).rows[1];
+      assert.deepEqual([row.root_cause, row.root_cause_by, row.compile_fault, row.closing, row.pending], [cause, 'program', true, undefined, undefined]);
+    }
+    const spent = await deliver('delivery-13', { excluded: CLOSING.authoring_failure, gave_up: CLOSING.authoring_failure, unsent_rounds: 3, device_rounds: 3 });
+    assert.deepEqual([spent.causes[0], spent.rows[1].compile_fault, spent.rows[1].closing], [['合成的命令在这个版本里没有。', 'model'], undefined, 'authoring_failure']);
     await analysis({});
   } finally { process.chdir(cwd); }
 });

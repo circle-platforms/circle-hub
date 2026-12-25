@@ -20,6 +20,7 @@ export const RECORDED_CAUSE = {
   cut_short: '前面的用例出错，执行器提前停止了。',
   varies: '同一份自动化用例有时通过，有时不通过，原因还没有查明。',
   not_sent: '执行器没有把这条用例发到设备。',
+  misread: '检查读到的是别的命令的输出，没有得到这条用例的结果。',
   no_output: '执行器没有交回设备输出。',
   part_output: '设备输出不完整，无法判断。',
   unproven: '没能证实这次测试执行的结果。',

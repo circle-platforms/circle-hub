@@ -391,9 +391,11 @@ export type RecordedEnds = Readonly<Record<string, Closing>>;
  * `defects` holds the cases that the compile ended as a defect of the device, each with what its runs showed; null where the state has the closing alone. A finding of an analysis that ended no case closes none here either.
  * `left` holds the cases the compile has left out, each with its rounds that ended without a run: they use up its rounds as the versions that ran do, and nobody goes on
  * writing it. So does a round in which a plan ran once more as it was, which is no further version: `device_rounds` counts them all.
+ * `silent` holds the cases that three runs ended of which none says anything of them: such a case has no closing, and is none that a model found no solution for.
  */
-export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<string, number>, deviceTexts: Record<string, string[]>, ground?: DeliveryGround, records?: ReadonlyMap<string, unknown>, syntaxRejected?: ReadonlyMap<string, boolean>, left: ReadonlyMap<string, Pick<CaseOutcome, 'audit_rounds' | 'unwritten_rounds'> & { device_rounds?: number }> = new Map(), rulings: Readonly<Record<string, DefectRuling>> = {}, defects: Readonly<Record<string, DeviceDefect | null>> = {}, ends: RecordedEnds = {}): { cases: CaseOutcome[]; problems: string[] } {
+export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<string, number>, deviceTexts: Record<string, string[]>, ground?: DeliveryGround, records?: ReadonlyMap<string, unknown>, syntaxRejected?: ReadonlyMap<string, boolean>, left: ReadonlyMap<string, Pick<CaseOutcome, 'audit_rounds' | 'unwritten_rounds'> & { device_rounds?: number }> = new Map(), rulings: Readonly<Record<string, DefectRuling>> = {}, defects: Readonly<Record<string, DeviceDefect | null>> = {}, ends: RecordedEnds = {}, silent: ReadonlySet<string> = new Set()): { cases: CaseOutcome[]; problems: string[] } {
   const closed = cases.map((outcome): CaseOutcome => {
+    if (silent.has(outcome.autoid)) return outcome;
     const problems: string[] = [];
     const evaluate = (): CaseOutcome => {
       const ruling = outcome.status === 'failed' || outcome.status === 'unsettled' ? rulings[outcome.autoid] : undefined;

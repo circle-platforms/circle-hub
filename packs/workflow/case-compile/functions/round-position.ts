@@ -70,6 +70,8 @@ export interface CaseView {
   failed_in?: string;
   /** Rounds that ended for the case without a run: the audit had sent its plan back twice, or no writer had left a new one that the checks take. `next_round`: this one did, or a call for the case brought no answer in it, and the next one has the case in it again. */
   audit_rounds?: number; unwritten_rounds?: number; next_round?: true;
+  /** Runs that say nothing of the case: the executor sent the devices nothing of its plan, or its checks were given the output of other commands. Three of a kind end it, and `gave_up` says why (tools/pipeline.ts, rework). */
+  unsent_rounds?: number; misread_rounds?: number; gave_up?: string;
   /** What an audit found against the plan that the case went to the devices with (tools/pipeline.ts, goesWithAdvice). */
   audit_advice?: string;
   /** Why no plan that was written for that took the place of the one that had passed (tools/pipeline.ts, backToPassed). */
