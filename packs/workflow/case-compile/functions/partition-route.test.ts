@@ -14,6 +14,7 @@ import { isLegacyGlobalRoute, isPartitionRoute, legacyCall, legacyGlobalGaps, le
 import { saidToBoth } from '../testing/both-readers.ts';
 import { planCommands } from './plan-commands.ts';
 import { typedAuthorityGaps, typedAddressUses } from './typed-authority.ts';
+import type { UndoOfPlan } from './command-obligations.ts';
 import { configuredExpectedSources } from './flat-expected.ts';
 import { volumeOrder } from './channels.ts';
 import { generateWorkbook } from './generate.ts';
@@ -35,6 +36,7 @@ const engineeringIdentity: CommandIdentity = {
   signature: 'src:' + COMMAND_IDENTITIES[0].tree_root + '/xml@1/x/synthetic-state/arguments', parameters: [],
 };
 const engineeringAction: PlanStep = { ...globalAction, method: 'cmd_eng', args: ['show synthetic-state'] };
+const peerGlobal: PlanStep = { ...global, object: 'widget-peer' };
 function engineeringCatalog() {
   const catalog = catalogFor([...COMMAND_IDENTITIES, engineeringIdentity], COMMAND_CATALOG.root);
   const command = catalog.entries.find(entry => entry.words.join(' ') === 'show synthetic-state');
@@ -88,9 +90,9 @@ test('an unnamed partition with the actor left to the plan selects the declared 
   assert.equal(executionContextProof(profile, contract, { ...selected, args: ['widget health interval 60'], keywords: {}, row: 12, assertion: false }), null);
 });
 
-test('the cited anonymous global actor selects declared legacy global calls on its own device', () => {
+test('the cited anonymous global actor selects declared legacy global calls, on each device those of its own', () => {
   const { contract, profile } = fixture();
-  const steps = [globalAction, global, { ...globalAction, cleanup: true }];
+  const steps = [globalAction, global, peerGlobal, { ...globalAction, cleanup: true }, { ...peerGlobal, cleanup: true }];
   const options = { contract, profile, path: globalPath, sourceAtoms };
   assert.deepEqual(requiredContext(undefined, recomposition(globalClaim), [], steps, options), globalRoute);
   assert.deepEqual(executionContextGaps(profile, steps, globalRoute, options), []);
@@ -104,11 +106,13 @@ test('the cited anonymous global actor selects declared legacy global calls on i
   assert.equal(executionContextProof(profile, contract, { ...globalAction, row: 12, assertion: false }), null);
 });
 
-test('an independently authorized engineering read can accompany a verified global action on the same device', () => {
+test('an independently authorized engineering read can accompany a verified global action, on the same device and on another one', () => {
   const { contract, profile } = fixture(true), catalog = engineeringCatalog();
-  const slots: PlanSlots = { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [globalAction, engineeringAction] };
-  assert.deepEqual(typedAuthorityGaps(contract, profile, slots, undefined, catalog, [], undefined, undefined, undefined, globalRoute, sourceAtoms), []);
-  assert.deepEqual(typedAuthorityGaps(contract, profile, slots, undefined, { ...catalog, complete: false }, [], undefined, undefined, undefined, globalRoute, sourceAtoms), []);
+  for (const object of ['widget-seat', 'widget-peer']) {
+    const slots: PlanSlots = { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [globalAction, { ...engineeringAction, object }] };
+    assert.deepEqual(typedAuthorityGaps(contract, profile, slots, undefined, catalog, [], undefined, undefined, undefined, globalRoute, sourceAtoms), [], object);
+    assert.deepEqual(typedAuthorityGaps(contract, profile, slots, undefined, { ...catalog, complete: false }, [], undefined, undefined, undefined, globalRoute, sourceAtoms), [], object);
+  }
 });
 
 test('a problem elsewhere in the plan does not refuse an authorized engineering read', () => {
@@ -124,7 +128,7 @@ test('a problem elsewhere in the plan does not refuse an authorized engineering 
   assert.ok(own.some(gap => gap.pointer === '/steps/1/method'), JSON.stringify(own));
 });
 
-test('auxiliary engineering reads need the exact authorized signature and policy on the selected device, and name no action that is not the author\'s', () => {
+test('auxiliary engineering reads need the exact authorized signature and policy, and name no action that is not the author\'s', () => {
   const { contract, profile } = fixture(true), catalog = engineeringCatalog();
   const base: PlanSlots = { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [globalAction, engineeringAction] };
   const denies = (name: string, options: { contract?: typeof contract; profile?: RuntimeProfile; catalog?: unknown; steps?: PlanStep[]; context?: LegacyGlobalRoute | PartitionRoute } = {}) => {
@@ -153,7 +157,7 @@ test('auxiliary engineering reads need the exact authorized signature and policy
   denies('method absent from contract', { contract: { ...contract, enabled: contract.enabled.filter(entry => entry.method !== 'cmd_eng') } });
   denies('method not open in profile', { profile: { ...profile, allowed: profile.allowed.filter(call => call.method !== 'cmd_eng') } });
   for (const step of [
-    { ...engineeringAction, object: 'widget-peer' }, { ...engineeringAction, cleanup: true },
+    { ...engineeringAction, cleanup: true },
     { ...engineeringAction, keywords: { context: 'unknown' } },
     { ...engineeringAction, author_step_refs: ['a1', 'unknown'] }, { ...engineeringAction, args: ['show synthetic-state', 'extra'] },
   ]) denies(JSON.stringify(step), { steps: [globalAction, step] });
@@ -163,16 +167,18 @@ test('auxiliary engineering reads need the exact authorized signature and policy
   denies('engineering does not become an unnamed partition exception', { context: route, steps: [selected, engineeringAction] });
 });
 
-test('generation and independent workbook read-back recompute an auxiliary engineering read from the locked recipe', () => {
+test('generation and independent workbook read-back take two devices and recompute an auxiliary engineering read from the locked recipe', () => {
   const { contract, profile } = fixture(true), catalog = engineeringCatalog();
   const base = generationFixture();
   const data = goodData();
-  data.steps = [globalAction, engineeringAction, ...data.steps.slice(1)];
+  data.steps = [globalAction, engineeringAction, peerGlobal, ...data.steps.slice(1)];
   const input = { ...base, contract, profile, slots: data, fields: { ...base.fields, execution_context: globalRoute, source_atoms: sourceAtoms, command_catalog: catalog, command_identities: [...COMMAND_IDENTITIES, engineeringIdentity] } };
   const bytes = generateWorkbook(input), model = coreModel(bytes);
   const checked = readWorkbook(model, input);
   assert.ok(checked.ok, JSON.stringify(checked));
   assert.equal(checked.execution_contexts, undefined);
+  const plain = { ...input, slots: { ...data, steps: data.steps.filter(step => step !== engineeringAction) } };
+  assert.ok(readWorkbook(coreModel(generateWorkbook(plain)), plain).ok, 'two devices without an engineering read, which are checked by themselves');
   for (const changed of [
     { ...input, contract: fixture().contract },
     { ...input, fields: { ...input.fields, command_catalog: { ...catalog, policy: { ...catalog.policy, read_only: ['/commands/widget'] } } } },
@@ -225,15 +231,14 @@ test('the verified global route independently checks every device call and clean
   const { contract, profile } = fixture(), opts = { contract, sourceAtoms };
   for (const step of [
     selected, { ...selected, cleanup: true },
-    { ...global, object: 'widget-peer' }, { ...global, object: 'widget-peer', cleanup: true },
-    { ...global, method: 'cmd_eng' }, { ...global, method: 'configure' },
+    { ...selected, object: 'widget-peer' }, { ...selected, object: 'widget-peer', cleanup: true },
+    { ...peerGlobal, method: 'cmd_eng' }, { ...global, method: 'cmd_eng' }, { ...global, method: 'configure' },
     { ...global, keywords: { context: 'unexpected' } }, { ...global, args: [] },
     { ...global, method: 'unknown-method' },
   ]) {
     const gap = executionContextGaps(profile, [globalAction, step], globalRoute, opts).find(g => g.pointer === '/steps/1/method');
     assert.equal(gap?.verdict, 'fail', JSON.stringify(step));
-    assert.deepEqual(gap?.allowed_calls?.map(call => call.method).sort(), ['cmd_config', 'cmd_enable']);
-    assert.deepEqual(gap?.allowed_seats, ['dut0']);
+    assert.deepEqual(gap?.allowed_calls, ['cmd_config', 'cmd_enable'].map(method => ({ object: step.object, method })));
   }
   assert.equal(executionContextGaps(profile, [globalAction], globalRoute, { contract })[0]?.verdict, 'inconc');
   assert.equal(executionContextGaps(profile, [global], globalRoute, opts)[0]?.verdict, 'inconc');
@@ -360,9 +365,10 @@ test('a configuration parsed in its partition cannot bypass cleanup by failing a
   const resolved = planCommands(contract, profile, slots, catalog, route);
   assert.deepEqual(resolved.problems, []);
   assert.equal(resolved.identities.length, 1);
-  const gaps = typedAuthorityGaps(contract, profile, slots, undefined, catalog, [], undefined, undefined, undefined, route);
-  assert.ok(gaps.some(g => g.pointer === '/steps/0/args/0' && g.verdict === 'inconc'), JSON.stringify(gaps));
-  assert.ok(configuredExpectedSources(contract, profile, slots, catalog, route).problems.some(g => g.pointer === '/steps/0/args/0'));
+  // The product gives no undo command for it here, which the check has to see and to say.
+  const left: UndoOfPlan[] = [];
+  assert.deepEqual(typedAuthorityGaps(contract, profile, slots, undefined, catalog, [], undefined, undefined, undefined, route, undefined, left), []);
+  assert.deepEqual(left.map(row => [row.pointer, row.undo, row.object_of]), [['/steps/0/args/0', undefined, undefined]]);
 
   // The cleanup also belongs to the partition. The inverse has the same leading parameter but the global lexer refuses its value.
   const signature = structuredClone(catalog.entries[0].signatures[0]);
@@ -425,7 +431,7 @@ test('what a legacy route refuses is said to both readers, and the English one n
   const foreign: PlanStep = { ...global, object: 'widget-peer' };
   const names = (...methods: string[]) => methods.map(method => `widget-seat.${method}`);
   const cases = [
-    { gaps: legacyGlobalGaps(contract, profile, [globalAction, selected], sourceAtoms), said: '收到 widget-seat.cmd_seg_config；选定的设备 dut0 上登记过的全局方法是 ', head: 'Received widget-seat.cmd_seg_config. The registered global methods on selected device dut0 are ', methods: names('cmd_config', 'cmd_enable') },
+    { gaps: legacyGlobalGaps(contract, profile, [globalAction, selected], sourceAtoms), said: '收到 widget-seat.cmd_seg_config；widget-seat 登记过的全局方法是 ', head: 'Received widget-seat.cmd_seg_config. The registered global methods of widget-seat are ', methods: names('cmd_config', 'cmd_enable') },
     { gaps: legacyPartitionGaps(contract, profile, [selected, global]), said: '收到 widget-seat.cmd_enable；选定的设备 dut0 上，在这个分区里操作，登记过的方法是 ', head: 'Received widget-seat.cmd_enable. The registered methods for the unnamed partition on selected device dut0 are ', methods: names('cmd_seg_config', 'cmd_seg_enable') },
     { gaps: legacyPartitionGaps(contract, profile, [selected, foreign], new Set([1])), said: '收到 widget-peer.cmd_enable；选定的设备 dut0 上，在全局会话里执行这条命令，登记过的方法是 ', head: 'Received widget-peer.cmd_enable. The registered methods for this command in the global session on selected device dut0 are ', methods: names('cmd_config', 'cmd_enable') },
   ];

@@ -18,6 +18,7 @@ export const LIMITS = {
   maxBeds: 200,
   maxDevicesPerBed: 100,
   maxAddressesPerDevice: 16,
+  maxReservedRange: 4096,
   maxBytes: 2 * 1024 * 1024,
 } as const;
 
@@ -393,7 +394,11 @@ export function parseManifest(input: unknown): ParsedManifest {
           problems.push({ pointer: at, message: `保留段 ${JSON.stringify(entry)} 不落在测试环境 ${name || bedAt} 的任何网段里`, fix: '保留段要落在某台设备的接口地址所在网段内' });
           return;
         }
-        const addresses = [...expandRange(startText, endText, 4096)];
+        if (end - start >= BigInt(LIMITS.maxReservedRange)) {
+          problems.push({ pointer: at, message: `保留段 ${JSON.stringify(entry)} 有 ${end - start + 1n} 个地址，超过上限 ${LIMITS.maxReservedRange}`, fix: '把保留段划小' });
+          return;
+        }
+        const addresses = [...expandRange(startText, endText, LIMITS.maxReservedRange)];
         if (addresses.length === 0 && start === end) {
           addresses.push(start);
         }

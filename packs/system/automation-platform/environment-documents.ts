@@ -10,6 +10,7 @@ interface ProfileLike {
   bed?: unknown;
   seats?: unknown;
   hosts?: unknown;
+  case_addresses?: unknown;
 }
 
 const devicesNamed = (list: unknown): string[] =>
@@ -38,7 +39,9 @@ export function adaptDocuments(documents: Readonly<Record<string, Uint8Array>>, 
     if (absent.length > 0) {
       return { ok: false, said: `现在还不能测试执行：验证程序的运行配置（${slot}）点名了环境 ${environment.name} 里没有的设备：${absent.slice(0, 8).join('、')}${absent.length > 8 ? `等 ${absent.length} 台` : ''}。缺的是把这些设备登记进环境，或请管理员检查验证程序的运行配置。` };
     }
-    copies[slot] = Buffer.from(JSON.stringify({ ...profile, ...(typeof profile.bed === 'string' ? { bed: environment.name } : {}) }));
+    // The addresses that a profile registers for the cases are free in its own environment, and nobody has said so of this one.
+    const { case_addresses: _others, ...rules } = profile;
+    copies[slot] = Buffer.from(JSON.stringify({ ...(profile.bed === environment.name ? profile : rules), ...(typeof profile.bed === 'string' ? { bed: environment.name } : {}) }));
   }
   return { ok: true, documents: copies };
 }

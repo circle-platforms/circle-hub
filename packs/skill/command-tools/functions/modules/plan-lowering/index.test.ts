@@ -659,13 +659,13 @@ test('automatic inverses keep only the registered context of each operation and 
   for (const c of [ctx(), noRegistration]) assert.equal(lowerPlanIr({ ...base, steps: [managed('widget health p 5')] }, c).ok, false);
 });
 
-test('manual inverses use the destination method’s unique registration for the original device, segment and identity', () => {
+test('manual inverses use the destination method’s unique registration for the original device, segment and identity, and keep what their writer gave beside the line', () => {
   const call = managed('widget custom example');
   const lower = (blocks: boolean, method: string, context?: string, env = managedContext()) => lowerPlanIr({
     ...base, cleanup_mode: 'manual',
     ...(blocks ? { blocks: [{ kind: 'CONFIG', id: 'change', call }] } : { steps: [{ id: 'change', ...call }] }),
     manual_cleanup_blocks: [{ step_or_block_id: 'change', reason: 'synthetic', rationale: 'synthetic',
-      call: { object: 'seat0', method, args: ['clear example'], keywords: { option: 'not-copied', ...(context ? { context } : {}) } } }],
+      call: { object: 'seat0', method, args: ['clear example'], keywords: { option: 'given', ...(context ? { context } : {}) } } }],
   }, env);
   for (const blocks of [false, true]) {
     for (const [method, expected] of [['managed', 'seat-a'], ['remove', 'cleanup-a']]) {
@@ -673,7 +673,7 @@ test('manual inverses use the destination method’s unique registration for the
         const result = lower(blocks, method, value);
         assert.ok(result.ok);
         const cleanup = (result.payload.slots!.plan[0].data[blocks ? 'blocks' : 'steps'] as Record<string, any>[])[1];
-        assert.deepEqual((cleanup.call ?? cleanup).keywords, { context: expected });
+        assert.deepEqual((cleanup.call ?? cleanup).keywords, { option: 'given', context: expected });
         if (blocks) assert.notEqual(cleanup.id, 'change');
       }
     }
@@ -1002,6 +1002,32 @@ test('a subnet is the one of the inventory however it is written, and another pr
   for (const subnet of ['fd00:db8::/63', 'fd00:db8::8/64', 'fd00:db8:1::/64', 'inside']) { const none = on(subnet); assert.deepEqual(none.ok ? [] : none.problems.map(({ message }) => message), [`subnet received "${subnet}"; this binding has an address on: fd00:db8:0:0:0:0:0:0/64`]); }
 });
 
+// Two floating groups of one plan got one address on 2026-12-26, and the check called the plan right.
+test('each binding of the role leased_ip has an address of its own, in the order of the keys, and one that a subnet has to serve comes before one that may have any', () => {
+  const held = (...addresses: string[]): PlanLoweringContext => ({ ...withRouter([]), now: '2026-01-01T00:00:00.000Z', leases: addresses.map((address) => ({ key: `bed/bed-a/ip/${address}`, until: null, mine: true })) });
+  const free = { role: 'leased_ip', family: 'ipv4' }, dut = { role: 'dut_interface', family: 'ipv4', device: 'dut0' }, near = '192.0.2.0/26', two = 'echo ${addr:a} ${addr:b}';
+  assert.equal(lineOf(loweredLine({ b: free, a: free }, held('192.0.2.13', '192.0.2.12'), two)), 'echo 192.0.2.12 192.0.2.13');
+  assert.equal(lineOf(loweredLine({ a: free, b: { ...free, subnet: near } }, held('192.0.2.12', '192.0.2.73'), two)), 'echo 192.0.2.73 192.0.2.12', 'the one address of a subnet goes to the binding that names it');
+  assert.equal(lineOf(loweredLine({ a: free, b: { ...free, same_subnet_as: 'c' }, c: { ...dut, subnet: near } }, held('192.0.2.12', '192.0.2.73'), two)), 'echo 192.0.2.73 192.0.2.12', 'and to the one that shares it with another binding');
+  // The first subnet of the device has one address, and the two groups need two.
+  for (const [a, b, vip] of [[{ ...free, same_subnet_as: 'vip' }, { ...free, same_subnet_as: 'vip' }, dut], [{ ...free, same_subnet_as: 'b' }, free, { ...dut, same_subnet_as: 'a' }]])
+    assert.equal(lineOf(loweredLine({ a, b, vip }, held('192.0.2.12', '192.0.2.73', '192.0.2.75'), `${two} \${addr:vip}`)), 'echo 192.0.2.73 192.0.2.75 192.0.2.74');
+  assert.equal(lineOf(loweredLine({ a: free, b: { role: 'custom', family: 'ipv4', literal: '192.0.2.12' } }, held('192.0.2.12', '192.0.2.13'), two)), 'echo 192.0.2.13 192.0.2.12', 'nor one that the plan names itself');
+});
+
+test('where there are fewer addresses than bindings of the role leased_ip the refusal says how many there are, and on which subnet', () => {
+  const free = { role: 'leased_ip', family: 'ipv4' }, dut = { role: 'dut_interface', family: 'ipv4', device: 'dut0', subnet: '192.0.2.0/26' };
+  const told = (bindings: Record<string, unknown>, ...addresses: string[]) => {
+    const out = loweredLine(bindings, { ...ctx(), now: '2026-01-01T00:00:00.000Z', leases: addresses.map((address) => ({ key: `bed/bed-a/ip/${address}`, until: null, mine: true })) }, 'echo ${addr:a}');
+    return out.ok ? [] : out.problems.map(({ pointer, message }) => [pointer, message]);
+  };
+  const none = 'SOURCE_ABSENT: no available test-environment address for leased_ip/ipv4';
+  assert.deepEqual(told({ a: free }), [['/address_bindings/a', `${none}: this run may use none for virtual services and floating addresses`]]);
+  assert.deepEqual(told({ a: free, b: free, c: free }, '192.0.2.12', '192.0.2.73'), [['/address_bindings/c', `${none}: this run may use 2 for virtual services and floating addresses (192.0.2.12, 192.0.2.73), and other bindings of this plan take them`]]);
+  assert.deepEqual(told({ a: { ...free, same_subnet_as: 'vip' }, b: { ...free, same_subnet_as: 'vip' }, vip: dut }, '192.0.2.12', '192.0.2.73'), [['/address_bindings/b', `${none} (subnet 192.0.2.0/26): this run may use 1 there for virtual services and floating addresses (192.0.2.12), and other bindings of this plan take it`]]);
+  assert.deepEqual(told({ a: { ...free, subnet: '192.0.2.0/26' }, b: { ...free, subnet: '192.0.2.0/26' } }, '192.0.2.12', '192.0.2.73').map(([pointer]) => pointer), ['/address_bindings/b']);
+});
+
 test('same_subnet_as meets a service-qualified backend from either side of the relationship', () => {
   const context = ctx();
   context.bed!.devices.push({ name: 'server1', type: 'server', ipv4: [{ family: 'ipv4', address: '192.0.2.20', value: 0xc0000214n, prefix: 26, subnet: '192.0.2.0/26' }], ipv6: [] });
@@ -1285,9 +1311,10 @@ test('an address that did not resolve is refused once; a line outside the comman
   const unread = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget ad pool1'] }] }), ctx(inverses({ unread: null })));
   assert.deepEqual(unread.ok ? [] : unread.problems.map((p) => p.code), ['command_not_in_tree']);
   // A writer is sent to manual_cleanup_blocks where one of the forms is taken there, and told that nothing helps where none is.
-  const owed = (undo: { no_undo: string; forms: string[] }) => { const got = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget add pool1'] }] }), ctx({ requiredInverses: (operations: readonly { ptr: string }[]) => new Map(operations.map((operation) => [operation.ptr, undo])) })); return got.ok ? [] : got.problems.map((p) => [p.code, p.message]); };
+  const owed = (undo: { no_undo: string; forms: string[]; by_plan?: boolean }) => { const got = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget add pool1'] }] }), ctx({ requiredInverses: (operations: readonly { ptr: string }[]) => new Map(operations.map((operation) => [operation.ptr, undo])) })); return got.ok ? [] : got.problems.map((p) => [p.code, p.message]); };
   assert.deepEqual(owed({ no_undo: 'x', forms: ['no widget add', 'no widget add pool1'] }), [['cleanup_inverse_unknown', 'set (widget add pool1): its undo command has more than one form in the locked tree, such as "no widget add" and "no widget add pool1", and the program does not choose. Write the one that undoes this line into manual_cleanup_blocks, with cleanup_mode "manual"']]);
-  assert.deepEqual(owed({ no_undo: 'the undo command /commands/no/widget/add is not in the locked tree', forms: [] }), [['cleanup_inverse_unknown', 'set (widget add pool1): the undo command /commands/no/widget/add is not in the locked tree. A plan with this command is refused in every cleanup_mode']]);
+  assert.deepEqual(owed({ no_undo: 'the declared pair gives no single command', forms: [] }), [['cleanup_inverse_unknown', 'set (widget add pool1): the declared pair gives no single command']]);
+  assert.deepEqual(owed({ no_undo: 'the product gives none. The plan gives it', forms: [], by_plan: true }), [], 'the plan can give one, and is not refused without it');
   // Where the tree knows the command and leaves the line open, the reason is said and not that the tree has no such command.
   const open = lowerPlanIr(readPlan({ cleanup_mode: 'auto', steps: [{ ...steps[0], args: ['widget add pool1'] }] }), ctx(inverses({ unread: '/commands/widget/add reads its arguments in 2 ways: a | b' })));
   assert.deepEqual(open.ok ? [] : open.problems.map((p) => [p.code, p.message]), [['command_not_settled', 'set (widget add pool1): /commands/widget/add reads its arguments in 2 ways: a | b. So nothing can be said of its undo command']]);

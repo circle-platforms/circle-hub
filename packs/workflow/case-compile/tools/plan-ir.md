@@ -8,22 +8,22 @@ text: string (non-empty) — One Chinese sentence: what this plan does
 unsettled: array of string (non-empty) — What you could not settle, one short Chinese sentence each, with the fact that is missing. The next writer of the case finds it here, and the people who get the delivery find it in delivery.json. No check reads it, and it is not sent
 address_bindings: object — The addresses of the test environment that the plan uses, each under a key of letters, digits and _. ${addr:<key>} stands for the address in a command, a program or a text that is looked for; an address of the environment that is written out there is refused:
   <name>: object:
-    role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — custom: the address stands in literal. The other roles let the program choose: dut_interface an interface address of a device under test; client_host one of a host that is neither a device under test nor the console; backend_server one of a server or, with service, the address of that registered service whatever host it is on; leased_ip the lowest leased address. device, subnet, same_subnet_as, exclude_seats and service narrow the choice; of what is left an address on a segment of a device under test comes first. Once the form of the plan is right, the answer of check-plan.ts has the address that each key got
+    role*: "dut_interface" | "backend_server" | "client_host" | "leased_ip" | "custom" — custom: the address stands in literal. The other roles let the program choose: dut_interface an interface address of a device under test; client_host one of a host that is neither a device under test nor the console; backend_server one of a server or, with service, the address of that registered service whatever host it is on; leased_ip an address that no machine has, of those that this run may use for virtual services and floating addresses, and another one for each key. device, subnet, same_subnet_as, exclude_seats and service narrow the choice; of what is left an address on a segment of a device under test comes first. Once the form of the plan is right, the answer of check-plan.ts has the address that each key got
     family*: "ipv4" | "ipv6" — Address family
     device: string (non-empty) — Only this host of the inventory
     subnet: string (non-empty) — Only this subnet, such as 192.0.2.0/24
     same_subnet_as: string (non-empty) — The key of another binding: an address on the same subnet. Bindings linked this way are chosen together
     exclude_seats: array of string (non-empty) — Not these hosts of the inventory
-    literal: string (non-empty) — With role custom: the address as it stands, of the test environment or any other
+    literal: string (non-empty) — With role custom: the address as it stands: one of the test environment, one that this run may use for virtual services and floating addresses, a network that one of them lies in, or one that the author wrote
     author_case_literal: string (non-empty) — The address the author wrote, where this one takes its place. The program records the change
     service: object — With role backend_server: a registered service. Refused where no address or more than one fits:
       proto*: "tcp" | "udp" — Transport protocol
       port*: integer (1..65535) — Port
-      name: string (non-empty) — Its name in the inventory, where several share a protocol and port
+      name: string (non-empty) — Its name in the inventory, where several share a protocol and port. A host is no name of a service: it stands in device
       application: string (non-empty) — Its application protocol in the inventory, such as ftp, where several share a protocol and port
-cleanup_mode: "auto" | "none" | "manual" — Who writes the undo of the device commands. auto, also when it is left out: the program, at the end of the plan and in reverse order; what the executor clears by itself needs none. manual: the same, and manual_cleanup_blocks gives the undo of a command for which check-plan.ts asks. none: the plan changes nothing that needs an undo
-manual_cleanup_blocks: array — With cleanup_mode manual: the undo of each command whose undo has more than one form in the command tree, which check-plan.ts names, items:
-  step_or_block_id*: string (non-empty) — The id of the step or block that is undone; a step without an id is step_<its number>
+cleanup_mode: "auto" | "none" | "manual" — Who writes the undo of the device commands. auto, also when it is left out: the program, at the end of the plan and in reverse order; what the executor clears by itself needs none. The undo of on is off, and of off is on, whatever the device had before; a plan that sends both itself gets none. manual: the same, and manual_cleanup_blocks gives the undo of a command for which check-plan.ts asks. none: the plan changes nothing that needs an undo
+manual_cleanup_blocks: array — With cleanup_mode manual: the undo of a command whose undo has more than one form in the command tree, which has to be given, and of one for which the product gives none, which can be given. check-plan.ts names both, items:
+  step_or_block_id*: string (non-empty) — The id of the step or block that is undone; a step without an id is step_<its number>. Entries with one id are sent one right behind the other, such as an undo that asks on the device and its answer
   call*: object — The call that undoes it:
     object*: string (non-empty)
     method*: string (non-empty)

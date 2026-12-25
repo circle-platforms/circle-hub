@@ -4,7 +4,9 @@ import {slotSchemaOf} from '../../../../hub/runs/engine/slots.ts';
 import type {LoadedWorkflow} from '../../../../hub/ports.ts';
 import {sourceFileName} from '../functions/source-materials.ts';
 import {objectRefSha256,readObjectByRef} from '../functions/text.ts';
-import {CONTRACT_DOC,MANIFEST_DOC,PROFILE_DOC,packObjectRef} from '../functions/test-support.ts';
+import {projectItems} from '../functions/project.ts';
+import type {LeaseRow} from '../functions/bed.ts';
+import {AUTOID,CONTRACT_DOC,MANIFEST_DOC,MINDMAP_MODEL,PROFILE_DOC,packObjectRef} from '../functions/test-support.ts';
 import {nodesText,type FlatCatalog} from './locked-tree.ts';
 
 const read=(name:string)=>readFileSync(new URL('../'+name,import.meta.url));
@@ -29,6 +31,13 @@ export function caseGroup(docs:{contract?:unknown;profile?:unknown;manifest?:unk
   ],
   objects:{[c.sha256]:contractDoc,[p.sha256]:profileDoc,[m.sha256]:manifestDoc} as Record<string,unknown>,
  };
+}
+/** The lease rows that the projection freezes into a run which starts under these documents, where the Hub has the rows `entries`. */
+export function frozenLeases(docs:{contract:unknown;profile:Record<string,any>;manifest:unknown},entries:readonly LeaseRow[]):{now:string;entries:LeaseRow[]}{
+ const profile={...docs.profile,workbook:{...docs.profile.workbook,autoid_pattern:'^\\d{18}$'}};
+ const projected=projectItems({inputs:[{slot:'subject',sha256:'f'.repeat(64),parser:'kityminder@1',model:MINDMAP_MODEL},{slot:'contract',model:docs.contract},{slot:'profile',model:profile},{slot:'inventory',model:docs.manifest}],parameters:{autoid:AUTOID},context:{leases:{now:'2026-10-23T02:00:00.000Z',entries}}}) as {error?:unknown;groups?:Array<{leases:{now:string;entries:LeaseRow[]}}>};
+ if(!projected.groups)throw new Error(JSON.stringify(projected.error));
+ return projected.groups[0]!.leases;
 }
 export function groupFromSubject(input:{subject:Record<string,any>;objects:Record<string,unknown>},extra:Record<string,unknown>={}){
  const c=objectRefSha256(input.subject.contract),p=objectRefSha256(input.subject.profile),m=objectRefSha256(input.subject.manifest);

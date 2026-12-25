@@ -9,7 +9,8 @@ export interface RefusalForm {
  seen?:string;
  allowed?:readonly string[];
  also?:readonly string[];
- next:string;
+ /** Only where there is a next step beyond what is allowed. */
+ next?:string;
 }
 
 export function listed(values:readonly string[],limit:number=LISTED_LIMIT):string{
@@ -30,7 +31,7 @@ export function refusalText(form:RefusalForm):string{
   ...(form.seen!==undefined?[`看到：${form.seen}`]:[]),
   ...(form.allowed!==undefined?[`允许：${listed(form.allowed)}`]:[]),
   ...(form.also??[]),
-  `下一步：${form.next}`,
+  ...(form.next!==undefined?[`下一步：${form.next}`]:[]),
  ].join('；');
 }
 
@@ -48,5 +49,5 @@ export function refusalEnglish(form:RefusalForm):string{
   ...(form.seen!==undefined?[`got ${form.seen}`]:[]),
   ...(form.allowed!==undefined?[`allowed: ${listedEnglish(form.allowed)}`]:[]),
  ];
- return [`${form.what}${facts.length?` (${facts.join('; ')})`:''}`,...(form.also??[]),`Next: ${form.next}`].map(part=>part.replace(/[.\s]+$/,'')).join('. ');
+ return [`${form.what}${facts.length?` (${facts.join('; ')})`:''}`,...(form.also??[]),...(form.next!==undefined?[`Next: ${form.next}`]:[])].map(part=>part.replace(/[.\s]+$/,'')).join('. ');
 }

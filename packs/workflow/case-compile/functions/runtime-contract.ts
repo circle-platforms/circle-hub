@@ -44,11 +44,20 @@ const under = (path: string, prefix: string): boolean => { const a = segmentsOf(
  * Which part of the runner contract's destructive-command declaration a command path hits (decision 114), or null: an exact
  * path, a declared path and everything under it, or a declared path segment anywhere. Compared on whole path segments.
  */
-export function destructiveHit(contract: RuntimeContract, path: string): Refusal | null {
+export function destructiveHit(contract: Pick<RuntimeContract, 'destructive'>, path: string): Refusal | null {
   const d = contract.destructive; if (!d) return null;
   if (d.exact.includes(path)) return { message: `命令 ${path}`, english: `the command ${path}` };
   const prefix = d.prefixes.find((p) => under(path, p)); if (prefix) return { message: `${prefix} 及其下的命令`, english: `${prefix} and the commands under it` };
   const segments = segmentsOf(path) ?? []; const segment = d.segments.find((s) => segments.includes(s)); return segment ? { message: `路径段 ${segment}`, english: `the path segment ${segment}` } : null;
+}
+/** The same declaration for a model that writes a plan, before it does: by the words of the commands, not the paths of the tree. */
+export function destructiveNames({ exact, prefixes, segments }: DestructiveCommands): string {
+  const named = (paths: readonly string[]): string => paths.map((path) => `\`${path.split('/').slice(2).map(decodeURIComponent).join(' ')}\``).join(', ');
+  return [
+    ...(exact.length ? [named(exact)] : []),
+    ...(prefixes.length ? [`${named(prefixes)} and the commands under ${prefixes.length > 1 ? 'them' : 'it'}`] : []),
+    ...(segments.length ? [`every command with the word ${segments.slice(0, -1).join(', ')}${segments.length > 1 ? ' or ' : ''}${segments.at(-1)} in its name`] : []),
+  ].join('; ');
 }
 /**
  * Whether one effect authorises a device command path (decision 114): a declared command scope narrows as before; a device CLI

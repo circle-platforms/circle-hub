@@ -3998,7 +3998,7 @@ test('every host that a plan can use is read once at the start, and a writer is 
   await next(state, '重组 00', { ...gates(t.run), start });
   const writerCall = t.calls.filter((c) => c.tool === 'case-compile/task-brief.ts' && c.args.includes('write')).at(-1)!;
   // What a read says that is there stands in the task itself; the note names what is on its way and what brought nothing.
-  assert.match(flagOf(writerCall.args, '--given')!, /^Reads of the test hosts are in host-reads: 1 more stand there, named by host and by the number of the case they were made for; host-clientd\.txt, host-server231\.txt, .*python-server213\.txt are being read and may not be there yet; not read: server999$/m);
+  assert.match(flagOf(writerCall.args, '--given')!, /^Reads of the test hosts are in host-reads: 1 more stand there, their names beginning with the number of the case they were made for; host-clientd\.txt, host-server231\.txt, .*python-server213\.txt are being read and may not be there yet; not read: server999$/m);
 
   // A compile that was begun by a pack before 3.43 had three hosts read by the names of six tools: all of them are read when it goes on, and the packages not twice.
   const { asked, files, ...before } = state.host_reads!, packages = (all: Record<string, unknown>) => Object.fromEntries(Object.entries(all).filter(([name]) => name.startsWith('python-')));

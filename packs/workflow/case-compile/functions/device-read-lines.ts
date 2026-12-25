@@ -113,7 +113,7 @@ export function hostReadNote(
   const place = placeOf([...reads, ...coming].map((row) => row.file));
   const parts = [
     ...(shown.length ? [`writers of this case read ${shown.map((row) => `${place.name(row.file)}${sizeWords(row.lines)}`).join(', ')}`] : []),
-    ...(others ? [`${others} more stand there, named by host and by the number of the case they were made for`] : []),
+    ...(others ? [`${others} more stand there, their names beginning with the number of the case they were made for`] : []),
     ...(coming.length ? [`${coming.map((row) => place.name(row.file)).join(', ')} ${coming.length === 1 ? 'is' : 'are'} being read and may not be there yet`] : []),
     ...(missed.length ? [`not read: ${notRead(missed)}`] : []),
     ...(held.length ? [`not read yet, ${OUT}: ${notRead(held)}`] : []),

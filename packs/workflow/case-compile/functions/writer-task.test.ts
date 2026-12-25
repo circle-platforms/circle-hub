@@ -7,7 +7,9 @@ import { draftProblems } from './draft-shape.ts';
 import { withDefaults } from './plan-defaults.ts';
 import type { RunChecks } from './plan-ir.ts';
 import type { PriorRoundRecord } from './rework-history.ts';
-import { exampleDraft, PLAN_FIELDS, statedSignature } from './writer-task.ts';
+import { exampleDraft, lookUpLines, PLAN_FIELDS, statedSignature, writerTools } from './writer-task.ts';
+import { hostReadNote } from './device-read-lines.ts';
+import { readonlyLinuxRefusal } from './readonly-linux.ts';
 import { lookupField } from './contract-lookup.ts';
 
 const ROOT = 'a'.repeat(64), hash = (sign: string): string => sign.repeat(64);
@@ -93,6 +95,21 @@ test('an address in the author\'s words that the environment does not have is na
   assert.ok(!task('版本 1.2.3，时间 10:20:30').includes('author_case_literal'));
 });
 
+// 24 of 41 writers of a compile of 2026-12-26 made an address up and learned from the last check of all that it takes none of these. Their task said that it is not known which addresses are free.
+test('the task names the addresses that the run may use for virtual services and floating addresses, for each subnet, or says that it has none, and which addresses the check takes', () => {
+  const member = (device: string, type: string, address: string) => ({ device, type, address }), task = (given: Record<string, string[]>, text = '查看部件'): string => {
+    const brief = structuredClone(briefOf());
+    brief.materials.bed_facts = { ...brief.materials.bed_facts, bed_name: 'bed-a', facts_status: 'extracted_from_frozen_manifest', segments: ([['192.0.2.0/24', 'ipv4', [member('dut0', 'load-balancer', '192.0.2.10'), member('host1', 'server', '192.0.2.90')]], ['2001:db8:0:0:0:0:0:0/64', 'ipv6', [member('dut0', 'load-balancer', '2001:db8::10')]], ['198.51.100.0/24', 'ipv4', [member('host2', 'client', '198.51.100.5')]]] as const)
+      .map(([subnet, family, members]) => ({ subnet, family, members: [...members], ...(given[subnet] ? { case_addresses: given[subnet] } : {}) })) };
+    return writerTask({ brief, knowledge, atoms: [{ atom_id: 'a1', kind: 'action', text }] });
+  };
+  const rule = 'A parameter of a command that is an address takes only the addresses above, a network with its mask that one of them lies in, and an address that the author wrote.', given = { '192.0.2.0/24': ['192.0.2.21', '192.0.2.40', '192.0.2.20'], '2001:db8:0:0:0:0:0:0/64': ['2001:db8::ff', '2001:db8::100'] };
+  assert.ok(task(given).includes(`- 198.51.100.0/24: host2 198.51.100.5\nAddresses that no machine has and that this run may use for virtual services and floating addresses:\n- 192.0.2.0/24: 192.0.2.20-192.0.2.21, 192.0.2.40\n- 2001:db8:0:0:0:0:0:0/64: 2001:db8::ff-2001:db8::100\n${rule}\n`), task(given));
+  assert.ok(task({}).includes(`- 198.51.100.0/24: host2 198.51.100.5\nThis run has no address of its own for virtual services and floating addresses.\n${rule}\n`), task({}));
+  // One that the author wrote is no stranger to the environment where the run may use it.
+  assert.deepEqual([given, {}].map((one) => task(one, '向 192.0.2.40 发请求').includes('- 192.0.2.40 is not an address of this environment.')), [false, true]);
+});
+
 test('a command is told by its two signatures on one line, under its level and the method that sends it', () => {
   const text = writerTask({ brief: briefOf(), knowledge, lines: ['widget on w1', 'no such command'] });
   // A command that only an example of the manual names is one the case needs as well: its level and its parameters stand here too.
@@ -121,6 +138,14 @@ test('the calls of a step stand by what they send; those of a partition only for
   assert.ok(partition.includes('The author works inside a partition.') && partition.includes('- a line on the command line of a device: SEAT_0: cmd_seg_config\n- a line that only reads or that runs in the global session only, outside the partition: SEAT_0: cmd_enable, cmd_config\n- a line in the shell'), partition);
   assert.ok(!text.includes('outside the partition') && !writerTask({ brief: inside, knowledge, calls: CALLS.filter((call) => !call.method.startsWith('cmd_seg_')) }).includes('outside the partition'));
   assert.match(partition, /CLI_LEVEL_ENABLE, sent with cmd_seg_config:/, 'the only method there is inside');
+});
+
+test('the commands that are never sent stand with the calls of a step, and none of them among the commands that a method sends', () => {
+  const destructive = { source: 'fixture', sha256: hash('e'), exact: ['/commands/widget/reset'], prefixes: ['/commands/clear/all'], segments: ['on'] }, task = (more = {}): string => writerTask({ brief: briefOf(), knowledge, lines: ['widget on w1'], ...more }), text = task({ destructive });
+  assert.ok(text.includes('SEAT_0: cmd_enable, cmd_config\n- never sent to a device: `widget reset`; `clear all` and the commands under it; every command with the word on in its name\n- a line in the shell of a test host: '), text);
+  assert.deepEqual([text.includes('\n- show widget '), text.includes('\n- widget on ')], [true, false]);
+  assert.deepEqual([task().includes('never sent'), task().includes('\n- widget on ')], [false, true]);
+  assert.ok(!task({ destructive, calls: CALLS.filter((call) => call.object !== 'SEAT_0') }).includes('never sent'), 'without a call that sends such a line');
 });
 
 test('what a check can ask stands with the calls, and by itself what only blocks can', () => {
@@ -228,4 +253,20 @@ test('what a specification says of the commands the recomposition names stands i
 test('the texts of a real contract stand in the task: the fixture of the blocks renders without a brief too', () => {
   const allowed = fixture().profile.allowed;
   assert.match(writerTask({ calls: allowed }), /## The calls of a step/);
+});
+
+test('a writer that may read a test host is told which programs such a line can run, and the gate takes each of them', () => {
+  const told = lookUpLines({ tools: { check: 'check', command: 'lookup', contract: 'contract', host: 'host-read' }, workDir: '/work' }).join('\n');
+  const programs = /Allowed programs: ([^.]+)\./.exec(told)![1]!.split(', ');
+  assert.ok(programs.length > 20 && programs.includes('grep') && !programs.includes('python3'), programs.join(', '));
+  // Of each the gate asks for no more than its own options: it never says that the program itself is not to be run.
+  for (const program of programs) assert.equal(readonlyLinuxRefusal(`${program} --version`)?.program, undefined, program);
+  assert.equal(readonlyLinuxRefusal('python3 --version')?.program, 'python3');
+  assert.ok(!lookUpLines({ tools: { check: 'check', command: 'lookup', contract: 'contract' }, workDir: '/work' }).join('\n').includes('Allowed programs'), 'without a host to read there is no such line');
+});
+
+test('a read that a writer makes with the line of its task is known as one of its case', () => {
+  const host = { booking: 'run_1', inventory: 'doc:doc:beds' }, file = (out: string): string => /--out '([^']+)'/.exec(writerTools({ skillDir: '/pack', run: 'run', out, host }).host!)![1]!.replace('<name>', 'ports');
+  assert.deepEqual([file('cases/17/plan/017.json'), file('/w/cases/17/plan/017.json'), file('plans/01.json')], ['host-reads/17-ports.txt', 'host-reads/17-ports.txt', 'host-reads/ports.txt']);
+  assert.equal(hostReadNote([{ host: 'host1', file: file('cases/17/plan/017.json') }], [], '17'), 'Reads of the test hosts are in host-reads: writers of this case read 17-ports.txt');
 });

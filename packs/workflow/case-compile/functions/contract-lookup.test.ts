@@ -48,11 +48,42 @@ test('the parameters are listed with the role the profile opened them with and t
   hasLine(lookupMethod(source, 'widget-clock.pause'), '#   seconds: required; role wait; type int 1..300 (contract type seconds)');
 });
 
+// A single value with slashes stood there without quotes, and writers took it for several.
+test('the values that a type declares stand in quotes, each for itself', () => {
+  const typed = (catalog_type: string, declared: Record<string, unknown>): string => {
+    const opened = contractFixture(), { declaration } = opened.contract.types.key_file;
+    opened.contract.types.key_file = { declaration: { ...declaration, catalog_type }, ...declared };
+    opened.contract = signContract(opened.contract);
+    opened.profile.allowed.push({ object: 'widget-seat', method: 'spare', parameters: { line: 'device_cli', key: 'credential' } });
+    opened.profile.unopened = [];
+    return lineWith(lookupMethod(methodSource(opened), 'widget-seat.spare'), '#   key: ');
+  };
+  const line = (type: string): string => `#   key: optional (default 'cert/a.pem'); role credential; type ${type} (contract type key_file)`;
+  assert.equal(typed('enum', { values: ['cert/one/a.pem', 'none'] }), line('enum "cert/one/a.pem" | "none"'));
+  assert.equal(typed('enum', { values: ['cert/one/a.pem'] }), line('enum "cert/one/a.pem"'));
+  assert.equal(typed('keyword', { literal: 'all' }), line('keyword literal "all"'));
+});
+
 test('the effect is listed without call budget cap and lists the commands it allows one by one', () => {
   const answer = lookupMethod(source, 'widget-seat.configure');
   hasLine(answer, '#   Effect effect_0: no limit on the number of calls in a plan; roles device_cli, credential.');
   hasLine(answer, '#     Allowed complete commands (commands, 1):');
   hasLine(answer, 'widget health interval 60');
+});
+
+// The look-up said only how many there are. Of three writers whose case shuts a device down two ended with a plan that restarts it, which is refused too (2026-12-26).
+test('without a command scope every command is named that the contract declares as one that is never sent, by the words that a plan writes', () => {
+  const said = (destructive?: Record<string, unknown>): string => {
+    const open = contractFixture();
+    delete open.contract.effects.effect_0.commands;
+    if (destructive) open.contract.destructive = { source: 'fixture/destructive.json', sha256: 'e'.repeat(64), ...destructive };
+    open.contract = signContract(open.contract);
+    return lineWith(lookupMethod(methodSource(open), 'widget-seat.configure'), 'No command_scope');
+  };
+  assert.ok(said({ exact: ['/commands/clear/widget'], prefixes: ['/commands/clear/widget/all', '/commands/widget/image%2Fboot'], segments: ['halt', 'reboot', 'reload'] }).startsWith('#     No command_scope in this contract: it sets no limit beyond the commands that are never sent: `clear widget`; `clear widget all`, `widget image/boot` and the commands under them; every command with the word halt, reboot or reload in its name. For managed calls the executor has a list of its own '));
+  assert.ok(said({ prefixes: ['/commands/clear/all'] }).includes('never sent: `clear all` and the commands under it. For '));
+  assert.ok(said({ segments: ['halt'] }).includes('never sent: every command with the word halt in its name. For '));
+  assert.equal(said(), '#     No command_scope and no destructive-command declaration: device commands cannot be authorized via command tree.');
 });
 
 test('a host method states unrestricted single-line balanced Linux root shell rules and lists contract reference literals within the bound', () => {
@@ -80,18 +111,14 @@ test('a host method states unrestricted single-line balanced Linux root shell ru
   noLine(openHost, 'Contract reference literal commands');
 });
 
-test('every place the answer rests on is cited with the reference of the file and the pointer into it, and the contract\'s own sources are listed', () => {
+test('every place the answer rests on is cited with the reference of the file and the pointer into it, and nothing is offered for copying that no check takes', () => {
   const answer = lookupMethod(source, 'widget-host.shell');
   const at = entryIndex('widget-host', 'shell');
   const allowed = fixture.profile.allowed.findIndex((row: { object: string; method: string }) => row.object === 'widget-host' && row.method === 'shell');
   const device = fixture.inventory.beds[0].devices.findIndex((row: { name: string }) => row.name === 'client0');
   hasLine(answer, `# Ref: contract entry sources/contract.json /entries/${at} (${reference('contract')}/json@1/p/entries/${at}); allowed sources/profile.json /allowed/${allowed} (${reference('profile')}/json@1/p/allowed/${allowed}); host method sources/profile.json /hosts/0 (${reference('profile')}/json@1/p/hosts/0); device sources/inventory.json /beds/0/devices/${device} (${reference('inventory')}/json@1/p/beds/0/devices/${device}).`);
-  hasLine(answer, '# Contract-recorded authority sources (copy verbatim):');
-  const row = fixture.contract.entries[at];
-  hasLine(answer, `#   typed_authority source: ${row.typed_authority.source}`);
-  hasLine(answer, `#   effect effect_1 source: ${fixture.contract.effects.effect_1.source}`);
-  hasLine(answer, `#   role host_shell source: ${fixture.contract.roles.host_shell.source}`);
-  hasLine(answer, `#   type channel declaration: ${fixture.contract.types.channel.declaration.declaration}`);
+  // A writer copied one of them into its plan, as the heading told it to, and no check takes such a reference.
+  assert.doesNotMatch(answer, /copy verbatim| source: | declaration: /);
   hasLine(lookupMethod(methodSource(fixture, { references: false }), 'widget-host.shell'), `# Ref: contract entry sources/contract.json /entries/${at}; allowed sources/profile.json /allowed/${allowed}; host method sources/profile.json /hosts/0; device sources/inventory.json /beds/0/devices/${device}.`);
 });
 

@@ -127,7 +127,10 @@ test('optional clears and order are validated, disclosed when present, and refus
     assert.equal((shapeRow as { data?: { runner_cleanup?: { covered: unknown[] } } }).data?.runner_cleanup?.covered.length, 1);
   }
 
-  const withUnknown = declared(fixture(['demo pool add one 10', 'demo lamp bright']), [{ prefixes: ['demo pool'], clears: ['clear demo pool'], line: 17 }]);
+  // Both arguments of demo feature have a declared opposite here, so nobody can say what undoes it.
+  const open = fixture(['demo pool add one 10', 'demo feature on on']), feature = (open.subject.command_catalog as { entries: Array<{ words: string[]; signatures: Array<{ params: unknown[] }> }> }).entries.find((entry) => entry.words.join(' ') === 'demo feature')!.signatures[0]!;
+  feature.params.push(structuredClone(feature.params[0]));
+  const withUnknown = declared(open, [{ prefixes: ['demo pool'], clears: ['clear demo pool'], line: 17 }]);
   const [unknownRow] = checkContractShape(withUnknown);
   assert.equal(unknownRow?.verdict, 'inconc', JSON.stringify(unknownRow));
   assert.match(unknownRow!.statement, /其中 1 条配置命令由执行器自己清理/);

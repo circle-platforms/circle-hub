@@ -7,7 +7,7 @@ import { branchConditionLines, type saidOfLines } from './branch-notes.ts';
 import { hostFactLines, type HostReads } from './host-facts.ts';
 import { executorFactLines } from './executor-rules.ts';
 import { analysisLines, earlierRoundLines, lastRoundLines, refusedWords, type PassedRun, type RefusedPass } from './last-round.ts';
-import { addressKey } from './manifest.ts';
+import { addressKey, addressRanges } from './manifest.ts';
 import { implicitAccessRefused } from './plan-commands.ts';
 import { shortReference } from './plan-defaults.ts';
 import { planText } from './plan-files.ts';
@@ -15,10 +15,12 @@ import { PLAN_FAULT_DIRECTORY } from './plan-fault.ts';
 import type { RunChecks } from './plan-ir.ts';
 import type { AllowedCall } from './profile.ts';
 import type { PriorAttributionItem, PriorRoundRecord } from './rework-history.ts';
+import { destructiveHit, destructiveNames, type DestructiveCommands } from './runtime-contract.ts';
 import { scriptGuideLines } from './script-method.ts';
 import { commandWords, specificationLines, type Specification } from './specification.ts';
 import { quotedPath } from './subagent-roles.ts';
 import { wrapProseLine } from './text.ts';
+import { ALLOWED_PROGRAMS } from './readonly-linux.ts';
 
 const PASSAGE_CHARS = 1_400, PASSAGES = 2, STATEMENT_CHARS = 420, STATEMENTS = 12, SIGNATURE_CHARS = 420;
 const clip = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars)}...` : text);
@@ -50,6 +52,8 @@ export interface WriterTaskInput {
   specifications: readonly Specification[]; reads: HostReads;
   /** What the rules of the executor say that it does by itself (RuntimeContract.facts). */
   executorFacts?: readonly string[];
+  /** The commands that its contract declares as never sent (RuntimeContract.destructive). */
+  destructive?: DestructiveCommands;
   calls: readonly AllowedCall[]; checks: RunChecks | null; references: readonly string[]; tools: ToolLines; workDir: string; scope: string;
   /** Command lines beside those of the recomposition whose signature the writer may need: those of the last plan, and those an analysis asked to be looked at. */
   lines: readonly string[];
@@ -72,7 +76,7 @@ function goal(input: WriterTaskInput): string[] {
 }
 /** Addresses in the author's words that this environment does not have. Where one of its own took their place without a word, the audit saw a value of the author changed. */
 function foreignAddresses(input: WriterTaskInput): string[] {
-  const here = new Set((input.brief?.materials.bed_facts.segments ?? []).flatMap((segment) => segment.members.map((member) => addressKey(member.address))));
+  const here = new Set((input.brief?.materials.bed_facts.segments ?? []).flatMap((segment) => [...segment.members.map((member) => member.address), ...(segment.case_addresses ?? [])]).map(addressKey));
   const written = input.atoms.flatMap((atom) => (atom.text.match(/[0-9a-f:.]{3,}/gi) ?? []).map((run) => run.replace(/^\.+|[.]+$|(?<!:):$/g, '')));
   const foreign = [...new Set(written)].filter((run) => { const key = addressKey(run); return key !== null && !here.has(key); });
   return foreign.length ? [`- ${list(foreign)} ${foreign.length > 1 ? 'are not addresses' : 'is not an address'} of this environment. Where one of this environment takes the place of an address of the author, its binding names that one in author_case_literal. An address that is itself what the case tests stays as it is.`] : [];
@@ -175,7 +179,7 @@ function commandLines(input: WriterTaskInput, commandOf: (line: string) => strin
   const paths = [...new Set([...named, ...[...cited(input).flatMap((entry) => examples(entry.statement)), ...input.lines].flatMap((line) => commandOf(line) ?? [])])], levels = new Map<string, string[]>();
   for (const path of paths) {
     const node = knowledge.nodes.get(path), tree = node?.entries.find((entry) => LEVEL.test(entry.statement));
-    if (!node) continue;
+    if (!node || destructiveHit(input, path)) continue;
     const first = (tree ?? node.entries[0])?.statement.split('\n', 1)[0] ?? '', signature = tree ? statedSignature(tree.statement) : first, manual = node.entries.find((entry) => entry !== tree && !entry.statement.includes('\n') && entry.statement.trim() !== first)?.statement.trim();
     const level = LEVEL.exec(tree?.statement ?? '')?.[0] ?? 'no level given', line = clip(`${signature}${manual && /[<[{]/.test(manual) ? `   manual: ${manual}` : ''}`, SIGNATURE_CHARS);
     levels.set(level, [...(levels.get(level) ?? []), line]);
@@ -200,12 +204,14 @@ function environment(input: WriterTaskInput): string[] {
   if (facts.facts_status === 'manifest_unavailable') return ['## The test environment', 'Its inventory is not in this run, so its addresses are not known.'];
   const of = (members: (typeof facts.segments)[number]['members']): string => { const byDevice = new Map<string, string[]>(); for (const one of members) byDevice.set(one.device, [...(byDevice.get(one.device) ?? []), one.address]); return [...byDevice].map(([device, addresses]) => `${device} ${addresses.join(', ')}`).join('; '); };
   const tested = facts.segments.filter((segment) => segment.members.some((one) => one.type === 'load-balancer')), rest = facts.segments.filter((segment) => !tested.includes(segment)), away = hostsAway(facts);
+  const own = facts.segments.flatMap((segment) => (segment.case_addresses ? [`- ${segment.subnet}: ${addressRanges(segment.case_addresses).join(', ')}`] : []));
   const services = facts.backends.filter((one) => one.service !== null), byAddress = new Map<string, string[]>();
   for (const one of services) byAddress.set(`${one.device} ${one.address}`, [...(byAddress.get(`${one.device} ${one.address}`) ?? []), one.service!]);
   return [`## The test environment${facts.bed_name ? ` ${facts.bed_name}` : ''}`,
     ...(tested.length ? ['Subnets of the devices under test. A host on one of them and the device reach each other directly:', ...tested.map((segment) => `- ${segment.subnet}: ${of(segment.members)}`)] : []),
-    ...(tested.length ? ['Which other addresses of these subnets are free is not known.'] : []),
     ...(rest.length ? ['Other subnets:', ...rest.map((segment) => `- ${segment.subnet}: ${of(segment.members)}`)] : []),
+    ...(own.length ? ['Addresses that no machine has and that this run may use for virtual services and floating addresses:', ...own] : tested.length ? ['This run has no address of its own for virtual services and floating addresses.'] : []),
+    ...(tested.length ? ['A parameter of a command that is an address takes only the addresses above, a network with its mask that one of them lies in, and an address that the author wrote.'] : []),
     ...(away.length ? [`On no subnet of the device: ${list([...new Set(away.map((one) => one.device))])}. The inventory states no route between them and the device, and the device cannot answer them without a route back.`] : []),
     ...(byAddress.size ? [`Services of the environment: ${[...byAddress].map(([at, ports]) => `${at}: ${ports.join(', ')}`).join('; ')}`] : []),
     ...(facts.blind.length ? [`No host shares a subnet with these addresses of a device: ${facts.blind.map((one) => `${one.device} ${one.address}`).join(', ')}`] : []),
@@ -248,11 +254,13 @@ function callLines(input: WriterTaskInput): string[] {
   const rest = calls.filter((call) => !kinds.some(([, is]) => is(call)));
   // Objects that take the same methods stand together, and so do the hosts behind one object.
   const named = (rows: readonly AllowedCall[]): string => { const by = new Map<string, string[]>(); for (const call of rows) by.set(call.object, [...(by.get(call.object) ?? []), call.method]); const sets = new Map<string, string[]>(); for (const [object, methods] of by) sets.set(methods.join(', '), [...(sets.get(methods.join(', ')) ?? []), object]); return [...sets].map(([methods, objects]) => `${list(objects)}: ${methods}`).join('; '); };
-  const lines = kinds.flatMap(([what, is]) => { const rows = calls.filter(is); return rows.length ? [`- ${what}: ${named(rows)}`] : []; });
+  const told = (some: typeof kinds): string[] => some.flatMap(([what, is]) => { const rows = calls.filter(is); return rows.length ? [`- ${what}: ${named(rows)}`] : []; }), onDevice = told(kinds.slice(0, 2));
+  // A writer learned of these from the refusal alone, in the last part of the check: of three whose case shuts a device down two ended with a plan that restarts it (2026-12-26).
+  const never = onDevice.length && input.destructive ? [`- never sent to a device: ${destructiveNames(input.destructive)}`] : [];
   const facts = input.brief?.materials.bed_facts, managed = input.brief?.materials.original_case.execution?.calls ?? [];
   // The role and the list of fields speak of scripts that a step runs by name. That this executor has no call for that was said nowhere (16,700 characters of thinking of eight writers and analysts of 3.42.1).
   const noScripts = calls.some(has('host_shell')) && !calls.some(has('script_name')) ? ['- a Python script: no call of this executor runs one by its name, so `scripts` has no use here. `file` on a step puts a program on a test host, and a line in its shell runs it'] : [];
-  return ['## The calls of a step (object: methods)', ...lines, ...noScripts, ...(rest.length ? [`- others: ${named(rest)}`] : []), ...checkLines(input.checks), ...(managed.length ? ['Calls with an execution context that fit this case:', ...managedCallLines(managed)] : []), ...captureLines(facts?.capture_objects), ...scriptGuideLines(facts?.scripts)];
+  return ['## The calls of a step (object: methods)', ...onDevice, ...never, ...told(kinds.slice(2)), ...noScripts, ...(rest.length ? [`- others: ${named(rest)}`] : []), ...checkLines(input.checks), ...(managed.length ? ['Calls with an execution context that fit this case:', ...managedCallLines(managed)] : []), ...captureLines(facts?.capture_objects), ...scriptGuideLines(facts?.scripts)];
 }
 
 type Segments = CompileBriefV1['materials']['bed_facts']['segments'];
@@ -277,11 +285,13 @@ function example(input: WriterTaskInput): string[] {
 /** The commands of the tools that a task gives its writer: the look-ups of the command tree and of the contract, the check, and, where the test environment is booked, a read of a test host. */
 export function writerTools({ skillDir, run, out, host }: { skillDir: string; run: string; out: string; host?: { booking: string; inventory: string; bed?: string } | null }): ToolLines {
   const tool = (skill: string, name: string): string => `node ${quotedPath(join(skill, 'tools', name))}`;
+  // The program knows the reads of a case by the number their names begin with (hostReadNote): 135 reads of 13 first writers had other names, and the writers after them were told of none.
+  const own = /(?:^|[\\/])cases[\\/]([^\\/]+)[\\/]/.exec(out)?.[1];
   return {
     check: `${tool(skillDir, 'check-plan.ts')} --file ${quotedPath(out)} --run ${quotedPath(run)}`,
     command: `${tool(join(dirname(skillDir), 'command-tools'), 'cmd-lookup.ts')} --run ${quotedPath(run)}`,
     contract: `${tool(skillDir, 'contract-lookup.ts')} --run ${quotedPath(run)}`,
-    ...(host ? { host: `${tool(skillDir, 'host-read.ts')} --hub %HUB_URL% --booking ${quotedPath(host.booking)} --inventory ${quotedPath(host.inventory)}${host.bed ? ` --bed ${quotedPath(host.bed)}` : ''} --host '<host>' --line '<line>' --out 'host-reads/<name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF` } : {}),
+    ...(host ? { host: `${tool(skillDir, 'host-read.ts')} --hub %HUB_URL% --booking ${quotedPath(host.booking)} --inventory ${quotedPath(host.inventory)}${host.bed ? ` --bed ${quotedPath(host.bed)}` : ''} --host '<host>' --line '<line>' --out 'host-reads/${own === undefined ? '' : `${own}-`}<name>.txt' <<'EOF'\n%HUB_TOKEN%\nEOF` } : {}),
   };
 }
 /** The fields of a plan that a writer fills in and may look up. The look-up was offered without the names there are (17,700 characters of thinking of eight writers and analysts of 3.42.1). */
@@ -290,7 +300,7 @@ export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 
   return ['## Look-ups and the check', `They run with execute, from ${workDir}, where every relative path of this file begins.`,
     `- A command of the device: \`${tools.command} --param '<command words>'\` gives its parameters, the manual's text with the references that a locator takes, and its undo, \`--heads '<prefix>'\` lists commands, \`--check '<command line>'\` judges a line, \`--text '<words>'\` finds passages of the manual, and \`--node '<path or reference>'\` prints one of its sections.`,
     `- A call, a block, with a whole draft that has it, or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`, such as ${list(PLAN_FIELDS)}, or a field inside one of them.`,
-    ...(tools.host ? ['- A test host as it is now, with a line that only reads:', '```sh', tools.host, '```'] : []),
+    ...(tools.host ? [`- A test host as it is now, with a line that only reads and sends its output nowhere else. ${ALLOWED_PROGRAMS}`, '```sh', tools.host, '```'] : []),
     `- The plan: \`${tools.check}\``,
     'These commands and the file tools are approved; another command may have to wait for the user.'];
 }

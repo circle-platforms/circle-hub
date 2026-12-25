@@ -2,7 +2,8 @@
 // addresses grouped by segment, listen candidates (a DUT interface whose segment also holds a trigger device), blind
 // addresses (a DUT interface on a segment without any), backends (server interfaces and the declared services), and
 // the devices without any interface address as unknowns. Address use in a plan is judged from these facts plus the
-// run's lineage leases (allocated addresses); every comparison is by the numeric address key, never by notation.
+// addresses that the run itself has: those its lineage leases and those its environment registers for the cases
+// (withCaseAddresses). Every comparison is by the numeric address key, never by notation.
 import FORMAT from '../tables/runtime-profile-format.json' with { type: 'json' };
 import { addressKey, addressValue, type ManifestBed } from './manifest.ts';
 
@@ -20,6 +21,8 @@ export interface SegmentFact {
   subnet: string;
   family: 'ipv4' | 'ipv6';
   members: Array<{ device: string; type: string; address: string }>;
+  /** The addresses on it that no machine has and that the run may use for virtual services and floating addresses. Left out where there are none. */
+  case_addresses?: string[];
 }
 
 export interface ListenerFact {
@@ -75,8 +78,8 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** The facts of one bed, computed once and read by every address rule. */
-export function bedFacts(bed: ManifestBed, triggerTypes: ReadonlySet<string> = TRIGGER_TYPES): BedFacts {
+/** The facts of one bed, computed once and read by every address rule. `leases`: the lease rows as the run froze them. */
+export function bedFacts(bed: ManifestBed, triggerTypes: ReadonlySet<string> = TRIGGER_TYPES, leases: { entries: readonly LeaseRow[]; now: string } = { entries: [], now: '' }): BedFacts {
   const segments = new Map<string, SegmentFact>();
   const listeners: ListenerFact[] = [];
   const blind: BlindFact[] = [];
@@ -91,6 +94,7 @@ export function bedFacts(bed: ManifestBed, triggerTypes: ReadonlySet<string> = T
       segments.set(iface.subnet, held);
     }
   }
+  for (const address of runAddresses(bed, leases.entries, leases.now)) for (const subnet of subnetsOf(bed, address)) (segments.get(subnet)!.case_addresses ??= []).push(address);
   for (const device of bed.devices) {
     for (const iface of [...device.ipv4, ...device.ipv6]) {
       if (device.type === 'load-balancer') {
@@ -136,9 +140,27 @@ export interface LeaseRow {
 }
 
 /**
- * What a literal address is on this bed: a device's interface address, an address this run's lineage holds a lease of
- * (bed/<bed>/ip/<address>, marked mine and unexpired at the frozen moment), or off the bed. Compared by the numeric
- * address key: 2001:DB8::10 and 2001:db8:0:0::10 are the same address, and so is the address part of a lease key.
+ * The lease rows that a run freezes: those of the Hub, and the addresses that the environment registers for the cases (case_addresses of the profile) as rows of the run. The projection puts them in, so the check of the
+ * addresses, the lowering of a draft and the task of a writer read the same ones, here and on the Hub. A run has them when its lineage holds every device under test; of two runs with one device each, both would give the
+ * same address away. An address that has a row stays as that row says, so one that another run holds is not this run's. One on a subnet without a trigger device is left out: inBlindSegment refuses it in every plan.
+ */
+export function withCaseAddresses(leases: readonly LeaseRow[], bed: ManifestBed, { case_addresses: registered = [], trigger_types }: { case_addresses?: readonly string[]; trigger_types?: readonly string[] }): LeaseRow[] {
+  const at = `bed/${bed.name}/`, held = (name: string): boolean => leases.some((row) => row.mine === true && row.key === at + name);
+  if (bed.devices.some((device) => device.type === 'load-balancer' && !held(device.name))) return [...leases];
+  const rows = new Set(leases.map((row) => (row.key.startsWith(`${at}ip/`) ? addressKey(row.key.slice(`${at}ip/`.length)) : null)));
+  return [...leases, ...registered.filter((address) => !rows.has(addressKey(address)) && !inBlindSegment(bed, address, triggerTypesOf(trigger_types))).map((address) => ({ key: `${at}ip/${address}`, until: null, mine: true }))];
+}
+
+/** The addresses of the rows bed/<bed>/ip/<address> that are the run's own and unexpired at the frozen moment. */
+function runAddresses(bed: ManifestBed, leases: readonly LeaseRow[], now: string): string[] {
+  const prefix = `bed/${bed.name}/ip/`;
+  return leases.flatMap((row) => (row.mine === true && (row.until === null || Date.parse(row.until) > Date.parse(now)) && typeof row.key === 'string' && row.key.startsWith(prefix) ? [row.key.slice(prefix.length)] : []));
+}
+
+/**
+ * What a literal address is on this bed: a device's interface address, an address that the run has (runAddresses), or
+ * off the bed. Compared by the numeric address key: 2001:DB8::10 and 2001:db8:0:0::10 are the same address, and so is
+ * the address part of a lease key.
  */
 export function readAddress(bed: ManifestBed, leases: readonly LeaseRow[], now: string, address: string): AddressReading {
   const key = addressKey(address);
@@ -148,9 +170,7 @@ export function readAddress(bed: ManifestBed, leases: readonly LeaseRow[], now: 
       if (addressKey(iface.address) === key) return { kind: 'interface', device: device.name, type: device.type, subnet: iface.subnet };
     }
   }
-  const prefix = `bed/${bed.name}/ip/`;
-  const leased = leases.some((row) => row.mine === true && (row.until === null || Date.parse(row.until) > Date.parse(now)) && typeof row.key === 'string' && row.key.startsWith(prefix) && addressKey(row.key.slice(prefix.length)) === key);
-  return leased ? { kind: 'allocated' } : { kind: 'off_bed' };
+  return runAddresses(bed, leases, now).some((one) => addressKey(one) === key) ? { kind: 'allocated' } : { kind: 'off_bed' };
 }
 
 /** The prefix length a dotted IPv4 mask or a plain number states, or null when it states none. */
@@ -197,13 +217,14 @@ export function interfacesOf(bed: ManifestBed, deviceName: string): string[] {
   return device ? [...device.ipv4, ...device.ipv6].map((iface) => `${iface.address}/${iface.prefix}`) : [];
 }
 
-export function inBlindSegment(bed: ManifestBed, address: string, triggerTypes: ReadonlySet<string> = TRIGGER_TYPES): boolean {
+/** The interface subnets of the bed that an address lies in. */
+function subnetsOf(bed: ManifestBed, address: string): Set<string> {
   const v4 = addressValue('ipv4', address);
   const v6 = v4 === null ? addressValue('ipv6', address) : null;
-  if (v4 === null && v6 === null) return false;
+  const subnets = new Set<string>();
+  if (v4 === null && v6 === null) return subnets;
   const family = v4 === null ? 'ipv6' : 'ipv4';
   const value = (v4 ?? v6) as bigint;
-  const subnets = new Set<string>();
   for (const device of bed.devices) {
     for (const iface of [...device.ipv4, ...device.ipv6]) {
       if (iface.family !== family) continue;
@@ -212,6 +233,11 @@ export function inBlindSegment(bed: ManifestBed, address: string, triggerTypes: 
       if ((iface.value >> host) === (value >> host)) subnets.add(iface.subnet);
     }
   }
+  return subnets;
+}
+
+export function inBlindSegment(bed: ManifestBed, address: string, triggerTypes: ReadonlySet<string> = TRIGGER_TYPES): boolean {
+  const subnets = subnetsOf(bed, address);
   if (subnets.size === 0) return false;
   for (const subnet of subnets) {
     const triggered = bed.devices.some((device) => triggerTypes.has(device.type) && [...device.ipv4, ...device.ipv6].some((iface) => iface.subnet === subnet));

@@ -92,7 +92,7 @@ test('the note names the device, the commands and the files, the file already re
 
 test('the reads that writers of this case made are named, those of other cases are counted, and the environment of the hosts is left to the task, which says what is in it', () => {
   const reads = [{ host: 'host1', file: 'host-reads/host-host1.txt', lines: 4 }, ...Array.from({ length: 90 }, (_, n) => ({ host: `${n + 10}-host1-port`, file: `host-reads/${n + 10}-host1-port.txt`, lines: 1 }))];
-  assert.equal(hostReadNote(reads, [], '17'), 'Reads of the test hosts are in host-reads: writers of this case read 17-host1-port.txt (1 line); 89 more stand there, named by host and by the number of the case they were made for');
+  assert.equal(hostReadNote(reads, [], '17'), 'Reads of the test hosts are in host-reads: writers of this case read 17-host1-port.txt (1 line); 89 more stand there, their names beginning with the number of the case they were made for');
   assert.ok(!hostReadNote(reads, [], '1')!.includes('17-host1-port'), 'case 1 is not case 17');
   assert.equal(hostReadNote(reads.slice(0, 1), [], '17'), undefined);
   assert.equal(hostReadNote(reads.slice(0, 1), [{ host: 'python-host1', file: 'host-reads/python-host1.txt' }], '17'), 'Reads of the test hosts are in host-reads: python-host1.txt is being read and may not be there yet');

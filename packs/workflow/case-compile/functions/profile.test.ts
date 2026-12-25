@@ -5,7 +5,7 @@ import { documents, session } from '../testing/managed.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { parseRuntimeContract, runtimeDigest } from './runtime-contract.ts';
 import { jobSeconds, parseProfile } from './profile.ts';
-import { bedsOf, contractOf, LEGACY_CONTRACT_DOC, PROFILE_DOC } from './test-support.ts';
+import { bedsOf, contractOf, LEGACY_CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from './test-support.ts';
 import { saidToBoth } from '../testing/both-readers.ts';
 const read = parseRuntimeContract(runtimeDocument()); if (!read.ok) throw new Error('fixture');
 const contract = read.contract;
@@ -192,6 +192,28 @@ for (const [name, [change, problems]] of Object.entries(BROKEN)) test(`what is w
 test('how long a job may run on the executor is what the profile says, and 2,400 seconds where it does not', () => {
   const read = (given: object): number => { const result = parseProfile({ ...PROFILE_DOC, ...given }, contractOf(), bedsOf()); assert.ok(result.ok, JSON.stringify(result)); return jobSeconds(result.ok ? result.profile : null); };
   assert.deepEqual([read({}), read({ job_seconds: 10_800 }), jobSeconds({ ...PROFILE_DOC, job_seconds: 10_800 }), jobSeconds(null)], [2_400, 10_800, 10_800, 2_400]);
+});
+test('the addresses that an environment registers for its cases are written as ranges, and one that is no such address is said to both readers', () => {
+  const [bed] = MANIFEST_DOC.beds, beds = bedsOf({ ...MANIFEST_DOC, beds: [{ ...bed, reserved: ['192.0.2.30-192.0.2.31'], devices: [...bed!.devices, { name: 'far', type: 'client', ipv4: ['198.51.100.5/24'], ipv6: [] }] }] });
+  const read = (given: object) => parseProfile({ ...PROFILE_DOC, ...given }, contractOf(), beds), taken = (given: object) => { const result = read(given); assert.ok(result.ok, JSON.stringify(result)); return result.ok ? result.profile.case_addresses : null; };
+  assert.deepEqual(taken({ case_addresses: ['192.0.2.20-192.0.2.22', '2001:DB8:1:0::1F-2001:db8:1::20'] }), ['192.0.2.20', '192.0.2.21', '192.0.2.22', '2001:db8:1::1f', '2001:db8:1::20'], 'in the notation of the devices');
+  assert.deepEqual(taken({ case_addresses: ['192.0.2.20-192.0.2.21', '192.0.2.21-192.0.2.21'] }), ['192.0.2.20', '192.0.2.21'], 'each once');
+  assert.deepEqual([taken({}), taken({ case_addresses: [] })], [undefined, undefined]);
+  const said = (case_addresses: unknown, wanted: Array<[string, string]>): void => { const result = read({ case_addresses }); assert.equal(result.ok, false); if (result.ok) return; assert.deepEqual(result.problems.map((p) => p.pointer), wanted.map(([pointer]) => pointer)); saidToBoth(result.problems, wanted.map(([, chinese]) => chinese)); };
+  said('192.0.2.20-192.0.2.22', [['/case_addresses', 'case_addresses 必须是列表，每项写成 "起始地址-结束地址"']]);
+  said([5, '192.0.2.20', '192.0.2.22-192.0.2.20', '192.0.2.20-2001:db8:1::20', '192.0.2.200-192.0.2.201', '192.0.2.60-192.0.2.70', '198.51.100.20-198.51.100.21', '192.0.2.8-192.0.2.12', '192.0.2.88-192.0.2.92', '192.0.2.29-192.0.2.30'], [
+    ['/case_addresses/0', '给用例用的地址段 5 不是 "起始地址-结束地址"'],
+    ['/case_addresses/1', '给用例用的地址段 192.0.2.20 不是 "起始地址-结束地址"'],
+    ['/case_addresses/2', '给用例用的地址段 192.0.2.22-192.0.2.20 的起点大于终点'],
+    ['/case_addresses/3', '给用例用的地址段 192.0.2.20-2001:db8:1::20 的地址不是合法的 ipv4 地址'],
+    ['/case_addresses/4', '给用例用的地址段 192.0.2.200-192.0.2.201 不在被测设备的一个网段里'],
+    ['/case_addresses/5', '给用例用的地址段 192.0.2.60-192.0.2.70 不在被测设备的一个网段里'],
+    ['/case_addresses/6', '给用例用的地址段 198.51.100.20-198.51.100.21 不在被测设备的一个网段里'],
+    ['/case_addresses/7', '给用例用的地址段 192.0.2.8-192.0.2.12 里的 192.0.2.10 是 dut0 的接口地址'],
+    ['/case_addresses/8', '给用例用的地址段 192.0.2.88-192.0.2.92 里的 192.0.2.90 是 server0 的接口地址'],
+    ['/case_addresses/9', '给用例用的地址段 192.0.2.29-192.0.2.30 和清单的保留段 192.0.2.30-192.0.2.31 重叠'],
+  ]);
+  said(['2001:db8:1::1000-2001:db8:1::10ff', '192.0.2.20-192.0.2.20'], [['/case_addresses', '给用例用的地址一共有 257 个，最多 256 个']]);
 });
 test('what a contract does not let a profile open is said to both readers', () => {
   const said = (contractDoc: object, profile: unknown, wanted: Array<[string, string]>): void => {
