@@ -7,7 +7,8 @@ import { draftProblems } from './draft-shape.ts';
 import { withDefaults } from './plan-defaults.ts';
 import type { RunChecks } from './plan-ir.ts';
 import type { PriorRoundRecord } from './rework-history.ts';
-import { exampleDraft, PLAN_FIELDS, statedSignature } from './writer-task.ts';
+import { exampleDraft, lookUpLines, PLAN_FIELDS, statedSignature } from './writer-task.ts';
+import { readonlyLinuxRefusal } from './readonly-linux.ts';
 import { lookupField } from './contract-lookup.ts';
 
 const ROOT = 'a'.repeat(64), hash = (sign: string): string => sign.repeat(64);
@@ -228,4 +229,14 @@ test('what a specification says of the commands the recomposition names stands i
 test('the texts of a real contract stand in the task: the fixture of the blocks renders without a brief too', () => {
   const allowed = fixture().profile.allowed;
   assert.match(writerTask({ calls: allowed }), /## The calls of a step/);
+});
+
+test('a writer that may read a test host is told which programs such a line can run, and the gate takes each of them', () => {
+  const told = lookUpLines({ tools: { check: 'check', command: 'lookup', contract: 'contract', host: 'host-read' }, workDir: '/work' }).join('\n');
+  const programs = /Allowed programs: ([^.]+)\./.exec(told)![1]!.split(', ');
+  assert.ok(programs.length > 20 && programs.includes('grep') && !programs.includes('python3'), programs.join(', '));
+  // Of each the gate asks for no more than its own options: it never says that the program itself is not to be run.
+  for (const program of programs) assert.equal(readonlyLinuxRefusal(`${program} --version`)?.program, undefined, program);
+  assert.equal(readonlyLinuxRefusal('python3 --version')?.program, 'python3');
+  assert.ok(!lookUpLines({ tools: { check: 'check', command: 'lookup', contract: 'contract' }, workDir: '/work' }).join('\n').includes('Allowed programs'), 'without a host to read there is no such line');
 });

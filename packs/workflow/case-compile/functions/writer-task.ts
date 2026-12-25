@@ -19,6 +19,7 @@ import { scriptGuideLines } from './script-method.ts';
 import { commandWords, specificationLines, type Specification } from './specification.ts';
 import { quotedPath } from './subagent-roles.ts';
 import { wrapProseLine } from './text.ts';
+import { ALLOWED_PROGRAMS } from './readonly-linux.ts';
 
 const PASSAGE_CHARS = 1_400, PASSAGES = 2, STATEMENT_CHARS = 420, STATEMENTS = 12, SIGNATURE_CHARS = 420;
 const clip = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars)}...` : text);
@@ -290,7 +291,7 @@ export function lookUpLines({ tools, workDir }: Pick<WriterTaskInput, 'tools' | 
   return ['## Look-ups and the check', `They run with execute, from ${workDir}, where every relative path of this file begins.`,
     `- A command of the device: \`${tools.command} --param '<command words>'\` gives its parameters, the manual's text with the references that a locator takes, and its undo, \`--heads '<prefix>'\` lists commands, \`--check '<command line>'\` judges a line, \`--text '<words>'\` finds passages of the manual, and \`--node '<path or reference>'\` prints one of its sections.`,
     `- A call, a block, with a whole draft that has it, or a field of the plan: \`${tools.contract} --method '<object>.<method>'\`, \`--block <kind>\` or \`--field <name>\`, such as ${list(PLAN_FIELDS)}, or a field inside one of them.`,
-    ...(tools.host ? ['- A test host as it is now, with a line that only reads:', '```sh', tools.host, '```'] : []),
+    ...(tools.host ? [`- A test host as it is now, with a line that only reads and sends its output nowhere else. ${ALLOWED_PROGRAMS}`, '```sh', tools.host, '```'] : []),
     `- The plan: \`${tools.check}\``,
     'These commands and the file tools are approved; another command may have to wait for the user.'];
 }
