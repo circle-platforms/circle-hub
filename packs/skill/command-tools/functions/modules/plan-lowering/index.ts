@@ -409,7 +409,7 @@ function addressCandidates(spec: AddressBindingSpec, ctx: PlanLoweringContext, s
 }
 
 /**
- * One pass over same_subnet_as. A component with a single root shares the intersection of its proved subnets.
+ * One pass over same_subnet_as. A component with a single root shares the intersection of its proved subnets. For its bindings of role leased_ip a subnet counts when it has an address for each of them.
  * The root's existing candidate order picks that subnet. A cycle has no root and is left to the dependency loop.
  * A component that shares no proved subnet gets no choice here: the dependency loop resolves it one binding after another and refuses the first binding that has no address on the subnet of the one before, or has no subnet to share.
  * A binding alone keeps its first candidate, including a custom literal whose subnet cannot be proved.
@@ -439,10 +439,11 @@ function sameSubnetChoices(bindings: Record<string, AddressBindingSpec>, candida
     if (roots.length !== 1) continue;
     const root = roots[0]!;
     if (members.length === 1) { choice.set(root, candidates.get(root)?.[0] ?? null); continue; }
+    const leased = members.filter((key) => bindings[key]!.role === 'leased_ip');
     let shared: Set<string> | null = null;
     for (const key of members) {
-      const mine = new Set<string>();
-      for (const cand of candidates.get(key) ?? []) if (cand.subnet !== null) mine.add(cand.subnet);
+      const mine = new Set<string>(), own = candidates.get(key) ?? [];
+      for (const cand of own) if (cand.subnet !== null && (!leased.includes(key) || own.filter((other) => other.subnet === cand.subnet).length >= leased.length)) mine.add(cand.subnet);
       if (shared === null) shared = mine;
       else for (const subnet of [...shared]) if (!mine.has(subnet)) shared.delete(subnet);
     }
@@ -512,8 +513,19 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
   const seatOrdinal = new Map((ctx.profile?.seats ?? []).map((s) => [s.device, s.ordinal]));
   const wrong = new Map(Object.keys(bindings).flatMap((key) => { const problem = bindingProblem(key, bindings[key]!, ctx.bed); return problem ? [[key, problem] as const] : []; }));
   const offered = new Map(Object.keys(bindings).map((key) => [key, wrong.has(key) ? [] : addressCandidates(bindings[key]!, ctx, seatOrdinal)]));
-  const candidates = new Map([...offered].map(([key, rows]) => [key, bindings[key]!.subnet === undefined ? rows : rows.filter((row) => row.subnet === bindings[key]!.subnet)]));
+  // An address for a virtual service or a floating address stands for one thing in a plan: a binding of role leased_ip takes none that a binding with the role custom names, and none that another one took.
+  const given = new Set(Object.values(bindings).flatMap((spec) => (spec.role === 'custom' ? addressKeyOf(spec.literal ?? '')?.key ?? [] : []))), isLeft = ({ ip }: AddressCandidate): boolean => !given.has(addressKeyOf(ip)!.key);
+  const candidates = new Map([...offered].map(([key, rows]) => [key, rows.filter((row) => (bindings[key]!.subnet === undefined || row.subnet === bindings[key]!.subnet) && (bindings[key]!.role !== 'leased_ip' || isLeft(row)))]));
   const choice = sameSubnetChoices(bindings, candidates);
+  const take = (key: string, subnet: string | null): AddressCandidate | null => {
+    const row = candidates.get(key)!.find((one) => isLeft(one) && (subnet === null || one.subnet === subnet)) ?? null;
+    if (row) given.add(addressKeyOf(row.ip)!.key);
+    return row;
+  };
+  // They take them in the order of their keys. Those that one subnet has to serve come first, or one that may have any address would take the last of that subnet.
+  const targets = new Set(Object.values(bindings).map((spec) => spec.same_subnet_as)), leasedKeys = Object.keys(bindings).filter((key) => bindings[key]!.role === 'leased_ip').sort();
+  const on = new Map(leasedKeys.map((key) => { const { subnet, same_subnet_as } = bindings[key]!; return [key, subnet ?? (same_subnet_as || targets.has(key) ? choice.get(key)?.subnet : undefined) ?? null]; }));
+  for (const key of [...leasedKeys.filter((one) => on.get(one)), ...leasedKeys.filter((one) => !on.get(one))]) if (choice.has(key)) choice.set(key, take(key, on.get(key) ?? null));
   const remaining = new Set(Object.keys(bindings).sort());
   while (remaining.size > 0) {
     let progressed = false;
@@ -535,9 +547,14 @@ function resolveAddressBindings(bindings: Record<string, AddressBindingSpec> | u
           if (!svcRes.ok) problems.push(svcRes.problem);
           else pick = svcRes.pick;
         } else {
-          const chosen = choice.has(key) ? (choice.get(key) ?? null) : unproved ? null : (candidates.get(key)?.find((candidate) => reqSubnet === null || candidate.subnet === reqSubnet) ?? null);
+          const leased = spec.role === 'leased_ip';
+          const chosen = choice.has(key) ? (choice.get(key) ?? null) : unproved ? null : leased ? take(key, reqSubnet) : (candidates.get(key)?.find((candidate) => reqSubnet === null || candidate.subnet === reqSubnet) ?? null);
           if (chosen && (reqSubnet === null || chosen.subnet === reqSubnet)) pick = chosen;
-          else problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT: no available test-environment address for ${spec.role}/${spec.family}${spec.device && spec.role !== 'leased_ip' ? ` on ${spec.device}` : ''}${reqSubnet ? ` (subnet ${reqSubnet})` : ''}` });
+          else {
+            const subnet = reqSubnet ?? on.get(key) ?? null, there = (offered.get(key) ?? []).filter((row) => subnet === null || row.subnet === subnet).map((row) => row.ip);
+            const few = !leased || unproved ? '' : `: this run may use ${there.length || 'none'}${subnet ? ' there' : ''} for virtual services and floating addresses${there.length ? ` (${there.join(', ')}), and other bindings of this plan take ${there.length > 1 ? 'them' : 'it'}` : ''}`;
+            problems.push({ code: 'address_binding_unresolved', pointer: `/address_bindings/${key}`, message: `SOURCE_ABSENT: no available test-environment address for ${spec.role}/${spec.family}${spec.device && !leased ? ` on ${spec.device}` : ''}${subnet ? ` (subnet ${subnet})` : ''}${few}` });
+          }
         }
         if (pick) resolved.set(key, pick);
       }

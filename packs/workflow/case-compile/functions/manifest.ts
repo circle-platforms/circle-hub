@@ -41,11 +41,14 @@ export interface ManifestService {
   port: number;
 }
 
+/** Addresses of one family in order, written "first address-last address". */
+export interface AddressRange { family: 'ipv4' | 'ipv6'; addresses: bigint[]; text: string }
+
 export interface ManifestBed {
   name: string;
   devices: ManifestDevice[];
   services: ManifestService[];
-  reserved: Array<{ family: 'ipv4' | 'ipv6'; addresses: bigint[]; text: string }>;
+  reserved: AddressRange[];
 }
 
 /** english says message to the model that writes a plan: its self-check shows what is wrong with the frozen inventory. fix is for the administrator alone. */
@@ -58,7 +61,7 @@ export interface Problem {
 
 export type ParsedManifest = { ok: true; beds: ManifestBed[] } | { ok: false; problems: Problem[] };
 
-const LIMITS = { beds: 200, devices: 100, addressesPerFamily: 16, reserved: 4096 };
+const LIMITS = { beds: 200, devices: 100, addressesPerFamily: 16, range: 4096 };
 const BED_NAME = /^[a-z0-9-]{1,64}$/;
 const DEVICE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -152,6 +155,39 @@ export function addressKey(text: string): string | null {
   if(v6!==null&&(v6>>32n)===0xffffn)return `ipv4:${(v6&0xffffffffn).toString(16)}`;
   return v6 === null ? null : `ipv6:${v6.toString(16)}`;
 }
+
+/** An address as the devices print it (RFC 5952). */
+export const addressText = (family: 'ipv4' | 'ipv6', value: bigint): string => (family === 'ipv4' ? renderV4(value) : new URL(`http://[${renderV6(value)}]`).hostname.slice(1, -1));
+
+/** Addresses for a reader, short: those that follow one another stand as "first-last". */
+export function addressRanges(addresses: readonly string[]): string[] {
+  return (['ipv4', 'ipv6'] as const).flatMap((family) => {
+    const runs: Array<{ from: bigint; to: bigint }> = [];
+    for (const value of addresses.flatMap((text) => addressValue(family, text) ?? []).sort((a, b) => (a < b ? -1 : 1))) {
+      const last = runs.at(-1);
+      if (last && value === last.to + 1n) last.to = value;
+      else runs.push({ from: value, to: value });
+    }
+    return runs.map(({ from, to }) => (from === to ? addressText(family, from) : `${addressText(family, from)}-${addressText(family, to)}`));
+  });
+}
+
+/** Reads a range, or says what is wrong with it. The inventory writes what it reserves so, and the profile what it gives to the cases: `named` is what the readers know the range by. */
+export function parseRange(item: unknown, named: { chinese: string; english: string }): AddressRange | Omit<Problem, 'pointer'> {
+  const { chinese, english } = named;
+  if (typeof item !== 'string' || !/^[^-\s]+-[^-\s]+$/.test(item)) return { message: `${chinese} ${String(item)} 不是 "起始地址-结束地址"`, english: `the ${english} does not have the form first address-last address (got ${shownEnglish(item)})`, fix: `${chinese}写成 "起始地址-结束地址"` };
+  const [startText, endText] = item.split('-', 2) as [string, string], family = startText.includes(':') ? 'ipv6' : 'ipv4', start = addressValue(family, startText), end = addressValue(family, endText);
+  if (start === null || end === null) return { message: `${chinese} ${item} 的地址不是合法的 ${family} 地址`, english: `an address of the ${english} ${shownEnglish(item)} is not a valid ${family} address`, fix: `${chinese}两端写同一地址族的地址` };
+  if (start > end) return { message: `${chinese} ${item} 的起点大于终点`, english: `the ${english} ${item} begins after its end`, fix: `把${chinese}写成正序` };
+  if (end - start + 1n > BigInt(LIMITS.range)) return { message: `${chinese} ${item} 超过 ${LIMITS.range} 个地址`, english: `the ${english} ${item} has more than ${LIMITS.range} addresses`, fix: `把${chinese}划小` };
+  return { family, addresses: Array.from({ length: Number(end - start) + 1 }, (_, n) => start + BigInt(n)), text: item };
+}
+
+/** Whether one subnet of these devices has every address of the range. */
+export const inOneSubnet = ({ family, addresses }: AddressRange, devices: readonly ManifestDevice[]): boolean => devices.some((device) => device[family].some((iface) => {
+  const network = mask(family, iface.prefix);
+  return [addresses[0]!, addresses.at(-1)!].every((value) => (value & network) === (iface.value & network));
+}));
 
 function parseDevice(raw: unknown, at: string, problems: Problem[]): ManifestDevice | null {
   if (!isRecord(raw)) {
@@ -298,32 +334,10 @@ export function parseManifest(input: unknown): ParsedManifest {
       if (!Array.isArray(rawBed.reserved)) problems.push(problem(`${at}/reserved`, `测试环境 ${rawBed.name} 的 reserved 不是数组`, `reserved of the test environment ${rawBed.name} is not an array`, 'reserved 写 "起始地址-结束地址" 的数组'));
       else {
         for (const [ri, item] of rawBed.reserved.entries()) {
-          const rat = `${at}/reserved/${ri}`;
-          if (typeof item !== 'string' || !/^[^-\s]+-[^-\s]+$/.test(item)) {
-            problems.push(problem(rat, `保留段 ${String(item)} 不是 "起始地址-结束地址"`, `the reserved range does not have the form first address-last address (got ${shownEnglish(item)})`, '保留段写成 "起始地址-结束地址"'));
-            continue;
-          }
-          const [startText, endText] = item.split('-', 2);
-          const family: 'ipv4' | 'ipv6' = startText.includes(':') ? 'ipv6' : 'ipv4';
-          const start = addressValue(family, startText);
-          const end = addressValue(family, endText);
-          if (start === null || end === null) {
-            problems.push(problem(rat, `保留段 ${item} 的地址不是合法的 ${family} 地址`, `an address of the reserved range ${shownEnglish(item)} is not a valid ${family} address`, '保留段两端写同一地址族的地址'));
-            continue;
-          }
-          if (start > end) {
-            problems.push(problem(rat, `保留段 ${item} 的起点大于终点`, `the reserved range ${item} begins after its end`, '把保留段写成正序'));
-            continue;
-          }
-          if (end - start + 1n > BigInt(LIMITS.reserved)) {
-            problems.push(problem(rat, `保留段 ${item} 超过 ${LIMITS.reserved} 个地址`, `the reserved range ${item} has more than ${LIMITS.reserved} addresses`, '把保留段划小'));
-            continue;
-          }
-          const inside = devices.some((device) => [...device.ipv4, ...device.ipv6].some((iface) => iface.family === family && (start & mask(family, iface.prefix)) === (iface.value & mask(family, iface.prefix)) && (end & mask(family, iface.prefix)) === (iface.value & mask(family, iface.prefix))));
-          if (!inside) { problems.push(problem(rat, '保留段不在测试环境任何网段里', 'the reserved range does not lie in one subnet of the test environment', '保留段两端必须在测试环境的同一个网段内')); continue; }
-          const addresses: bigint[] = [];
-          for (let value = start; value <= end; value += 1n) addresses.push(value);
-          reserved.push({ family, addresses, text: item });
+          const rat = `${at}/reserved/${ri}`, range = parseRange(item, { chinese: '保留段', english: 'reserved range' });
+          if ('message' in range) problems.push({ pointer: rat, ...range });
+          else if (!inOneSubnet(range, devices)) problems.push(problem(rat, '保留段不在测试环境任何网段里', 'the reserved range does not lie in one subnet of the test environment', '保留段两端必须在测试环境的同一个网段内'));
+          else reserved.push(range);
         }
       }
     }

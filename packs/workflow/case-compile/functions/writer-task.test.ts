@@ -95,6 +95,21 @@ test('an address in the author\'s words that the environment does not have is na
   assert.ok(!task('版本 1.2.3，时间 10:20:30').includes('author_case_literal'));
 });
 
+// 24 of 41 writers of a compile of 2026-12-26 made an address up and learned from the last check of all that it takes none of these. Their task said that it is not known which addresses are free.
+test('the task names the addresses that the run may use for virtual services and floating addresses, for each subnet, or says that it has none, and which addresses the check takes', () => {
+  const member = (device: string, type: string, address: string) => ({ device, type, address }), task = (given: Record<string, string[]>, text = '查看部件'): string => {
+    const brief = structuredClone(briefOf());
+    brief.materials.bed_facts = { ...brief.materials.bed_facts, bed_name: 'bed-a', facts_status: 'extracted_from_frozen_manifest', segments: ([['192.0.2.0/24', 'ipv4', [member('dut0', 'load-balancer', '192.0.2.10'), member('host1', 'server', '192.0.2.90')]], ['2001:db8:0:0:0:0:0:0/64', 'ipv6', [member('dut0', 'load-balancer', '2001:db8::10')]], ['198.51.100.0/24', 'ipv4', [member('host2', 'client', '198.51.100.5')]]] as const)
+      .map(([subnet, family, members]) => ({ subnet, family, members: [...members], ...(given[subnet] ? { case_addresses: given[subnet] } : {}) })) };
+    return writerTask({ brief, knowledge, atoms: [{ atom_id: 'a1', kind: 'action', text }] });
+  };
+  const rule = 'A parameter of a command that is an address takes only the addresses above, a network with its mask that one of them lies in, and an address that the author wrote.', given = { '192.0.2.0/24': ['192.0.2.21', '192.0.2.40', '192.0.2.20'], '2001:db8:0:0:0:0:0:0/64': ['2001:db8::ff', '2001:db8::100'] };
+  assert.ok(task(given).includes(`- 198.51.100.0/24: host2 198.51.100.5\nAddresses that no machine has and that this run may use for virtual services and floating addresses:\n- 192.0.2.0/24: 192.0.2.20-192.0.2.21, 192.0.2.40\n- 2001:db8:0:0:0:0:0:0/64: 2001:db8::ff-2001:db8::100\n${rule}\n`), task(given));
+  assert.ok(task({}).includes(`- 198.51.100.0/24: host2 198.51.100.5\nThis run has no address of its own for virtual services and floating addresses.\n${rule}\n`), task({}));
+  // One that the author wrote is no stranger to the environment where the run may use it.
+  assert.deepEqual([given, {}].map((one) => task(one, '向 192.0.2.40 发请求').includes('- 192.0.2.40 is not an address of this environment.')), [false, true]);
+});
+
 test('a command is told by its two signatures on one line, under its level and the method that sends it', () => {
   const text = writerTask({ brief: briefOf(), knowledge, lines: ['widget on w1', 'no such command'] });
   // A command that only an example of the manual names is one the case needs as well: its level and its parameters stand here too.

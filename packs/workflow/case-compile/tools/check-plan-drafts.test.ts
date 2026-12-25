@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { assertEnglish } from '../testing/english.ts';
-import { cellFixture, EXPECTED, EXPECTED_REF, fixture } from '../testing/blocks.ts';
-import { caseGroup, frozenRun, writeDownload } from '../testing/frozen-run.ts';
+import { BLOCK_ROOT, cellFixture, EXPECTED, EXPECTED_REF, fixture } from '../testing/blocks.ts';
+import { caseGroup, frozenLeases, frozenRun, writeDownload } from '../testing/frozen-run.ts';
 import { lockedTreeOf, type FlatCatalog } from '../testing/locked-tree.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { templateDocument } from '../testing/template.ts';
@@ -13,6 +13,7 @@ import { coreModel } from '../testing/workbook-model.ts';
 import { fidelityBrief } from '../functions/fidelity.ts';
 import { SELECTION_LIMIT } from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
 import { generateWorkbook, type GenerationInput } from '../functions/generate.ts';
+import type { LeaseRow } from '../functions/bed.ts';
 import { checksOfRun, lowerPlanIrRecord } from '../functions/plan-ir.ts';
 import { parseManifest } from '../functions/manifest.ts';
 import { parseProfile } from '../functions/profile.ts';
@@ -20,12 +21,13 @@ import { parseRuntimeContract } from '../functions/runtime-contract.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { readWorkbook } from '../functions/workbook.ts';
+import { loadRunStructuredContext } from './authoring-brief.ts';
 import { checkPlanObject } from './check-plan.ts';
 import { main as contractLookup } from './contract-lookup.ts';
 
 // The self-check takes a draft as the lowering, the Hub and the executor read it: what one of them drops or refuses is told here, at its place.
 const LOCATOR = { reference: EXPECTED_REF };
-function world(change: (contract: Record<string, any>) => void = () => {}, opened: (method: string) => boolean = () => true, more: Record<string, unknown> = {}, f: Pick<ReturnType<typeof fixture>, 'fields' | 'catalog'> & { contractDoc: unknown; profileDoc: unknown; inventory: unknown } = fixture()) {
+function world(change: (contract: Record<string, any>) => void = () => {}, opened: (method: string) => boolean = () => true, more: Record<string, unknown> = {}, f: Pick<ReturnType<typeof fixture>, 'fields' | 'catalog'> & { contractDoc: unknown; profileDoc: unknown; inventory: unknown } = fixture(), held: LeaseRow[] = []) {
   const doc = structuredClone(f.contractDoc) as Record<string, any>, profileDoc = structuredClone(f.profileDoc) as Record<string, any>;
   change(doc);
   const contractDoc = signTypedRuntime(doc as never), contract = parseRuntimeContract(contractDoc), beds = parseManifest(f.inventory);
@@ -34,7 +36,7 @@ function world(change: (contract: Record<string, any>) => void = () => {}, opene
   profileDoc.workbook.template = templateDocument(profileDoc.workbook, contract.contract.runtimeVersion, contract.contract.pinned.identity);
   const profile = parseProfile(profileDoc, contract.contract, beds.beds);
   assert.ok(profile.ok, JSON.stringify(profile));
-  const group = caseGroup({ contract: contractDoc, profile: profileDoc, manifest: f.inventory }, { leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } });
+  const documents = { contract: contractDoc, profile: profileDoc, manifest: f.inventory }, group = caseGroup(documents, { leases: frozenLeases(documents, held) });
   const fields = { ...f.fields, expected_nodes: [{ reference: EXPECTED_REF, text: EXPECTED }], ...more }, item = { id: 'synthetic-case', label: '合成', location: EXPECTED_REF, fields };
   const run = frozenRun({ groups: [group.group], sources: group.sources, items: [item], root: f.catalog.root, command_policy: f.catalog.policy }), catalog = lockedTreeOf(f.catalog);
   const lower = (draft: Record<string, unknown>): PlanSlots => {
@@ -108,6 +110,46 @@ test('a malformed address binding is refused with its place, what stands there a
     assert.deepEqual(refusals(result), places.map((place) => `/address_bindings/a${place && '/' + place}`), JSON.stringify(binding));
     for (const word of words) assert.ok(said.includes(word), `${word} in ${said}`);
   }
+});
+
+/** A device that takes two floating addresses, on an environment that registers some for its cases; `held` is what the Hub says of its leases. */
+function floating(registered: string[], held: LeaseRow[]) {
+  const f = fixture(), declared = (name: string, type: string, more = {}) => ({ name, type, native_type: { name: `synthetic-${type}`, grammar: 'synthetic-tree@1', declaration: `src:${BLOCK_ROOT}/json@1/p/types/${name}` }, ...more });
+  const command = (words: string[], params: unknown[]) => ({ words, reference: `tree:${BLOCK_ROOT}/commands/${words.join('/')}`, signatures: [{ id: words.join('/'), reference: `src:${BLOCK_ROOT}/xml@1/x/commands/${words.join('/')}/arguments`, params }] }), group = declared('group', 'int', { minimum: 1, maximum: 9 });
+  (f.catalog.entries as unknown[]).push(command(['demo', 'float'], [group, declared('address', 'ipv4')]), command(['no', 'demo', 'float'], [group]));
+  (f.catalog.policy.inverse_rules as unknown[]).push({ source_prefix: '/commands/demo/float', inverse_prefix: '/commands/no/demo/float', leading_parameters: 1 });
+  f.profileDoc.case_addresses = registered;
+  return world(undefined, undefined, undefined, f, held);
+}
+const lease = (name: string, mine = true): LeaseRow => ({ key: `bed/bed-a/${name}`, until: null, mine }), DEVICES = [lease('dut0'), lease('dut1')];
+const floats = (address_bindings: Record<string, unknown>) => draft({ address_bindings, steps: [...Object.keys(address_bindings).map((key, n) => ({ ...device, args: [`demo float ${n + 1} \${addr:${key}}`] })), device], expects: [{ after: Object.keys(address_bindings).length + 1, locator: LOCATOR }] });
+
+// A case of a compile of 2026-12-26 needs two addresses that move from one device to the other. There was no place to register any, every address that is no machine's was refused, and 24 of 41 writers were sent back for one.
+test('a plan gives two floating addresses of the environment to a device, by the role that chooses them and by their values, and the whole check takes it', async () => {
+  const w = floating(['192.0.2.20-192.0.2.21'], DEVICES), free = { role: 'leased_ip', family: 'ipv4' }, chosen = w.check(floats({ fip_b: free, fip_a: free }));
+  assert.deepEqual([refusals(chosen), chosen.addresses], [[], { fip_a: '192.0.2.20', fip_b: '192.0.2.21' }]);
+  assert.deepEqual(w.lower(floats({ fip_a: free, fip_b: free })).steps.map((step) => step.args[0]), ['demo float 1 192.0.2.20', 'demo float 2 192.0.2.21', 'demo show', 'no demo float 2', 'no demo float 1']);
+  assert.deepEqual(refusals(w.check(floats({ fip_a: { role: 'custom', family: 'ipv4', literal: '192.0.2.21' }, fip_b: free }))), []);
+  assert.deepEqual(refusals(w.check(floats({ fip_a: free, fip_b: free, fip_c: free }))), ['/address_bindings/fip_c']);
+  assert.deepEqual(refusals(w.check(floats({ fip_a: { ...free, subnet: '192.0.2.64/26' } }))), ['/address_bindings/fip_a/subnet']);
+  // The task of a writer names the same ones, for the subnet they are on.
+  const directory = await mkdtemp(join(tmpdir(), 'cc-case-addresses-'));
+  try {
+    await w.download(directory);
+    assert.deepEqual((await loadRunStructuredContext(directory))!.bedFactsData!.segments.flatMap((segment) => (segment.case_addresses ? [[segment.subnet, segment.case_addresses]] : [])), [['192.0.2.0/26', ['192.0.2.20', '192.0.2.21']]]);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('an address that nobody has is refused with what is true of it, and the plan that goes a way that the refusal names is taken', () => {
+  const custom = (literal: string) => floats({ fip: { role: 'custom', family: 'ipv4', literal } }), interfaceOf = floats({ fip: { role: 'dut_interface', family: 'ipv4' } });
+  const told = (w: ReturnType<typeof world>): string => { const result = w.check(custom('192.0.2.30')); assert.deepEqual(result.problems.map(({ code, pointer }) => [code, pointer]), [['case-compile.address_off_bed', '/steps/0/args/0/command_parameters/1']]); assert.ok(!/segment of no|leased in this lineage/.test(result.problems[0]!.message), 'the address lies on a subnet of dut0'); return result.problems[0]!.message; };
+  const some = floating(['192.0.2.20-192.0.2.21', '2001:db8:1::20-2001:db8:1::20'], DEVICES);
+  assert.match(told(some), /^No machine of the environment has the address 192\.0\.2\.30, it is none of those that this run may use for virtual services and floating addresses \(192\.0\.2\.20-192\.0\.2\.21, 2001:db8:1::20\), and the author did not write it .* Next: use one of those addresses, or an interface address of a device under test on a segment that has a trigger device$/);
+  assert.deepEqual([custom('192.0.2.21'), floats({ fip: { role: 'leased_ip', family: 'ipv4' } }), interfaceOf].map((plan) => refusals(some.check(plan))), [[], [], []]);
+  const none = floating([], DEVICES);
+  assert.match(told(none), /\(the environment registers none\), and the author did not write it .* Next: use an interface address of a device under test on a segment that has a trigger device$/);
+  assert.deepEqual(refusals(none.check(interfaceOf)), []);
+  assert.match(told(floating(['192.0.2.20-192.0.2.20'], [...DEVICES, lease('ip/192.0.2.20', false)])), /\(none of those that the environment registers is free for this run\)/);
 });
 
 test('a placeholder that names no binding is refused where it stands, and a variable that the plan sets itself is let be', () => {

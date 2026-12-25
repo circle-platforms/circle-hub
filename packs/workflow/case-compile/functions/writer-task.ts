@@ -7,7 +7,7 @@ import { branchConditionLines, type saidOfLines } from './branch-notes.ts';
 import { hostFactLines, type HostReads } from './host-facts.ts';
 import { executorFactLines } from './executor-rules.ts';
 import { analysisLines, earlierRoundLines, lastRoundLines, refusedWords, type PassedRun, type RefusedPass } from './last-round.ts';
-import { addressKey } from './manifest.ts';
+import { addressKey, addressRanges } from './manifest.ts';
 import { implicitAccessRefused } from './plan-commands.ts';
 import { shortReference } from './plan-defaults.ts';
 import { planText } from './plan-files.ts';
@@ -76,7 +76,7 @@ function goal(input: WriterTaskInput): string[] {
 }
 /** Addresses in the author's words that this environment does not have. Where one of its own took their place without a word, the audit saw a value of the author changed. */
 function foreignAddresses(input: WriterTaskInput): string[] {
-  const here = new Set((input.brief?.materials.bed_facts.segments ?? []).flatMap((segment) => segment.members.map((member) => addressKey(member.address))));
+  const here = new Set((input.brief?.materials.bed_facts.segments ?? []).flatMap((segment) => [...segment.members.map((member) => member.address), ...(segment.case_addresses ?? [])]).map(addressKey));
   const written = input.atoms.flatMap((atom) => (atom.text.match(/[0-9a-f:.]{3,}/gi) ?? []).map((run) => run.replace(/^\.+|[.]+$|(?<!:):$/g, '')));
   const foreign = [...new Set(written)].filter((run) => { const key = addressKey(run); return key !== null && !here.has(key); });
   return foreign.length ? [`- ${list(foreign)} ${foreign.length > 1 ? 'are not addresses' : 'is not an address'} of this environment. Where one of this environment takes the place of an address of the author, its binding names that one in author_case_literal. An address that is itself what the case tests stays as it is.`] : [];
@@ -204,12 +204,14 @@ function environment(input: WriterTaskInput): string[] {
   if (facts.facts_status === 'manifest_unavailable') return ['## The test environment', 'Its inventory is not in this run, so its addresses are not known.'];
   const of = (members: (typeof facts.segments)[number]['members']): string => { const byDevice = new Map<string, string[]>(); for (const one of members) byDevice.set(one.device, [...(byDevice.get(one.device) ?? []), one.address]); return [...byDevice].map(([device, addresses]) => `${device} ${addresses.join(', ')}`).join('; '); };
   const tested = facts.segments.filter((segment) => segment.members.some((one) => one.type === 'load-balancer')), rest = facts.segments.filter((segment) => !tested.includes(segment)), away = hostsAway(facts);
+  const own = facts.segments.flatMap((segment) => (segment.case_addresses ? [`- ${segment.subnet}: ${addressRanges(segment.case_addresses).join(', ')}`] : []));
   const services = facts.backends.filter((one) => one.service !== null), byAddress = new Map<string, string[]>();
   for (const one of services) byAddress.set(`${one.device} ${one.address}`, [...(byAddress.get(`${one.device} ${one.address}`) ?? []), one.service!]);
   return [`## The test environment${facts.bed_name ? ` ${facts.bed_name}` : ''}`,
     ...(tested.length ? ['Subnets of the devices under test. A host on one of them and the device reach each other directly:', ...tested.map((segment) => `- ${segment.subnet}: ${of(segment.members)}`)] : []),
-    ...(tested.length ? ['Which other addresses of these subnets are free is not known.'] : []),
     ...(rest.length ? ['Other subnets:', ...rest.map((segment) => `- ${segment.subnet}: ${of(segment.members)}`)] : []),
+    ...(own.length ? ['Addresses that no machine has and that this run may use for virtual services and floating addresses:', ...own] : tested.length ? ['This run has no address of its own for virtual services and floating addresses.'] : []),
+    ...(tested.length ? ['A parameter of a command that is an address takes only the addresses above, a network with its mask that one of them lies in, and an address that the author wrote.'] : []),
     ...(away.length ? [`On no subnet of the device: ${list([...new Set(away.map((one) => one.device))])}. The inventory states no route between them and the device, and the device cannot answer them without a route back.`] : []),
     ...(byAddress.size ? [`Services of the environment: ${[...byAddress].map(([at, ports]) => `${at}: ${ports.join(', ')}`).join('; ')}`] : []),
     ...(facts.blind.length ? [`No host shares a subnet with these addresses of a device: ${facts.blind.map((one) => `${one.device} ${one.address}`).join(', ')}`] : []),

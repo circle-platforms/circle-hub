@@ -49,10 +49,10 @@ test('an address that the plan may not use is told in both languages, with the w
   says(checkAddresses(flat((data) => { data.bucket = 'bed-b'; })), 'bucket 必须是测试环境配置选定的清单测试环境', 'bucket');
   says(at('192.0.2.90', { replacements: [{ case: '192.0.2.200', bed: '2001:db8:1::10' }] }), '替换必须是同一声明地址族的一一对应数值映射');
   says(at('192.0.2.90', { replacements: [{ case: '192.0.2.200', bed: '192.0.2.90' }, { case: '192.0.2.90', bed: '192.0.2.80' }] }), '替换映射不能形成链或环');
-  says(at('192.0.2.90', { replacements: [{ case: '192.0.2.200', bed: '192.0.2.250' }], source: '192.0.2.200' }), '不是本血缘租约地址。下一步：换用有触发设备的网段');
+  says(at('192.0.2.90', { replacements: [{ case: '192.0.2.200', bed: '192.0.2.250' }], source: '192.0.2.200' }), '测试环境里没有机器使用地址 192.0.2.250，它不是本次运行可以给虚拟服务和浮动 IP 用的地址（测试环境没有登记这样的地址）。下一步：换用被测设备', '192.0.2.250');
   says(at('192.0.2.90', { replacements: [{ case: '192.0.2.200', bed: '192.0.2.130' }], source: '192.0.2.200' }), '该地址落在没有触发设备的盲网段。下一步');
   says(at('192.0.2.200', { replacements: [{ case: '192.0.2.200', bed: '192.0.2.90' }] }), '声明地址位置仍保留替换前的值');
-  says(at('192.0.2.250', { source: '192.0.2.90' }), '也不是作者在步骤或预期结果里写的地址（作者写的地址照原值保留并披露');
+  says(at('192.0.2.250', { source: '192.0.2.90', leases: ['20', '21', '40'].map((last) => ({ key: `bed/bed-a/ip/192.0.2.${last}`, until: null, mine: true })) }), '也不是作者在步骤或预期结果里写的地址（作者写的地址照原值保留并披露，只拒自动化用例自己改出来的）。下一步：换用这些地址中的一个，或者被测设备', '192.0.2.250', '192.0.2.20-192.0.2.21', '192.0.2.40');
   says(at('192.0.2.130', { source: '192.0.2.90' }), '该地址落在没有触发设备的盲网段，也不是作者在步骤或预期结果里写的地址');
   const probe = structuredClone(CONTRACT_DOC) as Record<string, any>; probe.effects.effect_1.allowed_programs = [{ program: 'probe', address_prefix: '@' }];
   const query = goodData(); query.steps[1]!.args = ['probe @192.0.2.10 example.test']; query.expects.push({ text: QUOTE.text, quote: { ...QUOTE }, after: 2 });
