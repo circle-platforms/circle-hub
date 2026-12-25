@@ -1641,10 +1641,10 @@ test('a case the Hub refuses at the merge goes to a writer with the English of w
 test('before a batch goes out only the hosts are read on which plans that have run named files, and what still runs there from them is told with its case', async () => {
   const { state } = await afterDevice(([a, b]) => [{ item: a, verdict: 'fail' }, { item: b, verdict: 'pass' }]), [a, b] = state.cases as [CaseState, CaseState];
   await mkdir(join(state.plan_dir, 'sources'), { recursive: true });
-  await writeFile(join(state.plan_dir, 'sources', 'profile.json'), JSON.stringify({ allowed: [{ object: 'HostA', method: 'run', parameters: { line: 'host_shell' } }], seats: [{ object: 'HostA', device: 'client-a' }, { object: 'HostB', device: 'client-b' }, { object: 'Dut', device: 'dut-0' }] }));
-  const sent = (c: CaseState, object: string, line: string) => ({ item: c.plan.item, slots: { plan: [{ data: { blocks: [], steps: [{ object, method: 'run', args: [line] }] } }] } }), asked: string[] = [];
+  await writeFile(join(state.plan_dir, 'sources', 'profile.json'), JSON.stringify({ allowed: [{ object: 'Hosts', method: 'a', parameters: { line: 'host_shell' } }, { object: 'Hosts', method: 'b', parameters: { line: 'host_shell' } }], seats: [{ object: 'Dut', device: 'dut-0', ordinal: 0 }], hosts: [{ object: 'Hosts', method: 'b', device: 'client-b' }, { object: 'Hosts', method: 'a', device: 'client-a' }] }));
+  const sent = (c: CaseState, object: string, method: string, line: string) => ({ item: c.plan.item, slots: { plan: [{ data: { blocks: [], steps: [{ object, method, args: [line] }] } }] } }), asked: string[] = [];
   await mkdir('plans-1', { recursive: true });
-  await writeFile(join('plans-1', '00.json'), JSON.stringify(sent(a, 'HostA', 'bash /tmp/loop_a.sh &'))); await writeFile(join('plans-1', '01.json'), JSON.stringify(sent(b, 'Dut', 'show file /tmp/other_b.txt')));
+  await writeFile(join('plans-1', '00.json'), JSON.stringify(sent(a, 'Hosts', 'a', 'bash /tmp/loop_a.sh &'))); await writeFile(join('plans-1', '01.json'), JSON.stringify(sent(b, 'Dut', 'cmd', 'show file /tmp/other_b.txt')));
   const read = async (host: string) => { asked.push(host); return { text: '  71 1-00:00:03 bash /tmp/loop_a.sh\n  72 00:01 vi /tmp/somebody.txt' }; };
   const found = await hostsLeft(state, read);
   assert.deepEqual([asked, found.left.map((one) => [one.host, one.pid, one.cases]), found.unread], [['client-a'], [['client-a', '71', [a.autoid]]], []]);

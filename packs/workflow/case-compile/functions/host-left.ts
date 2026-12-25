@@ -10,7 +10,7 @@ export const PROCESS_LINE = 'ps -eo pid,etime,args | grep -F /tmp/';
 export const HOSTS_LEFT_FILE = 'left.json';
 
 /** A file under /tmp that a plan names on a test host, and the case of the plan. */
-export interface HostFile { object: string; file: string; case: string }
+export interface HostFile { object: string; method: string; file: string; case: string }
 const IN_TMP = /\/tmp\/([A-Za-z0-9_][A-Za-z0-9_.-]*[A-Za-z0-9_])/g;
 /** The files the host commands of a plan as it was sent (slots.plan) name. A name of fewer than five characters is anybody's, and so is the cache of Python. */
 export function filesOnHosts(plan: unknown, autoid: string, onHost: (object: string, method: string) => boolean): HostFile[] {
@@ -18,11 +18,11 @@ export function filesOnHosts(plan: unknown, autoid: string, onHost: (object: str
   const calls = [...(Array.isArray(data?.blocks) ? data.blocks : []), ...(Array.isArray(data?.steps) ? data.steps : [])].filter(isRecord).map((one) => (isRecord(one.call) ? one.call : one));
   const found = new Map<string, HostFile>();
   for (const call of calls) {
-    const object = String(call.object ?? '');
-    if (!object || !onHost(object, String(call.method ?? ''))) continue;
+    const object = String(call.object ?? ''), method = String(call.method ?? '');
+    if (!object || !onHost(object, method)) continue;
     for (const [, name] of JSON.stringify(call.args ?? []).matchAll(IN_TMP)) {
       const file = name!.replace(/\.b64$/, '');
-      if (file.length >= 5 && file !== '__pycache__') found.set(`${object} ${file}`, { object, file, case: autoid });
+      if (file.length >= 5 && file !== '__pycache__') found.set(`${object}.${method} ${file}`, { object, method, file, case: autoid });
     }
   }
   return [...found.values()];

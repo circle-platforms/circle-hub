@@ -3953,14 +3953,14 @@ async function keepLeft(state: PipelineState, left: readonly LeftProcess[]): Pro
  * changes nothing of the round: a host that cannot be read is named, and a failure of the reading is no failure of the compile.
  */
 export async function hostsLeft(state: PipelineState, read: (host: string) => Promise<{ text: string } | { why: string }>): Promise<{ left: LeftProcess[]; unread: string[] }> {
-  const profile = await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null), seats = isRecord(profile) && Array.isArray(profile.seats) ? profile.seats.filter(isRecord) : [];
+  const profile = await readJson(join(state.plan_dir, 'sources', 'profile.json')).catch(() => null), hosts = isRecord(profile) && Array.isArray(profile.hosts) ? profile.hosts.filter(isRecord) : [];
   const onHost = isRecord(profile) && Array.isArray(profile.allowed) ? hostShellOf({ allowed: profile.allowed.filter(isRecord) as never }) : () => false, idOf = new Map(state.cases.map((c) => [c.plan.item, c.autoid]));
   const files = new Map<string, HostFile[]>();
   for (const round of roundDirectories(state)) {
     if (await latestReturns(round) === null) continue;
     for (const name of (await readdir(round).catch(() => [] as string[])).filter((one) => one.startsWith(PLANS_PREFIX))) for (const file of (await readdir(join(round, name)).catch(() => [] as string[])).filter((one) => one.endsWith('.json'))) {
       const plan = await readJson(join(round, name, file)).catch(() => null), autoid = isRecord(plan) ? idOf.get(String(plan.item)) : undefined;
-      if (autoid !== undefined) for (const one of filesOnHosts(plan, autoid, onHost)) { const host = seats.find((seat) => seat.object === one.object)?.device; if (typeof host === 'string' && host) files.set(host, [...(files.get(host) ?? []), one]); }
+      if (autoid !== undefined) for (const one of filesOnHosts(plan, autoid, onHost)) { const host = hosts.find((row) => row.object === one.object && row.method === one.method)?.device; if (typeof host === 'string' && host) files.set(host, [...(files.get(host) ?? []), one]); }
     }
   }
   const left: LeftProcess[] = [], unread: string[] = [];
