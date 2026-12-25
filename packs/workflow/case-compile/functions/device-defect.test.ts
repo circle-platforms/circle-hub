@@ -131,6 +131,9 @@ test('the program counts a failure by itself where the check was given the lines
   assert.deepEqual([await again(DOWN, { ...AGAIN, shows: 'state odd' }), await again({ ...DOWN, finding: { in_force: 'widget is on' } }, AGAIN), await again({ ...DOWN, finding: {} }, AGAIN), await again(DOWN, UP), await again(DOWN, { ...AGAIN, sends: ['widget on fast'] })], Array(5).fill(false), 'other lines, nothing that shows it at work, an older analysis, a pass, another plan');
   const ids = { ...DOWN, shows: 'session 8f3a91c2d4 port 50123 opened Dec 25 08:00:01 after 12 ms\nstate down' };
   assert.equal(await again(ids, { ...ids, finding: undefined, shows: 'session 11bb22cc33 port 60999 opened Dec 26 09:10:11 after 7 ms\nstate down' }), true, 'ids, ports and times are not compared');
+  // An analysis names lines of the log, and those have the time before them and what the runner wrote between them. Nothing but its words is no output.
+  const quoted = (actual: string): Round => ({ ...DOWN, finding: { actual, in_force: '2026-12-25 08:00:09 state down' } }), heading = '2026-12-25 08:00:07 192.0.2.70 - sends command in enable: show widget\n2026-12-25 08:00:08 #### Fail Num 1: fail to find state up in : ';
+  assert.deepEqual([await again(quoted(`${heading}\n2026-12-25 08:00:09 show widget\n2026-12-25 08:00:10 state down`), AGAIN), await again(quoted(`${heading}\n2026-12-25 08:00:09 state odd`), AGAIN), await again(quoted(heading), AGAIN)], [true, false, false]);
   assert.deepEqual([standsIn('state 5', ['state 6']), standsIn('state 5', ['  state   5 ok']), standsIn('#', ['#'])], [false, true, false]);
 });
 
