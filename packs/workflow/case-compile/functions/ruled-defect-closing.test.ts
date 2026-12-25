@@ -15,18 +15,18 @@ const reportOf = (closed: CaseOutcome, given: Notes): ReportInput => ({
 
 test('a case that failed closes with the ruling of the user before anything its analysis names, and only where there is one', () => {
   const conflict = { author: '合成原句', manual: '合成手册', reference: 'tree:x' }, given = notes({ attribution: 'author_input', author_conflict: conflict });
-  const [ruled] = closeFailed([outcome()], given, { c1: 2 }, {}, { c1: [SAID] }, undefined, undefined, undefined, new Map(), { c1: RULING }).cases;
+  const [ruled] = closeFailed([outcome()], given, { c1: 2 }, { c1: [SAID] }, undefined, undefined, undefined, new Map(), { c1: RULING }).cases;
   assert.deepEqual([ruled!.closing, ruled!.ruling, ruled!.rounds, ruled!.conflict, ruled!.pending], ['ruled_defect', RULING, 2, undefined, undefined]);
-  const [other] = closeFailed([outcome()], notes(), { c1: 1 }, {}, { c1: [SAID] }).cases;
+  const [other] = closeFailed([outcome()], notes(), { c1: 1 }, { c1: [SAID] }).cases;
   assert.deepEqual([other!.closing, other!.ruling], [undefined, undefined], 'an analysis that lays the failure on the device is no ruling');
   assert.equal(STOPS.defect_ruled, CLOSING.ruled_defect);
 });
 
-const causeOf = (report: string): string => report.split('\n').find((line) => line.startsWith('| c1 |'))!.slice(0, -2).split(' | ').at(-1)!;
+const causeOf = (report: string): string => report.split('\n').find((line) => line.startsWith('- 原因：'))!.slice('- 原因：'.length);
 
 test('the reports have one sentence for it: that of the analysis, unless it lays the failure elsewhere than the user, and nothing of the ruling', () => {
   const said = (given: Notes): string => {
-    const [closed] = closeFailed([outcome()], given, { c1: 1 }, {}, { c1: [SAID] }, undefined, undefined, undefined, new Map(), { c1: RULING }).cases, input = reportOf(closed!, given);
+    const [closed] = closeFailed([outcome()], given, { c1: 1 }, { c1: [SAID] }, undefined, undefined, undefined, new Map(), { c1: RULING }).cases, input = reportOf(closed!, given);
     assert.deepEqual([caseDisposition(closed!), caseAnomalyClassification(closed!, notes()).map((row) => row.attribution)], ['rejected', ['target_side']]);
     for (const report of [deliveryReport(input), unsuccessfulReport(input)]) assert.ok(!report.includes(WORDS), report);
     assert.equal(causeOf(unsuccessfulReport(input)), causeOf(deliveryReport(input)));

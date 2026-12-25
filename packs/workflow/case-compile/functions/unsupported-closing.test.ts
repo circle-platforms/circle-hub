@@ -12,7 +12,7 @@ const marked = { open_issues: [{ missing: STATEMENT, next_action: '按原样编�
 const outcome = (status: CaseOutcome['status'] = 'failed'): CaseOutcome => ({ autoid: 'c1', status, history: [{ ordinal: 1, run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', job: 'j'.repeat(64), verdict: status === 'failed' ? 'fail' : 'inconc' }] });
 const notes = (over: Partial<Notes['cases'][string]> = {}): Notes => ({ cases: { c1: { judged: '设备明确拒绝这项功能（模型的判断，未经确认）', remedy: '由用户裁定', attribution: 'target_side', evidence: SAID, ...over } } });
 const close = (value: CaseOutcome, given: Notes, texts = [DEVICE], records: ReadonlyMap<string, unknown> | null = new Map([['c1', marked]])) =>
-  closeFailed([value], given, { c1: 1 }, {}, { c1: texts }, undefined, records ?? undefined);
+  closeFailed([value], given, { c1: 1 }, { c1: texts }, undefined, records ?? undefined);
 const reportOf = (closed: CaseOutcome, given: Notes): ReportInput => ({
   name: 'synthetic', generatedAt: '2026-12-20 18:00', build: null,
   assembly: { cases: [closed], pass: null, unsuccessful: null, totals: { cases: 1, accepted: 0, failed: 1, unsettled: 0, unrun: 0 } },
@@ -40,7 +40,7 @@ test('without the mark, the cause, the failure or an evidence that stands, the c
 test('the delivery uses the session classification and retains the failed verdict', () => {
   const texts = { c1: [DEVICE, 'host# python3 probe.py\n    misspelled source\n    ^'] };
   const record = new Map([['c1', marked]]);
-  const rejected = (syntaxRejected: boolean) => closeFailed([outcome()], notes(), { c1: 1 }, {}, texts, undefined, record, new Map([['c1', syntaxRejected]])).cases[0];
+  const rejected = (syntaxRejected: boolean) => closeFailed([outcome()], notes(), { c1: 1 }, texts, undefined, record, new Map([['c1', syntaxRejected]])).cases[0];
   assert.deepEqual([rejected(false).closing, rejected(false).status, caseDisposition(rejected(false))], ['unsupported', 'failed', 'rejected']);
   assert.equal(rejected(true).closing, undefined);
 });
@@ -61,7 +61,7 @@ test('the case stays a failed case in the verdict, and is classified as the mode
 test('where the analysis quotes the manual and the device and both say so, the case closes as unsupported without a mark of its record, and the report says so as the program that compared both quotes', () => {
   const author = '配置合成间隔 61', manual = '目前，该命令不支持大于 60 的间隔。', said = 'Intervals over 60 are not supported.', reference = `tree:${'a'.repeat(64)}/commands/widget@${'b'.repeat(64)}`;
   const ground = { authored: { c1: [author] }, statements: new Map([[reference, manual]]), unavailable: new Map<string, string>() }, given = (over: Partial<Notes['cases'][string]> = {}) => notes({ remedy: '合成的下一步', evidence: said, author_conflict: { author, manual, reference }, ...over });
-  const closedWith = (by: Notes, texts = ['APV(config)#widget interval 61\n' + said]) => closeFailed([outcome()], by, { c1: 1 }, {}, { c1: texts }, ground).cases[0]!;
+  const closedWith = (by: Notes, texts = ['APV(config)#widget interval 61\n' + said]) => closeFailed([outcome()], by, { c1: 1 }, { c1: texts }, ground).cases[0]!;
   for (const attribution of ['author_input', 'target_side'] as const) {
     const by = given({ attribution }), closed = closedWith(by);
     assert.deepEqual([closed.closing, closed.unsupported, closed.conflict?.manual, closed.pending], ['unsupported', { statement: manual }, manual, undefined], attribution);

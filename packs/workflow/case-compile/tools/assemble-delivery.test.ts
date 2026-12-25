@@ -373,7 +373,7 @@ test("a case not delivered that went to the bed is explained with the device's o
   const invented = await run(h, await notes({ ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], evidence: '设备说一切正常' } }), join(dir, 'b'));
   assert.equal(invented.code, 0, invented.stderr);
   const inventedSummary = JSON.parse(await readFile(join(dir,'b','delivery.json'),'utf8'));
-  assert.equal(inventedSummary.cases[1].closing, 'device_defect', 'a conclusion that rests on its own checked quotes stands');
+  assert.equal(inventedSummary.cases[1].closing, undefined, 'a finding on the device alone ends no case');
   assert.deepEqual([inventedSummary.cases[1].model_claims.evidence, inventedSummary.cases[1].evidence_unverified], ['设备说一切正常', true]);
   const out = join(dir, 'c');
   const ok = await run(h, await notes(NOTES), out);
@@ -405,13 +405,12 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   assert.ok(earlySummary.cases[1].pending.some((fact:string)=>fact.includes('执行过 1 版自动化用例')));
   assert.equal(earlySummary.cases[1].dispatches[0].verdict,'fail');
   const unquoted = await run(once, await notes({ ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], defect_candidate: { ...CANDIDATE, expected: '作者没写过的期望', actual: '设备说一切正常' } } }), join(dir, 'b'));
-  // Decision 218: a candidate whose quotations are not word for word no longer holds the delivery back; the case is not closed by it, and what
-  // was wrong with the quotations is kept with the case.
+  // A candidate closes no case, whatever its quotations: the runs do, and the state of the compile says so (functions/device-defect.ts).
   assert.equal(unquoted.code, 0,unquoted.stderr);
   assert.deepEqual(JSON.parse(unquoted.stdout).hints, []);
   const unquotedSummary=JSON.parse(await readFile(join(dir,'b','delivery.json'),'utf8'));
   assert.equal(unquotedSummary.cases[1].closing,undefined);
-  assert.ok(unquotedSummary.cases[1].pending.some((fact:string)=>fact.includes('的失败分析认为是设备的问题，但引用的预期结果和测试用例的原句对不上、引用的设备输出和最近一次执行的记录对不上，不能确认')));
+  assert.deepEqual(unquotedSummary.cases[1].pending,earlySummary.cases[1].pending);
   assert.match((await run(once, await notes({ ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], defect_candidate: { repro: '合成复现' } } }), join(dir, 'c'))).stderr, /判断设备的问题时，请只写复现步骤、(?:原始用例期望|测试用例预期结果)原句和设备输出三项/);
 
   const rerun = await hub(undefined, undefined, { [AGAIN]: [job('g', AGAIN, PLAN1, CASES.slice(0, 3), plan1.workbook, ['pass', 'fail', 'pass'])] }, {}, [WHOLE, AGAIN, FINAL]); t.after(rerun.close);
@@ -437,13 +436,13 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   assert.equal(closed.code, 0, closed.stderr);
   assert.deepEqual(JSON.parse(closed.stdout).added_runs, [WHOLE, R2, R3]);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
-  assert.deepEqual({ closing: summary.cases[1].closing, label: summary.cases[1].closing_label, rounds: summary.cases[1].rounds }, { closing: 'authoring_failure', label: '所记录的验证尚未通过', rounds: 3 });
+  assert.deepEqual({ closing: summary.cases[1].closing, label: summary.cases[1].closing_label, rounds: summary.cases[1].rounds }, { closing: 'authoring_failure', label: '模型未找到解决方案', rounds: 3 });
   assert.deepEqual(summary.closings, { authoring_failure: 1, device_defect: 0, missing_fact: 1, author_conflict: 0, unsupported: 0, ruled_defect: 0 });
   assert.ok(JSON.parse(closed.stdout).reply.includes('- 990000000000000102 合成用例 102：原因还没有查明。\n'));
   const candidateOut = join(dir, 'f');
   assert.equal((await run(once, await notes(NOTES), candidateOut)).code, 0);
   const [, held] = JSON.parse(await readFile(join(candidateOut, 'delivery.json'), 'utf8')).cases;
-  assert.deepEqual([held.closing, held.model_claims.defect_candidate, held.root_cause], ['device_defect', CANDIDATE, '设备的表现和预期不一致。']);
+  assert.deepEqual([held.closing, held.model_claims.defect_candidate, held.root_cause], [undefined, CANDIDATE, '设备的表现和预期不一致。']);
 });
 
 test('a pass whose check was given the reply of another host command is not delivered', async (t) => {
@@ -534,7 +533,7 @@ test('a case never dispatched closes only on a fact the Hub recorded missing for
   assert.equal(summary.cases[3].status, 'unrun');
   assert.equal(summary.cases[3].closing, 'missing_fact');
   assert.deepEqual(summary.cases[3].missing, { kind: 'data_gap', plan_run: GAP, requirement: 'contract_methods', missing: GAP_WORDS, attributions:['data_gap'], gaps:[{missing:GAP_WORDS,reason:'missing_input',exit:{action:'request',audience:{user:'usr_synthetic'},due:'2026-11-09T00:00:00.000Z',request_kind:'clarification'}}], exit:{action:'request',audience:{user:'usr_synthetic'},due:'2026-11-09T00:00:00.000Z',request_kind:'clarification'} });
-  assert.deepEqual(summary.closings, { authoring_failure: 0, device_defect: 1, missing_fact: 1, author_conflict: 0, unsupported: 0, ruled_defect: 0 });
+  assert.deepEqual(summary.closings, { authoring_failure: 0, device_defect: 0, missing_fact: 1, author_conflict: 0, unsupported: 0, ruled_defect: 0 });
   assert.ok((await readFile(join(out, 'delivery_report.md'), 'utf8')).includes('| 合成意图 4 | 缺少编写自动化用例所需的资料。 |'));
   const shadowed = await hub(undefined, undefined, {}, {}, undefined, false, [], 'shadowed'); t.after(shadowed.close);
   const shadowedOut = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out');
@@ -595,7 +594,7 @@ test("an author's step against the manual closes a failed case at its first roun
   assert.equal(written.code, 0, written.stderr);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
   assert.deepEqual(summary.cases.map((c: { status: string; closing?: string }) => [c.status, c.closing ?? null]), [['accepted', null], ['failed', 'author_conflict'], ['accepted', null], ['unrun', 'author_conflict']]);
-  assert.deepEqual([summary.cases[1].closing_label, summary.cases[1].rounds, summary.cases[1].conflict], ['测试用例与手册或规格书不一致（等作者或用户决定）', 1, CONFLICT]);
+  assert.deepEqual([summary.cases[1].closing_label, summary.cases[1].rounds, summary.cases[1].conflict], ['用例和手册或规格书不一致，放弃', 1, CONFLICT]);
   assert.deepEqual([summary.cases[3].rounds ?? null, summary.cases[3].conflict], [null, { ...CONFLICT, author: '合成动作' }]);
   assert.deepEqual(summary.closings, { authoring_failure: 0, device_defect: 0, missing_fact: 0, author_conflict: 2, unsupported: 0, ruled_defect: 0 });
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
@@ -1659,7 +1658,7 @@ test('a tab inside a quote of the device output goes through the delivery as it 
   const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'), done = await run(h, await notes(withTab), out);
   assert.equal(done.code, 0, done.stderr);
   const row = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).cases[1];
-  assert.deepEqual([row.model_claims.evidence, row.model_claims.defect_candidate.actual, row.pending], [quoted, quoted, undefined]);
+  assert.deepEqual([row.model_claims.evidence, row.model_claims.defect_candidate.actual], [quoted, quoted]);
   assert.ok(row.device_output.end.includes('合成日志：\t第 3 步断言\t没有命中'), 'the tail of the device log keeps its tabs');
   assert.match(await readFile(join(out, 'delivery.json'), 'utf8'), /"evidence": "第 3 步断言\\t没有命中"/, 'in the file the tab is the escape JSON gives it');
   assert.ok((await readdir(out)).includes('unsuccessful_cases.xlsx'));
@@ -1667,14 +1666,6 @@ test('a tab inside a quote of the device output goes through the delivery as it 
   const spacedDir = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'), loose = await run(h, await notes(spaced), spacedDir);
   assert.equal(loose.code, 0, loose.stderr);
   assert.equal(JSON.parse(await readFile(join(spacedDir, 'delivery.json'), 'utf8')).cases[1].evidence_unverified, true, 'the quote with spaces is not what the device printed');
-  const glued = 'progress 10%progress 100%';
-  const forged = { ...withTab, [CASES[1]]: { ...withTab[CASES[1]], evidence: glued, defect_candidate: { ...CANDIDATE, actual: glued } } };
-  const forgedDir = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out');
-  const made = await run(h, await notes(forged), forgedDir);
-  assert.equal(made.code, 0, made.stderr);
-  const forgedCase = JSON.parse(await readFile(join(forgedDir, 'delivery.json'), 'utf8')).cases[1];
-  assert.equal(forgedCase.closing, undefined, 'a claim against the device whose own quote does not hold closes nothing');
-  assert.ok(forgedCase.pending.some((fact: string) => fact.includes('引用的设备输出和最近一次执行的记录对不上')));
 });
 
 test('finalNotes omits delivered volume cases, picks latest analysis, falls back to pipeline and returns facts without references', async () => {

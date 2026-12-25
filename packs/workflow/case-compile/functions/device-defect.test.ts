@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { comparisonsOf, defectOf, failedThere, findingOf, goneAround, holds, keepComparison, laidElsewhere, noteIn, twoPlans, unasked } from './device-defect.ts';
+import { newestRun, placeOf, runsAt } from './failure-place.ts';
+import { comparisonProblem, writeComparisonTask } from './plan-comparison.ts';
+import type { CaseNote } from './delivery.ts';
+
+const HOME = process.cwd(), AUTOID = '990000000000001000', INDEX = '00', ITEM = 'doc:1';
+interface Round {
+  /** What the plan configures before it reads, whether it waits, what it looks for, and what the device showed. */
+  sends: string[]; wait?: true; seeks?: string; shows: string; described?: string; read?: string;
+  verdict?: 'pass' | 'fail' | 'inconc'; build?: string; unproven?: true; late?: true;
+  finding?: { in_force?: string | null }; attribution?: string;
+}
+const plan = ({ sends, wait, seeks = 'state up', described = '', read = 'show widget' }: Round) => ({ item: ITEM, slots: { plan: [{ data: { steps: [
+  ...sends.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line], keywords: {}, description: described })),
+  { object: 'host1', method: 'cmd', args: ['tail trace'], keywords: {} }, ...(wait ? [{ object: 'time', method: 'sleep', args: [3], keywords: {} }] : []),
+  { object: 'dut0', method: 'cmd', args: [read], keywords: {}, description: described }],
+expects: [{ after: sends.length + 2 + (wait ? 1 : 0), text: seeks }] } }] } });
+/** A runner log in the shape recorded on 2026-12-25: the words of a step in its heading, the command, and what a check searched under it. */
+function log(round: Round): string {
+  const { sends, wait, seeks = 'state up', shows, verdict = 'fail', described = '', read = 'show widget' } = round, out: string[] = ['***********************    case discription    ***********************', 'Author         : case-compile@0', '***********************    case discription    ***********************'];
+  let n = 2;
+  for (const line of sends) out.push(`#######   step${n++}: ${described}`, `192.0.2.70 - sends command in config: ${line}`);
+  out.push(`#######   step${n++}: `, 'host1 executes command: tail trace');
+  if (wait) out.push(`#######   step${n++}: 等 3 秒`);
+  const said = verdict === 'pass' ? '#### Success Num 1: successed to find' : '#### Fail Num 1: fail to find';
+  out.push(`#######   step${n}: ${described}`, `192.0.2.70 - sends command in enable: ${read}`, `${said} ${seeks} in : `, read, ...shows.split('\n'), 'DUT#');
+  out.push(`################# The failed check point num:   ${verdict === 'pass' ? 0 : 1}   ####`, `${said}: ${seeks}`, `#######   end case: ${AUTOID}`);
+  return out.map((line, at) => `2026-12-25 08:00:${String(at % 60).padStart(2, '0')} ${line}`).join('\n');
+}
+const EXPECTED = '窗口打开后状态为 up', note = ({ finding, attribution, shows }: Round): CaseNote | undefined => (finding === undefined && attribution === undefined ? undefined
+  : { judged: '合成判断', remedy: '合成下一步', attribution: (attribution ?? 'target_side') as never, ...(finding ? { defect_candidate: { repro: '合成复现', expected: EXPECTED, actual: shows, ...finding } } : {}) });
+/** The rounds of a compile, each with what it ran and what its analysis kept, in a work folder that is the working directory for as long as the test runs. */
+async function compile(t: TestContext, rounds: Round[]) {
+  const root = await mkdtemp(join(tmpdir(), 'device-defect-')), dir = (n: number) => (n === 0 ? '.' : `rework-${n}`), returns = (n: number) => join(dir(n), 'returns-1');
+  t.after(async () => { process.chdir(HOME); await rm(root, { recursive: true, force: true }); });
+  process.chdir(root);
+  const put = async (file: string, value: unknown) => { await mkdir(dirname(file), { recursive: true }); await writeFile(file, typeof value === 'string' ? value : JSON.stringify(value)); };
+  for (const [n, round] of rounds.entries()) {
+    await put(join(dir(n), 'open-compile.json'), { build: round.build ?? 'b1' });
+    await put(join(dir(n), 'plans-1', `${INDEX}.json`), plan(round));
+    await put(join(returns(n), 'case', 'log.txt'), log(round));
+    await put(join(returns(n), 'index.json'), { schema: 'device-returns@1', format: 3, run: `run_m${n}`, jobs: [{ outcome: 'effective', plan_run: 'run_p', rows: [{ item: AUTOID, verdict: round.verdict ?? 'fail', log: 'case/log.txt', sessions: {}, ...(round.unproven ? { unproven: ['held'] } : {}) }] }] });
+    const kept = note(round);
+    if (kept) await put(join(dir(n), 'notes', `${INDEX}.json`), { round: n + 1, cases: { [AUTOID]: kept } });
+  }
+  const planDir = join(dir(rounds.length - 1), 'plan-run');
+  await put(join(planDir, 'run.json'), { command_policy: { schema: 'command-policy@1', inverse_rules: [], read_only: ['/commands/show'] } });
+  await put(join(planDir, 'sources', 'profile.json'), { allowed: [{ object: 'host1', method: 'cmd', parameters: { command: 'host_shell' } }, { object: 'dut0', method: 'cmd', parameters: { command: 'device_cli' } }] });
+  const c = { k: '00', autoid: AUTOID, plan: { index: INDEX, item: ITEM }, prior: rounds.map((round, n) => ({ plans: join(dir(n), 'prior-plans'), returns: returns(n), ...(note(round) ? { notes: join(dir(n), 'notes') } : {}) })) };
+  return { c, returns, state: { plan_dir: planDir, plan_history: rounds.slice(0, -1).map((_, n) => ({ run: `run_p${n}`, dir: join(dir(n), 'plan-run') })) } };
+}
+const DOWN: Round = { sends: ['widget on'], shows: 'state down', finding: { in_force: 'widget is on' } };
+const failures = async (made: Awaited<ReturnType<typeof compile>>, n: number, after?: string) => { const place = await placeOf(made.state, made.c, made.returns(n)); return place && (await runsAt(made.state, made.c, place, after)).map((run) => [run.returns, run.failed]); };
+
+test('runs failed at the same place where the same checks did not hold behind the same lines to the devices, whatever else the writers changed', async (t) => {
+  const made = await compile(t, [DOWN, { ...DOWN, described: '换了一句说明', wait: true }, { ...DOWN, sends: ['widget on', 'show widget'], shows: 'state unknown' }, { ...DOWN, sends: ['widget on fast'] }, { ...DOWN, seeks: 'state ready' }]);
+  assert.deepEqual(await failures(made, 0), [0, 1, 2].map((n) => [made.returns(n), true]), 'words, a wait and one more read');
+  assert.deepEqual([await failures(made, 3), await failures(made, 4)], [3, 4].map((n) => [[made.returns(n), true]]), 'another line to the device, and another check');
+  assert.deepEqual(await failures(made, 0, made.returns(1)), [[made.returns(2), true]], 'counted from a run on');
+});
+
+test('a run that passed at the place counts among those that came there, and one on another build, without a proof or without a verdict does not', async (t) => {
+  const made = await compile(t, [{ ...DOWN, build: 'b0' }, DOWN, { ...DOWN, verdict: 'pass', shows: 'state up' }, { ...DOWN, unproven: true }, { ...DOWN, verdict: 'inconc' }, DOWN]);
+  assert.deepEqual(await failures(made, 5), [[made.returns(1), true], [made.returns(2), false], [made.returns(5), true]]);
+  assert.equal((await newestRun(made.state, made.c))?.returns, made.returns(5));
+  assert.equal((await newestRun({ ...made.state, whole_aside: ['run_m5'] }, made.c))?.returns, made.returns(2), 'what a run of all cases that was given up says is left aside');
+});
+
+test('the third failure at the same place ends the case, with a finding that shows the function in force, and an analysis that lays it elsewhere begins the count anew', async (t) => {
+  const made = await compile(t, [DOWN, { ...DOWN, verdict: 'pass', shows: 'state up' }, DOWN, DOWN]), ask = (n: number, from: CaseNote | undefined = note(DOWN), defect_after?: string) => defectOf(made.state, { ...made.c, ...(defect_after ? { defect_after } : {}) }, made.returns(n), from);
+  assert.deepEqual(await ask(3), { expected: EXPECTED, actual: 'state down', in_force: 'widget is on', repro: '合成复现', runs: 4, failed: 3, returns: made.returns(3), plan: join('rework-3', 'plans-1', '00.json') });
+  assert.deepEqual([await ask(3, note({ ...DOWN, finding: { in_force: null } })), await ask(3, note({ ...DOWN, finding: {} })), await ask(3, note({ ...DOWN, attribution: 'transient' })), await defectOf(made.state, made.c, made.returns(3), undefined), await ask(3, note(DOWN), made.returns(0))], [undefined, undefined, undefined, undefined, undefined]);
+  assert.deepEqual([await unasked(made.state, made.c, made.returns(3), note({ ...DOWN, finding: {} })), await unasked(made.state, made.c, made.returns(3), note({ ...DOWN, finding: { in_force: null } })), await unasked(made.state, { ...made.c, defect_after: made.returns(0) }, made.returns(3), note({ ...DOWN, finding: {} }))], [true, false, false], 'an analysis from before the question is made once more, one that had no answer is not');
+  assert.deepEqual(['target_side', 'producer_error', 'author_input', 'transient', 'unattributed', 'data_gap'].map((attribution) => laidElsewhere(note({ ...DOWN, attribution }))), [false, true, true, false, false, false]);
+  assert.deepEqual([holds(findingOf(await noteIn(made.c, 'notes'))), findingOf(note({ ...DOWN, attribution: 'producer_error' }))], [true, undefined]);
+});
+
+test('a plan that passes without coming to the place is asked about once, and what is said of the two plans has to stand on a step in which they differ', async (t) => {
+  const made = await compile(t, [DOWN, DOWN, { ...DOWN, sends: ['widget cache on', 'widget on'], verdict: 'pass', shows: 'state up' }]), two = (await twoPlans(made.state, made.c))!;
+  assert.deepEqual([two.first.returns, two.second.returns, two.answer], [made.returns(1), made.returns(2), undefined]);
+  const task = await writeComparisonTask(made.c, two, { author: { title: '合成用例', lines: [{ text: '打开窗口', expected: [EXPECTED] }] }, path: ['合成脑图', '窗口'], decided: [], dir: join('tasks', 'compare', '00-1'), workDir: '/work', type: 'case-compile:plan-reader' });
+  const text = await readFile(task.file, 'utf8'), files = await Promise.all(['first-plan', 'first-output', 'second-plan', 'second-output'].map((name) => readFile(join('tasks', 'compare', '00-1', `${name}.txt`), 'utf8')));
+  assert.ok(text.includes(EXPECTED) && text.includes('check "state up"') && text.includes('state down') && text.includes('widget cache on'), text);
+  assert.doesNotMatch([text, ...files].join('\n'), /defect|target_side|合成判断|合成复现|合成下一步/, 'nothing of what the analysis found');
+  const problem = (quote: string) => comparisonProblem(two, { verdict: 'no_longer_tested', quote });
+  assert.deepEqual([await problem('widget cache on'), await comparisonProblem(two, { verdict: 'still_tested' })], [null, null]);
+  assert.match((await problem('widget cache off'))!, /does not stand so in either/);
+  assert.match((await problem('dut0.cmd_config: widget on'))!, /stands in both plans/);
+  assert.match((await problem(''))!, /quote is empty/);
+  const answer = { failed: made.returns(1), passed: made.returns(2), plan: two.plan };
+  assert.equal(await goneAround(made.state, made.c), undefined);
+  await keepComparison(made.c, { ...answer, verdict: 'no_longer_tested', step: 'step 1', quote: 'widget cache on', reason: '合成说明' });
+  assert.deepEqual(await goneAround(made.state, made.c), { expected: EXPECTED, actual: 'state down', in_force: 'widget is on', repro: '合成复现', runs: 2, failed: 2, returns: made.returns(1), plan: join('rework-1', 'plans-1', '00.json'), passed_later: { returns: made.returns(2), step: 'step 1', quote: 'widget cache on', reason: '合成说明' } });
+  await keepComparison(made.c, { ...answer, verdict: 'still_tested' });
+  assert.deepEqual([await twoPlans(made.state, made.c), await goneAround(made.state, made.c), (await comparisonsOf(made.c)).length], [undefined, undefined, 2], 'the last answer on the two counts, and nobody is asked again');
+});
+
+test('a plan that passes at the place itself went around nothing, and the report has how often it had failed there', async (t) => {
+  const made = await compile(t, [DOWN, { ...DOWN, attribution: 'producer_error' }, { ...DOWN, verdict: 'pass', shows: 'state up' }]);
+  assert.deepEqual([await twoPlans(made.state, made.c), await failedThere(made.state, made.c)], [undefined, { runs: 3, failed: 2, expected: EXPECTED, actual: 'state down' }]);
+  const other = await compile(t, [{ ...DOWN, finding: undefined, attribution: 'producer_error' }, { ...DOWN, verdict: 'pass', shows: 'state up' }]);
+  assert.equal(await failedThere(other.state, other.c), undefined, 'no analysis had laid it on the device');
+});

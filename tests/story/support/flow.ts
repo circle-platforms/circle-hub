@@ -62,6 +62,11 @@ export interface FlowOptions {
    * then binds, both word for word. A later launch in the same folder names them too: the titles of the mind map name the requirement of the specification.
    */
   conflict?: Record<string, 'manual' | 'specification'>;
+  /**
+   * The analysis of each failure of these cases (by autoid) lays it on the device, with the line that shows that the function took effect. `fails`: every plan of the case sends the devices the same lines. `around`: the plan after a failure takes the
+   * setting away first, and whoever compares the two plans says so.
+   */
+  defect?: Record<string, 'fails' | 'around'>;
   skip?: { cases: string[]; reason: string; afterDeviceFailure?: boolean };
   weight?: { record?: number; plan?: number };
   slip?: CasePlace & { times: number };
@@ -127,7 +132,11 @@ export interface FlowRun {
 const COMPILE_CACHE = process.env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'circle-hub-story-compile-cache');
 /** `STORY_TIMINGS=<file>`: one JSON line per command of the flow (its label, its tool, its milliseconds) and one for the flow with the cases of each run, less those that failed, to see where a slow story spends its time. */
 const TIMINGS = process.env.STORY_TIMINGS;
+const WITHOUT_INTERVAL = 'no widget health interval pool-a';
 const SAID = (id: string): string => 'synthetic interval was not applied on pool-a ' + id;
+/** What the devices say where the component runs and the interval does not take effect, in the form of the logs of 2026-12-25: the words of a step name what is to be seen, and what a check searched stands under it. */
+const FAILS_IN_FORCE = (id: string, step: string, expected: string): string => ['#######   step2: 配置间隔，组件应在运行：synthetic component is running', `widget-seat - sends command in config: ${step}`, `#### Fail Num 1: fail to find ${expected} in : `, step, 'synthetic component is running', SAID(id), 'DEMO(config)#',
+  '################# The failed check point num:   1   ####', `#### Fail Num 1: fail to find: ${expected}`].map((line) => `2026-12-25 08:00:01 ${line}`).join('\n');
 /** The sentence of the synthetic specification that a recomposer cites for a case the specification excludes. */
 const SPEC_UNSUPPORTED = '不支持 telnet 协议。';
 /** The line of it that an analysis sets against the interval of the author. */
@@ -242,7 +251,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       const id = idOf(place);
       if (id) {
         failing.set(id, { passes: place.passes ?? 0, rounds: place.rounds });
-        bed.gateway.behaviour.log.set(id, SAID(id));
+        const spec = options.cases.find((one) => one.autoid === id);
+        bed.gateway.behaviour.log.set(id, options.defect?.[id] === undefined ? SAID(id) : FAILS_IN_FORCE(id, spec?.step ?? GOOD_STEP, spec?.expected ?? GOOD_EXPECTED));
         if (place.rejected !== undefined) {
           const command = options.cases.find(one => one.autoid === id)?.step ?? GOOD_STEP;
           // A prompt, echoed command and caret under the last token are the recorded device shape of M8.
@@ -409,6 +419,7 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       // command), which the quote check of the pack reads: the two ways a reference of a real plan is read
       const entry = citedEntry(join(folder, st.plan_dir), step);
       if (entry !== null) { data.steps[2].precondition_source = entry; cited.add(entry.reference.slice(5, 69)); }
+      if (options.defect?.[String(c.autoid)] === 'around' && c.prior?.length) { data.steps.unshift({ object: 'widget-seat', method: 'configure', args: [WITHOUT_INTERVAL], keywords: {}, ...(entry === null ? {} : { precondition_source: entry }) }); data.expects[0].after += 1; }
       // The writer of a plan that an audit sent back, or that failed on the devices, writes another one: the same plan is not audited again and does not run again.
       const anew = options.businessFailures?.[String(c.autoid)] === 'changed_verdict' || c.prior?.length ? ' ' + ++drafts : '';
       const plan: any = { text: '合成计划' + anew + heavy(options.weight?.plan), quotes: [data.expects[0].quote, ...(entry === null ? [] : [entry])], data };
@@ -460,6 +471,10 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
         const line = against === 'manual' ? citedEntry(join(folder, state().plan_dir), step)! : { text: SPEC_RANGE, reference: json(join(folder, state().recompose_dir, 'sources.json')).find((one: any) => one.slot === 'evidence').reference };
         return { judged: `测试用例与${source}说法相反（模型的判断，未经确认）`, cause: `合成：作者的步骤和${source}不一致`, root_cause: `合成的${source}不允许这个取值。`, remedy: '由作者或用户裁定', attribution: 'author_input', evidence: { excerpt: 'log', from_line: at + 1, to_line: at + 1 }, author_conflict: { author: step, manual: line.text, reference: line.reference } };
       }
+      if (options.defect?.[autoid] !== undefined) {
+        const line = (n: number) => ({ excerpt: 'log', from_line: n, to_line: n }), spec = options.cases.find((one) => one.autoid === autoid);
+        return { judged: '设备没有让间隔生效（模型的判断，未经确认）', cause: '间隔写进去以后没有生效', root_cause: '设备收下了合成的间隔，但没有生效。', remedy: '按作者写的步骤再执行一次', attribution: 'target_side', evidence: line(at + 1), defect_candidate: { repro: '配置合成的间隔后查看组件。', expected: spec?.expected ?? GOOD_EXPECTED, actual: line(at + 1), in_force: line(at) } };
+      }
       const refused = refusedByDevice().has(autoid);
       if (options.fail?.some(one => one.rejected !== undefined && idOf(one) === autoid)) return {
         judged: '设备拒绝了这一次命令调用（模型的判断，未经确认）', cause: '编写时选用的设备调用不符合命令的进入方式', root_cause: '合成的命令要先进入配置状态。',
@@ -468,6 +483,8 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
       if (refused) return { judged: '设备明确拒绝了这项功能，与规格书的说明一致（模型的判断，未经确认）', cause: '设备输出里这项功能被拒绝', root_cause: '设备不支持合成的健康检查间隔。', remedy: '由用户对照规格书和设备输出裁定这条测试用例是否保留', attribution: 'target_side', evidence: { excerpt: 'log', from_line: at + 1, to_line: at + 1 } };
       return { judged: '无结论：设备上这一条的健康检查间隔没有生效（模型的判断，未经确认）', cause: '设备输出里没有看到间隔生效', root_cause: '合成的间隔要重启组件后才生效。', remedy: '由编写模型改写自动化用例后重新上机', evidence: { excerpt: 'log', from_line: at + 1, to_line: at + 1 } };
     }
+    // The reader of two plans of a case names the line that the later one has and the other has not.
+    if (kind === '比较') return { verdict: 'no_longer_tested', step: 'step 1', quote: WITHOUT_INTERVAL, reason: '后一份自动化用例先删掉了间隔，设备不用再让它生效。' };
     throw new Error('no script for the subagent ' + label);
   };
 

@@ -14,7 +14,7 @@ const SEEN = 'seat(config)#widget name peer:b\nWidget name format error.\nseat(c
 const failed = (autoid: string, status: CaseOutcome['status'] = 'failed'): CaseOutcome => ({ autoid, status, history: status === 'unrun' ? [] : [{ ordinal: 1, run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', job: 'j'.repeat(64), verdict: status === 'failed' ? 'fail' : 'inconc' }] });
 const note = (extra: Partial<Notes['cases'][string]> = {}): Notes['cases'][string] => ({ judged: '合成判断', remedy: '合成取舍', ...extra });
 const close = (outcome: CaseOutcome, notes: Notes, rounds: number | undefined, deviceTexts: string[] = [SEEN], ground: ConflictGround | undefined = GROUND) =>
-  closeFailed([outcome], notes, rounds === undefined ? {} : { [outcome.autoid]: rounds }, {}, { [outcome.autoid]: deviceTexts }, ground);
+  closeFailed([outcome], notes, rounds === undefined ? {} : { [outcome.autoid]: rounds }, { [outcome.autoid]: deviceTexts }, ground);
 
 test('quotes that stand close the case at any round, as the author-and-manual conflict it waits on, keeping the pair for the report', () => {
   const notes: Notes = { cases: { c1: note({ author_conflict: CONFLICT }) } };
@@ -30,15 +30,17 @@ test('quotes that stand close the case at any round, as the author-and-manual co
   assert.equal(close(failed('c1'), { cases: { c1: note({ author_conflict: CONFLICT, attribution: 'author_input' }) } }, 1).cases[0].closing, 'author_conflict');
 });
 
-test('without the claim the three older closings keep their rules: the cap at three rounds, a refusal before it, a verified defect candidate', () => {
+test('without the claim the older closings keep their rules: the cap at three rounds, and a refusal before it. A finding on the device ends a case by its runs alone', () => {
   const plain: Notes = { cases: { c1: note() } };
   assert.equal(close(failed('c1'), plain, 3).cases[0].closing, 'authoring_failure');
   const early = close(failed('c1'), plain, 1);
   assert.equal(early.cases[0].closing, undefined);
   assert.match(early.cases[0].pending![0], /^执行过 1 版自动化用例，都没有通过，原因还没有查明；一条用例最多写 3 版，还可以再写$/);
-  const candidate = { repro: '合成复现', expected: '对端名显示成功', actual: 'Widget name format error.' };
-  const defect = closeFailed([failed('c1')], { cases: { c1: note({ defect_candidate: candidate }) } }, { c1: 1 }, { c1: ['对端名显示成功'] }, { c1: [SEEN] }, GROUND);
-  assert.deepEqual([defect.cases[0].closing, defect.problems], ['device_defect', []]);
+  const candidate = { repro: '合成复现', expected: '对端名显示成功', actual: 'Widget name format error.', in_force: 'Widget is on' }, given: Notes = { cases: { c1: note({ defect_candidate: candidate, attribution: 'target_side' }) } };
+  assert.deepEqual([close(failed('c1'), given, 1).cases[0].closing, close(failed('c1'), given, 3).cases[0].closing], [undefined, 'authoring_failure']);
+  const shown = { ...candidate, runs: 4, failed: 3, returns: 'rework-3/returns-1', plan: 'rework-3/plans-1/00.json' }, ended = (status: 'failed' | 'accepted', defect: typeof shown | null) => closeFailed([{ ...failed('c1'), status, pending: ['合成'] }], given, { c1: 1 }, { c1: [SEEN] }, GROUND, undefined, undefined, undefined, {}, { c1: defect }).cases[0]!;
+  assert.deepEqual([ended('failed', shown), ended('failed', null)].map(({ closing, defect, pending }) => [closing, defect, pending]), [['device_defect', shown, undefined], ['device_defect', undefined, undefined]], 'what the compile ended so, with what its runs showed, or with the closing alone');
+  assert.equal(ended('accepted', shown).closing, undefined);
 });
 
 test('each quote is checked on its own and a claim that does not stand names what to copy again, closing nothing', () => {
@@ -60,7 +62,7 @@ test('each quote is checked on its own and a claim that does not stand names wha
   assert.match(both.cases[0].pending![0], /测试用例引文不是标题、步骤或预期结果的原句；手册引文不是所选手册的原话，该冲突声明未通过逐字检查/);
   assert.deepEqual(authorConflictProblems('c1', CONFLICT, { authored: { c1: WORDS.map((line) => line.replace(' ', ' \r')) }, statements: new Map([[ENTRY, MANUAL.replace('特殊字符', '特殊\r字符')]]) }), []);
   assert.match(close(failed('c1'), { cases: { c1: note({ author_conflict: CONFLICT }) } }, 1, [SEEN], { authored: {}, statements: new Map() }).cases[0].pending![0], /这条(?:测试用例|原始用例)的原文取不到，请补齐用例重组或脚本编写时的测试用例；所选手册不属于/);
-  assert.match(closeFailed([failed('c1')], { cases: { c1: note({ author_conflict: CONFLICT }) } }, { c1: 1 }, {}, { c1: [SEEN] }).cases[0].pending![0], /取不到/);
+  assert.match(closeFailed([failed('c1')], { cases: { c1: note({ author_conflict: CONFLICT }) } }, { c1: 1 }, { c1: [SEEN] }).cases[0].pending![0], /取不到/);
 });
 
 test('a case never sent to the bed closes on the claim too, after the Hub’s own records, and otherwise goes back to authoring', () => {
