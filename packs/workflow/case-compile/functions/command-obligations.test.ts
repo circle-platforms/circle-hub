@@ -93,8 +93,8 @@ const mixed=()=>{
  const s=()=>native('string'),n=()=>native('int'),lexer={quote_chars:['"'],backslash_escape:false,quoted_native_types:['STRING'],unquoted_native_patterns:{STRING:{global:'^[A-Za-z0-9.:/_-]+$'}},untracked_unquoted_forbid_patterns:{STRING:['^[0-9]{1,10}$']}};
  const rules={lexer,inverse_alternatives:[['on','off']],inverse_rules:[{source_prefix:'/commands',inverse_prefix:'/commands/no'},{source_prefix:'/commands/no',inverse_prefix:'/commands'},{source_prefix:'/commands/demo/host/make',inverse_prefix:'/commands/wipe/demo/host',leading_parameters:1},{source_prefix:'/commands/demo/sync/to',inverse_prefix:'/commands/demo/sync/back',leading_parameters:1}]};
  const raw=catalogWith({'demo host make':[[s(),s()]],'wipe demo host':[[s()]],'demo auth key on':[[s()]],'demo auth key off':[[s()]],'demo import key':[[s(),s()]],'no demo key':[[s()]],'demo import cert':[[s()],[s(),n()]],'demo activate cert':[[s(),n()]],'no demo cert':[[s(),n()]],'demo role user':[[s(),s()]],'no demo role user':[[s(),s()]],
-  'demo least':[[s(),n()]],'no demo least':[[s()]],'demo limit real':[[n(),s()]],'no demo limit real':[[s()]],'demo gate off':[[s()]],'demo gate on':[[s(),n()]],'demo clock off':[[]],'demo clock on':[[],[n()]],'demo proto':[[s(),s()]],'demo cipher':[[s(),s()]],'demo sync to':[[s()]],'demo sync more to':[[s()]],'demo sync back':[[s()]]},rules);
- return (lines:Line[])=>{const undos:UndoOfPlan[]=[],gaps=gapsOf(lines,raw,{undos}).map(gap=>gap.english);return {gaps,told:undos.map(({line,undo})=>[line,undo])};};
+  'demo least':[[s(),n()]],'no demo least':[[s()]],'demo limit real':[[n(),s()]],'no demo limit real':[[s()]],'demo gate off':[[s()]],'demo gate on':[[s(),n()]],'demo clock off':[[]],'demo clock on':[[],[n()]],'demo proto':[[s(),s()]],'demo cipher':[[s(),s()]],'demo sync to':[[s()]],'demo sync more to':[[s()]],'demo sync back':[[s()]],'demo host real':[[s(),s()]],'no demo host real':[[s(),s()]],'demo host on':[[s()]],'demo host off':[[s()]],'demo limit':[[n()]],'no demo limit':[[s()]]},rules);
+ return (lines:Line[],runner?:unknown)=>{const undos:UndoOfPlan[]=[],gaps=gapsOf(lines,raw,{undos,runner}).map(gap=>gap.english);return {gaps,told:undos.map(({line,undo})=>[line,undo])};};
 };
 test('a removal is taken for the undo of what it can have made, and for nothing else about the same name',()=>{
  const check=mixed(),missing=(path:string)=>new RegExp(`^the product gives no undo command for /commands/${path}: `);
@@ -109,6 +109,9 @@ test('a removal is taken for the undo of what it can have made, and for nothing 
  for(const [lines,path] of [[['demo role user u r','no demo key u','no demo role user u r'],'no/demo/key'],[['demo least v 1','no demo cert v 1','no demo least v'],'no/demo/cert']] as const)assert.deepEqual(check([...lines]).gaps.map(gap=>missing(path).test(gap)),[true],lines.join(' | '));
  // The host of the plan is another matter, whatever put the certificate on it.
  assert.deepEqual(check(['demo host make h v','no demo cert h 1',cleanup('wipe demo host h')]),{gaps:[],told:[]});
+ // "wipe demo host" takes any host of the plan away, whichever command made it. One that switches a host made none.
+ const real='demo host real h r';
+ for(const removal of ['wipe demo host h','no demo cert h 1'])assert.deepEqual([check([real,removal,cleanup('no demo host real h r')]),check([removal,real,cleanup('no demo host real h r')]).gaps.length,check(['demo host on h',removal,cleanup('demo host off h')]).gaps.length],[{gaps:[],told:[]},1,1],removal);
  // The declared undo of one command takes back another that has all the words of that one.
  assert.deepEqual(check(['demo sync more to a','demo sync back a']),{gaps:[],told:[['demo sync more to a','demo sync back a']]});
  assert.equal(check(['demo sync back a']).gaps.length,1);
@@ -116,19 +119,32 @@ test('a removal is taken for the undo of what it can have made, and for nothing 
 
 test('an undo by hand goes to the command that has to have one, and else to the one that is most like it',()=>{
  const check=mixed();
- // The plan made the host, so what it takes from it needs no undo, and the setting does; and of a setting that the plan sets again, the last one.
+ // The plan made the host, so what it takes from it needs no undo, and the setting does; and of a command that the plan repeats, the last one.
  for(const lines of [['demo proto h a','no demo cert h 1'],['no demo cert h 1','demo proto h a']])assert.deepEqual(check(['demo host make h v',...lines,cleanup('demo proto h c'),cleanup('wipe demo host h')]),{gaps:[],told:[['demo proto h a','demo proto h c']]},lines.join(' | '));
- assert.deepEqual(check(['demo proto e a','demo proto e b','demo cipher e x',cleanup('demo cipher e y'),cleanup('demo proto e z')]),{gaps:[],told:[['demo cipher e x','demo cipher e y'],['demo proto e b','demo proto e z']]});
+ assert.deepEqual(check(['demo proto e a','demo proto e a','demo cipher e x',cleanup('demo cipher e y'),cleanup('demo proto e z')]),{gaps:[],told:[['demo cipher e x','demo cipher e y'],['demo proto e a','demo proto e z']]});
  assert.deepEqual(check(['demo proto e a','demo cipher e b',cleanup('demo proto e c')]).gaps.length,1,'one undo stands for one command');
+});
+
+test('an undo by hand of what the executor clears is taken, and stands for no other command',()=>{
+ const check=mixed(),runner={source:'fixture/clear',sha256:'a'.repeat(64),pinned:true,objects:['D'],rules:[{prefixes:['demo import cert','demo activate cert'],line:7}]},certs=['demo import cert v 1','demo activate cert v 1'],off=cleanup('no demo cert v 1'),back=cleanup('demo proto v b');
+ for(const lines of [certs,[...certs,off]])assert.deepEqual(check(lines,runner),{gaps:[],told:[]});
+ for(const undos of [[off,back],[back,off],[back]])assert.deepEqual(check([...certs,'demo proto v a',...undos],runner),{gaps:[],told:[['demo proto v a','demo proto v b']]});
+ assert.deepEqual(check([...certs,'demo proto v a',off],runner).gaps.map(gap=>gap.startsWith('the product gives no undo command for /commands/demo/proto: ')),[true]);
+ // Where the executor clears only one of the two, the undo is that of the other.
+ assert.deepEqual(check([...certs,off],{...runner,rules:[{prefixes:['demo import cert'],line:7}]}),{gaps:[],told:[['demo activate cert v 1','no demo cert v 1']]});
+ assert.equal(check([...certs,cleanup('no demo cert v 2')],runner).gaps.length,1,'of another certificate');
 });
 
 test('an undo that the product names and that takes more or other arguments than the line is asked for, and is taken where the plan sends it whole',()=>{
  const check=mixed();
  for(const [line,undo,named] of [['demo limit real 3 r','no demo limit real r','/commands/no/demo/limit/real'],['demo gate off v','demo gate on v 1','/commands/demo/gate/on']] as const){
   assert.deepEqual(check([line]).gaps.map(gap=>gap.includes(`Accepted is a configuring command of the locked command tree on the same device that is ${named} with all its arguments`)),[true],`${line}: ${check([line]).gaps.join()}`);
-  for(const plan of [[line,undo],[line,cleanup(undo)]])assert.deepEqual(check(plan).gaps,[],`${line} | ${undo}`);
+  for(const plan of [[line,undo],[line,cleanup(undo)]])assert.deepEqual(check(plan),{gaps:[],told:[[line,undo]]},`${line} | ${undo}`);
   assert.equal(check([line,cleanup(undo.replace(/[rv](?= |$)/,'x'))]).gaps.length>0,true,'about another one');
  }
+ // A value without a name fills no undo that the product names by one: the same command with another value sets it back.
+ assert.deepEqual(check(['demo limit 5',cleanup('demo limit 7')]),{gaps:[],told:[['demo limit 5','demo limit 7']]});
+ assert.deepEqual([[],[cleanup('no demo limit r')]].map(undo=>check(['demo limit 5',...undo]).gaps.map(gap=>gap.includes(' that is this command with another value and is the undo of no other command'))),[[true],[true]]);
  // Turned off and on again with a value, the switch is left on: each has its own undo, and the last one sent is on.
  assert.equal(check(['demo clock off','demo clock on 4']).gaps.length,2);assert.deepEqual(check(['demo clock off','demo clock on 4',cleanup('demo clock off'),cleanup('demo clock on')]).gaps,[]);
 });
@@ -170,7 +186,7 @@ test('a cleanup at the wrong place is said to both readers, and the English one 
 
 test('a cleanup that is not the plan\'s to write is said to both readers',()=>{
  const runner={source:'fixture/clear',sha256:'a'.repeat(64),pinned:true,objects:['D'],order:{rule_match:'first_hit',tail:['clear demo lamp'],before:[]},rules:[{prefixes:['demo pool'],line:null},{prefixes:['demo lamp'],clears:['clear demo lamp'],line:7}]};
- saidToBoth(gapsOf([cleanup('demo lamp dim')],catalog,{runner}),['清理段中的“demo lamp dim”不能放在 cleanup:true：这一步由执行器在清理时做（规则 2，fixture/clear 第 7 行，前缀“demo lamp”，清理命令 “clear demo lamp”，在清理的末尾执行），若用例过程本身需要执行则写在主步骤 main 中，cleanup:true 中删掉这步']);
+ saidToBoth(gapsOf([cleanup('demo lamp dim')],catalog,{runner}),['清理段中的“demo lamp dim”不能放在撤销命令里：这一步由执行器在清理时做（规则 2，fixture/clear 第 7 行，前缀“demo lamp”，清理命令 “clear demo lamp”，在清理的末尾执行），若用例过程本身需要执行则写成普通步骤；这里删掉这步（草稿里是 manual_cleanup_blocks）']);
  saidToBoth(gapsOf([cleanup(UNDO)]),['清理段含没有对应执行命令的额外配置操作：“no demo pool add a”不是本设备任何配置的声明撤销命令']);
  saidToBoth(gapsOf([POOL,cleanup('no demo pool add b')],catalog,{runner}),['清理段含没有对应执行命令的额外配置操作：“no demo pool add b”不是本设备任何配置的声明撤销命令；本设备 1 条配置由执行器自己清理，不用写清理，删掉这步']);
 });

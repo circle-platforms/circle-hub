@@ -1,4 +1,4 @@
-import { legacyCall, type VerifiedScope } from './partition-route.ts';
+import type { VerifiedScope } from './partition-route.ts';
 import { executionContextGaps } from './managed-sessions.ts';
 import {callBoundaryGaps,type CallBoundaryGap} from './call-boundaries.ts';
 import {blockMeta,blockPointer} from './blocks.ts';

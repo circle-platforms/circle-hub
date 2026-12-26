@@ -151,7 +151,7 @@ In \`knowledge/\` and in the answers of the look-up a line \`· Ref tree:...\` s
 - In a check every sign stands for itself, and a run of blanks matches any run of blanks in one line, so one text can run over several columns of a row.
 - Before each case the executor clears the configuration that its rules cover. Names, numbers and keys that a device made in an earlier run do not come back, and a counter of the whole device goes on. What else the executor clears after a case goes by the commands of that case, so a log can hold lines of earlier cases or be empty. The executor and the test hosts reach a device at its addresses: a plan that takes one of them away loses the device.
 - A device command answers within about a second; time passes in wait steps. An answer is read until the prompt is back or the \`timeout\` of the step is over (10 s when none is given); one that comes later is taken for the answer to the next command.
-- The program adds to the plan what follows from it: the undo of the device configuration at the end, the parts of a long file, ids and references. Messages name the steps as your file has them.
+- The program adds to the plan what follows from it: the undo of the device configuration at the end, where the product gives one, the parts of a long file, ids and references. Messages name the steps as your file has them.
 
 ## What the plan does
 

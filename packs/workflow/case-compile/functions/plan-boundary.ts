@@ -10,7 +10,6 @@ import {PLAN_DATA,listedEnglish,shownValue} from './refusal-form.ts';
 import {frozenQuoteView,quoteVerdicts} from './quote-sources.ts';
 import type {QuotePlaces} from './subject.ts';
 import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
-import type {UndoOfPlan} from './command-obligations.ts';
 
 const MODULES:Record<string,Record<string,unknown>>={'functions/checks.ts':checkModule,'functions/subject.ts':subjectModule};
 const LOCAL_INTERPRETER='quote@1';

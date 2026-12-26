@@ -74,8 +74,8 @@
     },
     {
       "path": "agents/compile-writer.md",
-      "sha256": "de0a72e3a6e08b08b34e1b9d5854c2a9ec7b149b95c4840913af2417863dabbc",
-      "size": 5066
+      "sha256": "b3bf4f29867805db9b1abbc803ec85c58234da1b87b567485e4fa91f6f3e1143",
+      "size": 5095
     },
     {
       "path": "agents/plan-fault-reader.md",
@@ -169,8 +169,8 @@
     },
     {
       "path": "functions/analyst-task.ts",
-      "sha256": "6e314c705b39d810d3646cf9a233e29c4fdb576274c43be7f2bd49628c80270f",
-      "size": 39948
+      "sha256": "aec437b9a7c5bdb91fde434fb43bb10605e6aa97d4d984549feee6ea5b2499ff",
+      "size": 40003
     },
     {
       "path": "functions/answer-statuses.ts",
@@ -314,8 +314,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "9c43066fc6498744432909125289970a0b5b7c7de5b3489e21397511dc99fa02",
-      "size": 61678
+      "sha256": "23ee9752a110b66d41bfd3468c4cc43dc363c475c064902f51b53d4700e189f7",
+      "size": 62736
     },
     {
       "path": "functions/command-tree-steps.ts",
@@ -754,8 +754,8 @@
     },
     {
       "path": "functions/plan-boundary.ts",
-      "sha256": "4bd8ab9b6eabcb0f2038dd8c9483eb177702f1178420d5a3347c39d3d87b4d8d",
-      "size": 16052
+      "sha256": "12589c6f56f5dfc32d868f8a755b00b1c2c575a61d2411800d7299235d8b830f",
+      "size": 15994
     },
     {
       "path": "functions/plan-commands.ts",
@@ -1024,8 +1024,8 @@
     },
     {
       "path": "functions/subagent-roles.ts",
-      "sha256": "1effb63acdf6c7818c6314b96ccc75fce84dcdaad8ec987b9e348809bc53b097",
-      "size": 24814
+      "sha256": "967ae91c460ac06330d131f86da6a10cd362d0c7dd7e0d5dd9817c2ca105ddbe",
+      "size": 24843
     },
     {
       "path": "functions/subject.ts",
@@ -1054,8 +1054,8 @@
     },
     {
       "path": "functions/typed-authority.ts",
-      "sha256": "c6314f4c9ce0b1d73e04852dca870cf73a2484e4126d1bb55de7600ff7e9cd08",
-      "size": 23042
+      "sha256": "20c69673995b63d8c495725dd5ee004df17417b935d6c13d4dd524cb909d27ea",
+      "size": 23030
     },
     {
       "path": "functions/typed-contract.ts",
@@ -1509,8 +1509,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "d0fc13fe945d32bf7ea0ad8eee5946f0232c1325d9a4a5479b02ef0cca08ed80",
-      "size": 70432
+      "sha256": "d1d45f034579d53c47243d7a42d94accaa94bfc40aa23ac8c38d9df57099b7a3",
+      "size": 70380
     },
     {
       "path": "tools/contract-lookup.cli.json",

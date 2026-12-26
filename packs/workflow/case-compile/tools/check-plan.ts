@@ -404,7 +404,6 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
 
   const cfg = frozenConfig(run, objects);
   let turned: string[] = [], again: string[] = [];
-  let leftOnDevice: string[] = [];
   let written: Record<string, unknown> | null = null, author: unknown = null;
   // A script that Python does not take, or a name that a package lacks, does not keep the rest of the plan from being checked. Its place is one of the file as the writer has it.
   let missing: CheckProblem[] = [];
@@ -504,7 +503,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     if (cfg.valid && checked.ok && catalog !== undefined) again = readAgainNote(checked.slots, repeatedInTree(cfg.contract!, cfg.profile!, checked.slots, catalog, run.command_policy).keys());
     if (cfg.valid && checked.ok) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, cfg.beds!, ready), ...advice];
   }
-  advice = [...turned, ...adviceOnRepeats(expandedRecord, priorRejections), ...advice, ...leftOnDevice];
+  advice = [...turned, ...adviceOnRepeats(expandedRecord, priorRejections), ...advice];
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
 
   function result(slots: PlanSlots | null, state: { structureOk: boolean; authorityChecked: boolean; cleanupChecked: boolean; coverage: HubCheckCoverage[] | undefined }): PlanCheckResult {

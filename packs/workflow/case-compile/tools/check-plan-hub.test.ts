@@ -114,7 +114,7 @@ test('a failure of an undo step that the program added names the block of the fi
   const writes = new Map([[0,'first'],[5,'second'],[7,'third'],[14,'fourth']]);
   const blocks = Array.from({ length: 16 }, (_, i) => {
     const id = writes.get(i);
-    if (id) return { kind: 'CONFIG', id, call: blockCall(i === 5 || i === 14 ? 'demo set 20' : 'demo set 5'), description: 'private-source-description' };
+    if (id) return { kind: 'CONFIG', id, call: blockCall(i === 5 ? 'demo set 20' : i === 14 ? 'demo set 21' : 'demo set 5'), description: 'private-source-description' };
     if (i === 15) return { kind: 'OBSERVE_ASSERT', id: 'last', call: blockCall(), assertions: [{ ...checkRow, locator }] };
     return { kind: 'OBSERVE_ONLY', id: 'read_' + i, call: blockCall() };
   });
@@ -149,7 +149,7 @@ test('a failure of an undo step that the program added names the block of the fi
     const told = writerTerms(lowered.value, null)!.problems(result.problems);
     assert.deepEqual(told.map(({ pointer, code, verdict }) => ({ pointer, code, verdict })), [14, 5].map(source =>
       ({ pointer: `/blocks/${source}/call/args/0`, code: complete ? 'case-compile.method_forbidden' : 'missing_input', verdict: complete ? 'fail' : 'inconc' })));
-    assert.deepEqual(told.map(p => p.message), result.problems.map(p => `In the step no demo set 20, which the program added to undo this command: ${p.message}`));
+    assert.deepEqual(told.map(p => p.message), result.problems.map((p, n) => `In the step no demo set ${n ? 20 : 21}, which the program added to undo this command: ${p.message}`));
   }
 });
 

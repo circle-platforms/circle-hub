@@ -323,7 +323,8 @@ test('a command that the executor clears by itself has no undo to write; one wit
   const cleared: LookupSource = { ...source, cleared: ['orbit beacon'] };
   assert.match(lookupParam(cleared, 'orbit beacon remove'), /^# Undo: none; the executor clears it by itself\.$/m);
   assert.match(lookupParam(cleared, 'orbit beacon add'), /^# Undo \(rule: no orbit beacon add\):$/m);
-  assert.match(lookupParam(source, 'orbit beacon remove'), /^# Undo: the product gives none \(its rule makes "no orbit beacon remove", which is not in the locked command tree\); a plan has to give its own in manual_cleanup_blocks, with cleanup_mode "manual"\.$/m);
+  assert.match(lookupParam(source, 'orbit beacon remove'), /^# Undo: the product gives none \(its rule makes "no orbit beacon remove", which is not in the locked command tree\); a plan has to give its own in manual_cleanup_blocks, with cleanup_mode "manual", unless the executor clears it by itself, which this run does not say\.$/m);
+  assert.match(lookupParam({ ...source, cleared: ['orbit other'] }, 'orbit beacon remove'), /a plan has to give its own in manual_cleanup_blocks, with cleanup_mode "manual"\.$/m, 'the run says what the executor clears, and this is none of it');
   const line = 'orbit beacon add "b1" fast 3', kinds = (from: LookupSource, one: string) => verifyCommands(from, [one])[0]!.undo;
   assert.equal(kinds(cleared, line).kind, 'inverse_rule');
   // The same tree without that undo.
@@ -336,8 +337,8 @@ test('a command that the executor clears by itself has no undo to write; one wit
 
 test('a line that the product gives no undo for is not answered with a bare OK: the look-up says why and how a plan gives it, and where there is an undo it is one that the tree reads', () => {
   const said = (line: string, policy?: unknown) => / undo: (.*); refs: /.exec(formatVerifyReport(verifyCommands(policy === undefined ? source : sourceOf(fixture, { policy }), [line])))![1];
-  const own = 'a plan has to give its own in manual_cleanup_blocks, with cleanup_mode "manual"', none = (made: string, what = own) => `the product gives none: its rule makes "${made}", which the locked command tree does not read as a whole command; ${what}`;
-  const hand = 'in manual_cleanup_blocks, with cleanup_mode "manual"', unless = 'unless the line takes back what the plan has set before';
+  const own = 'a plan has to give its own in manual_cleanup_blocks, with cleanup_mode "manual", unless the executor clears it by itself, which this run does not say', none = (made: string, what = own) => `the product gives none: its rule makes "${made}", which the locked command tree does not read as a whole command; ${what}`;
+  const hand = 'in manual_cleanup_blocks, with cleanup_mode "manual"', unless = 'unless the line takes back what the plan has set before or the executor clears it by itself, which this run does not say';
   assert.equal(said('orbit beacon remove "b1"'), none('no orbit beacon remove "b1"'));
   // The tree has the command that the rule makes here, and it needs a mode that a removal does not name.
   assert.equal(said('no orbit beacon add "b1"'), none('orbit beacon add "b1"', `a plan has to give that command with all its arguments ${hand}, ${unless}`));

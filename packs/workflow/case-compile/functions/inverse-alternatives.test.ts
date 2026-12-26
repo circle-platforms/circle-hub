@@ -22,8 +22,8 @@ test('a cleanup that repeats the same value instead of the paired alternative is
   assert.ok(result.some(row => row.verdict === 'fail' && row.statement.includes('缺同设备、逆序的清理操作')), JSON.stringify(result));
 });
 
-/** What undoes the commands that the product gives no undo for: the command of the plan, or null where nothing does. */
-const byPlan = (value: ReturnType<typeof fixture>) => ((checkContractShape(value)[0]!.data as { undos_of_plan?: Array<{ undo?: string }> } | undefined)?.undos_of_plan ?? []).map((row) => row.undo ?? null);
+/** What undoes the commands that the product gives no undo for: the commands of the plan. */
+const byPlan = (value: ReturnType<typeof fixture>) => ((checkContractShape(value)[0]!.data as { undos_of_plan?: Array<{ undo: string }> } | undefined)?.undos_of_plan ?? []).map((row) => row.undo);
 test('an enum pair the product did not declare is no inverse: demo mode auto is refused without an undo, and one that the plan gives counts as the plan\'s', () => {
   const alone = fixture(['demo mode auto'], policyWithoutPairs);
   assert.ok(checkCommandsKnown(alone).some(row => row.verdict !== 'pass'), JSON.stringify(checkCommandsKnown(alone)));
