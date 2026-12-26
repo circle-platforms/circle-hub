@@ -306,12 +306,14 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
  // the same certificate. What else its name has says that it made the thing, as "import" does: one that stops, exports or loads a thing did not. An index, a number or an address that both say has to be the same one, and so has the second argument. A switch of an object, as "ssh auth key on <user>", did not make what "no ssh key <user>" takes away, and keeps
  // the undo that the product declares for it.
  const takenBackBy=(removal:typeof main[number],live:typeof main):typeof main=>{
-  const about=firstOf(removal.identity!),given=removal.identity!.parameters.filter(parameter=>parameter.position<=1||!TEXT_PARAMETER_TYPES.includes(parameter.type.catalog_type??''));
+  const about=firstOf(removal.identity!),all=removal.identity!.parameters,telling=all.filter(parameter=>parameter.position<=1||!TEXT_PARAMETER_TYPES.includes(parameter.type.catalog_type??''));
   const names=removedNames(removal.identity!).map(name=>pathSegments(name)!),unnumbered=new Set<typeof main[number]>();let best:typeof main=[],most=0;
   for(const other of live){
    const identity=other.identity!,words=pathSegments(identity.path)!;
    if(!sameSession(other,removal)||isRemoval(identity)||takingWords.has(words[1])||!names.some(name=>name.every(word=>words.includes(word))&&(!about||words.every(word=>name.includes(word)||MAKING_WORDS.has(word)))))continue;
-   if(about&&(!firstOf(identity)||valueOf(firstOf(identity)!)!==valueOf(about))||!productGivesNone(other)&&!(about&&names.some(name=>'/'+name.join('/')===identity.path))&&(about||!alternativeInverses(identity,undefined,other.segmentScope).identities.length))continue;
+   // A command of the very name of the removal has an undo of the product, of another form. There a text behind the second argument tells one thing from another, too.
+   const itself=names.some(name=>'/'+name.join('/')===identity.path),given=itself?all:telling;
+   if(about&&(!firstOf(identity)||valueOf(firstOf(identity)!)!==valueOf(about))||!productGivesNone(other)&&!(about&&itself)&&(about||!alternativeInverses(identity,undefined,other.segmentScope).identities.length))continue;
    // An index that the command leaves out is the one that the tree gives for it.
    const params=native.filter(definition=>definition.path===identity.path).flatMap(definition=>definition.signatures).find(signature=>signature.reference===identity.signature)?.params;
    const theirs=({position,type}:ResolvedCommand['parameters'][number])=>{const own=identity.parameters.find(parameter=>parameter.position===position),left=params?.[position];return own?own.type.name===type.name?valueOf(own):undefined:left?.default!==undefined&&left.native_type?.name===type.name?String(left.default):undefined;};
