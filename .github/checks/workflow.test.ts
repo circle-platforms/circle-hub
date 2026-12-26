@@ -143,9 +143,13 @@ describe('sharded test jobs keep one stable status each', () => {
   it('Linux isolation: the unit and the acceptance files each in complete shards, each within the job timeout', () => {
     const body = job('isolation_parts');
     let listed = 0;
-    for (const suite of ['unit', 'acceptance']) {
+    for (const [suite, expected] of [
+      ['unit', 2],
+      ['acceptance', 10],
+    ] as const) {
       const suiteShards = [...body.matchAll(new RegExp(`\\{ suite: ${suite}, shard: ([\\d/]+) \\}`, 'g'))].map((m) => m[1]);
       assertCompleteShards(suiteShards, `Linux isolation ${suite}`);
+      assert.equal(suiteShards.length, expected, `Linux isolation ${suite} shard count`);
       listed += suiteShards.length;
     }
     assert.equal(shards('isolation_parts').length, listed, 'no other Linux isolation partition');

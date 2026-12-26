@@ -190,8 +190,8 @@ jobs:
     # The merge queue and main only: a pull request runs the fast jobs.
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
-    # Both 30-minute acceptance slices timed out in run 50661376689. The six slices weigh about
-    # 27 minutes each. Some of the new sandbox stories used 1.7 times their local worker time on Linux.
+    # In run 51918859440, acceptance slices 2/6, 4/6 and 5/6 hit the 50-minute limit while 1/6, 3/6
+    # and 6/6 took 28, 41 and 45 minutes. Split acceptance into ten slices with the same 50-minute cap.
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -199,12 +199,16 @@ jobs:
         include:
           - { suite: unit, shard: 1/2 }
           - { suite: unit, shard: 2/2 }
-          - { suite: acceptance, shard: 1/6 }
-          - { suite: acceptance, shard: 2/6 }
-          - { suite: acceptance, shard: 3/6 }
-          - { suite: acceptance, shard: 4/6 }
-          - { suite: acceptance, shard: 5/6 }
-          - { suite: acceptance, shard: 6/6 }
+          - { suite: acceptance, shard: 1/10 }
+          - { suite: acceptance, shard: 2/10 }
+          - { suite: acceptance, shard: 3/10 }
+          - { suite: acceptance, shard: 4/10 }
+          - { suite: acceptance, shard: 5/10 }
+          - { suite: acceptance, shard: 6/10 }
+          - { suite: acceptance, shard: 7/10 }
+          - { suite: acceptance, shard: 8/10 }
+          - { suite: acceptance, shard: 9/10 }
+          - { suite: acceptance, shard: 10/10 }
     env:
       GUARDED_SHARD: ${{ matrix.shard }}
       # Every sandbox attempt that ends SANDBOX_UNAVAILABLE names its reason in the log (hub/rules/README.md, #96).
