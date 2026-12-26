@@ -456,7 +456,7 @@ test('a plan may have as many different device commands as the check of the sent
  */
 const askingWorld = (cleared: string[] = []) => {
   const f = fixture(), tree = f.catalog as Record<string, any>, param = (type: string) => ({ type, native_type: { name: type, declaration: `src:${tree.root}/json@1/p/types/${type}`, grammar: 'synthetic-tree@1' } }), text = param('string'), number = param('int');
-  for (const [line, ...types] of [['demo host make', text, text], ['demo host drop', text], ['demo host start', text], ['demo host stop', text], ['demo cert bind', text, number], ['demo cert release', text, text], ['demo key import', text, number], ['demo key use', text, number], ['no demo key', text, number], ['demo limit', number, text], ['demo tls level', text, text], ['demo timer', number], ['demo pool add', text, number], ['no demo pool add', text],
+  for (const [line, ...types] of [['demo host make', text, text], ['demo host drop', text], ['demo host start', text], ['demo host stop', text], ['demo cert bind', text, number], ['demo cert release', text, text], ['demo key import', text, number], ['demo key activate', text, number], ['no demo key', text, number], ['demo limit', number, text], ['demo tls level', text, text], ['demo timer', number], ['demo pool add', text, number], ['no demo pool add', text],
     ['demo pool drop', text], ['demo pool make', text, number], ['demo relay on', text, number], ['demo relay off', text], ['demo fetch', text], ['no demo fetch', text], ['reboot']] as Array<[string, ...Array<Record<string, unknown>>]>)
     tree.entries.push({ words: line.split(' '), reference: `tree:${tree.root}/commands/${line.replaceAll(' ', '/')}`, signatures: [{ id: '1', reference: `src:${tree.root}/xml@1/x/${line.replaceAll(' ', '/')}/arguments`, params: types.map((type, n) => ({ name: `p${n}`, ...type })) }] });
   const rule = (source: string, inverse: string, leading_parameters?: number) => ({ source_prefix: `/commands/${source}`, inverse_prefix: `/commands/${inverse}`, ...(leading_parameters === undefined ? {} : { leading_parameters }) });
@@ -561,7 +561,7 @@ test('where the executor clears the object by itself, its undo by hand is sent w
   for (const plan of inBothForms(lines, ...drop.map(([, line]): [number, Line] => [2, line]))) assert.deepEqual(w.check(plan).problems.map(({ message }) => /^the product gives no undo command for (\S+): .* Received: "demo host drop h1"$/.exec(message)?.[1]), ['/commands/demo/cert/bind'], 'it undoes the host, and is no undo of what was set on it');
   // So is one under another name than that of the command: it was sent, and then refused as one too many.
   const keys = askingWorld(['demo key']);
-  for (const plan of inBothForms(['demo key import k1 1', 'demo key use k1 1'], [2, 'no demo key k1 1'])) assert.deepEqual([refusals(keys.check(plan)), await keys.hub(plan), undone(keys, plan)], [[], [], [['no demo key k1 1', {}]]]);
+  for (const plan of inBothForms(['demo key import k1 1', 'demo key activate k1 1'], [2, 'no demo key k1 1'])) assert.deepEqual([refusals(keys.check(plan)), await keys.hub(plan), undone(keys, plan)], [[], [], [['no demo key k1 1', {}]]]);
   // One that undoes nothing is left out, and its answer with it.
   for (const plan of inBothForms(['demo pool add p1 5', 'demo show'], [2, ['demo host drop h1', { prompt: 'sure:' }]], [2, 'YES'])) assert.deepEqual([refusals(w.check(plan)), undone(w, plan)], [[], [['no demo pool add p1', {}]]]);
 });
@@ -582,7 +582,7 @@ test('what the plan sets on an object is owed an undo, also where the plan makes
 test('a removal has another name than the command that made the thing: it takes back what the plan made before, and what the plan did not make needs an undo by hand', async () => {
   const w = askingWorld(), drop: Line = ['demo host drop h1', { prompt: 'sure:' }];
   for (const plan of inBothForms(['demo key import k1 1', 'no demo key k1 1'])) await isOwed(w, plan, []);
-  for (const plan of inBothForms(['demo host make k1 v1', 'demo key import k1 1', 'demo key use k1 1', 'no demo key k1 1', 'demo key import k1 2'])) { await isOwed(askingWorld(['demo host make', 'demo key']), plan, []); await isOwed(w, plan, ['demo key import k1 2']); }
+  for (const plan of inBothForms(['demo host make k1 v1', 'demo key import k1 1', 'demo key activate k1 1', 'no demo key k1 1', 'demo key import k1 2'])) { await isOwed(askingWorld(['demo host make', 'demo key']), plan, []); await isOwed(w, plan, ['demo key import k1 2']); }
   for (const [lines, owes] of [[['no demo key k1 1'], ['no demo key k1 1']], [['demo key import k2 1', 'no demo key k1 1'], ['demo key import k2 1', 'no demo key k1 1']], [['demo cert bind h1 1', drop, 'YES'], ['demo cert bind h1 1', 'demo host drop h1']]] as Array<[Line[], string[]]>) for (const plan of inBothForms(lines)) {
     await isOwed(w, plan, owes);
     for (const { message } of w.check(plan).problems) assert.ok(message.includes(/\((?:no demo key|demo host drop)/.test(message) ? '. The program finds no command of the plan before this line that it takes back, and knows none that made what it names; ' : '. No rule of the executor clears it either, so ') && /[Ss]o the plan has to give one: write/.test(message), message);
