@@ -370,7 +370,7 @@ const BY_HAND = 'in manual_cleanup_blocks, with cleanup_mode "manual"';
 /** What a plan does with a command that the product gives no undo for. `named`: the tree has the command of the rule, which takes more or other arguments than the line has. */
 const byPlan = (policy: CommandPolicy, path: string, named = false): string => {
   const undoes = undoRules(policy).some((rule) => within(path, rule.inverse_prefix)), unless = undoes ? ', unless the line takes back what the plan has set before' : '';
-  return named ? `a plan has to give that command with all its arguments ${BY_HAND}${unless}` : undoes ? `a plan has to give its own ${BY_HAND}${unless}` : `a plan can give its own ${BY_HAND}`;
+  return named ? `a plan has to give that command with all its arguments ${BY_HAND}${unless}` : undoes ? `a plan has to give its own ${BY_HAND}${unless}` : `a plan has to give its own ${BY_HAND}, unless the line is about an object that the plan makes and that is undone`;
 };
 const DESTRUCTIVE = 'the contract declares the command destructive: it is not sent, and a plan with it is refused';
 const isDestructive = ({ destructive }: Pick<LookupSource, 'destructive'>, path: string): boolean => destructive !== undefined && (destructive.exact.includes(path) || destructive.prefixes.some((prefix) => within(path, prefix)) || path.split('/').some((word) => destructive.segments.includes(decodeURIComponent(word))));
