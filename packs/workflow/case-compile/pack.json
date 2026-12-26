@@ -314,8 +314,8 @@
     },
     {
       "path": "functions/command-obligations.ts",
-      "sha256": "9d925c2d3da2928f550726aba985655d76dd59bab95f60645ac025bd377dd1ad",
-      "size": 66760
+      "sha256": "f9016964ba40f954583af1705142dcc1d75764fe86729b8377731f7f0ebbfe35",
+      "size": 66637
     },
     {
       "path": "functions/command-tree-steps.ts",

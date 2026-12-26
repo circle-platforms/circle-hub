@@ -275,10 +275,10 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
  // Where the first argument is a value, the same command with another value sets it back.
  const setsValue=(operation:typeof main[number])=>{const {parameters}=operation.identity!,first=firstOf(operation.identity!);return !!first&&!isName(first)&&(productGivesNone(operation)?.unfilled===undefined||!parameters.some(isName));};
  // Whether a command of the plan may stand for the undo that the product does not give: all that a program can know of it. Whether it undoes the command, it does not know. The one that the product names, and only this line cannot fill, is
- // the only one. Else it names what the command names first; or it is the same command with another value, about the same things, unless that takes something away. For a command without arguments it has a word of its name. The only text of a command can be a name or a value: another value is taken there, and is not proposed.
+ // the only one. Else it names what the command names first; or it is the same command with another value, about the same things, unless that takes something away; and one removal does not undo another. For a command without arguments it has a word of its name. The only text of a command can be a name or a value: another value is taken there, and is not proposed.
  const mayUndo=(operation:typeof main[number],step:(typeof actual)[number])=>{
   const identity=operation.identity!,undo=step.identity,named=productGivesNone(operation)?.unfilled,first=firstOf(identity);
-  if(!undo||!sameSession(operation,step)||resolvedKey(undo)===resolvedKey(identity)||named!==undefined&&undo.path!==named&&!(setsValue(operation)&&undo.path===identity.path))return false;
+  if(!undo||!sameSession(operation,step)||resolvedKey(undo)===resolvedKey(identity)||isRemoval(identity)&&isRemoval(undo)||named!==undefined&&undo.path!==named&&!(setsValue(operation)&&undo.path===identity.path))return false;
   const own=pathSegments(identity.path)!.slice(1);
   if(!first)return pathSegments(undo.path)!.slice(1).some(word=>(own.length>1?own.slice(1):own).includes(word));
   if(names(undo,valueOf(first)))return true;
@@ -306,17 +306,16 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
  // the same certificate. What else its name has says that it made the thing, as "import" does: one that stops, exports or loads a thing did not. An index, a number or an address that both say has to be the same one, and so has the second argument. A switch of an object, as "ssh auth key on <user>", did not make what "no ssh key <user>" takes away, and keeps
  // the undo that the product declares for it.
  const takenBackBy=(removal:typeof main[number],live:typeof main):typeof main=>{
-  const about=firstOf(removal.identity!),all=removal.identity!.parameters,telling=all.filter(parameter=>parameter.position<=1||!TEXT_PARAMETER_TYPES.includes(parameter.type.catalog_type??''));
+  const none=productGivesNone(removal),about=firstOf(removal.identity!),given=removal.identity!.parameters.filter(parameter=>parameter.position<=1||!TEXT_PARAMETER_TYPES.includes(parameter.type.catalog_type??''));
+  if(!none||none.unfilled!==undefined)return [];
   const names=removedNames(removal.identity!).map(name=>pathSegments(name)!),unnumbered=new Set<typeof main[number]>();let best:typeof main=[],most=0;
   for(const other of live){
    const identity=other.identity!,words=pathSegments(identity.path)!;
    if(!sameSession(other,removal)||isRemoval(identity)||takingWords.has(words[1])||!names.some(name=>name.every(word=>words.includes(word))&&(!about||words.every(word=>name.includes(word)||MAKING_WORDS.has(word)))))continue;
-   // A command of the very name of the removal has an undo of the product, of another form. There a text behind the second argument tells one thing from another, too.
-   const itself=names.some(name=>'/'+name.join('/')===identity.path),given=itself?all:telling;
-   if(about&&(!firstOf(identity)||valueOf(firstOf(identity)!)!==valueOf(about))||!productGivesNone(other)&&!(about&&itself)&&(about||!alternativeInverses(identity,undefined,other.segmentScope).identities.length))continue;
+   if(about&&(!firstOf(identity)||valueOf(firstOf(identity)!)!==valueOf(about))||!productGivesNone(other)&&(about||!alternativeInverses(identity,undefined,other.segmentScope).identities.length))continue;
    // An index that the command leaves out is the one that the tree gives for it.
    const params=native.filter(definition=>definition.path===identity.path).flatMap(definition=>definition.signatures).find(signature=>signature.reference===identity.signature)?.params;
-   const theirs=({position,type}:ResolvedCommand['parameters'][number])=>{const own=identity.parameters.find(parameter=>parameter.position===position),left=params?.[position];return own?own.type.name===type.name?valueOf(own):undefined:left?.default!==undefined&&left.native_type?.name===type.name?String(left.default):undefined;};
+   const theirs=({position,type}:ResolvedCommand['parameters'][number])=>{const own=identity.parameters.find(parameter=>parameter.position===position),left=params?.[position];return own?own.type.catalog_type===type.catalog_type?valueOf(own):undefined:left?.default!==undefined&&left.type===type.catalog_type?String(left.default):undefined;};
    if(given.some(parameter=>theirs(parameter)!==undefined&&theirs(parameter)!==valueOf(parameter)))continue;
    const same=given.filter(parameter=>theirs(parameter)===valueOf(parameter)).length;
    if(given.some(parameter=>parameter.position>0&&theirs(parameter)===undefined))unnumbered.add(other);
