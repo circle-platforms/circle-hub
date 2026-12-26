@@ -253,7 +253,9 @@ function readRuntimeContract(value: unknown, expected?: { runtimeVersion: string
       issue('/cleanup', '执行器清理声明只能是 runtime-contract@2 里的 source、sha256、objects（1–16 个对象）、可选 order（rule_match/tail/before）和 rules（1–512 条，每条 1–16 个单行前缀，可带 clears、源码行号和显式只读 probe）', 'the cleanup of the executor can only stand in runtime-contract@2, with source, sha256, objects (1 to 16), optionally order (rule_match, tail, before), and rules (1 to 512, each with 1 to 16 prefixes of one line, and optionally clears, the line in the source and a declared read-only probe)');
     } else {
       for (const [k, o] of (c.objects as string[]).entries()) if (!objects.has(o)) issue(`/cleanup/objects/${k}`, '清理声明的对象不在执行器规则对象列表里', 'this object of the cleanup is not in the list of objects of the contract');
-      const recorded = isRecord(value.source_hashes) ? value.source_hashes[c.source as string] : undefined;
+      // Rules can stand in more than one file of the executor: "<file> and <file>", with the digest of the lines "<digest> <file>" of all of them. Where the table has not every one, nothing is known of the bytes.
+      const files = String(c.source).split(' and '), digests = files.map((file) => (isRecord(value.source_hashes) ? value.source_hashes[file] : undefined));
+      const recorded = files.length === 1 ? digests[0] : digests.includes(undefined) ? undefined : createHash('sha256').update(files.map((file, n) => `${String(digests[n])} ${file}\n`).join('')).digest('hex');
       if (recorded !== undefined && recorded !== c.sha256) issue('/cleanup/sha256', '清理源文件摘要与原执行器规则源文件摘要表记的不同', 'the digest of the source of the cleanup differs from the one in source_hashes of the original contract');
       const order = c.order !== undefined ? { rule_match: 'first_hit' as const, tail: [...(c.order as RunnerCleanupOrder).tail], before: (c.order as RunnerCleanupOrder).before.map(([a, b]): [string, string] => [a, b]) } : undefined;
       cleanup = {

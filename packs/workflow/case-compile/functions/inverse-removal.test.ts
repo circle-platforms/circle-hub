@@ -52,6 +52,11 @@ test('a declared inverse that is not a no form is a removal too: a stop ahead of
   assert.deepEqual(named(statements(fixture(['demo stop h1']))), ['/commands/demo/stop']);
 });
 
+test('an undo that the plan gives for a removal ahead of the configuration is taken: it brings back what the environment had', () => {
+  supported(fixture(['demo stop h1', 'demo start h1', cleanup('demo stop h1'), cleanup('demo start h1')]));
+  supported(fixture(['no demo pool add one', 'demo pool add one 10', cleanup('no demo pool add one'), cleanup('demo pool add one 5')], mirrored));
+});
+
 test('two commands that undo each other are not a removal and a configuration: nothing is exempted there', () => {
   const text = statements(oneDevice(['demo relay disable', 'demo relay disable', 'demo relay enable']));
   assert.match(text, /缺同设备、逆序的清理操作（声明的枚举互逆：demo relay enable）/);

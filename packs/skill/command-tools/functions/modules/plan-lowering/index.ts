@@ -946,7 +946,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
     const isSent = (undo: CleanupSource): boolean => {
       const before = ctx.requiredInverses!(replayed, true), after = ctx.requiredInverses!([...replayed, undo], true), gone = [...before.keys()].filter((ptr) => !after.has(ptr));
       if (isUnread(after.get(undo.ptr))) return true;
-      if (after.has(undo.ptr) || !gone.length || gone.some((ptr) => typeof required?.get(ptr) === 'string')) return false;
+      if (after.has(undo.ptr) || !gone.length || gone.some((ptr) => required?.has(ptr))) return false;
       replayed.push(undo);
       return true;
     };

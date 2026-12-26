@@ -3,6 +3,7 @@
 // Synthetic commands, objects and digests only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { parseRuntimeContract, runtimeDigest, stripAdditions } from './runtime-contract.ts';
 import { editSubjectDoc } from './test-support.ts';
@@ -90,6 +91,20 @@ test('the declaration is a closed @2 addition: pinned by the original source dig
   });
   const closed = parseRuntimeContract(readObjectByRef(extra.objects, extra.subject.contract));
   assert.ok(!closed.ok && closed.problems.some((p) => p.pointer === '/cleanup'), 'clear commands are never declared');
+});
+
+test('rules that stand in two files are pinned by the digests of both, and are not where one of them is not in the table', () => {
+  const files = ['fixture/clear.py', 'fixture/clearing.py'], digests = ['1'.repeat(64), '2'.repeat(64)], both = createHash('sha256').update(files.map((file, n) => `${digests[n]} ${file}\n`).join('')).digest('hex');
+  const read = (sha256: string, known: number) => {
+    const value = editSubjectDoc(fixture(['demo pool add one 10']), 'contract', (doc: Doc) => {
+      doc.cleanup = { source: files.join(' and '), sha256, objects: ['widget-seat'], rules: [{ prefixes: ['demo pool'], line: 9 }] };
+      doc.source_hashes = { ...doc.source_hashes, ...Object.fromEntries(files.slice(0, known).map((file, n) => [file, digests[n]])) };
+      doc.original.contract_sha256 = runtimeDigest(stripAdditions(doc)!); doc.contract_sha256 = runtimeDigest(doc);
+    });
+    const parsed = parseRuntimeContract(readObjectByRef(value.objects, value.subject.contract)) as { ok: boolean; contract?: { cleanup?: { pinned: boolean } } };
+    return parsed.ok ? parsed.contract!.cleanup!.pinned : null;
+  };
+  assert.deepEqual([read(both, 2), read(both, 1), read(SHA, 2)], [true, false, null]);
 });
 
 test('optional clears and order are validated, disclosed when present, and refuse runner-owned save/cleanup steps placed in cleanup:true', () => {
