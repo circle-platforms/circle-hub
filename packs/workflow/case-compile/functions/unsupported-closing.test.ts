@@ -7,7 +7,7 @@ import { caseAnomalyClassification, caseDisposition, CLOSING, closeFailed, close
 
 const STATEMENT = '合成规格书：这个组件不支持健康检查间隔';
 const SAID = 'synthetic device says the interval is not available here';
-const DEVICE = 'APV(config)#widget health interval 10\n' + SAID + '\nAPV(config)#';
+const DEVICE = 'DUT(config)#widget health interval 10\n' + SAID + '\nDUT(config)#';
 const marked = { open_issues: [{ missing: STATEMENT, next_action: '按原样编写', audience: '编写模型', due: '脚本编写之前', specification_unsupported: true, source_ref: 'src:' + 'a'.repeat(64), quote: '合成组件：不支持间隔设置。' }] };
 const outcome = (status: CaseOutcome['status'] = 'failed'): CaseOutcome => ({ autoid: 'c1', status, history: [{ ordinal: 1, run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', job: 'j'.repeat(64), verdict: status === 'failed' ? 'fail' : 'inconc' }] });
 const notes = (over: Partial<Notes['cases'][string]> = {}): Notes => ({ cases: { c1: { judged: '设备明确拒绝这项功能（模型的判断，未经确认）', remedy: '由用户裁定', attribution: 'target_side', evidence: SAID, ...over } } });
@@ -34,7 +34,7 @@ test('without the mark, the cause, the failure or an evidence that stands, the c
   assert.equal(plain(outcome(), notes({ evidence: 'synthetic device says something else' })), undefined);
   assert.equal(plain(outcome('unsettled'), notes()), undefined, 'a case that did not fail');
   assert.equal(plain(outcome(), notes({ defect_candidate: { repro: 'r', expected: 'e', actual: SAID } })), undefined, 'a defect candidate is another claim');
-  assert.equal(plain(outcome(), notes(), ['APV(config)#widget health intervall 10\n                    ^\n' + DEVICE]), undefined, 'a command the device refused with a caret');
+  assert.equal(plain(outcome(), notes(), ['DUT(config)#widget health intervall 10\n                    ^\n' + DEVICE]), undefined, 'a command the device refused with a caret');
 });
 
 test('the delivery uses the session classification and retains the failed verdict', () => {
@@ -61,7 +61,7 @@ test('the case stays a failed case in the verdict, and is classified as the mode
 test('where the analysis quotes the manual and the device and both say so, the case closes as unsupported without a mark of its record, and the report says so as the program that compared both quotes', () => {
   const author = '配置合成间隔 61', manual = '目前，该命令不支持大于 60 的间隔。', said = 'Intervals over 60 are not supported.', reference = `tree:${'a'.repeat(64)}/commands/widget@${'b'.repeat(64)}`;
   const ground = { authored: { c1: [author] }, statements: new Map([[reference, manual]]), unavailable: new Map<string, string>() }, given = (over: Partial<Notes['cases'][string]> = {}) => notes({ remedy: '合成的下一步', evidence: said, author_conflict: { author, manual, reference }, ...over });
-  const closedWith = (by: Notes, texts = ['APV(config)#widget interval 61\n' + said]) => closeFailed([outcome()], by, { c1: 1 }, { c1: texts }, ground).cases[0]!;
+  const closedWith = (by: Notes, texts = ['DUT(config)#widget interval 61\n' + said]) => closeFailed([outcome()], by, { c1: 1 }, { c1: texts }, ground).cases[0]!;
   for (const attribution of ['author_input', 'target_side'] as const) {
     const by = given({ attribution }), closed = closedWith(by);
     assert.deepEqual([closed.closing, closed.unsupported, closed.conflict?.manual, closed.pending], ['unsupported', { statement: manual }, manual, undefined], attribution);
@@ -69,7 +69,7 @@ test('where the analysis quotes the manual and the device and both say so, the c
   }
   // Laid on the plan, or with a quote that is not there, it is none of these.
   assert.notEqual(closedWith(given({ attribution: 'producer_error' })).closing, 'unsupported');
-  assert.notEqual(closedWith(given({ attribution: 'target_side' }), ['APV(config)#widget interval 61\nInterval out of range.']).closing, 'unsupported');
+  assert.notEqual(closedWith(given({ attribution: 'target_side' }), ['DUT(config)#widget interval 61\nInterval out of range.']).closing, 'unsupported');
   // A case that has not run since the compile went on under a newer pack: its state says why it is out, and the delivery has what the device said then.
   const before = given({ attribution: 'target_side', evidence: undefined }), [out] = closeUnrun([{ ...outcome('unrun'), history: [], ran_before: 2, said_before: said }], {}, before, ground, new Set(['c1']), {}, new Set(['c1'])).cases;
   assert.equal(out!.closing, 'unsupported');

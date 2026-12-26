@@ -274,7 +274,7 @@ test('08-7 dual-track answers strip inline provenance tags for members and discl
   assert.ok(!hit.member_text.includes('tree:') && !hit.member_text.includes('src:') && !hit.member_text.includes('· Ref'));
   assert.ok(hit.provenance_refs.length > 0 && hit.text.includes('· Ref '));
 
-  const versionedSource: LookupSource = { ...source, run: { ...source.run, product: 'APV', version: 'v10.2.3' } };
+  const versionedSource: LookupSource = { ...source, run: { ...source.run, product: 'DUT', version: 'v10.2.3' } };
   const miss = lookupCommandQa(versionedSource, { mode: 'param', query: 'orbit becon add' });
   assert.equal(miss.matched, false);
   assert.equal(miss.evidence_status, 'not_in_manual');
@@ -282,10 +282,10 @@ test('08-7 dual-track answers strip inline provenance tags for members and discl
   // The text of the lookup is for the model that runs it; member_text and disclosure_rule are for the person who asked.
   const told = (text: string): string => /^# Disclosure: (.*)$/m.exec(text)![1]!;
   const entries = fixture.rows.filter((r) => String(r.path).startsWith('/manual')).reduce((sum, r) => sum + r.entries.length, 0);
-  assert.ok(miss.disclosure_rule?.includes(`APV v10.2.3 的命令树里没有这条命令，手册正文的 ${entries} 条里也没有这几个词`), miss.disclosure_rule);
+  assert.ok(miss.disclosure_rule?.includes(`DUT v10.2.3 的命令树里没有这条命令，手册正文的 ${entries} 条里也没有这几个词`), miss.disclosure_rule);
   assert.ok(miss.disclosure_rule?.includes('不能凭经验猜测或编造'), miss.disclosure_rule);
   assert.ok(told(miss.text).includes(`none of the ${entries} entries of the manual has them`), miss.text);
-  assert.doesNotMatch(told(miss.text), /[\u3000-\u9fff]/); for (const words of ['APV v10.2.3', '(searched: the command tree (/commands), the manual (/manual)', 'Do not guess']) assert.ok(told(miss.text).includes(words), told(miss.text));
+  assert.doesNotMatch(told(miss.text), /[\u3000-\u9fff]/); for (const words of ['DUT v10.2.3', '(searched: the command tree (/commands), the manual (/manual)', 'Do not guess']) assert.ok(told(miss.text).includes(words), told(miss.text));
   assert.deepEqual(miss.searched_scope.sources.slice(0, 2), ['命令树(/commands)', '命令手册(/manual)']);
   assert.match(told(lookupCommandQa({ ...source, run: { ...source.run, version: undefined } } as LookupSource, { mode: 'param', query: 'orbit becon add' }).text), new RegExp(`the locked version \\(${fixture.root.slice(0, 12)}\\)`));
   assert.match(told(lookupCommandQa(versionedSource, { mode: 'verify', commands: ['nothing of the tree'] }).text), /The text of the manual was not searched/);
