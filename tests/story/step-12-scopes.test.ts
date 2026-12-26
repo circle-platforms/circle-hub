@@ -9,6 +9,7 @@ import { xlsxParser } from '../../packs/skill/workbook-format/functions/xlsx.ts'
 import { COMPILE_SKIP, autoids, standardCases, type Submission } from './support/compile.ts';
 import { all, bed, json } from './support/flow-bed.ts';
 import { runCompileFlow, type FlowRun } from './support/flow.ts';
+import { assertRuns } from './support/runs.ts';
 
 const skip = COMPILE_SKIP;
 const index = (run: FlowRun) => json(join(run.folder, 'compile-scopes', 'index.json'));
@@ -21,8 +22,7 @@ function workbookCases(path: string, ids: readonly string[]): string[] {
 }
 
 interface Part {
-  scope: number;
-  delivery: string;
+  source: { scope: number; delivery: string; file: string };
   file: string;
   sha256: string;
   job: string;
@@ -36,29 +36,26 @@ async function verifyFinal(run: FlowRun, ids: string[], accepted: string[], subm
   assert.equal(schedule.complete, true);
   assert.equal(schedule.final.sha256, sha256Hex(readFileSync(join(directory, 'delivery.json'))));
   assert.deepEqual(receipt.totals, run.result.totals);
-  assert.deepEqual(workbookCases(join(directory, 'case.xlsx'), ids), accepted);
-  assert.deepEqual(receipt.pass_volume.items, accepted);
-  assert.equal(receipt.pass_volume.executed_as_whole, false);
-  const mergedDigest = sha256Hex(readFileSync(join(directory, 'case.xlsx')));
-  assert.equal(receipt.pass_volume.sha256, mergedDigest);
-  assert.ok(!submissions.some(one => one.digest === mergedDigest), '合并文件的摘要没有出现在测试执行请求中');
-  const parts = receipt.pass_volume.composed_of as Part[];
-  assert.deepEqual(parts.flatMap(part => part.items), accepted);
+  // Every workbook of the final delivery is one that ran, byte for byte, as the delivery of its scope has it.
+  const parts = (receipt.pass_volume.workbooks ?? [receipt.pass_volume]) as Part[];
+  assert.deepEqual(parts.flatMap(part => part.items).sort(), [...accepted].sort());
   for (const part of parts) {
-    const original = readFileSync(join(run.folder, part.delivery, part.file));
+    const original = readFileSync(join(run.folder, part.source.delivery, part.source.file));
     const submitted = submissions.find(one => one.digest === part.sha256);
     assert.ok(submitted);
     assert.equal(sha256Hex(original), part.sha256);
     assert.deepEqual(original, submitted.payload);
+    assert.deepEqual(readFileSync(join(directory, part.file)), submitted.payload);
+    assert.deepEqual(workbookCases(join(directory, part.file), ids), part.items);
     assert.deepEqual(submitted.ids, part.items);
     const job = (await bed.jobs(part.run)).find(one => one.job === part.job);
     assert.ok(job);
     assert.equal(job.ended, 'done');
     assert.ok(job.rows?.length);
-    assert.ok(job.rows.every(row => row.verdict === 'pass'), '每份合成 Excel 所引用的作业都通过了');
+    assert.ok(job.rows.every(row => row.verdict === 'pass'), '每份 Excel 的作业都通过了');
   }
   assert.deepEqual(schedule.scopes.map((row: { cases: string[] }) => row.cases).flat(), ids);
-  assert.deepEqual(readdirSync(directory).filter(name => name.endsWith('.xlsx')).sort(), accepted.length === ids.length ? ['case.xlsx'] : ['case.xlsx', 'unsuccessful_cases.xlsx']);
+  assert.deepEqual(readdirSync(directory).filter(name => name.endsWith('.xlsx')).sort(), [...parts.map(part => part.file), ...(accepted.length === ids.length ? [] : ['unsuccessful_cases.xlsx'])].sort());
   assert.deepEqual(await bed.held(), []);
 }
 
@@ -139,11 +136,14 @@ test('S12 最终交付前中断，已执行的 Excel 被改动时拒绝交付，
   await verifyFinal(resumed, ids, ids, first.sent);
 });
 
-test('S12 一个编译范围内部有两个批次，最终交付包含三个执行过的 Excel 的证据', { skip, timeout: 1_500_000 }, async () => {
+test('S12 一个编译范围内部有两个批次：这个范围的用例再合成一份执行，最终交付是两个范围各自执行过的 Excel', { skip, timeout: 1_500_000 }, async () => {
   const ids = autoids(28), cases = standardCases(ids);
   const run = await runCompileFlow(bed, { cases, width: 26, legacyScopes: true });
-  assert.deepEqual([run.result.status, run.result.totals, run.submissions], ['done', all(28), [24, 2, 2]]);
+  assert.deepEqual([run.result.status, run.result.totals], ['done', all(28)]);
   assert.deepEqual(index(run).scopes.map((row: { cases: string[] }) => row.cases), [ids.slice(0, 26), ids.slice(26)]);
+  // The first scope is done before the second begins, which is one batch and runs once.
+  assertRuns(run.runs.slice(0, -1), { batches: [ids.slice(0, 24), ids.slice(24, 26)], delivered: ids.slice(0, 26) });
+  assert.deepEqual(run.runs.at(-1), { ids: ids.slice(26), failed: [] });
   await verifyFinal(run, ids, ids, run.sent);
-  assert.equal(json(join(finalDir(run), 'delivery.json')).pass_volume.composed_of.length, 3);
+  assert.equal(json(join(finalDir(run), 'delivery.json')).pass_volume.workbooks.length, 2);
 });

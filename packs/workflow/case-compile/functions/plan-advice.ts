@@ -1,63 +1,47 @@
 import { blockPointer } from './blocks.ts';
 import { namesIn } from './length-literals.ts';
 import type { PlanSlots } from './slots.ts';
-import { commandWords } from './sibling-reference.ts';
 import { isRecord } from './text.ts';
 
 export interface PlanAdviceInput {
   device: readonly string[];
-  other: readonly string[];
-  has: (path: string) => boolean;
-  pairs: ReadonlyArray<readonly [string, string]>;
+  /** What the host steps say, each with the addresses the host that runs it has itself: binding one of them reaches nothing of the device. */
+  other: ReadonlyArray<string | { text: string; own: readonly string[] }>;
   siblings?: ReadonlyArray<{ path: string; device: readonly string[] }>;
 }
 
 const IPV4 = /(?<![0-9A-Za-z.:])(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}(?![0-9A-Za-z]|\.[0-9])/g;
 const IPV6 = /(?<![0-9A-Za-z.:])(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}(?![0-9A-Za-z:])|(?<![0-9A-Za-z.:])(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?(?![0-9A-Za-z:])/g;
+/** What an address and the slice of a script, data[1::2], can both look like: one group at most on each side of the colons. */
+const SHORT = /^[0-9A-Fa-f]*::[0-9A-Fa-f]*$/;
+/** Whether the text at `at` stands in an index: in a bracket right behind a name, a call, a string or another index, with no quote opened in it. The bracket of an address, "[::2]:80" or http://[::2]/, stands behind something else. */
+function inIndex(text: string, at: number): boolean {
+  for (let i = at - 1, depth = 0; i >= 0; i--) {
+    const ch = text[i]!, before = text[i - 1] ?? '';
+    if (ch === ']') depth++;
+    else if (ch === '[' && depth > 0) depth--;
+    // A quote that closes a string is the second of its kind in the line, or the fourth.
+    else if (ch === '[') return /[\w)\]]/.test(before) || /['"]/.test(before) && text.slice(text.lastIndexOf('\n', i) + 1, i).split(before).length % 2 === 1;
+    else if (depth === 0 && /['"`\n]/.test(ch)) return false;
+  }
+  return false;
+}
 export function addressesOf(text: string): string[] {
-  const found = [...(text.match(IPV4) ?? []), ...(text.match(IPV6) ?? []).filter((value) => value.length > 2)].map((value) => value.toLowerCase());
-  return [...new Set(found)];
+  const six = [...text.matchAll(IPV6)].filter(({ 0: value, index }) => value.length > 2 && !(SHORT.test(value) && inIndex(text, index))).map(([value]) => value);
+  return [...new Set([...(text.match(IPV4) ?? []), ...six].map((value) => value.toLowerCase()))];
 }
 
-const pathOf = (words: readonly string[]): string => '/commands/' + words.map(encodeURIComponent).join('/');
+/** What a host calls itself: every address it has, and the loopback. */
+const OWN_HOST = /^(?:0\.0\.0\.0|127\.\d+\.\d+\.\d+|::1?|(?:0+:){7}0*[01])$/;
 
-function switchesOf(words: readonly string[], input: PlanAdviceInput): Array<{ prefix: string[]; pair: readonly [string, string] }> {
-  const found: Array<{ prefix: string[]; pair: readonly [string, string] }> = [];
-  for (let length = 1; length < words.length; length++) {
-    const prefix = words.slice(0, length);
-    for (const pair of input.pairs) if (input.has(pathOf([...prefix, pair[0]])) && input.has(pathOf([...prefix, pair[1]]))) found.push({ prefix, pair });
-  }
-  return found;
-}
-
-const HOST_PTY_WRAP_CHARS = 56;
-
+/** The addresses in host commands, files and scripts that no device command of the plan holds, each once. Whether the host goes to one is not known: it may stand in a file as data. */
 export function planAdvice(input: PlanAdviceInput): string[] {
-  const advice: string[] = [], said = new Set<string>();
-  const device = input.device.map((line) => ({ line, words: commandWords(line), addresses: new Set(addressesOf(line)) }));
-  const isSet = (prefix: readonly string[], pair: readonly [string, string]) => device.some((row) => row.words.length === prefix.length + 1 && prefix.every((word, index) => row.words[index] === word) && pair.includes(row.words[prefix.length]));
-  const say = (key: string, text: string) => { if (!said.has(key)) { said.add(key); advice.push(text); } };
-  for (const text of input.other) for (const address of addressesOf(text)) {
-    const configured = device.filter((row) => row.addresses.has(address));
-    if (configured.length === 0) {
-      const elsewhere = (input.siblings ?? []).filter((sibling) => sibling.device.some((line) => addressesOf(line).includes(address))).slice(0, 2);
-      say('address ' + address, `Host command accesses ${address}, which does not appear in any device command of this plan; devices are reset before each case${elsewhere.length ? `. Ready plans in this compile containing ${address}: ${elsewhere.map((sibling) => sibling.path).join(', ')}` : ''}.`);
-      continue;
-    }
-    for (const row of configured) for (const { prefix, pair } of switchesOf(row.words, input)) {
-      if (isSet(prefix, pair)) continue;
-      const name = prefix.join(' ');
-      say('switch ' + name, `Host command accesses ${address} (configured by "${row.words.join(' ')}"); this plan runs neither "${name} ${pair[0]}" nor "${name} ${pair[1]}" (toggle pair for "${name}" in the command tree). Devices are reset before each case.`);
-    }
-  }
-  const longHost = input.other
-    .map((text) => text.trim())
-    .filter((trimmed) => trimmed.length >= HOST_PTY_WRAP_CHARS && !trimmed.includes('\n') && !/\bbase64\s+-d\b/.test(trimmed));
-  if (longHost.length > 0) {
-    say(
-      'host-pty-length',
-      `主机命令有 ${longHost.length} 条长度达到或超过 ${HOST_PTY_WRAP_CHARS} 字符（最长 ${Math.max(...longHost.map((line) => line.length))} 字符）；80 列 Linux 伪终端加上约 24 字符提示符后会折行重绘提示符，可能让步骤输出错位一行，可删去冗余默认参数（如 dig 的“+time=5 +tries=1”）把单条命令缩短到 ${HOST_PTY_WRAP_CHARS} 字符以内`,
-    );
+  const advice: string[] = [], said = new Set<string>(), configured = new Set(input.device.flatMap(addressesOf));
+  for (const entry of input.other) for (const address of addressesOf(typeof entry === 'string' ? entry : entry.text)) {
+    if (OWN_HOST.test(address) || typeof entry !== 'string' && entry.own.includes(address) || configured.has(address) || said.has(address)) continue;
+    said.add(address);
+    const elsewhere = (input.siblings ?? []).filter((sibling) => sibling.device.some((line) => addressesOf(line).includes(address))).slice(0, 2);
+    advice.push(`${address} stands in a host command, a file or a script of this plan and in none of its device commands; a device does not keep the addresses that another case gave it${elsewhere.length ? `. Ready plans in this compile containing ${address}: ${elsewhere.map((sibling) => sibling.path).join(', ')}` : ''}.`);
   }
   return advice;
 }

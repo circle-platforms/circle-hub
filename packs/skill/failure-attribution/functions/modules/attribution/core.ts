@@ -34,18 +34,21 @@ export const ATTRIBUTION_TO_IEEE1044 = {
 export const anomalyCodeForAttribution = (code: Attribution): Ieee1044AnomalyCode => ATTRIBUTION_TO_IEEE1044[code];
 export const LOG_STAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\s+/;
 // The prompt a typed line begins with, read by its shape and not by any name: a host name, or a bracketed group (a build may
-// write the device's role beside the name, "[name:Standalone Mode]"), then an optional mode in parentheses, then "#" or ">".
-// A reply line that merely holds a "#" (a transfer tool's "(#0)") is no typed line: it does not begin with either form.
-export const LEADING_PROMPT = /^((?:\[[^\]\r\n]{1,48}\]|[A-Za-z][A-Za-z0-9_.-]{0,20})(?:\([A-Za-z0-9_\- ]+\))?[#>])/;
+// write the device's role beside the name, "[name:Standalone Mode]"), then an optional mode in parentheses, then "#" or ">";
+// or what a Linux host shows of itself, "root@name:/directory#". The directory may be a word the gateway put there, "<user-home>".
+// A reply line that merely holds a "#" (a transfer tool's "(#0)") is no typed line: it does not begin with any of these forms.
+export const LEADING_PROMPT = /^((?:\[[^\]\r\n]{1,48}\]|[A-Za-z][A-Za-z0-9_.-]{0,20})(?:\([A-Za-z0-9_\- ]+\))?[#>]|[a-z_][a-z0-9_-]{0,31}@[A-Za-z0-9][A-Za-z0-9_.-]{0,62}:[^#\r\n]{0,120}#)/;
 
 export interface RowAudit { where: string; line: string }
 export interface RunnerAbort { step: number | null }
 export interface LongName { chars: number; in: 'command' | 'reply'; head: string; tail: string; final_dot?: true }
 export interface SyntaxRejection { command: string; token?: string; prompt?: string; names?: LongName[] }
 export interface ExecutionRefusal { command: string; prompt: string; reply: string[]; echo_cut?: true; names?: LongName[] }
-export interface DefectCandidate { repro: string; expected: string; actual: string }
+/** `in_force`: what the device printed that shows that the function under test took effect in this run; null where the analysis names nothing of the kind. An analysis made before it was asked for has no such field. */
+export interface DefectCandidate { repro: string; expected: string; actual: string; in_force?: string | null }
 export interface AuthorConflict { author: string; manual: string; reference: string }
-export interface CaseNote { attribution?: Attribution; absent?: true; judged: string; remedy: string; cause?: string; round?: number; evidence?: string; defect_candidate?: DefectCandidate; author_conflict?: AuthorConflict }
+/** `root_cause`: the one sentence the reports show of the case. `cause`: how the device answered, for whoever writes the next plan. */
+export interface CaseNote { attribution?: Attribution; absent?: true; judged: string; remedy: string; cause?: string; root_cause?: string; round?: number; evidence?: string; defect_candidate?: DefectCandidate; author_conflict?: AuthorConflict }
 export interface Notes { round?: number; batch?: string; cases: Record<string, CaseNote> }
 export interface ConflictGround { authored: Readonly<Record<string, readonly string[]>>; statements: ReadonlyMap<string, string>; unavailable?: ReadonlyMap<string, string> }
 export type AttributionAudience = 'model' | 'user';
@@ -85,6 +88,29 @@ export const quoteMatches = (fragment: string, quote: string): boolean =>
   typeof fragment === 'string' && typeof quote === 'string' && quote.isWellFormed() && /[^\p{White_Space}]/u.test(quote) && fragment.includes(quote);
 
 export const deviceQuoteMatches = (fragment: string, quote: string): boolean => quoteMatches(quoteText(fragment), quoteText(quote));
+
+/**
+ * The reference a conflict names: that of an entry of the manual, or that of a specification, which is the digest of its bytes. The material prints an entry with its file, its line
+ * and its source around the reference, and the whole of that line is often handed back: of 199 real claims 109 had such words with them. Where the words hold one reference, that is the one.
+ */
+const TREE_REFERENCE = /tree:\S+?@[0-9a-f]{64}/g, SPECIFICATION_REFERENCE = /src:[0-9a-f]{64}(?![0-9a-f])/g;
+export function conflictReference(words: string): string {
+  const named = new Set(words.match(TREE_REFERENCE) ?? words.match(SPECIFICATION_REFERENCE) ?? []);
+  return named.size === 1 ? [...named][0]! : words;
+}
+/** Whether the second quote of a conflict is of a specification and not of the manual. */
+export const quotesSpecification = (reference: string): boolean => /^src:[0-9a-f]{64}$/.test(reference);
+
+/**
+ * Whether a sentence of the manual speaks of "this command" without anything that says which one. An entry on the node of a command (/commands/<words>)
+ * is that command's; a paragraph of a chapter may stand under any of the commands the chapter describes, and one quoted for another
+ * command had a case left out that the manual does not speak of (2026-12-22). What a passage of a specification speaks of is told by its place in the file.
+ */
+const THIS_COMMAND = /[该此本]命令/, NAMED_COMMAND = /[“"「*`][A-Za-z][^”"」*`]*[”"」*`]/;
+export function commandLeftUnnamed(reference: string, statement: string, quote: string): boolean {
+  if (/^tree:[0-9a-f]{64}\/commands\//.test(reference) || quotesSpecification(reference) || !THIS_COMMAND.test(quote)) return false;
+  return !NAMED_COMMAND.test(statement.slice(0, statement.search(THIS_COMMAND)));
+}
 
 export const tokensOf = (text: string): Array<{ token: string; index: number }> =>
   [...text.matchAll(TOKEN)].map((m) => ({ token: m[0], index: m.index! }));
@@ -261,7 +287,7 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
     }
     return said.trim();
   };
-  // The cause is shown on one line: a line break in it is written as a space. It is not held to 200 characters and one line any more:
+  // Either cause is kept on one line: a line break in it is written as a space. It is not held to 200 characters and one line any more:
   // a conclusion was refused for a longer sentence, and the whole analysis was made again for it (2026-12-16: seven of the first 21).
   // The length every field of a note may have applies to it as to the others.
   const oneLine = (v: unknown, where: string): string => readText(v, where).replace(/\s*\n\s*/g, ' ');
@@ -279,10 +305,10 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
   for (const autoid of undelivered) {
     const note = rawCases[autoid];
     if (note === undefined) { cases[autoid] = { judged: '尚未提供模型说明', remedy: '尚未提供模型建议', absent: true }; continue; }
-    if (!isRecord(note) || Object.keys(note).some((k) => !['judged', 'remedy', 'cause', 'round', 'evidence', 'defect_candidate', 'author_conflict', 'attribution'].includes(k))) {
+    if (!isRecord(note) || Object.keys(note).some((k) => !['judged', 'remedy', 'cause', 'root_cause', 'round', 'evidence', 'defect_candidate', 'author_conflict', 'attribution'].includes(k))) {
       fail(
         'invalid_parameters',
-        model ? `cases.${autoid} only allows keys: judged, remedy, cause, round, evidence, defect_candidate, author_conflict, attribution` : `用例 ${autoid} 的说明请只写结论、下一步、可选的一句话原因 cause、可选轮次 round、设备输出，以及判断设备问题或测试用例问题所需的原文`,
+        model ? `cases.${autoid} only allows keys: judged, remedy, cause, root_cause, round, evidence, defect_candidate, author_conflict, attribution` : `用例 ${autoid} 的说明请只写结论、下一步、可选的一句话原因 cause、可选的根本原因 root_cause、可选轮次 round、设备输出，以及判断设备问题或测试用例问题所需的原文`,
         nextHint,
       );
     }
@@ -291,23 +317,23 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
       fail(
         'invalid_parameters',
         model
-          ? `cases.${autoid}.attribution received "${String(note.attribution).slice(0, 40)}"; allowed codes: ${ATTRIBUTION.map((code) => `${code} (${labelOf('attribution', code)})`).join(', ')}`
+          ? `cases.${autoid}.attribution received "${String(note.attribution).slice(0, 40)}"; allowed codes: ${ATTRIBUTION.join(', ')}`
           : `用例 ${autoid} 的 attribution 收到“${String(note.attribution).slice(0, 40)}”，不是已登记的原因代码；可用的代码：${ATTRIBUTION.map((code) => `${code}（${labelOf('attribution', code)}）`).join('、')}`,
         model ? 'Set attribution to one of the allowed codes above, or omit it if uncertain' : '把 attribution 改成上面的一个代码后重新提交；拿不准时不写这一项',
       );
     }
     const candidate = note.defect_candidate, conflict = note.author_conflict;
-    if (candidate !== undefined && (!isRecord(candidate) || Object.keys(candidate).sort().join() !== 'actual,expected,repro')) {
+    if (candidate !== undefined && (!isRecord(candidate) || Object.keys(candidate).filter((key) => key !== 'in_force').sort().join() !== 'actual,expected,repro')) {
       fail(
         'invalid_parameters',
-        model ? `cases.${autoid}.defect_candidate must contain exactly: repro, expected, actual` : `用例 ${autoid} 判断设备的问题时，请只写复现步骤、测试用例预期结果原句和设备输出三项`,
+        model ? `cases.${autoid}.defect_candidate must contain exactly: repro, expected, actual, and in_force where it is known` : `用例 ${autoid} 判断设备的问题时，请只写复现步骤、测试用例预期结果原句和设备输出三项，有的话再写证明功能起了作用的设备输出`,
         nextHint,
       );
     }
     if (conflict !== undefined && (!isRecord(conflict) || Object.keys(conflict).sort().join() !== 'author,manual,reference')) {
       fail(
         'invalid_parameters',
-        model ? `cases.${autoid}.author_conflict must contain exactly: author, manual, reference` : `用例 ${autoid} 判断测试用例的问题时，请只写测试用例原句、手册原话和对应的手册三项`,
+        model ? `cases.${autoid}.author_conflict must contain exactly: author, manual, reference` : `用例 ${autoid} 判断测试用例的问题时，请只写测试用例原句、手册或规格书的原话和它的引用三项`,
         nextHint,
       );
     }
@@ -323,10 +349,11 @@ export function readNotes(value: unknown, undelivered: string[], opts: ReadNotes
       remedy: readText(note.remedy, model ? `cases.${autoid}.remedy` : `用例 ${autoid} 的下一步`),
       ...(isAttribution(note.attribution) ? { attribution: note.attribution } : {}),
       ...(note.cause === undefined ? {} : { cause: oneLine(note.cause, model ? `cases.${autoid}.cause` : `用例 ${autoid} 的一句话原因`) }),
+      ...(note.root_cause === undefined ? {} : { root_cause: oneLine(note.root_cause, model ? `cases.${autoid}.root_cause` : `用例 ${autoid} 的根本原因`) }),
       ...(note.round === undefined ? {} : { round: parseRound(note.round, model ? `cases.${autoid}` : `用例 ${autoid}`) }),
       ...(note.evidence === undefined ? {} : { evidence: readText(note.evidence, model ? `cases.${autoid}.evidence` : `用例 ${autoid} 的设备输出`, true) }),
-      ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, model ? `cases.${autoid}.defect_candidate.repro` : `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, model ? `cases.${autoid}.defect_candidate.expected` : `用例 ${autoid} 的预期结果原句`), actual: readText(candidate.actual, model ? `cases.${autoid}.defect_candidate.actual` : `用例 ${autoid} 的设备输出`, true) } } : {}),
-      ...(isRecord(conflict) ? { author_conflict: { author: readText(conflict.author, model ? `cases.${autoid}.author_conflict.author` : `用例 ${autoid} 的测试用例原句`), manual: readText(conflict.manual, model ? `cases.${autoid}.author_conflict.manual` : `用例 ${autoid} 的手册原话`), reference: readText(conflict.reference, model ? `cases.${autoid}.author_conflict.reference` : `用例 ${autoid} 对应的手册`) } } : {}),
+      ...(isRecord(candidate) ? { defect_candidate: { repro: readText(candidate.repro, model ? `cases.${autoid}.defect_candidate.repro` : `用例 ${autoid} 的复现步骤`), expected: readText(candidate.expected, model ? `cases.${autoid}.defect_candidate.expected` : `用例 ${autoid} 的预期结果原句`), actual: readText(candidate.actual, model ? `cases.${autoid}.defect_candidate.actual` : `用例 ${autoid} 的设备输出`, true), ...(candidate.in_force === undefined ? {} : { in_force: candidate.in_force === null ? null : readText(candidate.in_force, model ? `cases.${autoid}.defect_candidate.in_force` : `用例 ${autoid} 证明功能起了作用的设备输出`, true) }) } } : {}),
+      ...(isRecord(conflict) ? { author_conflict: { author: readText(conflict.author, model ? `cases.${autoid}.author_conflict.author` : `用例 ${autoid} 的测试用例原句`), manual: readText(conflict.manual, model ? `cases.${autoid}.author_conflict.manual` : `用例 ${autoid} 的手册原话`), reference: conflictReference(readText(conflict.reference, model ? `cases.${autoid}.author_conflict.reference` : `用例 ${autoid} 对应的手册`)) } } : {}),
     };
   }
   return {
@@ -358,16 +385,18 @@ export function evidenceProblems(notes: Notes, deviceTexts: Record<string, strin
 export interface ConflictOptions { sourceHint?: string; manualHint?: string }
 
 export function authorConflictProblems(autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, opts: ConflictOptions = {}): string[] {
-  const plain = (t: string) => t.replace(/\r/g, ''), wrong: string[] = [];
+  const plain = (t: string) => t.replace(/\r/g, ''), wrong: string[] = [], specification = quotesSpecification(conflict.reference), source = specification ? '规格书' : '手册';
   if (plain(conflict.author).length < CONFLICT_MIN_QUOTE || plain(conflict.manual).length < CONFLICT_MIN_QUOTE) {
-    wrong.push(`测试用例原句和手册原话各要逐字引用一整句，至少 ${CONFLICT_MIN_QUOTE} 个字，几个字指不出用例要的是什么、手册排除的是什么`);
+    wrong.push(`测试用例原句和${source}原话各要逐字引用一整句，至少 ${CONFLICT_MIN_QUOTE} 个字，几个字指不出用例要的是什么、${source}排除的是什么`);
   } else {
     const words = ground?.authored[autoid];
     if (!words?.length) wrong.push(`这条测试用例的原文取不到，请补齐${opts.sourceHint ?? '引用或来源时的测试用例'}`);
     else if (!words.some((line) => quoteMatches(plain(line), plain(conflict.author)))) wrong.push('测试用例引文不是标题、步骤或预期结果的原句');
     const statement = ground?.statements.get(conflict.reference);
-    if (statement === undefined) wrong.push(ground?.unavailable?.get(conflict.reference) ?? `所选手册不属于${opts.manualHint ?? '本次检查时使用的手册和命令树'}，请使用同一构建的手册和命令树`);
-    else if (!quoteMatches(plain(statement), plain(conflict.manual))) wrong.push('手册引文不是所选手册的原话');
+    if (statement === undefined && !specification && conflict.reference.match(TREE_REFERENCE)?.join() !== conflict.reference) wrong.push('手册引用一栏写的不是单独一条手册引用');
+    else if (statement === undefined) wrong.push(ground?.unavailable?.get(conflict.reference) ?? (specification ? '所选规格书不在绑定的规格书里' : `所选手册不属于${opts.manualHint ?? '本次检查时使用的手册和命令树'}，请使用同一构建的手册和命令树`));
+    else if (!quoteMatches(plain(statement), plain(conflict.manual))) wrong.push(`${source}引文不是所选${source}的原话`);
+    else if (commandLeftUnnamed(conflict.reference, plain(statement), plain(conflict.manual))) wrong.push('手册这一段只写“该命令”，没有写明是哪条命令，不能确定它说的是这条测试用例用的命令');
   }
   return wrong.length ? [`用例 ${autoid} 拟判测试用例的问题，但${wrong.join('；')}，该冲突声明未通过逐字检查`] : [];
 }

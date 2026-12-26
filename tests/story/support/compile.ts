@@ -455,12 +455,13 @@ export type StopPoint = 'merging' | 'waiting';
 
 /** What the compile's stop command tells, as its own JSON line has it (every part may be absent in a commit that does not tell it). */
 export interface StopAnswer {
-  message?: string;
   stopped_at_step?: string;
   active_remote_jobs?: Array<{ run: string; job: string; items: string[] }>;
   active_remote_jobs_unknown?: boolean;
   environment_released?: boolean;
   booking?: { run: string; state: string; reason?: string } | null;
+  /** What becomes of the bookings, a sentence for people each. */
+  lines?: string[];
 }
 
 export interface Stopped extends ToolRun {
@@ -554,6 +555,8 @@ export interface CompileBed {
   openByTool(options: { cases: CaseSpec[]; booking: string; as?: TestUser; spec?: unknown; /** A work folder that held a compile before; a new one is made when none is given. */ folder?: string; /** Names no build, as a member who says only "compile this" does: the tool finds it out. */ noBuild?: boolean }): Promise<OpenedByTool>;
   /** The specification as the manual store serves it from now on (the original text when none is given). */
   rewriteSpec(body?: string): void;
+  /** The administrator registers the rules of the bed's executor anew, as after a release of it: `release` is the digest that the rules name as their source, `facts` what they say that the executor does by itself. */
+  newRules(release: string, facts?: string[]): Promise<void>;
   /**
    * The command tree of the product's build gets a newer revision on the build site (one more command, nothing a case uses) and the
    * administrator's sync reads it: the build has another knowledge root from now on. Gives the root before and the root after.
@@ -577,23 +580,11 @@ export interface CompileBed {
   close(): Promise<void>;
 }
 
-/** The part of a delivery report that is about one original case (its heading to the next heading). */
-export function caseSection(report: string, autoid: string): string {
-  const at = report.indexOf('### 测试用例 ' + autoid);
-  if (at < 0) return '';
-  const next = report.slice(at + 4).search(/\n#{2,3} /);
-  return report.slice(at, next < 0 ? report.length : at + 4 + next);
-}
-
-/** The part of a delivery report that speaks about the whole batch: what comes before the first section of a single case. */
-export function batchPart(report: string): string {
-  const at = report.indexOf('\n## ');
-  return at < 0 ? report : report.slice(0, at);
-}
-
-/** The sections of a delivery report (each from its heading to the next heading) that hold all of these texts. */
-export function sectionsHolding(report: string, texts: readonly string[]): string[] {
-  return report.split(/\n(?=#{1,3} )/).filter((section) => texts.every((text) => section.includes(text)));
+/** The sentence a delivery report has for a case that did not pass, without the brackets behind it that say whose word its end is: the third cell of its row. Empty where the report has no row for it. */
+export function caseCause(report: string, autoid: string): string {
+  const lines = report.split('\n'), row = lines.find((line) => line.startsWith(`| ${autoid} | `)), own = lines.findIndex((line) => line.startsWith(`### ${autoid} `)), why = '- 原因：';
+  // A defect of the device has a part of the report to itself.
+  return (row !== undefined ? row.slice(0, -2).split(' | ')[2]! : own < 0 ? '' : lines.slice(own).find((line) => line.startsWith(why))!.slice(why.length)).replace(/（(?:由您认定是设备缺陷|这个结论是手工写入编译记录的|没有经过人工确认)）$/, '');
 }
 
 /** The last line of a printout that is a JSON object, read; null when there is none. */
@@ -1146,6 +1137,13 @@ async function buildBed(options: BedOptions): Promise<CompileBed> {
         return { ...ran, folder, record: written === null ? null : (JSON.parse(written) as OpenedByTool['record']) };
       },
       rewriteSpec(body) { specFiles[SPEC_PAGE.path] = body ?? SPEC_PAGE.body; },
+      async newRules(release, facts) {
+        const rules = structuredClone(contractDoc);
+        rules.effects.effect_0.source = rules.effects.effect_0.source.replace(/[0-9a-f]{64}/, release);
+        if (facts !== undefined) Object.assign(rules.runtime, { block_model: { facts } });
+        rules.contract_sha256 = runtimeDigest(rules);
+        await hub.hub.docs.put(admin.principal, 'runner-contract', bytes(rules), { fileName: 'runner-contract.json' });
+      },
       async newerReference() {
         const before = await rootNow();
         revisions += 1;

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fidelityBrief } from '../functions/fidelity.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { main, priorRejectionsBeside } from './check-plan.ts';
 
 async function runCli(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -25,6 +26,14 @@ async function runCli(argv: string[]): Promise<{ code: number; stdout: string; s
     process.stdout.write = stdoutWrite;
     process.stderr.write = stderrWrite;
   }
+}
+
+/** What a writer reads of a file that is refused: each problem of the report and the line on stderr. */
+function assertRefusedInEnglish(res: { code: number; stdout: string; stderr: string }): void {
+  assert.equal(res.code, 1);
+  const problems: Array<{ code: string; message: string }> = res.stdout.trim() ? JSON.parse(res.stdout).problems : [];
+  for (const problem of problems) { assertEnglish(problem.message, problem.code); assert.ok(!('english' in problem), 'the text comes once'); }
+  assertEnglish(res.stderr, 'stderr');
 }
 
 function flatPlan(item = 'doc:case-1', args: string[] = ['widget health interval {{name:12|p_|_s}}']) {
@@ -136,26 +145,26 @@ test('skipped plans pass while broken UTF-8, invalid JSON, bad placeholders, and
     await writeFile(badUtf8, Buffer.from([0xff, 0xfe, 0x00]));
     const utf8Res = await runCli(['--file', badUtf8]);
     assert.equal(utf8Res.code, 1);
-    assert.match(utf8Res.stderr, /^参数无效：/);
+    assert.match(utf8Res.stderr, /^Invalid parameters: utf8\.json is not valid UTF-8\. /);
 
     const badJson = join(dir, 'broken.json');
     await writeFile(badJson, '{"item": ');
     const jsonRes = await runCli(['--file', badJson]);
     assert.equal(jsonRes.code, 1);
-    assert.match(jsonRes.stderr, /^参数无效：/);
+    assert.match(jsonRes.stderr, /^Invalid parameters: broken\.json is not valid JSON: /);
 
     const badPh = join(dir, 'bad-placeholder.json');
     await writeFile(badPh, JSON.stringify(flatPlan('doc:ph', ['widget host {{domain:5000}}'])));
     const phRes = await runCli(['--file', badPh]);
     assert.equal(phRes.code, 1);
     assert.equal(JSON.parse(phRes.stdout).ok, false);
-    assert.match(phRes.stderr, /^参数无效：/);
+    assert.match(phRes.stderr, /^Invalid parameters: /);
 
     const syntaxPh = join(dir, 'syntax-placeholder.json');
     await writeFile(syntaxPh, JSON.stringify(flatPlan('doc:ph2', ['widget host {{domain:abc}}'])));
     const syntaxPhRes = await runCli(['--file', syntaxPh]);
     assert.equal(syntaxPhRes.code, 1);
-    assert.match(syntaxPhRes.stderr, /^参数无效：/);
+    assert.match(syntaxPhRes.stderr, /^Invalid parameters: /);
 
     const badHandling = join(dir, 'bad-handling.json');
     await writeFile(badHandling, JSON.stringify({ item: 'doc:bad-h', handling: 'unknown_mode' }));
@@ -164,7 +173,7 @@ test('skipped plans pass while broken UTF-8, invalid JSON, bad placeholders, and
     const handlingOut = JSON.parse(handlingRes.stdout);
     assert.equal(handlingOut.ok, false);
     assert.ok(handlingOut.problems.some((p: { pointer: string; message: string }) => p.pointer === '/handling' && p.message.includes('handled or skipped')));
-    assert.match(handlingRes.stderr, /^参数无效：/);
+    assert.match(handlingRes.stderr, /^Invalid parameters: /);
 
     const badSlots = join(dir, 'bad-slots.json');
     const broken = flatPlan('doc:bad');
@@ -175,20 +184,21 @@ test('skipped plans pass while broken UTF-8, invalid JSON, bad placeholders, and
     const slotOut = JSON.parse(slotRes.stdout);
     assert.equal(slotOut.ok, false);
     assert.ok(slotOut.problems.some((p: { pointer: string }) => p.pointer.includes('extra_key')));
-    assert.match(slotRes.stderr, /^参数无效：/);
+    assert.match(slotRes.stderr, /^Invalid parameters: /);
+    for (const refused of [utf8Res, jsonRes, phRes, syntaxPhRes, handlingRes, slotRes]) assertRefusedInEnglish(refused);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test('directory mode checks every plan file and catches duplicates with 已被占用', async () => {
+test('directory mode checks every plan file and catches duplicates as occupied', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'cc-check-dir-'));
   try {
     const emptyDir = join(dir, 'empty');
     await mkdir(emptyDir);
     const emptyRes = await runCli(['--file', emptyDir]);
     assert.equal(emptyRes.code, 1);
-    assert.match(emptyRes.stderr, /^不存在：/);
+    assert.match(emptyRes.stderr, /^Not found: /);
 
     const okDir = join(dir, 'ok-plans');
     await mkdir(okDir);
@@ -209,7 +219,7 @@ test('directory mode checks every plan file and catches duplicates with 已被�
     await writeDownload(runDir, frozenRun({ groups: [cg.group], sources: cg.sources, items: [{ id: 'doc:dup', label: '合成', location: QUOTE.reference, fields: {} }], root: COMMAND_CATALOG.root, command_policy: COMMAND_CATALOG.policy }), COMMAND_CATALOG as never, cg.objects);
     const dupRes = await runCli(['--file', dupDir, '--run', runDir]);
     assert.equal(dupRes.code, 1);
-    assert.match(dupRes.stderr, /^已被占用：/);
+    assert.match(dupRes.stderr, /^Occupied: /);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -260,6 +270,9 @@ test('verdict mode checks .verdict.json standalone and against --brief for fidel
     const extraRes = await runCli(['--file', extraPath, '--brief', briefPath]);
     assert.equal(extraRes.code, 1);
     assert.equal(JSON.parse(extraRes.stdout).problems[0].code, 'fidelity_shape');
+    // The auditor runs this check on its own verdict and reads the refusal in English, once.
+    assertEnglish(JSON.parse(extraRes.stdout).problems[0].message); assertEnglish(extraRes.stderr);
+    assert.deepEqual(Object.keys(JSON.parse(extraRes.stdout).problems[0]).sort(), ['code', 'message', 'pointer']);
 
     const unboundPath = join(dir, 'unbound.verdict.json');
     await writeFile(
@@ -289,8 +302,13 @@ test('verdict mode checks .verdict.json standalone and against --brief for fidel
       }),
     );
     const changedRes = await runCli(['--file', changedPath, '--brief', briefPath]);
-    assert.equal(changedRes.code, 1);
-    assert.equal(JSON.parse(changedRes.stdout).problems[0].code, 'scenario_changed');
+    const said = JSON.parse(changedRes.stdout);
+    assert.deepEqual([changedRes.code, said.ok, said.problems, changedRes.stderr], [0, true, [], ''], 'an auditor that says "changed" in a complete file is not told that its file failed');
+    assertEnglish(said.result);
+    assert.match(said.result, /verdict on 1 sends the plan back/);
+    await writeFile(changedPath, JSON.stringify({ ...validVerdict, steps: [{ n: '1', verdict: 'changed', step_indices: [1] }, validVerdict.steps[1]] }));
+    const incomplete = await runCli(['--file', changedPath, '--brief', briefPath]);
+    assert.deepEqual([incomplete.code, JSON.parse(incomplete.stdout).ok], [1, false], 'a verdict without its rationale is not complete');
 
     const withPlumbMetaPath = join(dir, 'with-meta.verdict.json');
     await writeFile(withPlumbMetaPath, JSON.stringify({
@@ -319,7 +337,8 @@ test('invalid CLI invocations fail with closed category format and never leak to
     ]) {
       const res = await runCli(argv);
       assert.equal(res.code, 1);
-      assert.match(res.stderr, /^(参数无效|不存在|无权限|已被占用|暂时不可用)：.+\n$/);
+      assert.match(res.stderr, /^(Invalid parameters|Not found): .+\n$/);
+      assertEnglish(res.stderr);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -397,8 +416,8 @@ test('plan checks disclose missing frozen run and share Hub method refusal with 
   const result=JSON.parse(checked.stdout);assert.equal(result.authority_checked,true);
   assert.ok(result.problems.some((p:any)=>p.code==='case-compile.method_forbidden'&&p.requested.object==='invented-seat'&&p.allowed_calls.length>0));
   const refused=await runCli(['--file',file,'--run',runFile]);assert.equal(refused.code,1);assert.equal(refused.stdout,'');
-  assert.ok(refused.stderr.startsWith(`参数无效：--run ${runFile} 不是普通目录。`),refused.stderr);
-  assert.ok(refused.stderr.trimEnd().endsWith("合法写法：--run '<运行目录>'（放 run.json 的目录，不是 run.json 文件）。"),refused.stderr);
+  assert.ok(refused.stderr.startsWith(`Invalid parameters: The path --run is not a regular directory: ${runFile}. `),refused.stderr);
+  assert.ok(refused.stderr.trimEnd().endsWith("Expected: --run '<run dir>' (the directory that holds run.json, not the file run.json)."),refused.stderr);
   assert.equal(refused.stderr.trim().split('\n').length,1);
   assert.match(syntaxResult.disclosure,/--run <downloaded run dir>/);
   assert.ok(syntaxResult.problems.some((p:any)=>p.code==='missing_input'&&p.message.includes('--run <downloaded run dir>')),JSON.stringify(syntaxResult.problems));
@@ -432,8 +451,8 @@ test('CLI checks declared inverse before runner clear using only the matching do
 });
 
 const RUN_FIRST = 'Provide valid frozen --run inputs first; ';
-const PLAN_NEXT = 'Fix the plan at the pointers and allowed values in problems (see slots.schema.json for structure issues) without editing frozen inputs';
-const endsWithNext = (stderr: string, next: string): boolean => /。位置：[^\n]*。\n$/.test(stderr) && stderr.includes(`。${next}。位置：`);
+const PLAN_NEXT = 'Change the plan at the places that problems names';
+const endsWithNext = (stderr: string, next: string): boolean => /\. Path: [^\n]*\.\n$/.test(stderr) && stderr.includes(`. ${next}. Path: `);
 test('the next step on stderr names --run only for a problem that is about the frozen run', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'plan-next-step-'));
   try {
@@ -655,7 +674,7 @@ test('plan-ir@1 lowers via check-plan --run, leaves source IR intact on disk, an
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('check-plan enforces prior_rejections from beside pipeline.json, invalidates cache, allows changed setup, and respects target_side attribution', async () => {
+test('check-plan tells of a command the device rejected before and accepts the plan, also from the cache, and says nothing once its setup changed or the failure is of the device', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'cc-check-repeat-'));
   try {
     const { extractPriorDeviceRejections } = await import('../functions/rework-history.ts');
@@ -713,14 +732,15 @@ test('check-plan enforces prior_rejections from beside pipeline.json, invalidate
     }));
     await writePipeline('producer_error');
 
-    // Same plan file now MUST bypass/invalidate previous cache entry and fail with repeated_device_rejection
-    const rejected = await runCli(['--file', planFile, '--run', runDir]);
-    assert.equal(rejected.code, 1, rejected.stdout);
-    const rejOut = JSON.parse(rejected.stdout);
-    assert.equal(rejOut.ok, false);
-    assert.ok(rejOut.problems.some((p: { code?: string; message: string }) => p.code === 'repeated_device_rejection' && p.message.includes('widget health interval 60') && p.message.includes('widget-seat.configure')));
+    // The answer kept for the plan before is not given again: the same plan is accepted, with what the device said. A second call reads it from the cache.
+    for (const _call of ['checked', 'from the cache']) {
+      const told = await runCli(['--file', planFile, '--run', runDir]), out = JSON.parse(told.stdout);
+      assert.deepEqual([told.code, out.ok, out.problems], [0, true, []], told.stdout);
+      assert.match(out.advice[0], /round 1, "widget health interval 60" through widget-seat\.configure, device reply: .*Prerequisite not configured/);
+      for (const line of out.advice) assertEnglish(line);
+    }
 
-    // 3. Reordering a setup step BEFORE the refused command changes preceding setup -> allowed!
+    // 3. Behind a setup in another order the command is not sent as it was.
     const reordered = structuredClone(planObj);
     const origSteps = reordered.slots.plan[0]!.data.steps;
     reordered.slots.plan[0]!.data.steps = [origSteps[1]!, origSteps[0]!, origSteps[2]!];
@@ -728,14 +748,14 @@ test('check-plan enforces prior_rejections from beside pipeline.json, invalidate
     await writeFile(planFile, JSON.stringify(reordered));
     const allowedReordered = await runCli(['--file', planFile, '--run', runDir]);
     assert.equal(allowedReordered.code, 0, allowedReordered.stderr + allowedReordered.stdout);
-    assert.equal(JSON.parse(allowedReordered.stdout).ok, true);
+    assert.doesNotMatch(allowedReordered.stdout, /has rejected/);
 
-    // 4. Restore unchanged plan, switch attribution to 'target_side' (Decision 218) -> allowed & cache invalidated
+    // 4. The plan as it was, with a failure the analysis attributes to the device (decision 218): the command is sent again on purpose.
     await writeFile(planFile, JSON.stringify(planObj));
     await writePipeline('target_side');
     const allowedTargetSide = await runCli(['--file', planFile, '--run', runDir]);
     assert.equal(allowedTargetSide.code, 0, allowedTargetSide.stderr + allowedTargetSide.stdout);
-    assert.equal(JSON.parse(allowedTargetSide.stdout).ok, true);
+    assert.doesNotMatch(allowedTargetSide.stdout, /has rejected/);
 
     // Scope writers use global case directories. Read the state of the scope that owns the frozen run, and recover
     // a rejection from the same round's files if the earlier checkpoint did not have the sent_through field.

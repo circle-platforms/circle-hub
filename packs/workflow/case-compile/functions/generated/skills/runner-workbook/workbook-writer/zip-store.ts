@@ -1,9 +1,6 @@
-// Minimal deterministic ZIP32 STORE writer. No extraction, compression library, clock or filesystem.
-export function crc32(bytes: Uint8Array): number {
-  let value = 0xffffffff;
-  for (const byte of bytes) { value ^= byte; for (let k = 0; k < 8; k++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0); }
-  return (value ^ 0xffffffff) >>> 0;
-}
+// Minimal deterministic ZIP32 STORE writer. No extraction, compression, clock or filesystem.
+import { crc32 } from 'node:zlib';
+export { crc32 };
 export function zipStore(entries: readonly { name: string; bytes: Uint8Array }[]): Uint8Array {
   const local: Buffer[] = []; const directory: Buffer[] = []; let offset = 0;
   if (!entries.length || entries.length > 65535) throw new Error('ZIP 成员数超出 STORE 子集');

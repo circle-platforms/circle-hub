@@ -7,6 +7,7 @@ import {fixture,cleanup,catalog,policy} from '../testing/inverse-alternatives.ts
 import {frozenRun,groupFromSubject} from '../testing/frozen-run.ts';
 import {lockedTreeOf,treeLines,type FlatCatalog} from '../testing/locked-tree.ts';
 import {hubSide,ENGINE_LIMIT} from '../testing/hub-side.ts';
+import {SELECTION_LIMIT} from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import {checkPlanObject} from '../tools/check-plan.ts';
 
 type Step=Parameters<typeof fixture>[0][number];
@@ -63,7 +64,7 @@ test('a plan that turns a switch on and never off is refused by the Hub\'s check
 
 test('the inverse is owed on the device that configured it, before the runner\'s clear, and an inverse before the clear is accepted',async()=>{
  const late=await decide(['demo switch on','clear demo all',cleanup('demo switch off')],withClear);
- assert.ok(says(late.hubProblems,'先执行同设备的产品声明撤销命令'),JSON.stringify(late.hubProblems));
+ assert.ok(says(late.hubProblems,'the undo command the product declares, "demo switch off", has to run on the same device'),JSON.stringify(late.hubProblems));
  assert.deepEqual(canonical(late.localProblems),canonical(late.hubProblems));
  const early=await decide(['demo switch on','demo switch off','clear demo all'],withClear);
  assert.deepEqual(early.hubProblems,[],JSON.stringify(early.hubProblems));assert.deepEqual(early.localProblems,[]);
@@ -75,7 +76,7 @@ test('the inverse is owed on the device that configured it, before the runner\'s
 
 test('the declared prefix rules and the enum arguments decide as before, here and there',async()=>{
  const rule=await decide(['demo pool add one 10'],{runner:false});
- assert.ok(says(rule.hubProblems,'缺同设备、逆序的清理操作'),JSON.stringify(rule.hubProblems));
+ assert.ok(says(rule.hubProblems,'has no cleanup /commands/no/demo/pool/add on the same device in reverse order'),JSON.stringify(rule.hubProblems));
  assert.deepEqual(canonical(rule.localProblems),canonical(rule.hubProblems));
  const done=await decide(['demo pool add one 10',cleanup('no demo pool add one')],{runner:false});
  assert.deepEqual(done.hubProblems,[],JSON.stringify(done.hubProblems));assert.deepEqual(done.localProblems,[]);
@@ -97,13 +98,13 @@ test('the sibling lines are never dropped: when they do not fit the limit the se
  assert.deepEqual(selection.view,{missing:ENGINE_LIMIT},'the engine refuses a selection over 128 lines');
  assert.ok(over.hubProblems.some(row=>row.message===ENGINE_LIMIT),JSON.stringify(over.hubProblems.slice(0,3)));
  assert.ok(over.hub.problems.every(row=>row.verdict==='inconc'),'it is unknown, with the next step to split the plan, never a pass and never a failure of the plan');
- assert.deepEqual(canonical(over.localProblems),canonical(over.hubProblems),'check-plan says the same');
+ assert.deepEqual(canonical(over.localProblems),canonical(over.hubProblems.map(row=>({...row,message:row.message===ENGINE_LIMIT?SELECTION_LIMIT:row.message}))),'check-plan says the same in the words of the model that reads it');
  const on=steps.slice(0,30),fits=await decide([...on,...on.map(step=>cleanup(step.replace(' on',' off'))).reverse()],options);
  assert.ok(fits.hub.selections.every(entry=>'entries' in entry.view),'the selection of 60 lines is read');
  assert.deepEqual(fits.hubProblems,[],JSON.stringify(fits.hubProblems.slice(0,3)));assert.deepEqual(fits.localProblems,[]);
 });
 
-test('the prefix rules\' lines are all or none, and the sibling lines come first and in full',async()=>{
+test('the sibling lines come first and in full, and the lines of the prefix rules as far as there is room',async()=>{
  const rules=[...Array.from({length:60},(_,index)=>`demo pool add n${index} ${index}`)];
  const made=scenario([...rules,'demo switch on'],{runner:false});
  const raw={context:{root:made.flat.root,command_policy:made.run.command_policy,groups:made.run.groups},item:{id:'synthetic-item'},slots:made.slots,objects:made.objects};
@@ -111,5 +112,5 @@ test('the prefix rules\' lines are all or none, and the sibling lines come first
  assert.equal(asked.length,61+1+60);assert.ok(asked.includes('demo switch off'));
  const more=scenario([...rules,...Array.from({length:6},(_,index)=>`demo pool add m${index} ${index}`),'demo switch on'],{runner:false});
  const asked2=(selectCommandCatalog({context:{root:more.flat.root,command_policy:more.run.command_policy,groups:more.run.groups},item:{id:'synthetic-item'},slots:more.slots,objects:more.objects}) as {lines:string[]}).lines;
- assert.equal(asked2.length,67+1);assert.ok(asked2.includes('demo switch off'));
+ assert.equal(asked2.length,128);assert.ok(asked2.includes('demo switch off'));
 });

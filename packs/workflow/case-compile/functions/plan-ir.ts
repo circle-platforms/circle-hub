@@ -1,17 +1,17 @@
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, lowerPlanIr, specializePlanIrSchema,
   type LoweredPlanPayload, type LoweringBed, type LoweringContract, type LoweringProfile,
-  type PlanLoweringContext, type PlanLoweringProblem, type PlanReviewFlag,
+  type PlanLoweringContext, type PlanLoweringProblem,
 } from './generated/skills/command-tools/plan-lowering/index.ts';
-import { inverseLines, readCommandPolicy, signatureAccess, writesConfiguration, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
+import { authorTexts, inverseLines, readCommandPolicy, signatureAccess, writesConfiguration, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { commandIdentity, compileGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
 import { commandTemplate, isCommandTemplate, resolvedLine, type ResolvedCommand } from './cell-commands.ts';
 import { identityKey, valueProblem } from './typed-contract.ts';
 import { bindArguments } from './binding.ts';
-import { accessRefusal, type CommandCatalog } from './plan-commands.ts';
-import { commandDefinitions, proposedInverses, type Operation } from './command-obligations.ts';
+import { accessRefusal, confirmationOf, confirmationSteps, promptParameter, type CommandCatalog } from './plan-commands.ts';
+import { commandDefinitions, proposedInverses, writtenAddresses, type NoUndo, type Operation, type UnreadLine } from './command-obligations.ts';
 import { HubReplyError, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { lockedTree, selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, MAX_BYTES, type RetryControl } from './hub-retry.ts';
@@ -19,23 +19,22 @@ import { knowledgeFiles } from './generated/skills/command-tools/command-check/k
 import { fetchLate } from './refresh-late.ts';
 import { expandValue } from './length-literals.ts';
 import { readLateFile, recompositionOf, recompositionRecordOf, type RunLate } from './late.ts';
-import { parseManifest } from './manifest.ts';
+import { addressKey, parseManifest } from './manifest.ts';
+import { draftProblems } from './draft-shape.ts';
 import { allowedCall, parseProfile, type RuntimeProfile } from './profile.ts';
 import { frozenSourceTexts } from './quote-sources.ts';
-import { parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
+import { licensedAddressTexts } from './replacement-source.ts';
+import CHECKS from '../tables/blocks-format.json' with { type: 'json' };
+import { blockChecks, foundTimes, runtimeBlocks, stepOps } from './block-runtime.ts';
+import { STEP_OPS } from './slots.ts';
+import { isNumberOp } from './number-check.ts';
+import { destructiveHit, parseRuntimeContract, runtimeMethod, scopeAllows, type RuntimeContract } from './runtime-contract.ts';
 import { loadRunObjects } from './source-materials.ts';
-import { CallFailure, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
+import { withDefaults } from './plan-defaults.ts';
+import { CallFailure, englishFact, inEnglish, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
 
-export { BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, specializePlanIrSchema, type LoweredPlanPayload, type PlanLoweringProblem, type PlanReviewFlag };
+export { BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, specializePlanIrSchema, type LoweredPlanPayload, type PlanLoweringProblem };
 export const isPlanIr = (value: unknown): value is Record<string, unknown> => isRecord(value) && value.schema === PLAN_IR_SCHEMA_VERSION;
-
-export function planIrEnvelope(item: unknown): Record<string, unknown> | null {
-  if (!isRecord(item) || typeof item.id !== 'string') return null;
-  const rec = recompositionRecordOf(item);
-  const slot_bindings = (isRecord(rec) && isRecord(rec.expected_results) && Array.isArray(rec.expected_results.slots) ? rec.expected_results.slots : [])
-    .filter(isRecord).filter((s) => typeof s.slot_id === 'string').map((s) => ({ slot: String(s.slot_id), assertions: [] }));
-  return { schema: PLAN_IR_SCHEMA_VERSION, item: item.id, handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', ...(slot_bindings.length ? { slot_bindings } : {}), steps: [], expects: [] };
-}
 
 export function catalogPathsOf(catalog: LockedTree | undefined): ReadonlySet<string> | undefined {
   if (!catalog) return undefined;
@@ -79,29 +78,32 @@ export function configuringLine(policy: CommandPolicy | null, catalog: LockedTre
   };
 }
 
-/** Replay only the original operations. Different managed identities can never discharge one another's cleanup. */
+/** Replay only the original operations. Different managed identities can never discharge one another's cleanup. cleared: also of what the executor clears by itself, which needs no undo in the plan. */
 export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTree | undefined, contract: RuntimeContract, profile: RuntimeProfile): NonNullable<PlanLoweringContext['requiredInverses']> {
-  return entries => {
+  return (entries, cleared = false) => {
     const unresolved = () => new Map(entries.map(e => [e.ptr, null]));
     if (!policy || !catalog) return unresolved();
-    const lines = [...new Set(entries.map(e => e.line))];
-    const selected = selectedCatalog(catalog, { base: '/commands', lines: [...lines, ...inverseLines(policy, lines)] });
-    if (!('entries' in selected)) return unresolved();
+    // Each command is looked up by itself, with its undo command. When one selection had to do for all of them, the largest of 387 real plans took 103 of its 128 lines, and a right plan above them was refused as if none of
+    // its commands had an undo command.
+    const read = [...new Set(entries.map(e => e.line))].map(line => selectedCatalog(catalog, { base: '/commands', lines: [line, ...inverseLines(policy, [line])] }));
+    if (!read.every(one => 'entries' in one)) return unresolved();
+    const found = new Map(read.flatMap(one => one.entries).map(entry => [entry.words.join(' '), entry]));
     const groups = new Map<string, Operation[]>();
     for (const e of entries) {
       const key = JSON.stringify([e.object, e.session?.segment, e.session?.identity]);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push({ object: e.object, line: e.line, input_register: e.input_register, pointer: e.ptr, cleanup: false });
     }
-    const proposed = new Map<string, ResolvedCommand | null>();
-    const raw = { ...selected, root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
+    const proposed = new Map<string, ResolvedCommand | null | UnreadLine | NoUndo>();
+    const raw = { entries: [...found.values()], root: catalog.root, complete: catalog.complete, policy } as CommandCatalog;
     for (const ops of groups.values()) {
-      for (const [ptr, inverse] of proposedInverses(ops, raw, contract.cleanup, contract.cellOutputType)) proposed.set(ptr, inverse);
+      for (const [ptr, inverse] of proposedInverses(ops, raw, cleared ? undefined : contract.cleanup, contract.cellOutputType, (path) => destructiveHit(contract, path) !== null)) proposed.set(ptr, inverse);
     }
-    const required = new Map<string, string | null>();
+    const required = new Map<string, string | null | UnreadLine | NoUndo>();
     for (const { object, method, ptr } of entries) {
       const candidate = proposed.get(ptr);
       if (candidate === undefined) continue;
+      if (candidate && ('unread' in candidate || 'no_undo' in candidate)) { required.set(ptr, candidate); continue; }
       const target = runtimeMethod(contract, object, method);
       const first = target?.parameters.find(p => p.kind === 'positional_only' || p.kind === 'positional_or_keyword');
       const permitted = candidate && first && !first.redacted && allowedCall(profile, object, method)?.parameters[first.name] === 'device_cli'
@@ -113,6 +115,12 @@ export function requiredInverses(policy: CommandPolicy | null, catalog: LockedTr
     }
     return required;
   };
+}
+
+/** Whether a word is a whole command of the tree. */
+export function isTreeCommand(catalog: LockedTree | undefined, word: string): boolean {
+  const read = catalog && selectedCatalog(catalog, { base: '/commands', lines: [word] });
+  return read !== undefined && 'entries' in read && read.entries.some((entry) => entry.words.length === 1);
 }
 
 export function buildLoweringContext(params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ctx?: PlanLoweringContext; contract?: RuntimeContract; profile?: RuntimeProfile; problems: PlanLoweringProblem[] } {
@@ -141,6 +149,10 @@ export function buildLoweringContext(params: { run: Record<string, unknown>; ite
       ...(recomp && typeof recomp.receipt === 'string' ? { recomposition: { receipt: recomp.receipt, ...(recomp.late === true && typeof recomp.record_sha256 === 'string' ? { record_sha256: recomp.record_sha256 } : {}), case_id: caseId, expected_slots: expectedSlots } } : {}),
       policy, runnerCleanup: g.contract.cleanup, catalogPaths: catalogPathsOf(catalog),
       requiredInverses: requiredInverses(policy, catalog?.root === run.root ? catalog : undefined, g.contract, g.profile),
+      dialogue: {
+        answers: (steps) => confirmationSteps(g.contract, g.profile, { steps: [...steps] }, policy, (word) => isTreeCommand(catalog, word)).answers,
+        asks: (object, method, line) => { const asked = confirmationOf(policy, line), name = promptParameter(g.contract, g.profile, object, method); return asked && name !== undefined ? { prompt: { [name]: asked.prompt }, answer: asked.answer } : undefined; },
+      },
     },
   };
 }
@@ -214,12 +226,41 @@ export function normalizeRunnerOptionKeywords(parsed: Record<string, unknown>, c
   return { ...parsed, ...(steps === undefined ? {} : { steps }), ...(blocks === undefined ? {} : { blocks }) };
 }
 
-export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; review_flags: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] } {
+/**
+ * A binding may name the address of the author that it stands for (author_case_literal). One that the author wrote nowhere, such as the address
+ * of a manual example, stands for nothing of the case: it is dropped, the binding keeps its own address, and no replacement is recorded that the
+ * check of the plan would refuse. Without the author's texts nothing is known of it, and it stays. One that he did write is taken in his own spelling: the brief of the audit looks for it in his words, and a draft
+ * with the letters of an IPv6 address in the other case had its replacement left out there.
+ */
+function withoutForeignLiterals(parsed: Record<string, unknown>, item: Record<string, unknown> | undefined, record: unknown): Record<string, unknown> {
+  const texts = authorTexts(item?.fields);
+  if (!isRecord(parsed.address_bindings) || !texts.length) return parsed;
+  const written = writtenAddresses(texts), licensed = licensedAddressTexts(record, texts);
+  return { ...parsed, address_bindings: Object.fromEntries(Object.entries(parsed.address_bindings).map(([key, spec]) => {
+    if (!isRecord(spec) || typeof spec.author_case_literal !== 'string') return [key, spec];
+    const { author_case_literal, ...rest } = spec, address = addressKey(author_case_literal.trim()), theirs = address === null ? undefined : written.get(address);
+    return [key, theirs !== undefined ? { ...spec, author_case_literal: theirs } : address === null || licensed.has(address) ? spec : rest];
+  })) };
+}
+
+/** What is wrong with a draft whatever its run is: a text that only the program writes, a literal address of the documentation range, and every place that has not the form of a draft. A place is named once. */
+export function formProblems(parsed: Record<string, unknown>): PlanLoweringProblem[] {
+  const literals = assertNoLoweredLiterals(parsed), named = new Set(literals.map((row) => row.pointer));
+  return [...literals, ...draftProblems(parsed).filter((row) => !named.has(row.pointer))];
+}
+
+export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run: Record<string, unknown>; item?: Record<string, unknown>; catalog?: LockedTree; late?: RunLate | null; objects?: Readonly<Record<string, unknown>> }): { ok: true; value: LoweredPlanPayload; addresses: Record<string, string> } | { ok: false; problems: PlanLoweringProblem[]; addresses?: Record<string, string> } {
+  const form = formProblems(parsed);
+  if (form.length) return { ok: false, problems: form };
   const built = buildLoweringContext(params);
   if (!built.ctx || !built.contract || !built.profile) return { ok: false, problems: built.problems };
-  const normalized = normalizeRunnerOptionKeywords(parsed, built.contract, built.profile);
-  const lowered = lowerPlanIr(bindObservationSlots(normalized, recompositionRecordOf(params.item, params.late)), built.ctx);
-  return lowered.ok ? { ok: true, value: lowered.payload, review_flags: lowered.review_flags } : lowered;
+  const record = recompositionRecordOf(params.item, params.late);
+  const normalized = normalizeRunnerOptionKeywords(withoutForeignLiterals(parsed, params.item, record), built.contract, built.profile);
+  const { plan, problems } = withDefaults(bindObservationSlots(normalized, record), params.item, record);
+  const lowered = lowerPlanIr(plan, built.ctx);
+  // What the draft does not say of its checks is told with what the lowering finds, each place once.
+  if (problems.length) { const named = new Set(problems.map((row) => row.pointer)); return { ok: false, problems: [...problems, ...(lowered.ok ? [] : lowered.problems.filter((row) => !named.has(row.pointer)))], addresses: lowered.addresses }; }
+  return lowered.ok ? { ok: true, value: lowered.payload, addresses: lowered.addresses } : lowered;
 }
 
 export async function loadRunLoweringInputs(runDirectory: string, run: Record<string, unknown>): Promise<Readonly<Record<string, unknown>>> {
@@ -231,9 +272,25 @@ const parseLockedNodes = (text: string, run: Record<string, unknown>): LockedTre
   return typeof tree === 'string' ? undefined : tree;
 };
 
+const PLACES_SHOWN = 3;
+/**
+ * The refusal of a plan that cannot be lowered. What is wrong with it is said in English alone, for its writer; people are told how much there is and where. The tools
+ * that hand plans in tell no writer, so they print the English too (failedHandIn of submit-plans.ts).
+ */
+export class PlanNotLowered extends CallFailure {
+  constructor(file: string, problems: ReadonlyArray<{ pointer?: string; message: string }>) {
+    const places = [...new Set(problems.map((p) => p.pointer || '/'))];
+    super('invalid_parameters', `自动化用例文件 ${file} 展开不成要提交的格式，有 ${problems.length} 处问题（${places.slice(0, PLACES_SHOWN).join('、')}${places.length > PLACES_SHOWN ? ' 等' : ''}）`, '请修正自动化用例文件后重试',
+      inEnglish(`${basename(file)} cannot be lowered: ${problems.map((p) => `${p.pointer || '/'}: ${p.message}`).join('; ')}`, 'Correct the plan at these places'));
+  }
+}
+/** The refusal of a length placeholder, with the plan it stands in. */
+export const placeholderRefused = (file: string, error: unknown): CallFailure => new CallFailure('invalid_parameters', `${file}：${error instanceof Error ? error.message : String(error)}`, '请修正自动化用例文件后重试',
+  inEnglish(`${basename(file)}: ${englishFact(error)}`, 'Correct the placeholder in the plan'));
+
 export async function lowerIrPlansForSubmit(origin: string, bearer: string, runId: string, items: Record<string, unknown>[], retry?: RetryControl): Promise<void> {
   const rawRun = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await getRetrying(`${origin}/run-export/${runId}/run`, bearer, retry)));
-  if (!isRecord(rawRun) || rawRun.schema !== 'run-export@1' || !isRecord(rawRun.run)) throw new CallFailure('invalid_parameters', 'Incomplete run export from Hub; cannot lower plan-ir@1', 'Retry submit-plans.ts');
+  if (!isRecord(rawRun) || rawRun.schema !== 'run-export@1' || !isRecord(rawRun.run)) throw new CallFailure('invalid_parameters', 'Hub 返回的运行导出不完整，自动化用例展开不成要提交的格式', '重试 submit-plans.ts', inEnglish('Incomplete run export from Hub; cannot lower plan-ir@1', 'Retry submit-plans.ts'));
   const runRecord = rawRun.run, late = await fetchLate(origin, bearer, runId, retry);
   let catalog: LockedTree | undefined;
   try {
@@ -264,42 +321,43 @@ export async function lowerIrPlansForSubmit(origin: string, bearer: string, runI
     const raw = items[i]!;
     if (!isPlanIr(raw)) continue;
     let expandedIr: unknown = raw;
-    try { expandedIr = expandValue(raw).value; } catch (error) { throw new CallFailure('invalid_parameters', `${String(raw.item)}: ${error instanceof Error ? error.message : 'Unable to expand length placeholder'}`, 'Fix the plan IR and retry submit-plans.ts'); }
+    try { expandedIr = expandValue(raw).value; } catch (error) { throw placeholderRefused(String(raw.item), error); }
     if (!isRecord(expandedIr)) continue;
     const item = runItems.find((r) => r.id === expandedIr.item), lowered = lowerPlanIrRecord(expandedIr, { run: runRecord, ...(item ? { item } : {}), catalog, late, objects });
-    if (!lowered.ok) throw new CallFailure('invalid_parameters', `${String(expandedIr.item)}: ${lowered.problems.map((p) => p.message).join('; ')}`, 'Fix the plan IR and retry submit-plans.ts');
+    if (!lowered.ok) throw new PlanNotLowered(String(expandedIr.item), lowered.problems);
     items[i] = lowered.value as unknown as Record<string, unknown>;
   }
 }
 
-export async function resolvePlanWithRunDir(parsed: unknown, runDirectory: string, givenRun?: Record<string, unknown>, givenLate?: RunLate | null): Promise<{ ok: true; value: Record<string, unknown>; wasIr: boolean; review_flags?: PlanReviewFlag[] } | { ok: false; problems: PlanLoweringProblem[] }> {
+export async function resolvePlanWithRunDir(parsed: unknown, runDirectory: string, givenRun?: Record<string, unknown>, givenLate?: RunLate | null): Promise<{ ok: true; value: Record<string, unknown>; wasIr: boolean } | { ok: false; problems: PlanLoweringProblem[] }> {
   if (!isPlanIr(parsed)) return { ok: true, value: isRecord(parsed) ? parsed : {}, wasIr: false };
   const literalProblems = assertNoLoweredLiterals(parsed);
-  if (parsed.handling === 'skipped') return literalProblems.length ? { ok: false, problems: literalProblems } : { ok: true, value: { item: parsed.item, handling: 'skipped', ...(parsed.reason ? { reason: parsed.reason } : {}) }, wasIr: true, review_flags: [] };
+  if (parsed.handling === 'skipped') return literalProblems.length ? { ok: false, problems: literalProblems } : { ok: true, value: { item: parsed.item, handling: 'skipped', ...(parsed.reason ? { reason: parsed.reason } : {}) }, wasIr: true };
   const run = givenRun ?? (JSON.parse(await readFile(join(runDirectory, 'run.json'), 'utf8')) as Record<string, unknown>);
   const late = givenLate !== undefined ? givenLate : readLateFile(runDirectory, typeof run.run === 'string' ? run.run : undefined);
   let catalog: LockedTree | undefined;
   try { catalog = parseLockedNodes(await readFile(join(runDirectory, 'knowledge', 'nodes.jsonl'), 'utf8'), run); } catch { }
   const objects = await loadRunLoweringInputs(runDirectory, run), item = (Array.isArray(run.items) ? run.items : []).find((r) => isRecord(r) && r.id === parsed.item) as Record<string, unknown> | undefined;
   const lowered = lowerPlanIrRecord(parsed, { run, item, catalog, late, objects });
-  return lowered.ok ? { ok: true, value: lowered.value as unknown as Record<string, unknown>, wasIr: true, review_flags: lowered.review_flags } : lowered;
+  return lowered.ok ? { ok: true, value: lowered.value as unknown as Record<string, unknown>, wasIr: true } : lowered;
 }
 
-export async function summarizeRunPlanSchema(runDirectory: string): Promise<string | null> {
+/**
+ * The checks the executor of a run carries out, by the op that a draft gives them, and the relations it tells between two kept outputs. Without an op the text is found. cells: it takes a cell out of a kept output, and a later command can have it.
+ * lacks: the kinds of checks that a plan can name, an op or a relation, and that this executor carries out nowhere, by its contract and its profile alone.
+ */
+export interface RunChecks { steps: string[]; blocks: string[]; relations: string[]; cells?: boolean; lacks?: string[] }
+export async function checksOfRun(runDirectory: string): Promise<RunChecks | null> {
   try {
-    const run = JSON.parse(await readFile(join(runDirectory, 'run.json'), 'utf8'));
+    const run: unknown = JSON.parse(await readFile(join(runDirectory, 'run.json'), 'utf8'));
     if (!isRecord(run)) return null;
-    const schema = specializePlanSchemaForRun(run, await loadRunLoweringInputs(runDirectory, run));
-    if (!schema) return null;
-    const defs = isRecord(schema.$defs) ? schema.$defs : {}, variants = isRecord(defs.call) && Array.isArray(defs.call.oneOf) ? defs.call.oneOf.filter(isRecord) : [];
-    const calls = variants.map((v) => { const p = isRecord(v.properties) ? v.properties : {}, kw = isRecord(p.keywords) && Array.isArray(p.keywords.required) ? p.keywords.required as string[] : []; return `${isRecord(p.object) ? p.object.const : '?'}.${isRecord(p.method) ? p.method.const : '?'}${kw.length ? `(req:${kw.join(',')})` : ''}`; });
-    const bProps = isRecord(schema.properties) && isRecord(schema.properties.blocks) && isRecord(schema.properties.blocks.items) && isRecord(schema.properties.blocks.items.properties) ? schema.properties.blocks.items.properties : {};
-    const enumOf = (k: unknown) => (isRecord(k) && Array.isArray(k.enum) ? (k.enum as string[]).join('/') : '');
-    const ops = enumOf(bProps.op), rels = enumOf(bProps.relation), fmts = enumOf(isRecord(bProps.table) && isRecord(bProps.table.properties) ? bProps.table.properties.format : null);
-    return [
-      `- Run-specialized \`plan-ir@1\` (strict enums; omit lowered fields \`bucket\`/\`recomposition\`/\`scope_root\`/\`quote.text\`, RFC 3849, and raw inventory IPs):`,
-      ...(calls.length ? [`  · Allowed calls (${calls.length}): ${calls.join(', ')}`] : []),
-      ...(ops || rels || fmts ? [`  · Allowed enums: ${[ops ? `op=[${ops}]` : '', rels ? `relation=[${rels}]` : '', fmts ? `table.format=[${fmts}]` : ''].filter(Boolean).join(' ')}`] : []),
-    ].join('\n');
+    const inputs = resolveGroupInputs(run, await loadRunLoweringInputs(runDirectory, run));
+    if (!inputs) return null;
+    const model = (inputs.profile.block_model === true && runtimeBlocks(inputs.contract)) || {}, able = blockChecks(model, foundTimes(inputs.contract), inputs.profile.allowed);
+    const cells = model.capture_registers === true && model.cell_inputs === true && (Array.isArray(model.cell_methods) ? model.cell_methods : []).some((row: unknown) => isRecord(row) && inputs.profile.allowed.some((call) => call.object === row.object && call.method === row.method));
+    // A run that an earlier version of the pack opened froze a schema of the plan that has no place for a count, or for a range, in expects.
+    const frozen = ['slots', 'schema', 'properties', 'plan', 'items', 'properties', 'data', 'properties', 'expects', 'items', 'properties'].reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), run), has = (field: string): boolean => isRecord(frozen) && field in frozen, taken = (op: string): boolean => !isNumberOp(op) || has('min');
+    const steps = stepOps(inputs.contract, inputs.profile), runs = new Set([...steps, ...able.literal.map((row) => row.op), ...able.relations]);
+    return { steps: steps.filter((op) => taken(op) && (op !== 'found_times' || has('count'))), blocks: able.literal.map((row) => row.op).filter(taken), relations: able.relations, cells, lacks: [...STEP_OPS, ...CHECKS.relations].filter((kind) => !runs.has(kind)) };
   } catch { return null; }
 }

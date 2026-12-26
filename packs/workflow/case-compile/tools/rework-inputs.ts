@@ -1,5 +1,5 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import {
   analyzeRoundHistory,
   extractCaseDeviceEvidence,
@@ -13,6 +13,9 @@ import {
   type PriorRoundRecord,
   type StreakAnalysis,
 } from '../functions/rework-history.ts';
+import { otherRulesThan } from '../functions/executor-rules.ts';
+import { deviceLineOf } from '../functions/profile.ts';
+import { callFacts } from '../functions/step-text.ts';
 import { CallFailure, isRecord } from '../functions/text.ts';
 import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { parsedPlanFile } from './submit-plans.ts';
@@ -62,7 +65,7 @@ async function resolveCasePlanFromTarget(
   const checked = resolveInsideCwd(cwd, targetArg, flagLabel);
   const dirTry = await lstat(checked.lexical).catch(() => null);
   if (dirTry?.isSymbolicLink()) {
-    throw new CallFailure("invalid_parameters", `${flagLabel} 路径 ${targetArg} 不能是符号链接`, "把上一轮计划路径指向工作目录内的普通文件或目录，不使用符号链接");
+    throw new CallFailure("invalid_parameters", `${flagLabel} 路径 ${targetArg} 不能是符号链接`, "把上一轮自动化用例的路径指向工作目录内的普通文件或目录，不使用符号链接");
   }
   if (dirTry?.isDirectory()) {
     const dir = resolveExistingDirInsideCwd(cwd, targetArg, flagLabel);
@@ -78,7 +81,7 @@ async function resolveCasePlanFromTarget(
         };
       }
     }
-    throw new CallFailure("not_found", `在上一轮计划目录 ${dir.relative} 中未找到用例 ${[...caseIds][0]} 的单条计划文件`, "把 --prior-plans 指向含当前用例单条计划的目录或该计划文件，勿传整批 submission.json");
+    throw new CallFailure("not_found", `在上一轮自动化用例目录 ${dir.relative} 中未找到用例 ${[...caseIds][0]} 的自动化用例文件`, "把 --prior-plans 指向含当前用例自动化用例文件的目录或该文件，勿传整批 submission.json");
   }
   const fileResolved = resolveExistingFileInsideCwd(cwd, targetArg, flagLabel);
   const parsed = parsedPlanFile(fileResolved.relative, await readFile(fileResolved.canonical));
@@ -189,6 +192,8 @@ async function loadDeviceEvidenceFromDir(
     }
   }
 
+  // The calls that the profile of the round allows stand beside its plan run.
+  const [profile, record] = await Promise.all([join('sources', 'profile.json'), 'run.json'].map((name) => readFile(join(dirname(returnsDir.canonical), 'plan-run', name), 'utf8').then((body): unknown => JSON.parse(body)).catch(() => null)));
   return extractCaseDeviceEvidence({
     round,
     returnsIndex,
@@ -198,6 +203,7 @@ async function loadDeviceEvidenceFromDir(
     logPath,
     priorPlan,
     markers,
+    ...(isRecord(profile) && Array.isArray(profile.allowed) ? { deviceLine: deviceLineOf({ allowed: profile.allowed.filter(isRecord) as never }), facts: callFacts(profile.allowed.filter(isRecord) as never, isRecord(record) ? record.command_policy : undefined) } : {}),
   });
 }
 
@@ -228,7 +234,7 @@ function assertAnswerPayloadShape(text: string, label: string): void {
     }
     if (parsed !== null) {
       if (!isRecord(parsed) || isWrongRecord(parsed)) {
-        throw new CallFailure("invalid_parameters", `--prior-answers 文件 ${label} 不是合法的 submit_result/answer 响应（禁止传入 submission.json、index.json 或 notes.json）`, "提供该轮 submit_result 或 answer 的响应文件，不传提交计划、设备索引或归因记录");
+        throw new CallFailure("invalid_parameters", `--prior-answers 文件 ${label} 不是合法的 submit_result/answer 响应（禁止传入 submission.json、index.json 或 notes.json）`, "提供该轮 submit_result 或 answer 的响应文件，不传提交的自动化用例、设备索引或失败分析记录");
       }
       return;
     }
@@ -250,7 +256,7 @@ function assertAnswerPayloadShape(text: string, label: string): void {
 
 function assertAttributionPayloadShape(raw: unknown, label: string): void {
   if (!isRecord(raw) || (Array.isArray(raw.items) && !isRecord(raw.cases)) || raw.schema === 'device-returns@1') {
-    throw new CallFailure("invalid_parameters", `--prior-notes 文件 ${label} 不是合法的 notes.json 或归因记录`, "把 --prior-notes 指向 notes.json 或该轮具名归因记录，不传计划或设备索引");
+    throw new CallFailure("invalid_parameters", `--prior-notes 文件 ${label} 不是合法的 notes.json 或失败分析记录`, "把 --prior-notes 指向 notes.json 或该轮具名失败分析记录，不传自动化用例或设备索引");
   }
   const hasNotesCases = isRecord(raw.cases);
   const hasAttrFields =
@@ -261,7 +267,7 @@ function assertAttributionPayloadShape(raw: unknown, label: string): void {
     || typeof raw.fix_direction === 'string'
     || typeof raw.next_step === 'string';
   if (!hasNotesCases && !hasAttrFields) {
-    throw new CallFailure("invalid_parameters", `--prior-notes 文件 ${label} 缺少 cases 或归因字段（judged/remedy）`, "在 notes.json 提供 cases 对象，或在单条归因记录提供 judged、remedy 等声明字段");
+    throw new CallFailure("invalid_parameters", `--prior-notes 文件 ${label} 缺少 cases 或失败分析字段（judged/remedy）`, "在 notes.json 提供 cases 对象，或在单条失败分析记录提供 judged、remedy 等声明字段");
   }
 }
 
@@ -320,7 +326,9 @@ async function loadAttributionFromTarget(
     const names = (await readdir(dir.canonical)).filter((n) => n.endsWith('.json')).sort();
     for (const name of names) {
       const resolved = resolveExistingFileInsideCwd(cwd, join(dir.relative, name), '--prior-notes');
-      const raw = parsedPlanFile(resolved.relative, await readFile(resolved.canonical));
+      let raw: unknown;
+      // The folder holds a file for each case of the round. One that was stopped half written says nothing, and it is no fault of the other cases.
+      try { raw = parsedPlanFile(resolved.relative, await readFile(resolved.canonical)); } catch { continue; }
       assertAttributionPayloadShape(raw, resolved.relative);
       const matched = parsePriorAttribution(raw, caseIds, null, relative(cwd.canonical, resolved.canonical));
       if (matched) return matched;
@@ -341,13 +349,17 @@ export async function loadCasePriorRounds(params: {
   priorReturnsArg?: string;
   priorAnswersArg?: string;
   priorNotesArg?: string;
+  /** The last round the case may come to; three where it is not said. */
+  roundLimit?: number;
   markers?: readonly string[];
+  /** The directory of the plan run the task is of: a round whose runs were made under other rules of the executor than it froze is marked. */
+  planRun?: string;
 }): Promise<{
   rounds: PriorRoundRecord[];
   streak: StreakAnalysis;
   unrecordedAttribution: PriorAttributionItem | null;
 }> {
-  const { cwd, round, caseIds, priorPlansArg, priorReturnsArg, priorAnswersArg, priorNotesArg, markers } = params;
+  const { cwd, round, roundLimit, caseIds, priorPlansArg, priorReturnsArg, priorAnswersArg, priorNotesArg, markers } = params;
   const rawLists = [
     parseCommaRoundList(priorPlansArg, null, '--prior-plans'),
     parseCommaRoundList(priorReturnsArg, null, '--prior-returns'),
@@ -356,7 +368,7 @@ export async function loadCasePriorRounds(params: {
   ];
   const anySupplied = rawLists.some((l) => l.length > 0);
   if (round === 1 && anySupplied) {
-    throw new CallFailure("invalid_parameters", '第 1 轮不应传入上一轮历史（--prior-*）；如需生成第 2 轮及以上返工任务说明请显式传入 --round 2', "第 1 轮省略 --prior-*；需要返工历史时明确 --round 2 或更大轮次");
+    throw new CallFailure("invalid_parameters", '第 1 轮不应传入上一轮历史（--prior-*）；如需生成第 2 轮及以上重新编写的任务说明，请显式传入 --round 2', "第 1 轮省略 --prior-*；需要重新编写的历史时明确 --round 2 或更大轮次");
   }
 
   const maxLen = Math.max(0, ...rawLists.map((l) => l.length));
@@ -364,7 +376,7 @@ export async function loadCasePriorRounds(params: {
   if (priorCount === 0) {
     return {
       rounds: [],
-      streak: analyzeRoundHistory({ currentRound: round, rounds: [] }),
+      streak: analyzeRoundHistory({ currentRound: round, ...(roundLimit === undefined ? {} : { attemptLimit: roundLimit }), rounds: [] }),
       unrecordedAttribution: null,
     };
   }
@@ -374,6 +386,7 @@ export async function loadCasePriorRounds(params: {
   const answers = parseCommaRoundList(priorAnswersArg, priorCount, '--prior-answers');
   const notes = parseCommaRoundList(priorNotesArg, priorCount, '--prior-notes');
 
+  const underOther = params.planRun === undefined ? null : await otherRulesThan(params.planRun);
   const roundMap = new Map<number, PriorRoundRecord>();
   const ensureRound = (r: number): PriorRoundRecord => {
     let rec = roundMap.get(r);
@@ -421,6 +434,7 @@ export async function loadCasePriorRounds(params: {
         rec.plan = loadedPlan.snapshot;
       }
       if (deviceEvidence) rec.deviceEvidence = deviceEvidence;
+      if (returnsArg && await underOther?.(dirname(resolveExistingDirInsideCwd(cwd, returnsArg, '--prior-returns').canonical))) rec.otherRules = true;
       if (hubNotices.refusals.length > 0) rec.gateRefusals.push(...hubNotices.refusals);
       if (hubNotices.acceptedNotices.length > 0) {
         rec.acceptedNotices ??= [];
@@ -446,6 +460,6 @@ export async function loadCasePriorRounds(params: {
   }
 
   const rounds = [...roundMap.values()].sort((a, b) => a.round - b.round);
-  const streak = analyzeRoundHistory({ currentRound: round, rounds, unrecordedAttribution });
+  const streak = analyzeRoundHistory({ currentRound: round, ...(roundLimit === undefined ? {} : { attemptLimit: roundLimit }), rounds, unrecordedAttribution });
   return { rounds, streak, unrecordedAttribution };
 }

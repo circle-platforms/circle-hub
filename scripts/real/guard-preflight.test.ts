@@ -419,7 +419,7 @@ test('preflight validates workflows/*.commands.json against .cli.json and fails 
     const home = makeHome(dir, 'ops', 'home');
     const clean = runPreflight(home);
     assert.equal(clean.ok, true, clean.mismatches.map((m) => `${m.name}: ${m.reason ?? ''}`).join('\n'));
-    assert.ok(clean.results.some((r) => r.name.includes('compile-flow.commands.json#open-compile-plumb') && r.ok));
+    assert.ok(clean.results.some((r) => r.name.includes('compile-flow.commands.json#open-compile') && r.ok));
     assert.ok(clean.results.some((r) => r.name.includes('compile-flow.commands.json#pipeline-checkpoint') && r.ok));
 
     const declPath = join(home, 'skills/case-compile/tools/open-compile.cli.json');
@@ -429,7 +429,7 @@ test('preflight validates workflows/*.commands.json against .cli.json and fails 
     writeFileSync(declPath, JSON.stringify(decl));
     const drifted = runPreflight(home);
     assert.equal(drifted.ok, false);
-    assert.ok(drifted.mismatches.some((m) => m.name.includes('open-compile-plumb') && /--autoid/.test(m.reason ?? '')));
+    assert.ok(drifted.mismatches.some((m) => m.name.includes('open-compile') && /--autoid/.test(m.reason ?? '')));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -423,6 +423,34 @@
                 "description": "Knowledge tree path in canonical text, as the Hub writes it (percent escapes kept verbatim); / is the root"
               }
             },
+            "no_undo": {
+              "description": "Commands that owe no inverse because they leave no configuration behind: they clear run-time state such as counters, sessions or a cache, or act once. Each prefix covers the commands under it, so a prefix that also holds a command that removes configuration is never declared; that command is not covered by a neighbour. A command declared nowhere still owes a declared inverse or a runner cleanup.",
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "command_prefix": {
+                    "type": "string",
+                    "maxLength": 8192,
+                    "pattern": "^\\/(?:(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*)?$",
+                    "description": "Knowledge tree path in canonical text, as the Hub writes it (percent escapes kept verbatim); / is the root"
+                  },
+                  "source": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 400,
+                    "pattern": "^[^\\r\\n]+$",
+                    "description": "The statement of the product documentation the declaration rests on; the Hub quotes it when it refuses or reorders"
+                  }
+                },
+                "required": [
+                  "command_prefix",
+                  "source"
+                ],
+                "additionalProperties": false
+              }
+            },
             "lexer": {
               "description": "Product CLI lexical and quoting rules enforced on locked command-tree signatures",
               "type": "object",

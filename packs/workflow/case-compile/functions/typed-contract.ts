@@ -9,6 +9,8 @@ import IDENTITY from '../tables/command-identity.schema.json' with {type:'json'}
 import type {CommandIdentity,DeclaredParameterType} from '../../../../contracts/generated/shared-interfaces.ts';
 import {isRecord} from './text.ts';
 import {addressKey} from './manifest.ts';
+import {listed,listedEnglish,refusalEnglish,refusalText,shownEnglish,shownValue} from './refusal-form.ts';
+import type {Refusal} from './generated/skills/command-tools/command-check/grammar.ts';
 const Type=schema(TYPE),Role=schema(ROLE),Address=schema(ADDRESS),Identity=schema(IDENTITY);
 export interface ValueType {declaration:DeclaredParameterType;address_kind?:string;values?:string[];literal?:string;minimum?:number;maximum?:number;minLength?:number;maxLength?:number;pattern?:string}
 export interface RoleDeclaration {source:string;bed_member?:boolean}
@@ -72,16 +74,29 @@ export function readAuthority(contract:Record<string,unknown>,entry:Record<strin
  for(const name of declared){const p=parameterMap[name];if(!isRecord(p)||typeof p.type!=='string'||!types[p.type]||typeof p.role!=='string'||!roles[p.role]||!selected.some(e=>e.roles.includes(p.role as string)))return null;parameters[name]={type:types[p.type],role:p.role};}
  return {source,parameters,roles,effects:selected};
 }
-export function valueProblem(type:ValueType,value:unknown):string|null {
- const t=type.declaration.catalog_type;if(!t)return '类型未声明';
- if(type.address_kind!==undefined){let native:unknown=value;if(type.address_kind==='ipv4_prefix'||type.address_kind==='ipv6_prefix'){if(typeof value==='string'&&!/^[0-9]+$/.test(value))return '前缀不是完整十进制字段';native=Number(value);}if(!Address.safeParse({kind:type.address_kind,value:native}).success)return '不符合已声明地址类型';if(type.address_kind==='mask'){const bits=String(value).split('.').map(v=>Number(v).toString(2).padStart(8,'0')).join('');if(!/^1*0*$/.test(bits))return '掩码不连续';}return null;}
- if(t==='int'||t==='port'){const text=String(value);if(!/^-?[0-9]+$/.test(text)||!Number.isSafeInteger(Number(text)))return '不是声明的十进制安全整数';const n=Number(text);if(t==='port'&&(n<0||n>65535)||type.minimum!==undefined&&n<type.minimum||type.maximum!==undefined&&n>type.maximum)return '整数超出声明范围';return null;}
- if(typeof value!=='string')return '声明的文字参数不是字符串';
+const span=(least:number|undefined,most:number|undefined):Refusal|undefined=>least===undefined?most===undefined?undefined:{message:`不大于 ${most}`,english:`at most ${most}`}:most===undefined?{message:`不小于 ${least}`,english:`at least ${least}`}:{message:`${least} 到 ${most}`,english:`${least} to ${most}`};
+/** What the contract declares that a type takes, whole, since it is there to be written; undefined where it declares no more than the kind, which each refusal names. */
+function takes(type:ValueType):Refusal|undefined {
+ const t=type.address_kind??type.declaration.catalog_type;
+ if(t==='ipv4_prefix'||t==='ipv6_prefix')return span(0,t==='ipv4_prefix'?32:128);
+ if(t==='port')return span(type.minimum??0,type.maximum??65535);
+ if(t==='int')return span(type.minimum,type.maximum);
+ if(t==='enum'||t==='keyword'){const values=(t==='enum'?type.values??[]:[type.literal]).map(value=>JSON.stringify(value));return {message:listed(values),english:listedEnglish(values)};}
+ const long=span(type.minLength,type.maxLength);
+ return long||type.pattern!==undefined?{message:(long?`${long.message} 个字符`:'文字')+(type.pattern!==undefined?`，整段符合 ${type.pattern}`:''),english:(long?`${long.english} characters`:'characters')+(type.pattern!==undefined?` that match ${type.pattern}`:'')}:undefined;
+}
+/** Null for a value that fits. The refusal has the value: one of a masked credential is refused before it comes here (typedAuthorityGaps). */
+export function valueProblem(type:ValueType,value:unknown):Refusal|null {
+ const refuse=(message:string,english:string):Refusal=>{const allowed=takes(type);return {message:refusalText({what:message,seen:shownValue(value),allowed:allowed&&[allowed.message]}),english:refusalEnglish({what:english,seen:shownEnglish(value),allowed:allowed&&[allowed.english]})};};
+ const t=type.declaration.catalog_type;if(!t)return {message:'类型未声明',english:'the type of this parameter is not declared'};
+ if(type.address_kind!==undefined){let native:unknown=value;if(type.address_kind==='ipv4_prefix'||type.address_kind==='ipv6_prefix'){if(typeof value==='string'&&!/^[0-9]+$/.test(value))return refuse('前缀不是完整十进制字段','the prefix length is not a complete decimal number');native=Number(value);}if(!Address.safeParse({kind:type.address_kind,value:native}).success)return refuse(`不符合已声明地址类型 ${type.address_kind}`,`the value is not an address of the declared type ${type.address_kind}`);if(type.address_kind==='mask'){const bits=String(value).split('.').map(v=>Number(v).toString(2).padStart(8,'0')).join('');if(!/^1*0*$/.test(bits))return refuse('掩码不连续','the mask is not contiguous');}return null;}
+ if(t==='int'||t==='port'){const text=String(value);if(!/^-?[0-9]+$/.test(text)||!Number.isSafeInteger(Number(text)))return refuse('不是声明的十进制安全整数','the value is not a decimal integer in the safe range, as the declared type asks');const n=Number(text);if(t==='port'&&(n<0||n>65535)||type.minimum!==undefined&&n<type.minimum||type.maximum!==undefined&&n>type.maximum)return refuse('整数超出声明范围','the integer is outside the declared range');return null;}
+ if(typeof value!=='string')return refuse('声明的文字参数不是字符串','the parameter is declared as text, and the value is not a string');
  if(t==='ipv4'||t==='ipv6'||t==='mask')return valueProblem({...type,address_kind:t},value);
- if(t==='enum')return type.values?.includes(value)?null:'不在已声明枚举中';
- if(t==='keyword')return type.literal===value?null:'不等于声明字面量';
- if(type.minLength!==undefined&&[...value].length<type.minLength||type.maxLength!==undefined&&[...value].length>type.maxLength)return '文字长度超出声明范围';
- if(type.pattern!==undefined&&!new RegExp(type.pattern,'u').test(value))return '不符合声明的文字形状';
- if(t==='hostname'||t==='ip_or_hostname'){const host=value.endsWith('.')?value.slice(0,-1):value;const valid=host.length>0&&host.length<=253&&host.split('.').every(part=>/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(part));if(addressKey(value)!==null)return t==='ip_or_hostname'?null:'hostname 不能代替已声明 IP 类型';return valid?null:'不符合声明的 DNS 标签语法';}
- return t==='string'?null:'未实现该声明类型的完整核验';
+ if(t==='enum')return type.values?.includes(value)?null:refuse('不在已声明枚举中','the value is not one of the declared values');
+ if(t==='keyword')return type.literal===value?null:refuse('不等于声明字面量','the value is not the declared literal');
+ const length=[...value].length;if(type.minLength!==undefined&&length<type.minLength||type.maxLength!==undefined&&length>type.maxLength)return refuse(`文字有 ${length} 个字符，超出声明范围`,`the text has ${length} character(s), which is outside the declared range`);
+ if(type.pattern!==undefined&&!new RegExp(type.pattern,'u').test(value))return refuse('不符合声明的文字形状','the text does not have the declared form');
+ if(t==='hostname'||t==='ip_or_hostname'){const host=value.endsWith('.')?value.slice(0,-1):value;const valid=host.length>0&&host.length<=253&&host.split('.').every(part=>/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(part));if(addressKey(value)!==null)return t==='ip_or_hostname'?null:refuse('hostname 不能代替已声明 IP 类型','the parameter is declared as a hostname, and the value is an IP address');return valid?null:refuse('不符合声明的 DNS 标签语法','the value does not have the declared syntax of DNS labels');}
+ return t==='string'?null:{message:'未实现该声明类型的完整检查',english:'there is no complete check for values of the declared type'};
 }

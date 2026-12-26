@@ -1,6 +1,8 @@
 import { DEVICE_OUTPUT_NOT_LOCAL, PRIOR_DEVICE_HISTORY_DISCLAIMER, type CompileBriefV1 } from './authoring-brief.ts';
 import { LEADING_PROMPT, LOG_STAMP } from './delivery.ts';
 import { isRecord } from './text.ts';
+import { scriptLogins } from './failure-packet.ts';
+import { scriptLine } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 
 export const DEVICE_HISTORY_SCHEMA = 'device-history@1';
@@ -73,8 +75,9 @@ export function sessionCommandCount(session: string): number {
 export interface StepCommand { step: number; by: string; mode: string | null; command: string }
 export function stepCommands(log: string): StepCommand[] {
   const found: StepCommand[] = [];
+  const lines = log.replace(/\r/g, '').split('\n'), logins = scriptLogins(lines);
   let open: number | null = null;
-  for (const raw of log.replace(/\r/g, '').split('\n')) {
+  for (const [at, raw] of lines.entries()) {
     const line = raw.replace(LOG_STAMP, '');
     const mark = /^#{4,}\s+step\s*(\d+)\s*:/.exec(line);
     // A statement of the preparation range is a call the deployment declared before the case, not a command of the case.
@@ -83,8 +86,11 @@ export function stepCommands(log: string): StepCommand[] {
     if (open === null) continue;
     const device = /^(\S+) - sends command in (\S+): (.*)$/.exec(line);
     const host = device ? null : /^(\S+) executes command: (.*)$/.exec(line);
+    const script = host && scriptLine(host[2]!);
+    // What the framework logs in to the host with and what the runner sends for itself come before the command of the step.
+    if (script === '' || logins.has(at)) continue;
     if (device) found.push({ step: open, by: device[1]!, mode: device[2]!, command: device[3]!.trim() });
-    else if (host) found.push({ step: open, by: host[1]!, mode: null, command: host[2]!.trim() });
+    else if (host) found.push({ step: open, by: host[1]!, mode: null, command: script ?? host[2]!.trim() });
     if (device || host) open = null;
   }
   return found;
@@ -125,11 +131,15 @@ export function priorDeviceHistory(file: DeviceHistoryFile | null, autoid: strin
         execution_refused: { total: refused.length, shown: refused.slice(0, HISTORY_REFUSALS_SHOWN).map((row) => ({ command: cut(row.command, HISTORY_COMMAND_CHARS), reply: cut(row.reply.join(' / '), HISTORY_REPLY_CHARS) })) },
         syntax_rejected: { total: rejected.length, shown: rejected.slice(0, HISTORY_REFUSALS_SHOWN).map((row) => ({ command: cut(row.command, HISTORY_COMMAND_CHARS), ...(row.token ? { token: cut(row.token, HISTORY_TOKEN_CHARS) } : {}) })) },
         ...(here ? {} : { files_missing: held.missing ?? DEVICE_OUTPUT_NOT_LOCAL }),
-        ...(here?.step_commands?.length ? { passed_commands: { total: here.step_commands.length, shown: here.step_commands.slice(0, HISTORY_PASSED_COMMANDS_SHOWN).map((row) => `${row.by}${row.mode ? `（${row.mode}）` : ''}：${cut(row.command, HISTORY_COMMAND_CHARS)}`) } } : {}),
+        ...(here?.step_commands?.length ? { passed_commands: { total: here.step_commands.length, shown: here.step_commands.slice(0, HISTORY_PASSED_COMMANDS_SHOWN).map((row) => `${row.by}${row.mode ? ` (${row.mode})` : ''}: ${cut(row.command, HISTORY_COMMAND_CHARS)}`) } } : {}),
         order: job.ended_at ?? run.started_at ?? '',
       });
     }
   }
+  // An older Hub lists the latest runs of this mind map up to the number it was asked for and calls that complete: a compile that gives each case a run
+  // of its own fills the list with six cases, and a case that is not in it may have run before.
+  const { limit, runs, complete, subjects } = file.answer;
+  if (!entries.length && (!complete || (limit !== null && runs.length === limit))) return empty('unavailable_from_hub', `The Hub listed the latest ${runs.length} test executions of ${subjects[0] ?? 'this mind map'} and this case is in none of them; whether an older one ran it is not known`);
   if (!entries.length) return empty('none_found');
   entries.sort((a, b) => (a.order < b.order ? 1 : a.order > b.order ? -1 : 0));
   const passed = entries.findIndex((entry) => entry.verdict === 'pass');

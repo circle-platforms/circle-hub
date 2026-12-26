@@ -1,4 +1,4 @@
-import type { Certification } from './runner-version.ts';
+import { criterionTakes, type Certification } from './runner-version.ts';
 import { actorFromPlan, sameContext, unnamedSegment } from './execution-context.ts';
 import { matchesClaim, requiredContext, type ManagedSession } from './managed-sessions.ts';
 import { isLegacyRoute } from './partition-route.ts';
@@ -12,7 +12,6 @@ import { selectedCatalog, type LockedTree } from './generated/skills/command-too
 import { isGlobalOnlyCommand, pathSegments, within, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { entryLines, nodeLines } from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import { readValueDomainClaims, type ValueDomainClaim } from './generated/skills/command-tools/command-check/value-domain.ts';
-import { VERDICT, labelOf, type Verdict } from './generated/vocabulary.ts';
 import {
   analyzeRoundHistory,
   consecutiveRepeatedGateCodes,
@@ -24,21 +23,24 @@ import {
   type StreakAnalysis,
 } from './rework-history.ts';
 import { MAX_ROUNDS } from './delivery.ts';
+import { scriptGuideLines, type ScriptGuide } from './script-method.ts';
 import { isRecord, wrapProseLine, CallFailure } from './text.ts';
+import { openIssueLine } from './open-issues.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
-export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
+export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; under?: string; unsettled?: string; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
 export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[]; configuration_access?: string[]; global_only_prefixes?: string[]; global_only_sections?: string[][] }
 export interface BriefParameter { name: string; statement: string; reference: string }
 export interface BriefKnowledge { root: string; nodes: Map<string, BriefNode>; lines: Map<string, { file: string; line: number; count: number }>; parameters?: Map<string, BriefParameter[]>; valueDomains?: readonly unknown[] }
 
+/** The rows of the manual on the parameters of each command, a text once: a manual repeats a row beneath every heading of a command. */
 export function parameterRows(nodes: Iterable<BriefNode>): Map<string, BriefParameter[]> {
   const out = new Map<string, BriefParameter[]>();
   for (const node of nodes) for (const entry of node.entries) {
     if (!entry.parameter) continue;
     for (const command of entry.parameter.commands) {
       const rows = out.get(command) ?? [];
-      if (!rows.some((row) => row.reference === entry.reference)) rows.push({ name: entry.parameter.name, statement: entry.statement, reference: entry.reference });
+      if (!rows.some((row) => row.statement === entry.statement)) rows.push({ name: entry.parameter.name, statement: entry.statement, reference: entry.reference });
       out.set(command, rows);
     }
   }
@@ -155,7 +157,7 @@ function isGlobalOnlyInBrief(policy: BriefPolicy | null, knowledge: BriefKnowled
   return isGlobalOnlyCommand(full, canonical, nodeSectionPaths(knowledge.nodes.get(canonical))) !== null;
 }
 
-function isSegmentScoped(execution: ReturnType<typeof executionFacts>, authoredExecutionContext?: unknown): boolean {
+export function isSegmentScoped(execution: ReturnType<typeof executionFacts>, authoredExecutionContext?: unknown): boolean {
   if (!execution || authoredExecutionContext === null) return false;
   const scope = execution.scope;
   if (Array.isArray(scope)) return scope.length > 0 && scope.every((part) => part.segment !== null);
@@ -164,40 +166,6 @@ function isSegmentScoped(execution: ReturnType<typeof executionFacts>, authoredE
     return execution.claims.every((claim) => unnamedSegment(claim.segment) || (typeof claim.segment === 'string' && claim.segment.length > 0));
   }
   return false;
-}
-
-function candidateCommandPath(knowledge: BriefKnowledge, candidate: { command: string; path: string }): string | null {
-  if (candidate.path) {
-    const c = canonicalPath(candidate.path);
-    if (within(c, COMMANDS)) return c;
-  }
-  return commandPath(knowledge, candidate.command);
-}
-
-function filterGlobalOnlyPlumbCandidates(
-  plumb: PlumbBriefCandidates,
-  policy: BriefPolicy | null,
-  knowledge: BriefKnowledge,
-): PlumbBriefCandidates {
-  if (!policyForGlobalCheck(policy)) return plumb;
-  return {
-    ...plumb,
-    steps: plumb.steps.map((step) => {
-      const candidates = step.candidates.filter((c) => {
-        const p = candidateCommandPath(knowledge, c);
-        return !p || !isGlobalOnlyInBrief(policy, knowledge, p);
-      });
-      const selectedPath = step.selected ? candidateCommandPath(knowledge, step.selected) : null;
-      const selectedFiltered = Boolean(selectedPath && isGlobalOnlyInBrief(policy, knowledge, selectedPath));
-      const selected = selectedFiltered ? null : step.selected;
-      return {
-        ...step,
-        selected,
-        candidates,
-        ...(selectedFiltered ? { none_selected: candidates.length === 0 ? true : step.none_selected } : {}),
-      };
-    }),
-  };
 }
 
 /** The access levels of a command node's signatures when the product declares configuration levels and every signature states a level
@@ -230,25 +198,47 @@ function readOnlyForm(knowledge: BriefKnowledge, prefix: string, path: string): 
   return null;
 }
 
-export function planEnvelope(item: unknown, bed: string | null): Record<string, unknown> | null {
+/**
+ * The draft of one case before its writer: plan-ir@1 with the item and the expected results. What the plan of the Hub has beside these is
+ * written when the draft is lowered, the slots of the recomposition as well: a draft that has them is taken at its word (plan-defaults.ts).
+ * `observed`: the managed calls of the run carry criteria of their own, and the program binds the expected results to those.
+ */
+export function planShell(item: unknown, observed = false): Record<string, unknown> | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   if (!isRecord(item) || typeof item.id !== 'string' || !fields) return null;
-  const recomposition = recompositionOf(item) ?? null;
-  const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
-  const quotes = (Array.isArray(fields.expected_nodes) ? fields.expected_nodes : []).filter(isRecord)
-    .filter((node) => typeof node.reference === 'string' && typeof node.text === 'string').map((node) => ({ reference: node.reference, text: node.text }));
-  const slots = (record && isRecord(record.expected_results) && Array.isArray(record.expected_results.slots) ? record.expected_results.slots : []).filter(isRecord).filter((slot) => typeof slot.slot_id === 'string').map((slot) => ({ slot: slot.slot_id, assertions: [] }));
-  const caseId = record && isRecord(record.test_case_identifier) && typeof record.test_case_identifier.id === 'string' ? record.test_case_identifier.id : '';
   return {
-    item: item.id, handling: 'handled',
-    slots: { plan: [{
-      text: '', quotes,
-      data: {
-        bucket: bed ?? '', blocks: [], replacements: [], steps: [], expects: [],
-        ...(record ? { recomposition: { receipt: typeof recomposition!.receipt === 'string' ? recomposition!.receipt : '', ...(recomposition!.late === true && typeof recomposition!.record_sha256 === 'string' ? { record_sha256: recomposition!.record_sha256 } : {}), case_id: caseId, slots, rebindings: [] } } : {}),
-      },
-    }] },
+    schema: 'plan-ir@1', item: item.id, handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', steps: [],
+    expects: (observed ? [] : expectedResults(fields)).map(({ locator }) => ({ locator })),
   };
+}
+/** The expected results of a case, each with the locator that names it and its text. The sentences of one cell of the source have one reference, and only their ids tell them apart (plan-defaults.ts). */
+function expectedResults(fields: Record<string, unknown>): Array<{ locator: { reference: string } | { atom_id: string }; text: string }> {
+  const atoms = (Array.isArray(fields.source_atoms) ? fields.source_atoms : []).filter(isRecord).filter((atom) => atom.kind === 'expectation' && typeof atom.id === 'string' && typeof atom.text === 'string');
+  return expectedNodes(fields).flatMap(({ reference, text }): ReturnType<typeof expectedResults> => {
+    const sentences = atoms.filter((atom) => atom.reference === reference);
+    return sentences.length > 1 ? sentences.map((atom) => ({ locator: { atom_id: String(atom.id) }, text: String(atom.text) })) : [{ locator: { reference }, text }];
+  });
+}
+
+const expectedNodes = (fields: Record<string, unknown>): Array<{ reference: string; text: string }> =>
+  (Array.isArray(fields.expected_nodes) ? fields.expected_nodes : []).filter(isRecord)
+    .flatMap((node) => typeof node.reference === 'string' && typeof node.text === 'string' ? [{ reference: node.reference, text: node.text }] : []);
+const observedCalls = (execution: ReturnType<typeof executionFacts>): boolean => Boolean(execution?.calls?.some((call) => call.observations?.length));
+
+const PLAN_SHELL_HEADING = '## Plan file shell for this test case';
+/** The same texts out of the atoms of a structured brief. */
+const resultsIn = (shell: Record<string, unknown>, atoms: readonly CompileBriefAtom[]): string[] =>
+  (Array.isArray(shell.expects) ? shell.expects : []).filter(isRecord).map(({ locator }) => (isRecord(locator) ? atoms.find((atom) => (locator.atom_id === undefined ? atom.quote_ref === locator.reference : atom.atom_id === locator.atom_id))?.text : undefined) ?? '');
+/** `results`: the texts of the expected results in the order of the entries of the shell. */
+function planShellLines(shell: Record<string, unknown>, results: readonly string[], bed: string | null): string[] {
+  const said = (Array.isArray(shell.expects) ? shell.expects : []).map((_, at) => `${at + 1}${results[at] === undefined ? '' : ` ${JSON.stringify(results[at])}`}`);
+  return [
+    `One JSON file per item: a draft in the format plan-ir@1 (fields in tools/plan-ir.md). check-plan.ts makes of it the plan that the Hub takes and writes bucket (the test environment${bed === null ? '' : ` ${bed}`}), recomposition, replacements, quote.text and cleanup into that; a draft with one of these fields is refused.${
+      said.length ? ` Filled in are the item and one entry of expects for each expected result (${said.join(', ')}). Still empty are text (one sentence on the plan), address_bindings and steps, and an entry of expects needs after, the number of the step whose output it checks.` : ' Filled in is the item; text is one sentence on the plan.'
+    } Use op:"not_found" for absence/no-residue checks, and model checkpoints only when an expected node has no literal declaration.`,
+    '',
+    '```json', JSON.stringify(shell, null, 2), '```',
+  ];
 }
 
 function toLockedTree(knowledge: BriefKnowledge): LockedTree {
@@ -325,6 +315,18 @@ function adaptationPartsOf(rows: ReturnType<typeof adaptationRows>): BriefAdapta
   }]);
 }
 
+export type CarriedOver = Pick<BriefAdaptationPart, 'atom' | 'action' | 'adapted_text' | 'commands' | 'command_refs' | 'equivalence_refs' | 'conditions'>;
+/** How a record carries the author's words over: the parts of each adaptation, or the adaptation itself where it has none. adaptation_parts of a brief holds the parts alone, and 36 records of a compile of 75 had none. */
+export function carriedOver(record: unknown): CarriedOver[] {
+  return isRecord(record) ? adaptationPartsOf(adaptationRows(record).map((one) => ({ ...one, path: one.path ?? '' }))) : [];
+}
+
+/** How a record says that the expected result is seen (method.text of record-file.md). It was left out of the task of a writer (11,500 characters of thinking of eight writers and analysts of 3.42.1). */
+export function seenBy(record: unknown): string | null {
+  const results = isRecord(record) && isRecord(record.expected_results) ? record.expected_results : {}, said = isRecord(results.method) ? results.method.text : null;
+  return typeof said === 'string' && said.trim() ? said.trim() : null;
+}
+
 function preconditionRows(record: Record<string, unknown>): Array<{ row: Record<string, unknown>; path?: string }> {
   return (Array.isArray(record.preconditions) ? record.preconditions : []).flatMap((row, index) => isRecord(row) ? recordParts(row, `/preconditions/${index}`) : []);
 }
@@ -335,7 +337,7 @@ function preconditionOf(st: Record<string, unknown>, path?: string): BriefPrecon
   const state = typeof st.adjudication_state === 'string' ? st.adjudication_state : '';
   const prerequisites = textList(st.source_refs);
   if (path === undefined && state !== 'missing_prerequisite' && st.status !== 'missing' && prerequisites.length === 0) return null;
-  return { atom, reason, prerequisites, state, origin: RECOMPOSE_STATES_ORIGIN,
+  return { atom, reason, prerequisites, state, origin: RECOMPOSE_STATES_ORIGIN, ...(typeof st.quote === 'string' ? { quote: st.quote } : {}),
     ...(path === undefined ? {} : { part: { path,
       ...(typeof st.id === 'string' ? { id: st.id } : {}),
       ...(typeof st.status === 'string' ? { status: st.status } : {}),
@@ -353,11 +355,10 @@ function collectKnowledgeSets(
   recomposition: Record<string, unknown>,
   record: Record<string, unknown>,
   knowledge: BriefKnowledge,
-  extraLines: readonly string[] = [],
 ): { commands: string[]; others: string[]; missing: string[] } {
   const named = new Set<string>(referencedPaths(recomposition, knowledge.root));
   const topWords = new Set((knowledge.nodes.get(COMMANDS)?.children ?? []).map((c) => c.name));
-  const candidates: string[] = [...extraLines];
+  const candidates: string[] = [];
   for (const { row } of adaptationRows(record)) {
     for (const line of textList(row.commands)) if (line.trim()) candidates.push(line);
   }
@@ -415,10 +416,11 @@ function runnerCleanupMatch(cleanup: RunnerCleanup | null | undefined, cmdWords:
   }
   return null;
 }
-function runnerCleanupSummaryText(cleanup: RunnerCleanup): string {
+/** Both brief formats say it with these words, and they are those of the writer's role: a draft has no place for an undo command that a rule gives. */
+function runnerCleanupSummaryText(cleanup: Pick<RunnerCleanup, 'source' | 'sha256' | 'objects' | 'order'>, rules: number): string {
   const tailText = cleanup.order?.tail.length ? `; tail actions run last: ${cleanup.order.tail.join(', ')}` : '';
   const beforeText = cleanup.order?.before.length ? `; ordering: ${cleanup.order.before.map(([a, b]) => `${a} before ${b}`).join(', ')}` : '';
-  return `Executor auto-cleanup (${cleanup.source}@${cleanup.sha256.slice(0, 12)}): for cleanup objects ${cleanup.objects.join(', ')}, before case 2+ and on workbook close, issued config lines match prefixes first-match-wins (${cleanup.rules.length} rules${tailText}${beforeText}). Declared mutually inverse enum or sibling commands still require explicit per-device cleanup:true before executor bulk cleanup. Config changes unmatched or on other devices still require explicit reverse-order cleanup:true; don't mark executor tail cleanup or save commands as cleanup:true (keep in main if needed).`;
+  return `Executor auto-cleanup (${cleanup.source}@${cleanup.sha256.slice(0, 12)}): for cleanup objects ${cleanup.objects.join(', ')}, before case 2+ and on workbook close, issued config lines match prefixes first-match-wins (${rules} rules${tailText}${beforeText}). What it clears needs no undo. The program writes the undo of every other state-changing device command, and of a mutually inverse one always, at the end of the plan in reverse order; a draft has no cleanup field. Where the undo has more than one form in the locked tree, the right one stands in manual_cleanup_blocks, with cleanup_mode "manual"; where the product gives none, the plan gives one there, unless the command takes back what the plan has set before.`;
 }
 function runnerCleanupRuleNote(cleanup: RunnerCleanup, hit: RunnerCleanupBriefHit): string {
   const clearsText = hit.clears?.length ? `, triggers ${hit.clears.map((c) => `"${c}"`).join(', ')}` : '';
@@ -444,7 +446,7 @@ export function buildNamedCommandEntry(
   const readOnlyForms: Array<{ prefix: string; node_block: string[] }> = [];
   const runnerHit = runnerCleanupMatch(runnerCleanup, cmdWords);
   const runnerNote = runnerHit
-    ? `; also covered by executor auto-cleanup (${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}): omit cleanup:true on declared cleanup objects unless mutually inverse, and don't mark executor tail/save commands as cleanup:true`
+    ? `; also cleared by the executor (${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}): on those objects the program writes its undo only where a parameter takes one value of a mutually inverse pair`
     : '';
   if (policy) {
     const outside = levelsOutsideConfiguration(policy, node);
@@ -457,7 +459,7 @@ export function buildNamedCommandEntry(
       if (paired) {
         inverse = {
           kind: 'paired_sibling',
-          detail: `Product-declared mutually inverse pair ${paired.pair.join('/')}: sibling command${runnerHit ? `; ${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; still write per-device cleanup:true before executor reset` : ''}`,
+          detail: `Product-declared mutually inverse pair ${paired.pair.join('/')}: sibling command${runnerHit ? `; ${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; the program writes this undo too, before the executor clears` : ''}`,
           node_block: nodeBlock(paired.node),
         };
       } else if (invRule) {
@@ -471,7 +473,7 @@ export function buildNamedCommandEntry(
       } else if (runnerHit) {
         inverse = {
           kind: 'runner_cleanup',
-          detail: `${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; no manual cleanup:true needed, and don't put executor tail cleanup or save commands in cleanup:true (keep in main if needed).`,
+          detail: `${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; it needs no undo. A save or clear command that the case itself needs is an ordinary step.`,
           node_block: [],
         };
       }
@@ -485,7 +487,7 @@ export function buildNamedCommandEntry(
   } else if (runnerHit) {
     inverse = {
       kind: 'runner_cleanup',
-      detail: `${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; no manual cleanup:true needed, and don't put executor tail cleanup or save commands in cleanup:true (keep in main if needed).`,
+      detail: `${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}; it needs no undo. A save or clear command that the case itself needs is an ordinary step.`,
       node_block: [],
     };
   }
@@ -555,9 +557,21 @@ function executionLines(facts:ReturnType<typeof executionFacts>) {
   if (!facts) return [];
   const lines = facts.path.length ? ['Path of the original test case ' + JSON.stringify(facts.path)] : [];
   if (facts.claims.length) lines.push('Scope quotes in the recomposition ' + JSON.stringify(facts.claims));
-  if (facts.scope === null) lines.push(facts.calls?.length ? 'Managed calls the script selects from the original scope ' + JSON.stringify(facts.calls) : 'The execution identity of the original test case is not yet confirmed.');
-  if (facts.scope) lines.push('Execution scope ' + JSON.stringify(facts.scope), 'Calls in the run environment that match this scope ' + JSON.stringify(facts.calls));
+  if (facts.scope === null) lines.push(...(facts.calls?.length ? ['Managed calls that fit the scope of the original test case:', ...managedCallLines(facts.calls)] : ['The execution identity of the original test case is not yet confirmed.']));
+  if (facts.scope) lines.push('Execution scope ' + JSON.stringify(facts.scope), facts.calls?.length ? 'Calls in the run environment that match this scope:' : 'No call in the run environment matches this scope.', ...managedCallLines(facts.calls ?? []));
   return lines;
+}
+/** Each managed call in a line, and each criterion the runner measures on their results once: as one line of JSON they came to 24,000 characters, with the same criteria under every call. */
+export function managedCallLines(calls: NonNullable<NonNullable<ReturnType<typeof executionFacts>>['calls']>): string[] {
+  const rules = new Map(calls.flatMap((call) => ('observations' in call ? call.observations ?? [] : []).map((rule) => [rule.id, rule] as const)));
+  const of = (call: (typeof calls)[number]): string[] => [
+    ...('segment' in call ? [`partition ${call.segment ?? 'none (global)'}, identity ${call.identity}`] : []), ...('channel' in call && call.channel ? [`channel ${call.channel}`] : []),
+    ...('parameters' in call && call.parameters ? [`parameters ${call.parameters.join(', ')}`, `criteria ${call.observations?.map((rule) => rule.id).join(', ') || 'none'}`] : []),
+  ];
+  return [
+    ...calls.map((call) => `  · ${call.object}.${call.method}(context=${call.keywords.context})${of(call).map((part) => `; ${part}`).join('')}`),
+    ...(rules.size ? ['Criteria that the executor measures on the result of these calls, each on the service it names. They count only where execution_requirements binds them, one entry for every original expectation: {after: the number of the step, expectation: its reference in expected_nodes, criterion: the id}. Such a plan has expects: [] and no slot_bindings, criteria or obligations; any other plan has an assertion for every expectation:', ...[...rules.values()].map((rule) => `  · ${rule.id}${rule.resource ? ` (service ${rule.resource})` : ''}: ${criterionTakes(rule)}`)] : []),
+  ];
 }
 
 export interface ResponderBriefFact {
@@ -584,7 +598,7 @@ export function captureObjectsOf(allowed?: ReadonlyArray<{ object: string; metho
     .sort();
 }
 
-function captureLines(captureObjects?: readonly string[]): string[] {
+export function captureLines(captureObjects?: readonly string[]): string[] {
   if (!captureObjects?.length) return [];
   return [
     `Capture methods (objects ${captureObjects.join(', ')} allow the paired capture_start / capture_stop): call capture_start(handle, interface, bpf='', *, count=..., timeout=..., flags='') before sending the traffic and capture_stop(handle, *, wait=0) after it, which ends the capture and returns the capture text (it can be written to a column H register and asserted or cut into a cell through check_point); never send an interactive capture CLI command through cmd_enable.`,
@@ -626,9 +640,9 @@ function responderServiceFacts(params: {
   if (!byName.size) return [];
   const seats = params.seats ?? [];
   const seatDeviceOf = (object: string): string | undefined => seats.find((s) => s.object === object)?.device;
-  const dutDevices = new Set<string>(
-    (params.execution?.calls ?? []).map((call) => seatDeviceOf(call.object)).filter((d): d is string => Boolean(d)),
-  );
+  // The calls of a case in the global scope are those of every seat; the device under test is the one of the main seat.
+  const called = (params.execution?.calls ?? []).map((call) => seatDeviceOf(call.object)).filter((d): d is string => Boolean(d)), main = seats.find((seat) => seat.ordinal === 0)?.device;
+  const dutDevices = new Set<string>(main !== undefined && called.includes(main) ? [main] : called);
   const out: ResponderBriefFact[] = [];
   for (const svc of [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
     if (dutDevices.has(svc.host)) continue;
@@ -649,32 +663,32 @@ function responderServiceFacts(params: {
   return out;
 }
 
-function responderServiceLines(responders?: readonly ResponderBriefFact[]): string[] {
+export function responderServiceLines(responders?: readonly ResponderBriefFact[]): string[] {
   if (!responders?.length) return [];
   return [
-    'Responder services of this task (hosted on a seat other than the main seat under test; configure these services and their proxy, TLS and certificate settings in the managed session of the matching responder seat, not on the main seat under test):',
+    'Responder services of this task (hosted on a seat other than the main seat under test; configure these services and their proxy, TLS and certificate settings in the managed session of the matching responder seat, not on the main seat under test). Where a line says so, nothing answers at the addresses until steps of this plan have configured the service at one of them, and the precheck does not look for it:',
     ...responders.map((row) => {
       const seatText = row.seat_objects.length ? `seat ${row.seat_objects.join(', ')}` : 'no seat object mapped';
       const addrs = [...(row.ip ? [row.ip] : []), ...(row.target_addresses ?? [])];
       const addrText = addrs.length ? `; address ${[...new Set(addrs)].join(', ')}` : '';
       const callsText = row.calls?.length ? `; managed calls ${row.calls.map((c) => `${c.object}.${c.method}(context=${c.keywords.context})`).join(', ')}` : '';
-      return `  · service ${row.name}: hosted on device ${row.host} (${seatText}${addrText}${callsText})`;
+      return `  · service ${row.name}: hosted on device ${row.host} (${seatText}${addrText}${callsText})${row.temporary_tls_endpoint ? '; set up by this plan' : ''}`;
     }),
   ];
 }
 
-function serviceLines(services: BedFacts['services']) {
+export function serviceLines(services: BedFacts['services']) {
   if (!services?.length) return [];
   const hasAuth = services.some((row) => row.authentication);
   return [
     hasAuth
-      ? 'Services and files registered in the inventory (availability is checked by the precheck; for a service with authentication=true the executor injects managed credentials when the target matches the exact address and port of that service and the command carries no :password, and an explicitly written user:password is sent as written)'
-      : 'Services and files registered in the inventory (availability is checked by the precheck)',
+      ? 'Services and files registered in the inventory (availability is checked by the precheck, except for a responder service that this plan sets up; for a service with authentication=true the executor fills in the registered login in a curl command of a device that goes to the exact address and port of that service and carries no :password. A written user:password is sent as it is, and the password of the author is not the one of this environment: in such a command keep the account the author names and leave the password out, unless the login itself is what the case tests)'
+      : 'Services and files registered in the inventory (availability is checked by the precheck, except for a responder service that this plan sets up)',
     ...services.map((row) => JSON.stringify(row)),
   ];
 }
 
-export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification, services?: BedFacts['services'], options?: { allowedCalls?: ReadonlyArray<{ object: string; method: string }>; responderServices?: ReadonlyArray<ResponderService>; seats?: RuntimeProfile['seats'] }): AuthoringBrief | null {
+export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null, sessions: readonly ManagedSession[] = [], certification?: Certification, services?: BedFacts['services'], options?: { allowedCalls?: ReadonlyArray<{ object: string; method: string }>; responderServices?: ReadonlyArray<ResponderService>; seats?: RuntimeProfile['seats']; scripts?: ScriptGuide | null }): AuthoringBrief | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
   const recomposition = fields ? recompositionOf(item) ?? null : null;
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
@@ -693,17 +707,17 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   const out: string[] = [
     `# Authoring Brief ${index}: ${typeof fields.title === 'string' ? fields.title : ''}`,
     '',
-    `Pre-selected programmatically during download from items/${index}.json, run.json, and the locked command tree (facts only, no judgments, not a plan): locked command-tree entries referenced by recomposition, parameter bounds and value_domains, verbatim manual parameter descriptions, product-declared undo rules, matching read-only forms, sibling syntaxes, other cited excerpts, and the plan file shell. Full recomposition record is in ${RECORDS_DIRECTORY}/${index}.json (fetched with the shell's receipt; don't read late.json—it holds all items and its receipt changes per acceptance). Look up anything missing via cmd-lookup.ts --param/--heads instead of reading or searching raw knowledge/*.txt. Each entry begins with a "· Ref tree:..." heading line—that line is an annotation, not manual text; copy tree:... from it. Verbatim source text runs from the line below until the next "· Ref" or "# " line (preserving full-width punctuation and **); copy quotes contiguously from those text lines without annotations or ellipses. When a heading ends with "src <hex> line <a>-<b>", entries under that node follow source line order (adjacent lines are adjacent in the manual); entries without "src" follow Hub sort order rather than manual order.`,
+    `Pre-selected programmatically during download from items/${index}.json, run.json, and the locked command tree (not a plan). The recomposition conditions and open issues below are sentences the recomposition model wrote; adjudicated_by: null says that nobody has confirmed the condition. The rest was selected by the program and stands word for word: locked command-tree entries referenced by recomposition, parameter bounds and value_domains, verbatim manual parameter descriptions, product-declared undo rules, matching read-only forms, sibling syntaxes, other cited excerpts, and the plan file shell. Full recomposition record is in ${RECORDS_DIRECTORY}/${index}.json of the run directory, beside briefs/ (don't read late.json—it holds all items and its receipt changes per acceptance). Look up anything missing via cmd-lookup.ts --param/--heads instead of reading or searching raw knowledge/*.txt. Each entry begins with a "· Ref tree:..." heading line—that line is an annotation, not manual text; copy tree:... from it. Verbatim source text runs from the line below until the next "· Ref" or "# " line (preserving full-width punctuation and **); copy quotes contiguously from those text lines without annotations or ellipses. When a heading ends with "src <hex> line <a>-<b>", entries under that node follow source line order (adjacent lines are adjacent in the manual); entries without "src" follow Hub sort order rather than manual order.`,
     '',
     `Item ${String(item.id ?? '')}; locked root ${knowledge.root}.`,
     '',
     'Device methods must keep the call style and execution identity of the original test case; when expects/criterion uses model_judgment, match verbatim device output and state rationale. Fixed-length placeholders ({{domain:N|prefix|suffix}}, {{name:N|prefix|suffix}}) expand deterministically during self-check and submit; capture runtime-generated values via CAPTURE / SELECT_CELL and reference with {} instead of guessing.',
   ];
-  out.push(...executionLines(execution), ...serviceLines(services), ...responderServiceLines(responders), ...captureLines(captureObjects));
+  out.push(...executionLines(execution), ...serviceLines(services), ...responderServiceLines(responders), ...captureLines(captureObjects), ...scriptGuideLines(options?.scripts));
   if (policy) out.push(`Product command policy (run.json command_policy): read-only prefixes ${policy.read_only.join(', ') || 'none'}; mutually inverse pairs ${policy.inverse_alternatives.map((pair) => pair.join('/')).join(', ') || 'none'}.`
     + (policy.inverse_alternatives.length ? ' Undo precedence: if an enum parameter takes one member of a mutually inverse pair, undo uses the other value on the same command; if the final command word is one member and a sibling command holds the other, undo uses the sibling command; otherwise apply prefix rules.' : ''));
   else out.push('run.json has no product command_policy; undo rules and read-only forms are omitted below.');
-  if (runnerCleanup) out.push(runnerCleanupSummaryText(runnerCleanup));
+  if (runnerCleanup) out.push(runnerCleanupSummaryText(runnerCleanup, runnerCleanup.rules.length));
   const groupedConditions = preconditionRows(record).flatMap(({ row, path }) => path === undefined ? [] : [preconditionOf(row, path)!]);
   if (groupedConditions.length) out.push('', '## Individual recomposition conditions', ...renderPreconditionRows(groupedConditions));
   out.push(...renderAdaptationParts(adaptationPartsOf(adaptationRows(record))));
@@ -715,7 +729,7 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
     commandWords.push(cmd.words);
     out.push('', `### ${cmd.words}`, ...dedup(path, cmd.node_block), ...commandExtrasLines(cmd));
     const invLabel = cmd.inverse.kind === 'read_only' || cmd.inverse.kind === 'not_configuration' ? cmd.inverse.detail
-      : cmd.inverse.kind === 'runner_cleanup' ? `Executor tail cleanup (no manual cleanup:true): ${cmd.inverse.detail}`
+      : cmd.inverse.kind === 'runner_cleanup' ? `Cleared by the executor: ${cmd.inverse.detail}`
       : cmd.inverse.kind === 'none_declared' ? cmd.inverse.detail
       : `Undo (${cmd.inverse.detail}):`;
     if (cmd.inverse.kind === 'paired_sibling') out.push(invLabel, ...dedup(pairedSibling(policy!, knowledge, path)!.node.path, cmd.inverse.node_block));
@@ -738,15 +752,11 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   for (const path of others) {
     const node = knowledge.nodes.get(path)!, text = nodeBlock(node);
     if (quoted < QUOTED_BLOCKS && Buffer.byteLength(text.join('\n')) <= QUOTED_BYTES) { quoted++; out.push('', 'Pre-selected excerpt (locked knowledge-tree reference):', ...dedup(node.path, text)); }
-    else out.push('', `# ${node.path}`, '(exceeds inline brief byte cap; query with cmd-lookup.ts instead of reading or searching raw knowledge/*.txt)');
+    else out.push('', `# ${node.path}`, `(not printed here; cmd-lookup.ts --node '${node.path}' prints it)`);
   }
   if (missing.length) out.push('', '## Cited paths absent from locked root', ...missing.map((path) => `- ${decodeURI(path)}`));
-  const envelope = planEnvelope(item, bed);
-  if (envelope) out.push('', '## Plan file shell for this test case',
-    '',
-    `One JSON file per item. Hub submission shape: slots.plan is a single-entry array of {text, quotes, data} with plan content under data (see tools/plan-fields.md, slots.schema.json, and examples/submit-result.json). Item ID, expected quotes/refs, ${bed === null ? '' : 'bucket (selected test environment), '}recomposition receipt, case ID, and slots are pre-filled; fill remaining fields (or author plan-ir@1 per tools/plan-ir.md for automatic lowering). Use op:"not_found" for absence/no-residue checks, and model checkpoints only when an expected node has no literal declaration.`,
-    '',
-    '```json', JSON.stringify(envelope, null, 2), '```');
+  const shell = planShell(item, observedCalls(execution));
+  if (shell) out.push('', PLAN_SHELL_HEADING, '', ...planShellLines(shell, expectedResults(fields).map(({ text }) => text), bed));
   return { text: out.join('\n') + '\n', commands, words: commandWords, others, missing };
 }
 
@@ -757,7 +767,6 @@ export const PRIOR_DEVICE_HISTORY_DISCLAIMER =
 export const PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON =
   'history.json is absent from the run directory: prior test-execution records were not fetched from Hub when downloading this run.';
 export const DEVICE_OUTPUT_NOT_LOCAL = 'Device outputs from this test execution were not downloaded locally';
-const priorVerdictLabel = (verdict: string): string => (VERDICT as readonly string[]).includes(verdict) ? ` (${labelOf('verdict', verdict as Verdict)})` : '';
 export const PREREQ_SCAN_REASON =
   'No prerequisites were extracted from recomposition or the product catalog; this does not prove none exist. Check same-build excerpts and cmd-lookup.ts prerequisites/examples before authoring (don\'t read or search raw knowledge/*.txt).';
 export const PREREQ_PARTIAL_RECOMPOSE_REASON = 'Known prerequisites below came from record.preconditions (a prerequisite already met by a bound execution context or by a service registered in the inventory is provided by the run environment; don\'t add probe commands without assertions for it); none were extracted from the product catalog, so verify other prerequisites via pre-selected excerpts and cmd-lookup.ts.';
@@ -765,28 +774,8 @@ export const PREREQ_STATES_UNREADABLE_REASON =
   'Cannot read record.preconditions (expected an array); this does not mean no prerequisites exist. Inspect the recomposition record shape before authoring.';
 export const RECOMPOSE_STATES_ORIGIN = 'record.preconditions' as const;
 
-export function formatRecomposeUnknown(u: unknown): string {
-  if (typeof u === 'string') return u;
-  if (!isRecord(u)) return '';
-  const atom = typeof u.atom === 'string' && u.atom ? u.atom : '';
-  const missing = typeof u.missing === 'string' && u.missing ? u.missing : '';
-  const reason = typeof u.reason === 'string' && u.reason ? u.reason : '';
-  const nextAction = typeof u.next_action === 'string' && u.next_action ? u.next_action : '';
-  const audience = typeof u.audience === 'string' && u.audience ? u.audience : '';
-  const due = typeof u.due === 'string' && u.due ? u.due : '';
-  const body = [missing, reason].filter(Boolean).join('; note: ');
-  if (atom || body || nextAction || audience || due) {
-    const prefix = atom ? `[atom ${atom}] ` : '';
-    const details: string[] = [];
-    if (nextAction) details.push(`next: ${nextAction}`);
-    if (audience) details.push(`owner: ${audience}`);
-    if (due) details.push(`due: ${due}`);
-    if (body && details.length > 0) return `${prefix}${body} (${details.join('; ')})`;
-    if (body) return `${prefix}${body}`;
-    return `${prefix}${details.join('; ')}`;
-  }
-  return JSON.stringify(u);
-}
+/** An open point of the recomposition for the writer: what nobody says and what the recomposer concludes stand apart (functions/open-issues.ts). */
+export const formatRecomposeUnknown = openIssueLine;
 
 export type CompileBriefMode = 'initial' | 'rework_gate' | 'rework_device' | 'fidelity_fix';
 
@@ -797,14 +786,6 @@ export interface CompileBriefAtom {
   quote_ref: string;
 }
 
-export interface PlumbBriefCandidateStep {
-  step_index: number; step_text: string; recalled_count: number;
-  selected: { command: string; path: string; definition: string } | null;
-  none_selected: boolean; review_required: boolean; rejected: boolean; note?: string;
-  candidates: Array<{ command: string; path: string; summary: string }>;
-}
-export interface PlumbBriefCandidates { status: 'unconfirmed'; decided_by: 'model'; model_version: string | null; source_file?: string; steps: PlumbBriefCandidateStep[] }
-
 interface BriefAdaptationPart {
   atom: string; path: string; action: string; adapted_text?: string;
   commands: string[]; command_refs?: string[]; equivalence_reason: string; equivalence_refs: string[];
@@ -813,6 +794,8 @@ interface BriefAdaptationPart {
 }
 interface BriefPrecondition {
   atom: string; reason: string; prerequisites: string[]; state: string; origin: typeof RECOMPOSE_STATES_ORIGIN;
+  /** What one of the prerequisites says of it, word for word: the check of the record compared the two. reason is the recomposer's own. */
+  quote?: string;
   part?: { path: string; id?: string; status?: string; missing_fact?: string; next_action?: string; adjudicated_by?: string | null; conflicts?: string[]; conflict_field?: string; exit?: Record<string, string> | null };
 }
 
@@ -827,14 +810,16 @@ export interface CompileBriefV1 {
       runner_cleanup?: { source: string; sha256: string; objects: string[]; rule_count: number; order?: RunnerCleanup['order'] };
       named_commands: Array<{ path: string; words: string; node_block: string[]; parameters: BriefParameter[]; parameter_bounds?: string[]; value_domains?: Array<{ parameter: string; reference: string; row: string }>; inverse: { kind: 'paired_sibling' | 'prefix_rule' | 'read_only' | 'not_configuration' | 'runner_cleanup' | 'none_declared'; detail: string; node_block: string[] }; read_only_forms: Array<{ prefix: string; node_block: string[] }>; sibling_syntaxes: { parent_path: string; where: string; total: number; shown: string[]; truncated: number } }>;
       referenced_other_nodes: Array<{ path: string; where: string; included: boolean; node_block: string[] }>;
-      missing_paths: string[]; plumb_candidates?: PlumbBriefCandidates;
+      missing_paths: string[];
     };
     prerequisites: { status: 'extracted' | 'partial_recompose_only' | 'none_declared_or_found_in_recompose' | 'recompose_states_unreadable'; from_recompose_states: BriefPrecondition[]; from_product_catalog: string[]; ancestor_command_hints: string[]; manual_scan_required: boolean; scan_reason: string };
     bed_facts: { bed_name: string | null; facts_status: 'extracted_from_frozen_manifest' | 'manifest_unavailable'; segments: BedFacts['segments']; listeners: BedFacts['listeners']; blind: BedFacts['blind']; backends: BedFacts['backends']; unknowns: BedFacts['unknowns']; trigger_types: string[]; forbidden_combinations: string[];
       services?: BedFacts['services'];
       responder_services?: ResponderBriefFact[];
       capture_objects?: string[];
+      scripts?: ScriptGuide;
       execution_failure_markers: string[];
+      max_wait_seconds?: number;
       plan_envelope: Record<string, unknown> | null;
     };
   };
@@ -931,6 +916,8 @@ export interface BuildCompileBriefInput {
   triggerTypes?: readonly string[];
   forbiddenCombinations?: readonly string[];
   executionFailureMarkers?: readonly string[];
+  maxWaitSeconds?: number | null;
+  scripts?: ScriptGuide | null;
   runnerCleanup?: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
   certification?: Certification;
@@ -946,7 +933,6 @@ export interface BuildCompileBriefInput {
   unrecordedAttribution?: PriorAttributionItem | null;
   scopeRulings?: ReadonlyArray<{target: string; ruling: string}>;
   scopeRulingsSource?: string;
-  plumbCandidates?: PlumbBriefCandidates;
   priorDeviceHistory?: CompileBriefV1['prior_device_history'];
   createdAt?: string;
 }
@@ -1010,14 +996,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
   });
 
   const policy = input.policy;
-  const filteredPlumbCandidates = segmentScoped && input.plumbCandidates
-    ? filterGlobalOnlyPlumbCandidates(input.plumbCandidates, policy, input.knowledge)
-    : input.plumbCandidates;
-  const extraCommands = (filteredPlumbCandidates?.steps ?? []).flatMap((s) => [
-    ...(s.selected?.command ? [s.selected.command] : []),
-    ...s.candidates.map((c) => c.command),
-  ]);
-  const collected = collectKnowledgeSets(recomposition!, record, input.knowledge, extraCommands);
+  const collected = collectKnowledgeSets(recomposition!, record, input.knowledge);
   const commands = segmentScoped
     ? collected.commands.filter((path) => !isGlobalOnlyInBrief(policy, input.knowledge, path))
     : collected.commands;
@@ -1064,18 +1043,12 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
 
   const statesReadable = Array.isArray(record.preconditions);
   const fromRecomposeStates: BriefPrecondition[] = [];
-  let userRulings: Array<{ source: string; target: string; ruling: string }> = [];
   for (const { row: st, path } of preconditionRows(record)) {
-    const atom = typeof st.atom_id === 'string' ? st.atom_id : '';
-    const reason = typeof st.summary === 'string' ? st.summary : '';
-    const state = typeof st.adjudication_state === 'string' ? st.adjudication_state : '';
     const condition = preconditionOf(st, path);
     if (condition) fromRecomposeStates.push(condition);
-    if (state === 'settled' && matchUserDecisionPrefix(reason) !== null) {
-      userRulings.push({ source: RECOMPOSE_STATES_ORIGIN, target: atom, ruling: reason });
-    }
   }
-  userRulings = mergeScopeRulings(userRulings, input.scopeRulings ?? [], new Set([input.item.id, fields.autoid, isRecord(record?.test_case_identifier) ? record.test_case_identifier.id : undefined]), input.scopeRulingsSource ?? SCOPE_RULINGS_ORIGIN);
+  // Only scope.md says what the user decided. A settled row that begins with the same words is a model's: 66 of 131 tasks of one compile gave the recomposer's own conclusions as decided by the user (2026-12-24).
+  const userRulings = scopeRulingRows(input.scopeRulings ?? [], new Set([input.item.id, fields.autoid, isRecord(record?.test_case_identifier) ? record.test_case_identifier.id : undefined]), input.scopeRulingsSource ?? SCOPE_RULINGS_ORIGIN);
   const prerequisitesBlock: CompileBriefV1['materials']['prerequisites'] = !statesReadable
     ? {
         status: 'recompose_states_unreadable',
@@ -1174,7 +1147,6 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         named_commands: namedCommands,
         referenced_other_nodes: referencedOtherNodes,
         missing_paths: missing.map((p) => decodeURI(p)),
-        ...(filteredPlumbCandidates ? { plumb_candidates: filteredPlumbCandidates } : {}),
       },
       prerequisites: prerequisitesBlock,
       bed_facts: {
@@ -1187,11 +1159,13 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         ...(input.bedFacts?.services ? { services: input.bedFacts.services } : {}),
         ...(responderBriefServices.length ? { responder_services: responderBriefServices } : {}),
         ...(captureObjects.length ? { capture_objects: captureObjects } : {}),
+        ...(input.scripts ? { scripts: input.scripts } : {}),
         unknowns: input.bedFacts?.unknowns ?? [],
         trigger_types: [...(input.triggerTypes ?? [])],
         forbidden_combinations: [...(input.forbiddenCombinations ?? [])],
         execution_failure_markers: [...(input.executionFailureMarkers ?? [])],
-        plan_envelope: planEnvelope(input.item, bedName),
+        ...(input.maxWaitSeconds ? { max_wait_seconds: input.maxWaitSeconds } : {}),
+        plan_envelope: planShell(input.item, observedCalls(execution)),
       },
     },
     prior_device_history: input.priorDeviceHistory ?? {
@@ -1317,10 +1291,6 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
     const includedOthers = (Array.isArray(cmdManual.referenced_other_nodes) ? cmdManual.referenced_other_nodes : []).filter((n) => isRecord(n) && n.included === true);
     if (includedOthers.length > QUOTED_BLOCKS) problems.push(`referenced_other_nodes included count exceeds ${QUOTED_BLOCKS}`);
     for (const n of includedOthers) if (isRecord(n) && Array.isArray(n.node_block) && Buffer.byteLength(n.node_block.join('\n')) > QUOTED_BYTES) problems.push(`referenced_other_nodes block exceeds ${QUOTED_BYTES} bytes`);
-    if (cmdManual.plumb_candidates !== undefined) {
-      const pc = isRecord(cmdManual.plumb_candidates) ? cmdManual.plumb_candidates : null;
-      if (!pc || (pc.status !== 'unconfirmed' && pc.status !== '未确认') || (pc.decided_by !== 'model' && pc.decided_by !== '模型') || !Array.isArray(pc.steps)) problems.push('commands_and_manual.plumb_candidates requires status=unconfirmed, decided_by=model, and steps[]');
-    }
   }
 
   const prereqs = isRecord(materials.prerequisites) ? materials.prerequisites : null;
@@ -1395,8 +1365,8 @@ function matchUserDecisionPrefix(text: string): string | null {
   return null;
 }
 
-function mergeScopeRulings(existing: CompileBriefV1['task']['user_rulings'], rulings: ReadonlyArray<{target:string;ruling:string}>, targets: ReadonlySet<unknown>, source: string): CompileBriefV1['task']['user_rulings'] {
-  const result = [...existing];
+function scopeRulingRows(rulings: ReadonlyArray<{target:string;ruling:string}>, targets: ReadonlySet<unknown>, source: string): CompileBriefV1['task']['user_rulings'] {
+  const result: CompileBriefV1['task']['user_rulings'] = [];
   for (const row of rulings) {
     const prefix = matchUserDecisionPrefix(row.ruling);
     if (!targets.has(row.target) || prefix === null || !row.ruling.slice(prefix.length).trim()) throw new CallFailure('invalid_parameters', 'Ruling from scope.md is not bound to this case ID or lacks a user-decision prefix', 'Fix the case ID and user-decision prefix in scope.md, then retry');
@@ -1408,13 +1378,16 @@ function mergeScopeRulings(existing: CompileBriefV1['task']['user_rulings'], rul
 export function withScopeUserRulings(brief: CompileBriefV1, rulings: ReadonlyArray<{target:string;ruling:string}>, source = SCOPE_RULINGS_ORIGIN): CompileBriefV1 {
   const result = structuredClone(brief);
   const targets = new Set([brief.identity.item_id, brief.identity.autoid, brief.materials.original_case.recomposition.case_id]);
-  result.task.user_rulings = mergeScopeRulings(result.task.user_rulings.filter(row => row.from_scope !== true && row.source !== SCOPE_RULINGS_ORIGIN), rulings, targets, source);
+  // Those that the brief has are of the scope.md of that time, or a model's own (a brief of a pack before 3.43).
+  result.task.user_rulings = scopeRulingRows(rulings, targets, source);
   result.brief_sha256 = computeCompileBriefSha256(result);
   return result;
 }
 
-export function renderPrerequisiteLines(prereqs: CompileBriefV1['materials']['prerequisites']): string[] {
-  const explanation = prereqs.status === 'recompose_states_unreadable' ? PREREQ_STATES_UNREADABLE_REASON
+/** What to do about prerequisites is said to the writer alone: an analyst has no look-up tool, and was told not to search the files that hold the manual. */
+export function renderPrerequisiteLines(prereqs: CompileBriefV1['materials']['prerequisites'], forWriter = true): string[] {
+  const explanation = !forWriter ? (prereqs.from_recompose_states.length || prereqs.from_product_catalog.length ? 'Those that the recomposition or the product catalog declares stand below, and there can be others. One that a bound execution context or a registered service meets is provided by the run environment.' : 'The recomposition and the product catalog declare none that could be read, which does not prove that there is none.')
+    : prereqs.status === 'recompose_states_unreadable' ? PREREQ_STATES_UNREADABLE_REASON
     : prereqs.from_product_catalog.length ? `Extracted ${prereqs.from_product_catalog.length} prerequisite(s) from the product catalog; still check same-build manual text and examples.`
     : prereqs.from_recompose_states.length ? PREREQ_PARTIAL_RECOMPOSE_REASON : PREREQ_SCAN_REASON;
   const out: string[] = [...wrapProseLine(`- Prerequisite check status (${prereqs.status}): `, explanation)];
@@ -1424,11 +1397,15 @@ export function renderPrerequisiteLines(prereqs: CompileBriefV1['materials']['pr
   return out;
 }
 
+/** What a condition of a record is to the writer: something to set up, something the recomposer takes as settled, or neither. A condition without a state says it by its status. */
+export const conditionKind = (row: BriefPrecondition): 'to_set_up' | 'settled' | 'open' =>
+  row.state === 'missing_prerequisite' || row.state === '' && row.part?.status === 'missing' ? 'to_set_up' : row.state === 'settled' ? 'settled' : 'open';
 function renderPreconditionRows(rows: readonly BriefPrecondition[]): string[] {
   const out: string[] = [];
   for (const pre of rows) {
     const part = pre.part, detail = part ? `, ${part.path}${part.id ? `, id ${part.id}` : ''}${part.status ? `, status ${part.status}` : ''}` : '';
     out.push(...wrapProseLine(`  · Source: recomposition record (${pre.origin ?? RECOMPOSE_STATES_ORIGIN})${pre.state ? `, state ${pre.state}` : ''}, atom ${pre.atom}${detail}: `, pre.reason || 'Declared prerequisite'));
+    if (pre.quote !== undefined) out.push(...wrapProseLine('    quote: ', pre.quote));
     for (const line of pre.prerequisites) out.push(...wrapProseLine('    - ', line));
     if (part) for (const [field, value] of Object.entries(part)) {
       if (field !== 'path' && field !== 'id' && field !== 'status') out.push(...wrapProseLine(`    ${field}: `, typeof value === 'string' ? value : JSON.stringify(value)));
@@ -1455,11 +1432,11 @@ function renderAdaptationParts(parts: readonly BriefAdaptationPart[]): string[] 
 export function renderPriorDeviceHistoryLines(priorHistory: CompileBriefV1['prior_device_history'], opts: { prefixKey?: string } = {}): string[] {
   const statusLabel = opts.prefixKey ? `${opts.prefixKey}=${priorHistory.status}` : priorHistory.status;
   if (priorHistory.status === 'unavailable_from_hub') return wrapProseLine(`- Prior test-execution history (${statusLabel}): `, `Unavailable. ${priorHistory.unavailable_reason ?? PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON}`);
-  if (priorHistory.status === 'none_found' || priorHistory.entries.length === 0) return wrapProseLine(`- Prior test-execution history (${statusLabel}): `, `None of Hub's prior test executions reported this case (matched by ${priorHistory.match_key}, 0 entries).`);
+  if (priorHistory.status === 'none_found' || priorHistory.entries.length === 0) return wrapProseLine(`- Prior test-execution history (${statusLabel}): `, `None of the test executions that the Hub listed when this compile began is of this case (matched by ${priorHistory.match_key}, 0 entries).`);
   const out: string[] = [...wrapProseLine(`- Prior test-execution history (${statusLabel}, ${priorHistory.entries.length} entries matched by ${priorHistory.match_key}): `, priorHistory.disclaimer)];
   const folderOf = (p: string) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1), nameOf = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
   for (const entry of priorHistory.entries) {
-    const facts = [`run ${entry.verification_run}`, entry.plan_run ? `plan ${entry.plan_run}` : 'plan unrecorded', entry.build ? `build ${entry.build}` : 'build unrecorded', entry.ended_at ? `ended ${entry.ended_at}` : 'end time unrecorded', `verdict ${entry.verdict}${priorVerdictLabel(entry.verdict)}`].join(' | ');
+    const facts = [`run ${entry.verification_run}`, entry.plan_run ? `plan ${entry.plan_run}` : 'plan unrecorded', entry.build ? `build ${entry.build}` : 'build unrecorded', entry.ended_at ? `ended ${entry.ended_at}` : 'end time unrecorded', `verdict ${entry.verdict}`].join(' | ');
     const parts: string[] = [];
     if (entry.log) parts.push(`run log ${entry.log}`);
     if (entry.sessions.length) {
@@ -1480,6 +1457,22 @@ export function renderPriorDeviceHistoryLines(priorHistory: CompileBriefV1['prio
   return out;
 }
 
+/** The trigger hosts that share no segment with a device under test in an address family, with their addresses in it. In one compile 32 to 37 of the 71 first-round failures were a missing route back to such a host. */
+export function hostsAway(bf: Pick<CompileBriefV1['materials']['bed_facts'], 'segments' | 'trigger_types'>): Array<{ device: string; addresses: string[] }> {
+  const away: Array<{ device: string; addresses: string[] }> = [];
+  for (const family of ['ipv4', 'ipv6']) {
+    const segments = bf.segments.filter((segment) => segment.family === family), near = new Set<string>(), all = new Map<string, string[]>();
+    if (!segments.some((segment) => segment.members.some((m) => m.type === 'load-balancer'))) continue;
+    for (const segment of segments) for (const member of segment.members) {
+      if (!bf.trigger_types.includes(member.type)) continue;
+      all.set(member.device, [...(all.get(member.device) ?? []), member.address]);
+      if (segment.members.some((m) => m.type === 'load-balancer')) near.add(member.device);
+    }
+    for (const [device, addresses] of all) if (!near.has(device)) away.push({ device, addresses });
+  }
+  return away;
+}
+
 export function renderBedFactsLines(bf: CompileBriefV1['materials']['bed_facts'], opts: { heading?: boolean } = {}): string[] {
   const out: string[] = [];
   if (bf.facts_status === 'manifest_unavailable') {
@@ -1491,11 +1484,14 @@ export function renderBedFactsLines(bf: CompileBriefV1['materials']['bed_facts']
     out.push(...wrapProseLine(opts.heading ? `- Segments (${bf.segments.length}): ` : `- Test environment ${bf.bed_name ?? 'unknown'} (${bf.segments.length} segment(s)): `, segDesc));
     out.push(...wrapProseLine('  · Listeners (in parentheses: same-subnet trigger hosts): ', bf.listeners.map((l) => `${l.device}@${l.address}${Array.isArray(l.triggers) && l.triggers.length > 0 ? ` (${l.triggers.map((t) => `${t.device}@${t.address}`).join(', ')})` : ''}`).join('; ') || 'none'));
     out.push(...wrapProseLine('  · Blind addresses (don\'t use as listener/trigger targets): ', bf.blind.map((b) => `${b.device}@${b.address}`).join(', ') || 'none'));
+    const away = hostsAway(bf);
+    if (away.length) out.push(...wrapProseLine('  · Hosts on no segment of the device: ', `${away.map((h) => `${h.device}@${h.addresses.join('/')}`).join(', ')}. The inventory states no route between them and the device: a request from such a host may reach it through a router, and the device cannot answer it without a route back to that host's segment.`));
     out.push(...wrapProseLine('  · Backend services/servers (backends): ', bf.backends.map((b) => `${b.device}@${b.address}${b.service ? `(${b.service})` : ''}`).join(', ') || 'none'));
     if (bf.unknowns.length > 0) out.push(...wrapProseLine('  · Devices with unknown interfaces (unknowns): ', bf.unknowns.map((u) => `${u.device} (${u.reason})`).join('; ')));
   }
   if (bf.facts_status === 'extracted_from_frozen_manifest') out.push(...serviceLines(bf.services));
-  out.push(...responderServiceLines(bf.responder_services), ...captureLines(bf.capture_objects));
+  out.push(...responderServiceLines(bf.responder_services), ...captureLines(bf.capture_objects), ...scriptGuideLines(bf.scripts));
+  if (bf.max_wait_seconds) out.push(`  · Longest wait step and longest keywords.timeout of the executor (max_wait_seconds): ${bf.max_wait_seconds} s`);
   if (bf.trigger_types.length > 0) out.push(...wrapProseLine('  · Trigger device types (trigger_types): ', bf.trigger_types.join(', ')));
   if (bf.forbidden_combinations.length > 0) out.push(...wrapProseLine('  · Disallowed combinations (forbidden_combinations): ', bf.forbidden_combinations.join('; ')));
   if (bf.execution_failure_markers.length > 0) out.push(...wrapProseLine('  · Declared execution failure markers: ', bf.execution_failure_markers.join(' | ')));
@@ -1587,38 +1583,12 @@ export function renderCompileBriefMd(brief: CompileBriefV1): string {
 
   out.push('', `## Commands cited by recomposition (${materials.commands_and_manual.named_commands.length})`);
   const rc = materials.commands_and_manual.runner_cleanup;
-  if (rc) {
-    const tailText = rc.order?.tail.length ? `; tail actions run last: ${rc.order.tail.join(', ')}` : '';
-    const beforeText = rc.order?.before.length ? `; ordering: ${rc.order.before.map(([a, b]) => `${a} before ${b}`).join(', ')}` : '';
-    out.push(
-      `- Executor auto-cleanup (${rc.source}@${rc.sha256.slice(0, 12)}): for cleanup objects ${rc.objects.join(', ')}, before case 2+ and on workbook close, issued config lines match prefixes first-match-wins (${rc.rule_count} rules${tailText}${beforeText}); config changes unmatched or on other devices still require explicit reverse-order cleanup:true, and don't mark executor tail cleanup or save commands as cleanup:true (keep in main if needed).`,
-    );
-  }
+  if (rc) out.push(`- ${runnerCleanupSummaryText(rc, rc.rule_count)}`);
   for (const cmd of materials.commands_and_manual.named_commands) {
     out.push('', `### ${cmd.words}`, ...cmd.node_block, ...commandExtrasLines(cmd));
     out.push(`Undo (${cmd.inverse.kind}: ${cmd.inverse.detail}):`, ...cmd.inverse.node_block);
   }
 
-  const pc = materials.commands_and_manual.plumb_candidates;
-  if (pc && pc.steps.length > 0) {
-    out.push(
-      '',
-      `## Plumb pre-selected command candidates (status: ${pc.status}, decided_by: ${pc.decided_by}${pc.model_version ? `, model: ${pc.model_version}` : ''})`,
-      'Candidates below are unconfirmed retrieval hints only; verify syntax and parameter specs against the locked command tree and manual before authoring.',
-    );
-    for (const st of pc.steps) {
-      const sel = st.selected ? `${st.selected.command} (${st.selected.path})` : (st.none_selected ? 'none' : 'none');
-      const warn = st.rejected ? ' [rejected]' : st.review_required ? ' [review required: Plumb choice in review band]' : '';
-      out.push(`- Step ${st.step_index} (${st.step_text}): candidate \`${sel}\`${warn}${st.selected?.definition ? `; syntax: ${st.selected.definition.split('\n')[0]}` : ''}`);
-    }
-  }
-
-  if (materials.bed_facts.plan_envelope) {
-    out.push('', '## Plan file shell for this test case', '', '```json', JSON.stringify(materials.bed_facts.plan_envelope, null, 2), '```');
-    const structured = materials.original_case.execution?.calls?.some(call => call.observations?.length);
-    const irSlots = structured ? [] : materials.original_case.recomposition.expectation_slots.map((s) => ({ slot: s.slot, assertions: [] }));
-    const irEnv = { schema: 'plan-ir@1', item: brief.identity.item_id, handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', ...(irSlots.length ? { slot_bindings: irSlots } : {}), steps: [], expects: [] };
-    out.push('', '### Plan IR input template (lowered to the shell above by check-plan / pipeline)', '', '```json', JSON.stringify(irEnv, null, 2), '```');
-  }
+  if (materials.bed_facts.plan_envelope) out.push('', PLAN_SHELL_HEADING, '', ...planShellLines(materials.bed_facts.plan_envelope, resultsIn(materials.bed_facts.plan_envelope, materials.original_case.atoms), materials.bed_facts.bed_name));
   return out.join('\n') + '\n';
 }

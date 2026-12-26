@@ -204,7 +204,7 @@
     "generation": {
       "plan_run": "run_00000000000000000000000000",
       "build": "Fixture_Build_A",
-      "generator": "case-compile@3.37.16"
+      "generator": "case-compile@3.47.0"
     },
     "manifest_sha256": "5bc9f5ab333dde710f9023c6db1f99411f3e254f61b4e44b11340ce362b1fcd7",
     "workbook": {
@@ -253,7 +253,7 @@
           },
           {
             "name": "xl/worksheets/sheet1.xml",
-            "size": 22587,
+            "size": 22746,
             "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
           }
         ],
@@ -339,14 +339,14 @@
                   {
                     "reference": "F1",
                     "type": "inlineStr",
-                    "text": "case-compile@3.37.16",
+                    "text": "case-compile@3.47.0",
                     "formula": false,
                     "style": null
                   },
                   {
                     "reference": "G1",
                     "type": "inlineStr",
-                    "text": "7c8e4ff1edd5fb28d9bde029d2329c387f6623ed9bdc55e4cc6e491d8a474dda",
+                    "text": "ced42c2b235472af3de267f987ec018cbf314f91db563fec0d2177ed5d8668f4",
                     "formula": false,
                     "style": null
                   }
@@ -548,7 +548,7 @@
                   {
                     "reference": "D7",
                     "type": "inlineStr",
-                    "text": "Author         : case-compile@3.37.16\n计划运行 run_00000000000000000000000000；构建 Fixture_Build_A",
+                    "text": "Author         : case-compile@3.47.0\n构建 Fixture_Build_A",
                     "formula": false,
                     "style": 5
                   },
@@ -619,7 +619,7 @@
                   {
                     "reference": "D8",
                     "type": "inlineStr",
-                    "text": "合成文档>合成分组>合成用例",
+                    "text": "合成文档>合成分组>合成用例\n查看：在设备上执行 widget health interval 60",
                     "formula": false,
                     "style": 5
                   },
@@ -760,8 +760,8 @@
                   },
                   {
                     "reference": "D10",
-                    "type": "n",
-                    "text": "",
+                    "type": "inlineStr",
+                    "text": "步骤：在测试主机上执行 echo 192.0.2.90",
                     "formula": false,
                     "style": 5
                   },
@@ -831,8 +831,8 @@
                   },
                   {
                     "reference": "D11",
-                    "type": "n",
-                    "text": "",
+                    "type": "inlineStr",
+                    "text": "等待：1 秒",
                     "formula": false,
                     "style": 5
                   },

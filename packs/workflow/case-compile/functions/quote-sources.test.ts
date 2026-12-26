@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {describe,test} from 'node:test';
-import {PROTOCOL_CODES} from '../../../../contracts/generated/protocol.ts';
 import {ReferenceUri} from '../../../../contracts/src/reference.ts';
 import {createDefaultRegistry,parseReference,resolveReference} from '../../../../hub/refs/api.ts';
 import {getInterpreter,quoteMatches as hubQuoteMatches,type CheckRequest} from '../../../../hub/rules/api.ts';
@@ -12,10 +11,11 @@ import {treeReaderOf} from '../testing/manual-tree.ts';
 import {APPENDIX,CHAPTER,ECHOED,FLAGS_INTRO,HOST_ROW,HOST_SIGNED,MANUAL,PUBLISH,REPEATED,SIGN,manualReference} from '../testing/manual-fixture.ts';
 import {checkInput} from './plan-boundary.ts';
 import {quoteMatches} from './quote.ts';
-import {QUOTE_MISMATCH_WHEN,frozenQuoteView,frozenSourceTexts,isReferenceUri,quoteVerdicts,treeAddress,type QuoteView} from './quote-sources.ts';
+import {frozenQuoteView,frozenSourceTexts,isReferenceUri,quoteVerdicts,treeAddress,type QuoteView} from './quote-sources.ts';
 import {quotePlaces,quoteSubject,type QuotePlace} from './subject.ts';
 import {COMMAND_CATALOG,CONTRACT_DOC,MANIFEST_DOC,PROFILE_DOC,QUOTE,goodData} from './test-support.ts';
 import {isRecord} from './text.ts';
+import {assertEnglish} from '../testing/english.ts';
 
 const f=fixture(),ROOT=f.catalog.root;
 const CATALOG:FlatCatalog={...(f.catalog as unknown as FlatCatalog),manual:MANUAL};
@@ -23,12 +23,6 @@ const LINES=treeLines(CATALOG);
 const TREE=lockedTreeOf(CATALOG);
 const ref=(words:readonly string[],statement:string)=>manualReference(ROOT,words,statement);
 const reader={user:'usr_synthetic',role:'user' as const};
-
-describe('the words the plan check shares with the interpreter',()=>{
-  test('the description of the code every statement starts with is the registered one',()=>{
-    assert.equal(QUOTE_MISMATCH_WHEN,PROTOCOL_CODES.QUOTE_MISMATCH.when);
-  });
-});
 
 describe('the verbatim rule is the core\'s, on the vectors both share',()=>{
   const vectors=(JSON.parse(readFileSync(new URL('../../../../hub/rules/quote-vectors.json',import.meta.url),'utf8')) as {vectors:Array<{note:string;fragment:string;quote:string;match:boolean}>}).vectors;
@@ -97,6 +91,7 @@ async function hubOutcomes(quotes:Array<{reference:string;text:string}>,lines:ty
 const placesOf=(quotes:Array<{reference:string;text:string}>):QuotePlace[]=>quotes.map((quote,index)=>({quote,place:`/block_context/causal_links/${index}/quote`}));
 const viewOf=(tree=TREE,texts:Record<string,string>={}):QuoteView=>({root:ROOT,tree,texts:new Map(Object.entries(texts))});
 
+// The self-check of a plan alone calls quoteVerdicts, so its words are English and for the writer; the Hub gives the verdict of its own interpreter in Chinese.
 describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>{
   const publish=ref(CHAPTER,PUBLISH),big='甲'.repeat(300_000);
   const HUGE:FlatCatalog={...CATALOG,manual:[...MANUAL,{words:['cli-widget','Huge'],entries:[{statement:big},{statement:big},{statement:big}]},{words:['cli-widget','Quiet'],entries:[]},{words:['cli-widget','Quiet','Child'],entries:[{statement:'子节点原文'}]}]};
@@ -142,31 +137,37 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
     const hub=await hubOutcomes(list,HUGE_LINES,[ROOT],texts);
     const own=quoteVerdicts('synthetic-item',placesOf(list),{root:ROOT,tree:HUGE_TREE,texts});
     assert.equal(hub.length,list.length);assert.equal(own.unread.length,0,JSON.stringify(own.unread));assert.equal(own.outcomes.length,list.length);
+    const graded=new Set<string>();
     for(const [index,[label]] of quotes.entries()){
       const core=hub[index]!,mine=own.outcomes[index]!;
       assert.equal(mine.verdict,core.verdict,`${label}: ${mine.statement}`);assert.equal(mine.code,core.code,label);
-      if(core.verdict==='pass')assert.equal(mine.statement,core.statement,label);
-      else assert.ok(mine.statement.startsWith(core.statement+'；位置：'),`${label}:\n  core ${core.statement}\n  mine ${mine.statement}`);
+      assertEnglish(mine.statement,label);
+      if(core.verdict==='pass'){graded.add('pass');continue;}
+      const read=await hubRead(list[index]!.reference,HUGE_LINES,[ROOT],texts),grade='text' in read?'mismatch':read.why;graded.add(grade);
+      assert.equal(mine.data!.why,grade,label);assert.ok(mine.statement.includes(' (at ')&&mine.statement.includes('Next: '),mine.statement);
       assert.equal(mine.pointer!.startsWith(`/data/block_context/causal_links/${index}/quote/`),true,label);
       assert.deepEqual(mine.grounds,[list[index]!.reference],label);
     }
-    assert.ok(hub.some(row=>row.verdict==='pass')&&hub.some(row=>row.verdict==='fail'),'the list holds both');
+    assert.deepEqual([...graded].sort(),['entry_unaddressed','malformed','mismatch','no_fragment','pass','too_large'],'every grade is in the list');
     assert.ok(hub.filter(row=>row.verdict==='fail').length>=20,'and many ways to be refused');
   });
   test('the cap on a fragment is the core\'s: the whole huge node is refused, one of its entries is not',async()=>{
     const list=[{reference:`tree:${ROOT}/manual/cli-widget/Huge`,text:big},{reference:HUGE_ENTRY,text:big}];
     const hub=await hubOutcomes(list,HUGE_LINES,[ROOT],new Map()),own=quoteVerdicts('synthetic-item',placesOf(list),viewOf(HUGE_TREE));
     assert.deepEqual(own.outcomes.map(row=>row.verdict),hub.map(row=>row.verdict));assert.deepEqual(hub.map(row=>row.verdict),['fail','pass']);
-    assert.ok(own.outcomes[0]!.statement.includes('超过大小上限'),own.outcomes[0]!.statement);
+    assert.equal(own.outcomes[0]!.data!.why,'too_large');
   });
   test('a quote this machine cannot read is neither refused nor passed: it is listed with the reason',()=>{
     const own=quoteVerdicts('synthetic-item',[...placesOf([{reference:`src:${'a'.repeat(64)}/kityminder@1/n/other`,text:'某一节点的文字'},{reference:`rec:${'b'.repeat(64)}#/x`,text:'记录里的字'},{reference:publish,text:PUBLISH}]),{quote:{reference:`src:${'a'.repeat(64)}/kityminder@1/n/e/@assertion`,text:'{"op":"found"}'},place:'/fields/expected_nodes/0',frozen:true}],viewOf());
     assert.deepEqual(own.outcomes.map(row=>row.verdict),['pass']);
     assert.deepEqual(own.unread.map(row=>row.place),['/block_context/causal_links/0/quote','/block_context/causal_links/1/quote','/fields/expected_nodes/0']);
     assert.deepEqual(own.unread.map(row=>row.frozen),[undefined,undefined,true],'only the frozen item\'s own declaration is marked as the item\'s');
-    assert.ok(own.unread.every(row=>row.why.length>8));
+    assert.equal(new Set(own.unread.map(row=>row.why)).size,2,'a text the run does not have, and one the frozen item declares itself');for(const row of own.unread)assertEnglish(row.why);
     const unplaced=quoteVerdicts('synthetic-item',placesOf([{reference:`tree:${ROOT}/@${'c'.repeat(64)}`,text:'未放置条目的原文'}]),viewOf());
-    assert.deepEqual(unplaced.outcomes,[]);assert.deepEqual(unplaced.unread.map(row=>row.why),['根节点上未放置的条目不在下载里']);
+    assert.deepEqual(unplaced.outcomes,[]);assert.equal(unplaced.unread.length,1);assertEnglish(unplaced.unread[0]!.why);
+    const node=TREE.nodes.get(treeAddress(publish)!.path)!,bare={...TREE,nodes:new Map([...TREE.nodes,[String(node.path),{...node,entries:(node.entries as Array<Record<string,unknown>>).map(({statement:_text,...entry})=>entry)}]])};
+    const textless=quoteVerdicts('synthetic-item',placesOf([{reference:publish,text:PUBLISH}]),viewOf(bare as typeof TREE));
+    assert.deepEqual([textless.outcomes,textless.unread.length],[[],1]);assertEnglish(textless.unread[0]!.why);
   });
   // Decision 260: a reference to a root the run did not lock is not refused here. The Hub reads it at the same path of the root the run
   // locked (B03 R[10]); this machine holds the tree of the locked root only, so it does not read the reference and says so.
@@ -174,18 +175,18 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
     const elsewhere=publish.replace(ROOT,'e'.repeat(64));
     const own=quoteVerdicts('synthetic-item',placesOf([{reference:elsewhere,text:PUBLISH},{reference:publish,text:PUBLISH}]),viewOf());
     assert.deepEqual(own.outcomes.map(row=>row.verdict),['pass']);
-    assert.deepEqual(own.unread.map(row=>[row.reference,row.why]),[[elsewhere,'这个引用写的不是下载目录里这棵树的根，本地不检查它，由 Hub 检查']]);
+    assert.deepEqual(own.unread.map(row=>[row.reference,row.why]),[[elsewhere,'the reference names another root than the downloaded tree']]);
   });
   test('without the downloaded tree a tree reference is not read, of the locked root or of another',()=>{
     const own=quoteVerdicts('synthetic-item',placesOf([{reference:publish,text:PUBLISH},{reference:publish.replace(ROOT,'e'.repeat(64)),text:PUBLISH}]),{root:ROOT,texts:new Map()});
-    assert.deepEqual(own.outcomes,[]);assert.deepEqual(own.unread.map(row=>row.why),['缺本次冻结根的命令树 knowledge/nodes.jsonl','缺本次冻结根的命令树 knowledge/nodes.jsonl']);
+    assert.deepEqual(own.outcomes,[]);assert.equal(own.unread.length,2);for(const row of own.unread){assertEnglish(row.why);assert.ok(row.why.includes('knowledge/nodes.jsonl'));}
   });
   test('the entries that hold a sentence are named in the tree\'s order, the cited node first, and a common phrase is counted, not listed',()=>{
     const many:FlatCatalog={...CATALOG,manual:[{words:['a'],entries:Array.from({length:30},(_,index)=>({statement:`第${index}条：同一句话。`}))},{words:['b'],entries:[{statement:'另一章：同一句话。'}]},{words:['c'],entries:[{statement:'别的'}]}]};
     const tree=lockedTreeOf(many),cited=ref(['c'],'别的');
     const own=quoteVerdicts('synthetic-item',placesOf([{reference:cited,text:'同一句话。'}]),viewOf(tree));
     const message=own.outcomes[0]!.statement;
-    assert.ok(message.includes('这句原文在上面允许的 31 处')&&message.includes('…（共 31 个）'),message);
+    assertEnglish(message);assert.ok(message.includes('at the 31 places allowed above')&&message.includes('... (31 total)'),message);
     assert.equal(own.outcomes[0]!.pointer,'/data/block_context/causal_links/0/quote/reference');
   });
 });
@@ -257,4 +258,17 @@ describe('the quotes of a plan, and the place of each',()=>{
     assert.equal(texts.get(f.fields.expected_nodes[0]!.reference+'/@assertion'),JSON.stringify(f.fields.expected_nodes[0]!.declaration));
     assert.deepEqual(frozenQuoteView({root:ROOT,items:[]},TREE).texts.size,0);
   });
+});
+
+test('a cell with several sentences can be quoted with each of them, and with a part that goes over two',()=>{
+  const cell=`src:${'a'.repeat(64)}/kityminder@1/n/cell`,title=`src:${'a'.repeat(64)}/kityminder@1/n/title`,atom=(id:string,reference:string,text:string)=>({id,reference,text});
+  const item={id:'doc:1',fields:{expected_nodes:[{reference:cell,text:'1. in step\n2. answers'}],source_atoms:[atom('a1',title,'1. set up\n'),atom('a2',title,'2. ask'),atom('a3',cell,'1. in step\n'),atom('a4',cell,'2. answers')]}};
+  // Two cases below one title have its atoms each: its text is not put together twice.
+  const texts=frozenSourceTexts({items:[item,{...item,id:'doc:2'}]});
+  assert.deepEqual([texts.get(cell),texts.get(title)],['1. in step\n2. answers','1. set up\n2. ask']);
+  // The case reader leaves a blank line in front of the only sentence of a cell out, and the sentence is what a check quotes.
+  const alone={id:'doc:3',fields:{expected_nodes:[{reference:cell,text:'\n1. answers'}],source_atoms:[atom('a3',cell,'1. answers')]}};
+  assert.equal(frozenSourceTexts({items:[alone]}).get(cell),'1. answers');
+  const places=['1. in step\n','2. answers','step\n2.'].map((text,n):QuotePlace=>({quote:{reference:cell,text},place:`/expects/${n}/quote`}));
+  assert.deepEqual(quoteVerdicts('doc:1',places,{root:null,texts}).outcomes.map(one=>one.verdict),['pass','pass','pass']);
 });

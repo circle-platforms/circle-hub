@@ -48,6 +48,7 @@ const finish = (slot: number) => capturing(() => main(['finish-scope', '--state'
 test('the runs a launch asks the Hub about: the scope that is next in full, the first scope without the workflow pack, and the plan run of every delivered scope for access only', async () => {
   const plain = inputRuns({ open: { recompose_run: run('r'), plan_run: run('p') }, state: { plan_run: run('p2') } });
   assert.deepEqual(plain, { asked: [{ run: run('r'), pack: true }, { run: run('p2'), pack: true }], delivered: [] }, 'a compile that is not cut asks for the two runs its state is at, as it always did');
+  assert.deepEqual(inputRuns({ open: { recompose_run: run('r'), plan_run: run('p') }, state: { recompose_run: run('r2'), plan_run: run('p2') } }).asked, [{ run: run('r2'), pack: true }, { run: run('p2'), pack: true }], 'renewed on new manuals, the compile is on another recomposition run than the one it was opened with');
   assert.deepEqual(inputRuns({ open: { recompose_run: run('r'), plan_run: run('p') }, state: null }).asked.map((one) => one.run), [run('r'), run('p')], 'without a state the record names the plan run');
   assert.deepEqual(inputRuns({ open: { recompose_run: 'not a run', plan_run: run('p') }, state: null }).asked.map((one) => one.run), [run('p')], 'a name that is no run is not asked about');
 

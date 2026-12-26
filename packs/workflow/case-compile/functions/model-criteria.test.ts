@@ -91,7 +91,7 @@ test('an expectation without a typed criterion is not given one: it stays unknow
  const data=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:[{...assertion('a_sig','observe','abs_found'),literal:LITERAL,quote:quote(),expectation:EXPECTED_REF}]}]);
  const out=check(data);assert.deepEqual(out.map(row=>row.verdict),['inconc'],JSON.stringify(out));
  const missing=out[0].missing!;assert.ok(missing.includes('类型化判据'),missing);assert.ok(!missing.includes('复核'),missing);
- for(const word of ['criteria','未确认','测试执行'])assert.ok(missing.includes(word),word+' / '+missing);
+ for(const word of ['criteria','未确认','执行器只做断言写明的检查'])assert.ok(missing.includes(word),word+' / '+missing);
 });
 
 test('a review that is bound is still verified as before: a refusal is not bypassed by falling back to the model\'s judgment',()=>{
@@ -142,17 +142,15 @@ test('a model-written checkpoint states its reason: a blank rationale is refused
  }
 });
 
-test('absence alone cannot prove an undeclared outcome, even with a matching model criterion', () => {
+test('an observation that is checked for an absent text alone is taken, and the outcome says so, with a matching criterion or without one', () => {
  const data=blockPlan();
  const assertion=data.blocks[0].assertions[0];
  assertion.op='not_found';
  data.criteria![0].operator='not_found';
- assert.ok(verdicts(data).includes('inconc'));
- data.criteria![0].literal='OTHER';
- assert.ok(verdicts(data).includes('fail'));
+ assert.deepEqual([verdicts(data),check(data)[0]!.data?.absent_only],[['pass'],['/data/blocks/0/assertions/0']]);
  delete assertion.criterion;
  delete data.criteria;
- assert.ok(verdicts(data).includes('inconc'));
+ assert.deepEqual([verdicts(data),check(data)[0]!.data?.absent_only],[['pass'],['/data/blocks/0/assertions/0']]);
 });
 
 test('a positive observation and a typed exclusion must refer to the same original expectation and output', () => {
@@ -162,9 +160,14 @@ test('a positive observation and a typed exclusion must refer to the same origin
  data.obligations![0].assertions.push(absent.id);
  data.criteria!.push(criterion({id:'c_absent',operator:'not_found',literal:'OTHER'}));
  assert.deepEqual(verdicts(data),['pass']);
+ data.criteria!.at(-1)!.literal='ANOTHER';
+ assert.ok(verdicts(data).includes('fail'),'a criterion that is named has to be the one of this assertion');
+ data.criteria!.pop();
+ delete (absent as Record<string,unknown>).criterion;
+ assert.deepEqual(verdicts(data),['pass'],'the evidence is the assertion beside it');
 });
 
-test('device review does not exempt the failure text of a negative assertion', () => {
+test('device review does not exempt the failure text of a negative assertion, and is told the command whose output it alone checks', () => {
  const data = blockPlan();
  data.blocks[0].assertions[0].op = 'not_found';
  data.criteria![0].operator = 'not_found';
@@ -172,6 +175,6 @@ test('device review does not exempt the failure text of a negative assertion', (
  assert.ok(parsed.ok);
  const fields = { ...f.fields, command_catalog: f.catalog, expected_nodes: nodes() };
  const review = reviewRecipes([{ slots: parsed.slots, fields, contract: f.contract, profile: f.profile, plan_run: 'synthetic', build: 'synthetic' }]);
- assert.deepEqual([...review.unverified], [fields.autoid]);
+ assert.deepEqual([[...review.unverified], [...review.absences]], [[], [[fields.autoid, [data.blocks[0].call.args[0]]]]]);
  assert.deepEqual(review.assertions.get(fields.autoid), []);
 });

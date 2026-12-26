@@ -1,6 +1,6 @@
 ---
 name: recompose-adjudication
-description: Adjudicate recomposition discrepancies or unknown items from an independent account using only frozen source artifacts and recorded Hub facts. Triggers on Chinese phrases like “裁定重组分歧”, “重组未知项裁决”, or “独立裁定重组结果”.
+description: Adjudicate recomposition discrepancies or unknown items from an independent account using only frozen source artifacts and recorded Hub facts. Triggers on Chinese phrases like “复核重组分歧”, “复核重组未知项”, or “独立复核重组结果”.
 ---
 
 # Recomposition Adjudication

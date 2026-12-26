@@ -4,7 +4,8 @@ import { readCommandPolicy } from './generated/skills/command-tools/command-chec
 import { commandDefinitions } from './command-obligations.ts';
 import { identityOf } from './typed-contract.ts';
 import { isRecord } from './text.ts';
-import { PLAN_DATA, refusalText, shownValue } from './refusal-form.ts';
+import { refusalEnglish, PLAN_DATA, refusalText, shownValue } from './refusal-form.ts';
+import type { Refusal } from './generated/skills/command-tools/command-check/grammar.ts';
 
 export function isDocumentationAddress(text: string): boolean {
   const v4 = addressValue('ipv4', text);
@@ -96,32 +97,36 @@ export function recordPlaces(record: unknown, catalog: unknown, source: string, 
   return places;
 }
 
-export function replacementSourceText(input: { replacement: { case: string; bed: string }; index: number; allowed: readonly string[]; record: unknown; catalog: unknown; place?: string }): string {
+interface ReplacementInput { replacement: { case: string; bed: string }; index: number; allowed: readonly string[]; record: unknown; catalog: unknown; place?: string }
+/** message is for the people who read the Hub, english for the model that writes the plan. */
+export function replacementSourceRefusal(input: ReplacementInput): Refusal {
   const { replacement, index, allowed } = input, source = replacement.case, bed = replacement.bed;
   const places = recordPlaces(input.record, input.catalog, source, bed);
   const commands = places.filter((place) => place.how === 'command'), sentences = places.filter((place) => place.how === 'sentence');
   const documentation = isDocumentationAddress(source);
-  const also = [`替换表只收锁定命令树从作者原文命令里解析出的地址参数（这里解析出 ${allowed.length} 个），不按外形从散文里找地址`];
+  const also = ['替换表由程序按地址绑定的 author_case_literal 写，只收作者在步骤和预期里写过的地址'];
+  const more = ['The program writes the replacements from author_case_literal of the address bindings, and takes only an address that the author wrote in the steps or the expected results of the case'];
   if (commands.length) {
     const shown = commands.slice(0, 2).map((place) => `作者动作 ${place.atom ?? '（记录没标）'} 的改写命令“${place.text}”（${place.at}）`);
-    also.push(`${source} 出自重组记录：${shown.join('；')}${commands.length > 2 ? `；另有 ${commands.length - 2} 处` : ''}${documentation ? '；重组按规则在命令语法必填 IP 而原句没定值时写文档保留地址占位，待脚本编写按测试环境替换' : ''}`);
+    also.push(`${source} 出自重组记录：${shown.join('；')}${commands.length > 2 ? `；另有 ${commands.length - 2} 处` : ''}${documentation ? '；这是用例重组子代理填的文档保留地址，作者没有写过' : ''}`);
+    more.push(`${source} comes from the recomposition record: ${commands.slice(0, 2).map((place) => `the rewritten command "${place.text}" (${place.at}) of ${place.atom ? `the author's action ${place.atom}` : 'an action that the record does not name'}`).join('; ')}${commands.length > 2 ? `; and ${commands.length - 2} more` : ''}${documentation ? '. The recomposer filled in this address, which is reserved for documentation; the author wrote none' : ''}`);
   }
   if (sentences.length) {
     const place = sentences[0]!;
     also.push(commands.length ? `重组记录的文字里也写了它：${place.label}（${place.at}）写着“${place.text}”` : `${source} 出自重组记录：${place.label}（${place.at}）写着“${place.text}”，只在文字里，不在任何改写命令里`);
+    more.push(commands.length ? `The text of the recomposition record has it too: ${place.at} says "${place.text}"` : `${source} comes from the recomposition record: ${place.at} says "${place.text}"; it stands only in this text and in no rewritten command`);
   }
-  const bedText = addressKey(bed) === null ? '把测试环境清单里的地址' : `把测试环境清单里的地址 ${bed} `;
-  const next = commands.length
-    ? `删掉这一行；${bedText}直接写入计划里原来写 ${source} 的步骤命令${commands[0]!.fixed !== undefined ? `（该改写命令在计划里写成“${commands[0]!.fixed}”）` : ''}；replacements 只留作者原文命令里的地址，没有就写 []`
-    : sentences.length
-      ? `删掉这一行；${bedText}直接写入计划里用到这个地址的步骤命令的地址参数；replacements 只留作者原文命令里的地址，没有就写 []`
-      : '删掉这一行；计划里要用的测试环境地址直接写入步骤命令；replacements 只留作者原文命令里的地址（上面“允许”里的），没有就写 []';
-  return refusalText({
-    what: `替换的来源 ${source} 不是作者命令里的地址${places.length ? `，是重组记录里${documentation ? '暂用的文档保留地址' : '写到的地址'}` : ''}`,
-    place: input.place ?? `${PLAN_DATA}/replacements/${index}`,
-    seen: shownValue({ case: source, bed }),
-    allowed,
-    also,
-    next,
-  });
+  // The way out of a draft: the address itself never goes into a command there, that is refused (forbidden_bed_literal).
+  const shown = commands[0]?.fixed;
+  const next = `从写着 ${source} 的那条地址绑定里去掉 author_case_literal（发送格式的自动化用例里，是 replacements 里的那一行）；命令照旧写 \${addr:<key>}，程序把它换成 ${addressKey(bed) === null ? '测试环境的地址' : bed}${shown === undefined ? '' : `（该改写命令在自动化用例里就是“${shown}”）`}；author_case_literal 只写作者写过的地址，没有就不写`;
+  const same = { place: input.place ?? `${PLAN_DATA}/replacements/${index}`, seen: shownValue({ case: source, bed }), allowed };
+  return {
+    message: refusalText({ ...same, also, next,
+      what: `替换的来源 ${source} 不是作者写过的地址${places.length ? `，是重组记录里${documentation ? '暂用的文档保留地址' : '写到的地址'}` : ''}`,
+    }),
+    english: refusalEnglish({ ...same, also: more,
+      what: `the source ${source} of a replacement is not an address that the author wrote${places.length ? `; it is an address ${documentation ? 'reserved for documentation that the recomposition record uses for the time being' : 'that the recomposition record writes'}` : ''}`,
+      next: `take author_case_literal out of the address binding that has ${source} (in a plan in the sent form: take its row out of replacements); the command keeps \${addr:<key>}, and the program puts ${addressKey(bed) === null ? 'an address of the test environment' : bed} there${shown === undefined ? '' : ` (in the plan this rewritten command is then "${shown}")`}; author_case_literal holds only an address that the author wrote, and is left out where there is none`,
+    }),
+  };
 }

@@ -1,10 +1,13 @@
-// The files of this pack that follow its version besides pack.json: the workbook inside the four typed samples and the
-// digest of the golden workbook of the generation test. Both come from the generator named in tables/workbook-format.json,
-// which pack-files.ts rewrites from the pack's version first. pack-files.ts --write runs this with --write and
+// The files of this pack that follow its version or its texts besides pack.json: the workbook inside the four typed samples, the
+// digest of the golden workbook of the generation test, and the brief the two samples of the scenario audit answer. The first two
+// come from the generator named in tables/workbook-format.json, which pack-files.ts rewrites from the pack's version first; the
+// brief holds the rules of the audit, so a changed rule makes the samples stale, and the Hub refuses a pack with a stale sample.
+// pack-files.ts --write runs this with --write and
 // pack-files.ts --check runs it with --check, so a version change is one edit and one command:
 //   node packs/workflow/case-compile/testing/refresh-workbook-samples.ts --write | --check
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { fidelityBrief } from '../functions/fidelity.ts';
 import { parseManifest } from '../functions/manifest.ts';
 import { parseProfile } from '../functions/profile.ts';
 import { parseRuntimeContract } from '../functions/runtime-contract.ts';
@@ -12,7 +15,7 @@ import { objectDocsFromSources } from '../functions/test-support.ts';
 import { readObjectByRef } from '../functions/text.ts';
 import { generateWorkbook, GENERATOR } from '../functions/generate.ts';
 import { generationFixture } from './workbook.ts';
-import { coreModel } from './workbook-model.ts';
+import { coreModel, judgedAtStart } from './workbook-model.ts';
 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const samplePath = (polarity: string, check: string) => new URL(`../samples/${polarity}/typed-${check}.json`, import.meta.url);
@@ -29,12 +32,22 @@ export function derivedFiles(): Array<[URL, string]> {
   const generation = { ...base.generation, generator: GENERATOR };
   const bytes = generateWorkbook({ slots: base.data, fields: base.fields, contract: contract.contract, profile: profile.profile, ...generation });
   const workbook = { model: coreModel(bytes), sha256: sha256(bytes) };
+  // The samples of dispatch_policy carry the workbook as the projection of a merge run freezes it, so a Hub has read this form before it takes the pack.
+  const { command_catalog, command_identities, ...fields } = base.fields, judged = judgedAtStart({ ...base, generation, workbook }, [{ item: base.item, fields, plan: base.data, command_catalog, command_identities }], { contract: contract.contract, profile: profile.profile }).workbook;
   const files: Array<[URL, string]> = [];
   for (const check of ['workbook_verified', 'dispatch_policy']) for (const polarity of ['positive', 'negative']) {
     const sample = read(polarity, check);
     sample.subject.generation = generation;
-    sample.subject.workbook = polarity === 'positive' ? workbook : { ...workbook, sha256: 'f'.repeat(64) };
+    const carried = check === 'dispatch_policy' ? judged : workbook;
+    sample.subject.workbook = polarity === 'positive' ? carried : { ...carried, sha256: 'f'.repeat(64) };
     files.push([samplePath(polarity, check), `${JSON.stringify(sample, null, 2)}\n`]);
+  }
+  for (const polarity of ['positive', 'negative']) {
+    const sample = read(polarity, 'scenario_fidelity'), { fidelity, ...plan } = sample.subject.data;
+    const brief = fidelityBrief(sample.subject.item, sample.subject.recomposition.record, plan);
+    if (brief === null) throw new Error('invalid audit sample');
+    fidelity.brief_sha256 = brief.brief_sha256;
+    files.push([samplePath(polarity, 'scenario_fidelity'), `${JSON.stringify(sample, null, 2)}\n`]);
   }
   files.push([GOLDEN_WORKBOOK, `${JSON.stringify({ generator: GENERATOR, sha256: sha256(generateWorkbook(generationFixture())) }, null, 2)}\n`]);
   return files;

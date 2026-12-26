@@ -8,6 +8,7 @@ import {caseGroup,frozenRun,writeSources} from '../testing/frozen-run.ts';
 import {lockedTreeOf,nodesText,RUN,type FlatCatalog} from '../testing/locked-tree.ts';
 import {knowledgeFiles} from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import {fixture,positiveBlocks,quote as blockQuote} from '../testing/blocks.ts';
+import {assertEnglish} from '../testing/english.ts';
 import {APPENDIX,CHAPTER,ECHOED,FLAGS_INTRO,HOST_ROW,HOST_SIGNED,MANUAL,PUBLISH,REPEATED,SIGN,manualReference} from '../testing/manual-fixture.ts';
 
 const LEASES={now:'2026-10-23T02:00:00.000Z',entries:[]};
@@ -24,7 +25,6 @@ const planOf=(quotes:Array<{reference:string;text:string}>)=>{
 };
 const check=(quotes:Array<{reference:string;text:string}>)=>checkPlanObject('plan.json',planOf(quotes),run(),lockedTreeOf(CATALOG),undefined,undefined,cg.objects);
 const quotesOf=(result:ReturnType<typeof check>)=>result.problems.filter(row=>row.code==='QUOTE_MISMATCH');
-const HUB_WORDS='原文与引用对不上（T03 整份不受理之一）：';
 
 test('a quote the entry it cites holds passes, and the plan check says it ran the Hub\'s quotation check',()=>{
  const result=check([{reference:ref(CHAPTER,PUBLISH),text:PUBLISH},{reference:ref(CHAPTER,HOST_ROW),text:'该参数指定一个已存在的演示域名。'}]);
@@ -42,17 +42,16 @@ test('the quotes the claim itself carries are the Hub\'s own step when it takes 
  assert.equal(without.ok,true);assert.ok(!without.disclosure!.includes('top-level claim quote'),without.disclosure);
 });
 
-test('the sentence of one entry cited with the reference of the entry beside it is refused with the Hub\'s words and the reference that holds it (round 37)',()=>{
+test('the sentence of one entry cited with the reference of the entry beside it is refused with the reference that holds it (round 37)',()=>{
  const neighbour=ref(CHAPTER,HOST_ROW),right=ref(CHAPTER,PUBLISH);
  const result=check([{reference:neighbour,text:PUBLISH}]);
  const [own,...rest]=quotesOf(result);assert.ok(own,JSON.stringify(result.problems));assert.deepEqual(rest,[]);
  assert.equal(result.ok,false);assert.equal(own.verdict,'fail');
  assert.equal(own.pointer,'/block_context/causal_links/0/quote/reference','the field to change is the reference');
- assert.ok(own.message.startsWith(`${HUB_WORDS}所引片段里没有 “${PUBLISH}”`),own.message);
- assert.ok(own.message.includes('位置：/slots/plan/0/data/block_context/causal_links/0/quote/reference'),own.message);
- assert.ok(own.message.includes(neighbour)&&own.message.includes(HOST_ROW),`the reference cited and what it reads: ${own.message}`);
- assert.ok(own.message.includes(`这句原文在 ${right}`)&&own.message.includes('把 reference 改成它'),own.message);
- assert.ok(!own.message.includes(neighbour+'（'),'the cited reference is not offered back');
+ assertEnglish(own.message);assert.ok(own.message.startsWith(`the quote "${PUBLISH}" does not stand in the fragment it cites (at /slots/plan/0/data/block_context/causal_links/0/quote/reference; got ${neighbour})`),own.message);
+ assert.ok(own.message.includes(`The fragment reads "${HOST_ROW}"`),own.message);
+ assert.ok(own.message.endsWith(`Next: the sentence stands at ${right}; set reference to that`),own.message);
+ assert.ok(!own.message.includes(neighbour+' ('),'the cited reference is not offered back');
 });
 
 test('the same sentence at several places is refused at each, and several entries that hold it are all named, the chapter of the cited entry first',()=>{
@@ -60,9 +59,9 @@ test('the same sentence at several places is refused at each, and several entrie
  const result=check([{reference:neighbour,text:ECHOED},{reference:chapter,text:ECHOED},{reference:neighbour,text:ECHOED}]);
  assert.deepEqual(quotesOf(result).map(row=>row.pointer),['/block_context/causal_links/0/quote/reference','/block_context/causal_links/2/quote/reference']);
  const own=quotesOf(result)[0];
- assert.ok(own.message.includes(`允许：${chapter}`)&&own.message.includes(appendix),own.message);
+ assertEnglish(own.message);assert.ok(own.message.includes(`allowed: ${chapter}`)&&own.message.includes(appendix),own.message);
  assert.ok(own.message.indexOf(chapter)<own.message.indexOf(appendix),'the entry of the cited chapter comes first');
- assert.ok(own.message.includes('这句原文在上面允许的 2 处；把 reference 改成其中一处'),own.message);
+ assert.ok(own.message.includes('at the 2 places allowed above; set reference to one of them'),own.message);
 });
 
 test('a sentence that stands in no entry is refused and told it has to be copied from the knowledge, with the reference left alone',()=>{
@@ -70,12 +69,12 @@ test('a sentence that stands in no entry is refused and told it has to be copied
  const result=check([{reference:cited,text:made}]);
  const [own]=quotesOf(result);assert.ok(own,JSON.stringify(result.problems));
  assert.equal(own.pointer,'/block_context/causal_links/0/quote/text','nothing else holds the text: the text is what has to change');
- assert.ok(own.message.startsWith(`${HUB_WORDS}所引片段里没有 “${made}”`),own.message);
- assert.ok(own.message.includes('这份下载里没有一处逐字含这句话')&&own.message.includes('逐字取自冻结知识'),own.message);
- assert.ok(!own.message.includes('把 reference 改成它'),own.message);
+ assertEnglish(own.message);assert.ok(own.message.startsWith(`the quote "${made}" does not stand in the fragment it cites`),own.message);
+ assert.ok(own.message.includes('copy the sentence word for word')&&own.message.includes('stands nowhere in the download'),own.message);
+ assert.ok(!own.message.includes('set reference to'),own.message);
 });
 
-test('the other refusals of the Hub\'s quotation check are the Hub\'s: a reference that is no reference, an entry the tree does not have, a standalone entry and an empty quote',()=>{
+test('the other refusals of the Hub\'s quotation check are made here too: a reference that is no reference, an entry the tree does not have, a standalone entry and an empty quote',()=>{
  const good=ref(CHAPTER,PUBLISH),missing=good.replace(/@[0-9a-f]{64}$/,'@'+'c'.repeat(64));
  const result=check([
   {reference:good.replace('Widget%20Signing','Widget Signing'),text:PUBLISH},
@@ -83,19 +82,15 @@ test('the other refusals of the Hub\'s quotation check are the Hub\'s: a referen
   {reference:'entry:'+'d'.repeat(64),text:PUBLISH},
   {reference:good,text:'   '},
  ]);
- const words=quotesOf(result).map(row=>row.message.split('；位置：')[0]);
- assert.deepEqual(words,[
-  `${HUB_WORDS}引用写法不对，请使用 src:<摘要>、tree:<根>/<路径>@<条目> 或 rec:<记录>#/<字段>`,
-  `${HUB_WORDS}引用 ${missing} 的片段不存在`,
-  `${HUB_WORDS}知识条目不能单独作根据（B01 R[5]），请改写为 tree:<根>/<路径>@<条目>`,
-  `${HUB_WORDS}引文为空`,
- ]);
+ const rows=quotesOf(result),words=[['src:<digest>, tree:<root>/<path>@<entry>'],['leads to no fragment',missing],['an entry: reference alone'],['the quote is empty']];
+ assert.deepEqual(rows.map(row=>row.pointer.split('/').slice(3).join('/')),['0/quote/reference','1/quote/reference','2/quote/reference','3/quote/text']);
+ for(const [at,row] of rows.entries()){assertEnglish(row.message);for(const word of words[at]!)assert.ok(row.message.includes(word),`${word} in ${row.message}`);}
 });
 
 test('a flagged status line and an introduction beside each other: the three sentences of round 37 are each refused with the entry that holds them',()=>{
  const result=check([{reference:ref(CHAPTER,HOST_ROW),text:SIGN},{reference:ref(CHAPTER,HOST_ROW),text:PUBLISH},{reference:ref(CHAPTER,FLAGS_INTRO),text:HOST_SIGNED}]);
  const rows=quotesOf(result);assert.equal(rows.length,3,JSON.stringify(result.problems));
- for(const [index,[statement,words]] of ([[SIGN,CHAPTER],[PUBLISH,CHAPTER],[HOST_SIGNED,CHAPTER]] as const).entries())assert.ok(rows[index].message.includes(`这句原文在 ${ref(words,statement)}`),rows[index].message);
+ for(const [index,[statement,words]] of ([[SIGN,CHAPTER],[PUBLISH,CHAPTER],[HOST_SIGNED,CHAPTER]] as const).entries())assert.ok(rows[index].message.includes(`the sentence stands at ${ref(words,statement)}`),rows[index].message);
 });
 
 async function runCli(argv:string[]):Promise<{code:number;stdout:string;stderr:string}>{
@@ -106,10 +101,13 @@ async function runCli(argv:string[]):Promise<{code:number;stdout:string;stderr:s
 }
 
 test('from a run download the refusal says which lines of knowledge/manual.txt the entry stands on, and says nothing of lines when the file is not there',async()=>{
+ // A download of an earlier pack has the line of the children in Chinese. A compile that goes on with it is told the same lines.
+ for(const form of ['today','earlier'] as const){
  const dir=await mkdtemp(join(tmpdir(),'plan-quote-lines-'));
  try{
   const bytes=Buffer.from(nodesText(CATALOG,RUN));
-  const files=knowledgeFiles(bytes,RUN).outputs;
+  const files=knowledgeFiles(bytes,RUN).outputs.map(file=>form==='today'||!file.name.endsWith('.txt')?file:{...file,bytes:Buffer.from(Buffer.from(file.bytes).toString('utf8').replace(/^  children \((\d+)\): (.*)$/gm,(_line,n:string,names:string)=>`  子节点 ${n} 个：${names.split(', ').join('、')}`))});
+  assert.equal(files.some(file=>file.name.endsWith('.txt')&&/^  子节点 \d+ 个：/m.test(Buffer.from(file.bytes).toString('utf8'))),form==='earlier');
   await mkdir(join(dir,'knowledge'));
   for(const file of files)await writeFile(join(dir,file.name),file.bytes);
   await writeFile(join(dir,'run.json'),JSON.stringify(run()));
@@ -118,19 +116,21 @@ test('from a run download the refusal says which lines of knowledge/manual.txt t
   await writeFile(planFile,JSON.stringify(planOf([{reference:ref(CHAPTER,HOST_ROW),text:PUBLISH},{reference:ref(CHAPTER,FLAGS_INTRO),text:HOST_SIGNED}])));
   const refused=await runCli(['--file',planFile,'--run',dir]);
   assert.equal(refused.code,1,refused.stderr);
-  const report=JSON.parse(refused.stdout) as {ok:boolean;problems:Array<{code:string;pointer:string;message:string}>;hub_checks:Array<{check:string;ran:boolean}>};
-  assert.equal(report.ok,false);assert.equal(report.hub_checks.find(row=>row.check==='expected_quotes')!.ran,true);
+  const report=JSON.parse(refused.stdout) as {ok:boolean;problems:Array<{code:string;pointer:string;message:string}>;disclosure:string};
+  assert.deepEqual([Object.keys(report).slice(0,3),report.ok,'hub_checks' in report],[['mode','ok','problems'],false,false],'a writer reads what is wrong first, and which checks ran once');
+  assert.match(report.disclosure.split(' against the frozen run;')[0]!,/^Checked .*\bexpected_quotes\b/);
   const quotes=report.problems.filter(row=>row.code==='QUOTE_MISMATCH');assert.equal(quotes.length,2,JSON.stringify(report.problems));
   const text=Buffer.from(files.find(file=>file.name===join('knowledge','manual.txt'))!.bytes).toString('utf8').split('\n');
   for(const [problem,statement] of [[quotes[0]!,PUBLISH],[quotes[1]!,HOST_SIGNED]] as const){
    const at=text.findIndex(line=>line.startsWith(`· Ref ${ref(CHAPTER,statement)}`))+1;assert.ok(at>1,statement);
    assert.equal(text[at],statement,'the statement is the line under the heading');
-   assert.ok(problem.message.includes(`${ref(CHAPTER,statement)}（knowledge/manual.txt 第 ${at}-${at+1} 行）；把 reference 改成它`),problem.message);
+   assert.ok(problem.message.includes(`${ref(CHAPTER,statement)} (knowledge/manual.txt lines ${at}-${at+1}); set reference to that`),problem.message);
   }
   assert.ok(refused.stderr.includes('/block_context/causal_links/0/quote/reference:'),refused.stderr);
   await rm(join(dir,'knowledge','manual.txt'));await rm(join(dir,'knowledge','commands.txt'));
   const bare=JSON.parse((await runCli(['--file',planFile,'--run',dir])).stdout) as typeof report;
   const own=bare.problems.filter(row=>row.code==='QUOTE_MISMATCH')[0]!;
-  assert.ok(own.message.includes(`这句原文在 ${ref(CHAPTER,PUBLISH)}；把 reference 改成它`)&&!own.message.includes('第 '),own.message);
+  assert.ok(own.message.includes(`the sentence stands at ${ref(CHAPTER,PUBLISH)}; set reference to that`)&&!own.message.includes(' lines '),own.message);
  }finally{await rm(dir,{recursive:true,force:true});}
+ }
 });

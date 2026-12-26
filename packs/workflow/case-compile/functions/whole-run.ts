@@ -1,0 +1,175 @@
+// The last step of a compile of more than one batch. As soon as every case has passed with the plan it has, or is out, all of them run in one workbook, from its beginning to its end, and that workbook is what is delivered:
+// "我要的是整篇用例上机执行成功 为什么分批次？" (the owner, 2026-12-24). Where one workbook cannot hold them they run in as few as it takes, each of them as a whole (put-together.ts).
+//
+// Until 3.43.0 every batch ran as a whole before that. In one compile of 143 cases that took 68 minutes of the devices, and none of these runs found anything: of 258 cases that had passed not one failed in them. A batch runs as a whole only where
+// there is no run of all cases, or where that was given up. Then it is what is delivered.
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { ranJob, trailingUnreached } from './delivery.ts';
+import { bytesForCases, roomForCases, rowsOfCase } from './generate.ts';
+import { inFewest, type Room } from './put-together.ts';
+import { readSlots } from './slots.ts';
+import { isRecord } from './text.ts';
+
+/** How often the cases run as a whole at the most. */
+export const MAX_WHOLE_RUNS = 3;
+/** Whether there is no further run of all cases after one that did not pass. This is the one place that says so: a limit by the time on the devices takes the place of the number here. */
+export const lastWholeRun = (whole: Pick<WholeRun, 'n'>): boolean => whole.n >= MAX_WHOLE_RUNS;
+/** Why the batches are delivered, or some of them, each in the workbook in which it passed as a whole. `time`: one would take longer than a job may, `seconds` with the fifth more, and `more` than that where it is not known how long one of them took. `cut`: the executor ended the whole run at its time limit. `refused`: the Hub did not judge
+ * the workbook of all cases correct, or opened no run for it. `unsent`: it never reached the devices; until 3.46 that ended the run of all cases. `workbooks`: how many it takes to hold the cases, where one does not. */
+export type NotWhole = { kind: 'time'; seconds: number; limit: number; workbooks?: number; more?: true } | { kind: 'cut'; limit: number } | { kind: 'rows' } | { kind: 'refused' | 'unsent'; said: string };
+/**
+ * Where a case that goes into a whole run had passed before: the returns of that run, the part of its batch, and a copy of its plan. `before`: that was under an earlier version of the pack. `part` is the workbook of the whole run it
+ * goes into, and `alone` says that no other batch is in that one.
+ */
+export interface PassedApart { passed_in: string; before?: true; went_back?: string; part_before?: number; plan: string; part: number; alone?: true }
+/** The whole run in the state of a compile. It is under way as long as it has no result, or has passed: then every case of it passed in its last run, as the returns say. */
+export interface WholeRun {
+  /** How many runs of the whole have been opened, and how many plan runs the compile had before the first of them: the merges of the later ones are whole runs. `not_passed`: how many of them were on the devices and did not pass. */
+  n: number; from: number; not_passed?: number;
+  /** `failed`: none of the runs passed. `none`: there was none. Each batch that has not passed as a whole runs so then, and the batches are delivered. */
+  result?: 'failed' | 'none';
+  /** The plan run of the last of them, where they were given up. What came back in its round says nothing of the cases any more. */
+  last?: string;
+  why?: NotWhole;
+  /** How many of its workbooks passed as a whole all the same, where it takes more than one. They are delivered as they ran there. */
+  passed?: number;
+  /** Why it takes more than one workbook, where it does. `rows`: one has no room for all cases, by its rows, its bytes or how many cases it may have. */
+  split?: { rows?: true };
+  /** By case (k). */
+  apart: Record<string, PassedApart>;
+  /** The cases that did not pass in one of the runs, and those that were written again since the first of them: their plans had not passed before. */
+  missed: string[]; written: string[];
+  /** By case (k), the user's words by which its failure there is a defect of the device, where the run was given up after that. The case is back in the workbook that it had passed in, and is delivered. */
+  ruled?: Record<string, string[]>;
+}
+
+const readJson = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, 'utf8').catch(() => 'null'));
+/** The job of a run that came back, from the folder of its returns. `seconds`: from its beginning to its end at the Hub. The hand-in is in it, so it is longer than the devices were at work. */
+async function jobOf(returns: string): Promise<{ rows: Array<Record<string, unknown>>; aborted: boolean; seconds: number | null } | null> {
+  const index = await readJson(join(returns, 'index.json')), job = isRecord(index) && Array.isArray(index.jobs) ? ranJob(index.jobs.filter(isRecord)) : undefined;
+  const ran = isRecord(index) && isRecord(index.ran) ? (Date.parse(String(index.ran.to)) - Date.parse(String(index.ran.from))) / 1000 : 0;
+  return job ? { rows: (job.rows as unknown[]).filter(isRecord), aborted: (job as Record<string, unknown>).aborted !== undefined, seconds: ran > 0 ? ran : null } : null;
+}
+const STAMPED = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/;
+/** How long a workbook was at work on the devices, in seconds, from the first line of its logs to the last by their time stamps. Null where they have none. A line between them can begin with a time that the device printed. */
+export async function secondsOnDevice(returns: string): Promise<number | null> {
+  const times: number[] = [];
+  for (const { log } of (await jobOf(returns))?.rows ?? []) {
+    const lines = typeof log === 'string' ? (await readFile(join(returns, log), 'utf8').catch(() => '')).split(/\r?\n/).filter((line) => line.trim()) : [];
+    for (const line of [lines[0], lines.at(-1)]) { const at = STAMPED.exec(line ?? ''); if (at) times.push(Date.parse(`${at[1]}T${at[2]}Z`)); }
+  }
+  const seconds = times.length ? (Math.max(...times) - Math.min(...times)) / 1000 : 0;
+  return seconds > 0 ? seconds : null;
+}
+/** Whether anything of a case came back from the devices: its row has a log or a session. */
+export const hasOutput = (row: Record<string, unknown>): boolean => typeof row.log === 'string' || (isRecord(row.sessions) && Object.keys(row.sessions).length > 0);
+/**
+ * What a whole run has to have time for: what its cases took when they ran last and a fifth more, and more than that where it is not known of one of them. Null where it is known of none. The times at the Hub do not count here: of 65 runs of one
+ * compile the hand-in and the wait for the answer took 146 seconds at the least and 331 in the middle, and a whole run has them once.
+ */
+export const secondsNeeded = (took: ReadonlyArray<number | null>): number | null => { const known = took.filter((seconds) => seconds !== null); return known.length ? Math.ceil(known.reduce((sum, seconds) => sum + seconds, 0) * 1.2) : null; };
+/**
+ * Whether the executor ended a run at its time limit: the cases at the end of the workbook have no output, no case ended the run, and the devices had been at work for about as long as a job may take. A job has a beginning and an end that
+ * stand in the log of no case. Where the logs have no times (the 20 workbooks that one compile delivered on 2026-12-24 have none) those at the Hub count, and where there are none at all the rest decides: another such run would end like it.
+ */
+export async function endedAtLimit(returns: string, limit: number): Promise<boolean> {
+  const job = await jobOf(returns);
+  if (job === null || job.aborted) return false;
+  const reached = job.rows.map((row) => ({ item: String(row.item), reached: hasOutput(row) }));
+  if (trailingUnreached(reached.map(({ item }) => item), reached) === null) return false;
+  const seconds = await secondsOnDevice(returns) ?? job.seconds;
+  return seconds === null || seconds >= limit * 0.9;
+}
+
+/**
+ * How long each case of a run had the devices, in seconds: from the first line of its log to the first line of the next one's, by their time stamps, or to its own last where none follows. Null where they have none. What lies between two cases is
+ * time on the devices too: in 14 workbooks of one compile their logs from the first line to the last made up 5,678 of 6,958 seconds.
+ */
+export async function secondsByCase(returns: string): Promise<Map<string, number | null>> {
+  const at = async (log: unknown): Promise<[number, number] | null> => {
+    const lines = typeof log === 'string' ? (await readFile(join(returns, log), 'utf8').catch(() => '')).split(/\r?\n/).filter((line) => line.trim()) : [], [from, to] = [lines[0], lines.at(-1)].map((line) => STAMPED.exec(line ?? ''));
+    return from && to ? [Date.parse(`${from[1]}T${from[2]}Z`), Date.parse(`${to[1]}T${to[2]}Z`)] : null;
+  };
+  const rows = await Promise.all(((await jobOf(returns))?.rows ?? []).map(async (row) => ({ item: String(row.item), at: await at(row.log) }))), begun = rows.flatMap((row) => (row.at ? [row.at[0]] : [])).sort((a, b) => a - b);
+  return new Map(rows.map(({ item, at: span }) => { const seconds = span === null ? 0 : ((begun.find((next) => next > span[0]) ?? span[1]) - span[0]) / 1000; return [item, seconds > 0 ? seconds : null]; }));
+}
+
+/** The workbooks of a whole run: which batches go into each, by their numbers, and what it has to have time for. `apart`: why there is more than one, as `split` of WholeRun says it. */
+export interface WholePlan { workbooks: Array<{ batches: number[]; seconds: number | null; more?: true }>; apart: { rows?: true } }
+/** A case that has passed: its batch, or the part of it, the folder of the returns of the run it passed in, and that of its merge, where the plans of that run were kept. */
+export interface PassedCase { autoid: string; batch: number; returns: string; merge?: string }
+/** How many rows each case takes in the workbook of a merge, by its number. A case whose plan cannot be read there is not among them. */
+async function rowsIn(merge: string | undefined): Promise<Map<string, number>> {
+  if (merge === undefined) return new Map();
+  const [run, submission] = await Promise.all(['run.json', 'submission.json'].map(async (name) => readJson(join(merge, 'plan-run', name)).catch(() => null))), record = isRecord(run) && isRecord(run.run) ? run.run : run;
+  const autoids = new Map(isRecord(record) && Array.isArray(record.items) ? record.items.filter(isRecord).map((item) => [item.id, isRecord(item.fields) ? String(item.fields.autoid) : '']) : []);
+  return new Map((isRecord(submission) && Array.isArray(submission.items) ? submission.items.filter(isRecord) : []).flatMap((item) => {
+    const autoid = autoids.get(item.item), claim = isRecord(item.slots) && Array.isArray(item.slots.plan) ? item.slots.plan[0] : undefined, read = isRecord(claim) ? readSlots(claim.data) : undefined;
+    return autoid && read?.ok ? [[autoid, rowsOfCase(read.slots)] as const] : [];
+  }));
+}
+const ROW = /<row r="\d+"[^>]*>(?:<c r="A\d+"[^>]*><is><t[^>]*>([^<]*)<\/t>)?[\s\S]*?<\/row>/g;
+/**
+ * How many bytes each case takes in the workbook of a merge beside the rows of the template, by its number. The file is not compressed (zip-store.ts), so its rows stand in it as they are. In the sheet of the steps an empty row stands behind each
+ * case, as the template has it. A case has its number in its first row there, and in each of its rows in the other sheets. The numbers of the rows are left out: further down they are longer, and so are those of the template.
+ */
+export async function bytesIn(merge: string | undefined): Promise<Map<string, number>> {
+  const file = merge === undefined ? '' : await readFile(join(merge, 'case.xlsx'), 'latin1').catch(() => ''), sizes = new Map<string, number>();
+  let own: string | undefined, rows = 0, bytes = 0;
+  const bytesOf = (row: string): number => row.replace(/(<(?:row|c) r="[A-Z]*)\d+/g, '$1').length;
+  const ended = (empty = 0): void => { if (own !== undefined) sizes.set(own, (sizes.get(own) ?? 0) + bytes - rows * empty); own = undefined; rows = bytes = 0; };
+  for (const [row, autoid] of file.matchAll(ROW)) {
+    if (autoid) { ended(); own = autoid; }
+    if (row.includes('<t') || row.includes('<v>')) { rows++; bytes += bytesOf(row); } else ended(bytesOf(row));
+  }
+  ended();
+  return sizes;
+}
+/** `cases`: in the order of the mind map. `profile`: that of the environment, as the plan run holds it. */
+export async function planWhole(cases: readonly PassedCase[], profile: unknown): Promise<WholePlan> {
+  const merges = new Map(await Promise.all([...new Set(cases.map(({ merge }) => merge))].map(async (merge) => [merge, { rows: await rowsIn(merge), bytes: await bytesIn(merge) }] as const)));
+  const sum = (own: readonly PassedCase[], what: 'rows' | 'bytes'): number => own.reduce((all, { autoid, merge }) => all + (merges.get(merge)![what].get(autoid) ?? 0), 0);
+  const spans = new Map(await Promise.all([...new Set(cases.map(({ returns }) => returns))].map(async (returns) => [returns, await secondsByCase(returns)] as const)));
+  const batches = [...Map.groupBy(cases, ({ batch }) => batch)].map(([batch, own]) => ({ batch, own }));
+  let room: Room = { rows: Infinity, bytes: Infinity };
+  const doc = isRecord(profile) ? { ...profile, certification: isRecord(profile.runtime) ? profile.runtime.certification : undefined } : {};
+  try { room = { rows: roomForCases(doc as unknown as Parameters<typeof roomForCases>[0]), bytes: bytesForCases(doc as unknown as Parameters<typeof bytesForCases>[0]) }; } catch { /* The merge of the workbook says then whether there is room. */ }
+  // So it does where the plan or the workbook of a case cannot be read any more. A later version of the pack can have a step more in every case: one such step has 343 bytes, less than a hundredth of a full workbook with as many cases as it may have.
+  const books = inFewest(batches.map(({ batch, own }) => ({ batch, cases: own.length, rows: sum(own, 'rows'), bytes: Math.ceil(sum(own, 'bytes') * 1.01) })), room);
+  return {
+    workbooks: books.map((book) => { const took = batches.filter(({ batch }) => book.includes(batch)).flatMap(({ own }) => own.map(({ autoid, returns }) => spans.get(returns)!.get(autoid) ?? null)); return { batches: book, seconds: secondsNeeded(took), ...(took.includes(null) ? { more: true as const } : {}) }; }),
+    apart: books.length > 1 ? { rows: true } : {},
+  };
+}
+
+/** How many workbooks the cases were put into for it. */
+export const wholeBooks = (whole: WholeRun): number => new Set(Object.values(whole.apart).map(({ part }) => part)).size;
+/** The cases as they ran for it, in the words of a sentence. */
+const together = (books: number): string => (books > 1 ? `用例合成 ${books} 份 Excel ` : '全部用例合在一起');
+/** Why the delivered workbooks are several, for people: what kept the cases from running in one, and which did not pass where they did. `name` gives a case as people know it. */
+export function whyDelivered(whole: WholeRun, workbooks: number, name: (k: string) => string, delivered: (k: string) => boolean): string | undefined {
+  if (workbooks < 2) return undefined;
+  const { why, passed } = whole, books = wholeBooks(whole), ruled = Object.keys(whole.ruled ?? {}).filter(delivered), missed = `${whole.missed.length ? `合在一起执行时没有通过的用例：${whole.missed.map(name).join('、')}。` : ''}${ruled.length ? `其中用户认定是设备缺陷的：${ruled.map(name).join('、')}。它们分开执行时通过，照常交付。` : ''}`;
+  if (whole.result === 'failed' && why?.kind !== 'cut') {
+    const then = why?.kind === 'refused' ? '；再合成的 Excel 没有通过检查' : why?.kind === 'unsent' ? '；再合成的 Excel 没有发到设备' : '';
+    return `把${together(books)}执行了 ${whole.not_passed ?? 0} 次，${passed ? `只有 ${passed} 份全部通过` : '没有一次全部通过'}${then}。${passed ? '其余用例' : ''}交付的是分开执行时通过的 Excel。${why?.kind === 'time' ? whyNotWhole(why) : ''}${missed}`;
+  }
+  if (why) return `${whyNotWhole(why, books)}${missed}`;
+  return whole.split?.rows ? ONE_IS_FULL : undefined;
+}
+
+const ONE_IS_FULL = '一份 Excel 放不下全部用例，所以分成几份执行。';
+const upTo = (seconds: number): number => Math.ceil(seconds / 60), within = (seconds: number): number => Math.floor(seconds / 60);
+/** Why the workbooks were not run as one, in one sentence for people. `books`: how many the cases were put into for it. */
+export function whyNotWhole(why: NotWhole, books = 1): string {
+  switch (why.kind) {
+    case 'time': {
+      const needs = `要执行${why.more ? ` ${upTo(why.seconds)} 分钟以上` : `约 ${upTo(why.seconds)} 分钟`}，超过这套测试环境一次执行的时限 ${within(why.limit)} 分钟`;
+      return why.workbooks === undefined ? `全部用例合在一起${needs}，所以没有这样执行。` : `全部用例要分成 ${why.workbooks} 份，其中一份${needs}，所以这一份没有合在一起执行。`;
+    }
+    case 'cut': return `${together(books)}执行时，${books > 1 ? '有的' : ''}到了这套测试环境一次执行的时限 ${within(why.limit)} 分钟还没有执行完。`;
+    case 'rows': return ONE_IS_FULL;
+    case 'refused': case 'unsent': { const what = why.kind === 'refused' ? '没有通过检查' : '没有发到设备'; return books > 1 ? `${together(books)}以后，有的${what}，没有执行。` : `全部用例合在一起的 Excel ${what}，所以没有合在一起执行。`; }
+  }
+}

@@ -17,7 +17,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { osIsolationAvailable, osIsolationFailure } from '../hub/rules/sandbox/isolation.ts';
 import { acceptanceFiles, DEFAULT_SECONDS } from './run-acceptance-tests.ts';
-import { UNIT_DEFAULT_SECONDS, unitFiles } from './run-unit-tests.ts';
+import { ownFolder, UNIT_DEFAULT_SECONDS, unitFiles } from './run-unit-tests.ts';
 import { junitArguments } from './test-report.ts';
 import { parseShard, shardFiles } from './test-shards.ts';
 import type { Shard } from './test-shards.ts';
@@ -76,6 +76,8 @@ export function guardedTestFiles(host: Host): Record<Kind, string[]> {
  * Unit weights are worker seconds from Linux isolation run 40814823913. Both acceptance shards in run 50661376689
  * timed out before reaching all the new compile stories. Use the completed Linux file times from that run where
  * available, otherwise the larger of the last Linux run (50568476141) and the full macOS run of 1b2f66c84a.
+ * Compile story weights follow the 2026-12-26 measured ratios from d1bc9e0854 where updated, keeping existing entries
+ * for stories that remain in this branch.
  * Times only affect placement. The source guards still select every file, including the ones that need a real sandbox.
  */
 export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
@@ -101,31 +103,39 @@ export const GUARDED_MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/acceptance/78-large-original.test.ts': 9,
   'tests/acceptance/compile-delivery-report.test.ts': 144,
   'tests/acceptance/oracle/differential.test.ts': 179,
-  'tests/story/step-12-batches.test.ts': 293,
-  'tests/story/step-12-compile.test.ts': 1114,
-  'tests/story/step-12-flow-analysis-width.test.ts': 540,
-  'tests/story/step-12-flow-large.test.ts': 234,
-  'tests/story/step-12-flow-no-retry.test.ts': 88,
-  'tests/story/step-12-flow-redispatch.test.ts': 1619,
-  'tests/story/step-12-flow-relaunch.test.ts': 164,
-  'tests/story/step-12-flow-reopen-lease.test.ts': 132,
-  'tests/story/step-12-flow-republish-delivered.test.ts': 614,
-  'tests/story/step-12-flow-republish.test.ts': 109,
-  'tests/story/step-12-flow-resume.test.ts': 72,
-  'tests/story/step-12-flow-revision.test.ts': 90,
-  'tests/story/step-12-flow-rework.test.ts': 282,
+  'tests/story/step-12-batches.test.ts': 131,
+  'tests/story/step-12-compile.test.ts': 714,
+  'tests/story/step-12-flow-analysis-width.test.ts': 304,
+  'tests/story/step-12-flow-defects.test.ts': 484,
+  'tests/story/step-12-flow-large.test.ts': 218,
+  'tests/story/step-12-flow-new-booking.test.ts': 221,
+  'tests/story/step-12-flow-whole.test.ts': 500,
+  'tests/story/step-12-flow-new-rules.test.ts': 221,
+  'tests/story/step-12-flow-new-commands.test.ts': 82,
+  'tests/story/step-12-flow-on-devices.test.ts': 85,
+  'tests/story/step-12-flow-no-retry.test.ts': 68,
+  'tests/story/step-12-flow-passed-stay.test.ts': 433,
+  'tests/story/step-12-flow-redispatch.test.ts': 1033,
+  'tests/story/step-12-flow-relaunch.test.ts': 116,
+  'tests/story/step-12-flow-reopen-lease.test.ts': 102,
+  'tests/story/step-12-flow-republish-delivered.test.ts': 343,
+  'tests/story/step-12-flow-republish.test.ts': 89,
+  'tests/story/step-12-flow-resume.test.ts': 95,
+  'tests/story/step-12-flow-revision.test.ts': 72,
+  'tests/story/step-12-flow-rework.test.ts': 183,
   'tests/story/step-12-flow-roots.test.ts': 279,
-  'tests/story/step-12-flow-skipped.test.ts': 127,
-  'tests/story/step-12-flow-unsupported.test.ts': 187,
+  'tests/story/step-12-flow-rulings.test.ts': 191,
+  'tests/story/step-12-flow-skipped.test.ts': 79,
+  'tests/story/step-12-flow-unsupported.test.ts': 100,
   'tests/story/step-12-judge.test.ts': 93,
-  'tests/story/step-12-legacy-partition.test.ts': 39,
+  'tests/story/step-12-legacy-partition.test.ts': 23,
   'tests/story/step-12-many-cases.test.ts': 40,
   'tests/story/step-12-rework.test.ts': 112,
-  'tests/story/step-12-scope-delivery.test.ts': 117,
-  'tests/story/step-12-scopes-tools.test.ts': 61,
-  'tests/story/step-12-scopes.test.ts': 831,
-  'tests/story/step-13-recompile.test.ts': 173,
-  'tests/story/step-13-registration.test.ts': 92,
+  'tests/story/step-12-scope-delivery.test.ts': 82,
+  'tests/story/step-12-scopes-tools.test.ts': 45,
+  'tests/story/step-12-scopes.test.ts': 589,
+  'tests/story/step-13-recompile.test.ts': 129,
+  'tests/story/step-13-registration.test.ts': 82,
 };
 
 export function guardedSeconds(kind: Kind, file: string): number {
@@ -157,6 +167,7 @@ export async function hostUnavailable(
 }
 
 async function run(host: Host, kind: Kind, shard: Shard | undefined, report: string | undefined): Promise<number> {
+  await ownFolder();
   const unavailable = await hostUnavailable(host);
   if (unavailable !== undefined) throw new Error(unavailable);
   const files = guardedShardFiles(host, kind, shard);

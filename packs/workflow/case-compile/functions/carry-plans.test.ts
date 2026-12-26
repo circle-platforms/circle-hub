@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fidelityBrief } from './fidelity.ts';
+import { earlierBriefDigest, fidelityBrief } from './fidelity.ts';
 import { goodData } from './test-support.ts';
 import { CallFailure } from './text.ts';
 import { briefFile, verdictFile } from './fidelity-brief.ts';
@@ -111,6 +111,20 @@ async function setupWorkspace() {
   return { root, sourceDir, targetDir, sourcePlans, targetPlans, sourceBriefs, targetBriefs, p1, p1Bytes };
 }
 
+test('a plan that the audit of an earlier release let go is carried without that judgment and audited anew', async () => {
+  const w = await setupWorkspace(), prevCwd = process.cwd();
+  process.chdir(w.root);
+  try {
+    for (const [name, item, form] of [['00.json', 'doc:c1', '1.7.0'], ['03.json', 'doc:c4', '1.6.0']] as const) {
+      const { plan } = makePlanWithFidelity(item, RECORD_A), data = plan.slots.plan[0]!.data, { fidelity, ...rest } = data;
+      fidelity.brief_sha256 = earlierBriefDigest(form, item, RECORD_A, rest)!;
+      await writeFile(join(w.sourcePlans, name), JSON.stringify(plan, null, 2) + '\n');
+    }
+    const out = await carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans2', rework: ['100000000000000002'] });
+    assert.deepEqual([out.carried.map((one) => [one.item, one.fidelity]), out.needs_recheck], [[['doc:c1', 'stripped'], ['doc:c4', 'stripped']], ['plans2/00.json', 'plans2/03.json']]);
+  } finally { process.chdir(prevCwd); }
+});
+
 test('carry-plans selectively carries verified unchanged plans and fidelity artifacts with post-write SHA-256 verification', async () => {
   const w = await setupWorkspace();
   const prevCwd = process.cwd();
@@ -161,6 +175,21 @@ test('carry-plans selectively carries verified unchanged plans and fidelity arti
   }
 });
 
+test('a judgment that found something goes along with a plan only where the case is named as one whose plan goes on with it', async () => {
+  const w = await setupWorkspace(), prevCwd = process.cwd();
+  process.chdir(w.root);
+  try {
+    const file = join(w.sourcePlans, '00.json'), plan = JSON.parse(await readFile(file, 'utf8')) as { slots: { plan: Array<{ data: { fidelity: { steps: Array<{ verdict: string }> } } }> } };
+    plan.slots.plan[0]!.data.fidelity.steps[0]!.verdict = 'changed';
+    await writeFile(file, JSON.stringify(plan, null, 2) + '\n');
+    for (const [n, advised, said] of [[1, undefined, 'stripped'], [2, ['100000000000000004'], 'stripped'], [3, ['100000000000000001'], 'reused']] as const) {
+      const out = await carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: `plans_${n}`, rework: ['100000000000000002'], ...(advised ? { advised } : {}) }), own = out.carried.find((one) => one.item === 'doc:c1')!;
+      const kept = (JSON.parse(await readFile(join(w.root, `plans_${n}`, '00.json'), 'utf8')) as typeof plan).slots.plan[0]!.data.fidelity;
+      assert.deepEqual([own.fidelity, kept?.steps[0]!.verdict], [said, said === 'reused' ? 'changed' : undefined], String(advised));
+    }
+  } finally { process.chdir(prevCwd); }
+});
+
 test('carry-plans fails closed on mismatched build or sources, changed item spec, collisions, symlinks, escapes, or SHA readback mismatch', async () => {
   const w = await setupWorkspace();
   const prevCwd = process.cwd();
@@ -207,7 +236,7 @@ test('carry-plans fails closed on mismatched build or sources, changed item spec
     assert.ok(scopedExcludedOut.skipped.out_of_scope.includes('100000000000000002'));
     assert.deepEqual((await readdir(join(w.root, 'plans_scoped_excluded'))).sort(), ['00.json']);
 
-    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_scoped' }), (e: any) => e instanceof CallFailure && e.category === 'occupied' && /already exists/.test(e.fact));
+    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_scoped' }), (e: any) => e instanceof CallFailure && e.category === 'occupied' && /已经存在/.test(e.fact));
 
     await symlink(join(w.sourcePlans, '00.json'), join(w.sourcePlans, 'link.json'));
     await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_sym' }), /符号链接/);

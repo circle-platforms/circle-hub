@@ -193,6 +193,9 @@ test('review notes and exclusions from earlier scopes survive a restart until fi
   const summary = summarize(JSON.parse(JSON.stringify(index)), new Map([[0, receiptCases(groups[0], receipt(groups[0], ['accepted', 'unrun', 'failed']), 'delivery-1/delivery.json')]]));
   assert.deepEqual(summary.reviewed, [{ autoid: groups[0][0], notes: ['review'] }]);
   assert.deepEqual(summary.excluded, [{ autoid: groups[0][1], title: 'second', reason: 'reason' }]);
+  // left out of the later runs, and delivered with a workbook that had passed before
+  const delivered = new Map([[0, receiptCases(groups[0], receipt(groups[0], ['accepted', 'accepted', 'failed']), 'delivery-1/delivery.json')]]);
+  assert.deepEqual(summarize(index, delivered).excluded, []);
 });
 
 test('the summary counts the cases of the finished scopes, names each case that was not delivered, and says where each delivery is', () => {

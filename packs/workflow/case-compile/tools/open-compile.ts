@@ -1,49 +1,66 @@
 import { parseSuccessors } from '../functions/delivery.ts';
-import { buildComparisonAvailable, installBinding, sameBuild, verifiedInstallJob, verifyInstalledBuild } from '../functions/install-readiness.ts';
+import { installBinding, readingsOf, sameBuild, unreadOf, verifiedInstallJob, verifyInstalledBuild } from '../functions/install-readiness.ts';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { get as hubGet, HubReplyError, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
-import { requireBearerToken } from '../functions/hub-retry.ts';
+import { refusedContent } from '../functions/answer-statuses.ts';
+import { DEFAULT_TIMING, requireBearerToken, type RetryTiming } from '../functions/hub-retry.ts';
+import { createFile } from '../functions/whole-file.ts';
 import { parseHubOrigin } from '../functions/client-cli.ts';
-import { SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
+import { ExitFailure, SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, failCall, formatCallError, isRecord, isScopeFile, localMinute, parseCliOptions } from '../functions/text.ts';
+import { failureOf, failureOfRefusal, failureOfStatus, kindLine, ofKind, type Failure } from '../functions/failure.ts';
 import { agentsAtOnce } from '../functions/agents-at-once.ts';
+import { DOCUMENT_SLOTS, type DocumentSlot } from '../functions/bed-documents.ts';
 import { compileScopes, readerNeeded, refuse, type ScopeFile } from '../functions/compile-scopes.ts';
 import { SCOPES, activeScope, initialSchedule, readSchedule, saveSchedule, scopeFiles, selectionOf, type Selection } from '../functions/compile-schedule.ts';
 import { namedCases } from '../functions/round-position.ts';
 import { parseManifest } from '../functions/manifest.ts';
 
 export const DEFAULT_DOCS = { contract: 'doc:doc:runner-contract', inventory: 'doc:doc:bed-topology', profile: 'doc:doc:runtime-profile' } as const;
-const CALL_TIMEOUT_MS = 180_000, PLUMB_KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/;
+const CALL_TIMEOUT_MS = 180_000;
 type CompileDocuments = Record<'contract' | 'inventory' | 'profile', string>;
-const USAGE = "open-compile.ts --hub <MCP地址> [--plumb <Plumb地址>] --subject <脑图外部标识或 src: 引用> --out <新文件> [--schedule <首个创建运行记录>] [--product <产品>] [--build <构建>] [--booking <test-bed 预订号>] [--install-run <装构建运行号>] [--booking-acquired yes] [--version <版本线>] [--autoid <autoid>] [--scope <范围文件>] [--exclude <autoid,...>] [--contract <doc:doc:名字>] [--inventory <doc:doc:名字>] [--profile <doc:doc:名字>] [--recompose-run <重组运行编号> --recompose-record <rec:引用> [--previous-plan <同次编译的脚本编写运行号>]] [--spec <规格书绑定 JSON 文件>] [--judge plumb|jev|model]";
+const USAGE = "open-compile.ts --hub <MCP地址> --subject <脑图外部标识或 src: 引用> --out <新文件> [--schedule <首个创建运行记录>] [--product <产品>] [--build <构建>] [--booking <test-bed 预订号>] [--install-run <装构建运行号>] [--booking-acquired yes] [--version <版本线>] [--autoid <autoid>] [--scope <范围文件>] [--exclude <autoid,...>] [--contract <doc:doc:名字>] [--inventory <doc:doc:名字>] [--profile <doc:doc:名字>] [--recompose-run <重组运行编号> --recompose-record <rec:引用> [--previous-plan <同次编译的脚本编写运行号>]] [--spec <规格书绑定 JSON 文件>] [--judge model]";
 const compact = <T extends Record<string, unknown>>(obj: T) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<T>;
 
 export class NotReady extends Error {
   readonly exitCode: SysExitCode;
+  /** 'turned_down': the Hub refused the content of the call (refusedContent). */
   readonly code?: string;
-  constructor(message: string, exitCode: SysExitCode = SYSEXITS.EX_UNAVAILABLE, code?: string) {
+  /** What did not happen, for a model that called the tool itself: the message is for people. */
+  readonly english?: string;
+  constructor(message: string, exitCode: SysExitCode = SYSEXITS.EX_UNAVAILABLE, code?: string, english?: string) {
     super(message);
     this.exitCode = exitCode;
     if (code !== undefined) this.code = code;
+    if (english !== undefined) this.english = english;
   }
 }
+/** The Hub itself did not carry a call out: a status from 500 on, its internal error, no connection, or no answer in time. That is no refusal of the call, which may go through a moment later as it is. */
+class HubFailed extends NotReady { failure: Failure = { kind: 'hub_failed' }; }
+/** The code of JSON-RPC for an internal error, which the Hub gives where a call failed for a reason that has no registered code (internalError of hub/server/tools.ts). */
+const INTERNAL_ERROR = -32603;
 class BookingRefusal extends CallFailure {}
 /** A refusal of what the launch asks of the cut into scopes (--schedule, --out of a scope, the cases it names): said in full, with its position, the value received and the values allowed. */
 class ScheduleRefusal extends CallFailure {}
 class BuildNotReady extends NotReady {
   readonly booking: string;
+  readonly failure: Failure;
   constructor(booking: string, cause: unknown) {
     super(cause instanceof CallFailure ? formatCallError(cause) : cause instanceof NotReady ? cause.message : 'Hub 未能提供本次装构建的完整记录',
       cause instanceof NotReady ? cause.exitCode : SYSEXITS.EX_UNAVAILABLE);
     this.booking = booking;
+    // Whatever is wrong with the record of an installation, it does not show that the build is on the devices.
+    const failure = failureOf(cause), named = cause instanceof BookingRefusal && Object.hasOwn(cause, 'failure');
+    this.failure = cause instanceof CallFailure && !named && (cause instanceof BookingRefusal || failure.kind === 'fault') ? { kind: 'install_unproven' } : failure;
   }
 }
-type DecisionOption = { booking?: string; product?: string; label: string };
+/** What the user chooses by. The workflow puts the question and the options into words for people. */
+type DecisionOption = { product: string } | { booking: string; beds: string[]; devices: string[]; builds: string[] };
 export class OpenDecision extends Error {
   readonly payload: { schema: 'open-compile-decision@1'; decision: 'booking' | 'product'; question: string; options: DecisionOption[]; pass_back: string };
   constructor(decision: 'booking' | 'product', question: string, options: DecisionOption[], pass_back: string) { super(question); this.payload = { schema: 'open-compile-decision@1', decision, question, options, pass_back }; }
@@ -60,8 +77,11 @@ export interface ToolAnswer { failed: boolean; text: string; envelope: Record<st
 export type CallTool = (name: string, args: Record<string, unknown>) => Promise<ToolAnswer>;
 export type ReadRun = (runId: string) => Promise<Record<string, unknown> | null>;
 type ReadInputs = (runId: string, workflow?: string) => Promise<Record<string, unknown> | null>;
-export interface PlumbJudge { url: string; key: string }
 export interface OpenOptions { subject: string; source?: string; product?: string; build?: string; booking?: string; bookingFallback?: boolean; installRun?: string; version?: string; autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; previousPlan?: string; spec?: SpecBinding[];
+  /** The plan run of all cases that are to stand in one workbook (openVolume of tools/pipeline.ts): the plan run that it comes after. */
+  whole?: string;
+  /** The specification files an earlier open of this compile bound and checked, for a new recomposition run of the same compile. */
+  evidence?: string[];
   /**
    * The open of a scope after the first of a compile cut into scopes: every run of it is opened on the frozen mind map (`source`, a src: reference) and the
    * recomposition run follows the first plan run of the compile for its knowledge (`knowledgeOf`, decision 258); `spec` is the specification files the first
@@ -142,29 +162,24 @@ export function specBindingProblems(binding: SpecBinding, index: number, texts: 
 }
 export interface CompileBatch { batch: number; total: number; count: number; cases: string[] }
 interface InstallReceipt { run: string; job: string; build: string }
-export interface Opened { installation?: InstallReceipt; booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; /** Whether the batches are the ones the Hub's record of the plan run names (the record was read). */ batchesRead: boolean }
-/**
- * The machine-readable part of an answer of the Hub that was kept as text (a saved answer file, the output of a tool that printed the answer):
- * the JSON after the last heading of the block the Hub writes for the model. `marked` refuses a text without that heading, for a file that
- * may not be an answer at all. A live call does not come here: it reads the result's structuredContent (hubTools).
- */
-export function envelopeOf(text: string, need: { marked?: boolean } = {}): Record<string, unknown> | null {
-  const marker = text.lastIndexOf('供模型引用');
-  if (marker < 0 && need.marked === true) return null;
-  const start = text.indexOf('{', marker < 0 ? 0 : marker), end = text.lastIndexOf('}');
-  if (start < 0 || end < start) return null;
-  try { const value = JSON.parse(text.slice(start, end + 1)); return isRecord(value) ? value : null; } catch { return null; }
-}
+export interface Opened { installation?: InstallReceipt; booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; /** Whether the batches are the ones the Hub's record of the plan run names (the record was read). */ batchesRead: boolean; /** What the Hub says of the devices of the booking that it did not read, none of them under test. */ unread?: string }
 export function hubTools(origin: string, bearer: string, timeoutMs = CALL_TIMEOUT_MS): CallTool {
   return async (name, args) => {
     let reply: Response, body: string;
     try { reply = await fetch(`${origin}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), signal: AbortSignal.timeout(timeoutMs) }); body = await reply.text(); }
-    catch (error) { throw new NotReady(error instanceof Error && error.name === 'TimeoutError' ? `Hub ${timeoutMs / 1000} 秒内没有答复 ${name}；读运行列表确认有没有创建运行，再重跑本工具` : `Hub 不可达（${error instanceof Error ? error.message.slice(0, 120) : '未知原因'}）；检查 --hub 和网络后重跑本工具`); }
-    if (!reply.ok) throw new NotReady(`Hub 答复 ${reply.status}：${body.trim().slice(0, 300)}`, httpStatusExitCode(reply.status));
-    let answer: unknown; try { answer = JSON.parse(body); } catch { throw new NotReady('Hub 的答复不是 JSON', SYSEXITS.EX_SOFTWARE); }
-    if (isRecord(answer) && isRecord(answer.error)) throw new NotReady(`Hub 拒绝了 ${name} 调用：${String(answer.error.message).slice(0, 500)}`, SYSEXITS.EX_DATAERR);
+    catch (error) {
+      const seconds = timeoutMs / 1000, cause = error instanceof Error ? error.message.slice(0, 120) : undefined;
+      throw ofKind({ kind: 'hub_silent' }, error instanceof Error && error.name === 'TimeoutError' ? new HubFailed(`Hub ${seconds} 秒内没有答复 ${name}；读运行列表确认有没有创建运行，再重跑本工具`, undefined, undefined, `the Hub did not answer within ${seconds} seconds`)
+        : new HubFailed(`Hub 不可达（${cause ?? '未知原因'}）；检查 --hub 和网络后重跑本工具`, undefined, undefined, `the Hub could not be reached (${cause ?? 'no reason given'})`));
+    }
+    if (!reply.ok) throw ofKind(failureOfStatus(reply.status), new (reply.status >= 500 ? HubFailed : NotReady)(`Hub 答复 ${reply.status}：${body.trim().slice(0, 300)}`, httpStatusExitCode(reply.status), undefined, `the Hub answered with the HTTP status ${reply.status}`));
+    let answer: unknown; try { answer = JSON.parse(body); } catch { throw new NotReady('Hub 的答复不是 JSON', SYSEXITS.EX_SOFTWARE, undefined, 'the answer of the Hub is no JSON'); }
+    if (isRecord(answer) && isRecord(answer.error)) {
+      const said = String(answer.error.message), failed = answer.error.code === INTERNAL_ERROR;
+      throw new (failed ? HubFailed : NotReady)(`Hub ${failed ? '没有做成' : '拒绝了'} ${name} 调用：${said.slice(0, 500)}`, SYSEXITS.EX_DATAERR, undefined, `the Hub ${failed ? 'failed to carry out' : 'refused'} the call: ${JSON.stringify(said.slice(0, 200))}`);
+    }
     const result = isRecord(answer) && isRecord(answer.result) ? answer.result : null, text = (Array.isArray(result?.content) ? result.content : []).flatMap((p) => (isRecord(p) && typeof p.text === 'string' ? [p.text] : [])).join('\n');
-    if (result === null || !text) throw new NotReady(`Hub 对 ${name} 的答复没有文字内容`, SYSEXITS.EX_SOFTWARE);
+    if (result === null || !text) throw new NotReady(`Hub 对 ${name} 的答复没有文字内容`, SYSEXITS.EX_SOFTWARE, undefined, 'the answer of the Hub has no text');
     // The machine-readable answer is the result's structuredContent, which the Hub's tools declare (outputSchema): the text is written for a
     // reader and is not parsed here, so its wording can change without the compile losing the answer.
     return { failed: result.isError === true, text, envelope: isRecord(result.structuredContent) ? result.structuredContent : null };
@@ -189,7 +204,7 @@ export function buildReadNow(answer: Record<string, unknown> | null): string | u
 function buildOfRows(now: Record<string, unknown>[]): string | undefined {
   if (!now.length || now.some((row) => typeof row.build !== 'string' || !row.build)) return undefined;
   const distinct = [...new Set(now.map((row) => String(row.build)))];
-  if (distinct.length > 1) throw new BookingRefusal('invalid_parameters', `当前预订内不同设备上报的构建版本不一致（${now.map((row) => `${String(row.label)}=${String(row.build)}`).join('、')}）`, '先在 test-bed 检查或统一设备版本，或在确认后显式指定 build 重试');
+  if (distinct.length > 1) throw ofKind({ kind: 'builds_differ', builds: now.map((row) => ({ device: String(row.label), build: String(row.build) })) }, new BookingRefusal('invalid_parameters', `当前预订内不同设备上报的构建版本不一致（${now.map((row) => `${String(row.label)}=${String(row.build)}`).join('、')}）`, '先在 test-bed 检查或统一设备版本，或在确认后显式指定 build 重试'));
   return distinct[0]!;
 }
 export function hubRunReader(origin: string, bearer: string): ReadRun {
@@ -197,7 +212,7 @@ export function hubRunReader(origin: string, bearer: string): ReadRun {
     try { const parsed = JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(runId)}/run`, bearer)).toString('utf8')); return isRecord(parsed) && isRecord(parsed.run) ? parsed.run : null; }
     catch (error) {
       if (error instanceof HubReplyError && (error.status === 403 || error.status === 404)) return null;
-      throw new NotReady(error instanceof Error ? error.message : String(error), error instanceof HubReplyError ? httpStatusExitCode(error.status) : SYSEXITS.EX_UNAVAILABLE);
+      throw ofKind(failureOf(error), new NotReady(error instanceof Error ? error.message : String(error), error instanceof HubReplyError ? httpStatusExitCode(error.status) : SYSEXITS.EX_UNAVAILABLE));
     }
   };
 }
@@ -275,45 +290,39 @@ export async function releaseBooking(call: CallTool, run: string, inventory: str
 }
 const readStdinRaw = async (): Promise<string[]> => { const chunks: Buffer[] = []; for await (const c of process.stdin) chunks.push(c as Buffer); return Buffer.concat(chunks).toString('utf8').split(/\r?\n/).map((l) => l.trim()); };
 export const readStdinLines = async (): Promise<string[]> => (await readStdinRaw()).filter(Boolean);
-// The three stdin lines are read by position (token, Plumb key, Jev key): a blank line stays a line, so an empty key does not move the next one up.
+/** By position: a blank line stays a line. */
 export async function readStdinByPosition(): Promise<string[]> { const lines = await readStdinRaw(); if (lines.at(-1) === '') lines.pop(); return lines; }
 
 function installedVersion(skillsRoot: string, pack: string): string | null {
   const file = join(skillsRoot, pack, 'pack.json');
   try { const value = JSON.parse(readFileSync(file, 'utf8')); return isRecord(value) && typeof value.version === 'string' ? value.version : null; } catch { return null; }
 }
+/** The lowest version of another pack that the installed case-compile works with (tables/needed-packs.json, raised by hand: pack-files.ts); null when it names none. */
+function neededVersion(skillsRoot: string, pack: string): string | null {
+  try { const value = JSON.parse(readFileSync(join(skillsRoot, 'case-compile', 'tables', 'needed-packs.json'), 'utf8')); return isRecord(value) && typeof value[pack] === 'string' ? value[pack] : null; } catch { return null; }
+}
 const subjectInput = (subject: string) => (subject.startsWith('src:') ? { reference: subject } : { external: subject });
 const runOf = (answer: ToolAnswer) => (isRecord(answer.envelope?.run) && typeof answer.envelope.run.run === 'string' ? (answer.envelope.run as Record<string, unknown>) : null);
 const parseBedDevice = (key: string) => { const p = key.split('/'); return p.length === 3 && p[0] === 'bed' && p[1] && p[2] ? { bed: p[1], device: p[2], label: `${p[1]}/${p[2]}` } : null; };
 const listFailure = (answer: ToolAnswer) => {
   const err = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors.find(isRecord) : undefined;
-  return new BookingRefusal(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : err?.code === 'SOURCE_READ_FAILED' && err.path === '/booking/run' ? 'invalid_parameters' : 'temporarily_unavailable', String(err?.message ?? '未能读取当前账户预订的工作流文档'), String(err?.fix ?? '请检查预订编号和工作流分配'));
+  return ofKind(failureOfRefusal(answer.envelope?.errors), new BookingRefusal(err?.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : err?.code === 'SOURCE_ABSENT' ? 'not_found' : err?.code === 'SOURCE_READ_FAILED' && err.path === '/booking/run' ? 'invalid_parameters' : 'temporarily_unavailable', String(err?.message ?? '未能读取当前账户预订的工作流文档'), String(err?.fix ?? '请检查预订编号和工作流分配')));
 };
-// A judging service needs its configured inputs (Plumb's address and key on line 2, Jev's key on line 3), decision 262: whether it answers is found where a judgment is asked of it, and how it
-// reports its own state is its own business. Until 2026-12-18 a compile also asked Plumb for its status and read the model list of the answer: Plumb 0.6.0 reported a
-// ready service in other fields, and no compile with the default judge could be opened.
-export function plumbProblems(plumb: { url?: string; key?: string }): string[] {
-  const missing = [
-    ...(!plumb.key?.trim() || PLUMB_KEY_PLACEHOLDER.test(plumb.key) ? ['缺密钥 PLUMB_API_KEY'] : []),
-    ...(!plumb.url?.trim() || PLUMB_KEY_PLACEHOLDER.test(plumb.url) ? ['缺地址 PLUMB_URL'] : []),
-  ];
-  return missing.length ? [`Plumb 模型未配置（${missing.join('、')}）`] : [];
-}
-export const jevProblems = (jev: { key: string }): string[] => (jev.key === '' || PLUMB_KEY_PLACEHOLDER.test(jev.key) ? ['Jev 服务未配置（缺密钥 JEV_API_KEY）；向管理员申请并保存为客户端密钥 JEV_API_KEY 后重跑'] : []);
-async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }): Promise<void> {
-  const workflow: string[] = [];
+async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot: string): Promise<void> {
+  const workflow: string[] = [], kinds: Failure[] = [];
   for (const pack of ['recompose', 'case-compile']) {
     const pub = packs.find((row) => row.id === pack);
-    if (!pub) { workflow.push(`当前账户没有分配 ${pack} 工作流；下一步：请管理员为该账户或所在团队分配 ${pack}（Hub 上还没有发布时先发布）`); continue; }
+    if (!pub) { workflow.push(`当前账户没有分配 ${pack} 工作流；下一步：请管理员为该账户或所在团队分配 ${pack}（Hub 上还没有发布时先发布）`); kinds.push({ kind: 'workflow_missing', workflow: pack }); continue; }
+    const needed = neededVersion(skillsRoot, pack);
+    if (needed !== null && String(pub.version).localeCompare(needed, 'en', { numeric: true }) < 0) { workflow.push(`Hub 发布的 ${pack} 是 ${String(pub.version)}，本机 case-compile ${installedVersion(skillsRoot, 'case-compile')} 至少需要 ${pack} ${needed}；下一步：请管理员在 Hub 上发布 ${pack} ${needed} 或更新的版本，重装 ${pack} skill 后再开编译`); kinds.push({ kind: 'workflow_old', workflow: pack, version: String(pub.version), needed }); continue; }
     const local = installedVersion(skillsRoot, pack);
     if (local === null) workflow.push(`本机没有装 ${pack} skill（${join(skillsRoot, pack)}）；下一步：用户用客户端的 skill 安装从 Hub 装上 ${pack} skill ${String(pub.version)}（Hub 发布的版本），再开编译`);
     else if (local !== pub.version) workflow.push(`本机 ${pack} skill 是 ${local}，Hub 发布的是 ${String(pub.version)}；下一步：重装 ${String(pub.version)} 再开编译`);
+    if (local !== pub.version) kinds.push({ kind: 'skill_other', workflow: pack, needed: String(pub.version), ...(local === null ? {} : { version: local }) });
   }
-  const plumbCheck = plumb ? plumbProblems(plumb) : [], jevCheck = jev ? jevProblems(jev) : [], problems = [...workflow, ...plumbCheck, ...jevCheck];
-  if (!problems.length) return;
-  throw new NotReady(problems.join('；另：'), workflow.length ? SYSEXITS.EX_UNAVAILABLE : SYSEXITS.EX_CONFIG, workflow.length ? 'not_ready' : 'missing_key');
+  if (workflow.length) throw ofKind(kinds[0]!, new NotReady(workflow.join('；另：'), SYSEXITS.EX_UNAVAILABLE, 'not_ready'));
 }
-function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Record<string, unknown> | null, environments: readonly string[] = []): CompileDocuments {
+function bookingDocuments(value: unknown, options: Partial<OpenOptions>, bookingRun?: Record<string, unknown> | null, environments: readonly string[] = []): CompileDocuments {
   if (value === undefined) {
     for (const slot of ['contract', 'inventory', 'profile'] as const) {
       const requested = options[slot];
@@ -327,21 +336,22 @@ function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Rec
       profile: options.profile ?? DEFAULT_DOCS.profile,
     };
   }
-  if (!Array.isArray(value) || !value.length) throw new BookingRefusal('temporarily_unavailable', '没有找到覆盖本次预订资源的启用执行器', '请确认预订仍有效，并请管理员检查执行器登记');
-  if (value.length !== 1) throw new BookingRefusal('temporarily_unavailable', '覆盖本次预订的执行器声明了不同的文档', '请管理员检查这些登记后再开编译');
+  const unset: Failure = { kind: 'executor_unset', ...(environments.length ? { bed: environments.join('、') } : {}) };
+  if (!Array.isArray(value) || !value.length) throw ofKind(unset, new BookingRefusal('temporarily_unavailable', '没有找到覆盖本次预订资源的启用执行器', '请确认预订仍有效，并请管理员检查执行器登记'));
+  if (value.length !== 1) throw ofKind(unset, new BookingRefusal('temporarily_unavailable', '覆盖本次预订的执行器声明了不同的文档', '请管理员检查这些登记后再开编译'));
   const row = value[0], labels = { contract: '执行器规则', inventory: '设备清单', profile: '测试环境配置' };
   // A member's model cannot register the documents of an executor: the refusal names the environment and says who does what where, in the words of the command the administrator runs.
   const unregistered = (['contract', 'profile'] as const).filter((slot) => typeof row?.inputs?.[slot] !== 'string');
-  if (unregistered.length) throw new BookingRefusal('temporarily_unavailable', `${environments.length ? `测试环境 ${environments.join('、')}` : '这次预订的测试环境'}的执行器没有登记${unregistered.map((slot) => labels[slot]).join('和')}的文档`, '请管理员在 Hub 所在的机器上运行 circle-hub executor documents <执行器> contract=<文档名> profile=<文档名>（<执行器> 写覆盖这套测试环境的执行器的名字），或在控制台的“连接”页填写，再开编译');
+  if (unregistered.length) throw ofKind(unset, new BookingRefusal('temporarily_unavailable', `${environments.length ? `测试环境 ${environments.join('、')}` : '这次预订的测试环境'}的执行器没有登记${unregistered.map((slot) => labels[slot]).join('和')}的文档`, '请管理员在 Hub 所在的机器上运行 circle-hub executor documents <执行器> contract=<文档名> profile=<文档名>（<执行器> 写覆盖这套测试环境的执行器的名字），或在控制台的“连接”页填写，再开编译'));
   const bookedInv = Array.isArray(bookingRun?.sources) ? bookingRun.sources.find((s) => isRecord(s) && s.slot === 'inventory' && typeof s.external === 'string')?.external : undefined;
   const read = (slot: keyof CompileDocuments): string => {
     const ref = slot === 'inventory' ? (row?.manifest ?? row?.inputs?.inventory ?? (typeof bookedInv === 'string' ? bookedInv : undefined)) : row?.inputs?.[slot];
-    if (typeof ref !== 'string') throw new BookingRefusal('temporarily_unavailable', '预订绑定的命名文档与执行器登记的清单摘要无法唯一对应', '请管理员检查清单登记，再用相应清单预订');
+    if (typeof ref !== 'string') throw ofKind(unset, new BookingRefusal('temporarily_unavailable', '预订绑定的命名文档与执行器登记的清单摘要无法唯一对应', '请管理员检查清单登记，再用相应清单预订'));
     const [name, revision] = ref.split('@');
-    if (!revision) throw new BookingRefusal('not_found', `${labels[slot]}文档 ${name} 没有已发布的修订`, `请管理员发布 ${name} 后再开编译`);
+    if (!revision) throw ofKind(unset, new BookingRefusal('not_found', `${labels[slot]}文档 ${name} 没有已发布的修订`, `请管理员发布 ${name} 后再开编译`));
     const requested = options[slot];
     if ((options.reuse || options.later) && slot !== 'inventory' && requested?.match(/^(.+)@[0-9a-f]{64}$/)?.[1] === name) return requested;
-    if (requested !== undefined && requested !== name && requested !== ref) throw new BookingRefusal('invalid_parameters', `--${slot} 与本次预订的${labels[slot]}文档不符`, `请使用 ${ref}，或省略该参数`);
+    if (requested !== undefined && requested !== name && requested !== ref) throw ofKind({ kind: 'arguments' }, new BookingRefusal('invalid_parameters', `--${slot} 与本次预订的${labels[slot]}文档不符`, `请使用 ${ref}，或省略该参数`));
     return ref;
   };
   return { contract: read('contract'), inventory: read('inventory'), profile: read('profile') };
@@ -395,33 +405,30 @@ function bookedTargets(booking: string, envelope: Record<string, unknown> | null
   return targets.every(label => grants.has('bed/' + label)) ? targets : [];
 }
 
-/** Use only observations of the current booking, with a complete reading of every declared target. */
-export function currentTargetBuilds(booking: string, envelope: Record<string, unknown> | null, fresh: Record<string, unknown>, bookingRun: Record<string, unknown> | null): Array<{ label: string; build: string }> | null {
+/** What the Hub has just read of the devices under test of a booking: the build of each, or the names of those (`missing`) that it read none of. None is named where the answer is not of this booking and its devices. `unread`: what the Hub says of the devices that it did not read. */
+export type TargetBuilds = ({ builds: Array<{ label: string; build: string }> } | { builds: null; missing: string[] }) & { unread?: string };
+/** Use only observations of the current booking, with a reading of every declared target. */
+export function currentTargetBuilds(booking: string, envelope: Record<string, unknown> | null, fresh: Record<string, unknown>, bookingRun: Record<string, unknown> | null): TargetBuilds {
   return buildReadings(booking, envelope, fresh, bookedTargets(booking, envelope, bookingRun));
 }
-function buildReadings(booking: string, envelope: Record<string, unknown> | null, fresh: Record<string, unknown>, targets: string[] | undefined): Array<{ label: string; build: string }> | null {
-  const held = activeBookingsOf(envelope).get(booking)?.devices;
-  const devices = fresh.devices;
-  if (fresh.run !== booking || fresh.schema !== 'run-inputs@1' || !held || !isRecord(devices) || devices.reason ||
-      (devices.changed !== null && typeof devices.changed !== 'boolean') ||
-      !Array.isArray(devices.now) || devices.now.length === 0 || devices.now.some(row => !isRecord(row) || typeof row.label !== 'string' || !held.has(row.label))) return null;
-  const rows = devices.now;
-  if (new Set(rows.map(row => row.label)).size !== rows.length) return null;
-  if (targets === undefined) {
-    // Older runs may not contain the typed manifest. Their original complete-reading requirement still applies.
-    if (typeof devices.changed !== 'boolean' || rows.some(row => typeof row.build !== 'string' || !row.build.trim())) return null;
-    return rows.map(row => ({ label: String(row.label), build: String(row.build) }));
-  }
-  if (!targets.length || targets.some(label => !held.has(label)) || !buildComparisonAvailable(devices, new Set(targets))) return null;
-  const observed: Array<{ label: string; build: string }> = [];
-  for (const label of targets) {
-    const row = rows.find(row => row.label === label);
-    if (typeof row?.build !== 'string' || !row.build.trim()) return null;
-    observed.push({ label, build: row.build });
-  }
-  // The Hub's aggregate change comparison may be unknown when an auxiliary device has no version field.
-  return observed;
+function buildReadings(booking: string, envelope: Record<string, unknown> | null, fresh: Record<string, unknown>, targets: string[] | undefined): TargetBuilds {
+  const held = activeBookingsOf(envelope).get(booking)?.devices, read = held === undefined ? null : readingsOf(fresh, booking, held), said = unreadOf(fresh), unread = said === undefined ? {} : { unread: said };
+  const none = { builds: null, missing: [], ...unread };
+  if (read === null || held === undefined) return none;
+  const of = (labels: readonly string[]): TargetBuilds => {
+    const missing = labels.filter((label) => typeof read.get(label) !== 'string');
+    return missing.length ? { builds: null, missing, ...unread } : { builds: labels.map((label) => ({ label, build: read.get(label)! })), ...unread };
+  };
+  // Older runs may not contain the typed manifest. Which devices are under test is not known then, so their original complete-reading requirement still applies.
+  if (targets === undefined) { const all = of([...read.keys()]); return read.size && said === undefined && isRecord(fresh.devices) && typeof fresh.devices.changed === 'boolean' && all.builds ? all : none; }
+  // A test host that was not read is no question of the build. Until 3.43.1 one that was switched off kept a compile from being opened, although both devices under test had been read.
+  return targets.length && targets.every((label) => held.has(label)) ? of(targets) : none;
 }
+/** Names the devices under test that have no build, with what the Hub says of those it did not read. `targets`: all of them, for where it is not known which were not read. */
+const targetsUnread = ({ missing, unread }: { missing: string[]; unread?: string }, targets: readonly string[]): BookingRefusal =>
+  ofKind({ kind: 'build_unread', devices: missing.length ? missing : [...targets] }, new BookingRefusal('temporarily_unavailable', `${missing.length ? `没有读到被测设备 ${missing.join('、')} 的构建` : '未读到本次预订下所有被测设备的构建'}${unread === undefined ? '' : `：${unread}`}`, '检查设备读取通道'));
+/** What people are told of the devices that the Hub did not read where the compile goes on: they are none under test. */
+export const hostsUnread = (said: string): string => `测试主机没有都读到：${said}`;
 
 const observationMap = (envelope: Record<string, unknown> | null) => new Map(
   (isRecord(envelope?.context) && Array.isArray(envelope.context.observations) ? envelope.context.observations.filter(isRecord) : [])
@@ -449,8 +456,8 @@ function resolveBookedBuild(booking: string, listed: Record<string, unknown> | n
   }
   for (const l of labels) if (!perDevice.has(l) && obs.has(l)) perDevice.set(l, obs.get(l)!);
   const distinct = [...new Set([...perDevice.values()].map((v) => v.build))];
-  if (!distinct.length) throw new BookingRefusal('temporarily_unavailable', '当前预订下的设备还没有上报在装构建版本', '先用 test-bed 对该预订做一次设备版本探测，或确认设备可达后重试');
-  if (distinct.length > 1) throw new BookingRefusal('invalid_parameters', `当前预订内不同设备上报的构建版本不一致（${[...perDevice.entries()].map(([l, v]) => `${l}=${v.build}${v.at ? `（${v.at}）` : ''}`).join('、')}）`, '先在 test-bed 检查或统一设备版本，或在确认后显式指定 build 重试');
+  if (!distinct.length) throw ofKind({ kind: 'build_unread', devices: [...labels] }, new BookingRefusal('temporarily_unavailable', '当前预订下的设备还没有上报在装构建版本', '先用 test-bed 对该预订做一次设备版本探测，或确认设备可达后重试'));
+  if (distinct.length > 1) throw ofKind({ kind: 'builds_differ', builds: [...perDevice].map(([device, { build }]) => ({ device, build })) }, new BookingRefusal('invalid_parameters', `当前预订内不同设备上报的构建版本不一致（${[...perDevice.entries()].map(([l, v]) => `${l}=${v.build}${v.at ? `（${v.at}）` : ''}`).join('、')}）`, '先在 test-bed 检查或统一设备版本，或在确认后显式指定 build 重试'));
   return distinct[0]!;
 }
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
@@ -459,7 +466,7 @@ async function readSubjectBinding(call: CallTool, subject: string, packs: Array<
   const labels: string[] = []; let boundProduct: string | undefined, version: string | undefined;
   const inspectNode = async (reference: string) => {
     const got = await call('get_nodes', { reference });
-    if (got.failed) { const err = Array.isArray(got.envelope?.errors) ? got.envelope.errors.find(isRecord) : undefined; if (err?.code === 'SOURCE_NOT_PERMITTED') throw new BookingRefusal('permission_denied', String(err.message ?? '当前账户无权读取该脑图来源'), String(err.fix ?? '请检查脑图来源权限后重试')); return; }
+    if (got.failed) { const err = Array.isArray(got.envelope?.errors) ? got.envelope.errors.find(isRecord) : undefined; if (err?.code === 'SOURCE_NOT_PERMITTED') throw ofKind({ kind: 'mind_map_unreadable' }, new BookingRefusal('permission_denied', String(err.message ?? '当前账户无权读取该脑图来源'), String(err.fix ?? '请检查脑图来源权限后重试'))); return; }
     const c = isRecord(got.envelope?.content) ? got.envelope.content : null, st = isRecord(c?.structure) ? c.structure : null;
     const doc = typeof c?.text === 'string' && c.text.trim().startsWith('{') ? (() => { try { const v = JSON.parse(c.text); return isRecord(v) ? v : null; } catch { return null; } })() : null;
     const rd = isRecord(doc?.root) && isRecord(doc.root.data) ? doc.root.data : null;
@@ -489,10 +496,10 @@ async function resolveProductAndVersion(call: CallTool, packs: Array<Record<stri
   for (const id of candidates) { const p = packs.find((row) => row.kind === 'product' && row.id === id); aliases.set(id, [id, ...(typeof p?.title === 'string' ? [p.title] : []), ...(Array.isArray(p?.names) ? p.names.filter((x): x is string => typeof x === 'string') : [])]); }
   const hint = await readSubjectBinding(call, options.later?.source ?? options.source ?? options.subject, packs), version = options.version ?? hint.version ?? reuseVer;
   if (hint.boundProduct) {
-    if (candidates.length && !candidates.includes(hint.boundProduct)) throw new BookingRefusal('permission_denied', `脑图来源绑定产品 ${hint.boundProduct}，当前账户名下未分配该产品线的工作流`, '请联系管理员为账户或团队分配对应产品线后重试');
+    if (candidates.length && !candidates.includes(hint.boundProduct)) throw ofKind({ kind: 'product_none' }, new BookingRefusal('permission_denied', `脑图来源绑定产品 ${hint.boundProduct}，当前账户名下未分配该产品线的工作流`, '请联系管理员为账户或团队分配对应产品线后重试'));
     return { product: hint.boundProduct, version };
   }
-  if (!candidates.length) throw new BookingRefusal('permission_denied', '当前账户名下没有绑定可用产品线，无法确定这次编译的产品', '请管理员为工作流或账户分配产品线，或在启动时明确指定产品后重试');
+  if (!candidates.length) throw ofKind({ kind: 'product_none' }, new BookingRefusal('permission_denied', '当前账户名下没有绑定可用产品线，无法确定这次编译的产品', '请管理员为工作流或账户分配产品线，或在启动时明确指定产品后重试'));
   const matched = candidates.filter((id) => hint.labels.some((label) => (aliases.get(id) ?? [id]).some((a) => new RegExp('^' + a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[^A-Za-z0-9_-])', 'i').test(label))));
   if (matched.length === 1) return { product: matched[0]!, version };
   // Several names and nothing in the source to choose by: the Hub is asked before the user. The names may all be one line's, and a
@@ -502,7 +509,7 @@ async function resolveProductAndVersion(call: CallTool, packs: Array<Record<stri
   return { product: candidates[0]!, version };
 }
 /** The question for the user when neither the source nor the Hub settles the product line of a compile. */
-const productDecision = (candidates: readonly string[]): OpenDecision => new OpenDecision('product', '当前账户在工作流下可用多个产品线，脑图来源和这次的构建都确定不了是哪一条，请选择这次编译属于哪一个产品', candidates.map((p) => ({ product: p, label: p })), '把用户选的产品写成 product，其余参数不变，再启动 compile-flow');
+const productDecision = (candidates: readonly string[]): OpenDecision => new OpenDecision('product', 'The mind map and the build do not tell which product this compile is for. Which one is it?', candidates.map((p) => ({ product: p })), 'Start compile-flow again with product set to the product that the user chose. The other arguments stay the same');
 /** The Hub's answer that the product line of a run is not settled: start_run's refusal at /product. */
 const lineUnsettled = (answer: ToolAnswer): boolean => Boolean(answer.failed) && Array.isArray(answer.envelope?.errors) && answer.envelope.errors.some((error) => isRecord(error) && error.path === '/product');
 async function requireInstaller(call: CallTool, booking: string) {
@@ -513,12 +520,12 @@ async function requireInstaller(call: CallTool, booking: string) {
     throw new BookingRefusal('temporarily_unavailable', '没有覆盖本次预订的已启用装构建执行器，未能确认版本切换', '等管理员登记执行器');
   }
   if (!Array.isArray(docs) || docs.length !== 1 || !isRecord(docs[0]) || typeof docs[0].manifest !== 'string') {
-    throw new BookingRefusal('temporarily_unavailable', '本次预订没有唯一可用的装构建执行器清单', '请管理员核对 bed-install 执行器的清单和预订覆盖范围');
+    throw new BookingRefusal('temporarily_unavailable', '本次预订没有唯一可用的装构建执行器清单', '请管理员检查 bed-install 执行器的清单和预订覆盖范围');
   }
 }
 
-/** Look only at install runs of this booking. A continuation never submits an install request. */
-async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: string, listed: ToolAnswer, readRun: ReadRun): Promise<InstallReceipt | undefined> {
+/** Look only at install runs of this booking. A continuation never submits an install request. `unread`: what the Hub says of the devices of the booking that it did not read, none of them under test. */
+async function checkTargetBuild(call: CallTool, options: Partial<OpenOptions>, booking: string, listed: ToolAnswer, readRun: ReadRun): Promise<{ installation?: InstallReceipt; unread?: string }> {
   if (options.installRun !== undefined && (!options.build || !options.booking || !RUN_ID.test(options.installRun))) {
     throw new NotReady('--install-run 需要装构建运行号和同次的 --booking、--build', SYSEXITS.EX_USAGE);
   }
@@ -527,7 +534,7 @@ async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: s
   if (!run && options.readSuccessors) {
     const installs = parseSuccessors(await options.readSuccessors(booking), booking)
       .filter(row => row.pack.split('@')[0] === 'bed-install');
-    if (installs.length > 1) throw new BookingRefusal('invalid_parameters', '本次预订下有多次装构建运行', '在 install_run 写明本次目标构建对应的运行号');
+    if (installs.length > 1) throw ofKind({ kind: 'arguments' }, new BookingRefusal('invalid_parameters', '本次预订下有多次装构建运行', '在 install_run 写明本次目标构建对应的运行号'));
     run = installs[0]?.run;
   }
   if (run) {
@@ -535,50 +542,91 @@ async function checkTargetBuild(call: CallTool, options: OpenOptions, booking: s
     const group = Array.isArray(record?.groups) ? record.groups[0] : null;
     const request = isRecord(group) && isRecord(group.request) ? group.request : undefined;
     const target = options.build ?? str(request?.build);
-    if (!target) throw new BookingRefusal('temporarily_unavailable', '本次装构建运行缺少目标构建', '核对原安装请求和运行号');
+    if (!target) throw new BookingRefusal('temporarily_unavailable', '本次装构建运行缺少目标构建', '检查原安装请求和运行号');
     const binding = installBinding(run, booking, target, record);
     if (!held || !binding.devices.every(device => held.devices.has(binding.bed + '/' + device))) {
-      throw new BookingRefusal('not_found', '原预订没有持有装构建清单里的全部设备', '核对原预订和装构建运行');
+      throw new BookingRefusal('not_found', '原预订没有持有装构建清单里的全部设备', '检查原预订和装构建运行');
     }
     const jobs = await options.readJobs?.(run);
     if (isRecord(jobs) && jobs.schema === 'run-jobs@1' && jobs.run === run && Array.isArray(jobs.jobs) && !jobs.jobs.length) {
       await requireInstaller(call, booking);
     }
     const job = verifiedInstallJob(binding, jobs);
-    verifyInstalledBuild(binding, await options.inputsNow?.(booking) ?? null);
+    const fresh = await options.inputsNow?.(booking) ?? null, unread = unreadOf(fresh);
+    verifyInstalledBuild(binding, fresh);
     const rows = listed.envelope?.booking_documents;
     if (!Array.isArray(rows) || rows.length !== 1 || !isRecord(rows[0]) || typeof rows[0].manifest !== 'string' ||
         !rows[0].manifest.endsWith('@' + binding.inventory)) {
-      throw new BookingRefusal('temporarily_unavailable', '没有唯一的用例执行器绑定到装构建时的清单', '请管理员核对用例执行器覆盖的设备和清单修订');
+      throw ofKind({ kind: 'executor_unset' }, new BookingRefusal('temporarily_unavailable', '没有唯一的用例执行器绑定到装构建时的清单', '请管理员检查用例执行器覆盖的设备和清单修订'));
     }
-    return { run, job, build: target };
+    return { installation: { run, job, build: target }, ...(unread === undefined ? {} : { unread }) };
   }
   const build = options.build;
-  if (!build || !options.inputsNow) return;
+  if (!build || !options.inputsNow) return {};
   const fresh = await options.inputsNow(booking);
   if (!isRecord(fresh?.devices)) {
     if (Array.isArray(listed.envelope?.booking_documents) && !listed.envelope.booking_documents.length) {
-      throw new BookingRefusal('temporarily_unavailable', '没有覆盖本次预订的已启用用例执行器，未取得设备构建读数', '等管理员登记执行器');
+      throw ofKind({ kind: 'executor_unset' }, new BookingRefusal('temporarily_unavailable', '没有覆盖本次预订的已启用用例执行器，未取得设备构建读数', '等管理员登记执行器'));
     }
-    throw new BookingRefusal('temporarily_unavailable', '无法确认预订设备当前的构建', '请核对预订和设备读取通道');
+    throw ofKind({ kind: 'build_unread', devices: [...held?.devices ?? []] }, new BookingRefusal('temporarily_unavailable', '无法确认预订设备当前的构建', '请检查预订和设备读取通道'));
   }
   const bookingRun = await readRun(booking);
-  const rows = currentTargetBuilds(booking, listed.envelope, fresh, bookingRun);
-  if (rows === null) {
-    throw new BookingRefusal('temporarily_unavailable', '未读到本次预订下所有被测设备的构建', '核对设备读取通道');
-  }
-  if (rows.every(row => sameBuild(row.build, build))) return;
+  const read = currentTargetBuilds(booking, listed.envelope, fresh, bookingRun);
+  if (read.builds === null) throw targetsUnread(read, bookedTargets(booking, listed.envelope, bookingRun) ?? [...held?.devices ?? []]);
+  if (read.builds.every(row => sameBuild(row.build, build))) return read.unread === undefined ? {} : { unread: read.unread };
   await requireInstaller(call, booking);
-  throw new BookingRefusal('temporarily_unavailable', `设备构建与目标 ${build} 不同`, '沿用本次预订，通过 bed-install 安装目标构建，再带 install_run 启动编译');
+  throw ofKind({ kind: 'build_other', build }, new BookingRefusal('temporarily_unavailable', `设备构建与目标 ${build} 不同`, '沿用本次预订，通过 bed-install 安装目标构建，再带 install_run 启动编译'));
 }
 
-export async function resolveCompileContext(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun: ReadRun = async () => null): Promise<{ installation?: InstallReceipt; booking: string; product?: string; build: string; version?: string; documents: CompileDocuments; undecided?: string[] }> {
+/**
+ * What the booking of a launch is to the round that is under way, where it is another one than the round's. `over`: the round's is not held any more, released or past its time, and the other holds every device that it held, with the build of the
+ * compile on those under test. As long as the round's is held, nothing is asked about the other. `documents`: an administrator has registered other documents for these devices since. The Hub sends them no workbook of a run that is
+ * bound to the ones before (2026-12-20), so the round needs runs of its own under the new ones.
+ * `newer`: the documents of the devices of the booking that is held of which the Hub has another revision than the round is bound to. `refused`: why the Hub gives none for the round's booking although that is held. The device list is that of the
+ * booking, and no executor may be registered on it any more: the Hub says in its own words which of the two is behind and who can put it right, and sends no workbook for the booking until then.
+ */
+export interface RoundBooking { schema: 'round-booking@1'; over: boolean; documents?: true; newer?: NewerDocument[]; refused?: { fact: string; next_action: string }; /** What people are told beside this, a line each. */ notes?: string[] }
+export interface NewerDocument { slot: DocumentSlot; document: string }
+/** The documents of the devices of a booking that is held, where the Hub names one for each slot and it is another revision than that of the round. */
+function newerDocuments(listed: ToolAnswer, open: Record<string, unknown>): NewerDocument[] {
+  const rows = listed.envelope?.booking_documents, inputs = Array.isArray(rows) && rows.length === 1 && isRecord(rows[0]) ? rows[0].inputs : undefined;
+  return DOCUMENT_SLOTS.flatMap((slot) => { const document = isRecord(inputs) ? inputs[slot] : undefined; return typeof document === 'string' && document.includes('@') && typeof open[slot] === 'string' && document !== open[slot] ? [{ slot, document }] : []; });
+}
+/** The devices that a booking took, by its run, and an environment that was taken as a whole. */
+const taken = (run: Record<string, unknown> | null): Set<string> => new Set((Array.isArray(run?.leases) ? run.leases.filter(isRecord) : []).flatMap((grant) => ((grant.op === undefined || grant.op === 'acquire') && Array.isArray(grant.keys) ? grant.keys.flatMap((key) => /^bed\/([^/]+(?:\/[^/]+)?)$/.exec(String(key))?.[1] ?? []) : [])));
+export async function roundBooking(call: CallTool, open: Record<string, unknown>, booking: string, readRun: ReadRun, inputsNow: ReadInputs): Promise<RoundBooking> {
+  const schema = 'round-booking@1' as const, before = String(open.booking), listed = (run: string): Promise<ToolAnswer> => call('list_task_packs', { booking: { run, workflow: 'case-compile' } });
+  const old = await listed(before), said = Array.isArray(old.envelope?.errors) ? old.envelope.errors.filter(isRecord).find((error) => error.path === '/booking/run') : undefined;
+  if (old.failed && said === undefined) throw listFailure(old);
+  const newer = (listed: ToolAnswer): Pick<RoundBooking, 'newer'> => { const rows = newerDocuments(listed, open); return rows.length ? { newer: rows } : {}; };
+  if (said === undefined) return { schema, over: false, ...newer(old) };
+  if (said.code !== 'SOURCE_ABSENT') return { schema, over: false, refused: { fact: String(said.message ?? ''), next_action: String(said.fix ?? '') } };
+  const now = await listed(booking);
+  if (now.failed) throw listFailure(now);
+  const run = await readRun(booking), had = [...taken(await readRun(before))], has = taken(run), missing = had.filter((label) => !has.has(label)), beds = [...new Set(had.map((label) => label.split('/')[0]!))];
+  if (!had.length || missing.length) throw ofKind({ kind: 'booking_other', bed: beds.join('、'), ...([...has].some((label) => beds.includes(label.split('/')[0]!)) ? { devices: missing } : {}) }, new BookingRefusal('invalid_parameters', `--booking ${booking} 没有占着这次编译用的设备 ${missing.join('、')}`, '预订同一套测试环境后重试'));
+  const { unread } = await checkTargetBuild(call, { build: String(open.build), inputsNow }, booking, now, readRun);
+  const bindings = now.envelope?.booking_documents, documents = bindings === undefined ? open : bookingDocuments(bindings, {}, run, beds), named = (ref: unknown): string => String(ref).split('@')[0]!;
+  const others = documents.inventory !== open.inventory || named(documents.contract) !== named(open.contract) || named(documents.profile) !== named(open.profile);
+  return { schema, over: true, ...(others ? { documents: true as const } : newer(now)), ...(unread === undefined ? {} : { notes: [hostsUnread(unread)] }) };
+}
+/** The documents that the Hub has now for the devices of the booking that a round is under, where they are not those of the round. Empty where the booking is over, or the Hub does not say. */
+export async function newerDocumentsOf(input: { hub: string; bearer: string; open: Record<string, unknown> }): Promise<NewerDocument[]> {
+  const listed = await hubTools(parseHubOrigin(input.hub), input.bearer)('list_task_packs', { booking: { run: String(input.open.booking), workflow: 'case-compile' } });
+  return listed.failed ? [] : newerDocuments(listed, input.open);
+}
+export async function roundBookingOf(input: { hub: string; bearer: string; open: Record<string, unknown>; booking: string }): Promise<RoundBooking> {
+  const origin = parseHubOrigin(input.hub);
+  return roundBooking(hubTools(origin, input.bearer), input.open, input.booking, hubRunReader(origin, input.bearer), hubInputsReader(origin, input.bearer));
+}
+
+export async function resolveCompileContext(call: CallTool, options: OpenOptions, skillsRoot: string, readRun: ReadRun = async () => null): Promise<{ installation?: InstallReceipt; booking: string; product?: string; build: string; version?: string; documents: CompileDocuments; undecided?: string[]; unread?: string }> {
   const pickActiveBooking = async (): Promise<string> => {
     const overview = await call('list_task_packs', {});
     if (overview.failed) throw listFailure(overview);
     const active = activeBookingsOf(overview.envelope);
-    if (!active.size) { await checkReadiness(Array.isArray(overview.envelope?.packs) ? overview.envelope.packs.filter(isRecord) : [], skillsRoot); throw new BookingRefusal('not_found', '当前账户名下没有生效的测试环境预订', '请先用 test-bed 预订一套测试环境，或在启动时写明预订号'); }
-    if (active.size > 1) { const obs = observationMap(overview.envelope); throw new OpenDecision('booking', '当前账户同时持有多个有效测试环境预订，请选择这次编译用哪一个', [...active.entries()].map(([run, g]) => { const builds = [...new Set([...g.devices].map((d) => obs.get(d)?.build).filter((b): b is string => Boolean(b)))]; return { booking: run, label: `环境 ${g.beds.size ? [...g.beds].join('、') : run}（${g.devices.size ? `${g.devices.size} 台设备（${[...g.devices].join('、')}）` : '整套环境'}${builds.length ? `；构建 ${builds.join('、')}` : ''}）— ${run}` }; }), '把用户选的预订编号写成 booking，其余参数不变，再启动 compile-flow'); }
+    if (!active.size) { await checkReadiness(Array.isArray(overview.envelope?.packs) ? overview.envelope.packs.filter(isRecord) : [], skillsRoot); throw ofKind({ kind: 'booking_none' }, new BookingRefusal('not_found', '当前账户名下没有生效的测试环境预订', '请先用 test-bed 预订一套测试环境，或在启动时写明预订号')); }
+    if (active.size > 1) { const obs = observationMap(overview.envelope); throw new OpenDecision('booking', 'This account holds several bookings of test environments. Which one is this compile to use?', [...active.entries()].map(([run, g]) => { const builds = [...new Set([...g.devices].map((d) => obs.get(d)?.build).filter((b): b is string => Boolean(b)))], devices = [...g.devices].map((d) => (g.beds.size > 1 ? d : d.split('/').at(-1)!)); return { booking: run, beds: [...g.beds], devices, builds }; }), 'Start compile-flow again with booking set to the booking of the option that the user chose. The other arguments stay the same'); }
     return [...active.keys()][0]!;
   };
   let booking = options.booking;
@@ -600,16 +648,16 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
     const addressRows = ownBedRows(listedAnswer.envelope).filter(row => row.run === booking);
     if (addressRows.length && !active.has(booking)) {
       const beds = [...new Set(addressRows.map(row => row.key.split('/')[1]!).filter(Boolean))];
-      throw new BookingRefusal('invalid_parameters', `--booking 收到 ${booking}，只占着测试环境 ${beds.join('、')} 的资源，没有占设备`, active.size ? `可填持有设备的预订 ${[...active.keys()].join('、')}` : '当前没有持有设备的预订，请先预订测试环境');
+      throw ofKind({ kind: 'booking_no_device', bed: beds.join('、') }, new BookingRefusal('invalid_parameters', `--booking 收到 ${booking}，只占着测试环境 ${beds.join('、')} 的资源，没有占设备`, active.size ? `可填持有设备的预订 ${[...active.keys()].join('、')}` : '当前没有持有设备的预订，请先预订测试环境'));
     }
   }
   const packs = Array.isArray(listedAnswer.envelope?.packs) ? listedAnswer.envelope.packs.filter(isRecord) : [];
   let frozenBooking: Promise<Record<string, unknown> | null> | undefined;
   const readContextRun: ReadRun = run => run === booking ? (frozenBooking ??= readRun(run)) : readRun(run);
-  let installation: InstallReceipt | undefined;
-  try { installation = await checkTargetBuild(call, options, booking, listedAnswer, readContextRun); }
+  let installation: InstallReceipt | undefined, unread: string | undefined;
+  try { ({ installation, unread } = await checkTargetBuild(call, options, booking, listedAnswer, readContextRun)); }
   catch (cause) { throw new BuildNotReady(booking, cause); }
-  await checkReadiness(packs, skillsRoot, plumb, jev);
+  await checkReadiness(packs, skillsRoot);
   if (options.autoid !== undefined && (options.scope !== undefined || options.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
   const docOptions = fellBack ? { ...options, contract: undefined, inventory: undefined, profile: undefined } : options;
   const needsRun = docOptions.build === undefined || (docOptions.inventory === undefined && Array.isArray(listedAnswer.envelope?.booking_documents) && !(isRecord(listedAnswer.envelope.booking_documents[0]) && typeof listedAnswer.envelope.booking_documents[0].manifest === 'string'));
@@ -624,21 +672,21 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
     if (!isRecord(identity) || typeof identity.slot !== 'string' || !Object.hasOwn(documents, identity.slot)
         || !isRecord(reading) || reading.slot !== identity.slot || reading.document !== documents[identity.slot as keyof CompileDocuments]
         || typeof reading.matched !== 'boolean' || typeof reading.reference !== 'string' || !/^src:[0-9a-f]{64}$/.test(reading.reference)) {
-      throw new NotReady('未取得本次预订和绑定文档的执行器规则身份检查结果，未开编译');
+      throw ofKind({ kind: 'executor_unset' }, new NotReady('未取得本次预订和绑定文档的执行器规则身份检查结果，未开编译'));
     }
-    if (!reading.matched) throw new NotReady('执行器报告的规则身份与本次预订绑定的文档不一致，未开编译', SYSEXITS.EX_DATAERR);
+    if (!reading.matched) throw ofKind({ kind: 'executor_differs' }, new NotReady('执行器报告的规则身份与本次预订绑定的文档不一致，未开编译', SYSEXITS.EX_DATAERR));
   }
   let build = options.build ?? installation?.build;
   if (build === undefined) {
     const targets = bookedTargets(booking, listedAnswer.envelope, bookingRun);
     if (targets !== undefined && options.inputsNow) {
-      const observed = current && buildReadings(booking, listedAnswer.envelope, current, targets);
-      if (!observed) throw new BuildNotReady(booking, new BookingRefusal('temporarily_unavailable', '未读到本次预订下所有被测设备的构建', '核对设备读取通道'));
-      build = buildOfRows(observed)!;
+      const observed = buildReadings(booking, listedAnswer.envelope, current ?? {}, targets);
+      if (observed.builds === null) throw new BuildNotReady(booking, targetsUnread(observed, targets));
+      build = buildOfRows(observed.builds)!; unread = observed.unread;
     } else build = buildReadNow(current) ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
   }
   const reuseRun = options.reuse !== undefined && options.product === undefined ? await readRun(options.reuse.run) : null, { product, version, undecided } = await resolveProductAndVersion(call, packs, options, reuseRun);
-  return { booking, ...(installation ? { installation } : {}), ...(product !== undefined ? { product } : {}), build, ...(version ? { version } : {}), documents, ...(undecided ? { undecided } : {}) };
+  return { booking, ...(installation ? { installation } : {}), ...(product !== undefined ? { product } : {}), build, ...(version ? { version } : {}), documents, ...(undecided ? { undecided } : {}), ...(unread === undefined ? {} : { unread }) };
 }
 // What the tool says to stderr each time it asks the Hub again. Circle puts stderr and stdout into one output, so the flow leaves the lines that begin with it out of what it reads.
 const WAIT_NOTE = '等待：';
@@ -648,6 +696,12 @@ export function versionBeingRead(answer: ToolAnswer): boolean {
   const errors = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors : [];
   return answer.failed && errors.some((error) => isRecord(error) && error.code === 'SOURCE_RETRYABLE' && typeof error.path === 'string' && READING_PATHS.has(error.path));
 }
+/**
+ * What the Hub answers where it did not come to read a source this time. A function of a system pack that ran out of its time is answered with SOURCE_READ_FAILED too, as a fault that stays: on 2026-12-24 one
+ * did, a compile of 156 cases stopped, and a minute later the same subject was read. A refused ask has opened nothing, so it is put again, after so many milliseconds each time.
+ */
+const UNREAD: ReadonlySet<unknown> = new Set(['SOURCE_RETRYABLE', 'SOURCE_READ_FAILED']), READ_AGAIN_MS = [5_000, 15_000];
+const sourceUnread = (answer: ToolAnswer): boolean => answer.failed && Array.isArray(answer.envelope?.errors) && answer.envelope.errors.some((error) => isRecord(error) && UNREAD.has(error.code));
 /** How the tool waits for the Hub to read a build; each member can be given, so that a test runs without a real clock or sleep. */
 export interface WaitOptions {
   /** Milliseconds between two asks; 30 s. */
@@ -660,18 +714,49 @@ export interface WaitOptions {
   say?: (line: string) => void;
 }
 export type StartRun = (args: Record<string, unknown>) => Promise<ToolAnswer>;
+/** The pauses before a start_run that the Hub failed to carry out is sent again. On 2026-12-24 its database had no free connection for some seconds, and a compile stopped as it opened the runs of its second batch. */
+const START_AGAIN_MS = [5_000, 15_000, 45_000];
+/** How long after its first start_run a tool sends one again: the flow gives a command 600 s, and a call without an answer takes CALL_TIMEOUT_MS of them. */
+const START_AGAIN_WITHIN_MS = 300_000;
+/**
+ * start_run with a client key: where the Hub itself failed (HubFailed) the same call is sent again, and by its key the Hub answers with the run that the one before may have opened. When the pauses are used up it fails as something
+ * that passes. What the Hub answers is returned at once, a refusal too. A call without a key is sent once, for a second one could open another run.
+ */
+export function startRunKeyed(call: CallTool, { now, pause }: RetryTiming = DEFAULT_TIMING): StartRun {
+  let since: number | undefined;
+  return async (args) => {
+    since ??= now();
+    for (let again = 0;; again++) {
+      try { return await call('start_run', args); }
+      catch (error) {
+        if (!(error instanceof HubFailed) || args.client_key === undefined) throw error;
+        const wait = START_AGAIN_MS[again];
+        if (wait === undefined || now() - since + wait > START_AGAIN_WITHIN_MS) throw new ExitFailure('temporarily_unavailable', error.message.replace(CLIENT_ADVICE, ''), '请等 Hub 恢复后重试', { exitCode: SYSEXITS.EX_UNAVAILABLE, failure: error.failure });
+        await pause(wait);
+      }
+    }
+  };
+}
 /**
  * start_run for the two runs a compile opens, which waits while the Hub reads the manuals and the command tree of a build it has not read yet (minutes, the first time a compile is opened on a build).
  * The Hub answers within a bounded time with the refusal versionBeingRead tells, the reading goes on there, and the same arguments asked again join it: they are asked again every `everyMs` until the
  * answer is another one or the budget is used up. The budget is the tool's, counted from the first ask that was answered so, whichever of its two runs waits; an ask that waits opens and writes nothing.
+ * Where the Hub did not come to read a source, the ask is put again as often as READ_AGAIN_MS says.
  */
 export function startRunWaiting(call: CallTool, wait: WaitOptions = {}): StartRun {
   const { everyMs = 30_000, budgetMs = 420_000, now = Date.now, sleep = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms); }), say = (line: string) => { process.stderr.write(`${line}\n`); } } = wait;
+  const start = startRunKeyed(call, { now, pause: sleep });
   let since: number | undefined;
   return async (args) => {
-    for (;;) {
-      const asked = now(), answer = await call('start_run', args);
-      if (!versionBeingRead(answer)) return answer;
+    for (let again = 0;;) {
+      const asked = now(), answer = await start(args);
+      if (!versionBeingRead(answer)) {
+        const pause = sourceUnread(answer) ? READ_AGAIN_MS[again++] : undefined;
+        if (pause === undefined) return answer;
+        say(`${WAIT_NOTE}Hub 这次没有读到来源，${pause / 1000} 秒后再问`);
+        await sleep(pause);
+        continue;
+      }
       since ??= asked;
       const waited = now() - since, seconds = Math.round(waited / 1000);
       if (waited + everyMs > budgetMs) throw new OpenWait(seconds, refusalWords(answer));
@@ -697,7 +782,7 @@ async function sourceText(call: CallTool, slot: 'mindmap' | 'manual_file', exter
 async function checkSpecs(call: CallTool, subject: string, specs: readonly SpecBinding[]): Promise<void> {
   const subjectText = await sourceText(call, 'mindmap', subject), problems: string[] = [];
   for (const [index, binding] of specs.entries()) problems.push(...specBindingProblems(binding, index, { spec: await sourceText(call, 'manual_file', binding.file), subject: subjectText }));
-  if (problems.length) throw new NotReady(`规格书没有绑定，用例重组运行没有开：${problems.join('；')}`, SYSEXITS.EX_DATAERR);
+  if (problems.length) throw ofKind({ kind: 'spec_unbound' }, new NotReady(`规格书没有绑定，用例重组运行没有开：${problems.join('；')}`, SYSEXITS.EX_DATAERR));
 }
 /**
  * A reopen replaces the current plan of this compile without releasing its booking. The same recomposition and the old
@@ -719,8 +804,8 @@ async function planPredecessor(options: OpenOptions, booking: string, readRun?: 
   }
   return previous;
 }
-export async function openCompile(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun?: ReadRun, wait?: WaitOptions): Promise<Opened> {
-  const context = await resolveCompileContext(call, options, skillsRoot, plumb, jev, readRun);
+export async function openCompile(call: CallTool, options: OpenOptions, skillsRoot: string, readRun?: ReadRun, wait?: WaitOptions): Promise<Opened> {
+  const context = await resolveCompileContext(call, options, skillsRoot, readRun);
   const { booking, build, version, documents, undecided } = context;
   const predecessor = await planPredecessor(options, booking, readRun);
   const startRun = startRunWaiting(call, wait);
@@ -736,11 +821,11 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   if (options.reuse) { recomposeRun = { run: options.reuse.run }; recomposeRecord = options.reuse.record; }
   else {
     if (options.spec?.length) await checkSpecs(call, runSubject, options.spec);
-    const evidence = options.spec?.length ? options.spec.map((binding) => binding.file) : options.later?.spec ?? [];
+    const evidence = options.spec?.length ? options.spec.map((binding) => binding.file) : options.later?.spec ?? options.evidence ?? [];
     const recompose = await startRun({ pack: 'recompose', ...top(), ...(options.later ? { knowledge_of: options.later.knowledgeOf } : {}), inputs: { subject: subjectInput(runSubject), ...(evidence.length ? { evidence: evidence.map((file) => ({ external: file })) } : {}) }, ...(Object.keys(recomposeParameters).length ? { parameters: recomposeParameters } : {}) });
     if (product === undefined && lineUnsettled(recompose)) throw productDecision(undecided ?? []);
     const opened = runOf(recompose);
-    if (recompose.failed || !opened || typeof recompose.envelope?.record !== 'string') throw new NotReady(`用例重组运行开不起来：${refusalWords(recompose)}`, SYSEXITS.EX_DATAERR);
+    if (recompose.failed || !opened || typeof recompose.envelope?.record !== 'string') throw ofKind(failureOfRefusal(recompose.envelope?.errors), new NotReady(`用例重组运行开不起来：${refusalWords(recompose)}`, SYSEXITS.EX_DATAERR));
     recomposeRun = opened; recomposeRecord = recompose.envelope.record;
     product ??= str(opened.product);
   }
@@ -749,15 +834,15 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   const planArgs = {
     pack: 'case-compile', ...top(), predecessor, knowledge_of: recomposeRun.run,
     inputs: { subject: subjectInput(runSubject), contract: { external: documents.contract }, inventory: { external: documents.inventory }, profile: { external: documents.profile }, recomposition_run: { reference: recomposeRecord }, recomposition_result: { run: recomposeRun.run } },
-    parameters: { ...parameters, ...(options.exclude?.length ? { exclude: options.exclude } : {}) },
+    parameters: { ...parameters, ...(options.exclude?.length ? { exclude: options.exclude } : {}), ...(options.whole === undefined ? {} : { whole: true }) },
   };
   // A retry after an unanswered replacement must retrieve that revision instead of leaving another active run.
-  const plan = await startRun(options.previousPlan === undefined ? planArgs : {
-    ...planArgs, client_key: 'case-compile.reopen.' + createHash('sha256').update(JSON.stringify(planArgs)).digest('hex'),
-  });
+  // So must one of a run of all cases. Two such runs of a compile can have the same arguments, and are told apart by the plan run that each comes after.
+  const keyOf = (name: string, args: unknown): string => `case-compile.${name}.${createHash('sha256').update(JSON.stringify(args)).digest('hex')}`;
+  const plan = await startRun(options.whole !== undefined ? { ...planArgs, client_key: keyOf('whole', { args: planArgs, after: options.whole }) } : options.previousPlan !== undefined ? { ...planArgs, client_key: keyOf('reopen', planArgs) } : planArgs);
   if (product === undefined && lineUnsettled(plan)) throw productDecision(undecided ?? []);
   const planRun = runOf(plan);
-  if (plan.failed || !planRun) throw new NotReady(`${refusalWords(plan)}${options.reuse ? '' : `。已开的用例重组运行 ${String(recomposeRun.run)} 没有用到，不影响下一次`}`, SYSEXITS.EX_DATAERR);
+  if (plan.failed || !planRun) throw ofKind(failureOfRefusal(plan.envelope?.errors), new NotReady(`${refusalWords(plan)}${options.reuse ? '' : `。已开的用例重组运行 ${String(recomposeRun.run)} 没有用到，不影响下一次`}`, SYSEXITS.EX_DATAERR, refusedContent(plan.envelope) ? 'turned_down' : undefined));
   product ??= str(planRun.product);
   if (product === undefined) throw new NotReady('Hub 开出的运行没有写明产品线，这次编译不能继续；请带上 --product 写明产品后重试', SYSEXITS.EX_DATAERR);
   const planItems = Array.isArray(planRun.items) ? planRun.items : [];
@@ -775,20 +860,19 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   const batches: CompileBatch[] = Array.isArray(planGroup?.batches)
     ? (planGroup.batches as CompileBatch[])
     : [{ batch: 1, total: 1, count: itemCount, cases: planItems.map((item) => (isRecord(item) && isRecord(item.fields) && typeof item.fields.autoid === 'string' ? item.fields.autoid : '')).filter(Boolean) }];
-  return { booking, product, build, ...(context.installation ? { installation: context.installation } : {}), ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches, batchesRead: frozen !== null };
+  return { booking, product, build, ...(context.installation ? { installation: context.installation } : {}), ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches, batchesRead: frozen !== null, ...(context.unread === undefined ? {} : { unread: context.unread }) };
 }
 
 function scopeFrom(path: string | undefined): OpenOptions['scope'] {
   if (path === undefined) return undefined;
+  if (path.trimStart().startsWith('{')) throw new NotReady('--scope 收到的是范围的内容，这里要一个文件的路径；把内容存成工作目录里的 JSON 文件，--scope 写这个文件名', SYSEXITS.EX_USAGE);
   let value: unknown;
-  try { value = JSON.parse(readFileSync(resolve(path), 'utf8')); } catch { throw new NotReady(`--scope 文件 ${path} 读不出 JSON；写成 {"words":"<范围原话>","cases":["<autoid>",...]}`, SYSEXITS.EX_DATAERR); }
-  if (!isScopeFile(value)) throw new NotReady(`--scope 文件 ${path} 的形状不对；写成 {"words":"<范围原话>","cases":["<autoid>",...]}`, SYSEXITS.EX_DATAERR);
+  try { value = JSON.parse(readFileSync(resolve(path), 'utf8')); } catch { throw ofKind({ kind: 'arguments' }, new NotReady(`--scope 文件 ${path} 读不出 JSON；写成 {"words":"<范围原话>","cases":["<autoid>",...]}`, SYSEXITS.EX_DATAERR)); }
+  if (!isScopeFile(value)) throw ofKind({ kind: 'arguments' }, new NotReady(`--scope 文件 ${path} 的形状不对；写成 {"words":"<范围原话>","cases":["<autoid>",...]}`, SYSEXITS.EX_DATAERR));
   return { words: value.words, cases: value.cases };
 }
-function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: string; booking?: string; out: string; autoid?: string; scope?: unknown; exclude?: string[]; reuse?: { run: string; record: string }; previousPlan?: string }): { origin: string; judge: 'plumb' | 'jev' | 'model'; autoid?: string } {
-  const judge = input.judge ?? 'plumb';
-  if (judge !== 'plumb' && judge !== 'jev' && judge !== 'model') throw new NotReady('--judge 只能写 plumb、jev 或 model；不写就是 plumb', SYSEXITS.EX_USAGE);
-  if (judge === 'plumb' && !input.plumbUrl) throw new NotReady('缺 --plumb <Plumb地址>；只有用户明确说这次不经 Plumb 时才写 --judge model 或 --judge jev', SYSEXITS.EX_USAGE);
+function validateOpenInput(input: { hub: string; judge?: string; booking?: string; out: string; autoid?: string; scope?: unknown; exclude?: string[]; reuse?: { run: string; record: string }; previousPlan?: string }): { origin: string; autoid?: string } {
+  if (input.judge !== undefined && input.judge !== 'model') throw new NotReady(`--judge 收到 ${input.judge.slice(0, 40)}，只能写 model，不写也是 model：编译不再使用 Plumb 和 Jev，自动化用例都由通用大模型审核`, SYSEXITS.EX_USAGE);
   if (input.booking !== undefined && !RUN_ID.test(input.booking)) throw new NotReady('--booking 不是运行编号；写 test-bed 预订运行的编号（run_ 开头）', SYSEXITS.EX_USAGE);
   if (input.reuse !== undefined && (!RUN_ID.test(input.reuse.run) || !/^rec:[0-9a-f]{64}$/.test(input.reuse.record))) throw new NotReady('--recompose-run 或 --recompose-record 格式不对', SYSEXITS.EX_USAGE);
   if (input.previousPlan !== undefined && (!RUN_ID.test(input.previousPlan) || input.reuse === undefined || input.booking === undefined)) throw new NotReady(`--previous-plan 收到 ${input.previousPlan}；允许值为同一次用例重组、同一 --booking 下的脚本编写运行号，同时给出 --recompose-run 和 --recompose-record`, SYSEXITS.EX_USAGE);
@@ -796,31 +880,31 @@ function validateOpenInput(input: { hub: string; plumbUrl?: string; judge?: stri
   const autoid = input.autoid === undefined ? undefined : input.autoid.trim();
   if (autoid !== undefined && !autoid) throw new NotReady('--autoid 不能为空；填要单条编译的测试用例 autoid', SYSEXITS.EX_USAGE);
   if (autoid !== undefined && (input.scope !== undefined || input.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
-  return { origin: parseHubOrigin(input.hub), judge, autoid };
+  return { origin: parseHubOrigin(input.hub), autoid };
 }
 
-export async function openCompileToFile(input: { hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string; judge?: 'plumb' | 'jev' | 'model'; subject: string; product?: string; build?: string; booking?: string; installRun?: string; bookingAcquired?: boolean; bookingFallback?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; previousPlan?: string; spec?: SpecBinding[];
+export async function openCompileToFile(input: { hub: string; bearer: string; judge?: string; subject: string; product?: string; build?: string; booking?: string; installRun?: string; bookingAcquired?: boolean; bookingFallback?: boolean; out: string; version?: string; autoid?: string; scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string }; previousPlan?: string; whole?: string; spec?: SpecBinding[]; evidence?: string[];
   /** The cut of a compile that is cut into scopes, at its first open: the record freezes it and the index of the scopes is written beside it. */
   selection?: Selection;
   /** The frozen mind map of a compile cut into scopes (what the later scopes are opened on); the first open names it for the record. */
   source?: string;
   /** The open of a scope after the first: what it follows, and how many cases of the selection come before it. */
-  later?: NonNullable<OpenOptions['later']> & { offset: number } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
-  const { origin, judge, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : undefined);
-  const opts: OpenOptions = compact({ subject: input.subject, source: input.source, product: input.product, build: input.build, booking: input.booking, installRun: input.installRun, bookingFallback: input.bookingFallback || undefined, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, previousPlan: input.previousPlan, spec: input.spec?.length ? input.spec : undefined, later: input.later === undefined ? undefined : { source: input.later.source, knowledgeOf: input.later.knowledgeOf, spec: input.later.spec }, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined,
+  later?: NonNullable<OpenOptions['later']> & { offset: number } }, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), readRun?: ReadRun, wait?: WaitOptions): Promise<{ opened: Opened; record: Record<string, unknown> }> {
+  const { origin, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : undefined);
+  const opts: OpenOptions = compact({ subject: input.subject, source: input.source, product: input.product, build: input.build, booking: input.booking, installRun: input.installRun, bookingFallback: input.bookingFallback || undefined, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse, previousPlan: input.previousPlan, whole: input.whole, spec: input.spec?.length ? input.spec : undefined, evidence: input.evidence?.length ? input.evidence : undefined, later: input.later === undefined ? undefined : { source: input.later.source, knowledgeOf: input.later.knowledgeOf, spec: input.later.spec }, inputsNow: connect === hubTools ? hubInputsReader(origin, input.bearer) : undefined,
     readSuccessors: connect === hubTools ? async (id: string) => JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(id)}/successors`, input.bearer)).toString('utf8')) : undefined,
     readJobs: connect === hubTools ? async (id: string) => JSON.parse(Buffer.from(await hubGet(`${origin}/run-export/${encodeURIComponent(id)}/jobs`, input.bearer)).toString('utf8')) : undefined,
   }) as OpenOptions;
-  const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '' } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined, reader, wait);
+  const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, reader, wait);
   // Against a Hub the batches have to be the Hub's: a compile that guessed them would merge other batches than the Hub judges, and find out after every case is written.
-  if (connect === hubTools && !opened.batchesRead) throw new NotReady(`脚本编写运行 ${opened.planRun} 已经开出，但读不到它的记录，不知道这些用例分几批，创建运行记录没有写。重跑本工具`, SYSEXITS.EX_UNAVAILABLE);
+  if (connect === hubTools && !opened.batchesRead) throw ofKind({ kind: 'hub_failed' }, new NotReady(`脚本编写运行 ${opened.planRun} 已经开出，但读不到它的记录，不知道这些用例分几批，创建运行记录没有写。重跑本工具`, SYSEXITS.EX_UNAVAILABLE));
   const bookingAcquired = Boolean(input.bookingAcquired) && (input.booking === undefined || opened.booking === input.booking);
-  const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, install_run: opened.installation?.run, install_job: opened.installation?.job, booking_acquired: bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file) ?? (input.later?.spec.length ? input.later.spec : undefined), judge: judge === 'model' || judge === 'jev' ? judge : undefined, source: input.later?.source ?? input.source, scope_offset: input.later?.offset || undefined, selection: input.selection });
+  const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, install_run: opened.installation?.run, install_job: opened.installation?.job, booking_acquired: bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, spec: opts.spec?.map((binding) => binding.file) ?? (input.later?.spec.length ? input.later.spec : opts.evidence), judge: 'model', source: input.later?.source ?? input.source, scope_offset: input.later?.offset || undefined, builds_unread: opened.unread, selection: input.selection });
   if (input.later !== undefined) await mkdir(dirname(resolve(input.out)), { recursive: true, mode: 0o700 });
-  await writeFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  await createFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n');
   // The record is written first and the index second: a launch killed between the two is told from a plain compile by the record's selection (readSchedule builds the index again from it).
   if (input.selection !== undefined) await saveSchedule(initialSchedule(record, input.selection));
-  return { opened, record, judge };
+  return { opened, record };
 }
 
 export interface AutomationCaseRequirement {
@@ -1042,7 +1126,7 @@ async function readSelection(skillsRoot: string, hub: string, subject: string, b
     child.stderr.on('data', (chunk: Buffer) => { errors += chunk; });
     child.on('error', fail); child.stdin.on('error', fail);
     child.on('close', (code) => {
-      if (code !== 0) return fail(new NotReady(errors.trim().slice(0, 600) || '脑图读取没有完成'));
+      if (code !== 0) return fail(ofKind({ kind: 'source_unread', what: 'subject' }, new NotReady(errors.trim().slice(0, 600) || '脑图读取没有完成')));
       try { done(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { fail(new NotReady('脑图读取结果不是完整的 JSON', SYSEXITS.EX_SOFTWARE)); }
     });
     child.stdin.end(bearer + '\n');
@@ -1058,13 +1142,13 @@ type ReadMindmap = (skillsRoot: string, hub: string, subject: string, bearer: st
  * The same file as `--out` opens the compile: the mind map is read when the selection can be more than one scope holds (the number of subagents Circle runs at once,
  * agentsAtOnce, taken here once; a scope file that names no more cases than that does not start the reader), the cases are cut in mind-map order, and the first scope is
  * opened as a plain compile with its slice as the scope. Any other file opens the scope that is next: everything the compile was opened with (the product, the build,
- * the booking, the documents of the bed, the judge, the specification) is taken from the first record and the index and not found again, the mind map is the frozen one,
+ * the booking, the documents of the bed, the specification) is taken from the first record and the index and not found again, the mind map is the frozen one,
  * and the first plan run of the compile is the knowledge it follows. A selection that fits one scope is a plain compile, and so is one of a single case or of a
  * recomposition that is gone on with (the caller does not ask for a schedule then).
  */
-export async function scheduledOpen(input: { schedule: string; out: string; hub: string; bearer: string; scope?: ScopeFile; exclude?: string[]; subject: string; skillsRoot: string }, read: ReadMindmap = readSelection): Promise<ScheduledOpen> {
+export async function scheduledOpen(input: { schedule: string; out: string; hub: string; bearer: string; scope?: ScopeFile; exclude?: string[]; subject: string; skillsRoot: string; booking?: string; bookingAcquired?: boolean }, read: ReadMindmap = readSelection): Promise<ScheduledOpen> {
   try { return await scheduledOpenOf(input, read); } catch (error) {
-    if (error instanceof CallFailure) throw new ScheduleRefusal(error.category, error.fact, error.next_action, { ...(error.path === undefined ? {} : { path: error.path }), ...(error.legal_form === undefined ? {} : { legal_form: error.legal_form }) });
+    if (error instanceof CallFailure) throw ofKind(error.path === '--scope' ? { kind: 'arguments' } : failureOf(error), new ScheduleRefusal(error.category, error.fact, error.next_action, { ...(error.path === undefined ? {} : { path: error.path }), ...(error.legal_form === undefined ? {} : { legal_form: error.legal_form }) }));
     throw error;
   }
 }
@@ -1086,8 +1170,9 @@ async function scheduledOpenOf(input: Parameters<typeof scheduledOpen>[0], read:
   const text = (key: string): string | undefined => (typeof record[key] === 'string' && record[key] !== '' ? record[key] : undefined);
   return {
     given: {
-      subject: index.subject, product: index.product, build: index.build, booking: index.booking, bookingAcquired: record.booking_acquired === true,
-      version: text('version'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'), judge: record.judge === 'model' || record.judge === 'jev' ? record.judge : 'plumb',
+      // The booking of the first open is released when a pack is published; a launch after that names the one the compile is on now.
+      subject: index.subject, product: index.product, build: index.build, booking: input.booking ?? index.booking, bookingAcquired: input.booking === undefined || input.booking === index.booking ? record.booking_acquired === true : input.bookingAcquired === true,
+      version: text('version'), contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
       // The installation the first open verified is the one the later scopes are opened on, as a rework names it (pipeline.ts newPlanRun): a booking can have more than one.
       scope: now.scope, exclude: undefined, spec: undefined, installRun: text('install_run'), bookingFallback: undefined,
       later: { source: index.source, knowledgeOf: index.first, spec: Array.isArray(record.spec) ? record.spec.filter((file): file is string => typeof file === 'string') : [], offset: now.offset },
@@ -1098,42 +1183,43 @@ async function scheduledOpenOf(input: Parameters<typeof scheduledOpen>[0], read:
 
 export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinByPosition, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), readRun?: ReadRun, wait?: WaitOptions): Promise<number> {
   let args: Record<string, string>;
-  try { args = parseCliOptions(argv, { hub: true, plumb: false, judge: false, subject: true, product: false, build: false, booking: false, 'install-run': false, 'booking-acquired': false, 'booking-fallback': false, out: true, schedule: false, version: false, autoid: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false, 'previous-plan': false, spec: false }, USAGE) as Record<string, string>; }
-  catch (error) { process.stdout.write(`无法编译：创建运行工具的参数不对（${error instanceof Error ? error.message : String(error)}）；写法：${USAGE}\n`); return SYSEXITS.EX_USAGE; }
+  try { args = parseCliOptions(argv, { hub: true, judge: false, subject: true, product: false, build: false, booking: false, 'install-run': false, 'booking-acquired': false, 'booking-fallback': false, out: true, schedule: false, version: false, autoid: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false, 'previous-plan': false, spec: false }, USAGE) as Record<string, string>; }
+  catch (error) { process.stdout.write(`无法编译：创建运行工具的参数不对（${error instanceof Error ? error.message : String(error)}）；写法：${USAGE}\n${kindLine(failureOf(error))}`); return SYSEXITS.EX_USAGE; }
   try {
     if (args['booking-acquired'] !== undefined && args['booking-acquired'] !== 'yes') throw new NotReady('--booking-acquired 只能写 yes：这次编译自己预订了测试环境才写，沿用用户已有的预订就不写这个选项', SYSEXITS.EX_USAGE);
     if (args['booking-fallback'] !== undefined && args['booking-fallback'] !== 'yes') throw new NotReady(`--booking-fallback 只能写 yes，收到 ${args['booking-fallback'].slice(0, 40)}`, SYSEXITS.EX_USAGE);
     if ((args['recompose-run'] === undefined) !== (args['recompose-record'] === undefined)) throw new NotReady('--recompose-run 和 --recompose-record 要一起写（沿用已有重组时），或都不写', SYSEXITS.EX_USAGE);
     const exclude = args.exclude ? args.exclude.split(',').map((v) => v.trim()).filter(Boolean) : undefined, reuse = args['recompose-run'] ? { run: args['recompose-run'], record: args['recompose-record']! } : undefined;
-    validateOpenInput({ hub: args.hub!, plumbUrl: args.plumb, judge: args.judge, booking: args.booking, out: args.out!, autoid: args.autoid, scope: args.scope, exclude, reuse, previousPlan: args['previous-plan'] });
+    validateOpenInput({ hub: args.hub!, judge: args.judge, booking: args.booking, out: args.out!, autoid: args.autoid, scope: args.scope, exclude, reuse, previousPlan: args['previous-plan'] });
     const spec = args.spec ? parseSpecBindings(await readFile(resolve(args.spec), 'utf8').catch(() => { throw new NotReady(`--spec 文件 ${args.spec} 读不到`, SYSEXITS.EX_USAGE); })) : undefined;
     const lines = await readStdin(), bearer = await requireBearerToken(async () => lines[0] ?? ''), scope = args.scope ? scopeFrom(args.scope) : undefined;
     // A single case and a recomposition that is gone on with are plain compiles, whatever --schedule says.
-    const scheduled = args.schedule === undefined || args.autoid !== undefined || reuse !== undefined ? null : await scheduledOpen({ schedule: args.schedule, out: args.out!, hub: args.hub!, bearer, scope, exclude, subject: args.subject!, skillsRoot });
-    const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, installRun: args['install-run'], bookingAcquired: args['booking-acquired'] === 'yes', bookingFallback: args['booking-fallback'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, previousPlan: args['previous-plan'], spec, ...(scheduled?.given ?? {}) }, connect, skillsRoot, readRun, wait);
+    const scheduled = args.schedule === undefined || args.autoid !== undefined || reuse !== undefined ? null : await scheduledOpen({ schedule: args.schedule, out: args.out!, hub: args.hub!, bearer, scope, exclude, subject: args.subject!, skillsRoot, ...(args.booking ? { booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes' } : {}) });
+    const { opened, record } = await openCompileToFile({ hub: args.hub!, bearer, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, installRun: args['install-run'], bookingAcquired: args['booking-acquired'] === 'yes', bookingFallback: args['booking-fallback'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse, previousPlan: args['previous-plan'], spec, ...(scheduled?.given ?? {}) }, connect, skillsRoot, readRun, wait);
     const batchWords = `，预计时长未知${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
     const scopeWords = scheduled?.plan === undefined ? '' : `；这是第 ${scheduled.plan.number} 个编译范围，共 ${scheduled.plan.total} 个，所选 ${scheduled.plan.cases} 条测试用例`;
     // The cut of the selection is kept in the record and the index; what is printed is the record of this scope.
     const { selection: _cut, ...shown } = record;
-    const readySignal = { schema: 'open-compile-ready@1', recompose_run: opened.recomposeRun, plan_run: opened.planRun };
-    process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${batchWords}${scopeWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令验证只做命令树的程序检查，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令验证和场景保真由 Jev（TypeSafe 的线上判断服务）判断，测试用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(shown)}\n${JSON.stringify(readySignal)}\n`);
+    const readySignal = { schema: 'open-compile-ready@1', recompose_run: opened.recomposeRun, plan_run: opened.planRun, cases: opened.items, batches: opened.batches.length, ...(scheduled?.plan === undefined ? {} : { part: { number: scheduled.plan.number, total: scheduled.plan.total } }), ...(opened.unread === undefined ? {} : { notes: [hostsUnread(opened.unread)] }) };
+    process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例，同时最多派 ${agentsAtOnce()} 个子代理${batchWords}${scopeWords}\n${JSON.stringify(shown)}\n${JSON.stringify(readySignal)}\n`);
     return SYSEXITS.EX_OK;
   } catch (error) {
+    const said = failureOf(error), kind = kindLine(said.kind === 'fault' && error instanceof NotReady && !('failure' in error) && error.exitCode === SYSEXITS.EX_USAGE ? { kind: 'arguments' } : said);
     if (error instanceof BuildNotReady) {
-      process.stdout.write(`${error.message}\n${JSON.stringify({ booking: error.booking, keep_booking: true })}\n`);
+      process.stdout.write(`${error.message}\n${kind}${JSON.stringify({ booking: error.booking, keep_booking: true })}\n`);
       return error.exitCode;
     }
-    if (error instanceof OpenDecision) { process.stdout.write(`${formatCallError(new CallFailure('invalid_parameters', error.payload.question, error.payload.pass_back))}\n${JSON.stringify(error.payload)}\n`); return SYSEXITS.EX_DATAERR; }
-    // The Hub is still reading: the first line is the one the flow reads and the payload is the last, as for a decision. Nothing was written to --out, so the same command can be run again.
+    if (error instanceof OpenDecision) { process.stdout.write(`${error.payload.question} ${error.payload.pass_back}\n${JSON.stringify(error.payload)}\n`); return SYSEXITS.EX_DATAERR; }
+    // The Hub is still reading: the payload is the last line, as for a decision. Nothing was written to --out, so the same command can be run again.
     if (error instanceof OpenWait) { process.stdout.write(`暂时不可用：${error.message}\n${JSON.stringify(error.payload)}\n`); return error.exitCode; }
     const words = error instanceof NotReady ? error.message : `创建运行工具出错：${error instanceof Error ? error.message : String(error)}`;
-    // A refusal that has a registered kind (not_ready: a workflow is not assigned or installed in the version the Hub publishes; missing_key: a judge's key is missing) says it in a last structured line,
-    // for a caller that decides on the kind and not on the words. The flow does not branch on it at present: it stops with the first line whichever the kind is.
+    // A refusal that has a registered kind (not_ready: a workflow is not assigned or installed in the version the Hub publishes) says it in a last structured line,
+    // for a caller that decides on the kind and not on the words. What the flow tells people goes by the line before it (functions/failure.ts).
     if (error instanceof NotReady && error.code) {
-      process.stdout.write(`无法编译：${words}\n${JSON.stringify({ schema: 'open-compile-error@1', code: error.code, message: error.message })}\n`);
+      process.stdout.write(`无法编译：${words}\n${kind}${JSON.stringify({ schema: 'open-compile-error@1', code: error.code, message: error.message })}\n`);
       return error.exitCode;
     }
-    process.stdout.write(`${error instanceof BookingRefusal || error instanceof ScheduleRefusal ? formatCallError(error) : '无法编译：' + words}\n`);
+    process.stdout.write(`${error instanceof BookingRefusal || error instanceof ScheduleRefusal ? formatCallError(error) : '无法编译：' + words}\n${kind}`);
     return error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);
   }
 }

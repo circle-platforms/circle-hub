@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
+import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
 import { BULK_METHODS, contractFixture, hostLiterals, LITERALS, methodSource, signContract } from '../testing/contract-lookup-fixture.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { frozenSlots } from '../testing/frozen-run.ts';
+import { assertion as blockAssertion, call as blockCall, EXPECTED_REF, fixture as blockFixture, plan as blockPlan, quote as blockQuote } from '../testing/blocks.ts';
+import { signTypedRuntime } from '../testing/typed-fixtures.ts';
+import { blockChecks, blockRuntimeGaps } from './block-runtime.ts';
 import { callBoundaryGaps } from './call-boundaries.ts';
-import { CONTRACT_BOUNDS, lookupBlock, lookupMethod, lookupMethods, type BlockSource } from './contract-lookup.ts';
-import type { PlanSlots } from './slots.ts';
+import { parseRuntimeContract } from './runtime-contract.ts';
+import { CONTRACT_BOUNDS, lookupBlock, lookupField, lookupMethod, lookupMethods, type BlockSource } from './contract-lookup.ts';
+import { draftProblems } from './draft-shape.ts';
+import { readSlots, type PlanSlots } from './slots.ts';
 import { CallFailure } from './text.ts';
 
 const fixture = contractFixture();
@@ -41,11 +48,42 @@ test('the parameters are listed with the role the profile opened them with and t
   hasLine(lookupMethod(source, 'widget-clock.pause'), '#   seconds: required; role wait; type int 1..300 (contract type seconds)');
 });
 
+// A single value with slashes stood there without quotes, and writers took it for several.
+test('the values that a type declares stand in quotes, each for itself', () => {
+  const typed = (catalog_type: string, declared: Record<string, unknown>): string => {
+    const opened = contractFixture(), { declaration } = opened.contract.types.key_file;
+    opened.contract.types.key_file = { declaration: { ...declaration, catalog_type }, ...declared };
+    opened.contract = signContract(opened.contract);
+    opened.profile.allowed.push({ object: 'widget-seat', method: 'spare', parameters: { line: 'device_cli', key: 'credential' } });
+    opened.profile.unopened = [];
+    return lineWith(lookupMethod(methodSource(opened), 'widget-seat.spare'), '#   key: ');
+  };
+  const line = (type: string): string => `#   key: optional (default 'cert/a.pem'); role credential; type ${type} (contract type key_file)`;
+  assert.equal(typed('enum', { values: ['cert/one/a.pem', 'none'] }), line('enum "cert/one/a.pem" | "none"'));
+  assert.equal(typed('enum', { values: ['cert/one/a.pem'] }), line('enum "cert/one/a.pem"'));
+  assert.equal(typed('keyword', { literal: 'all' }), line('keyword literal "all"'));
+});
+
 test('the effect is listed without call budget cap and lists the commands it allows one by one', () => {
   const answer = lookupMethod(source, 'widget-seat.configure');
-  hasLine(answer, '#   Effect effect_0: no per-plan call cap (contract recorded budget 10); roles device_cli, credential.');
+  hasLine(answer, '#   Effect effect_0: no limit on the number of calls in a plan; roles device_cli, credential.');
   hasLine(answer, '#     Allowed complete commands (commands, 1):');
   hasLine(answer, 'widget health interval 60');
+});
+
+// The look-up said only how many there are. Of three writers whose case shuts a device down two ended with a plan that restarts it, which is refused too (2026-12-26).
+test('without a command scope every command is named that the contract declares as one that is never sent, by the words that a plan writes', () => {
+  const said = (destructive?: Record<string, unknown>): string => {
+    const open = contractFixture();
+    delete open.contract.effects.effect_0.commands;
+    if (destructive) open.contract.destructive = { source: 'fixture/destructive.json', sha256: 'e'.repeat(64), ...destructive };
+    open.contract = signContract(open.contract);
+    return lineWith(lookupMethod(methodSource(open), 'widget-seat.configure'), 'No command_scope');
+  };
+  assert.ok(said({ exact: ['/commands/clear/widget'], prefixes: ['/commands/clear/widget/all', '/commands/widget/image%2Fboot'], segments: ['halt', 'reboot', 'reload'] }).startsWith('#     No command_scope in this contract: it sets no limit beyond the commands that are never sent: `clear widget`; `clear widget all`, `widget image/boot` and the commands under them; every command with the word halt, reboot or reload in its name. For managed calls the executor has a list of its own '));
+  assert.ok(said({ prefixes: ['/commands/clear/all'] }).includes('never sent: `clear all` and the commands under it. For '));
+  assert.ok(said({ segments: ['halt'] }).includes('never sent: every command with the word halt in its name. For '));
+  assert.equal(said(), '#     No command_scope and no destructive-command declaration: device commands cannot be authorized via command tree.');
 });
 
 test('a host method states unrestricted single-line balanced Linux root shell rules and lists contract reference literals within the bound', () => {
@@ -61,7 +99,7 @@ test('a host method states unrestricted single-line balanced Linux root shell ru
   assert.deepEqual(shown, all.slice(0, CONTRACT_BOUNDS.literals));
   hasLine(answer, `#     ${LITERALS - CONTRACT_BOUNDS.literals} more omitted: see sources/contract.json /effects/effect_1/allowed_literals from #${CONTRACT_BOUNDS.literals + 1}.`);
   assert.match(lines(answer).at(-2)!, new RegExp(`^# Truncated: .*allowed_literals: ${LITERALS}, showing ${CONTRACT_BOUNDS.literals}\\.$`));
-  hasLine(answer, '#   Effect effect_1: no per-plan call cap (contract recorded budget 10); roles host_shell, credential, runner_option.');
+  hasLine(answer, '#   Effect effect_1: no limit on the number of calls in a plan; roles host_shell, credential, runner_option.');
 
   const unrestricted = contractFixture();
   unrestricted.contract.effects.effect_1.allowed_literals = [];
@@ -73,18 +111,14 @@ test('a host method states unrestricted single-line balanced Linux root shell ru
   noLine(openHost, 'Contract reference literal commands');
 });
 
-test('every place the answer rests on is cited with the reference of the file and the pointer into it, and the contract\'s own sources are listed', () => {
+test('every place the answer rests on is cited with the reference of the file and the pointer into it, and nothing is offered for copying that no check takes', () => {
   const answer = lookupMethod(source, 'widget-host.shell');
   const at = entryIndex('widget-host', 'shell');
   const allowed = fixture.profile.allowed.findIndex((row: { object: string; method: string }) => row.object === 'widget-host' && row.method === 'shell');
   const device = fixture.inventory.beds[0].devices.findIndex((row: { name: string }) => row.name === 'client0');
   hasLine(answer, `# Ref: contract entry sources/contract.json /entries/${at} (${reference('contract')}/json@1/p/entries/${at}); allowed sources/profile.json /allowed/${allowed} (${reference('profile')}/json@1/p/allowed/${allowed}); host method sources/profile.json /hosts/0 (${reference('profile')}/json@1/p/hosts/0); device sources/inventory.json /beds/0/devices/${device} (${reference('inventory')}/json@1/p/beds/0/devices/${device}).`);
-  hasLine(answer, '# Contract-recorded authority sources (copy verbatim):');
-  const row = fixture.contract.entries[at];
-  hasLine(answer, `#   typed_authority source: ${row.typed_authority.source}`);
-  hasLine(answer, `#   effect effect_1 source: ${fixture.contract.effects.effect_1.source}`);
-  hasLine(answer, `#   role host_shell source: ${fixture.contract.roles.host_shell.source}`);
-  hasLine(answer, `#   type channel declaration: ${fixture.contract.types.channel.declaration.declaration}`);
+  // A writer copied one of them into its plan, as the heading told it to, and no check takes such a reference.
+  assert.doesNotMatch(answer, /copy verbatim| source: | declaration: /);
   hasLine(lookupMethod(methodSource(fixture, { references: false }), 'widget-host.shell'), `# Ref: contract entry sources/contract.json /entries/${at}; allowed sources/profile.json /allowed/${allowed}; host method sources/profile.json /hosts/0; device sources/inventory.json /beds/0/devices/${device}.`);
 });
 
@@ -265,24 +299,40 @@ function blockSource(options: { schema?: unknown; table?: Record<string, unknown
   return { schema: options.schema ?? frozen.schema, schemaSha256: frozen.sha256, table: options.table ?? (BLOCKS as unknown as Record<string, unknown>), example: options.example ?? (() => null) };
 }
 
-test('a block kind lists its required fields, then its optional ones, with the descriptions the frozen schema gives them', () => {
+test('a block kind says what it does and lists the fields it has in a draft, the required ones first, each with its note', () => {
   const answer = lookupBlock(blockSource(), 'CAPTURE_COMPARE');
   assert.equal(lines(answer)[0], `# Block kind CAPTURE_COMPARE: ${head}; tables/blocks-format.json marks it enabled.`);
-  const required = arm('CAPTURE_COMPARE').required as string[];
-  const optional = Object.keys(arm('CAPTURE_COMPARE').properties).filter((name) => !required.includes(name));
+  assert.equal(lines(answer)[1], `# ${NOTES.kinds.CAPTURE_COMPARE}`);
+  // What the program writes when it lowers the draft is not the writer's: the undo, the reference beside the locator, and the locator stands where the schema has the quote.
+  const written = new Set(['cleanup', 'expectation']), named = (name: string): string => (name === 'quote' ? 'locator' : name);
+  const required = (arm('CAPTURE_COMPARE').required as string[]).filter((name) => !written.has(name) && name !== 'quote');
+  const optional = Object.keys(arm('CAPTURE_COMPARE').properties).filter((name) => !written.has(name)).map(named).filter((name) => !required.includes(name));
   hasLine(answer, `# Required fields (${required.length}):`);
   hasLine(answer, `# Optional fields (${optional.length}):`);
   const names = lines(answer).filter((line) => /^#   [a-z_]+: /.test(line)).map((line) => /^#   ([a-z_]+): /.exec(line)![1]!);
   assert.deepEqual(names, [...required, ...optional]);
   hasLine(answer, '#   kind: const "CAPTURE_COMPARE"');
-  hasLine(answer, '#   left: string');
-  assert.ok(optional.length > 0);
-  for (const name of optional) {
-    const description = arm('CAPTURE_COMPARE').properties[name].description as string | undefined;
-    if (description !== undefined) assert.ok(lineWith(answer, `#   ${name}: `).endsWith(`. ${description}`), name);
-  }
-  hasLine(answer, '#   quote: object: required reference (string), text (string)');
+  const notes = NOTES.notes as Record<string, string>;
+  for (const name of [...required, ...optional]) if (notes[`blocks[].${name}`] !== undefined) assert.ok(lineWith(answer, `#   ${name}: `).endsWith(`. ${notes[`blocks[].${name}`]}.`), name);
+  assert.ok(notes['blocks[].left'] !== undefined && notes['blocks[].locator'] !== undefined);
   hasLine(answer, '# Extra fields disallowed (additionalProperties: false).');
+  // The members of the plan stand in their lowered form, and say so.
+  noLine(answer, '# These are the fields after check-plan.ts');
+  hasLine(lookupBlock(blockSource(), 'block_context'), '# These are the fields after check-plan.ts has lowered a draft. A plan-ir@1 draft has locator in place of quote, ${addr:<key>} in place of an address, and no cleanup field: the program writes the undo of device commands.');
+});
+
+test('a field of a draft is told with the notes of the field list and with the section it points to, and a name that is no field with those there are', () => {
+  const bindings = lookupField('address_bindings');
+  assert.equal(lines(bindings)[0], '# Field address_bindings of a draft (plan-ir@1); * = required.');
+  assert.match(bindings, /^    role\*: "dut_interface"/m);
+  assert.doesNotMatch(bindings, /^steps/m);
+  assert.match(lookupField('steps'), /^## Quote locator$/m, 'a step names its source by a locator');
+  assert.match(lookupField('nosuch'), /has no field "nosuch"\. At its top it has: schema, item, handling/);
+  // A field that stands inside another one is found by its own name, with what it holds.
+  const checks = lookupField('assertions');
+  assert.match(checks, /^# Field assertions of a draft \(plan-ir@1\) stands in blocks; \* = required\.$/m);
+  assert.ok(/^    literal: string/m.test(checks) && !/^    column: /m.test(checks), checks);
+  assert.match(lookupField('block_context.responders'), /^# Field responders of a draft \(plan-ir@1\) stands in block_context; \* = required\.\n  responders: array — One row for each block that runs a shell command/);
 });
 
 test('the values the block table closes a field to are told beside the kind that has the field', () => {
@@ -290,29 +340,32 @@ test('the values the block table closes a field to are told beside the kind that
   const observe = lookupBlock(blockSource(), 'OBSERVE_ASSERT');
   hasLine(observe, `# Closed values from tables/blocks-format.json: assertions.op: ${BLOCKS.assertion_ops.map((row) => row.op).join(', ')}.`);
   hasLine(lookupBlock(blockSource(), 'EXPECT_FROM'), `# Closed values from tables/blocks-format.json: op: ${BLOCKS.assertion_ops.map((row) => row.op).join(', ')}.`);
-  hasLine(observe, '#   assertions: array (1..64 items) of object: required id (string), output (string), op (string), literal (string), quote (object: required reference (string), text (string)), expectation (string); optional count (integer >=1), criterion (string)');
-  hasLine(observe, `#     assertions[].criterion: ${arm('OBSERVE_ASSERT').properties.assertions.items.properties.criterion.description}`);
+  hasLine(observe, '#   assertions: array (1..64 items) of object: required literal (string); optional op (string), count (integer >=1), min (integer >=0), max (integer >=0), rationale (string), locator (object)');
+  hasLine(observe, `#     assertions[].rationale: ${NOTES.notes['blocks[].assertions[].rationale']}.`);
   noLine(lookupBlock(blockSource(), 'CONFIG'), 'Closed values from tables/blocks-format.json');
 });
 
 test('a field with a table, a column or a selection is told by what it holds, closed values included', () => {
   const answer = lookupBlock(blockSource(), 'SELECT_CELL');
-  hasLine(answer, '#   table: object: required format (string, values delimited, key_value), separator (string), columns (integer >=1), header (boolean)');
-  const cell = arm('SELECT_CELL').properties;
-  assert.equal(cell.column.description, undefined);
-  assert.equal(cell.select.description, undefined);
-  hasLine(answer, '#   column: integer >=1');
-  hasLine(answer, '#   select: one of: (1) object: required row (integer >=1); (2) object: required where (array (min 1 items) of object: required column (integer >=1), value (string))');
+  const told = (name: 'table' | 'column' | 'select', shape: string): void => hasLine(answer, `#   ${name}: ${shape}. ${NOTES.notes[`blocks[].${name}`]}.`);
+  told('table', 'object: required format (string, values delimited, key_value, blanks), separator (string), columns (integer >=1), header (boolean)');
+  told('column', 'integer >=1');
+  told('select', 'one of: (1) object: required row (integer >=1); (2) object: required where (array (min 1 items) of object: required column (integer >=1), value (string))');
   hasLine(answer, '#   call: object: required object (string), method (string), args (string array), keywords (object with values of string | integer 0..9007199254740991)');
   assert.ok(lineWith(lookupBlock(blockSource(), 'CONFIG'), '#   author_step_refs: ').startsWith('#   author_step_refs: string array (1..32 items, each max 64 chars). '));
 });
 
 test('a block kind the table does not enable says what the table records of it, and that the Hub treats it as unknown, not refused', () => {
-  const answer = lookupBlock(blockSource(), 'OBSERVE_DIST');
-  assert.equal(lines(answer)[0], `# Block kind OBSERVE_DIST: ${head}; tables/blocks-format.json marks it disabled.`);
-  const row = BLOCKS.kinds.find((kind) => kind.kind === 'OBSERVE_DIST') as { missing: string; next_action: string };
-  hasLine(answer, `# Disabled reason: ${row.missing}; next: ${row.next_action}.`);
-  hasLine(answer, '# Using this kind yields unknown (not refusal) with named missing facts; use an enabled block kind to realize this expectation.');
+  const disabled = BLOCKS.kinds.filter((kind) => kind.enabled === false) as Array<{ kind: string; english: string }>;
+  assert.ok(disabled.length > 0);
+  for (const { kind, english } of disabled) {
+    const answer = lookupBlock(blockSource(), kind);
+    assert.equal(lines(answer)[0], `# Block kind ${kind}: ${head}; tables/blocks-format.json marks it disabled.`);
+    hasLine(answer, `# Disabled reason: ${english}.`);
+    hasLine(answer, '# Using this kind yields unknown (not refusal) with named missing facts; use an enabled block kind to realize this expectation.');
+    // A writer reads the whole answer, and the Chinese words of the table are for the people who read the Hub.
+    assertEnglish(answer, kind);
+  }
 });
 
 test('a kind that the frozen schema has and the table does not, or the reverse, is said and not guessed', () => {
@@ -325,18 +378,18 @@ test('a kind that the frozen schema has and the table does not, or the reverse, 
   assert.ok(!answer.includes('Required fields'));
 });
 
-test('an example is shown when the pack has one, as the one line of the block, and the lookup says where it stands and that it is made up', () => {
-  const block = { kind: 'CONFIG', id: 'configure', call: { object: 'x', method: 'y', args: ['a'], keywords: {} } };
-  const answer = lookupBlock(blockSource({ example: (kind) => (kind === 'CONFIG' ? { file: 'samples/positive/typed-block-CONFIG.json', index: 3, count: 4, block } : null) }), 'CONFIG');
-  hasLine(answer, "# Example (synthetic sample samples/positive/typed-block-CONFIG.json block 3/4; objects, commands, and refs are synthetic—follow field structure only, don't copy values):");
-  hasLine(answer, JSON.stringify(block));
+test('a block is shown in a whole draft, without what the program writes, and the lookup says that all in it is made up', () => {
+  const call = { object: 'x', method: 'y', args: ['a'], keywords: {} }, block = { kind: 'CONFIG', id: 'configure', call };
+  const checked = { kind: 'OBSERVE_ASSERT', id: 'ask', call, assertions: [{ id: 'ask_1', output: 'ask', op: 'found', literal: 'up', quote: { reference: 'r', text: 't' }, expectation: 'r', criterion: 'c1' }] };
+  const data = { bucket: 'b', blocks: [block, checked, { ...block, id: 'undo', cleanup: true }], steps: [], expects: [], block_context: { preconditions: [], causal_links: [{ from: 'configure', to: 'ask', quote: { reference: 'r', text: 't' } }], responders: [] }, criteria: [], obligations: [] };
+  const answer = lookupBlock(blockSource({ example: (kind) => (kind === 'CONFIG' ? { file: 'samples/positive/typed-block-CONFIG.json', data } : null) }), 'CONFIG'), [, shown] = answer.split('# A whole draft with it, for the form alone; its objects, commands and references are made up:\n');
+  const draft = JSON.parse(shown!) as Record<string, unknown>;
+  assert.deepEqual(draft, { schema: 'plan-ir@1', item: '<id of the case>', handling: 'handled', text: '<one Chinese sentence>', blocks: [{ ...block, author_step_refs: ['a1'] }, { ...checked, assertions: [{ op: 'found', literal: 'up', rationale: '<one Chinese sentence>', locator: { atom_id: 'a2' } }] }],
+    block_context: { preconditions: [], causal_links: [{ from: 'configure', to: 'ask', locator: { reference: '<tree: reference of the manual>' } }], responders: [] } });
+  assert.deepEqual(draftProblems(draft), [], 'a draft of this form is taken');
   hasLine(lookupBlock(blockSource(), 'CONFIG'), '# No synthetic example for this block kind in the pack.');
-  const big = { kind: 'CONFIG', id: 'x', call: { args: ['z'.repeat(CONTRACT_BOUNDS.exampleChars)] } };
-  const long = lookupBlock(blockSource({ example: () => ({ file: 'samples/positive/typed-block-CONFIG.json', index: 1, count: 1, block: big }) }), 'CONFIG');
-  const clipped = lines(long).find((line) => line.startsWith('{"kind":"CONFIG"'))!;
-  assert.equal(clipped.length, CONTRACT_BOUNDS.exampleChars);
-  assert.ok(clipped.endsWith('…'));
-  assert.match(lines(long).at(-2)!, new RegExp(`^# Truncated: example: ${JSON.stringify(big).length} chars, showing ${CONTRACT_BOUNDS.exampleChars}\\.$`));
+  const long = lookupBlock(blockSource({ example: () => ({ file: 'samples/positive/typed-block-CONFIG.json', data: { blocks: [{ ...block, call: { ...call, args: ['z'.repeat(CONTRACT_BOUNDS.exampleChars)] } }] } }) }), 'CONFIG');
+  assert.match(lines(long).at(-2)!, new RegExp(`^# Truncated: example: \\d+ chars, showing ${CONTRACT_BOUNDS.exampleChars}\\.$`));
 });
 
 test('a block kind that is not there is an answer: the kinds and members that start the same, or all of them with whether the table enables them', () => {
@@ -351,7 +404,7 @@ test('a block kind that is not there is an answer: the kinds and members that st
   const listed = lineWith(all, 'All block kinds (13)');
   for (const row of BLOCKS.kinds) assert.ok(listed.includes(row.enabled ? row.kind : `${row.kind} (disabled)`), row.kind);
   assert.ok(listed.includes('OBSERVE_DIST (disabled)') && !listed.includes('CONFIG (disabled)'));
-  hasLine(all, '# All plan members (11): bucket, steps, expects, replacements, command_identities, block_context, criteria, obligations, recomposition, fidelity, execution_requirements.');
+  hasLine(all, '# All plan members (12): bucket, steps, expects, replacements, command_identities, block_context, criteria, obligations, recomposition, fidelity, execution_requirements, scripts.');
   hasLine(all, "# Next: run --block '<block kind or plan member>' to inspect its required and optional fields.");
   assert.match(lookupBlock(blockSource(), 'blocks'), /^# blocks not found in frozen plan schema\./m, 'the array of blocks is the kinds, not a member');
 });
@@ -384,8 +437,29 @@ test('a plan member lists the fields of what it holds as a kind does, and the cl
     noLine(answer, '# Limits:');
     noLine(answer, '# Truncated:');
     assert.equal(answer, lookupBlock(blockSource(), member), member);
-    noLine(answer, '# Example (synthetic sample');
+    noLine(answer, '# Example, for the fields alone');
     noLine(answer, '# No synthetic example for this block kind');
+  }
+});
+
+test('what the look-up says an executor carries out is what the self-check takes of it', () => {
+  const env = blockFixture(), base = env.contractDoc as Record<string, any>, capture = { kind: 'CAPTURE', id: 'kept', call: blockCall(), register: 'kept' };
+  const taken = (contractDoc: Record<string, any>, blocks: Array<Record<string, any>>): boolean => {
+    const contract = parseRuntimeContract(signTypedRuntime(contractDoc)), read = readSlots(blockPlan([capture, ...blocks]));
+    assert.ok(contract.ok, JSON.stringify(contract));
+    return read.ok && blockRuntimeGaps(contract.contract, env.profile, read.slots, env.catalog).length === 0;
+  };
+  const observed = (op: string) => [{ kind: 'OBSERVE_ASSERT', id: 'observe', call: blockCall(), assertions: [blockAssertion('a', 'observe', op)] }];
+  const expected = (op: string) => [{ kind: 'EXPECT_FROM', id: 'observe', call: blockCall(), expected_from: 'kept', output: 'observe', op, quote: blockQuote(), expectation: EXPECTED_REF, ...(op === 'found_times' ? { count: 2 } : {}) }];
+  const compared = (relation: string) => [{ kind: 'CAPTURE', id: 'second', call: blockCall(), register: 'second' }, { kind: 'CAPTURE_COMPARE', id: 'comparison', left: 'kept', right: 'second', output: 'second', relation, quote: blockQuote(), expectation: EXPECTED_REF }];
+  const model = base.runtime.block_model, without = (field: string) => ({ ...model, [field]: undefined });
+  const models: Array<Record<string, any>> = [model, without('checkpoint_expected_register'), without('checkpoint_result_register'), without('differs'), { ...model, differs: { ...model.differs, matching: 'escaped_literal' } },
+    { ...model, operators: model.operators.filter((row: { expected: string }) => row.expected === 'literal') }, { ...model, operators: [...model.operators, model.operators[0]] }, { ...model, operators: [...model.operators, { op: 'not_found', expected: 'register', object: 'check', method: 'not_found', matching: 'literal' }] }];
+  for (const [n, one] of models.entries()) for (const counts of [true, false]) {
+    const contractDoc = { ...base, runtime: { ...base.runtime, found_times_supported: counts, block_model: JSON.parse(JSON.stringify(one)) } }, said = blockChecks(contractDoc.runtime.block_model, counts, env.profile.allowed), ops = BLOCKS.assertion_ops.map((row) => row.op), at = `model ${n}, counts ${counts}`;
+    assert.deepEqual(said.literal.map((row) => row.op), ops.filter((op) => taken(contractDoc, observed(op))), at);
+    assert.deepEqual(said.kept.map((row) => row.op), ops.filter((op) => taken(contractDoc, expected(op))), at);
+    assert.deepEqual(said.relations, BLOCKS.relations.filter((relation) => taken(contractDoc, compared(relation))), at);
   }
 });
 
@@ -401,4 +475,43 @@ test('every untruncated block answer omits the truncation footer and is the same
     noLine(answer, '# Truncated:');
     assert.equal(answer, lookupBlock(blockSource(), kind), kind);
   }
+});
+
+test('a lookup of a block says what the executor of the run can carry out, and says nothing of it where the run declares nothing', () => {
+  const runs = (op: string, expected: string, matching: string) => ({ op, expected, matching, object: 'check', method: op }), operators = [runs('found', 'literal', 'escaped_literal'), runs('abs_found', 'literal', 'literal'), runs('abs_found', 'register', 'literal')];
+  const allowed = ['found', 'not_found', 'abs_found', 'found_times', 'differs'].map((method) => ({ object: 'check', method })), differs = (matching: string) => ({ object: 'check', method: 'differs', matching });
+  const model = (over: Record<string, unknown> = {}) => ({ ...blockSource(), runtime: { block_model: { operators, differs: differs('escaped_literal'), capture_registers: true, checkpoint_expected_register: true, checkpoint_result_register: true, ...over }, enabled: true, found_times: false, allowed } });
+  const compare = lookupBlock(model(), 'CAPTURE_COMPARE');
+  assert.match(compare, /# Executor of this run: relation runs for same; not available: differs\. A plan that uses one of those is refused/);
+  assert.match(lookupBlock(model({ differs: differs('exact_text') }), 'CAPTURE_COMPARE'), /relation runs for same, differs\./);
+  assert.match(lookupBlock(model(), 'OBSERVE_ASSERT'), /op with a literal runs for found \([^)]*\), abs_found \([^)]*\), number_before, number_after; not available: not_found, found_times, equals\./);
+  // A run that an earlier version of the pack opened froze a schema without a place for the range of a number.
+  const earlier = structuredClone(model().schema) as any, places = earlier.properties.plan.items.properties.data.properties.blocks.items.anyOf.find((one: any) => one.properties.kind.const === 'OBSERVE_ASSERT').properties.assertions.items.properties;
+  delete places.min; delete places.max;
+  assert.match(lookupBlock({ ...model(), schema: earlier }, 'OBSERVE_ASSERT'), /op with a literal runs for found \([^)]*\), abs_found \([^)]*\); not available: not_found, found_times, number_before, number_after, equals\./);
+  // The check of a count: that it runs, what the count is and what it is compared with stand in one answer.
+  const counting = model({ operators: [...operators, runs('found_times', 'literal', 'escaped_literal')] });
+  const counted = lookupBlock({ ...counting, runtime: { ...counting.runtime, found_times: true } }, 'OBSERVE_ASSERT');
+  assert.match(counted, /op with a literal runs for found \([^)]*\), abs_found \([^)]*\), found_times \([^)]*\), number_before, number_after; not available: not_found, equals\./);
+  assert.match(lineWith(counted, '#     assertions[].count: '), /found_times: how often the text stands in the whole output, .*The echo of a device or shell command at the beginning of the output counts too/);
+  // An EXPECT_FROM with found is read as abs_found, so both run or neither.
+  assert.match(lookupBlock(model(), 'EXPECT_FROM'), /op with a captured value runs for found \([^)]*\), abs_found \([^)]*\); not available: not_found, found_times, number_before, number_after, equals\./);
+  // The contract of 2026-12-23 maps abs_found for a kept value and does not say that a check takes one: the look-up told writers that it runs, and the self-check refuses it.
+  assert.match(lookupBlock(model({ checkpoint_expected_register: undefined }), 'EXPECT_FROM'), /# Executor of this run: EXPECT_FROM is not available\. A plan that uses it is refused\./);
+  for (const flag of ['checkpoint_expected_register', 'checkpoint_result_register']) assert.match(lookupBlock(model({ [flag]: false }), 'CAPTURE_COMPARE'), /# Executor of this run: CAPTURE_COMPARE is not available\. A plan that uses it is refused\./);
+  // A method that the profile of the run does not open is not carried out, whatever the contract says of it.
+  const narrow = model({ differs: differs('exact_text') });
+  assert.match(lookupBlock({ ...narrow, runtime: { ...narrow.runtime, allowed: allowed.filter((call) => call.method !== 'abs_found') } }, 'CAPTURE_COMPARE'), /relation runs for differs; not available: same\./);
+  const declared = [...operators, runs('not_found', 'literal', 'escaped_literal')];
+  const words = 'the words are looked for as they stand, and a run of blanks matches any run of blanks', exact = 'the text is looked for character for character';
+  assert.ok(lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT').includes(`op with a literal runs for found (${words}), not_found (${words}), abs_found (${exact}), number_before, number_after; not available: found_times, equals.`), lookupBlock(model({ operators: declared }), 'OBSERVE_ASSERT'));
+  assert.ok(lookupBlock(model({ operators: declared }), 'EXPECT_FROM').includes(`op with a captured value runs for found (${exact}), abs_found (${exact});`));
+  // How an executor cuts a table stands in its contract. One that lists nothing cuts at a separator only, and a run that an earlier version of the pack opened has no blanks to choose.
+  const cut = (over: Record<string, unknown>, schema: unknown = model().schema): string => lineWith(lookupBlock({ ...model({ cell_methods: [{ object: 'dut0', method: 'table_cell' }], cell_inputs: true, ...over }), schema }, 'SELECT_CELL'), '# Executor of this run: cell selection');
+  const whole = '# Executor of this run: cell selection runs with dut0.table_cell; a single cell as the input of a later command runs.', two = structuredClone(model().schema) as any;
+  two.properties.plan.items.properties.data.properties.blocks.items.anyOf.find((one: any) => one.properties.kind.const === 'SELECT_CELL').properties.table.properties.format.enum = ['delimited', 'key_value'];
+  assert.deepEqual([cut({ cell_table_formats: ['delimited', 'key_value', 'blanks'] }), cut({}, two)], [whole, whole]);
+  for (const lists of [{}, { cell_table_formats: ['delimited', 'key_value'] }]) assert.equal(cut(lists), whole.replace('; a single', '; format blanks is not available; a single'));
+  assert.match(lookupBlock({ ...blockSource(), runtime: { block_model: null, enabled: false, found_times: false, allowed } }, 'CAPTURE'), /declares no blocks/);
+  assert.ok(!lookupBlock(blockSource(), 'CAPTURE_COMPARE').includes('Executor of this run'));
 });

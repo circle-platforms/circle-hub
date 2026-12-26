@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "command-tools",
-  "version": "1.2.3",
+  "version": "1.8.1",
   "kind": "skill",
   "title": "命令工具",
   "description": "按锁定命令树解答命令写法、检查语法与参数取值并推出撤销命令（含引用过滤与未命中如实披露），并供上层工作流内嵌命令检查模块；只读查证，不写命令",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "1da30976f5449c6f204632c754085951880e4d4cfe3c2ee1538691a6578d084f",
-      "size": 2371
+      "sha256": "a686bc5e16086ac7ec24479180a82d04d5cc484407d1a42c7f258a5c6b5c60fa",
+      "size": 2967
     },
     {
       "path": "functions/call-error.ts",
@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/cmd-lookup.ts",
-      "sha256": "634432ecc08389787b54358e52d201b128bf3718c2205149ea985bd2665ea5a0",
-      "size": 54725
+      "sha256": "6f3027143678d67653fd73d2b4506ee5fee5d93d46dc0bd1aaf0fa6199b0346a",
+      "size": 75314
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -28,63 +28,83 @@
     },
     {
       "path": "functions/modules/command-check/catalog-selection.ts",
-      "sha256": "36404dfbd5a989076de82d4faa1d8c02627a2ec0f0014a273a946edad1544e41",
-      "size": 7277
+      "sha256": "2e984c65333d80ce68d13219270a94c57d3e69952cf9b5007f35e8ea79183822",
+      "size": 7832
     },
     {
       "path": "functions/modules/command-check/command-policy.ts",
-      "sha256": "3dd1f375321165e5a9bd3d93fcd453b3e026a57ae9cb9462058c5a5cc880bd42",
-      "size": 15007
+      "sha256": "5bc42e7c88542ecc8fb8d8b17bc82298e0fe68af3e3ff6c439cdbdcf8a782080",
+      "size": 17205
     },
     {
       "path": "functions/modules/command-check/grammar.ts",
-      "sha256": "a015fe1ba99b2206240c0eaf82ae8e239324c69f19cc8641518f419044f77f27",
-      "size": 19927
+      "sha256": "db24d396ac6d9c9e1d07f7e63f528466cffcb7bedf09d958f4e185bacf596842",
+      "size": 24865
     },
     {
       "path": "functions/modules/command-check/knowledge-text.ts",
-      "sha256": "e57bf4922f4289e26e9701bb55e01e3c5cdb32ae5ee39d23d5e921d4921a71dd",
-      "size": 5668
+      "sha256": "b87cd428cb82dc648f054b79737a5883b7381ba2c9be08ce98a77addca484aed",
+      "size": 6030
+    },
+    {
+      "path": "functions/modules/command-check/manual-headings.ts",
+      "sha256": "012b6d072a06eaa1e8889e10f9e76b0a582249d5016b086a7974f82c84a06ec4",
+      "size": 15188
+    },
+    {
+      "path": "functions/modules/command-check/unread-line.ts",
+      "sha256": "0f748507ee201cb574c76923087082a956c3389d569c0622d1977d42822b5221",
+      "size": 4537
     },
     {
       "path": "functions/modules/command-check/value-domain.ts",
-      "sha256": "33a1f62cc86addc36d27df6f43b89f60d53750e5c86a1304a17a4cefd61b6f38",
-      "size": 20474
+      "sha256": "2cba63f869ecb4954e2615c5d4bca4c5a93c2a2059acd1fb1ce878d71c43d194",
+      "size": 22082
+    },
+    {
+      "path": "functions/modules/plan-lowering/host-file.ts",
+      "sha256": "f2e0555bfacc8b3d8dd2be95b6441403d80766fb6ccf12366dbed107bb35f33e",
+      "size": 4001
+    },
+    {
+      "path": "functions/modules/plan-lowering/host-script.ts",
+      "sha256": "ac1bb86ec6fafd9ede18a44ec6af756fa58ccbe225bf57ecde742681e06fb499",
+      "size": 6631
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "1c041193fd9819287ca6e4f20a8ab27507b205bc9842a38b3b5e53aff0d66596",
-      "size": 61116
+      "sha256": "ab1d22fc7ff639f5a45c416bfcdbb0973edb8cf7d84e736c16761a08f0a99f7c",
+      "size": 100355
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",
-      "sha256": "c01fdb33369118abda42ad1b2d31d88b06715013d55ada7532c757cb3fab27f4",
-      "size": 8352
+      "sha256": "34b11be46b60823cd74de33b2f746e4714bca7eec8c88474a74cdd27e32a9381",
+      "size": 18528
     },
     {
       "path": "skill.json",
-      "sha256": "08acc399d8b7f6744daa124b5068fec7d4ea6064db0710e1bcf8634ff3fde5e6",
-      "size": 555
+      "sha256": "ed26ca6ff7af734b63b8a8ac252e2b2bd041ed1dfe0e03a678688ce63a277043",
+      "size": 576
     },
     {
       "path": "tables/command-qa.input.schema.json",
-      "sha256": "52d0199941861329c8b83994f509b57734be613f2e5529232c32a6dc840b1e5b",
-      "size": 1177
+      "sha256": "7ed9e897195fd193aa04cd8f63bb842eebd22ef18f10568448a66a503b36dddc",
+      "size": 1287
     },
     {
       "path": "tables/command-qa.output.schema.json",
-      "sha256": "cdb81f2ce244f5b2f754ac54275ab23bd4706443bbcc344a27265c985f31e9aa",
-      "size": 4500
+      "sha256": "de9bd48aa2dc0377c0d009e4374018c8017a6ddce3dc608325118d2f35bc5001",
+      "size": 4516
     },
     {
       "path": "tools/cmd-lookup.cli.json",
-      "sha256": "c8d232fdc60cdde7141bc8b6807df47f9c9c64a657136cd3b0298445601ab6d9",
-      "size": 2375
+      "sha256": "e5e2a49d146bbaefa1c92245995c9f4f6b4a44df0fa2a171601d5303abd57c34",
+      "size": 3127
     },
     {
       "path": "tools/cmd-lookup.ts",
-      "sha256": "654e6761451e3bc85eac4ba8f9adefc62e6963e564edbed90f5ced7c3c133fa0",
-      "size": 7584
+      "sha256": "0927e754018f8541c5bd62af8254231f323321223323733cee966c2f6d67a185",
+      "size": 9157
     }
   ]
 }

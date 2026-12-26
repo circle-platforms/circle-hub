@@ -1,40 +1,35 @@
 {
   "schema": "pack@1",
   "id": "case-fidelity",
-  "version": "1.1.1",
+  "version": "1.9.0",
   "kind": "skill",
   "title": "场景保真检查",
-  "description": "对照测试用例与自动化实现生成场景保真简报、渲染题面并检查独立盲审判断，不依赖任何具体工作流",
+  "description": "对照测试用例与自动化实现生成场景保真简报并检查独立审核的判断，不依赖任何具体工作流",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "e195aaa9187a6fed178f9ed6d49a72c0482f8475d6473e175bfd9dd3d0345cbd",
-      "size": 1213
+      "sha256": "2834d543c4092d334586d5b9b1aa967339ab3c26c7e79fd8140c169c35153539",
+      "size": 1306
     },
     {
       "path": "agents/fidelity-auditor.md",
-      "sha256": "f7d5f62142de3deab7cba1e13348ee62c4baa12a7057b442301048262098c29f",
-      "size": 3721
+      "sha256": "ff88af9fd1a95652701eea37a8d09cfb7972c959379f45d533fcbff56f3b710a",
+      "size": 856
     },
     {
       "path": "functions/modules/fidelity-audit/agent.ts",
-      "sha256": "0ec4ec7d08d17d9b4d0676851897e474781531a6c2aa728d2f9d632a99da67d4",
-      "size": 4672
+      "sha256": "e3caf6416bf3adfb2af906eae29d39cce35b8789f8bfcea53359092c150086a1",
+      "size": 1737
     },
     {
       "path": "functions/modules/fidelity-audit/core.ts",
-      "sha256": "498255e0ab2718871cd2455dde02ea2686b08e3d2e4f7b7032689b7bbaa094fe",
-      "size": 49248
+      "sha256": "86fdd035bf453c0edea4e639c80e10b42ece560145b2b5be8a987c4ace6b6dd3",
+      "size": 109431
     },
     {
       "path": "functions/modules/fidelity-audit/index.ts",
-      "sha256": "e82dc4b47df22ebf2a994be00edf9a6a6fba3785ec529fecd3937d2df26395c4",
-      "size": 117
-    },
-    {
-      "path": "functions/modules/fidelity-audit/render.ts",
-      "sha256": "ef6ff55a015812a7f207bbfc659f2e9260033c168cff32d918c6d47e692d14e9",
-      "size": 11067
+      "sha256": "32341503b631790257a3ffaf49f0e992b4ba81870d18cbd1a89da789726e84ff",
+      "size": 88
     },
     {
       "path": "functions/modules/fidelity-audit/vocabulary.ts",
@@ -43,8 +38,8 @@
     },
     {
       "path": "skill.json",
-      "sha256": "cb0f240335cb4878f860534ddce8c48e5afd9ed5a72d8514082ab1adbd6f8c0d",
-      "size": 341
+      "sha256": "99f124a678e1265d1173c337cdcf7cf28100cce811d6d0e95653e8d224080f36",
+      "size": 293
     },
     {
       "path": "tables/fidelity-brief.input.schema.json",
@@ -53,12 +48,12 @@
     },
     {
       "path": "tables/fidelity-brief.output.schema.json",
-      "sha256": "0b29f76cd152cd4df46bff8fbccb9c07b5252c19ca9185d0f245633795fb7563",
-      "size": 1606
+      "sha256": "df9cbb5027ae12f052492921030d177cd460da5f585066be94ce20f9667da566",
+      "size": 4320
     },
     {
       "path": "tables/fidelity-verdict.schema.json",
-      "sha256": "87f3d2fd58d5d49468741669b1710f2d449060a4f3e7b7e8260f70303225dd0c",
+      "sha256": "f18067610ea0941a4556c099f8a2bbdca9c383407ae380cd0b503313789f4bb5",
       "size": 1155
     },
     {
@@ -68,8 +63,8 @@
     },
     {
       "path": "tools/fidelity-audit.ts",
-      "sha256": "74ae4fe1af5c2bb694890a26702f43219722d3e8f294b0657901e4bae271aad4",
-      "size": 5701
+      "sha256": "7b24c1e28c716a6127c7b26177cd48579d2da4c6d70af703605c15c6bc8902e8",
+      "size": 5726
     }
   ]
 }

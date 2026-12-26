@@ -1,14 +1,14 @@
 import {quoteMatches} from './quote.ts';
 import {ENTRY_HEADING,nodeLines,type EntryText} from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import type {LockedTree} from './generated/skills/command-tools/command-check/catalog-selection.ts';
-import {LISTED_LIMIT,PLAN_DATA,refusalText} from './refusal-form.ts';
+import {LISTED_LIMIT,PLAN_DATA,refusalEnglish} from './refusal-form.ts';
 import {isRecord,type Outcome} from './text.ts';
+import {branchNotesOf} from './branch-notes.ts';
 import type {QuotePlace} from './subject.ts';
 import type {FragmentRead} from '../../../../contracts/generated/vocabulary.ts';
 
 type Row={[key:string]:any};
 export const QUOTE_MISMATCH='QUOTE_MISMATCH';
-export const QUOTE_MISMATCH_WHEN='原文与引用对不上（T03 整份不受理之一）';
 const MAX_FRAGMENT_BYTES=1024*1024;
 
 const MAX_REFERENCE_LENGTH=8192;
@@ -74,7 +74,12 @@ export function frozenSourceTexts(run:Record<string,unknown>):Map<string,string>
    if(typeof node.text==='string')texts.set(node.reference,node.text);
    if(node.declaration!==undefined)texts.set(node.reference+'/@assertion',JSON.stringify(node.declaration));
   }
-  for(const atom of Array.isArray(fields.source_atoms)?fields.source_atoms:[])if(isRecord(atom)&&typeof atom.reference==='string'&&typeof atom.text==='string')texts.set(atom.reference,atom.text);
+  // A cell of the source may have several sentences, each an atom with the reference of the cell. What can be quoted there is all of them: with the last one alone every quote of another was refused.
+  // The one sentence of a cell is its text as the case has it: a cell may begin with a blank line that belongs to no sentence.
+  const cells=new Map<string,string[]>();
+  for(const atom of Array.isArray(fields.source_atoms)?fields.source_atoms:[])if(isRecord(atom)&&typeof atom.reference==='string'&&typeof atom.text==='string')cells.set(atom.reference,[...cells.get(atom.reference)??[],atom.text]);
+  for(const [reference,parts] of cells)if(parts.length===1||!texts.has(reference))texts.set(reference,parts.join(''));
+  for(const note of branchNotesOf(fields))texts.set(note.reference,note.text);
  }
  return texts;
 }
@@ -88,23 +93,23 @@ function read(reference:string,view:QuoteView):Read{
  if(reference.startsWith('entry:'))return {refusal:'entry_unaddressed'};
  if(!reference.startsWith('tree:')){
   const text=view.texts.get(reference);
-  return text!==undefined?{text}:{unread:'原件里这个片段（或这条记录）的原文不在冻结运行里，本地读不到'};
+  return text!==undefined?{text}:{unread:'the text of this fragment or record is not in the frozen run'};
  }
  const address=treeAddress(reference);
  if(address===null)return {refusal:'malformed'};
  const tree=view.tree;
- if(tree===undefined)return {unread:'缺本次冻结根的命令树 knowledge/nodes.jsonl'};
+ if(tree===undefined)return {unread:'knowledge/nodes.jsonl of the frozen root is missing'};
  // Another root than the one the run locked (its product-wide root, or the root of another run): the Hub reads such a reference at the same
  // path of the roots the run locked (B03 R[10]); this machine holds the tree of the versioned root only and does not judge it.
- if(address.root!==tree.root)return {unread:'这个引用写的不是下载目录里这棵树的根，本地不检查它，由 Hub 检查'};
+ if(address.root!==tree.root)return {unread:'the reference names another root than the downloaded tree'};
  const node=tree.nodes.get(address.path);
  if(node===undefined)return {refusal:'no_fragment'};
  const entries=node.entries as Row[];
  let text:string;
  if(address.entry!==null){
   const found=entries.find(row=>row.entry===address.entry);
-  if(found===undefined)return address.path==='/'?{unread:'根节点上未放置的条目不在下载里'}:{refusal:'no_fragment'};
-  if(typeof found.statement!=='string')return {unread:'下载里这个条目没有原文'};
+  if(found===undefined)return address.path==='/'?{unread:'an entry that no node holds is not in the download'}:{refusal:'no_fragment'};
+  if(typeof found.statement!=='string')return {unread:'the downloaded entry has no text'};
   text=found.statement;
  }else text=entries.length>0?entries.map(row=>String(row.statement)).join('\n\n'):(node.children as Row[]).map(child=>String(child.name)).join('\n');
  return Buffer.byteLength(text,'utf8')>MAX_FRAGMENT_BYTES?{refusal:'too_large'}:{text};
@@ -123,7 +128,7 @@ function spanOf(tree:LockedTree,node:Row,entry:Row):EntrySpan|null{
  }
  return null;
 }
-const named=(reference:string,span:EntrySpan|null):string=>span===null?reference:`${reference}（knowledge/${span.file} 第 ${span.from}${span.to>span.from?`-${span.to}`:''} 行）`;
+const named=(reference:string,span:EntrySpan|null):string=>span===null?reference:`${reference} (knowledge/${span.file} ${span.to>span.from?`lines ${span.from}-${span.to}`:`line ${span.from}`})`;
 const blank=(text:string):boolean=>!/[^\p{White_Space}]/u.test(text);
 
 interface Holders {total:number;names:string[]}
@@ -141,25 +146,25 @@ function holders(text:string,view:QuoteView,citedPath:string|null):Holders{
  return {total:names.length,names};
 }
 
-const quoted=(value:string):string=>{const characters=[...value];return `“${characters.length>80?`${characters.slice(0,80).join('')}…`:value}”`;};
-const hubWords=(detail:string):string=>`${QUOTE_MISMATCH_WHEN}：${detail}`;
+const quoted=(value:string):string=>{const characters=[...value];return `"${characters.length>80?`${characters.slice(0,80).join('')}…`:value}"`;};
+// The rule of the Hub core (quote@1) run on the machine of the writer: only the self-check of a plan calls it, so its messages are for a model. The Hub says the same in its own Chinese words.
 const REFUSAL_WORDS={
- malformed:()=>'引用写法不对，请使用 src:<摘要>、tree:<根>/<路径>@<条目> 或 rec:<记录>#/<字段>',
- entry_unaddressed:()=>'知识条目不能单独作根据（B01 R[5]），请改写为 tree:<根>/<路径>@<条目>',
- no_fragment:reference=>`引用 ${reference} 的片段不存在`,
- too_large:reference=>`引用 ${reference} 的片段超过大小上限，请改引更小的片段`,
-} as const satisfies Partial<Record<FragmentRead,(reference:string)=>string>>;
+ malformed:'the reference is not in one of the forms src:<digest>, tree:<root>/<path>@<entry> and rec:<record>#/<field>',
+ entry_unaddressed:'an entry: reference alone is no ground for a quote',
+ no_fragment:'the reference leads to no fragment',
+ too_large:'the fragment the reference leads to is over the size limit',
+} as const satisfies Partial<Record<FragmentRead,string>>;
 export type Refusal=keyof typeof REFUSAL_WORDS;
-const COPY_REFERENCE=`reference 照抄 knowledge/manual.txt 或 commands.txt 里条目标题行“${ENTRY_HEADING}”后面的那一串，不自己拼写，路径里的空格写成 %20`;
-const NOWHERE='这份下载里没有一处逐字含这句话（知识树的条目和冻结条目的原文都找过）；引文必须逐字取自冻结知识（knowledge/manual.txt、commands.txt）里的原文，照抄那一句，不改写、不拼接、不加省略号；这句话找不到出处，就换一句找得到的原文作引文';
+const COPY_REFERENCE=`copy the reference as it stands behind "${ENTRY_HEADING.trim()}" in the heading of the entry in knowledge/manual.txt or commands.txt, a blank in its path as %20`;
+const NOWHERE='copy the sentence word for word from the frozen knowledge (knowledge/manual.txt, commands.txt), not reworded, joined or shortened, or quote another one: as it is written here it stands nowhere in the download (the entries of the tree and the texts of the frozen items were searched)';
 function nextStep(kind:Refusal|'mismatch',text:string,held:Holders):string{
- const there=held.total===1?`这句原文在 ${held.names[0]}；把 reference 改成它`:held.total>1?`这句原文在上面允许的 ${held.total} 处；把 reference 改成其中一处（引用同一节点的排在前面）`:null;
+ const there=held.total===1?`the sentence stands at ${held.names[0]}; set reference to that`:held.total>1?`the sentence stands at the ${held.total} places allowed above; set reference to one of them (those of the node you cite come first)`:null;
  switch(kind){
-  case 'mismatch':return blank(text)?'引文不能为空或只有空白：逐字复制知识里的一句原文，不改写、不拼接':there??NOWHERE;
-  case 'malformed':return `${COPY_REFERENCE}；${there??NOWHERE}`;
-  case 'entry_unaddressed':return `entry: 引用不能单独作根据，写成 tree:<根>/<路径>@<条目>；${there??NOWHERE}`;
-  case 'no_fragment':return `这个引用在冻结知识里没有对应的片段；${there??NOWHERE}`;
-  case 'too_large':return `改引更小的片段；${there??NOWHERE}`;
+  case 'mismatch':return blank(text)?'copy one sentence of the knowledge word for word; a quote is not empty or blank':there??NOWHERE;
+  case 'malformed':return `${COPY_REFERENCE}; ${there??NOWHERE}`;
+  case 'entry_unaddressed':return `write it as tree:<root>/<path>@<entry>; ${there??NOWHERE}`;
+  case 'no_fragment':return there??NOWHERE;
+  case 'too_large':return `cite a smaller fragment; ${there??NOWHERE}`;
  }
 }
 
@@ -167,25 +172,26 @@ export interface QuoteVerdicts {outcomes:Outcome[];unread:Array<{place:string;re
 export function quoteVerdicts(item:string,places:readonly QuotePlace[],view:QuoteView):QuoteVerdicts{
  const outcomes:Outcome[]=[],unread:QuoteVerdicts['unread']=[],memo=new Map<string,Holders>();
  for(const {quote:{reference,text},place,frozen} of places){
-  if(frozen===true){unread.push({place,reference,why:'冻结条目自己声明的预期结果节点，不是计划写的，本地没有原件解析它',frozen:true});continue;}
+  if(frozen===true){unread.push({place,reference,why:'an expected result the frozen item declares itself, not written in the plan; its source is not here',frozen:true});continue;}
   const got=read(reference,view);
   if('unread' in got){unread.push({place,reference,why:got.unread});continue;}
   const base={grounds:[reference],tier:'blocking' as const,item};
   if('text' in got&&quoteMatches(got.text,text)){
-   outcomes.push({verdict:'pass',statement:`引文 ${quoted(text)} 与所引片段逐字一致`,...base,pointer:`/data${place}/text`,data:{quote:text,reference}});
+   outcomes.push({verdict:'pass',statement:`the cited fragment has the quote ${quoted(text)} word for word`,...base,pointer:`/data${place}/text`,data:{quote:text,reference}});
    continue;
   }
   const kind:Refusal|'mismatch'='refusal' in got?got.refusal:'mismatch';
   const cited=treeAddress(reference),citedPath=cited!==null&&cited.root===view.root?cited.path:null,key=`${citedPath??''}\0${text}`;
   let held=memo.get(key);if(held===undefined){held=holders(text,view,citedPath);memo.set(key,held);}
   const field=kind!=='mismatch'||held.total>0?'reference':'text';
-  const detail='refusal' in got?REFUSAL_WORDS[got.refusal](reference):blank(text)?'引文为空':`所引片段里没有 ${quoted(text)}`;
-  outcomes.push({verdict:'fail',code:QUOTE_MISMATCH,statement:refusalText({
-   what:hubWords(detail),place:`${PLAN_DATA}${place}/${field}`,
-   seen:'text' in got?`引用 ${reference} 读到的是 ${quoted(got.text)}`:`reference ${reference}`,
+  const english=refusalEnglish({
+   what:'refusal' in got?REFUSAL_WORDS[got.refusal]:blank(text)?'the quote is empty':`the quote ${quoted(text)} does not stand in the fragment it cites`,
+   place:`${PLAN_DATA}${place}/${field}`,...(field==='reference'?{seen:reference}:{}),
+   ...('text' in got?{also:[`The fragment ${field==='text'?`${reference} `:''}reads ${quoted(got.text)}`]}:{}),
    ...(held.total>1?{allowed:held.names}:{}),
    next:nextStep(kind,text,held),
-  }),...base,pointer:`/data${place}/${field}`,data:{quote:text,reference,why:kind}});
+  });
+  outcomes.push({verdict:'fail',code:QUOTE_MISMATCH,statement:english,...base,pointer:`/data${place}/${field}`,data:{quote:text,reference,why:kind,english}});
  }
  return {outcomes,unread};
 }

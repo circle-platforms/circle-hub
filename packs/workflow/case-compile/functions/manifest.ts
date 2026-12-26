@@ -3,6 +3,7 @@
 // document is shared); the parser here is this pack's own compact copy — pack functions may not import across packs
 // (see README, Needs). Any problem refuses the whole document, each with its pointer and fix.
 import FORMAT from '../tables/runtime-profile-format.json' with { type: 'json' };
+import { shownEnglish } from './refusal-form.ts';
 import { isRecord } from './text.ts';
 
 export const DEVICE_TYPES = FORMAT.manifest_device_types;
@@ -40,16 +41,21 @@ export interface ManifestService {
   port: number;
 }
 
+/** Addresses of one family in order, written "first address-last address". */
+export interface AddressRange { family: 'ipv4' | 'ipv6'; addresses: bigint[]; text: string }
+
 export interface ManifestBed {
   name: string;
   devices: ManifestDevice[];
   services: ManifestService[];
-  reserved: Array<{ family: 'ipv4' | 'ipv6'; addresses: bigint[]; text: string }>;
+  reserved: AddressRange[];
 }
 
+/** english says message to the model that writes a plan: its self-check shows what is wrong with the frozen inventory. fix is for the administrator alone. */
 export interface Problem {
   pointer: string;
   message: string;
+  english: string;
   fix: string;
 }
 
@@ -59,8 +65,8 @@ const LIMITS = { beds: 200, devices: 100, addressesPerFamily: 16, reserved: 4096
 const BED_NAME = /^[a-z0-9-]{1,64}$/;
 const DEVICE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
-function problem(pointer: string, message: string, fix: string): Problem {
-  return { pointer, message, fix };
+function problem(pointer: string, message: string, english: string, fix: string): Problem {
+  return { pointer, message, english, fix };
 }
 
 function parseV4(text: string): bigint | null {
@@ -150,28 +156,60 @@ export function addressKey(text: string): string | null {
   return v6 === null ? null : `ipv6:${v6.toString(16)}`;
 }
 
+/** An address as the devices print it (RFC 5952). */
+export const addressText = (family: 'ipv4' | 'ipv6', value: bigint): string => (family === 'ipv4' ? renderV4(value) : new URL(`http://[${renderV6(value)}]`).hostname.slice(1, -1));
+
+/** Addresses for a reader, short: those that follow one another stand as "first-last". */
+export function addressRanges(addresses: readonly string[]): string[] {
+  return (['ipv4', 'ipv6'] as const).flatMap((family) => {
+    const runs: Array<{ from: bigint; to: bigint }> = [];
+    for (const value of addresses.flatMap((text) => addressValue(family, text) ?? []).sort((a, b) => (a < b ? -1 : 1))) {
+      const last = runs.at(-1);
+      if (last && value === last.to + 1n) last.to = value;
+      else runs.push({ from: value, to: value });
+    }
+    return runs.map(({ from, to }) => (from === to ? addressText(family, from) : `${addressText(family, from)}-${addressText(family, to)}`));
+  });
+}
+
+/** Reads a range, or says what is wrong with one that the inventory reserves. The profile writes what it gives to the cases in the same form. */
+export function parseRange(item: unknown): AddressRange | Omit<Problem, 'pointer'> {
+  if (typeof item !== 'string' || !/^[^-\s]+-[^-\s]+$/.test(item)) return { message: `保留段 ${String(item)} 不是 "起始地址-结束地址"`, english: `the reserved range does not have the form first address-last address (got ${shownEnglish(item)})`, fix: '保留段写成 "起始地址-结束地址"' };
+  const [startText, endText] = item.split('-', 2) as [string, string], family = startText.includes(':') ? 'ipv6' : 'ipv4', start = addressValue(family, startText), end = addressValue(family, endText);
+  if (start === null || end === null) return { message: `保留段 ${item} 的地址不是合法的 ${family} 地址`, english: `an address of the reserved range ${shownEnglish(item)} is not a valid ${family} address`, fix: '保留段两端写同一地址族的地址' };
+  if (start > end) return { message: `保留段 ${item} 的起点大于终点`, english: `the reserved range ${item} begins after its end`, fix: '把保留段写成正序' };
+  if (end - start + 1n > BigInt(LIMITS.reserved)) return { message: `保留段 ${item} 超过 ${LIMITS.reserved} 个地址`, english: `the reserved range ${item} has more than ${LIMITS.reserved} addresses`, fix: '把保留段划小' };
+  return { family, addresses: Array.from({ length: Number(end - start) + 1 }, (_, n) => start + BigInt(n)), text: item };
+}
+
+/** Whether one subnet of these devices has every address of the range. */
+export const inOneSubnet = ({ family, addresses }: AddressRange, devices: readonly ManifestDevice[]): boolean => devices.some((device) => device[family].some((iface) => {
+  const network = mask(family, iface.prefix);
+  return [addresses[0]!, addresses.at(-1)!].every((value) => (value & network) === (iface.value & network));
+}));
+
 function parseDevice(raw: unknown, at: string, problems: Problem[]): ManifestDevice | null {
   if (!isRecord(raw)) {
-    problems.push(problem(at, '设备不是对象', '设备写成对象：name、type、ipv4、ipv6，按需 product、installed'));
+    problems.push(problem(at, '设备不是对象', 'the device is not an object', '设备写成对象：name、type、ipv4、ipv6，按需 product、installed'));
     return null;
   }
   if (typeof raw.name !== 'string' || !DEVICE_NAME.test(raw.name)) {
-    problems.push(problem(`${at}/name`, '设备名不对', '小写字母或数字开头，只用小写字母、数字、下划线和连字符，最多 64 个字符'));
+    problems.push(problem(`${at}/name`, '设备名不对', 'the name of the device is not valid', '小写字母或数字开头，只用小写字母、数字、下划线和连字符，最多 64 个字符'));
     return null;
   }
   if (typeof raw.type !== 'string' || !(DEVICE_TYPES as readonly string[]).includes(raw.type)) {
-    problems.push(problem(`${at}/type`, `设备 ${raw.name} 的类型 ${String(raw.type)} 不在 ${DEVICE_TYPES.join('、')} 里`, '按受支持的设备类型写'));
+    problems.push(problem(`${at}/type`, `设备 ${raw.name} 的类型 ${String(raw.type)} 不在 ${DEVICE_TYPES.join('、')} 里`, `the type of device ${raw.name} is not known (got ${shownEnglish(raw.type)}; allowed: ${DEVICE_TYPES.join(', ')})`, '按受支持的设备类型写'));
     return null;
   }
   let product: string | null = null;
   if (raw.product !== undefined && raw.product !== null) {
-    if (typeof raw.product !== 'string' || raw.product.length > 100) problems.push(problem(`${at}/product`, `设备 ${raw.name} 的 product 不是字符串或超过 100 个字符`, 'product 写成短字符串或不写'));
+    if (typeof raw.product !== 'string' || raw.product.length > 100) problems.push(problem(`${at}/product`, `设备 ${raw.name} 的 product 不是字符串或超过 100 个字符`, `the product of device ${raw.name} is not a string, or it is longer than 100 characters`, 'product 写成短字符串或不写'));
     else product = raw.product;
   }
   let installed: ManifestDevice['installed'] = null;
   if (raw.installed !== undefined && raw.installed !== null) {
     if (!isRecord(raw.installed) || typeof raw.installed.build !== 'string' || raw.installed.build === '' || raw.installed.build.length > 200) {
-      problems.push(problem(`${at}/installed`, `设备 ${raw.name} 的 installed 没有 build`, 'installed 写 {"build": "<构建名>", "base": "<基础构建>"}（base 可不写）'));
+      problems.push(problem(`${at}/installed`, `设备 ${raw.name} 的 installed 没有 build`, `installed of device ${raw.name} has no build`, 'installed 写 {"build": "<构建名>", "base": "<基础构建>"}（base 可不写）'));
     } else {
       installed = { build: raw.installed.build, base: typeof raw.installed.base === 'string' && raw.installed.base !== '' ? raw.installed.base : null };
     }
@@ -180,17 +218,17 @@ function parseDevice(raw: unknown, at: string, problems: Problem[]): ManifestDev
     const out: IfaceAddress[] = [];
     const list = raw[key];
     if (!Array.isArray(list)) {
-      problems.push(problem(`${at}/${key}`, `设备 ${raw.name} 没有 ${key} 数组`, `${key} 写接口地址数组（没有写 []），每项 "地址/前缀"`));
+      problems.push(problem(`${at}/${key}`, `设备 ${raw.name} 没有 ${key} 数组`, `device ${raw.name} has no array ${key}`, `${key} 写接口地址数组（没有写 []），每项 "地址/前缀"`));
       return out;
     }
-    if (list.length > LIMITS.addressesPerFamily) problems.push(problem(`${at}/${key}`, `设备 ${raw.name} 的 ${key} 超过 ${LIMITS.addressesPerFamily} 个`, '减少接口地址'));
+    if (list.length > LIMITS.addressesPerFamily) problems.push(problem(`${at}/${key}`, `设备 ${raw.name} 的 ${key} 超过 ${LIMITS.addressesPerFamily} 个`, `${key} of device ${raw.name} has more than ${LIMITS.addressesPerFamily} addresses`, '减少接口地址'));
     for (const [ai, item] of list.entries()) {
       if (typeof item !== 'string') {
-        problems.push(problem(`${at}/${key}/${ai}`, '接口地址不是字符串', '接口地址写成 "地址/前缀"'));
+        problems.push(problem(`${at}/${key}/${ai}`, '接口地址不是字符串', 'the interface address is not a string', '接口地址写成 "地址/前缀"'));
         continue;
       }
       const parsed = parseInterface(key, item);
-      if (parsed === null) problems.push(problem(`${at}/${key}/${ai}`, `接口地址 ${item} 不是合法的 ${key} "地址/前缀"`, '写成如 192.0.2.10/26 或 2001:db8:1::10/64'));
+      if (parsed === null) problems.push(problem(`${at}/${key}/${ai}`, `接口地址 ${item} 不是合法的 ${key} "地址/前缀"`, `the interface address is not a valid ${key} address with its prefix (got ${shownEnglish(item)})`, '写成如 192.0.2.10/26 或 2001:db8:1::10/64'));
       else out.push(parsed);
     }
     return out;
@@ -201,65 +239,65 @@ function parseDevice(raw: unknown, at: string, problems: Problem[]): ManifestDev
 /** Parses a test-bed-manifest@1 value; never throws. */
 export function parseManifest(input: unknown): ParsedManifest {
   const problems: Problem[] = [];
-  if (!isRecord(input)) return { ok: false, problems: [problem('', '清单不是对象', '按 test-bed-manifest@1 的形状写')] };
-  if (input.schema !== 'test-bed-manifest@1') problems.push(problem('/schema', 'schema 不是 test-bed-manifest@1', 'schema 写 test-bed-manifest@1'));
-  if (!Array.isArray(input.beds) || input.beds.length === 0) problems.push(problem('/beds', '清单没有测试环境数组', 'beds 写测试环境的非空数组'));
-  if (Array.isArray(input.beds) && input.beds.length > LIMITS.beds) problems.push(problem('/beds', `测试环境超过 ${LIMITS.beds} 个`, '减少测试环境'));
+  if (!isRecord(input)) return { ok: false, problems: [problem('', '清单不是对象', 'the inventory is not an object', '按 test-bed-manifest@1 的形状写')] };
+  if (input.schema !== 'test-bed-manifest@1') problems.push(problem('/schema', 'schema 不是 test-bed-manifest@1', 'this is not test-bed-manifest@1', 'schema 写 test-bed-manifest@1'));
+  if (!Array.isArray(input.beds) || input.beds.length === 0) problems.push(problem('/beds', '清单没有测试环境数组', 'the inventory has no array of test environments', 'beds 写测试环境的非空数组'));
+  if (Array.isArray(input.beds) && input.beds.length > LIMITS.beds) problems.push(problem('/beds', `测试环境超过 ${LIMITS.beds} 个`, `there are more than ${LIMITS.beds} test environments`, '减少测试环境'));
   const beds: ManifestBed[] = [];
   const bedNames = new Set<string>();
   for (const [bi, rawBed] of (Array.isArray(input.beds) ? input.beds : []).entries()) {
     const at = `/beds/${bi}`;
     if (!isRecord(rawBed) || typeof rawBed.name !== 'string' || !BED_NAME.test(rawBed.name)) {
-      problems.push(problem(`${at}/name`, '测试环境名不对', '测试环境名只用小写字母、数字和连字符，最多 64 个字符'));
+      problems.push(problem(`${at}/name`, '测试环境名不对', 'the name of the test environment is not valid', '测试环境名只用小写字母、数字和连字符，最多 64 个字符'));
       continue;
     }
-    if (bedNames.has(rawBed.name)) problems.push(problem(at, `测试环境 ${rawBed.name} 重复`, '测试环境名不能重复'));
+    if (bedNames.has(rawBed.name)) problems.push(problem(at, `测试环境 ${rawBed.name} 重复`, `the test environment ${rawBed.name} stands twice`, '测试环境名不能重复'));
     bedNames.add(rawBed.name);
     const devices: ManifestDevice[] = [];
-    if (!Array.isArray(rawBed.devices)) problems.push(problem(`${at}/devices`, `测试环境 ${rawBed.name} 没有设备数组`, 'devices 写设备数组'));
+    if (!Array.isArray(rawBed.devices)) problems.push(problem(`${at}/devices`, `测试环境 ${rawBed.name} 没有设备数组`, `the test environment ${rawBed.name} has no array of devices`, 'devices 写设备数组'));
     else {
-      if (rawBed.devices.length > LIMITS.devices) problems.push(problem(`${at}/devices`, `测试环境 ${rawBed.name} 的设备超过 ${LIMITS.devices} 台`, '减少设备'));
+      if (rawBed.devices.length > LIMITS.devices) problems.push(problem(`${at}/devices`, `测试环境 ${rawBed.name} 的设备超过 ${LIMITS.devices} 台`, `the test environment ${rawBed.name} has more than ${LIMITS.devices} devices`, '减少设备'));
       const deviceNames = new Set<string>();
       const addressOwners = new Map<string, string>();
       rawBed.devices.forEach((rawDevice, di) => {
         const device = parseDevice(rawDevice, `${at}/devices/${di}`, problems);
         if (device === null) return;
-        if (deviceNames.has(device.name)) problems.push(problem(`${at}/devices/${di}`, `设备 ${device.name} 重复`, '同一测试环境内设备名不能重复'));
+        if (deviceNames.has(device.name)) problems.push(problem(`${at}/devices/${di}`, `设备 ${device.name} 重复`, `device ${device.name} stands twice`, '同一测试环境内设备名不能重复'));
         deviceNames.add(device.name);
         for (const iface of [...device.ipv4, ...device.ipv6]) {
           const key = `${iface.family}:${iface.value.toString(16)}`;
           const held = addressOwners.get(key);
-          if (held !== undefined) problems.push(problem(`${at}/devices/${di}`, `地址 ${iface.address} 同时属于 ${held} 和 ${device.name}`, '同一测试环境内一个地址只能属于一台设备'));
+          if (held !== undefined) problems.push(problem(`${at}/devices/${di}`, `地址 ${iface.address} 同时属于 ${held} 和 ${device.name}`, `the address ${iface.address} belongs to both ${held} and ${device.name}`, '同一测试环境内一个地址只能属于一台设备'));
           else addressOwners.set(key, device.name);
         }
         devices.push(device);
       });
     }
     const services: ManifestService[] = [];
-    if (rawBed.services === undefined) problems.push(problem(`${at}/services`, '缺少 services 数组', '没有服务也要写 services: []'));
+    if (rawBed.services === undefined) problems.push(problem(`${at}/services`, '缺少 services 数组', 'the array services is missing', '没有服务也要写 services: []'));
     if (rawBed.services !== undefined) {
-      if (!Array.isArray(rawBed.services)) problems.push(problem(`${at}/services`, `测试环境 ${rawBed.name} 的 services 不是数组`, 'services 写 {host, ip, proto, port} 的数组'));
+      if (!Array.isArray(rawBed.services)) problems.push(problem(`${at}/services`, `测试环境 ${rawBed.name} 的 services 不是数组`, `services of the test environment ${rawBed.name} is not an array`, 'services 写 {host, ip, proto, port} 的数组'));
       else {
         for (const [si, rawService] of rawBed.services.entries()) {
           const sat = `${at}/services/${si}`;
           if (!isRecord(rawService) || typeof rawService.host !== 'string' || typeof rawService.ip !== 'string') {
-            problems.push(problem(sat, '服务不是 {host, ip, proto, port}', '服务写成 {"host": "<设备名>", "ip": "<地址>", "proto": "tcp", "port": 80}'));
+            problems.push(problem(sat, '服务不是 {host, ip, proto, port}', 'the service does not have the form {host, ip, proto, port}', '服务写成 {"host": "<设备名>", "ip": "<地址>", "proto": "tcp", "port": 80}'));
             continue;
           }
           const host = devices.find((device) => device.name === rawService.host);
-          if (host === undefined) problems.push(problem(`${sat}/host`, `服务的主机 ${rawService.host} 不是这测试环境的设备`, 'host 写这测试环境 devices 里的设备名'));
+          if (host === undefined) problems.push(problem(`${sat}/host`, `服务的主机 ${rawService.host} 不是这测试环境的设备`, `the host of the service is not a device of this test environment (got ${shownEnglish(rawService.host)})`, 'host 写这测试环境 devices 里的设备名'));
           const onHost = host !== undefined && [...host.ipv4, ...host.ipv6].some((iface) => addressKey(iface.address) === addressKey(rawService.ip as string));
-          if (host !== undefined && !onHost) problems.push(problem(`${sat}/ip`, `服务的地址 ${rawService.ip} 不是 ${rawService.host} 的接口地址`, 'ip 写该设备的接口地址（不带前缀）'));
+          if (host !== undefined && !onHost) problems.push(problem(`${sat}/ip`, `服务的地址 ${rawService.ip} 不是 ${rawService.host} 的接口地址`, `the ip of the service is not an interface address of ${host.name} (got ${shownEnglish(rawService.ip)})`, 'ip 写该设备的接口地址（不带前缀）'));
           const proto = rawService.proto === 'udp' || rawService.proto === 'tcp' || rawService.proto === 'local' ? rawService.proto : null;
-          if (proto === null) problems.push(problem(`${sat}/proto`, `服务的协议 ${String(rawService.proto)} 不是 tcp、udp 或 local`, '网络服务用 tcp 或 udp，设备本机文件用 local'));
+          if (proto === null) problems.push(problem(`${sat}/proto`, `服务的协议 ${String(rawService.proto)} 不是 tcp、udp 或 local`, `the proto of the service is not tcp, udp or local (got ${shownEnglish(rawService.proto)})`, '网络服务用 tcp 或 udp，设备本机文件用 local'));
           const local = proto === 'local';
           if (local !== (rawService.application === 'file') || (local && (rawService.port !== 0 || rawService.auth_ref !== undefined ||
               !isRecord(rawService.file) || typeof rawService.file.path !== 'string' || !/^\/[^/]/.test(rawService.file.path)))) {
-            problems.push(problem(sat, '设备本机文件的声明无效', '应用填 file，协议填 local，端口填 0，使用绝对路径且不设网络认证引用'));
+            problems.push(problem(sat, '设备本机文件的声明无效', 'the declaration of a file on the device itself is not valid', '应用填 file，协议填 local，端口填 0，使用绝对路径且不设网络认证引用'));
             continue;
           }
           const port = local ? 0 : typeof rawService.port === 'number' && Number.isInteger(rawService.port) && rawService.port >= 1 && rawService.port <= 65535 ? rawService.port : null;
-          if (port === null) problems.push(problem(`${sat}/port`, `服务的端口 ${String(rawService.port)} 不是 1 到 65535 的整数`, 'port 写 1 到 65535 的整数'));
+          if (port === null) problems.push(problem(`${sat}/port`, `服务的端口 ${String(rawService.port)} 不是 1 到 65535 的整数`, `the port of the service is not an integer from 1 to 65535 (got ${shownEnglish(rawService.port)})`, 'port 写 1 到 65535 的整数'));
           if (host !== undefined && proto !== null && port !== null) {
             const service: ManifestService = {host:rawService.host, ip:rawService.ip, proto, port};
             const {name,application,auth_ref,file} = rawService;
@@ -271,7 +309,7 @@ export function parseManifest(input: unknown): ParsedManifest {
                     /[?#@:\\\x00-\x1f]/.test(file.path) || file.path.split('/').includes('..') ||
                     !Number.isSafeInteger(file.bytes) || Number(file.bytes) < 0 ||
                     typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)))) {
-                problems.push(problem(sat,'服务、文件或认证引用无效','核对环境清单中的服务声明'));
+                problems.push(problem(sat, '服务、文件或认证引用无效', 'the name of the service, its application, its file or its auth_ref is not valid', '检查环境清单中的服务声明'));
                 continue;
               }
               service.name = name;
@@ -290,37 +328,15 @@ export function parseManifest(input: unknown): ParsedManifest {
       }
     }
     const reserved: ManifestBed['reserved'] = [];
-    if (rawBed.reserved === undefined) problems.push(problem(`${at}/reserved`, '缺少 reserved 数组', '没有保留段也要写 reserved: []'));
+    if (rawBed.reserved === undefined) problems.push(problem(`${at}/reserved`, '缺少 reserved 数组', 'the array reserved is missing', '没有保留段也要写 reserved: []'));
     if (rawBed.reserved !== undefined) {
-      if (!Array.isArray(rawBed.reserved)) problems.push(problem(`${at}/reserved`, `测试环境 ${rawBed.name} 的 reserved 不是数组`, 'reserved 写 "起始地址-结束地址" 的数组'));
+      if (!Array.isArray(rawBed.reserved)) problems.push(problem(`${at}/reserved`, `测试环境 ${rawBed.name} 的 reserved 不是数组`, `reserved of the test environment ${rawBed.name} is not an array`, 'reserved 写 "起始地址-结束地址" 的数组'));
       else {
         for (const [ri, item] of rawBed.reserved.entries()) {
-          const rat = `${at}/reserved/${ri}`;
-          if (typeof item !== 'string' || !/^[^-\s]+-[^-\s]+$/.test(item)) {
-            problems.push(problem(rat, `保留段 ${String(item)} 不是 "起始地址-结束地址"`, '保留段写成 "起始地址-结束地址"'));
-            continue;
-          }
-          const [startText, endText] = item.split('-', 2);
-          const family: 'ipv4' | 'ipv6' = startText.includes(':') ? 'ipv6' : 'ipv4';
-          const start = addressValue(family, startText);
-          const end = addressValue(family, endText);
-          if (start === null || end === null) {
-            problems.push(problem(rat, `保留段 ${item} 的地址不是合法的 ${family} 地址`, '保留段两端写同一地址族的地址'));
-            continue;
-          }
-          if (start > end) {
-            problems.push(problem(rat, `保留段 ${item} 的起点大于终点`, '把保留段写成正序'));
-            continue;
-          }
-          if (end - start + 1n > BigInt(LIMITS.reserved)) {
-            problems.push(problem(rat, `保留段 ${item} 超过 ${LIMITS.reserved} 个地址`, '把保留段划小'));
-            continue;
-          }
-          const inside = devices.some((device) => [...device.ipv4, ...device.ipv6].some((iface) => iface.family === family && (start & mask(family, iface.prefix)) === (iface.value & mask(family, iface.prefix)) && (end & mask(family, iface.prefix)) === (iface.value & mask(family, iface.prefix))));
-          if (!inside) { problems.push(problem(rat, '保留段不在测试环境任何网段里', '保留段两端必须在测试环境的同一个网段内')); continue; }
-          const addresses: bigint[] = [];
-          for (let value = start; value <= end; value += 1n) addresses.push(value);
-          reserved.push({ family, addresses, text: item });
+          const rat = `${at}/reserved/${ri}`, range = parseRange(item);
+          if ('message' in range) problems.push({ pointer: rat, ...range });
+          else if (!inOneSubnet(range, devices)) problems.push(problem(rat, '保留段不在测试环境任何网段里', 'the reserved range does not lie in one subnet of the test environment', '保留段两端必须在测试环境的同一个网段内'));
+          else reserved.push(range);
         }
       }
     }

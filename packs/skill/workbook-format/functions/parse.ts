@@ -37,7 +37,12 @@ function fragmentFor(document: ReturnType<typeof xlsxParser.parse>, lookup: stri
   return direct ? wire(lookup, direct) : null;
 }
 
-function eagerRows(document: ReturnType<typeof xlsxParser.parse>): Wire[] | null {
+/** The least that the row of a fragment takes as JSON: its lookup, its selector, its text and its cell or name, all as short as they can be. */
+const LEAST_ROW = 100;
+
+function eagerRows(document: ReturnType<typeof xlsxParser.parse>, selectors: readonly string[]): Wire[] | null {
+  // Not begun where they cannot fit: what is made and thrown away counts against the memory of the sandbox.
+  if (selectors.length * LEAST_ROW > FRAGMENT_BUDGET) return null;
   const rows: Wire[] = [];
   const seen = new Set<string>();
   let bytes = 2;
@@ -52,7 +57,7 @@ function eagerRows(document: ReturnType<typeof xlsxParser.parse>): Wire[] | null
     bytes += size;
     return true;
   };
-  for (const selector of document.listSelectors('')) if (!push(selector)) return null;
+  for (const selector of selectors) if (!push(selector)) return null;
   return rows;
 }
 
@@ -79,13 +84,14 @@ export function locate(input: { bytes: string; options?: ParseOptions; selectors
 export default function parse(input: { bytes: string; options?: ParseOptions }) {
   try {
     const document = opened(input);
-    const fragments = eagerRows(document);
+    const selectors = document.listSelectors('');
+    const fragments = eagerRows(document, selectors);
     // The native workbook parser has no shared quotation index: its candidates
     // are its listed fragments. Preserve that behavior across the sandbox wire.
-    const selectors = document.listSelectors('');
-    const units = selectors.map((selector) => {
+    // A cell without text holds no quotation. Most cells of a template with 5,000 rows are such, and each of them stood in both lists of what the Hub is given, at a cost of about 1 KB of the sandbox's memory.
+    const units = selectors.flatMap((selector) => {
       const fragment = document.locate(selector)!;
-      return {selector, text: fragment.text, byteRange: fragment.byteRange, parent: -1, start: -1, end: -1};
+      return fragment.text === '' ? [] : [{selector, text: fragment.text, byteRange: fragment.byteRange, parent: -1, start: -1, end: -1}];
     });
     const quotation = {stream: '', units};
     return {

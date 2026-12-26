@@ -7,6 +7,8 @@ export const LOCAL_UNIT_SECONDS: Readonly<Record<string, number>> = {
 export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
   // The stories of the whole compile flow, eight side by side (2026-12-19): the acceptance run starts with the slowest, and
   // without these it took them for files of no time and started them last.
+  'tests/story/step-12-flow-passed-stay.test.ts': 802.724067,
+  'tests/story/step-12-flow-defects.test.ts': 707.707729,
   'tests/story/step-12-flow-republish-delivered.test.ts': 601.198000,
   'tests/story/step-12-flow-analysis-width.test.ts': 482.177000,
   'tests/story/step-12-flow-large.test.ts': 322.170000,
@@ -16,6 +18,13 @@ export const LOCAL_ACCEPTANCE_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-skipped.test.ts': 182.275000,
   'tests/story/step-12-flow-republish.test.ts': 145.255000,
   'tests/story/step-12-flow-revision.test.ts': 134.733000,
+  // The two stories of a command tree that changes under a compile, measured one by one on a busy macOS machine (2026-12-23).
+  'tests/story/step-12-flow-new-commands.test.ts': 236,
+  'tests/story/step-12-flow-on-devices.test.ts': 219.819699,
+  // The stories of the run of all cases, of a new booking under a round and of newer rules of the executor, each beside one other file on a busy macOS machine (2026-12-25).
+  'tests/story/step-12-flow-whole.test.ts': 500,
+  'tests/story/step-12-flow-new-booking.test.ts': 475,
+  'tests/story/step-12-flow-new-rules.test.ts': 280,
   // Scope workflows, judge recovery and intervention stories measured on macOS, 2026-12-20 to 21.
   'tests/story/step-12-flow-no-retry.test.ts': 87.135213,
   'tests/story/step-12-flow-redispatch.test.ts': 1482.755255,

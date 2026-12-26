@@ -65,6 +65,21 @@ const REBINDING: NormalizationRule[] = [
   },
 ];
 
+/**
+ * `english` is the English of the message it stands beside, for the model that reads a refusal. It is a text and is compared as one: where both sides have it, word by
+ * word like the message. A version of a pack that says a message in one language more has changed no conclusion, so an English text that one side alone has is no
+ * difference; how many there are is reported like any other normalization.
+ */
+const ENGLISH = 'english';
+const ENGLISH_RULE = { id: ENGLISH, description: '消息旁边给模型看的英文 english：两边都有就和消息一样逐字比较；只有一边有，是多了或少了一种语言的说法，不算差异' };
+interface EnglishAlone { recorded: number; replayed: number }
+
+function withoutEnglish(value: Json): Json {
+  if (Array.isArray(value)) return value.map(withoutEnglish);
+  if (!isObject(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([key, field]) => key !== ENGLISH || typeof field !== 'string').map(([key, field]) => [key, withoutEnglish(field)]));
+}
+
 export function normalizationRules(options: CompareOptions = {}): readonly NormalizationRule[] {
   return options.rebound === true ? [...NONDETERMINISTIC, ...REBINDING] : NONDETERMINISTIC;
 }
@@ -160,7 +175,7 @@ function fieldOf(path: readonly string[]): DiffField {
 
 const pointer = (path: readonly string[]): string => (path.length === 0 ? '' : `/${path.join('/')}`);
 
-function walk(recorded: Json | undefined, replayed: Json | undefined, path: string[], out: FieldDiff[], labels: readonly string[] = []): void {
+function walk(recorded: Json | undefined, replayed: Json | undefined, path: string[], out: FieldDiff[], alone: EnglishAlone, labels: readonly string[] = []): void {
   if (recorded === undefined && replayed === undefined) return;
   const own = labelOf(recorded) || labelOf(replayed);
   const named = own === '' || labels.includes(own) ? labels : [...labels, own];
@@ -174,20 +189,25 @@ function walk(recorded: Json | undefined, replayed: Json | undefined, path: stri
     return;
   }
   if (Array.isArray(recorded) && Array.isArray(replayed)) {
-    walkArrays(recorded, replayed, path, out, labels);
+    walkArrays(recorded, replayed, path, out, alone, labels);
     return;
   }
   if (isObject(recorded) && isObject(replayed)) {
     for (const key of [...new Set([...Object.keys(recorded), ...Object.keys(replayed)])].sort()) {
-      walk(recorded[key], replayed[key], [...path, key], out, named);
+      const before = recorded[key], after = replayed[key];
+      if (key === ENGLISH && before === undefined && typeof after === 'string') alone.replayed += 1;
+      else if (key === ENGLISH && after === undefined && typeof before === 'string') alone.recorded += 1;
+      else walk(before, after, [...path, key], out, alone, named);
     }
     return;
   }
   if (stable(recorded) !== stable(replayed)) out.push({ field: fieldOf(path), path: pointer(path), kind: 'changed', label, recorded, replayed });
 }
 
-function walkArrays(recorded: readonly Json[], replayed: readonly Json[], path: string[], out: FieldDiff[], labels: readonly string[]): void {
-  const pairs = align(recorded.map(stable), replayed.map(stable));
+function walkArrays(recorded: readonly Json[], replayed: readonly Json[], path: string[], out: FieldDiff[], alone: EnglishAlone, labels: readonly string[]): void {
+  // Two rows are the same row whether or not both say it in English; what they say in English is compared below.
+  const same = (value: Json): string => stable(withoutEnglish(value));
+  const pairs = align(recorded.map(same), replayed.map(same));
   let i = 0;
   let j = 0;
   const flush = (toI: number, toJ: number): void => {
@@ -199,17 +219,18 @@ function walkArrays(recorded: readonly Json[], replayed: readonly Json[], path: 
     for (let k = 0; k < paired; k += 1) {
       const before = recorded[removed[k]];
       const after = replayed[added[k]];
-      if ((isObject(before) && isObject(after)) || (Array.isArray(before) && Array.isArray(after))) walk(before, after, [...path, String(removed[k])], out, labels);
+      if ((isObject(before) && isObject(after)) || (Array.isArray(before) && Array.isArray(after))) walk(before, after, [...path, String(removed[k])], out, alone, labels);
       else {
-        walk(before, undefined, [...path, String(removed[k])], out, labels);
-        walk(undefined, after, [...path, String(added[k])], out, labels);
+        walk(before, undefined, [...path, String(removed[k])], out, alone, labels);
+        walk(undefined, after, [...path, String(added[k])], out, alone, labels);
       }
     }
-    for (let k = paired; k < removed.length; k += 1) walk(recorded[removed[k]], undefined, [...path, String(removed[k])], out, labels);
-    for (let k = paired; k < added.length; k += 1) walk(undefined, replayed[added[k]], [...path, String(added[k])], out, labels);
+    for (let k = paired; k < removed.length; k += 1) walk(recorded[removed[k]], undefined, [...path, String(removed[k])], out, alone, labels);
+    for (let k = paired; k < added.length; k += 1) walk(undefined, replayed[added[k]], [...path, String(added[k])], out, alone, labels);
   };
   for (const [pi, pj] of pairs) {
     flush(pi, pj);
+    walk(recorded[pi], replayed[pj], [...path, String(pi)], out, alone, labels);
     i = pi + 1;
     j = pj + 1;
   }
@@ -223,10 +244,11 @@ export function compareResults(recorded: Json, replayed: Json, options: CompareO
   const left = normalize(recorded, rules, recordedCounts);
   const right = normalize(replayed, rules, replayedCounts);
   const diffs: FieldDiff[] = [];
-  walk(left, right, [], diffs);
+  const alone: EnglishAlone = { recorded: 0, replayed: 0 };
+  walk(left, right, [], diffs, alone);
   return {
     same: diffs.length === 0,
-    normalizations: rules.map((rule) => ({ id: rule.id, description: rule.description, recorded: recordedCounts.get(rule.id) ?? 0, replayed: replayedCounts.get(rule.id) ?? 0 })),
+    normalizations: [...rules.map((rule) => ({ id: rule.id, description: rule.description, recorded: recordedCounts.get(rule.id) ?? 0, replayed: replayedCounts.get(rule.id) ?? 0 })), { ...ENGLISH_RULE, ...alone }],
     diffs,
   };
 }

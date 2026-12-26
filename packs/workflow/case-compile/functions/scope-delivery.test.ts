@@ -2,15 +2,18 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AUTOIDS, recipe } from '../testing/channels.ts';
 import { volumeOrder } from './channels.ts';
-import { deliveryReport, junitXmlReport, keptInputBytes, unsuccessfulReport, type CaseOutcome, type Dispatch, type ReportInput, type Status } from './delivery.ts';
+import { deliveryReport, junitXmlReport, keptInputBytes, rootCause, unsuccessfulReport, type CaseOutcome, type Dispatch, type ReportInput, type Status } from './delivery.ts';
 import { GenerationError, generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import {
-  MERGED_FIELDS, choosePassVolume, compositionLines, compositionOf, finalCases, finalDispatches, finalSummary, isManaged,
-  mergeReportInputs, mergedPassAudit, partProblems, passVolumeRecord, planMergedVolume, planUnsuccessfulVolume, readScopeInput, readScopeReceipt,
+  MERGED_FIELDS, finalCases, finalDispatches, finalSummary, isManaged,
+  mergeReportInputs, mergedPassAudit, partProblems, passFiles, passVolumeRecord, planUnsuccessfulVolume, readScopeInput, readScopeReceipt,
   refusePart, selectionWords, sumProgress, unsuccessfulVolumeRecord, unwrittenNote, type ExecutedPart,
-  type PartRecipes, type PassVolumeChoice, type ScopeRef, type VerifiedPart,
+  type ScopeRef, type VerifiedPart,
 } from './scope-delivery.ts';
+import { initialSchedule, recordDelivery } from './compile-schedule.ts';
+import { leftOut, STOPS, type StopKind } from './stop-words.ts';
+import { stopCause } from './root-cause.ts';
 import { CallFailure } from './text.ts';
 
 const [A, B, C, D, E] = AUTOIDS;
@@ -29,16 +32,12 @@ const verified = (scope: number, dispatch: Dispatch, directory = ''): VerifiedPa
 
 /** The recipes of one executed workbook: cases of one plan run. */
 const recipesOf = (plan: number, cases: Array<[string, string[]]>): GenerationInput[] => cases.map(([autoid, lines]) => ({ ...recipe(autoid, lines), plan_run: RUN(plan) }));
-/** An executed workbook of a scope: the recipes of its plan run, and the Hub's settled job of exactly the workbook they generate. */
-function executed(scope: number, plan: number, cases: Array<[string, string[]]>, directory = ''): PartRecipes {
-  const recipes = recipesOf(plan, cases);
-  const dispatch = dispatchOf(scope, cases.map(([autoid]) => autoid), { sha256: sha256(generateWorkbookSet(recipes)), plan_run: RUN(plan) });
-  return { verified: verified(scope, dispatch, directory), recipes };
-}
+/** An executed workbook of a scope: the Hub's settled job of exactly the workbook that the recipes of its plan run generate. */
+const executed = (scope: number, plan: number, cases: Array<[string, string[]]>, directory = ''): VerifiedPart => verified(scope, dispatchOf(scope, cases.map(([autoid]) => autoid), { sha256: sha256(generateWorkbookSet(recipesOf(plan, cases))), plan_run: RUN(plan) }), directory);
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
-/** The name the delivery of a scope gives its at-th workbook of count: case-1.xlsx and so on, and the last one case.xlsx (assemble-delivery.ts). */
-const deliveredName = (at: number, count: number): string => (at === count - 1 ? 'case.xlsx' : `case-${at + 1}.xlsx`);
+/** The name the delivery of a scope gives its workbooks, the one with the most cases first (put-together.ts). */
+const deliveredName = (at: number): string => (at === 0 ? 'case.xlsx' : `case-${at}.xlsx`);
 const REF: ScopeRef = { scope: 2, directory: 'compile-scopes/2', delivery: 'delivery-1' };
 const RECEIPT_PATH = 'compile-scopes/2/delivery-1/delivery.json';
 function receiptOf(parts: Dispatch[], over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -50,7 +49,7 @@ function receiptOf(parts: Dispatch[], over: Record<string, unknown> = {}): Recor
     dispatches: parts.map((part) => ({ run: part.run, job: part.job, plan_run: part.plan_run, sha256: part.sha256, items: part.items })),
     pass_volume: parts.length === 0 ? null : parts.length === 1
       ? { file: 'case.xlsx', sha256: parts[0].sha256, run: parts[0].run, job: parts[0].job, plan_run: parts[0].plan_run, items: parts[0].items }
-      : { workbooks: parts.map((part, at) => ({ file: deliveredName(at, parts.length), sha256: part.sha256, job: part.job, run: part.run, plan_run: part.plan_run, items: part.items })), runs: parts.map((part) => part.run), items },
+      : { workbooks: parts.map((part, at) => ({ file: deliveredName(at), sha256: part.sha256, job: part.job, run: part.run, plan_run: part.plan_run, items: part.items })), runs: parts.map((part) => part.run), items },
     unsuccessful_volume: { items: [{ autoid: X, plan_run: RUN(30), run: RUN(31) }, { autoid: B, plan_run: RUN(32), run: null }], dispatched: false },
     progress: { original: items.length + 1, compiled: items.length + 1, executed: items.length + 1, runner_passed: items.length, confirmed: items.length, delivered: items.length },
     pass_audit: { markers: 2, read: 4, downgraded: [{ run: RUN(1), item: A, where: 'w', line: 'l' }], wordless: 1 },
@@ -66,7 +65,7 @@ test('a scope receipt is read into its executed workbooks, in the form of one wo
   assert.equal(single.parts[0].path, 'compile-scopes/2/delivery-1/case.xlsx');
   assert.equal(single.parts[0].delivery, 'compile-scopes/2/delivery-1');
   const several = readScopeReceipt(receiptOf([d1, d2]), { scope: 1, directory: '', delivery: 'delivery-3' });
-  assert.deepEqual(several.parts.map((part) => [part.file, part.path, part.items]), [['case-1.xlsx', 'delivery-3/case-1.xlsx', [A, B]], ['case.xlsx', 'delivery-3/case.xlsx', [C]]]);
+  assert.deepEqual(several.parts.map((part) => [part.file, part.path, part.items]), [['case.xlsx', 'delivery-3/case.xlsx', [A, B]], ['case-1.xlsx', 'delivery-3/case-1.xlsx', [C]]]);
   assert.deepEqual(readScopeReceipt(receiptOf([]), REF).parts, []);
   assert.deepEqual(single.unsuccessful?.items, [{ autoid: X, plan_run: RUN(30), run: RUN(31) }, { autoid: B, plan_run: RUN(32), run: null }]);
   assert.deepEqual(single.passMoved, []);
@@ -118,53 +117,6 @@ test('a part is judged by the Hub: the digest of the delivered file, the cases t
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
-test('executed workbooks of several scopes are put together in the order of the selection, and the file is what the generator writes for them', () => {
-  const first = executed(1, 11, [[C, [SHOW]], [A, [SHOW]]]), second = executed(2, 12, [[B, [STORE]], [E, [SHOW]]], 'compile-scopes/2');
-  const selection = [A, B, C, D, E];
-  const plan = planMergedVolume([first, second], selection);
-  const inOrder = [...first.recipes, ...second.recipes].sort((a, b) => selection.indexOf(a.fields.autoid) - selection.indexOf(b.fields.autoid));
-  assert.deepEqual(plan.items, [A, B, C, E]);
-  assert.equal(plan.sha256, sha256(generateWorkbookSet(inOrder, { merged: true })));
-  assert.equal(sha256(plan.bytes), plan.sha256);
-  assert.deepEqual(plan.moved, volumeOrder(inOrder).moved);
-  assert.deepEqual(plan.moved.map((row) => row.autoid), [B], 'a case that leaves state behind is placed last, and the record says so');
-});
-
-test('a part whose plan run does not give the workbook that was executed is refused with the position of its file', () => {
-  const first = executed(1, 11, [[A, [SHOW]]]), second = executed(2, 12, [[B, [SHOW]]], 'compile-scopes/2');
-  assert.ok(planMergedVolume([first, second], [A, B]).bytes.length > 0);
-  const path = second.verified.part.path;
-  const otherJob = { ...second, verified: { ...second.verified, dispatch: { ...second.verified.dispatch, sha256: HEX('f') } } };
-  assert.throws(() => planMergedVolume([first, otherJob], [A, B]), refused(path), 'the job ran another file');
-  // The executed digest must name precisely the recipes that the Hub's job reports.
-  const extra = executed(2, 12, [[B, [SHOW]], [C, [SHOW]]], 'compile-scopes/2');
-  extra.verified.dispatch.items = [B];
-  extra.verified.dispatch.rows = [{ item: B, verdict: 'pass' }];
-  extra.verified.part.items = [B];
-  assert.throws(() => planMergedVolume([first, extra], [A, B, C]), refused(path));
-  const otherPlan = { ...second, recipes: recipesOf(12, [[B, [SHOW, SHOW]]]) };
-  assert.throws(() => planMergedVolume([first, otherPlan], [A, B]), refused(path), 'the plan run gives other recipes');
-});
-
-test('what the generator refuses is not caught: the cases that do not fit the template together, and a case in two parts, raise its own refusal', () => {
-  const lines = Array.from({ length: 40 }, () => SHOW);
-  const first = executed(1, 11, [[A, lines]]), second = executed(2, 12, [[B, lines]], 'compile-scopes/2');
-  for (const part of [first, second]) assert.ok(generateWorkbookSet([...part.recipes]).length > 0, 'each fits the template alone');
-  const generator = (error: unknown): boolean => error instanceof GenerationError;
-  assert.throws(() => planMergedVolume([first, second], [A, B]), generator);
-  assert.throws(() => planMergedVolume([executed(1, 11, [[A, [SHOW]]]), executed(2, 12, [[A, [SHOW]]], 'compile-scopes/2')], [A]), generator);
-});
-
-test('the pass volume is nothing, the one workbook as it ran, or the merged file', () => {
-  const first = executed(1, 11, [[A, [SHOW]]]), second = executed(2, 12, [[B, [SHOW]]], 'compile-scopes/2');
-  const [one, two] = [first.verified, second.verified];
-  const must = (): never => assert.fail('the merge is not asked for');
-  assert.deepEqual(choosePassVolume([], must), { kind: 'none' });
-  assert.deepEqual(choosePassVolume([one], must), { kind: 'single', part: one });
-  const merged = planMergedVolume([first, second], [A, B]);
-  assert.deepEqual(choosePassVolume([one, two], () => merged), { kind: 'merged', parts: [one, two], merged });
-});
-
 test('the unsuccessful volume is the last written case of each scope, in the order given; a managed execution has none, and what the generator refuses is not caught', () => {
   const p1 = recipesOf(1, [[B, [SHOW]], [X, [SHOW]]]), p2 = recipesOf(2, [[D, [STORE]]]);
   const sources = [{ autoid: B, plan_run: RUN(1) }, { autoid: D, plan_run: RUN(2) }];
@@ -197,7 +149,7 @@ const outside = (...ids: string[]) => ids.map((autoid) => ({ autoid, title: titl
 function scopeInput(number: number, cases: CaseOutcome[], pass: Dispatch | null, others: string[], over: Partial<Input> = {}): Input {
   const lost = cases.filter((c) => c.status !== 'accepted');
   return {
-    name: `scope-${number}`, generatedAt: '2026-12-20 10:00', build: 'BUILD', judge: 'plumb',
+    name: `scope-${number}`, generatedAt: '2026-12-20 10:00', build: 'BUILD', judge: 'model',
     assembly: { cases, pass, unsuccessful: lost.length ? { items: lost.map((c) => c.autoid), sources: Object.fromEntries(lost.map((c) => [c.autoid, { plan_run: RUN(20 + number), run: RUN(number) }])) } : null, totals: rowsOf(cases) },
     notes: { cases: Object.fromEntries(lost.map((c) => [c.autoid, { judged: 'j', remedy: 'r', cause: 'c' }])) },
     originals: Object.fromEntries(cases.map((c) => [c.autoid, { title: titles[c.autoid], lines: [] }])),
@@ -210,8 +162,11 @@ function scopeInput(number: number, cases: CaseOutcome[], pass: Dispatch | null,
     unsent: [],
     checkpoints: { [cases[0].autoid]: [{ expectation: 'e', rationale: 'r' }] },
     rewrites: Object.fromEntries(lost.map((c) => [c.autoid, [{ original: 'o', rewritten: 'w', reason: 'r' }]])),
+    disagreements: Object.fromEntries(lost.map((c) => [c.autoid, [{ sentences: ['o', 'p'] as const }]])),
+    suspected: Object.fromEntries(lost.map((c) => [c.autoid, [{ round: 1, judged: 'j' }]])), failed_before: Object.fromEntries(lost.map((c) => [c.autoid, { runs: 2, failed: 1 }])), other_settings: Object.fromEntries(lost.map((c) => [c.autoid, true as const])), counted: Object.fromEntries(lost.map((c) => [c.autoid, { runs: 3, failed: 2 }])), not_again: Object.fromEntries(lost.map((c) => [c.autoid, 'n'])), audit_advice: Object.fromEntries(lost.map((c) => [c.autoid, 'a'])), audit_said: Object.fromEntries(cases.map((c) => [c.autoid, 's'])), unsettled: Object.fromEntries(cases.map((c) => [c.autoid, ['u']])), absent_only: Object.fromEntries(cases.map((c) => [c.autoid, [{ step: 1, object: 'dut0', command: 'show', text: 't' }]])), undo_unchecked: Object.fromEntries(cases.map((c) => [c.autoid, [{ pointer: '/steps/1', object: 'dut0', line: 'm', undo: 'n' }]])), went_back: Object.fromEntries(lost.map((c) => [c.autoid, 'b'])),
     replacements: { [cases[0].autoid]: [{ case: 'old', bed: 'new' }] },
     claims: { [cases[0].autoid]: [{ case: 'claimed', bed: 'claimed' }] },
+    logins: { [cases[0].autoid]: ['合成账号'] },
     unmet: { [cases[0].autoid]: ['precondition'] },
     clarificationBatch: lost.length ? { schema: 'clarification-batch@1', count: lost.length, questions: lost.map((c) => ({ autoid: c.autoid, title: titles[c.autoid], plan_run: RUN(20 + number), requirement: 'q', missing: 'm' })) } : undefined,
     ...over,
@@ -219,17 +174,18 @@ function scopeInput(number: number, cases: CaseOutcome[], pass: Dispatch | null,
 }
 const FAILED_NOT_RUN = { ordinal: 1, run: RUN(3), job: HEX('3'), plan_run: RUN(13), by: { item: C, step: 1 }, reason: 'r', next_action: 'n' };
 function scenario() {
-  const one = scopeInput(1, [outcomeOf(A, 'accepted', [history(1, 'pass', 1)]), outcomeOf(B, 'failed', [history(2, 'fail', 2)])], PASS, [C, D, E, X], { placedLast: { pass: [{ autoid: A, channels: [] }], unsuccessful: [] } });
+  const one = scopeInput(1, [outcomeOf(A, 'accepted', [history(1, 'pass', 1)]), outcomeOf(B, 'failed', [history(2, 'fail', 2)])], PASS, [C, D, E, X], { placedLast: { pass: [{ autoid: A, channels: [] }], unsuccessful: [] }, later_reads: { [A]: [{ step: 2, read: 3, of: 10, texts: 1 }] } });
   const two = scopeInput(2, [outcomeOf(C, 'accepted', [history(1, 'pass', 3)]), outcomeOf(D, 'failed', [history(2, 'fail', 4)], { not_executed: [FAILED_NOT_RUN] })], PASS_C, [A, B, E, X], {
+    later_reads: { [C]: [{ read: 4 }] },
     passAudit: { markers: null, read: 3, downgraded: 1, wordless: 2 }, placedLast: { pass: [], unsuccessful: [{ autoid: D, channels: [] }] }, repeats: { delivery: 'delivery-1', startedAt: null },
     unsent: [{ run: RUN(5), job: HEX('5'), plan_run: RUN(15), sha256: HEX('5'), items: [D], missing_facts: [] }],
   });
   const reason = `流水线停下：${RUN(1)} 里的测试环境没有答复`;
   const args = {
-    name: 'final', generatedAt: '2026-12-20 12:00', build: 'BUILD', judge: 'plumb' as const,
+    name: 'final', generatedAt: '2026-12-20 12:00', build: 'BUILD', judge: 'model' as const,
     selection: { words: 'the scope words', cases: [A, B, C, D, E] },
     scopes: [{ scope: 1, input: one, dispatches: 2 }, { scope: 2, input: two, dispatches: 2 }, { scope: 3, cases: [E], reasons: [reason] }],
-    parts: [PASS, PASS_C], placed: { unsuccessful: [{ autoid: D, channels: [] }] }, files: { pass: { sha256: HEX('9') }, unsuccessful: null }, artifacts: ['case.xlsx', 'delivery.json'], composedHead: ['a line of the head'],
+    parts: [PASS, PASS_C], placed: { unsuccessful: [{ autoid: D, channels: [] }] }, files: { pass: { sha256: HEX('9') }, unsuccessful: null }, artifacts: ['case.xlsx', 'delivery.json'], whole: 'why the cases did not run together',
   };
   return { one, two, args, reason };
 }
@@ -243,11 +199,12 @@ test('the inputs of the scopes become one: the cases in the order of the selecti
   assert.deepEqual(cases.map((c) => [c.autoid, c.status]), [[A, 'accepted'], [B, 'failed'], [C, 'accepted'], [D, 'failed'], [E, 'unrun']]);
   assert.deepEqual(cases.map((c) => c.history.map((row) => row.ordinal)), [[1], [2], [3], [4], []], 'the second scope numbers its test executions after the two of the first');
   assert.deepEqual(cases[3].not_executed?.map((row) => row.ordinal), [3]);
-  assert.deepEqual(cases[4], { autoid: E, status: 'unrun', history: [], unwritten: true });
+  assert.deepEqual(cases[4], { autoid: E, status: 'unrun', history: [], unwritten: true, claims_by_program: ['judged', 'cause', 'root_cause', 'remedy'], ended: { by: 'program' } });
   assert.deepEqual(merged.assembly.totals, { cases: 5, accepted: 2, failed: 2, unsettled: 0, unrun: 1 });
   assert.deepEqual(merged.assembly.unsuccessful, { items: [B, D], sources: { [B]: { plan_run: RUN(21), run: RUN(1) }, [D]: { plan_run: RUN(22), run: RUN(2) } } });
   assert.equal(merged.assembly.pass, PASS_C);
   assert.deepEqual(merged.assembly.passRuns, [PASS, PASS_C]);
+  assert.deepEqual(merged.later_reads, { [A]: [{ step: 2, read: 3, of: 10, texts: 1 }], [C]: [{ read: 4 }] });
   assert.deepEqual(merged.scope, { words: 'the scope words', cases: [A, B, C, D, E], outOfScope: [{ autoid: X, title: titles[X] }], totalCases: 6 });
   assert.deepEqual(Object.keys(merged.originals).sort(), [A, B, C, D, E, X].sort(), 'the titles of the cases outside the selection are kept as one delivery keeps them');
   assert.deepEqual(merged.originals[E], { title: titles[E], lines: [] }, 'the title of a case that was never written is the one the other scopes list for it');
@@ -259,7 +216,7 @@ test('the inputs of the scopes become one: the cases in the order of the selecti
 
 test('one scope merged alone reads as it did in its own delivery: the same report, the same failures, the same junit file', () => {
   const { one } = scenario();
-  const alone = mergeReportInputs({ name: one.name, generatedAt: one.generatedAt, build: one.build, judge: one.judge, selection: { words: one.scope!.words, cases: [A, B] }, scopes: [{ scope: 1, input: one, dispatches: 2 }], parts: [PASS], placed: { pass: one.placedLast?.pass, unsuccessful: one.placedLast?.unsuccessful ?? [] }, files: one.files, artifacts: one.artifacts });
+  const alone = mergeReportInputs({ name: one.name, generatedAt: one.generatedAt, build: one.build, judge: one.judge, selection: { words: one.scope!.words, cases: [A, B] }, scopes: [{ scope: 1, input: one, dispatches: 2 }], parts: [PASS], placed: { unsuccessful: one.placedLast?.unsuccessful ?? [] }, files: one.files, artifacts: one.artifacts });
   assert.equal(junitXmlReport({ ...alone, suiteName: 'suite' }), junitXmlReport({ ...one, suiteName: 'suite' }));
   assert.equal(unsuccessfulReport(alone), unsuccessfulReport(one));
   assert.equal(deliveryReport(alone), deliveryReport(one));
@@ -277,6 +234,7 @@ test('the reports are made from the one input like from any other: every case is
   assert.equal((junitXmlReport(merged).match(/<testcase /g) ?? []).length, 5);
   const failures = unsuccessfulReport(merged), report = deliveryReport(merged);
   for (const id of [B, D, E]) { assert.ok(failures.includes(id), id); assert.ok(report.includes(id), id); }
+  for (const text of [failures, report]) assert.ok(text.includes(`| ${E} | ${titles[E]} | 这条用例的检查没有做完。 |\n\n`) || text.endsWith(`| ${E} | ${titles[E]} | 这条用例的检查没有做完。 |\n`), text);
 });
 
 test('what the scopes say per case is joined, what is counted is added, and what belongs to one delivery directory is dropped', () => {
@@ -294,9 +252,8 @@ test('what the scopes say per case is joined, what is counted is added, and what
   assert.deepEqual(merged.passAudit, { markers: 2, read: 4, downgraded: 1, wordless: 2 });
   assert.equal(merged.unsent?.length, 1);
   assert.deepEqual(merged.placedLast, { pass: [{ autoid: A, channels: [] }], unsuccessful: [{ autoid: D, channels: [] }] }, 'the workbooks as they were executed keep the cases they placed last; the unsuccessful volume is the final step\'s own');
-  assert.deepEqual(mergeReportInputs({ ...args, placed: { pass: [], unsuccessful: [] } }).placedLast, { pass: [], unsuccessful: [] });
   assert.deepEqual([merged.name, merged.generatedAt, merged.build, merged.judge, merged.files, merged.artifacts], [args.name, args.generatedAt, args.build, args.judge, args.files, args.artifacts]);
-  assert.equal((merged as Input).composedHead, args.composedHead);
+  assert.equal(merged.whole, args.whole);
   assert.equal(merged.repeats, undefined, 'the final delivery repeats no earlier delivery of a directory');
 });
 
@@ -325,48 +282,14 @@ test('scopes that do not add up to the selection are refused with the case', () 
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
-const PARTS = [{ scope: 1, items: [A, B], path: 'delivery-4/case-1.xlsx' }, { scope: 2, items: [C, D, E], path: 'compile-scopes/2/delivery-1/case.xlsx' }, { scope: 3, items: [X, '99', '98', '97'], path: 'compile-scopes/3/delivery-2/case.xlsx' }];
-test('the head says how case.xlsx was made: one line for each executed workbook with the path where it stays, and no run number or digest', () => {
-  const lines = compositionLines({ parts: PARTS });
-  for (const part of PARTS) {
-    const named = lines.filter((line) => line.includes(part.path));
-    assert.equal(named.length, 1, part.path);
-    assert.ok(named[0].includes(String(part.items.length)));
-  }
-  for (const line of lines) assert.ok(!/[0-9a-f]{64}|run_[a-z0-9]{26}/.test(line), line);
-  assert.deepEqual(compositionLines({ parts: PARTS.slice(0, 1) }), [], 'one workbook ran as a whole: the usual line says so');
-  assert.deepEqual(compositionLines({ parts: [] }), []);
-});
-
-// ---------------------------------------------------------------------------------------------------------------------------------------------
-test('pass_volume of the final delivery says what each form is made of, with the run, job and digest of the Hub and where each executed workbook stays', () => {
-  const first = executed(1, 11, [[A, [STORE]]]), second = executed(2, 12, [[C, [SHOW]]], 'compile-scopes/2');
-  const [one, two] = [first.verified, second.verified];
-  assert.equal(passVolumeRecord({ kind: 'none' }), null);
-  const single = { file: 'case.xlsx', sha256: one.dispatch.sha256, run: one.dispatch.run, job: one.dispatch.job, plan_run: one.dispatch.plan_run, items: [A], executed_as_whole: true, source: { scope: 1, delivery: 'delivery-1', file: 'case.xlsx' } };
-  assert.deepEqual(passVolumeRecord({ kind: 'single', part: one }), single);
-  assert.deepEqual(passVolumeRecord({ kind: 'single', part: two })?.source, { scope: 2, delivery: 'compile-scopes/2/delivery-1', file: 'case.xlsx' });
+test('the workbooks of the final delivery are those that ran, the one with the most cases first, each with its test execution and the delivery of its scope', () => {
+  const one = executed(1, 11, [[A, [STORE]]]), two = executed(2, 12, [[B, [SHOW]], [C, [SHOW]]], 'compile-scopes/2');
+  assert.deepEqual([passFiles([]), passVolumeRecord(passFiles([]))], [[], null]);
+  const rowOf = ({ dispatch, part }: VerifiedPart, file: string) => ({ file, sha256: dispatch.sha256, run: dispatch.run, job: dispatch.job, plan_run: dispatch.plan_run, items: dispatch.items, source: { scope: part.scope, delivery: part.delivery, file: 'case.xlsx' } });
   const placed = [{ autoid: A, channels: [] }];
-  assert.deepEqual(passVolumeRecord({ kind: 'single', part: one }, placed), { ...single, moved_tail: placed }, 'the cases the scope placed last are said once they exist');
-  const plan = planMergedVolume([first, second], [A, C]);
-  assert.deepEqual(plan.moved.map((row) => row.autoid), [A]);
-  assert.deepEqual(passVolumeRecord({ kind: 'merged', parts: [one, two], merged: plan }), {
-    file: 'case.xlsx', sha256: plan.sha256, items: [A, C], executed_as_whole: false,
-    composed_of: [
-      { scope: 1, delivery: 'delivery-1', file: 'case.xlsx', sha256: one.dispatch.sha256, run: one.dispatch.run, job: one.dispatch.job, plan_run: one.dispatch.plan_run, items: [A] },
-      { scope: 2, delivery: 'compile-scopes/2/delivery-1', file: 'case.xlsx', sha256: two.dispatch.sha256, run: two.dispatch.run, job: two.dispatch.job, plan_run: two.dispatch.plan_run, items: [C] },
-    ],
-    moved_tail: plan.moved,
-  });
-});
-
-test('the head is made from what the pass volume turned out to be: lines for the merged file, none for one workbook or nothing', () => {
-  const first = executed(1, 11, [[A, [SHOW]]]), second = executed(2, 12, [[C, [SHOW]]], 'compile-scopes/2');
-  const [one, two] = [first.verified, second.verified];
-  const merged = compositionOf({ kind: 'merged', parts: [one, two], merged: planMergedVolume([first, second], [A, C]) });
-  assert.deepEqual(merged?.parts.map((part) => [part.scope, part.items, part.path]), [[1, [A], 'delivery-1/case.xlsx'], [2, [C], 'compile-scopes/2/delivery-1/case.xlsx']]);
-  const nothing: PassVolumeChoice[] = [{ kind: 'none' }, { kind: 'single', part: one }];
-  for (const choice of nothing) assert.equal(compositionOf(choice), null);
+  assert.deepEqual(passVolumeRecord(passFiles([one])), rowOf(one, 'case.xlsx'));
+  assert.deepEqual(passVolumeRecord(passFiles([one]), placed), { ...rowOf(one, 'case.xlsx'), moved_tail: placed }, 'the cases the scope placed last are said once they exist');
+  assert.deepEqual(passVolumeRecord(passFiles([one, two])), { workbooks: [rowOf(two, 'case.xlsx'), rowOf(one, 'case-1.xlsx')], runs: [two.dispatch.run, one.dispatch.run], items: [B, C, A] });
 });
 
 test('what delivery.json takes from the scopes: the dispatches in scope order, the progress and the audit added up, the cases verbatim', () => {
@@ -394,9 +317,28 @@ test('what delivery.json takes from the scopes: the dispatches in scope order, t
   assert.equal((unsuccessfulVolumeRecord(merged, new Map(), written) as Record<string, unknown>).sha256, written.sha256);
   assert.equal(unsuccessfulVolumeRecord({ ...merged, assembly: { ...merged.assembly, unsuccessful: null } }, new Map(), null), null);});
 
+test('a case of a scope without a delivery keeps in delivery.json what the one who stopped it said, and only then is the reader sent there', () => {
+  const state = { plan_run: RUN(1), recompose_run: RUN(2), cases: [{ autoid: A, title: '合成一', stage: 'excluded', excluded: STOPS.no_session, stopped: 'no managed session for segment-b', stop_kind: 'no_session' as const }, { autoid: B, stage: 'excluded', excluded: '测试执行没有发到设备' }] };
+  const row = recordDelivery(initialSchedule({ subject: 's', product: 'p', build: 'b', booking: RUN(3), plan_run: RUN(1) }, { source: 'src:x', cases: [A, B], excluded: [], groups: [[A, B]], skipped: { duplicates: [], unnumbered: 0 } }), state).scopes[0]!;
+  const input = mergeReportInputs({ name: 'delivery-final', generatedAt: '', build: 'b', selection: { words: 'w', cases: [A, B] }, scopes: [{ scope: 1, cases: row.cases, reasons: row.reasons!, excluded: row.excluded }], parts: [], files: { pass: null, unsuccessful: null }, placed: { unsuccessful: [] } });
+  const [one, two] = finalCases(input, [], row.excluded) as Array<{ stopped?: unknown; model_claims: { remedy: string }; claims_by_program?: string[] }>;
+  assert.deepEqual([one!.stopped, two!.stopped], [{ kind: 'no_session', said: 'no managed session for segment-b' }, undefined]);
+  assert.deepEqual([one, two].map((made) => made!.model_claims.remedy.includes('delivery.json')), [true, false]);
+  assert.deepEqual([one, two].map((made) => made!.claims_by_program), Array(2).fill(['judged', 'cause', 'root_cause', 'remedy']));
+  assert.equal((one as { root_cause?: string }).root_cause, '测试环境没有这条用例需要的分区或账号。');
+});
+
+test('of a scope without a delivery too the report marks as a model\'s the causes that a model judged', () => {
+  const stops: Array<[string, StopKind, string]> = [[A, 'no_session', 'no managed session for segment-b'], [B, 'audit_refused', '合成：审核的原话'], [C, 'writer_skipped', '测试环境里没有第二台设备'], [D, 'hub_unjudged', '合成：Hub 的答复']];
+  const excluded = stops.map(([autoid, stop_kind, stopped]) => leftOut({ autoid, excluded: STOPS[stop_kind], stopped, stop_kind }));
+  const input = mergeReportInputs({ name: 'delivery-final', generatedAt: '', build: 'b', selection: { words: 'w', cases: [A, B, C, D] }, scopes: [{ scope: 1, cases: [A, B, C, D], reasons: excluded.map(({ reason }) => reason), excluded }], parts: [], files: { pass: null, unsuccessful: null }, placed: { unsuccessful: [] } });
+  assert.deepEqual(input.assembly.cases.map((outcome) => rootCause(input, outcome)), stops.map(([, kind, said], n) => ({ sentence: stopCause(kind, said), by: n === 1 || n === 2 ? 'model' : 'program', ...(n === 3 ? { compile_fault: true } : {}) })));
+  assert.deepEqual(input.assembly.cases.map((outcome) => outcome.claims_by_program!.includes('root_cause')), [true, false, false, true], 'and the program does not claim it');
+});
+
 test('the note of a case that was never written carries the reason the pipeline recorded, without a record number', () => {
   const note = unwrittenNote(`停下了，见 ${RUN(7)} 和 src:${HEX('1')}\n第二行`);
-  assert.deepEqual(Object.keys(note).sort(), ['cause', 'judged', 'remedy']);
+  assert.deepEqual(Object.keys(note).sort(), ['cause', 'judged', 'remedy', 'root_cause']);
   for (const text of Object.values(note)) assert.ok(typeof text === 'string' && !/run_[a-z0-9]{26}|src:[0-9a-f]{64}|\n/.test(text));
   assert.notDeepEqual(unwrittenNote(''), unwrittenNote('另一个原因'), 'a reason that was not recorded is not another reason');
 });
@@ -410,17 +352,6 @@ test('the receipt names the report input the scope kept and its digest, or says 
   for (const bad of [{ file: 'delivery_report.md', sha256: HEX('a') }, { file: 'delivery-input.json', sha256: 'abc' }, 'delivery-input.json', null]) assert.throws(() => readScopeReceipt(receiptOf([d], { input: bad }), REF), refused(RECEIPT_PATH));
 });
 
-test('the head of a merged case.xlsx stands in place of the line of a workbook that ran as a whole', () => {
-  const { args } = scenario();
-  const merged = mergeReportInputs(args), plain = { ...merged, composedHead: undefined };
-  const said = deliveryReport(merged), unsaid = deliveryReport(plain);
-  assert.ok(said.includes(args.composedHead[0]));
-  assert.ok(!unsaid.includes(args.composedHead[0]));
-  assert.equal(said.split('\n').length - unsaid.split('\n').length, args.composedHead.length - 1, 'one line of the head is replaced by the composed lines');
-  const none = mergeReportInputs({ ...args, parts: [], files: { pass: null, unsuccessful: null }, composedHead: undefined });
-  assert.ok(!deliveryReport(none).includes(args.composedHead[0]), 'with no case.xlsx there is no line about how it was made');
-});
-
 test('the scope the final report names is the words of the scope file, or the whole selection said with its counts', () => {
   const index = { cases: [A, B, C], scopes: [1, 2] };
   assert.equal(selectionWords({ ...index, words: 'the words of the member' }), 'the words of the member');
@@ -428,21 +359,20 @@ test('the scope the final report names is the words of the scope file, or the wh
   assert.ok(said.includes('3') && said.includes('2'));
 });
 
-test('delivery.json of the final delivery lists its scopes and says the merged file did not run as a whole; nothing in it is counted again', () => {
+test('delivery.json of the final delivery lists its scopes and the workbooks of each; nothing in it is counted again', () => {
   const { args, reason } = scenario();
   const first = executed(1, 11, [[A, [SHOW]]]), second = executed(2, 12, [[C, [SHOW]]], 'compile-scopes/2');
-  const choice: PassVolumeChoice = { kind: 'merged', parts: [first.verified, second.verified], merged: planMergedVolume([first, second], [A, C]) };
-  const input = mergeReportInputs({ ...args, parts: [first.verified.dispatch, second.verified.dispatch], composedHead: compositionLines(compositionOf(choice)!) });
+  const input = mergeReportInputs({ ...args, parts: [first.dispatch, second.dispatch] });
   const receipts = [
-    readScopeReceipt(receiptOf([first.verified.dispatch], { cases: [{ autoid: A, status: 'accepted' }, { autoid: B, status: 'failed' }] }), { scope: 1, directory: '', delivery: 'delivery-1' }),
-    readScopeReceipt(receiptOf([second.verified.dispatch], { cases: [{ autoid: C, status: 'accepted' }, { autoid: D, status: 'failed' }] }), REF),
+    readScopeReceipt(receiptOf([first.dispatch], { cases: [{ autoid: A, status: 'accepted' }, { autoid: B, status: 'failed' }] }), { scope: 1, directory: '', delivery: 'delivery-1' }),
+    readScopeReceipt(receiptOf([second.dispatch], { cases: [{ autoid: C, status: 'accepted' }, { autoid: D, status: 'failed' }] }), REF),
   ];
   const scopes = [
     { scope: 1, cases: [A, B], delivery: 'delivery-1', sha256: HEX('1'), input_sha256: HEX('2') },
     { scope: 2, cases: [C, D], delivery: 'compile-scopes/2/delivery-1', sha256: HEX('3'), input_sha256: HEX('4') },
     { scope: 3, cases: [E], delivery: null, sha256: null, input_sha256: null, reasons: [reason] },
   ];
-  const summary = finalSummary({ input, judge: 'plumb', generatedAt: '2026-12-20T03:00:00.000Z', receipts, scopes, choice, written: null }) as Record<string, any>;
+  const summary = finalSummary({ input, judge: 'model', generatedAt: '2026-12-20T03:00:00.000Z', receipts, scopes, passed: passFiles([first, second]), written: null }) as Record<string, any>;
   assert.equal(summary.schema, 'case-delivery@1');
   assert.deepEqual([summary.hints, summary.incomplete], [[], false]);
   assert.deepEqual(summary.totals, input.assembly.totals, 'the totals are the report\'s, counted once over the whole selection');
@@ -450,10 +380,8 @@ test('delivery.json of the final delivery lists its scopes and says the merged f
   assert.equal(summary.scopes[2].reasons.length, 1);
   assert.equal(summary.scopes[0].input_sha256, HEX('2'));
   assert.equal('input_sha256' in summary.scopes[2], false);
-  assert.deepEqual(summary.dispatches.map((d: { run: string }) => d.run), [first.verified.dispatch.run, second.verified.dispatch.run], 'the test executions of the scopes, one scope after the other');
-  assert.equal(summary.pass_volume.executed_as_whole, false);
-  assert.equal(summary.pass_volume.composed_of.length, 2);
-  assert.deepEqual(summary.pass_volume.composed_of.map((row: { scope: number; delivery: string }) => [row.scope, row.delivery]), [[1, scopes[0].delivery], [2, scopes[1].delivery]]);
+  assert.deepEqual(summary.dispatches.map((d: { run: string }) => d.run), [first.dispatch.run, second.dispatch.run], 'the test executions of the scopes, one scope after the other');
+  assert.deepEqual(summary.pass_volume.workbooks.map((row: { file: string; source: { scope: number; delivery: string } }) => [row.file, row.source.scope, row.source.delivery]), [['case.xlsx', 1, scopes[0].delivery], ['case-1.xlsx', 2, scopes[1].delivery]]);
   assert.equal(summary.in_scope_total, 5);
   assert.deepEqual(summary.cases.map((c: { autoid: string }) => c.autoid), [A, B, C, D, E]);
   assert.equal(summary.unsuccessful_volume.dispatched, false);

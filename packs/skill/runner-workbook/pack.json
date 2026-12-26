@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "runner-workbook",
-  "version": "1.1.1",
+  "version": "1.2.3",
   "kind": "skill",
   "title": "运行器工作簿",
   "description": "读写自动化运行器的用例工作簿：填运行器模板、确定性打包、G 列语法、回读模型。工作流内嵌使用，不判断内容",
@@ -18,18 +18,18 @@
     },
     {
       "path": "functions/modules/workbook-writer/g-syntax.ts",
-      "sha256": "b87fa2429f3a71e910cdb673be8229045f317c4e6f8d42ea568a0b7bcf831aa1",
-      "size": 6348
+      "sha256": "ff53cbbff8d032689e799aabcdd573e4adcfad5a777e7e5997061cbcddec406b",
+      "size": 10639
     },
     {
       "path": "functions/modules/workbook-writer/workbook-rows.ts",
-      "sha256": "569c948ac08c742417a3a731f103554076dfa7405a78d7dcee97b9794c723428",
-      "size": 6376
+      "sha256": "0e893228c47285dada6baa29892fcb852f349b4cbc4d8257c4fe2f66b969bd98",
+      "size": 8305
     },
     {
       "path": "functions/modules/workbook-writer/workbook-template.ts",
-      "sha256": "e010149696ddcd4f49f2a4bae9fdbb30fb46b9916bcd32771793f16a9a4bb6f1",
-      "size": 11464
+      "sha256": "5a49fd0f3eb3c02dc5275e844ed70398476ffc7f00a08943a9fcf509baff36ee",
+      "size": 13318
     },
     {
       "path": "functions/modules/workbook-writer/xlsx-model.ts",
@@ -38,8 +38,8 @@
     },
     {
       "path": "functions/modules/workbook-writer/zip-store.ts",
-      "sha256": "613fcb81036e6991ab907de8193a5a91d7a601fdfe839d981e2d2a437dda4e96",
-      "size": 2351
+      "sha256": "58ed5a54e7b76159fcd14ae137a0b249c90d45d504ca4efcfd7de9786d4217f1",
+      "size": 2151
     },
     {
       "path": "skill.json",

@@ -129,18 +129,11 @@ const inputOf = (outcome: CaseOutcome): ReportInput => ({
   originals: { [A]: { title: '合成用例 501', lines: [] }, [B]: { title: '合成用例 502', lines: [] } }, excluded: [], files: { pass: null, unsuccessful: null }, logs: {},
 });
 
-test('the report says the case was not executed, why, and what to do, and does not call it a device observation', () => {
-  const two = delivery.assemble([A, B], [first()]).cases[1];
-  const settled = delivery.closeUnrun([two], {}).cases[0];
+test('a case that was cut off waits for its run, and the report says why it has none', () => {
+  const settled = delivery.closeUnrun([delivery.assemble([A, B], [first()]).cases[1]], {}).cases[0];
   assert.equal(settled.closing, undefined);
-  assert.deepEqual(settled.pending, [`${notExecuted().reason}；${NEXT}`], 'the named exit is the program-decided one, not "no verified plan result"');
-  const text = delivery.caseConclusion(inputOf(settled), settled);
-  assert.equal(text, `测试用例 ${B} 合成用例 502：没有在设备上执行，没有得出结论。原因：${why('合成用例 501', '在第 9 步')}。下一步：${NEXT}。`);
-  assert.doesNotMatch(text, /执行器报|测试执行 \d+ 次|job resume|完整字段/);
-  assert.equal(delivery.timeline(settled, false), `第 1 次未执行：${why('合成用例 501', '在第 9 步')}。`);
-  const later = dispatch('d2', [B], [{ item: B, verdict: 'fail', evidence: { log: `src:${'2'.repeat(64)}` } }]);
-  const ran = delivery.assemble([A, B], [first(), later]).cases[1];
-  assert.equal(delivery.timeline(ran, false), `第 1 次未执行：${why('合成用例 501', '在第 9 步')}；第 2 次测试执行：未通过。`);
+  assert.deepEqual(settled.pending, [`${notExecuted().reason}；${NEXT}`], 'the reason the program decided');
+  assert.ok(delivery.deliveryReport(inputOf(settled)).includes(`| ${B} | 合成用例 502 | 前面的用例出错，执行器提前停止了。 |\n\n## `), 'and no word of a model\'s judgement');
 });
 
 test('a case that did not run is not asked for a round, and it needs no further named exit', () => {
@@ -160,11 +153,28 @@ test('a case the pipeline left out before a plan of it was accepted is delivered
   // 2026-12-11: the writer declared one case skipped, the pipeline stopped it and left it out, and the delivery wrote the two verified cases
   // and then stopped as incomplete: the Hub had nothing about a plan that was never sent to it.
   const unrun: CaseOutcome = { autoid: B, status: 'unrun', history: [] };
-  assert.deepEqual(delivery.closeUnrun([unrun], {}).cases[0].pending, ['没有取得可核验的计划结论或具名缺失事实出口'], 'a case nothing is recorded about still waits for a named exit');
+  assert.deepEqual(delivery.closeUnrun([unrun], {}).cases[0].pending, ['没有这条用例的编写结果，也没有记下原因'], 'a case nothing is recorded about still waits');
   const settled = delivery.closeUnrun([unrun], {}, undefined, undefined, new Set([B])).cases[0];
   assert.deepEqual([settled.unwritten, settled.pending, settled.closing], [true, undefined, undefined]);
   const input: ReportInput = { ...inputOf(settled), notes: { cases: { [B]: { judged: '合成说明', cause: '没有写成，没有测试执行：合成原因', remedy: '合成下一步' } } } };
   assert.deepEqual(delivery.closingHints([settled], input.notes), []);
   assert.equal(delivery.caseDisposition(settled), 'quarantined');
-  assert.equal(delivery.caseConclusion(input, settled), `测试用例 ${B} 合成用例 502：没有写成自动化用例，未执行测试。原因（模型的分析）：没有写成，没有测试执行：合成原因。`);
+  assert.deepEqual(delivery.rootCause(input, { ...settled, claims_by_program: delivery.programTexts(input.notes.cases[B]!) }), { sentence: '没有写出能通过检查的自动化用例。', by: 'program' });
+});
+
+test('a job that put nothing on a device is told apart from one whose outcome is unknown, and one that an administrator settled has a row without a verdict for each of its cases', () => {
+  const run = 'run_01' + 'a'.repeat(24), exported = (over: object) => delivery.parseRunJobs({ schema: 'run-jobs@1', run, jobs: [{ job: 'j'.repeat(64), verification_run: run, plan_run: 'run_01' + 'b'.repeat(24), items: [A, B], sha256: 'd'.repeat(64), ended: 'done', outcome: 'effective', frozen: false, result: null, device_return: null, rows: null, ...over }] }, run);
+  for (const outcome of ['not_dispatched', 'target_rejected', 'proven_not_executed']) {
+    const jobs = exported({ outcome });
+    assert.deepEqual([delivery.neverReachedBed(run, jobs), delivery.unsentOf(run, jobs).by_executor, delivery.unsentOf(run, jobs).missing_facts.length], outcome === 'not_dispatched' ? [true, undefined, 0] : [true, true, 1], outcome);
+  }
+  const UNKNOWN = { fact: '测试执行的结果未知', next_action: '请管理员在 Hub 上处置这次测试执行，处置后再生成交付报告' };
+  // Between its dispatch and the first word of the executor a job is held too: it has not ended.
+  for (const [over, told] of [[{ ended: null, frozen: true }, { fact: '测试执行还没有结束，请等结束后生成交付报告' }], [{ ended: 'unknown', frozen: true, outcome: 'unknown' }, UNKNOWN], [{ frozen: true, outcome: 'unknown' }, UNKNOWN]] as const) {
+    assert.equal(delivery.neverReachedBed(run, exported(over)), false);
+    assert.throws(() => delivery.settledDispatch(run, exported(over)), told, JSON.stringify(over));
+  }
+  const settled = delivery.settledDispatch(run, exported({ outcome: 'unknown' }));
+  assert.deepEqual(settled.rows, [A, B].map((item) => ({ item, verdict: 'none', missing_fact: '测试执行的结果未知，管理员已经处置，没有逐条结果' })));
+  assert.deepEqual(delivery.assemble([A, B], [settled], { combineDisjointPasses: false }).cases.map((one) => [one.autoid, one.status]), [[A, 'unsettled'], [B, 'unsettled']]);
 });

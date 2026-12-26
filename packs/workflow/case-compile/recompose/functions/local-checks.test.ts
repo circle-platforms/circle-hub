@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { selectCatalog as hubSelectCatalog } from '../../../../../hub/knowledge/catalog-selection.ts';
 import { runContextOf } from '../../../../../hub/runs/engine/evaluate.ts';
 import { runCheck } from '../../../../../hub/rules/api.ts';
+import { assertEnglish } from '../../testing/english.ts';
 import { frozenRunFixture, knowledgeNodes } from '../../testing/recompose-frozen.ts';
 import { frozenContext, hubOutcomes, selectedCatalog, type KnowledgeNodes } from './local-checks.ts';
 import { shapeIssues } from './record-shape.ts';
@@ -76,21 +77,24 @@ test('the catalog the local runner selects is the catalog the Hub\'s selection a
   assert.deepEqual(selectedCatalog(nodes, { base: '/nowhere', lines: ['widget'] }), await hubSays(text, { base: '/nowhere', lines: ['widget'] }));
 });
 
-test('the limits of the Hub\'s selection are the local runner\'s, with the Hub\'s words', async () => {
+test('the limits of the Hub\'s selection are the local runner\'s, which says them in English to the model that wrote the record', async () => {
   const many = Array.from({ length: 513 }, (_, index) => entry(['many'], String(index)));
   const text = knowledgeNodes(ROOT, RUN, [...many, entry(['widget'])]);
   const nodes = parsed(text);
-  const tokens = Array.from({ length: 129 }, () => 'widget').join(' ');
+  const tokens = Array.from({ length: 129 }, () => 'widget').join(' '), bounds = (words: string) => words.match(/\d+/g);
   for (const lines of [['many'], [tokens]]) {
     const local = selectedCatalog(nodes, { base: '/commands', lines });
-    assert.ok('missing' in local, JSON.stringify(lines).slice(0, 40));
-    assert.deepEqual(local, await hubSays(text, { base: '/commands', lines }), JSON.stringify(lines).slice(0, 40));
+    const hub = await hubSays(text, { base: '/commands', lines });
+    assert.ok('missing' in local && 'missing' in hub, JSON.stringify(lines).slice(0, 40));
+    assert.deepEqual(bounds(local.missing), bounds(hub.missing), JSON.stringify(lines).slice(0, 40));
+    assert.doesNotMatch(local.missing, /[\u3000-\u9fff\uff00-\uffef]/);
   }
   const evaluate = readFileSync(new URL('../../../../../hub/runs/engine/evaluate.ts', import.meta.url), 'utf8');
   const tooMany = selectedCatalog(nodes, { base: '/commands', lines: Array.from({ length: 129 }, (_, index) => 'widget ' + index) });
   const tooLong = selectedCatalog(nodes, { base: '/commands', lines: ['x'.repeat(8193)] });
   assert.deepEqual(tooMany, tooLong);
-  assert.ok('missing' in tooMany && evaluate.includes(tooMany.missing), 'the selection error the Hub words in evaluate.ts');
+  assert.ok('missing' in tooMany && evaluate.includes('目录选择必须声明路径和最多 128 条完整命令，每条最多 8192 字节；拆分计划后重核'), 'the selection error the Hub words in evaluate.ts');
+  assert.deepEqual(bounds(tooMany.missing), ['128', '8192']);
   assert.ok(evaluate.includes('缺锁定目录的所选路径；管理员修复目录读取后原样重新提交，不用整棵目录代替'), 'the unreadable-path words of evaluate.ts');
 });
 
@@ -115,7 +119,10 @@ test('what the local runner makes of a function\'s output is what the Hub\'s run
       { subject: {}, context: { run: RUN, requirement: 'record', pack: 'recompose', sets: {} }, packDir: '/synthetic', functionRunner: async () => ({ output: JSON.parse(JSON.stringify(output)) }) as any },
     );
     const said = (rows: Row[]) => rows.map((row) => ({ verdict: row.verdict, code: row.code, reason: row.reason, words: row.missing ?? row.statement }));
-    assert.deepEqual(said(hubOutcomes('record', JSON.parse(JSON.stringify(output)), 'recompose')), said(hub as Row[]), name);
+    const local = hubOutcomes('record', JSON.parse(JSON.stringify(output)), 'recompose');
+    assert.deepEqual(said(local), said(hub as Row[]), name);
+    // The words are the ones of the Hub, for people; the recomposer that runs the check is told in English.
+    for (const row of local) if (row.verdict === 'error') assertEnglish(row.data?.english, name);
   }
 });
 
@@ -172,8 +179,9 @@ test('a value outside the pack\'s record schema is found where it is, with what 
   const issues = shapeIssues(SHAPE, bad);
   assert.deepEqual(issues.map((issue) => issue.pointer).sort(), ['/expected_results/slots/0/knowledge_location', '/open_issues/0/owner', '/preconditions/0/summary', '/status']);
   const slot = issues.find((issue) => issue.pointer === '/expected_results/slots/0/knowledge_location')!;
-  assert.equal(slot.found, '写的是 "unspecified"');
+  assert.equal(slot.found, 'got "unspecified"');
   assert.equal(slot.expected, '"has_verification_knowledge" | "recomposable_from_elsewhere" | "genuinely_missing"');
-  assert.equal(issues.find((issue) => issue.pointer === '/open_issues/0/owner')!.found, '多了这个字段');
-  assert.equal(issues.find((issue) => issue.pointer === '/preconditions/0/summary')!.found, '缺这一项');
+  assert.equal(issues.find((issue) => issue.pointer === '/open_issues/0/owner')!.found, 'unknown field');
+  assert.equal(issues.find((issue) => issue.pointer === '/preconditions/0/summary')!.found, 'missing');
+  for (const issue of issues) for (const text of [issue.found, issue.expected]) assertEnglish(text, issue.pointer);
 });

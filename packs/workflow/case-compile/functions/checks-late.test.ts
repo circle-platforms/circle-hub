@@ -28,11 +28,11 @@ test('a plan whose late recomposition is not accepted yet waits, and says what, 
     assert.equal(outcome.reason, 'awaiting_step', state);
     assert.equal(outcome.missing, outcome.statement);
     const text = outcome.statement;
-    assert.ok(text.startsWith(`用例 ${AUTOID} 的重组记录还没有被 Hub 受理，这一条的计划先不检查；`), text);
+    assert.ok(text.startsWith(`用例 ${AUTOID} 的重组记录还没有被 Hub 受理，这一条的自动化用例先不检查；`), text);
     assert.ok(text.includes(`位置：inputs.recomposition_result → 重组运行 ${RECOMPOSE_RUN} 的条目 recompose-item-2（要求 record）`), text);
     assert.match(text, expected);
     assert.ok(text.includes('允许：record 要求已满足、记录 status 为 pass'), text);
-    assert.ok(text.includes(`下一步：等这一条在重组运行 ${RECOMPOSE_RUN} 单条提交并被受理后，原样重新提交本计划，不用新建计划运行；`) && text.includes('open-compile'), text);
+    assert.ok(text.includes(`下一步：等这一条在重组运行 ${RECOMPOSE_RUN} 单条提交并被受理后，原样重新提交这份自动化用例，不用新建脚本编写运行；`) && text.includes('open-compile'), text);
     assert.deepEqual((outcome.data as any).waiting_for.step, 'recomposition_accepted');
   }
 });

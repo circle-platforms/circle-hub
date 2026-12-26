@@ -46,6 +46,18 @@ test('the start refuses a profile of another bed than the booked one, at /inputs
   assert.equal(booked.items?.length, 1);
 });
 
+// No compile could use a free address: only the leases of the booking counted, and a booking takes devices alone (2026-12-26).
+test('a run that holds every device under test has the addresses that the environment registers for its cases, but none that another run holds and none that no host can reach', () => {
+  const profile = { ...profileDocument(), case_addresses: ['192.0.2.20-192.0.2.22', '192.0.2.150-192.0.2.150', '2001:db8:1::20-2001:db8:1::20'] }, own = (name: string, mine = true) => lease(`bed/${profileBed}/${name}`, mine);
+  const rows = (entries: ReturnType<typeof lease>[], given: unknown = profile) => (projectItems(startInput(entries, given)) as { groups: Array<{ leases: { entries: ReturnType<typeof lease>[] } }> }).groups[0]!.leases.entries;
+  const devices = [own('dut0'), own('dut1')], registered = ['ip/192.0.2.20', 'ip/192.0.2.21', 'ip/192.0.2.22', 'ip/2001:db8:1::20'].map((name) => own(name));
+  assert.deepEqual(rows(devices), [...devices, ...registered], 'and not 192.0.2.150, on whose subnet no host can send anything');
+  const held = [...devices, own('ip/192.0.2.21', false), own('ip/192.0.2.22'), lease('bed/bed-b/ip/192.0.2.20', false)];
+  assert.deepEqual(rows(held), [...held, registered[0], registered[3]]);
+  for (const other of [[own('dut0'), own('dut1', false)], [own('dut0')], []]) assert.deepEqual(rows(other), other, 'another run may give the address to the device that this one does not hold');
+  assert.deepEqual(rows(devices, profileDocument()), devices);
+});
+
 test('the start takes a profile whose workbook template was saved with another identity, and refuses one whose template cannot be read', () => {
   const profile = profileDocument() as unknown as { runtime: { minimum_version: string }; workbook: { sheet: string; header: string[]; identity_marker: string; range_name: string } };
   const stale = { ...profile, workbook: { ...profile.workbook, template: templateDocument(profile.workbook, 'another-runtime', 'e'.repeat(64)) } };

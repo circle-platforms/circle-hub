@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HubReplyError, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -10,8 +10,10 @@ import { DEVICE_HISTORY_SCHEMA, HISTORY_BUDGET_MS, HISTORY_DIRECTORY, HISTORY_FE
 import { writeBriefs } from './authoring-brief.ts';
 import { downloadReturns, RETURNS_FORMAT } from './download-returns.ts';
 import { fetchLate, lateSummary, writeNewLateFile } from '../functions/refresh-late.ts';
+import { assertEmptySourceOutput } from '../functions/source-materials.ts';
 import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
-import { CallFailure, isRecord, failCall, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, englishFact, isRecord, failCall, parseCliOptions } from '../functions/text.ts';
+import { failureOf, kindLine } from '../functions/failure.ts';
 
 async function saveRunReference(origin: string, bearer: string, run: string, out: string, retry?: RetryControl): Promise<string | undefined> {
   const bytes = await getRetrying(`${origin}/run-export/${run}/run`, bearer, retry);
@@ -45,7 +47,10 @@ async function keptReturnsCurrent(file: DeviceHistoryFile): Promise<boolean> {
   for (const row of file.returns) if (row.dir !== null && !(await currentReturns(resolve(row.dir)))) return false;
   return true;
 }
-const said = (error: unknown): string => (error instanceof CallFailure ? error.fact : error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim().slice(0, 300);
+const short = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 300);
+const said = (error: unknown): string => short(error instanceof CallFailure ? error.fact : error instanceof Error ? error.message : String(error));
+/** The same for the writer of a plan: its brief gives the reasons that history.json keeps (loadPriorDeviceHistory). */
+const saidToWriter = (error: unknown): string => short(error instanceof HubReplyError ? error.english : englishFact(error));
 
 export async function deviceHistory(input: { origin: string; bearer: string; run: string; out: string; shared: string; reuseOnly: boolean; replace?: boolean }, retry?: RetryControl, control: HistoryControl = {}): Promise<HistoryReport> {
   const timing = retry?.timing ?? DEFAULT_TIMING, started = timing.now(), budget = control.budgetMs ?? HISTORY_BUDGET_MS, deadline = started + budget;
@@ -64,7 +69,7 @@ export async function deviceHistory(input: { origin: string; bearer: string; run
   // A round of rework asks the Hub for nothing and takes what the compile kept; a download that may ask takes it only when it is current.
   if (earlier && (input.reuseOnly || (earlier.status === 'fetched' && await keptReturnsCurrent(earlier)))) { await writeFile(target, bytes(earlier), put); return reportOf(earlier, true); }
   if (input.reuseOnly) {
-    const none = unavailable(`这次编译开始时没有取到测试执行历史（${kept} 不存在），返工新建的运行不再向 Hub 取`);
+    const none = unavailable(`This compile fetched no earlier test executions when it began (${kept} does not exist), and a run that is opened for rework does not ask the Hub for them`);
     await writeFile(target, bytes(none), put);
     return reportOf(none, false);
   }
@@ -97,11 +102,12 @@ export async function deviceHistory(input: { origin: string; bearer: string; run
   } catch (error) {
     reason = error instanceof HubReplyError && error.status === 404
       ? 'The Hub has no query for earlier test executions (reply 404): this Hub is older than that query'
-      : `Fetching earlier test executions from the Hub did not succeed: ${said(error)}`;
+      : `Fetching earlier test executions from the Hub did not succeed: ${saidToWriter(error)}`;
   }
   if (answer === null) return save(unavailable(reason));
 
-  const runs = answer.runs.slice(0, maxRuns), returns: HistoryReturn[] = new Array(runs.length);
+  // The Hub lists the latest runs and those before them that have a case, or a pass of a case, the latest do not have: all of them are fetched as far as the time allows.
+  const runs = answer.runs, returns: HistoryReturn[] = new Array(runs.length);
   let next = 0;
   const worker = async (): Promise<void> => {
     for (let at = next++; at < runs.length; at = next++) {
@@ -114,7 +120,7 @@ export async function deviceHistory(input: { origin: string; bearer: string; run
         await rm(dir, { recursive: true, force: true });
         await downloadReturns({ origin: input.origin, bearer: input.bearer, run, out: dir }, timing, control);
         returns[at] = { run, dir: shown };
-      } catch (error) { returns[at] = { run, dir: null, reason: spent() ? `The time limit for fetching test-execution history (${Math.round(budget / 1000)}s) was reached, and this run's device output was not downloaded completely` : said(error) }; }
+      } catch (error) { returns[at] = { run, dir: null, reason: spent() ? `The time limit for fetching test-execution history (${Math.round(budget / 1000)}s) was reached, and this run's device output was not downloaded completely` : saidToWriter(error) }; }
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(control.parallel ?? HISTORY_PARALLEL, runs.length)) }, worker));
@@ -154,11 +160,17 @@ export async function downloadRunToDir(input: { hub: string; bearer: string; run
     return { run: input.run, history: fetched };
   }
   const late = await fetchLate(origin, input.bearer, input.run, retry);
-  const { files, ...report } = await downloadRunRetrying(origin, input.bearer, input.run, input.out, retry);
-  const runReference = await saveRunReference(origin, input.bearer, input.run, input.out, retry);
-  if (late) await writeNewLateFile(input.out, late);
+  // The folder is filled beside its name and takes it with the last of its files: a compile takes a folder with a run in it for one that was downloaded, and goes on with
+  // the items that are there. What a download that was stopped left is made again.
+  await assertEmptySourceOutput(input.out);
+  const staged = `${input.out.replace(/\/+$/, '')}.part`;
+  await rm(staged, { recursive: true, force: true });
+  const { files, ...report } = await downloadRunRetrying(origin, input.bearer, input.run, staged, retry);
+  const runReference = await saveRunReference(origin, input.bearer, input.run, staged, retry);
+  if (late) await writeNewLateFile(staged, late);
   let briefs = 0, note: string | undefined;
-  try { briefs = (await brief(input.out)).briefs; } catch (error) { note = `脚本编写所需的测试用例和手册未保存。原因${error instanceof Error ? error.message : '还没查清'}；其余原始资料已下载，请从原始资料继续脚本编写`; }
+  try { briefs = (await brief(staged)).briefs; } catch (error) { note = `脚本编写所需的测试用例和手册未保存。原因${error instanceof Error ? error.message : '还没查清'}；其余原始资料已下载，请从原始资料继续脚本编写`; }
+  await rename(staged, input.out);
   const historyFile = join(input.out, HISTORY_FILE);
   let historyReport: HistoryReport;
   try {
@@ -167,7 +179,7 @@ export async function downloadRunToDir(input: { hub: string; bearer: string; run
       : await startHistory({ hub: input.hub, bearer: input.bearer, run: input.run, out: input.out, shared }, history);
   } catch (error) { historyReport = { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: historyFile, reason: `测试执行历史没有存下来：${said(error)}` }; }
   const lateReport = late ? (() => { const summary = lateSummary(late, null); return { late: { accepted: summary.accepted.length, waiting: summary.waiting.length, note: `${summary.waiting.length} 条用例的重组记录还没被受理；每受理一条，用 refresh-late.ts 重取 late.json 并补写它的编写简报` } }; })() : {};
-  return { ...report, ...(runReference ? { run_reference: runReference } : {}), ...lateReport, written: Object.keys(files).length + (runReference ? 1 : 0) + (late ? 1 : 0) + briefs, briefs, ...(note ? { briefs_note: note } : {}), history: historyReport };
+  return { ...report, out: input.out, ...(runReference ? { run_reference: runReference } : {}), ...lateReport, written: Object.keys(files).length + (runReference ? 1 : 0) + (late ? 1 : 0) + briefs, briefs, ...(note ? { briefs_note: note } : {}), history: historyReport };
 }
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, brief: (directory: string) => Promise<{ briefs: number }> = writeBriefs, retry?: RetryControl, history?: HistoryControl): Promise<number> {
@@ -177,6 +189,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     parseHubOrigin(args.hub);
     const out = await downloadRunToDir({ hub: args.hub, bearer: await requireBearerToken(readToken), run: args.run, out: args.out, ...(args['history-reuse'] !== undefined ? { historyReuse: args['history-reuse'] } : {}), ...(args['history-fetch'] !== undefined ? { historyFetch: args['history-fetch'] } : {}) }, brief, retry, history);
     process.stdout.write(JSON.stringify(out) + '\n'); return SYSEXITS.EX_OK;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
+  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); process.stdout.write(kindLine(failureOf(error))); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

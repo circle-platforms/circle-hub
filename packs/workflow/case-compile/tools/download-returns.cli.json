@@ -35,6 +35,14 @@
       "multiple": false,
       "placeholder": "3600",
       "type": "int"
+    },
+    {
+      "name": "beside",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<returns dir>",
+      "type": "path"
     }
   ],
   "forms": [
@@ -60,6 +68,11 @@
           "name": "wait",
           "placeholder": "3600",
           "optional": false
+        },
+        {
+          "name": "beside",
+          "placeholder": "<returns dir>",
+          "optional": true
         }
       ]
     },
@@ -85,6 +98,11 @@
           "name": "wait",
           "placeholder": "3600",
           "optional": false
+        },
+        {
+          "name": "beside",
+          "placeholder": "<returns dir>",
+          "optional": true
         }
       ]
     }

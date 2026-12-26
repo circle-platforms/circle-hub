@@ -5,14 +5,13 @@ import { blockMeta, sourcePlan } from './blocks.ts';
 import { canonicalJson } from './canonical-json.ts';
 import { commandTemplate } from './cell-commands.ts';
 import { cellSelectionPolicy } from './cell-method.ts';
-import { cellInput, cellTemplate, type CellSelection } from './cell-selection.ts';
+import { cellInput, cellRows, cellTemplate, pickedRows, type CellSelection } from './cell-selection.ts';
 import { volumeOrder } from './channels.ts';
 import { commandDefinitions, definitionKey } from './command-obligations.ts';
 import { generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { readCommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { commandIdentity, compileGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
 import { readValueDomainClaims } from './generated/skills/command-tools/command-check/value-domain.ts';
-import { pythonTrim } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { accessRefusal, valueDomainMessages, type CommandCatalog } from './plan-commands.ts';
 import { allowedCall } from './profile.ts';
@@ -36,24 +35,9 @@ export interface CellRuntimeOptions {
 }
 
 // Cross-check the selector's return against the captured bytes. Never substitute a locally computed result for a missing return.
-function selectedCell(source: string, selection: CellSelection): string | null {
-  const unescape = (text: string) => text.replaceAll('{{', '{').replaceAll('}}', '}');
-  const { table, select, column } = selection, separator = unescape(table.separator);
-  let header = table.header, index = 0, result: string | null = null;
-  for (const line of source.split(/\r\n|[\r\n\v\f\u001c-\u001e\u0085\u2028\u2029]/u)) {
-    if (!pythonTrim(line)) continue;
-    const split = line.indexOf(separator);
-    const cells = table.format === 'key_value'
-      ? split < 0 ? [] : [line.slice(0, split), line.slice(split + separator.length)]
-      : separator ? line.split(separator) : [line];
-    if (cells.length !== table.columns) continue;
-    if (header) { header = false; continue; }
-    index++;
-    if (select.where ? !select.where.every(c => cells[c.column - 1] === unescape(c.value)) : index !== select.row) continue;
-    if (result !== null) return null;
-    result = cells[column - 1];
-  }
-  return result;
+function selectedCell(source: string, { table, select, column }: CellSelection): string | null {
+  const picked = pickedRows(cellRows(source, table), select);
+  return picked.length === 1 ? picked[0]![column - 1]! : null;
 }
 
 const fill = (template: string, value: string) => template.split('{}').join(value).split('{0}').join(value);
@@ -111,8 +95,9 @@ function prepare(options: CellRuntimeOptions): CellRuntime | null {
   const rows = read.executions.slice(offset, offset + slots.steps.length + slots.expects.length).filter(r => !r.assertion);
   const bindings = new Map<number, () => BoundCommand | null>();
   const captured = new Map<number, string>();
-  for (const [i, row] of rows.entries()) {
-    const step = slots.steps[i], entry = runtimeMethod(contract, row.object, row.method);
+  for (const [i, sent] of rows.entries()) {
+    // A row that reads again sends its command through the method of the step, and that one says what the command may be.
+    const step = slots.steps[i], row = { ...sent, method: step.method }, entry = runtimeMethod(contract, row.object, row.method);
     const allowed = allowedCall(profile, row.object, row.method);
     if (!entry?.authority || !allowed) continue;
     const bound = bindArguments(entry, step, '');

@@ -1,10 +1,10 @@
 {
   "schema": "pack@1",
   "id": "recompose-adjudication",
-  "version": "1.2.7",
+  "version": "1.2.9",
   "kind": "workflow",
-  "title": "重组分歧裁定",
-  "description": "由独立账号依据冻结原件与 Hub 记录裁定用例重组中的分歧或未知项，检查裁定结构与逐字引文，不猜测替代答案",
+  "title": "重组分歧复核",
+  "description": "由独立账号依据冻结原件与 Hub 记录复核用例重组中的分歧或未知项，检查复核记录的结构与逐字引文，不猜测替代答案",
   "dependencies": [
     {
       "pack": "mindmap-format"
@@ -13,12 +13,12 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "f16b0e8585edd746805e22286422b3a50ea2d93e4b5cdbf6bd6d35f0d2dcbc76",
+      "sha256": "9f9374597e0b39f3aec7ce381ec39a3ddc9b19a440b901beedc859d7b16433d2",
       "size": 552
     },
     {
       "path": "checks.json",
-      "sha256": "342e653c7a33772dcde1baaae1a1612826b66bbcc6de2d07e3b1642eacec9477",
+      "sha256": "a8b898e98dc3d5bf958ed1073a118df3b3318e616ef43bb3c9b05a1f80e8d531",
       "size": 708
     },
     {
@@ -28,8 +28,8 @@
     },
     {
       "path": "functions/check.ts",
-      "sha256": "080228809086b4ad684933c779063194b5f24704766514ca93ba263d69ab7f0e",
-      "size": 1323
+      "sha256": "3e87329bd7fffab02a62a6b2700b48a105dbe26afcec923d32c17bdf2ff6d51c",
+      "size": 1350
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -38,13 +38,13 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "95e2c7129598fd3cbf82a6f79885a8d5a08556c73674afdee534820a4f0e3ab9",
+      "sha256": "b2728a3ce1badf6cddea67a3b8d6929acb1fe8284cf29e8e784d7e139fa187d3",
       "size": 1414
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "d395add4136b65ce9f6af7b4e684e483e507bf1660b60183cd114ee2686c327d",
-      "size": 6087
+      "sha256": "c8f6b16dca97ff0ec0cd34ab992dd3f7daf7f5f9980924e133dee127852c716a",
+      "size": 5738
     },
     {
       "path": "functions/schema.ts",
@@ -53,12 +53,12 @@
     },
     {
       "path": "functions/text.ts",
-      "sha256": "c3dc9bcf5641a5be57c3589034adbf892ead4896801e8adaeccaf9d27456f642",
-      "size": 11221
+      "sha256": "351eafef966233b331a5714e99644323d7b741c2ce18d2db1aa1a04401991b17",
+      "size": 17451
     },
     {
       "path": "requirements.json",
-      "sha256": "21e032863a2d2480da3b23f26852b37681ad6869dd39d55bf54542a7be387de9",
+      "sha256": "a2494113a1a09e11ab1880446caf1114bd86df1eef15370e2166a31b63ef0a07",
       "size": 588
     },
     {
@@ -88,8 +88,8 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "5fa7f8c7187a5e712274c1ccbed17144cd10884c87a0b077ba2cc6c4b9ff63af",
-      "size": 277
+      "sha256": "03d31a931d556bc01ed6f13c9c27843ec840cdd383ae6c23c054c1fb23ffe735",
+      "size": 286
     },
     {
       "path": "tables/decision.schema.json",

@@ -2,18 +2,21 @@ import { formatClientCallError } from '../functions/client-cli.ts';
 import { recompositionRecordOf } from '../functions/late.ts';
 import { fetchLate } from '../functions/refresh-late.ts';
 import { SYSEXITS, ExitFailure, clientErrorExitCode } from '../functions/sysexits.ts';
-import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, englishCallError, inEnglish, isRecord, parseCliOptions, jsonSyntaxFact } from '../functions/text.ts';
+import { failureOf, kindLine } from '../functions/failure.ts';
 import { planStateOf } from '../functions/plan-state.ts';
 import { realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as fidelityApi from '../functions/fidelity.ts';
-import { fidelityScope, type FidelityScope, fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
+import { earlierBriefDigest, fidelityScope, type EarlierBrief, type FidelityScope, fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
-import { isPlanIr, lowerIrPlansForSubmit } from '../functions/plan-ir.ts';
+import { isPlanIr, lowerIrPlansForSubmit, placeholderRefused, PlanNotLowered } from '../functions/plan-ir.ts';
 import { planDataOf } from '../functions/subject.ts';
-import { readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, getRetrying, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
+import { replaceFile } from '../functions/whole-file.ts';
+import { sendingOf } from '../functions/sending.ts';
+import { envelopeOf } from '../functions/envelope.ts';
+import { DEFAULT_TIMING, readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, getRetrying, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { hubOrigin, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
 export async function planItems(directory: string): Promise<Array<{ [key: string]: unknown }>> {
@@ -23,23 +26,30 @@ export async function planItems(directory: string): Promise<Array<{ [key: string
     repairHint: '再做脚本合并',
     validateItem: (value, fileName) => {
       if (!isRecord(value) || typeof value.item !== 'string' || !value.item || typeof value.handling !== 'string') {
-        throw new CallFailure('invalid_parameters', `${fileName} 不是一个条目；写 {"item":"<编号>","handling":"handled","slots":{"plan":[…]}}`, "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+        throw new CallFailure('invalid_parameters', `${fileName} 不是一个条目；写 {"item":"<编号>","handling":"handled","slots":{"plan":[…]}}`, "请依据本次错误的位置和说明修正自动化用例或参数，再重试 submit-plans.ts");
       }
-      return value;
+      // What its writer could not settle stays in the file, for the next writer of the case. The Hub knows no such field, and refuses the whole call for one plan that has it.
+      const { unsettled: _said, ...item } = value;
+      return item;
     },
   });
 }
 
 const SHOWN_CHARS = 12_000;
 
-export const SKIPPED_NOTE = (items: string[]): string => items.map((item) => `测试用例 ${item}，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按测试用例继续编写；声明跳过不是已验证的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败归因。决定者程序。`).join('\n') + '\n';
+export const SKIPPED_NOTE = (items: string[]): string => items.map((item) => `测试用例 ${item}，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按测试用例继续编写；声明跳过不是已验证的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败原因。决定者程序。`).join('\n') + '\n';
 
-export function parsedPlanFile(name: string, bytes: Uint8Array): unknown {
+/** kind: a plan is read back to the writer who wrote it, with the text around the fault; of any other record only the place is told. */
+export function parsedPlanFile(name: string, bytes: Uint8Array, kind: 'plan' | 'record' = 'plan'): unknown {
   let text: string;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-  catch { throw new CallFailure('invalid_parameters', `${name} 不是合法的 UTF-8 文本`, '请把此文件重新写为 UTF-8 JSON 后重试脚本合并', { path: name }); }
+  catch { throw new CallFailure('invalid_parameters', `${name} 不是合法的 UTF-8 文本`, '请把此文件重新写为 UTF-8 JSON 后重试脚本合并', { path: name, ...inEnglish(`${name} is not valid UTF-8`, 'Write the file again as UTF-8 JSON') }); }
   try { return JSON.parse(text); }
-  catch { throw new CallFailure('invalid_parameters', `${name} 不是合法的 JSON；原生解析器未提供结构化偏移，具体字符位置未知`, '请修复此文件的 JSON 结构，再重试脚本合并；不根据错误散文猜测位置', { path: name, legal_form: '{"item":"<编号>","handling":"handled","slots":{"plan":[]}}' }); }
+  catch {
+    const fault = jsonSyntaxFact(text, kind === 'plan');
+    throw new CallFailure('invalid_parameters', `${name} 不是合法的 JSON：${fault}`, '请修复此处的 JSON 结构后重试；引号内的双引号和反斜杠要转义' + (kind === 'plan' ? '，长脚本改用 file 字段' : ''), { path: name,
+      ...inEnglish(`${name} is not valid JSON: ${fault}`, 'Correct the JSON there. A double quote or a backslash inside a string is escaped' + (kind === 'plan' ? '; a program stands as it is in a file beside the plan' : '')) });
+  }
 }
 
 export async function expandPlanFiles(directory: string): Promise<string[]> {
@@ -53,9 +63,9 @@ export async function expandPlanFiles(directory: string): Promise<string[]> {
     const text = JSON.stringify(value);
     if (!text.includes('{{')) continue;
     let expanded: ReturnType<typeof expandValue>;
-    try { expanded = expandValue(value); } catch (error) { throw new CallFailure('invalid_parameters', `${name}：${error instanceof Error ? error.message : '长度占位无法展开'}`, "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts"); }
+    try { expanded = expandValue(value); } catch (error) { throw placeholderRefused(name, error); }
     if (!expanded.expansions.length) continue;
-    await writeFile(path, JSON.stringify(expanded.value, null, 2) + '\n');
+    await replaceFile(path, JSON.stringify(expanded.value, null, 2) + '\n');
     lines.push(...describeExpansions(name, expanded.expansions));
   }
   return lines;
@@ -86,8 +96,6 @@ export function localFidelityBlocks(
   return blocks;
 }
 
-export type BriefDigestV2 = (item: string, original: unknown, plan: unknown) => string | null;
-
 export function parseRunPackVersion(pack: unknown): string | null {
   if (typeof pack !== 'string') return null;
   const at = pack.lastIndexOf('@');
@@ -96,18 +104,15 @@ export function parseRunPackVersion(pack: unknown): string | null {
   return /^\d+\.\d+\.\d+/.test(version) ? version : null;
 }
 
-function isPre331Version(version: string | null): boolean {
-  if (!version) return false;
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
-  if (!match) return false;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  return major < 3 || (major === 3 && minor < 31);
-}
-
-function defaultBriefDigestV2(): BriefDigestV2 | undefined {
-  const candidate = (fidelityApi as Record<string, unknown>).briefDigestV2;
-  return typeof candidate === 'function' ? (candidate as BriefDigestV2) : undefined;
+/**
+ * The brief that the pack of a run makes of a plan, where it is an earlier one: a compile whose pack was updated under way hands in to a run of the pack before, and that
+ * run compares the digest with its own. The releases from 3.31 to 3.38 had other rule texts, which are not kept.
+ */
+function earlierBriefOf(version: string | null): EarlierBrief | null {
+  const [major, minor] = (/^(\d+)\.(\d+)\.\d+/.exec(version ?? '') ?? []).slice(1).map(Number);
+  if (major === undefined || minor === undefined) return null;
+  if (major < 3 || (major === 3 && minor < 31)) return '@2';
+  return major === 3 ? ({ 39: '1.3.0', 40: '1.4.0', 41: '1.5.0', 42: '1.6.0', 43: '1.7.0', 44: '1.7.0', 45: '1.7.0', 46: '1.8.0' } as const)[minor] ?? null : null;
 }
 
 function applyPre331FidelityMarkers(fidelity: Record<string, unknown>): void {
@@ -128,9 +133,10 @@ export function formatFidelityForRunPack(
   items: readonly Record<string, unknown>[],
   held: ReadonlyMap<string, HeldRunItem>,
   packVersion: string | null,
-  computeBriefDigestV2: BriefDigestV2 | undefined = defaultBriefDigestV2(),
+  digestOf: typeof earlierBriefDigest = earlierBriefDigest,
 ): Array<Record<string, unknown>> {
-  if (!isPre331Version(packVersion)) return items as Array<Record<string, unknown>>;
+  const form = earlierBriefOf(packVersion);
+  if (form === null) return items as Array<Record<string, unknown>>;
   const cloned = structuredClone(items) as Array<Record<string, unknown>>;
   for (const record of cloned) {
     if (!planStateOf(record).process) continue;
@@ -138,12 +144,12 @@ export function formatFidelityForRunPack(
     if (!isRecord(data) || !isRecord(data.fidelity)) continue;
     const id = String(record.item);
     const info = held.get(id);
-    if (info && computeBriefDigestV2) {
+    if (info) {
       const { fidelity: _ignored, ...plan } = data;
-      const digestV2 = computeBriefDigestV2(id, info.recomposition, plan);
-      if (typeof digestV2 === 'string' && digestV2) data.fidelity.brief_sha256 = digestV2;
+      const digest = digestOf(form, id, info.recomposition, plan, info.scope);
+      if (digest) data.fidelity.brief_sha256 = digest;
     }
-    applyPre331FidelityMarkers(data.fidelity);
+    if (form === '@2') applyPre331FidelityMarkers(data.fidelity);
   }
   return cloned;
 }
@@ -155,7 +161,7 @@ async function runItems(
   retry?: RetryControl,
 ): Promise<{ held: Map<string, HeldRunItem>; packVersion: string | null }> {
   const value: unknown = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${run}/run`, bearer, retry)));
-  if (!isRecord(value) || value.schema !== 'run-export@1' || !isRecord(value.run) || value.run.run !== run || !Array.isArray(value.run.items)) throw new CallFailure('invalid_parameters', 'Hub 返回的测试用例不完整或与本次脚本编写不符', "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+  if (!isRecord(value) || value.schema !== 'run-export@1' || !isRecord(value.run) || value.run.run !== run || !Array.isArray(value.run.items)) throw new CallFailure('invalid_parameters', 'Hub 返回的测试用例不完整或与本次脚本编写不符', "请依据本次错误的位置和说明修正自动化用例或参数，再重试 submit-plans.ts");
   const late = await fetchLate(origin, bearer, run, retry), frozen = value.run;
   const held = new Map(value.run.items.filter(isRecord).map((item) => {
     const fields = isRecord(item.fields) ? item.fields : {};
@@ -180,7 +186,7 @@ export async function submitPlansDir(
   input: { hub: string; bearer: string; run: string; model: string; plans: string; timeoutSec?: number },
   retry?: RetryControl,
 ): Promise<SubmitPlansResult> {
-  if (!RUN_ID.test(input.run)) throw new CallFailure('invalid_parameters', '--run 请使用本次脚本编写的编号', "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+  if (!RUN_ID.test(input.run)) throw new CallFailure('invalid_parameters', '--run 请使用本次脚本编写的编号', "请依据本次错误的位置和说明修正自动化用例或参数，再重试 submit-plans.ts");
   if (input.timeoutSec !== undefined) {
     if (!Number.isInteger(input.timeoutSec) || input.timeoutSec < 60 || input.timeoutSec > 3600) throw new CallFailure('invalid_parameters', `--timeout-sec 写 60 到 3600 的整数秒（看到 ${String(input.timeoutSec).slice(0, 20)}）`, '改成等 Hub 答复的秒数后重试 submit-plans.ts');
     retry = { ...(retry ?? {}), timeoutMs: input.timeoutSec * 1000 };
@@ -192,7 +198,7 @@ export async function submitPlansDir(
   const files = await planItems(input.plans);
   const { held, packVersion } = await runItems(origin, input.bearer, input.run, retry);
   const items = files.filter((item) => held.has(String(item.item))), left = files.filter((item) => !held.has(String(item.item)));
-  if (!items.length) throw new CallFailure('invalid_parameters', `--plans 目录里没有本次脚本编写的自动化用例，本次共有 ${held.size} 条测试用例；请使用下载的测试用例继续编写`, "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+  if (!items.length) throw new CallFailure('invalid_parameters', `--plans 目录里没有本次脚本编写的自动化用例，本次共有 ${held.size} 条测试用例；请使用下载的测试用例继续编写`, "请依据本次错误的位置和说明修正自动化用例或参数，再重试 submit-plans.ts");
   if (items.some(isPlanIr)) await lowerIrPlansForSubmit(origin, input.bearer, input.run, items, retry);
   const fidelityBlocks = localFidelityBlocks(items, held);
   if (fidelityBlocks.length) {
@@ -210,23 +216,34 @@ export async function submitPlansDir(
   return { expanded, itemsCount: items.length, leftCount: left.length, skippedLabels, text, failed, answerPath };
 }
 
+/** What a tool that hands plans in prints of a failure: the line for people and, of a plan that cannot be lowered, what is wrong with it, which is there in English alone. */
+export const failedHandIn = (error: unknown): string => `${formatClientCallError(error)}\n${error instanceof PlanNotLowered ? `${englishCallError(error)}\n` : ''}`;
+
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, retry?: RetryControl): Promise<number> {
   try {
-    const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false }, 'node <skill目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>]');
+    const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false, 'after-sec': false }, 'node <skill目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>] [--after-sec <秒>]');
     const args = { hub: parsedArgs.hub!, run: parsedArgs.run!, model: parsedArgs.model!, plans: parsedArgs.plans! };
     let timeoutSec: number | undefined;
     if (parsedArgs['timeout-sec'] !== undefined) {
       timeoutSec = Number(parsedArgs['timeout-sec']);
       if (!Number.isInteger(timeoutSec) || timeoutSec < 60 || timeoutSec > 3600) throw new ExitFailure('invalid_parameters', `--timeout-sec 写 60 到 3600 的整数秒（看到 ${String(parsedArgs['timeout-sec']).slice(0, 20)}）`, '改成等 Hub 答复的秒数后重试 submit-plans.ts', { exitCode: SYSEXITS.EX_USAGE });
     }
+    const afterSec = Number(parsedArgs['after-sec'] ?? 0);
+    if (!Number.isInteger(afterSec) || afterSec < 0 || afterSec > 300) throw new ExitFailure('invalid_parameters', `--after-sec 写 0 到 300 的整数秒（看到 ${String(parsedArgs['after-sec']).slice(0, 20)}）`, '改成提交前要等的秒数后重试 submit-plans.ts', { exitCode: SYSEXITS.EX_USAGE });
     const bearer = await requireBearerToken(readToken);
+    // A workflow has no clock of its own: the pause before it hands the same plans in again is taken here.
+    if (afterSec > 0) { process.stderr.write(`等待：${afterSec} 秒后原样重新提交\n`); await (retry?.timing ?? DEFAULT_TIMING).pause(afterSec * 1000); }
     const out = await submitPlansDir({ hub: args.hub, bearer, run: args.run, model: args.model, plans: args.plans, ...(timeoutSec !== undefined ? { timeoutSec } : {}) }, retry);
     if (out.expanded.length) process.stdout.write(`自动化用例的具体取值已写回文件：\n${out.expanded.join('\n')}\n`);
     if (out.leftCount) process.stdout.write(`另有 ${out.leftCount} 份自动化用例不属于本次脚本编写，未做脚本合并\n`);
     const clipped = out.text.length > SHOWN_CHARS;
     process.stdout.write(`${out.itemsCount} 份自动化用例已交给 Hub 做脚本合并\n${out.text.slice(0, SHOWN_CHARS)}\n${clipped ? `Hub 答复共 ${out.text.length} 字符，全文在 ${out.answerPath}，请分段读完\n` : `全文在 ${out.answerPath}\n`}`);
     if (out.skippedLabels.length) process.stdout.write(SKIPPED_NOTE(out.skippedLabels));
+    // The workflow reads it in fields, as the last line.
+    const sending = sendingOf(envelopeOf(out.text));
+    if (sending) process.stdout.write(`${JSON.stringify(sending)}\n`);
+    if (out.failed) process.stdout.write(kindLine({ kind: 'hub_refused' }));
     return out.failed ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
+  } catch (error) { process.stderr.write(failedHandIn(error)); process.stdout.write(kindLine(failureOf(error))); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

@@ -1,3 +1,4 @@
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -92,12 +93,13 @@ async function hub() {
   return { url: `http://127.0.0.1:${port}/mcp`, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
-type Download = (argv: string[], token: () => Promise<string>, brief?: unknown, retry?: unknown) => Promise<number>;
+type Download = (argv: string[], token: () => Promise<string>, brief?: unknown, retry?: unknown, history?: unknown) => Promise<number>;
 async function downloaded(tool: 'case-compile' | 'recompose'): Promise<Map<string, string>> {
   const h = await hub();
   try {
     const out = join(await mkdtemp(join(tmpdir(), 'cc-knowledge-text-')), 'run');
-    const run: Download = tool === 'recompose' ? recomposeMain as Download : ((argv, token, brief, retry) => (caseCompileMain as Download)(argv, token, brief, { ...(retry as object), sourceCacheDirectory: false }));
+    // The earlier test executions are not fetched: that is done by a process of its own, which went on asking the closed server after the test had ended.
+    const run: Download = tool === 'recompose' ? recomposeMain as Download : ((argv, token, brief, retry) => (caseCompileMain as Download)(argv, token, brief, { ...(retry as object), sourceCacheDirectory: false }, { start: () => undefined }));
     const stdout = process.stdout.write.bind(process.stdout), stderr = process.stderr.write.bind(process.stderr);
     process.stdout.write = (() => true) as typeof process.stdout.write; process.stderr.write = (() => true) as typeof process.stderr.write;
     let code: number;
@@ -224,17 +226,15 @@ for (const tool of ['case-compile', 'recompose'] as const) describe(`what a mode
 });
 
 describe('the words that explain the files to a model', () => {
-  test('the skill texts and the writer and recomposer roles name the heading line, and the brief says it is no part of the text', async () => {
+  test('the skill text and the role of the recomposer name the heading line, and the brief says it is no part of the text', async () => {
     const { ENTRY_HEADING } = await import('../functions/generated/skills/command-tools/command-check/knowledge-text.ts').catch(() => ({ ENTRY_HEADING: undefined as string | undefined }));
     const heading = ENTRY_HEADING?.trim();
     assert.equal(heading, '· Ref', 'the pack names its heading line');
     const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
     assert.ok(read('recompose/SKILL.md').includes(heading), 'the recompose skill names the heading line');
-    for (const key of ['recompose', 'plan'] as const) {
-      const role = SUBAGENT_ROLES.find((candidate) => candidate.key === key)!;
-      assert.ok(role.body.includes(heading), `the ${key} role names the heading line`);
-      assert.ok(role.body.includes('not manual text'), `the ${key} role says what is not the text`);
-    }
+    // A writer copies no text: it names a place by its reference, and the program takes the words.
+    const role = SUBAGENT_ROLES.find((candidate) => candidate.key === 'recompose')!;
+    assert.ok(role.body.includes(heading) && role.body.includes('not manual text'), 'the role names the heading line and says what is not the text');
     const nodes = new Map(NODES.map((node): [string, BriefNode] => [canonicalPath(node.path), {
       path: node.path,
       children: node.children.map((name) => ({ name, path: `${node.path === '/' ? '' : node.path}/${name}` })),

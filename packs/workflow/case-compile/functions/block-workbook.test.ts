@@ -66,7 +66,18 @@ test('one raw observation expands multiple literal assertion families without re
  const data=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:['found','not_found','abs_found','found_times'].map((op,index)=>({...assertion('assert'+index,'observe',op),literal:'a+b.[x]\\tail'}))}]);
  const input=recipe(data),result=readWorkbook(coreModel(generateWorkbook(input)),input);assert.ok(result.ok,JSON.stringify(result));if(!result.ok)return;
  const rows=result.executions.filter(row=>row.assertion);assert.equal(rows.length,4);assert.deepEqual(rows.map(row=>row.method),['found','not_found','abs_found','found_times']);
- assert.equal(rows[2].args[0],'a+b.[x]\\tail');assert.equal(new RegExp(rows[0].args[0]).test('a+b.[x]\\tail'),true);assert.equal(new RegExp(rows[0].args[0]).test('aaabZx'),false);assert.equal(rows[3].i,'2');
+ assert.equal(rows[2].args[0],'a+b.[x]\\tail');assert.equal(new RegExp(rows[0].args[0]).test('a+b.[x]\\tail'),true);assert.equal(new RegExp(rows[0].args[0]).test('aaabZx'),false);assert.deepEqual([rows[3].args[0],rows[3].h,rows[3].i],[rows[0].args[0],'','2']);
+});
+test('the number beside a text goes to the method that finds a text, as a pattern, and a cell that asks for another range is refused',()=>{
+ const data=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:['number_before','number_after'].map((op,index)=>({...assertion('assert'+index,'observe',op),literal:'(s)'}))}]);
+ const input=recipe(data),model=coreModel(generateWorkbook(input)),result=readWorkbook(model,input);assert.ok(result.ok,JSON.stringify(result));if(!result.ok)return;
+ const rows=result.executions.filter(row=>row.assertion),finds=(at:number,output:string)=>new RegExp(rows[at].args[0]).test(output);
+ assert.deepEqual(rows.map(row=>[row.object,row.method,row.args.length,row.h,row.i]),[['check','found',1,'',''],['check','found',1,'','']]);
+ assert.deepEqual([finds(0,'age 58(s)'),finds(0,'age 62(s)'),finds(0,'(s) 58'),finds(1,'(s) 58'),finds(1,'(s) 62')],[true,false,false,true,false]);
+ for(const [from,to] of [['60','90'],['(?<','(?'],['\\(s\\)','\\(m\\)']] as const){
+  const broken=structuredClone(model),cell=(broken as any).sheets[0].rows.flatMap((row:any)=>row.cells).find((cell:any)=>cell.text===rows[0].args[0]);assert.ok(cell.text.includes(from));cell.text=cell.text.replace(from,to);
+  const read=readWorkbook(broken,input);assert.ok(!read.ok&&read.problems.some(problem=>problem.rule==='assertion'),`${from}: ${JSON.stringify(read)}`);
+ }
 });
 test('RESTORE_FROM intact raw plan round-trips and derives guard bindings solely from locked recipe inputs',()=>{
  const raw=positiveBlocks().RESTORE_FROM,snapshot=JSON.stringify(raw),input=recipe(raw);

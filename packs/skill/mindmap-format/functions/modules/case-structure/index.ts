@@ -8,10 +8,14 @@ export type CaseRule = 'tagged' | 'marked';
 export interface AuthorAtom { id: string; kind: (typeof POLICY.atom_kinds)[number]; text: string; content: string; reference: string; selector: string; node_id: string | null; start: number; end: number; labels: string[]; explicit_labels: string[]; number_label: string | null; after: string[] }
 export interface StructureCase { id: string; autoid: string | null; selector: string; depth: number; layout: string | null; eligible: boolean; atoms: AuthorAtom[]; missing: string[]; excluded: string[]; node: number }
 export interface StructureReport { schema: string; cases: StructureCase[]; unclassified: Array<{ selector: string; missing: string; next_action: string }> }
+/** What the author wrote once for every case below a node of the map: a leaf beside them that he marked as a precondition, or declared a note. `depth`: the level of the path of such a case that it stands under, the root at 0. */
+export interface BranchNote { text: string; reference: string; node_id: string | null; depth: number }
 export interface ReadMindmapCase extends StructureCase {
   case_id: string; duplicate_node_id: boolean; title: string; path: string[]; tags: string[]; priority: string | null; auto: string | null; negative: boolean;
   steps: Array<{ text: string; expected: string[] }>; expected: string[]; expected_nodes: Array<{ text: string; selector: string | null; declaration?: unknown }>;
   authored_autoid: unknown; unnumbered: boolean; malformed_autoid: boolean; in_rule: boolean;
+  /** Absent where nothing is written for a branch the case is in. */
+  branch_notes?: BranchNote[];
 }
 export interface ReadMindmapModule { selector: string; id: string | null; title: string; depth: number; priority: string | null; cases: number; automated: number; unnumbered: number; excluded: number }
 export interface ReadMindmapProblem { code: string; selector: string; node_id: string | null; message: string; next_action: string }
@@ -26,11 +30,36 @@ const white = (c: string) => c === ' ' || c === '\t' || c === '\r';
 const ident = (s: string) => s.length > 0 && [...s].every((c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '_' || c === '-');
 const metaStr = (v: unknown): string | null => typeof v === 'string' ? v : typeof v === 'boolean' || (typeof v === 'number' && Number.isSafeInteger(v)) ? String(v) : null;
 const tagsOf = (d: Record<string, unknown>) => Array.isArray(d.resource) ? d.resource.filter((t): t is string => typeof t === 'string' && t.trim() !== '').map((t) => t.trim()) : [];
+const isLeaf = (n: unknown): boolean => !(isRecord(n) && Array.isArray(n.children) && n.children.length);
+/**
+ * A leaf with words that the author marked as a precondition with the priority of the template, or declared a note. The mark is what tells it from a case he left unfinished. A number, an
+ * automation flag or another declared role is stronger; a tag is not, for preconditions carry the tag of a version too. A leaf without a mark cannot be told apart, and stays unclassified.
+ */
+function isNote(n: unknown): boolean {
+  if (!isRecord(n) || !isLeaf(n) || typeof n.text !== 'string' || n.text.trim() === '') return false;
+  const data = isRecord(n.data) ? n.data : {}, role = String(data.compile_role);
+  return !declared(data.autoid) && !declared(data.auto) && (POLICY.node_roles.includes(role) ? role === 'note' : Number(data.priority) === POLICY.precondition_priority);
+}
 function lineStarts(text: string) { const out = [0]; for (let i = 0; i < text.length; i++) if (text[i] === '\n') out.push(i + 1); return out; }
-function numberEnd(text: string, start: number) { let at = start; while (white(text[at] ?? '')) at++; const first = at; while (text[at] >= '0' && text[at] <= '9') at++; return at > first && POLICY.number_separators.includes(text[at]) ? at + 1 : null; }
+/** A line that begins with an IPv4 address has no list number: 192.0.2.9 was read as item 192, and the address that was left is none the author wrote. */
+const ADDRESS = /\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/y;
+function numberEnd(text: string, start: number) { let at = start; while (white(text[at] ?? '')) at++; ADDRESS.lastIndex = at; if (ADDRESS.test(text)) return null; const first = at; while (text[at] >= '0' && text[at] <= '9') at++; return at > first && POLICY.number_separators.includes(text[at]) ? at + 1 : null; }
 function numberLabel(text: string, start: number) { const end = numberEnd(text, start); if (end === null) return null; let at = start; while (white(text[at] ?? '')) at++; return text.slice(at, end - 1); }
-function leadingLabel(text: string, start: number) { let at = start; while (white(text[at] ?? '')) at++; if (text[at] !== '[') return null; const end = text.indexOf(']', at + 1); return end >= 0 && ident(text.slice(at + 1, end)) ? { label: text.slice(at + 1, end), end: end + 1 } : null; }
-function trailingLabels(text: string) { const labels: string[] = []; let end = text.length; while (end && white(text[end - 1])) end--; while (end && text[end - 1] === ']') { const at = text.lastIndexOf('[', end - 1), label = text.slice(at + 1, end - 1); if (at < 0 || !ident(label)) break; labels.unshift(label); end = at; while (end && white(text[end - 1])) end--; } return { labels, end }; }
+/**
+ * A label stands in brackets, and authors write the full-width ones of a Chinese keyboard as well: with [check1] alone read, two results in one cell behind 【check1】 and 【check2】 were one, and a plan that checked the first of them passed.
+ * In these a heading such as 【IPv6】 stands too. So a word in them is a label only where the case has it at both ends, behind an action and before an expected result (Counts).
+ */
+type Counts = (open: string, label: string) => boolean;
+const CLOSES: Readonly<Record<string, string>> = { '[': ']', '【': '】' }, OPENS: Readonly<Record<string, string>> = { ']': '[', '】': '【' };
+function leadingLabel(text: string, start: number, counts: Counts) { let at = start; while (white(text[at] ?? '')) at++; const close = CLOSES[text[at] ?? '']; if (close === undefined) return null; const end = text.indexOf(close, at + 1); return end >= 0 && ident(text.slice(at + 1, end)) && counts(text[at], text.slice(at + 1, end)) ? { label: text.slice(at + 1, end), end: end + 1 } : null; }
+function trailingLabels(text: string, counts: Counts) { const labels: string[] = []; let end = text.length; while (end && white(text[end - 1])) end--; for (let open = OPENS[text[end - 1] ?? '']; open !== undefined; open = OPENS[text[end - 1] ?? '']) { const at = text.lastIndexOf(open, end - 1), label = text.slice(at + 1, end - 1); if (at < 0 || !ident(label) || !counts(open, label)) break; labels.unshift(label); end = at; while (end && white(text[end - 1])) end--; } return { labels, end }; }
+
+/** Which words in brackets are labels in a case with these texts. */
+function labelsIn(texts: readonly string[]): Counts {
+  const lines = texts.flatMap((text) => text.split('\n')), any: Counts = () => true;
+  const before = new Set(lines.map((line) => leadingLabel(line, 0, any)?.label)), behind = new Set(lines.flatMap((line) => trailingLabels(line, any).labels));
+  return (open, label) => open === '[' || before.has(label) && behind.has(label);
+}
 
 export function rootDocumentId(model: unknown): string {
   const nodes = isRecord(model) && Array.isArray(model.nodes) ? model.nodes.filter(isRecord) : [];
@@ -60,20 +89,33 @@ export function readMindmapCases(input: { model: unknown; sha256?: string; exter
     return { schema: 'mindmap-read@1', document_id: docId, source_sha256: sha, rule, rule_summary: `用例规则：${rule === 'marked' ? '标签或标记' : '只认标签'}；其中 0 个只靠标记识别（没有标签）`, marked_only: 0, candidates: 0, modules: [], cases: [], unclassified: structure.unclassified, problems: [{ code: 'invalid_model', selector: '', node_id: null, message: '缺完整脑图结构模型', next_action: '作者按已声明格式重新导出完整脑图' }], imprecise_autoids: [], unnumbered_autoids: [], malformed_autoids: [], duplicate_autoids: [], structure };
   }
   const nodes = model.nodes as any[], seen = new Set<number>(), active = new Set<number>(), parents = new Map<number, number>(), nodeIdCounts = new Map<string, number>();
-  const candidates: Array<{ index: number; depth: number; parentCase: number | null }> = [];
+  const candidates: Array<{ index: number; depth: number; parentCase: number | null }> = [], marked: Array<{ index: number; depth: number }> = [], notes = new Map<number, BranchNote[]>();
   for (const n of nodes) if (isRecord(n) && isRecord(n.data) && typeof n.data.id === 'string' && n.data.id !== '') nodeIdCounts.set(n.data.id, (nodeIdCounts.get(n.data.id) ?? 0) + 1);
+  const undetermined = (n: any, depth: number) => { if ((!input.depths || input.depths.includes(depth)) && !POLICY.node_roles.includes(String(isRecord(n.data) ? n.data.compile_role : undefined))) structure.unclassified.push({ selector: typeof n.selector === 'string' ? n.selector : '', missing: '叶节点缺用例身份或角色声明，不能把它静默当注记', next_action: '作者明确 compile_role 或自动化编号后重读' }); };
   const walk = (index: number, depth: number, parentCase: number | null) => {
     const n = nodes[index];
     if (!isRecord(n) || active.has(index) || seen.has(index) || depth > POLICY.maximum_depth) { structure.unclassified.push({ selector: typeof n?.selector === 'string' ? n.selector : '', missing: '节点重复访问、循环或超出声明深度', next_action: '作者修正节点结构后重读' }); return; }
     seen.add(index); active.add(index);
     const data = isRecord(n.data) ? n.data : {};
-    const candidate = data.compile_role === 'case' || declared(data.autoid) || declared(data.auto) || (Array.isArray(data.resource) && data.resource.length > 0) || data.priority === 2 || data.priority === '2';
-    if (!candidate && !(Array.isArray(n.children) && n.children.length) && parentCase === null && (!input.depths || input.depths.includes(depth)) && !POLICY.node_roles.includes(String(data.compile_role))) structure.unclassified.push({ selector: typeof n.selector === 'string' ? n.selector : '', missing: '叶节点缺用例身份或角色声明，不能把它静默当注记', next_action: '作者明确 compile_role 或自动化编号后重读' });
+    const note = isNote(n), candidate = !note && (data.compile_role === 'case' || declared(data.autoid) || declared(data.auto) || (Array.isArray(data.resource) && data.resource.length > 0) || data.priority === 2 || data.priority === '2');
     if (candidate) candidates.push({ index, depth, parentCase });
+    // A marked leaf below a case is a precondition of that case, and an action atom of it.
+    else if (note) { if (parentCase === null) marked.push({ index, depth }); }
+    else if (isLeaf(n) && parentCase === null) undetermined(n, depth);
     for (const child of Array.isArray(n.children) ? n.children : []) if (Number.isSafeInteger(child)) { if (!parents.has(child)) parents.set(child, index); walk(child, depth + 1, candidate ? index : parentCase); }
     active.delete(index);
   };
   if (nodes.length) walk(0, 0, null);
+  // A note is written for the cases below its parent. Where there are none it would reach nobody, so the leaf is reported like any other that is undetermined.
+  const above = new Set<number>();
+  for (const { index } of candidates) for (let at = parents.get(index); at !== undefined && !above.has(at); at = parents.get(at)) above.add(at);
+  for (const { index, depth } of marked) {
+    const n = nodes[index], under = parents.get(index);
+    if (under === undefined || !above.has(under)) { undetermined(n, depth); continue; }
+    const beside = notes.get(under) ?? [];
+    beside.push({ text: n.text, reference: `src:${sha}/kityminder@1/${typeof n.selector === 'string' ? n.selector : ''}`, node_id: isRecord(n.data) && typeof n.data.id === 'string' && n.data.id !== '' ? n.data.id : null, depth: depth - 1 });
+    notes.set(under, beside);
+  }
   const candidateSet = new Set(candidates.map((c) => c.index)), impreciseAutoids: ReadMindmapReport['imprecise_autoids'] = [], allCases: ReadMindmapCase[] = [];
   for (const c of candidates) {
     const node = nodes[c.index], data = isRecord(node.data) ? node.data : {}, missing: string[] = [], excluded: string[] = [], selector = typeof node.selector === 'string' ? node.selector : '';
@@ -92,23 +134,27 @@ export function readMindmapCases(input: { model: unknown; sha256?: string; exter
     let layout = typeof data.compile_layout === 'string' ? data.compile_layout : allLeaves ? POLICY.layouts[0] : allSteps ? POLICY.layouts[1] : anyStep ? POLICY.layouts[2] : null;
     if (!layout || !POLICY.layouts.includes(layout) || (layout === POLICY.layouts[0] && !allLeaves) || (layout === POLICY.layouts[1] && !allSteps) || (layout === POLICY.layouts[2] && !anyStep)) { missing.push(body.length ? '声明的布局与节点结构不符；作者改 compile_layout 或节点后重读' : '用例节点下没有动作或预期结果；作者在脑图里补节点后重读'); layout = null; }
     const atoms: AuthorAtom[] = [], expectedAtomNodes = new Map<string, { text: string; selector: string | null; declaration?: unknown }>(), sourceRef = (sel: string) => `src:${sha}/kityminder@1/${sel}`;
+    let blank = false;
+    const textsOf = (n: any): string[] => [typeof n?.text === 'string' ? n.text : '', ...(Array.isArray(n?.children) ? n.children : []).flatMap((i: number) => textsOf(nodes[i]))], counts = labelsIn(textsOf(node));
     const take = (n: any, kind: AuthorAtom['kind'], after: AuthorAtom[]) => {
       const text = typeof n.text === 'string' ? n.text : '', sel = typeof n.selector === 'string' ? n.selector : '';
+      // A node with blanks alone says nothing, and no plan could quote it: where the case has another expected result it asks for none.
+      if (kind === 'expectation' && text.length && !/[^ \t\r\n]/.test(text)) { blank = true; return []; }
       if (kind === 'expectation' && !expectedAtomNodes.has(sel)) expectedAtomNodes.set(sel, { text, selector: sel || null, ...(isRecord(n.data) && Object.hasOwn(n.data, 'assertion') ? { declaration: n.data.assertion } : {}) });
       if (!text.length) { missing.push('存在空的用例原句；作者补完整原文'); return []; }
-      const starts = lineStarts(text), cuts = kind === 'intent' ? [0] : kind === 'action' ? ((s) => s.length ? [...new Set([0, ...s])] : starts)(starts.filter((at) => numberEnd(text, at) !== null)) : ((s) => s.length ? [...new Set([0, ...s])] : [0])(starts.filter((at) => leadingLabel(text, at) !== null || numberEnd(text, at) !== null));
+      const starts = lineStarts(text), cuts = kind === 'intent' ? [0] : kind === 'action' ? ((s) => s.length ? [...new Set([0, ...s])] : starts)(starts.filter((at) => numberEnd(text, at) !== null)) : ((s) => s.length ? [...new Set([0, ...s])] : [0])(starts.filter((at) => leadingLabel(text, at, counts) !== null || numberEnd(text, at) !== null));
       const out: AuthorAtom[] = [];
       for (let k = 0; k < cuts.length; k++) {
         const start = cuts[k], end = k + 1 < cuts.length ? cuts[k + 1] : text.length, raw = text.slice(start, end);
         if (!raw.split('').some((ch: string) => !white(ch) && ch !== '\n')) continue;
         let contentStart = start, contentEnd = end;
-        const lead = kind === 'action' ? numberEnd(text, start) : kind === 'expectation' ? (leadingLabel(text, start)?.end ?? numberEnd(text, start)) : null;
+        const lead = kind === 'action' ? numberEnd(text, start) : kind === 'expectation' ? (leadingLabel(text, start, counts)?.end ?? numberEnd(text, start)) : null;
         if (lead !== null && lead !== undefined) contentStart = lead;
         while (contentStart < contentEnd && white(text[contentStart])) contentStart++;
         while (contentEnd > contentStart && (white(text[contentEnd - 1]) || text[contentEnd - 1] === '\n')) contentEnd--;
-        const tail = kind === 'action' ? trailingLabels(text.slice(contentStart, contentEnd)) : null;
+        const tail = kind === 'action' ? trailingLabels(text.slice(contentStart, contentEnd), counts) : null;
         if (tail) contentEnd = contentStart + tail.end;
-        const number = numberLabel(text, start), labels = kind === 'intent' ? [] : kind === 'action' ? [...new Set([...(number ? [number] : []), ...(tail?.labels ?? [])])] : leadingLabel(text, start)?.label ? [leadingLabel(text, start)!.label] : number ? [number] : [];
+        const number = numberLabel(text, start), labels = kind === 'intent' ? [] : kind === 'action' ? [...new Set([...(number ? [number] : []), ...(tail?.labels ?? [])])] : leadingLabel(text, start, counts)?.label ? [leadingLabel(text, start, counts)!.label] : number ? [number] : [];
         const a: AuthorAtom = { id: 'a' + (atoms.length + 1), kind, text: raw, content: text.slice(contentStart, contentEnd), selector: sel, reference: sourceRef(sel), node_id: typeof n.data?.id === 'string' ? n.data.id : null, start, end, labels, explicit_labels: tail?.labels ?? [], number_label: number, after: [] };
         if (kind === 'expectation') {
           const explicit = typeof n.data?.step_ref === 'string' ? n.data.step_ref : null;
@@ -127,6 +173,7 @@ export function readMindmapCases(input: { model: unknown; sha256?: string; exter
     const step = (n: any) => { const acts = take(n, 'action', []); for (const i of Array.isArray(n.children) ? n.children : []) if (isRecord(nodes[i])) leaf(nodes[i]) ? take(nodes[i], 'expectation', acts) : step(nodes[i]); };
     if (layout === POLICY.layouts[0]) { for (const ch of preconditions) take(ch, 'action', []); const acts = take(node, 'action', []); for (const ch of body) take(ch, 'expectation', acts); }
     else if (layout !== null) { take(node, 'intent', []); for (const ch of children) leaf(ch) ? take(ch, 'action', []) : step(ch); }
+    if (blank && !atoms.some((a) => a.kind === 'expectation')) missing.push('存在空的用例原句；作者补完整原文');
     const steps: Array<{ text: string; expected: string[] }> = [], expected: string[] = [], expectedNodes: ReadMindmapCase['expected_nodes'] = [];
     for (const ch of children) {
       const chChildren = Array.isArray(ch.children) ? ch.children.filter((i: unknown): i is number => typeof i === 'number' && isRecord(nodes[i])) : [];
@@ -134,13 +181,13 @@ export function readMindmapCases(input: { model: unknown; sha256?: string; exter
       else { const stepExp: string[] = []; for (const li of chChildren) { const lf = nodes[li], line = typeof lf?.text === 'string' ? lf.text : ''; if (line !== '') { stepExp.push(line); expectedNodes.push({ text: line, selector: typeof lf.selector === 'string' ? lf.selector : null, ...(isRecord(lf.data) && Object.hasOwn(lf.data, 'assertion') ? { declaration: lf.data.assertion } : {}) }); } } steps.push({ text: typeof ch.text === 'string' ? ch.text : '', expected: stepExp }); }
     }
     if (steps.length === 0 && expected.length === 1) { steps.push({ text: typeof node.text === 'string' ? node.text : '', expected: [...expected] }); expected.length = 0; }
-    const path: string[] = [];
-    for (let at: number | undefined = c.index, guard = 0; at !== undefined && guard <= parents.size; guard++) { const p = nodes[at]; path.unshift(isRecord(p) && typeof p.text === 'string' ? p.text : ''); at = parents.get(at); }
+    const path: string[] = [], branches: BranchNote[][] = [];
+    for (let at: number | undefined = c.index, guard = 0; at !== undefined && guard <= parents.size; guard++) { const p = nodes[at]; path.unshift(isRecord(p) && typeof p.text === 'string' ? p.text : ''); const own = notes.get(at); if (own) branches.unshift(own); at = parents.get(at); }
     const tags = tagsOf(data), authored = data.autoid, unnumbered = authored === undefined || authored === null || authored === '';
     const malformed = !unnumbered && autoidRegex !== null && !(autoid !== null && autoidRegex.test(autoid));
     const sCase: StructureCase = { id: typeof data.id === 'string' ? data.id : selector, autoid, selector, depth: c.depth, layout, eligible: missing.length === 0 && excluded.length === 0, atoms, missing: [...new Set(missing)], excluded, node: c.index };
     structure.cases.push(sCase);
-    allCases.push({ ...sCase, case_id: caseId, duplicate_node_id: nodeId !== null && (nodeIdCounts.get(nodeId) ?? 0) > 1, title: typeof node.text === 'string' ? node.text : '', path, tags, priority: metaStr(data.priority), auto: metaStr(data.auto), negative: data.negative === true, steps, expected, expected_nodes: expectedAtomNodes.size > 0 ? [...expectedAtomNodes.values()] : expectedNodes, authored_autoid: authored, unnumbered, malformed_autoid: malformed, in_rule: rule === 'marked' || tags.length > 0 });
+    allCases.push({ ...sCase, ...(branches.length ? { branch_notes: branches.flat() } : {}), case_id: caseId, duplicate_node_id: nodeId !== null && (nodeIdCounts.get(nodeId) ?? 0) > 1, title: typeof node.text === 'string' ? node.text : '', path, tags, priority: metaStr(data.priority), auto: metaStr(data.auto), negative: data.negative === true, steps, expected, expected_nodes: expectedAtomNodes.size > 0 ? [...expectedAtomNodes.values()] : expectedNodes, authored_autoid: authored, unnumbered, malformed_autoid: malformed, in_rule: rule === 'marked' || tags.length > 0 });
   }
   const dupSet = new Set(structure.cases.filter((c) => c.autoid !== null && structure.cases.filter((o) => o.autoid === c.autoid).length > 1).map((c) => c.autoid!));
   for (const s of structure.cases) {

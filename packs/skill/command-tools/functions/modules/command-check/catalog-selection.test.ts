@@ -85,22 +85,30 @@ test('selectedCatalog matches Hub selectCatalog entry for entry including NFC no
   assert.ok('entries' in selectedCatalog(treeFrom(treeLines([{ words: ['widget', 'bare'], signatures: undefined as unknown as Row[] }])), { base: '/commands', lines: ['widget bare'] }, { allowMissingSignatures: true }));
 });
 
-test('selectedCatalog enforces identical bounds and wording as Hub selectCatalog and handles corrupted/unreadable trees', async () => {
+/** The Hub refuses a selection in Chinese for the people who read it, the local one in English for the model that wrote the commands: the bounds are the same. */
+const bounds = (text: string): string[] => text.match(/\d+/g) ?? [];
+async function refusedAlike(tree: LockedTree, treeRows: Row[], commands: string[], limit: string): Promise<void> {
+  const selection = { base: '/commands', lines: commands }, local = selectedCatalog(tree, selection), here = 'missing' in local ? local.missing : '', there = (await hubView(treeRows, selection)).missing ?? '';
+  assert.match(there, /拆分计划后重核$/); assert.match(here, /, then check again$/); assert.doesNotMatch(here, /\bplan\b/, 'a recomposer reads it too, and has a record'); assert.doesNotMatch(here, /[\u3000-\u9fff\uff00-\uffef]/);
+  assert.deepEqual([bounds(here), bounds(there)], [[limit], [limit]]);
+}
+
+test('selectedCatalog refuses at the bounds of Hub selectCatalog, in the words of the model that reads it, and handles corrupted/unreadable trees', async () => {
   const manyLines = treeLines([...Array.from({ length: 513 }, (_, i) => entry(['many'], String(i))), entry(['widget'])]);
   const manyTree = treeFrom(manyLines);
-  for (const sel of [['many'], [Array.from({ length: 129 }, () => 'widget').join(' ')]]) {
-    assert.deepEqual(selectedCatalog(manyTree, { base: '/commands', lines: sel }), await hubView(manyLines, { base: '/commands', lines: sel }));
-  }
+  await refusedAlike(manyTree, manyLines, ['many'], '512');
+  await refusedAlike(manyTree, manyLines, [Array.from({ length: 129 }, () => 'widget').join(' ')], '128');
   const tooMany = selectedCatalog(manyTree, { base: '/commands', lines: Array.from({ length: 129 }, (_, i) => `widget ${i}`) });
   const tooLong = selectedCatalog(manyTree, { base: '/commands', lines: ['x'.repeat(8193)] });
   assert.deepEqual(tooMany, { missing: SELECTION_LIMIT }); assert.deepEqual(tooLong, { missing: SELECTION_LIMIT });
   assert.ok('entries' in selectedCatalog(manyTree, { base: '/commands', lines: Array.from({ length: 128 }, (_, i) => `widget ${i}`) }));
   const heavyLines = treeLines([0, 1, 2].map((i) => ({ words: [`heavy${i}`], signatures: [{ id: `w${i}`, reference: `src:${ROOT}/xml@1/x/${i}`, params: [{ name: 'note', type: 'string', description: 'x'.repeat(400_000) }] }] })));
-  assert.deepEqual(selectedCatalog(treeFrom(heavyLines), { base: '/commands', lines: ['heavy0', 'heavy1', 'heavy2'] }), await hubView(heavyLines, { base: '/commands', lines: ['heavy0', 'heavy1', 'heavy2'] }));
+  await refusedAlike(treeFrom(heavyLines), heavyLines, ['heavy0', 'heavy1', 'heavy2'], '1');
   const chainLines = treeLines(Array.from({ length: 33 }, (_, c) => ({ words: Array.from({ length: 128 }, (__, w) => `c${c}w${w}`), signatures: [] })));
-  assert.deepEqual(selectedCatalog(treeFrom(chainLines), { base: '/commands', lines: Array.from({ length: 33 }, (_, c) => Array.from({ length: 128 }, (__, w) => `c${c}w${w}`).join(' ')) }), await hubView(chainLines, { base: '/commands', lines: Array.from({ length: 33 }, (_, c) => Array.from({ length: 128 }, (__, w) => `c${c}w${w}`).join(' ')) }));
+  await refusedAlike(treeFrom(chainLines), chainLines, Array.from({ length: 33 }, (_, c) => Array.from({ length: 128 }, (__, w) => `c${c}w${w}`).join(' ')), '4096');
   const evaluate = readFileSync(new URL('../../../../../../hub/runs/engine/evaluate.ts', import.meta.url), 'utf8');
-  for (const words of [SELECTION_LIMIT, UNREADABLE_PATH]) assert.ok(evaluate.includes(words), words);
+  assert.ok(evaluate.includes('目录选择必须声明路径和最多 128 条完整命令，每条最多 8192 字节；拆分计划后重核')); assert.deepEqual(bounds(SELECTION_LIMIT), ['128', '8192']);
+  assert.ok(evaluate.includes('缺锁定目录的所选路径；管理员修复目录读取后原样重新提交，不用整棵目录代替')); assert.match(UNREADABLE_PATH, /^a path of the locked command tree .* cannot be read; an administrator repairs the reading/);
   const cut = structuredClone(lines.slice(1)) as Row[];
   const rows = [lines[0], ...cut.filter((r) => r.path !== '/commands/widget/health')]; rows[0] = { ...rows[0], nodes: rows.length - 1 };
   assert.deepEqual(selectedCatalog(treeFrom(rows), { base: '/commands', lines: ['widget health interval p 5'] }), { missing: UNREADABLE_PATH });

@@ -9,7 +9,9 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import BLOCKS from '../tables/blocks-format.json' with { type: 'json' };
 import { contractFixture, hostLiterals, writeContractDownload, type DownloadOptions } from '../testing/contract-lookup-fixture.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { foreignCommands, shownCommands } from '../testing/shown-commands.ts';
+import { draftProblems } from '../functions/draft-shape.ts';
 import { main } from './contract-lookup.ts';
 
 const TOOL = fileURLToPath(new URL('./contract-lookup.ts', import.meta.url));
@@ -42,12 +44,13 @@ test('--method, --methods and --block answer from run sources, slots.schema and 
     answers.push(['--block block_context', (await run(['--run', runDir, '--block', 'block_context'], dir)).stdout], ['--methods widget-seat', methods.stdout], ['--method widget-seat.configure', (await run(['--run', runDir, '--method', 'widget-seat.configure'], dir)).stdout]);
     assert.ok(answers.reduce((n, [, t]) => n + shownCommands(t).length, 0) > 0);
     for (const [label, text] of answers) assert.deepEqual(foreignCommands(text), [], label);
-    assert.ok(answers.find(([l]) => l === '--block SELECT_CELL')![1].split('\n').some((l) => l.startsWith('{"kind":"SELECT_CELL"') && l.includes('"separator":"|"')));
+    // Every sample of the pack is shown as a whole draft of the form that a writer hands in.
+    const shown = (text: string): Record<string, unknown> => JSON.parse(text.split(/^# A whole draft with it, .*\n/m)[1]!.replace(/^#.*$/gm, '')) as Record<string, unknown>;
+    for (const [label, text] of answers.filter(([, t]) => t.includes('# A whole draft with it'))) { const draft = shown(text), kind = label.split(' ')[1]; assert.deepEqual(draftProblems(draft), [], label); assert.ok((draft.blocks as Array<{ kind: string }>).some((block) => block.kind === kind), label); }
+    assert.equal(answers.filter(([, t]) => t.includes('# A whole draft with it')).length, BLOCKS.kinds.filter((row) => row.kind !== 'LOOP').length - answers.filter(([, t]) => t.includes('# No synthetic example')).length);
 
     const config = await run(['--run', runDir, '--block', 'CONFIG'], dir);
     assert.match(config.stdout, /^# Block kind CONFIG: present in frozen plan schema \(run\.json slots\.schema, sha256 [0-9a-f]{12}\); tables\/blocks-format\.json marks it enabled\.\n/);
-    const sample = JSON.parse(await readFile(new URL('../samples/positive/typed-block-CONFIG.json', import.meta.url), 'utf8')) as { subject: { data: { blocks: Array<{ kind: string }> } } };
-    assert.ok(config.stdout.split('\n').includes(JSON.stringify(sample.subject.data.blocks.find((r) => r.kind === 'CONFIG')!)));
     assert.match((await run(['--run', runDir, '--block', 'CAPT'], dir)).stdout, /^# Block kinds starting with CAPT: CAPTURE, CAPTURE_COMPARE\.$/m);
     assert.match((await run(['--run', runDir, '--block', 'block_context'], dir)).stdout, /^# Plan member block_context: /m);
     assert.equal((await run(['--run', file, '--block', 'CONFIG'], dir)).code, 1);
@@ -73,23 +76,23 @@ test('--method without manifest and tampered/invalid inputs enforce closed error
       if (after) await after(dir);
       const r = await run(['--run', runDir, ...argv], dir);
       assert.equal(r.code, 1); assert.equal(r.stdout, ''); assert.match(r.stderr, pattern, r.stderr);
-      assert.ok(/^(参数无效|无权限|不存在|已被占用|暂时不可用)：/.test(r.stderr));
+      return r.stderr;
     } finally { await rm(dir, { recursive: true, force: true }); }
   };
-  await refuse({ tamper: 'contract' }, ['--method', 'widget-seat.configure'], /^参数无效：来源文件与清单摘要不一致/);
-  await refuse({ tamper: 'profile' }, ['--methods', 'widget-seat'], /^参数无效：来源文件与清单摘要不一致/);
-  await refuse({}, ['--method', 'widget-seat.configure'], /^不存在：.*sources[\\/]contract\.json/, (d) => rm(join(d, 'plan-run', 'sources', 'contract.json')));
-  await refuse({ withoutSlots: true }, ['--block', 'CONFIG'], /^参数无效：run\.json is missing frozen slots\.schema/);
-  await refuse({}, ['--method', 'nothing'], /^参数无效：--method expects <object>\.<method>/);
-  await refuse({}, ['--methods', 'widget-seat.configure'], /^参数无效：--methods expects a contract object name/);
-  await refuse({}, ['--block', 'CAP TURE'], /^参数无效：--block expects a block kind or plan member name/);
-  await refuse({}, ['--method', 'widget-seat.configure'], /^参数无效：.*not a valid frozen contract/, async (d) => {
+  assertEnglish(await refuse({ tamper: 'contract' }, ['--method', 'widget-seat.configure'], /^Invalid parameters: The bytes of sources\/(?:contract|profile)\.json do not have the digest/));
+  assertEnglish(await refuse({ tamper: 'profile' }, ['--methods', 'widget-seat'], /^Invalid parameters: The bytes of sources\/(?:contract|profile)\.json do not have the digest/));
+  assertEnglish(await refuse({}, ['--method', 'widget-seat.configure'], /^Not found: .*sources[\\/]contract\.json/, (d) => rm(join(d, 'plan-run', 'sources', 'contract.json'))));
+  assertEnglish(await refuse({ withoutSlots: true }, ['--block', 'CONFIG'], /^Invalid parameters: run\.json is missing frozen slots\.schema/));
+  assertEnglish(await refuse({}, ['--method', 'nothing'], /^Invalid parameters: --method expects <object>\.<method>/));
+  assertEnglish(await refuse({}, ['--methods', 'widget-seat.configure'], /^Invalid parameters: --methods expects a contract object name/));
+  assertEnglish(await refuse({}, ['--block', 'CAP TURE'], /^Invalid parameters: --block expects a block kind or plan member name/));
+  for (const [slot, says] of [['contract', /^Invalid parameters: .*not a valid frozen contract: \/schema /], ['inventory', /^Invalid parameters: .*not a valid test-environment inventory: \/schema /]] as const) assertEnglish(await refuse({}, ['--method', 'widget-seat.configure'], says, async (d) => {
     const bytes = Buffer.from(JSON.stringify({ not: 'a contract' })), digest = createHash('sha256').update(bytes).digest('hex');
-    await writeFile(join(d, 'plan-run', 'sources', 'contract.json'), bytes);
+    await writeFile(join(d, 'plan-run', 'sources', `${slot}.json`), bytes);
     const m = JSON.parse(await readFile(join(d, 'plan-run', 'sources.json'), 'utf8')) as Array<{ slot: string; sha256: string; reference: string }>;
-    for (const row of m) if (row.slot === 'contract') { row.sha256 = digest; row.reference = `src:${digest}`; }
+    for (const row of m) if (row.slot === slot) { row.sha256 = digest; row.reference = `src:${digest}`; }
     await writeFile(join(d, 'plan-run', 'sources.json'), JSON.stringify(m));
-  });
+  }));
 });
 
 test('several queries keep each single result in order, including duplicates, with the same source reads as one', async t => {
@@ -134,23 +137,25 @@ test('invalid members return their refusal in place and leave later results avai
   }
 });
 
-test('mixed forms, repeated singletons and malformed arguments refuse the entire call, and the number of queries is not limited', async t => {
+test('the three forms may be mixed and repeated in any order; malformed arguments refuse the entire call', async t => {
   const { dir, run: runDir } = await contractDownload();
   t.after(() => rm(dir, { recursive: true, force: true }));
   const method = ['--method', 'widget-seat.configure'], methods = ['--methods', 'widget-seat'], block = ['--block', 'CONFIG'];
   const many = await run(['--run', runDir, ...Array(9).fill(method).flat()], dir);
   assert.equal(many.code, 0, many.stderr);
   assert.equal(many.stdout.split('\n').filter(line => /^\[\d+\/9 --method\]$/.test(line)).length, 9);
+  const mixed = await run(['--run', runDir, ...method, ...block, ...methods, ...block], dir);
+  assert.equal(mixed.code, 0, mixed.stderr);
+  assert.deepEqual(mixed.stdout.split('\n').filter(line => /^\[\d\/4 --\w+\]$/.test(line)), ['[1/4 --method]', '[2/4 --block]', '[3/4 --methods]', '[4/4 --block]']);
   for (const args of [
-    [...method, ...methods], [...method, ...block],
-    [...methods, ...block], [...block, ...block], [...method, '--run', runDir], [...method, '--method'],
+    [...method, '--run', runDir], [...method, '--method'],
     [...methods, '--methods', '--methods', 'widget-host'], [...methods, '--methods=widget-host'],
     [...method, '--other', 'widget-host'], [...method, 'widget-host.shell'], [],
   ]) {
     const result = await run(['--run', runDir, ...args], dir);
     assert.equal(result.code, 1, args.join(' '));
     assert.equal(result.stdout, '');
-    assert.match(result.stderr, /^参数无效：/);
+    assert.match(result.stderr, /^Invalid parameters: /); assertEnglish(result.stderr);
   }
 });
 
@@ -159,11 +164,11 @@ test('a tampered or linked common source blocks every query before output', asyn
   t.after(() => rm(dir, { recursive: true, force: true }));
   const argv = ['--run', runDir, '--methods', 'widget-seat', '--methods', 'widget-host'];
   const changed = await run(argv, dir);
-  assert.equal(changed.code, 1); assert.equal(changed.stdout, ''); assert.match(changed.stderr, /^参数无效：/);
+  assert.equal(changed.code, 1); assert.equal(changed.stdout, ''); assert.match(changed.stderr, /^Invalid parameters: The bytes of sources\/inventory\.json /);
   await writeContractDownload(join(dir, runDir));
   const file = join(dir, runDir, 'sources', 'contract.json'), outside = join(dir, 'contract.json');
   await rename(file, outside);
   await symlink(outside, file);
   const linked = await run(argv, dir);
-  assert.equal(linked.code, 1); assert.equal(linked.stdout, ''); assert.match(linked.stderr, /^参数无效：/);
+  assert.equal(linked.code, 1); assert.equal(linked.stdout, ''); assert.match(linked.stderr, /^Invalid parameters: The source list points to a symbolic link: sources\/contract\.json\. /);
 });

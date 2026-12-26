@@ -53,10 +53,10 @@ export function lookupFixture(): LookupFixture {
     statements.set(reference, statement);
   };
   const lines = (from: number, to?: number): string => (to === undefined || to === from ? `${from}` : `${from}-${to}`);
-  const command = (words: string[], syntax: string, details: string[], params: Row[], manual?: { statement: string; line: number }, otherForm?: Row[]): void => {
+  const command = (words: string[], syntax: string, details: string[], params: Row[], manual?: { statement: string; line: number; section?: string[] }, otherForm?: Row[]): void => {
     const node = at(['commands', ...words]);
     entry(node, 'definition', [syntax, ...details].join('\n'), { words, signatures: [{ id: '1', params, reference: `src:${SOURCE_XML}/xml@1/x/${words.join('/')}/arguments` }, ...(otherForm ? [{ id: '2', params: otherForm, reference: `src:${SOURCE_XML}/xml@1/x/${words.join('/')}/arguments` }] : [])], summary: details[0]?.trim() ?? '' }, [`src:${SOURCE_XML}/xml@1/x/${words.join('/')}`]);
-    if (manual) entry(node, 'definition', manual.statement, { form: 'signature', manual_name: 'cli-orbit', words, section_path: ['信标管理'], signature: words.join(' '), params: [], parameters_verified: false }, [`src:${SOURCE_CLI}/text@1/l/${manual.line}`]);
+    if (manual) entry(node, 'definition', manual.statement, { form: 'signature', manual_name: 'cli-orbit', words, section_path: manual.section ?? ['信标管理'], signature: words.join(' '), params: [], parameters_verified: false }, [`src:${SOURCE_CLI}/text@1/l/${manual.line}`]);
   };
   const text = (chapter: string[], source: string, statement: string, from: number, to?: number, extra: Row = {}): void =>
     entry(at(['manual', ...chapter]), 'behaviour', statement, { form: 'text', manual_name: source === SOURCE_CLI ? 'cli-orbit' : 'app-orbit', section_path: chapter.slice(1), ...extra }, [`src:${source}/text@1/l/${lines(from, to)}`]);
@@ -78,8 +78,8 @@ export function lookupFixture(): LookupFixture {
   command(['orbit', 'probe', 'run'], 'orbit probe run <arg1:string>', ['  Run a probe', '  级别：CLI_LEVEL_CONFIG', '  arg1: Probe name'], [{ name: 'arg1', type: 'string' }]);
   command(['orbit', 'sync', 'peer'], 'orbit sync peer <arg1:string>', ['  Sync to a peer', '  级别：CLI_LEVEL_CONFIG', '  arg1: Peer name'], [{ name: 'arg1', type: 'string' }]);
   command(['orbit', 'sync', 'local'], 'orbit sync local', ['  Sync locally', '  级别：CLI_LEVEL_CONFIG'], []);
-  command(['orbit', 'report', 'add'], 'orbit report add <arg1:string>', ['  Add a report', '  级别：CLI_LEVEL_CONFIG', '  arg1: Report name'], [{ name: 'arg1', type: 'string' }], { statement: 'orbit report add <name>', line: 300 });
-  command(['orbit', 'report', 'remove'], 'orbit report remove <arg1:string>', ['  Remove a report', '  级别：CLI_LEVEL_CONFIG', '  arg1: Report name'], [{ name: 'arg1', type: 'string' }], { statement: 'orbit report remove <name>', line: 400 });
+  command(['orbit', 'report', 'add'], 'orbit report add <arg1:string>', ['  Add a report', '  级别：CLI_LEVEL_CONFIG', '  arg1: Report name'], [{ name: 'arg1', type: 'string' }], { statement: 'orbit report add <name>', line: 300, section: ['报告管理'] });
+  command(['orbit', 'report', 'remove'], 'orbit report remove <arg1:string>', ['  Remove a report', '  级别：CLI_LEVEL_CONFIG', '  arg1: Report name'], [{ name: 'arg1', type: 'string' }], { statement: 'orbit report remove <name>', line: 400, section: ['报告管理'] });
   for (let i = 0; i < BULK; i++) { const w = `w${String(i).padStart(2, '0')}`; command(['orbit', 'bulk', w], `orbit bulk ${w} <arg1:string>`, [`  Bulk command ${w}`, '  级别：CLI_LEVEL_CONFIG'], [{ name: 'arg1', type: 'string' }]); }
   entry(at(['commands', 'orbit', 'probe', 'wait']), 'definition', 'orbit probe wait <arg1:string>\n  Wait for a probe\n  级别：CLI_LEVEL_CONFIG\n  arg1: Seconds', { words: ['orbit', 'probe', 'wait'], signatures: [{ id: '1', params: [{ name: 'arg1', type: 'string', unchecked_constraints: [{ path: './arguments/arg[1]/@limit', source_value: '[1-x]' }] }], reference: `src:${SOURCE_XML}/xml@1/x/orbit/probe/wait/arguments` }], summary: 'Wait for a probe' }, [`src:${SOURCE_XML}/xml@1/x/orbit/probe/wait`]);
 
@@ -91,6 +91,10 @@ export function lookupFixture(): LookupFixture {
   text([...beacons, '参数'], SOURCE_CLI, '示例：', 128);
   text([...beacons, '参数'], SOURCE_CLI, 'Demo(config)#orbit beacon add "b1" fast 3', 129);
   text(beacons, SOURCE_CLI, '该命令用于删除一个信标。', 141);
+  // The command tree has a command for each word of a choice; the manual writes them in one signature.
+  for (const word of ['on', 'off']) command(['orbit', 'relay', word], `orbit relay ${word}`, [`  Turn the relay ${word}`, '  级别：CLI_LEVEL_CONFIG'], []);
+  entry(at(['manual', ...beacons]), 'behaviour', '**orbit relay** *{on|off}*', { form: 'signature_drift', manual_name: 'cli-orbit', section_path: ['信标管理'], command_mentions: ['orbit relay'], drift: { missing: ['orbit relay'], next_action: '合成' }, signature_literals: [{ primary: 'orbit relay', alternatives: ['orbit relay'] }] }, [`src:${SOURCE_CLI}/text@1/l/170`]);
+  text(beacons, SOURCE_CLI, '该命令用于开启或关闭中继，默认为关闭状态。', 171);
   entry(at(['manual', ...beacons]), 'behaviour', '**orbit beacon purge** *<name>*', { form: 'signature_drift', manual_name: 'cli-orbit', section_path: ['信标管理'], command_mentions: ['orbit beacon purge'], drift: { missing: ['orbit beacon purge'], next_action: '手册与命令树维护者检查这条完整定义后重产' }, signature_literals: [{ primary: 'orbit beacon purge', alternatives: ['orbit beacon purge'] }] }, [`src:${SOURCE_CLI}/text@1/l/160`]);
   text(beacons, SOURCE_CLI, '该命令用于启用链路。', 201); text(beacons, SOURCE_CLI, '示例：', 203); text(beacons, SOURCE_CLI, 'Demo(config)#orbit link on', 204); text(beacons, SOURCE_CLI, '该命令用于关闭链路。', 211);
   row(beacons, '| retries | 重试次数，1 到 64。 |', 50, undefined, { commands: ['orbit beacon add'], name: 'retries' });

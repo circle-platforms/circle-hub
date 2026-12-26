@@ -1,6 +1,6 @@
 // The final step of a compile that was cut into scopes (编译范围): one delivery over the deliveries of all its scopes. Each scope was delivered by assemble-delivery.ts into a
 // delivery directory of its own, with its report input kept (--keep-input yes). This tool reads them, checks each executed workbook against the Hub's own record of its test
-// execution, and writes delivery-final: case.xlsx, unsuccessful_cases.xlsx and the report files, and no copy of any scope's file (the report says where each executed workbook
+// execution, and writes delivery-final: the executed workbooks, unsuccessful_cases.xlsx and the report files, and no copy of any other file of a scope (the report says where each executed workbook
 // stays). The decisions are in functions/scope-delivery.ts; this file reads and writes.
 //
 //   node tools/assemble-scopes.ts --hub <MCP address> --index compile-scopes/index.json --open open-compile.json --state pipeline.json --out delivery-final
@@ -8,8 +8,8 @@
 //
 // It runs in the work folder of the compile. It refuses until every scope has its delivery. Only the Hub is trusted: the digests of delivery.json and delivery-input.json are
 // checked against the index and against delivery.json, but what an executed workbook is, which cases it ran and that they passed is read from the Hub's job of that workbook.
-// case.xlsx is the one executed workbook byte for byte, or, for several, the merge of them: each regenerated from the Hub's plan run and compared with the digest of what ran,
-// then written as one workbook that is not executed as a whole (the report says so). What the generator or the Hub refuses is not caught.
+// Each executed workbook is written byte for byte, case.xlsx first and case-1.xlsx and so on where there are several (WORKBOOK_NAME): regenerated from the Hub's plan run and compared with
+// the digest of what ran. What the generator or the Hub refuses is not caught.
 //
 // The command ends at 600 seconds and the reads of a part are long, so what was read of each part is kept in compile-scopes/final-reads: a call that ended early goes on from there.
 // delivery-final is written under final-reads and renamed only after a recovery record has been saved, so a killed call can return the original files without overwriting them.
@@ -19,7 +19,7 @@ import { basename, join, normalize, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { answerLine } from '../functions/answer.ts';
-import { bookingJson, bookingLines, bookingNext, bookingsToSettle, carryOut, decide, inventoryOrDefault, recordReleased, releasedBookings, requireInventories } from '../functions/booking.ts';
+import { bookingJson, bookingLines, bookingsToSettle, carryOut, decide, inventoryOrDefault, nextOf, recordReleased, releasedBookings, requireInventories } from '../functions/booking.ts';
 import { refuse } from '../functions/compile-scopes.ts';
 import { FINAL_DELIVERY, INDEX, SCOPES, readSchedule, recordFinal, saveSchedule, scopeDirectory, type Schedule } from '../functions/compile-schedule.ts';
 import { STATUS, CLOSING, REPORT_FILES, WRITTEN_REPORT_FILES, deliveryReport, junitXmlReport, openedJudge, parseRunJobs, settledDispatch, unsuccessfulReport, type Dispatch } from '../functions/delivery.ts';
@@ -30,11 +30,13 @@ import type { GenerationInput } from '../functions/generate.ts';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { downloadRetryControl, getRetrying, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
 import {
-  choosePassVolume, compositionLines, compositionOf, finalSummary, mergeReportInputs, partProblems, planMergedVolume, planUnsuccessfulVolume, readScopeInput, readScopeReceipt, refusePart,
-  selectionWords, type DeliveredScope, type PartRecipes, type ScopeListing, type ScopeReceipt, type UnsuccessfulFile, type UnwrittenScope, type VerifiedPart,
+  finalSummary, mergeReportInputs, partProblems, passFiles, planUnsuccessfulVolume, readScopeInput, readScopeReceipt, refusePart,
+  selectionWords, type DeliveredScope, type ScopeListing, type ScopeReceipt, type UnsuccessfulFile, type UnwrittenScope, type VerifiedPart,
+  WORKBOOK_NAME,
 } from '../functions/scope-delivery.ts';
 import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { failCall, isRecord, localMinute } from '../functions/text.ts';
+import { failureOf, kindLine } from '../functions/failure.ts';
 import { BOOKING_OPTIONS, RELEASE_TIMEOUT_MS, hubDocument, replyText } from './assemble-delivery.ts';
 import { givenBookingOf, hubTools, openedBooking, releaseBooking, type GivenBooking } from './open-compile.ts';
 import { parsedPlanFile } from './submit-plans.ts';
@@ -97,7 +99,8 @@ interface PreparedDelivery {
   answer: Record<string, unknown> & { files: Record<string, string>; reply: string };
 }
 const PREPARED = 'output.json';
-const outputNames = new Set<string>(['case.xlsx', 'unsuccessful_cases.xlsx', ...WRITTEN_REPORT_FILES]);
+/** What stands in the final directory beside the executed workbooks (WORKBOOK_NAME). */
+const outputNames = new Set<string>(['unsuccessful_cases.xlsx', ...WRITTEN_REPORT_FILES]);
 
 function preparedDelivery(value: unknown): PreparedDelivery | null {
   if (!isRecord(value) || typeof value.index !== 'string' || typeof value.sha256 !== 'string' || !isRecord(value.answer) ||
@@ -109,7 +112,7 @@ function preparedDelivery(value: unknown): PreparedDelivery | null {
 async function confirmFiles(directory: string, summaryDigest: string, files: unknown): Promise<void> {
   if (!isRecord(files) || files[REPORT_FILES.summary] !== summaryDigest) failCall('invalid_parameters', `${directory} 的最终交付记录缺少文件摘要`, '检查编译记录', { path: directory });
   for (const [name, digest] of Object.entries(files)) {
-    if (!outputNames.has(name) || typeof digest !== 'string') failCall('invalid_parameters', `${directory} 的最终交付记录含无效的文件名或摘要`, '检查编译记录', { path: directory });
+    if (!(WORKBOOK_NAME.test(name) || outputNames.has(name)) || typeof digest !== 'string') failCall('invalid_parameters', `${directory} 的最终交付记录含无效的文件名或摘要`, '检查编译记录', { path: directory });
     const path = join(directory, name);
     const bytes = await readFile(path).catch(() => null);
     if (bytes === null || sha256(bytes) !== digest) failCall('invalid_parameters', `${path} 读不到，或与编译记录里登记的最终交付的摘要不同`, '把这份文件恢复成最终交付时的样子', { path });
@@ -153,7 +156,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         ...(bookingOutcomes.length ? { booking: bookingJson(bookingOutcomes.at(-1)!.settled), bookings: bookingOutcomes.map(({ role, settled }) => ({ role, ...bookingJson(settled) })) } : {}),
         delivery_reply: prepared.answer.reply,
         reply: [prepared.answer.reply, ...bookingLines(bookingOutcomes)].join('\n'),
-        message: ['最终交付目录已组好', ...bookingOutcomes.flatMap(({ settled }) => bookingNext(settled))].join('。'),
+        message: 'The delivery is complete: the report and the workbooks are written', ...nextOf(bookingOutcomes),
       };
       await saveSchedule(recordFinal(index, { delivery: FINAL_DELIVERY, sha256: prepared.sha256, answer }));
       await rm(KEPT, { recursive: true, force: true }).catch(() => undefined);
@@ -210,8 +213,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     for (const row of index.scopes) {
       const scope = row.slot + 1;
       if (row.delivery === null) {
-        scopes.push({ scope, cases: row.cases, reasons: row.reasons ?? [] });
-        listings.push({ scope, cases: row.cases, delivery: null, sha256: null, input_sha256: null, reasons: row.reasons ?? [] });
+        scopes.push({ scope, cases: row.cases, reasons: row.reasons ?? [], excluded: row.excluded ?? [] });
+        listings.push({ scope, cases: row.cases, delivery: null, sha256: null, input_sha256: null, reasons: row.reasons ?? [], excluded: row.excluded ?? [] });
         continue;
       }
       const ref = { scope, directory: scopeDirectory(row.slot), delivery: basename(row.delivery!) };
@@ -240,16 +243,11 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     // The pass volume, then the report input with it, then the unsuccessful volume that input names, then the report input again with both files named.
     const recipes = new Map<string, Promise<GenerationInput[]>>();
     const recipesOf = (planRun: string): Promise<GenerationInput[]> => recipes.get(planRun) ?? recipes.set(planRun, planOf(planRun).then((plan) => satisfiedRecipes(inputsOf(plan)))).get(planRun)!;
-    const partRecipes: PartRecipes[] = [];
-    // One workbook is written as it ran and needs no plan run; the merge of several regenerates each of them from the Hub's plan run (never from the one a delivery.json names).
-    if (verified.length > 1) for (const part of verified) partRecipes.push({ verified: part, recipes: await recipesOf(part.dispatch.plan_run) });
-    const choice = choosePassVolume(verified, () => planMergedVolume(partRecipes, index.cases));
-    const composition = compositionOf(choice);
-    const pass = choice.kind === 'single' ? { sha256: choice.part.dispatch.sha256, bytes: delivered.get(choice.part.part.path)! } : choice.kind === 'merged' ? { sha256: choice.merged.sha256, bytes: choice.merged.bytes } : null;
+    const passed = passFiles(verified);
     const merge = (unsuccessful: UnsuccessfulFile | null, artifacts?: string[]) => mergeReportInputs({
       name: basename(out), generatedAt: localMinute(now()), build: index.build, judge, selection: { words: selectionWords(index), cases: index.cases }, scopes, parts: verified.map((part) => part.dispatch),
-      files: { pass: pass === null ? null : { sha256: pass.sha256 }, unsuccessful: unsuccessful === null ? null : { sha256: unsuccessful.sha256 } }, ...(artifacts === undefined ? {} : { artifacts }),
-      placed: { ...(choice.kind === 'merged' ? { pass: choice.merged.moved } : {}), unsuccessful: unsuccessful?.moved ?? [] }, ...(composition === null ? {} : { composedHead: compositionLines(composition) }),
+      files: { pass: passed.length ? { sha256: passed[0]!.verified.dispatch.sha256 } : null, unsuccessful: unsuccessful === null ? null : { sha256: unsuccessful.sha256 } }, ...(artifacts === undefined ? {} : { artifacts }),
+      placed: { unsuccessful: unsuccessful?.moved ?? [] }, ...(passed.length > 1 ? { whole: `这次编译分成 ${index.scopes.length} 部分，各自做测试执行，所以有几份 Excel。` } : {}),
     });
     const lost = merge(null).assembly.unsuccessful;
     let written: UnsuccessfulFile | null = null;
@@ -259,7 +257,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       for (const { plan_run } of sources) if (!byRun.has(plan_run)) byRun.set(plan_run, await recipesOf(plan_run));
       written = planUnsuccessfulVolume(sources, byRun);
     }
-    const outputs: Output[] = [...(pass === null ? [] : [{ name: 'case.xlsx', bytes: pass.bytes }]), ...(written === null ? [] : [{ name: 'unsuccessful_cases.xlsx', bytes: written.bytes }])];
+    const outputs: Output[] = [...passed.map(({ file, verified: { part } }) => ({ name: file, bytes: delivered.get(part.path)! })), ...(written === null ? [] : [{ name: 'unsuccessful_cases.xlsx', bytes: written.bytes }])];
     const artifacts = [...outputs.map((output) => output.name), ...WRITTEN_REPORT_FILES];
     const input = merge(written, artifacts);
     outputs.push(
@@ -267,7 +265,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       { name: REPORT_FILES.unsuccessful, bytes: Buffer.from(unsuccessfulReport(input)) },
       { name: REPORT_FILES.junit, bytes: Buffer.from(junitXmlReport({ ...input, suiteName: input.name, secrets: bearer ? [bearer] : [] })) },
     );
-    const summary = finalSummary({ input, judge, generatedAt: now().toISOString(), receipts, scopes: listings, choice, written });
+    const summary = finalSummary({ input, judge, generatedAt: now().toISOString(), receipts, scopes: listings, passed, written });
     const summaryBytes = Buffer.from(JSON.stringify(summary, null, 2) + '\n');
     outputs.push({ name: REPORT_FILES.summary, bytes: summaryBytes });
 
@@ -296,6 +294,6 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       await rename(temp, out);
       return await finish(prepared);
     } catch (error) { await rm(temp, { recursive: true, force: true }); throw error; }
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
+  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); process.stdout.write(kindLine(failureOf(error))); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

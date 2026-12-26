@@ -4,8 +4,9 @@ import check, { readWorkbook } from './workbook.ts';
 import dispatchPolicy from './dispatch-policy.ts';
 import { generateWorkbook, generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { generationFixture } from '../testing/workbook.ts';
-import { coreModel, workbookCheckInput, digest } from '../testing/workbook-model.ts';
+import { coreModel, judgedAtStart, workbookCheckInput, digest } from '../testing/workbook-model.ts';
 import { AUTOID } from './test-support.ts';
+import { canonicalJson } from './canonical-json.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
 import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
 
@@ -15,7 +16,7 @@ const itemOf = (k: number) => 'doc-1:c-' + (k + 1);
 function planSet(inputs: GenerationInput[]) { return inputs.map((input, k) => ({ item: itemOf(k), fields: { autoid: input.fields.autoid, title: input.fields.title, path: input.fields.path, priority: input.fields.priority, steps: input.fields.steps }, plan: input.slots, command_catalog: input.fields.command_catalog, command_identities: input.fields.command_identities })); }
 function itemInput(inputs: GenerationInput[], bytes: Uint8Array, k: number, data: unknown = inputs[k].slots) {
   const base = workbookCheckInput(bytes);
-  return { subject: { ...base.subject, item: itemOf(k), data, fields: inputs[k].fields, plan_set: planSet(inputs) }, objects: base.objects };
+  return { subject: judgedAtStart({ ...base.subject, item: itemOf(k), data, fields: inputs[k].fields }, planSet(inputs), inputs[0]), objects: base.objects };
 }
 
 test('two cases make one workbook: one identity, header and description, each case followed by a blank row, then the closing row', () => {
@@ -26,7 +27,7 @@ test('two cases make one workbook: one identity, header and description, each ca
   assert.equal(digest(generateWorkbookSet([inputs[0]])), digest(generateWorkbook(inputs[0])));
 });
 
-test('each item check regenerates the whole workbook from the frozen plans and supports with every autoid', () => {
+test('the workbook of several cases is made again from all of their frozen plans, and the check of each case passes with every autoid', () => {
   const inputs = twoCases(); const bytes = generateWorkbookSet(inputs);
   const results = [0, 1].map((k) => check(itemInput(inputs, bytes, k)));
   for (const result of results) { assert.equal(result.length, 1); assert.equal(result[0].verdict, 'pass', JSON.stringify(result)); }
@@ -134,15 +135,15 @@ test('each case carries its mind-map path from the root, and the workbook shows 
   const inputs = twoCases(); inputs[1].fields = { ...inputs[1].fields, path: ['合成文档', '合成分组', '合成用例二'] };
   const bytes = generateWorkbookSet(inputs); const sheet = coreModel(bytes).sheets[0];
   const d = (row: number) => sheet.rows.find((r) => r.number === row)?.cells.find((c) => c.reference === `D${row}`)?.text;
-  assert.equal(d(8), '合成文档>合成分组>合成用例'); assert.equal(d(13), '合成文档>合成分组>合成用例二');
-  assert.equal(d(10) ?? '', ''); assert.equal(d(15) ?? '', '');
+  assert.equal(d(8)?.split('\n')[0], '合成文档>合成分组>合成用例'); assert.equal(d(13)?.split('\n')[0], '合成文档>合成分组>合成用例二');
+  assert.ok(!d(10)?.includes('合成文档')); assert.ok(!d(15)?.includes('合成文档'));
   assert.ok(readWorkbook(coreModel(bytes), inputs).ok);
   const other = structuredClone(inputs); other[1].fields.path = ['合成文档', '合成用例二'];
   const read = readWorkbook(coreModel(bytes), other); assert.ok(!read.ok);
   if (!read.ok) assert.deepEqual([...new Set(read.problems.map((v) => v.rule))].sort(), ['recipe', 'step']);
 });
 
-test('a workbook of several cases needs the plan run accepted result, and its plans are frozen in item order', () => {
+test('a workbook of several cases needs the accepted result of the plan run, and the run freezes a digest of each plan and what the workbook was judged to be', () => {
   const workbook = { slot: 'workbook', parser: 'xlsx@1', sha256: 'b'.repeat(64), model: coreModel(generateWorkbook(generationFixture())) };
   const noPlanRun = projectItems(recomposedStartInput(twoCaseModel(), {}, [workbook])) as { error?: { code: string; pointer?: string; fix: string } };
   assert.equal(noPlanRun.error?.code, 'case-compile.workbook_context');
@@ -161,8 +162,9 @@ test('a workbook of several cases needs the plan run accepted result, and its pl
   ] }));
   const delivered = rows((k) => planClaim({ plan: k }));
   const result = (body: Record<string, unknown>) => ({ slot: 'plan_result', external: null, meta: { kind: 'validation_result', record: 'd'.repeat(64) }, model: { kind: 'validation_result', body: { schema: 'validation@1', acceptance: 'accepted', run: 'run_plan', locks: { pack: FORMAT.generator }, partitions: { accepted: delivered }, ...body } } });
-  const out = projectItems(recomposedStartInput(twoCaseModel(), { plan_run: 'run_plan' }, [workbook, result({})])) as { groups: Array<{ plan_set: Array<{ item: string; plan: unknown; fields: { autoid: string } }> }> };
-  assert.deepEqual(out.groups[0].plan_set.map((entry) => [entry.item, entry.plan, entry.fields.autoid]), [[ids[0], { plan: 0 }, AUTOID], [ids[1], { plan: 1 }, SECOND]]);
+  const out = projectItems(recomposedStartInput(twoCaseModel(), { plan_run: 'run_plan' }, [workbook, result({})])) as { groups: Array<{ workbook: Record<string, unknown> }> };
+  // These two are no whole plans, so there is nothing to make the workbook from.
+  assert.deepEqual(out.groups[0].workbook, { plans: Object.fromEntries(ids.map((id, k) => [id, digest(Buffer.from(canonicalJson({ plan: k })))])), judged: { incomplete: true }, sha256: workbook.sha256, source: `src:${workbook.sha256}` });
   const wrongRun = projectItems(recomposedStartInput(twoCaseModel(), { plan_run: 'run_other' }, [workbook, result({})])) as { error?: { code: string; pointer?: string } };
   assert.equal(wrongRun.error?.code, 'case-compile.workbook_context'); assert.equal(wrongRun.error?.pointer, '/inputs/plan_result');
   assert.equal(errorCode(recomposedStartInput(twoCaseModel(), { plan_run: 'run_plan' }, [workbook, result({ partitions: { accepted: delivered.slice(0, 1) } })])), 'case-compile.workbook_context');
@@ -229,12 +231,12 @@ test('two block-plan cases that both capture into baseline verify, and a registe
   assert.ok(!moved.ok && moved.problems.some((problem) => problem.rule === 'register' && /寄存器未先捕获/.test(problem.message)), JSON.stringify(moved));
 });
 
-test('more cases than one dispatch takes are split into batches without an unmeasured estimate, a plan run given a batch number takes that batch alone, and a bound workbook still refuses above max_items', () => {
+test('more cases than a batch has are split into batches without an unmeasured estimate, a plan run given a batch number takes that batch alone, and a bound workbook still refuses above max_items', () => {
   const cases = (n: number) => parsed(Array.from({ length: n }, (_, k) => ({ ...caseOne, id: `case-${k}`, autoid: String(990000000000000100n + BigInt(k)) })));
   const large = project(recomposedStartInput(cases(100))) as { error?: { code: string }; items: unknown[]; groups: Array<{ message: string; batches: Array<{ batch: number; count: number; cases: string[] }>; estimated_minutes?: number }> };
   assert.equal(large.error, undefined, JSON.stringify(large.error));
   assert.equal(large.items.length, 100);
-  const size = DISPATCH.max_items, batches = Math.ceil(100 / size);
+  const size = DISPATCH.batch_items, batches = Math.ceil(100 / size);
   assert.deepEqual(large.groups[0].batches.map((b) => [b.batch, b.count]), Array.from({ length: batches }, (_, k) => [k + 1, Math.min(size, 100 - k * size)]));
   assert.equal(large.groups[0].estimated_minutes, undefined);
   assert.match(large.groups[0].message, new RegExp(`自动分 ${batches} 批`));
@@ -254,10 +256,21 @@ test('more cases than one dispatch takes are split into batches without an unmea
   assert.equal(full.error, undefined, JSON.stringify(full.error)); assert.equal(full.items.length, DISPATCH.max_items);
 });
 
+test('the run of a whole compile has the cases it takes in one batch, more than a batch has otherwise', () => {
+  const autoidOf = (k: number) => String(990000000000000100n + BigInt(k)), count = DISPATCH.batch_items * 3;
+  const document = parsed(Array.from({ length: count }, (_, k) => ({ ...caseOne, id: `case-${k}`, autoid: autoidOf(k) }))), exclude = [autoidOf(1), autoidOf(count - 1)], taken = Array.from({ length: count }, (_, k) => autoidOf(k)).filter((autoid) => !exclude.includes(autoid));
+  for (const batch of [undefined, 1]) {
+    const run = project(recomposedStartInput(document, { whole: true, exclude, ...(batch ? { batch } : {}) })) as unknown as { error?: unknown; items: Array<{ fields: { autoid: string } }>; groups: Array<{ message: string; batches: unknown[] }> };
+    assert.equal(run.error, undefined, JSON.stringify(run.error));
+    assert.deepEqual([run.items.map((item) => item.fields.autoid), run.groups[0].batches], [taken, [{ batch: 1, total: 1, count: count - 2, cases: taken }]]);
+    assert.doesNotMatch(run.groups[0].message, /自动分/);
+  }
+});
+
 // Decision 252: from its second batch on a batch has a recomposition run of its own, so a batch must stay within that run. The batches
 // are cut before the exclusions: a case that is excluded later (a stopped case, when the plan run is opened again) leaves its batch.
 test('a batch is cut before the exclusions: an excluded case leaves its batch and no other case changes batch; a batch with every case excluded is not listed', () => {
-  const size = DISPATCH.max_items, autoidOf = (k: number) => String(990000000000000100n + BigInt(k));
+  const size = DISPATCH.batch_items, autoidOf = (k: number) => String(990000000000000100n + BigInt(k));
   const cases = (n: number) => parsed(Array.from({ length: n }, (_, k) => ({ ...caseOne, id: `case-${k}`, autoid: autoidOf(k) })));
   type Projected = { error?: { code: string; message: string; fix?: string }; items: Array<{ fields: { autoid: string } }>; groups: Array<{ batches: Array<{ batch: number; total: number; count: number; cases: string[] }> }> };
   const n = size * 2 + 3, whole = project(recomposedStartInput(cases(n))) as unknown as Projected;

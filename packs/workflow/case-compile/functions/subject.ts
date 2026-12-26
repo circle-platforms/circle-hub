@@ -3,10 +3,11 @@ import {readCommandPolicy,pathSegments,inverseLines} from './generated/skills/co
 import {authorTexts} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {commandLines} from './generated/skills/command-tools/command-check/grammar.ts';
 import {selectedExpectedNodes} from './expected-nodes.ts';
-import {planCommands,deviceCommandLines,confirmationSteps} from './plan-commands.ts';
+import {deviceCommandLines,confirmationSteps} from './plan-commands.ts';
+import {undoNotAsked} from './command-obligations.ts';
 // Frozen raw inputs are revalidated on every check. This pack only verifies the authored plan slots.
 import { checkContractShape } from './checks.ts';
-import { isRecord, readObjectByRef, sealed, opened } from './text.ts';
+import { isRecord, readObjectByRef, sealed } from './text.ts';
 import { parseRuntimeContract } from './runtime-contract.ts';
 import { parseProfile, allowedCall } from './profile.ts';
 import { parseManifest } from './manifest.ts';
@@ -59,7 +60,7 @@ export function citedCriterion(criteria: readonly FrozenItemCriterion[], referen
   return criteria.find((criterion) => criterion.declaration === reference) ?? null;
 }
 
-export interface PlanSubject {path?: string[];source_atoms?:unknown;projection_unknowns?:string[];recomposition_requested?:boolean;recomposition?:any;recomposition_problem?:string;recomposition_waiting?:unknown;recomposition_late?:unknown;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown; expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; execution_context?:unknown; item: string; location: string | null; data: unknown; contract: unknown; profile: unknown; manifest: unknown; leases: LeaseRow[]; now: string; case_texts: string[]; criteria: FrozenItemCriterion[] }
+export interface PlanSubject {path?: string[];branch_notes?:unknown;source_atoms?:unknown;projection_unknowns?:string[];recomposition_requested?:boolean;recomposition?:any;recomposition_problem?:string;recomposition_waiting?:unknown;recomposition_late?:unknown;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown; expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; execution_context?:unknown; item: string; location: string | null; data: unknown; contract: unknown; profile: unknown; manifest: unknown; leases: LeaseRow[]; now: string; case_texts: string[]; criteria: FrozenItemCriterion[] }
 export function planDataOf(record: Record<string, unknown>): unknown {
   const slots = isRecord(record.slots) ? record.slots : {};
   const plan = Array.isArray(slots.plan) ? slots.plan[0] : slots.plan;
@@ -78,7 +79,7 @@ export function planSubject(input: unknown): PlanSubject {
   const inventory = parseManifest(readObjectByRef(raw.objects, frozen.manifest));
   const profileDoc = readObjectByRef(raw.objects, frozen.profile);
   const profile = isRecord(profileDoc) ? profileDoc : {};
-  return {path: authorPath(item.fields),source_atoms:isRecord(item.fields)?item.fields.source_atoms:undefined,projection_unknowns:isRecord(item.fields)&&Array.isArray(item.fields.projection_unknowns)?item.fields.projection_unknowns as string[]:[],recomposition_requested:frozen.recomposition_requested===true||isRecord(planDataOf(raw))&&Object.hasOwn(planDataOf(raw) as object,'recomposition'),recomposition:late.recomposition!==undefined?late.recomposition:isRecord(item.fields)&&item.fields.recomposition!==undefined?item.fields.recomposition:frozen.recomposition,recomposition_problem:typeof late.recomposition_problem==='string'?late.recomposition_problem:isRecord(item.fields)&&typeof item.fields.recomposition_problem==='string'?item.fields.recomposition_problem:undefined,recomposition_waiting:isRecord(late.recomposition_waiting)?late.recomposition_waiting:undefined,recomposition_late:isRecord(item.fields)&&isRecord(item.fields.recomposition_late)?item.fields.recomposition_late:undefined,bed_services:inventory.ok?inventory.beds.find(bed=>bed.name===profile.bed)?.services:undefined,manifest_sha256:typeof frozen.manifest_sha256==='string'?frozen.manifest_sha256:undefined,criteria_review:frozen.criteria_review, expected_nodes:selectedExpectedNodes(isRecord(item.fields)?item.fields.expected_nodes:undefined,planDataOf(raw)),command_catalog:sealed(Array.isArray(raw.catalog)&&typeof context.root==='string'?{root:context.root,complete:raw.catalog_complete===true,entries:raw.catalog,...(context.command_policy!==undefined?{policy:context.command_policy}:{}),...(Array.isArray(raw.value_domains)?{value_domains:raw.value_domains}:{}),...(typeof raw.catalog_missing==='string'?{missing:raw.catalog_missing}:{})}:undefined),command_identities:isRecord(item.fields)?item.fields.command_identities:undefined,case_texts: authoredCaseTexts(item.fields), ...(isRecord(item.fields) && item.fields.execution_context !== undefined ? {execution_context: item.fields.execution_context} : {}), item: id, location: typeof raw.location === 'string' ? raw.location : typeof item.location === 'string' ? item.location : null, data: planDataOf(raw), contract: frozen.contract, profile: frozen.profile, manifest: frozen.manifest, leases: Array.isArray(leases.entries) ? leases.entries as LeaseRow[] : [], now: typeof leases.now === 'string' ? leases.now : new Date(0).toISOString(), criteria: criteriaOf(context, id) };
+  return {path: authorPath(item.fields),source_atoms:isRecord(item.fields)?item.fields.source_atoms:undefined,projection_unknowns:isRecord(item.fields)&&Array.isArray(item.fields.projection_unknowns)?item.fields.projection_unknowns as string[]:[],recomposition_requested:frozen.recomposition_requested===true||isRecord(planDataOf(raw))&&Object.hasOwn(planDataOf(raw) as object,'recomposition'),recomposition:late.recomposition!==undefined?late.recomposition:isRecord(item.fields)&&item.fields.recomposition!==undefined?item.fields.recomposition:frozen.recomposition,recomposition_problem:typeof late.recomposition_problem==='string'?late.recomposition_problem:isRecord(item.fields)&&typeof item.fields.recomposition_problem==='string'?item.fields.recomposition_problem:undefined,recomposition_waiting:isRecord(late.recomposition_waiting)?late.recomposition_waiting:undefined,recomposition_late:isRecord(item.fields)&&isRecord(item.fields.recomposition_late)?item.fields.recomposition_late:undefined,bed_services:inventory.ok?inventory.beds.find(bed=>bed.name===profile.bed)?.services:undefined,manifest_sha256:typeof frozen.manifest_sha256==='string'?frozen.manifest_sha256:undefined,criteria_review:frozen.criteria_review, expected_nodes:selectedExpectedNodes(isRecord(item.fields)?item.fields.expected_nodes:undefined,planDataOf(raw)),command_catalog:sealed(Array.isArray(raw.catalog)&&typeof context.root==='string'?{root:context.root,complete:raw.catalog_complete===true,entries:raw.catalog,...(context.command_policy!==undefined?{policy:context.command_policy}:{}),...(Array.isArray(raw.value_domains)?{value_domains:raw.value_domains}:{}),...(typeof raw.catalog_missing==='string'?{missing:raw.catalog_missing}:{})}:undefined),command_identities:isRecord(item.fields)?item.fields.command_identities:undefined,case_texts: authoredCaseTexts(item.fields), ...(isRecord(item.fields) && item.fields.execution_context !== undefined ? {execution_context: item.fields.execution_context} : {}), ...(isRecord(item.fields) && item.fields.branch_notes !== undefined ? {branch_notes: item.fields.branch_notes} : {}), item: id, location: typeof raw.location === 'string' ? raw.location : typeof item.location === 'string' ? item.location : null, data: planDataOf(raw), contract: frozen.contract, profile: frozen.profile, manifest: frozen.manifest, leases: Array.isArray(leases.entries) ? leases.entries as LeaseRow[] : [], now: typeof leases.now === 'string' ? leases.now : new Date(0).toISOString(), criteria: criteriaOf(context, id) };
 }
 export function commandSubject(input:unknown):unknown{return planSubject(input);}
 export interface QuotePlace { quote: { reference: string; text: string }; place: string; frozen?: true }
@@ -125,14 +126,17 @@ export function quoteSubject(input: unknown): unknown {
 /** Authored source text is distinct from the model's final step values. */
 export function authoredCaseTexts(value: unknown): string[] {return authorTexts(value);}
 
-/** Workbook input is frozen by projection; only original metadata and current submitted slots are joined here. */
+/**
+ * Workbook input is frozen by projection; only original metadata and current submitted slots are joined here. The Hub holds the object of one case to 8 MiB and
+ * gives one to every case: what the cases share is carried packed, as the projection froze it, and nothing stands in the object twice. The check takes the
+ * services, the inventory digest, the criteria review, the recomposition and the command catalog from the subject itself, not from the fields.
+ */
 export function workbookSubject(input: unknown): unknown {
   const raw = isRecord(input) ? input : {}; const context = isRecord(raw.context) ? raw.context : {};
   const groups = Array.isArray(context.groups) ? context.groups : []; const group = groups.find((v) => isRecord(v) && v.kind === 'case-compile');
   const frozen = isRecord(group) ? group : {}; const item = isRecord(raw.item) ? raw.item : {};
-  const objects = raw.objects;
-  const subject=planSubject(input),contract=parseRuntimeContract(readObjectByRef(objects, subject.contract)),manifest=parseManifest(readObjectByRef(objects, subject.manifest)),slots=readSlots(subject.data);const profile=contract.ok&&manifest.ok?parseProfile(readObjectByRef(objects, subject.profile),contract.contract,manifest.beds):null;const catalog=contract.ok&&profile?.ok&&slots.ok?planCommands(contract.contract,profile.profile,slots.slots,opened(subject.command_catalog)).catalog:null;
-  return {...subject,fields:{...(isRecord(item.fields)?item.fields:{}),bed_services:subject.bed_services,manifest_sha256:subject.manifest_sha256,criteria_review:subject.criteria_review,expected_nodes:subject.expected_nodes,command_catalog:sealed(catalog)},workbook:frozen.workbook??null,generation:frozen.generation??null,plan_set:sealed(frozen.plan_set??null),manifest_sha256:frozen.manifest_sha256??null};
+  const subject = planSubject(input), { recomposition: _recomposition, ...fields } = isRecord(item.fields) ? item.fields : {};
+  return { ...subject, fields: { ...fields, expected_nodes: subject.expected_nodes }, workbook: frozen.workbook ?? null, generation: frozen.generation ?? null, manifest_sha256: frozen.manifest_sha256 ?? null };
 }
 
 /** Only frozen contract/profile roles choose device CLI slots; no scanning prose or author identities. */
@@ -140,9 +144,10 @@ export function selectCommandCatalog(input:unknown):unknown{
  const raw=isRecord(input)?input:{},objects=raw.objects,context=isRecord(raw.context)?raw.context:{};
  const subject=planSubject(input),contract=parseRuntimeContract(readObjectByRef(objects, subject.contract)),manifest=parseManifest(readObjectByRef(objects, subject.manifest)),slots=readSlots(subject.data);
  const profile=contract.ok&&manifest.ok?parseProfile(readObjectByRef(objects, subject.profile),contract.contract,manifest.beds):null;
- // Confirmation answers are dialogue, not commands: they need no catalog entry.
- const answers=contract.ok&&profile?.ok&&slots.ok?confirmationSteps(contract.contract,profile.profile,slots.slots,readCommandPolicy(context.command_policy)).answers:new Set<number>();
- let lines=contract.ok&&profile?.ok&&slots.ok?deviceCommandLines(contract.contract,profile.profile,slots.slots,answers).map(value=>value.line):[];
+ // A declared answer is dialogue, not a command: it needs no catalog entry. Behind any other question the catalog says whether the word is a command, so it is asked for.
+ const answers=contract.ok&&profile?.ok&&slots.ok?confirmationSteps(contract.contract,profile.profile,slots.slots,readCommandPolicy(context.command_policy),()=>true).answers:new Set<number>();
+ const sent=contract.ok&&profile?.ok&&slots.ok?deviceCommandLines(contract.contract,profile.profile,slots.slots,answers):[];
+ let lines=sent.map(value=>value.line);
  if(slots.ok&&slots.slots.steps.some(step=>step.restore_for!==undefined)){
   const policy=readCommandPolicy(context.command_policy);
   const targets=new Set(slots.slots.steps.flatMap(step=>step.restore_for!==undefined?[step.restore_for]:[]));
@@ -151,5 +156,5 @@ export function selectCommandCatalog(input:unknown):unknown{
  }
 
  const selected=[...new Set([...lines,...subject.case_texts.flatMap(text=>commandLines(text).map(line=>line.text))])];
- return {base:'/commands',lines:[...selected,...inverseLines(readCommandPolicy(context.command_policy),selected)]};
+ return {base:'/commands',lines:[...selected,...inverseLines(readCommandPolicy(context.command_policy),selected,undoNotAsked(sent,selected,contract.ok?contract.contract.cleanup:undefined))]};
 }

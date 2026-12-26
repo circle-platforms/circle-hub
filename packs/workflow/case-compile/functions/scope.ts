@@ -26,9 +26,8 @@ export function detectCaseHeadingMarkers(headingText: string): string[] {
   return [...new Set(markers)];
 }
 
-export function extractScopeUserRulings(scopeText: string, caseIds: ReadonlySet<string>, fallbackTarget: string): Array<{target: string; ruling: string}> {
-  const result: Array<{target: string; ruling: string}> = [];
-  const seen = new Set<string>();
+/** The lines of scope.md that belong to one of these cases, or to all of them (`fallbackTarget`). What stands under any other heading or in a fence belongs to nobody. */
+function* linesOfCases(scopeText: string, caseIds: ReadonlySet<string>, fallbackTarget: string): Generator<{target: string; line: string}> {
   let target: string | null = null;
   let fence: string | null = null;
   for (const line of scopeText.replace(/\r\n/g, '\n').split('\n')) {
@@ -53,11 +52,29 @@ export function extractScopeUserRulings(scopeText: string, caseIds: ReadonlySet<
       }
       continue;
     }
-    if (target === null) continue;
-    const marked = /^ {0,3}(?:[-*+] +)?((?:User decision: |用户决定：|使用者决定：).+)$/.exec(line);
+    if (target !== null) yield {target, line};
+  }
+}
+
+export function extractScopeUserRulings(scopeText: string, caseIds: ReadonlySet<string>, fallbackTarget: string): Array<{target: string; ruling: string}> {
+  const result: Array<{target: string; ruling: string}> = [];
+  const seen = new Set<string>();
+  for (const {target, line} of linesOfCases(scopeText, caseIds, fallbackTarget)) {
+    const marked = /^ {0,3}(?:[-*+] +)?((?:User decision: |(?:用户决定|使用者决定)[：:]).+)$/.exec(line);
     if (!marked) continue;
-    const ruling = marked[1], key = JSON.stringify([target, ruling]);
+    // The colon of either width is the user's: a line with the narrow one was no decision, and the launch asked for it again.
+    const ruling = marked[1]!.replace(/^(用户决定|使用者决定):/, '$1：'), key = JSON.stringify([target, ruling]);
     if (!seen.has(key)) { seen.add(key); result.push({target, ruling}); }
   }
   return result;
+}
+
+/** A user decision with the registered word of what it says: the failure of the case is a defect of the device. The words after it are the user's, for people to read. */
+const DEVICE_DEFECT = /^ {0,3}(?:[-*+] +)?(?:User decision \(device defect\):|(?:用户决定|使用者决定)[（(]设备缺陷[）)][：:])\s*(\S.*?)\s*$/;
+/**
+ * The user's own words by which the failure of a case is a defect of the device, from the lines of scope.md with the registered one. Only the case's own section holds such a line: what is said of the whole mind map is no word
+ * on the failure of a case. The ruling lasts as long as its line stands there.
+ */
+export function deviceDefectRulings(scopeText: string, caseIds: ReadonlySet<string>): string[] {
+  return [...new Set([...linesOfCases(scopeText, caseIds, '')].flatMap(({target, line}) => (target === '' ? [] : DEVICE_DEFECT.exec(line)?.[1] ?? [])))];
 }

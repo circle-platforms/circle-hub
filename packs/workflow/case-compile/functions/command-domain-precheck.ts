@@ -36,7 +36,7 @@ export interface CommandDomainReport {
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const gap = (pointer: string, missing: string, next_action: string): DisclosureGap => ({ pointer, missing, next_action });
 const LIMITS = [
-  '本地预检不证明计划已由 Hub 受理；所需派发权限仍由既有运输和资源政策检查',
+  '本地预检不证明自动化用例已由 Hub 受理；所需派发权限仍由既有运输和资源政策检查',
   '本报告只披露命令域映射和读取证据，不判断设备是否干净，不清理、不挂起、不授权或阻止派发',
   '只读属性来自版本化声明与调用方运输边界，未在此认证目标行为；原有资源政策独立生效',
   '观察的本地摘要检查不证明所附引用已由 Hub 存储，也不认证目标的只读运输前提',
@@ -54,12 +54,12 @@ export function commandDomainPrecheck(input: PrecheckInputs): CommandDomainRepor
   const profile = parseProfile(input.profile, contract.contract, inventory.beds);
   if (!profile.ok) { report.gaps.push(...profile.problems.map(p => gap('/profile' + p.pointer, p.message, p.fix))); return report; }
   const item = isRecord(input.plan) && typeof input.plan.item === 'string' ? input.plan : null;
-  if (item && !planStateOf(item).process) { report.gaps.push(gap('/plan/handling', '该条声明跳过，没有待采证的计划命令', '保留跳过声明及其未确认依据，不以本报告证明不可编写')); return report; }
+  if (item && !planStateOf(item).process) { report.gaps.push(gap('/plan/handling', '该条声明跳过，没有待采证的命令', '保留跳过声明及其未确认依据，不以本报告证明不可编写')); return report; }
   const data = item ? planDataOf(item) : input.plan;
   const slots = readSlots(data);
-  if (!slots.ok) { report.gaps.push(...slots.problems.map(p => gap('/plan' + p.pointer, p.message, '按冻结计划形状补齐资料后重新生成报告'))); return report; }
+  if (!slots.ok) { report.gaps.push(...slots.problems.map(p => gap('/plan' + p.pointer, p.message, '按冻结的自动化用例形状补齐资料后重新生成报告'))); return report; }
   const parsed = planCommands(contract.contract, profile.profile, slots.slots, input.catalog);
-  report.gaps.push(...parsed.problems.map(p => gap(p.pointer, p.message, '从原运行补齐明确的目录或计划材料，不猜测命令身份')));
+  report.gaps.push(...parsed.problems.map(p => gap(p.pointer, p.message, '从原运行补齐明确的目录或自动化用例材料，不猜测命令身份')));
   if (input.catalog.complete !== true) report.gaps.push(gap('/catalog/complete', '命令目录覆盖未声明完整', '补齐冻结目录；本报告只列出能解析的已知部分'));
   const definitions = commandDefinitions(input.catalog), grammar = compileGrammar(definitions), policy = readCommandPolicy(input.catalog.policy), lexer = policy?.lexer, grammarOptions = lexer ? { lexer } : undefined;
   const cleanup = contract.contract.cleanup;
@@ -99,7 +99,7 @@ export async function collectCommandDomainObservations(input: PrecheckInputs, re
       const result = await request;
       if (!result || !(result.bytes instanceof Uint8Array) || typeof result.complete !== 'boolean') { row.gaps.push(gap(query.mapping.pointer, '读取回执的字节或完整性字段未符合声明', '由运输维护者修复结构化回执，再重新采证')); continue; }
       const actual = digest(result.bytes);
-      if (result.sha256 !== actual || result.reference !== 'src:' + actual) { row.gaps.push(gap(query.mapping.pointer, '读取字节与观察引用或摘要不符', '恢复可对应的原件；不把当前字节作为已核验证据')); continue; }
+      if (result.sha256 !== actual || result.reference !== 'src:' + actual) { row.gaps.push(gap(query.mapping.pointer, '读取字节与观察引用或摘要不符', '恢复可对应的原件；不把当前字节当作检查过的证据')); continue; }
       row.observation = { reference: result.reference, sha256: actual, bytes: result.bytes.byteLength, complete: result.complete };
       if (!result.complete) row.gaps.push(gap(query.mapping.pointer, '探测输出不完整', '由运输维护者检查分页和提示符完整性后重新采证'));
     } catch { row.gaps.push(gap(query.mapping.pointer, '只读探测没有交付可验证观察', '由运输维护者检查原请求与只读回执；不据此判断设备状态')); }

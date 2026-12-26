@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parameterConfirms } from './address-position.ts';
+import { planShell } from './authoring-brief.ts';
 import { planDisclosuresOf } from './delivery.ts';
 import { lowerPlanIrRecord } from './plan-ir.ts';
 import { authoredCaseTexts } from './subject.ts';
@@ -170,7 +171,7 @@ test('checkPlanObject keeps an unfulfilled declaration and does not treat two de
   }
 });
 
-test('every actual use of an unlicensed source is refused, and a licence covers one target or two', () => {
+test('an address of the author is replaced at one use or at two and each is disclosed, whether the recomposition names it or not', () => {
   const action = command(A, true);
   const server = { role: 'backend_server', family: 'ipv4', author_case_literal: A };
   const dut = { role: 'dut_interface', family: 'ipv4', device: 'dut0', author_case_literal: A };
@@ -183,27 +184,21 @@ test('every actual use of an unlicensed source is refused, and a licence covers 
     const lowered = lowerPlanIrRecord(ir, { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
     return { host, checked, lowered };
   };
-  const oneOff = run(false, single, { server });
-  assert.equal(oneOff.checked.ok, false);
-  assert.ok(codes(oneOff.checked).includes('case-compile.replacement_invalid'), JSON.stringify(oneOff.checked.problems));
-  const twoOff = run(false, multi, { server, dut });
-  assert.equal(twoOff.checked.ok, false, JSON.stringify(twoOff.checked.problems));
-  assert.ok(codes(twoOff.checked).includes('case-compile.replacement_invalid'), JSON.stringify(twoOff.checked.problems));
-  const oneOn = run(true, single, { server });
-  assert.equal(oneOn.checked.ok, true, JSON.stringify(oneOn.checked.problems));
-  assert.equal(oneOn.lowered.ok, true);
-  if (oneOn.lowered.ok) assert.deepEqual(planDisclosuresOf({ items: [oneOn.lowered.value] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }]);
-  const twoOn = run(true, multi, { server, dut });
-  assert.equal(twoOn.checked.ok, true, JSON.stringify(twoOn.checked.problems));
-  assert.equal(twoOn.lowered.ok, true);
-  if (twoOn.lowered.ok) {
-    const data = twoOn.lowered.value.slots!.plan[0].data as { replacements: unknown; recomposition: { rebindings: Array<{ slot: string; from: string; to: string }> } };
+  for (const named of [true, false]) {
+    const one = run(named, single, { server });
+    assert.equal(one.checked.ok, true, JSON.stringify(one.checked.problems));
+    assert.ok(one.lowered.ok);
+    assert.deepEqual(planDisclosuresOf({ items: [one.lowered.value] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }]);
+    const two = run(named, multi, { server, dut });
+    assert.equal(two.checked.ok, true, JSON.stringify(two.checked.problems));
+    assert.ok(two.lowered.ok);
+    const data = two.lowered.value.slots!.plan[0].data as { replacements: unknown; recomposition: { rebindings: Array<{ slot: string; from: string; to: string }> } };
     assert.deepEqual(data.replacements, []);
-    assert.deepEqual(planDisclosuresOf({ items: [twoOn.lowered.value] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }, { case: A, bed: '192.0.2.10' }]);
-    const claimed = structuredClone(twoOn.lowered.value) as unknown as { slots: { plan: Array<{ data: { recomposition: { rebindings: Array<{ slot: string; from: string; to: string }> } } }> } };
+    assert.deepEqual(planDisclosuresOf({ items: [two.lowered.value] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }, { case: A, bed: '192.0.2.10' }]);
+    const claimed = structuredClone(two.lowered.value) as unknown as { slots: { plan: Array<{ data: { recomposition: { rebindings: Array<{ slot: string; from: string; to: string }> } } }> } };
     claimed.slots.plan[0]!.data.recomposition.rebindings.push({ slot: 'raw-claim', from: A, to: '192.0.2.10' });
     assert.deepEqual(planDisclosuresOf({ items: [claimed] }, 'syn').replacements, [{ case: A, bed: '192.0.2.90' }, { case: A, bed: '192.0.2.10' }]);
-    const raw = checkPlanObject('raw.json', claimed, twoOn.host.run, twoOn.host.catalog, null, [], twoOn.host.objects);
+    const raw = checkPlanObject('raw.json', claimed, two.host.run, two.host.catalog, null, [], two.host.objects);
     assert.equal(raw.ok, true, JSON.stringify(raw.problems));
   }
   const plain = run(false, [action], {});
@@ -214,6 +209,31 @@ test('every actual use of an unlicensed source is refused, and a licence covers 
     assert.deepEqual(data.replacements, []);
     assert.deepEqual(data.recomposition.rebindings, []);
   }
+});
+
+test('the shell that a brief prints becomes a plan the check takes when the steps and the step of each expected result are added', () => {
+  const host = world(command(A, true), true, true), shell = planShell(frozenItem(host.run))!;
+  const expects = (shell.expects as Array<Record<string, unknown>>).map((row) => ({ ...row, after: 1 }));
+  const steps = [{ object: 'widget-seat', method: 'configure', args: [command('${addr:server}', true)], keywords: {}, author_step_refs: ['a1'] }];
+  const filled = { ...shell, text: 'syn', address_bindings: { server: { role: 'backend_server', family: 'ipv4', author_case_literal: A } }, steps, expects };
+  const checked = checkPlanObject('shell.json', filled, host.run, host.catalog, null, [], host.objects);
+  assert.deepEqual([checked.ok, checked.problems, expects.length], [true, [], 1]);
+});
+
+test('an address that the author wrote nowhere stands for none of the case: the binding keeps its own address, and nothing is recorded as replaced', () => {
+  const host = world(command(A, true), true, true), foreign = '198.51.100.10';
+  const lowered = (literal: string) => {
+    const ir = plan([command('${addr:server}', true)], { server: { role: 'backend_server', family: 'ipv4', author_case_literal: literal } });
+    const checked = checkPlanObject('foreign.json', ir, host.run, host.catalog, null, [], host.objects);
+    assert.equal(checked.ok, true, JSON.stringify(checked.problems));
+    const out = lowerPlanIrRecord(ir, { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
+    assert.ok(out.ok);
+    return out.value.slots!.plan[0].data as { steps: Array<{ args: string[] }>; replacements: unknown[]; recomposition: { rebindings: unknown[] } };
+  };
+  const kept = lowered(A), dropped = lowered(foreign);
+  assert.deepEqual([kept.replacements.length, kept.recomposition.rebindings.length], [1, 1], 'the address the author wrote is recorded as before');
+  assert.deepEqual([dropped.replacements, dropped.recomposition.rebindings], [[], []]);
+  assert.equal(dropped.steps[0]!.args[0], kept.steps[0]!.args[0]);
 });
 
 test('a URL host change is reported only where that position shows it', () => {
@@ -355,7 +375,7 @@ test('a positional rebinding is confirmed only at the parameter occurrence it na
 test('two author addresses that end at one bed address stay positional rebindings and are not offered as one-to-one replacements', () => {
   const B = '192.0.2.201';
   const first = { role: 'backend_server', family: 'ipv4', author_case_literal: A }, second = { role: 'backend_server', family: 'ipv4', author_case_literal: B };
-  const host = world(command(A, true), true, true);
+  const host = world(`${command(A, true)}\n${command(B, true)}`, true, true);
   const lowered = lowerPlanIrRecord(plan([command('${addr:one}', true), command('${addr:two}', true)], { one: first, two: second }), { run: host.run, item: frozenItem(host.run), catalog: host.catalog, objects: host.objects });
   assert.equal(lowered.ok, true, JSON.stringify(lowered));
   if (!lowered.ok) return;

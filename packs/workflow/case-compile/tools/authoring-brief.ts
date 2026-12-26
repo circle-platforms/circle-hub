@@ -1,3 +1,4 @@
+import { placeUnderCommands } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { realpathSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
@@ -14,18 +15,20 @@ import { DEVICE_OUTPUT_NOT_LOCAL, PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, RECOR
   type BriefPolicy,
   type CompileBriefMode,
   type CompileBriefV1,
-  type PlumbBriefCandidates,
-  type PlumbBriefCandidateStep,
 } from '../functions/authoring-brief.ts';
-import { bedFacts, triggerTypesOf, type BedFacts } from '../functions/bed.ts';
+import { bedFacts, triggerTypesOf, type BedFacts, type LeaseRow } from '../functions/bed.ts';
+import { scriptGuide, type ScriptGuide } from '../functions/script-method.ts';
 import { HISTORY_FILE, olderHistoryFile, parseDeviceHistory, priorDeviceHistory, sessionCommandCount, stepCommands, unavailableHistory, type DeviceHistoryFile, type LocalCaseReturn, type PriorDeviceHistory } from '../functions/device-history.ts';
 import { parseManifest } from '../functions/manifest.ts';
+import { keptWhileUnchanged } from '../functions/kept-knowledge.ts';
+import { boundDocument } from '../functions/source-materials.ts';
+import { createFile } from '../functions/whole-file.ts';
 import type { Certification } from '../functions/runner-version.ts';
 import type { ManagedSession } from '../functions/managed-sessions.ts';
 import { parseProfile, type AllowedCall, type ResponderService, type RuntimeProfile } from '../functions/profile.ts';
 import { buildCaseIdSet, type PriorAttributionItem, type PriorRoundRecord } from '../functions/rework-history.ts';
 import { extractScopeUserRulings } from '../functions/scope.ts';
-import type { RunnerCleanup } from '../functions/runtime-contract.ts';
+import type { DestructiveCommands, RunnerCleanup } from '../functions/runtime-contract.ts';
 import { parseRuntimeContract } from '../functions/runtime-contract.ts';
 import { CallFailure, isRecord } from '../functions/text.ts';
 import { checkFrozenItem, recompositionOf, readLateFile, withLate, type RunLate } from '../functions/late.ts';
@@ -40,18 +43,23 @@ import {
 
 const parsed = (name: string, text: string): unknown => { try { return JSON.parse(text); } catch { throw new CallFailure("invalid_parameters", `${name} is not valid JSON`, "Re-download the complete JSON for this run and regenerate the brief"); } };
 
-const parameterOf = (data: unknown): { parameter?: { commands: string[]; name: string } } => {
-  const stated = isRecord(data) && isRecord(data.parameter) ? data.parameter : null;
-  if (!stated || typeof stated.name !== 'string' || !stated.name || !Array.isArray(stated.commands) || !stated.commands.length || !stated.commands.every((command) => typeof command === 'string' && command)) return {};
-  return { parameter: { commands: stated.commands as string[], name: stated.name } };
+/** The parameter a table row describes, for the commands of the heading above the row: the import may have found the name under an earlier heading. */
+const parameterOf = (entry: Record<string, unknown>): { parameter?: { commands: string[]; name: string } } => {
+  const stated = isRecord(entry.data) && isRecord(entry.data.parameter) ? entry.data.parameter : null, commands = entry.commands ?? stated?.commands;
+  if (!stated || typeof stated.name !== 'string' || !stated.name || !Array.isArray(commands) || !commands.length || !commands.every((command) => typeof command === 'string' && command)) return {};
+  return { parameter: { commands: commands as string[], name: stated.name } };
 };
 
-export async function readKnowledge(directory: string): Promise<BriefKnowledge | null> {
+const knowledgeOf = keptWhileUnchanged<BriefKnowledge | null>();
+/** The command tree of a run directory as the briefs and the checks read it; shared between the calls of one process. */
+export const readKnowledge = (directory: string): Promise<BriefKnowledge | null> => knowledgeOf(directory, '', () => readKnowledgeFiles(directory));
+async function readKnowledgeFiles(directory: string): Promise<BriefKnowledge | null> {
   let raw: string;
   try { raw = await readFile(join(directory, 'knowledge', 'nodes.jsonl'), 'utf8'); } catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null; throw error; }
   const [head, ...rows] = raw.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.length > 0).map((line) => parsed('knowledge/nodes.jsonl', line));
   if (!isRecord(head) || head.schema !== 'run-knowledge@1' || typeof head.root !== 'string') throw new CallFailure("invalid_parameters", 'knowledge/nodes.jsonl is not a downloaded run knowledge tree', "Re-download the run knowledge root with the run-knowledge@1 header and locked root");
   const nodes = new Map<string, BriefNode>();
+  placeUnderCommands(rows.filter(isRecord));
   for (const row of rows) {
     if (!isRecord(row) || typeof row.path !== 'string' || !Array.isArray(row.children) || !Array.isArray(row.entries)) throw new CallFailure("invalid_parameters", 'knowledge/nodes.jsonl contains a malformed node', "Re-download the complete knowledge root; each node requires path, children[], and entries[]");
     nodes.set(canonicalPath(row.path), {
@@ -62,7 +70,9 @@ export async function readKnowledge(directory: string): Promise<BriefKnowledge |
         ...(typeof entry.applicability === 'string' && entry.applicability ? { applicability: entry.applicability } : {}),
         ...(Array.isArray(entry.fragments) ? { fragments: entry.fragments.filter((fragment): fragment is string => typeof fragment === 'string') } : {}),
         ...(isRecord(entry.data) ? { data: entry.data } : {}),
-        ...parameterOf(entry.data),
+        ...(typeof entry.under === 'string' ? { under: entry.under } : {}),
+        ...(typeof entry.unsettled === 'string' ? { unsettled: entry.unsettled } : {}),
+        ...parameterOf(entry),
       })),
     });
   }
@@ -135,14 +145,15 @@ export async function writeBriefs(directory: string, options: { indices?: readon
   const policy = policyOf(isRecord(run) ? run.command_policy : null);
   const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups.filter(isRecord) : [];
   const bed = groups.map((group) => (typeof group.bed === 'string' ? group.bed : isRecord(group.profile) && typeof group.profile.bed === 'string' ? group.profile.bed : null)).find((value) => value !== null) ?? null;
-  const { runnerCleanup, sessions, certification, bedFactsData, allowedCalls, responderServices, seats } = await loadOptionalBoundSources(directory, bed);
+  const { runnerCleanup, sessions, certification, bedFactsData, allowedCalls, responderServices, seats, scripts } = await loadOptionalBoundSources(directory, bed);
   for (const { index, item } of pending) {
-    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions, certification, bedFactsData?.services, { allowedCalls, responderServices, seats });
+    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup, sessions, certification, bedFactsData?.services, { allowedCalls, responderServices, seats, scripts });
     if (!brief) { report.without_record++; continue; }
     await writeBriefCommands(directory, index, brief.words);
-    await writeFile(join(directory, 'briefs', `${index}.md`), Buffer.from(brief.text), { flag: 'wx', mode: 0o600 });
     await mkdir(join(directory, RECORDS_DIRECTORY), { recursive: true, mode: 0o700 });
     await writeFile(join(directory, RECORDS_DIRECTORY, `${index}.json`), Buffer.from(JSON.stringify(recompositionOf(item) ?? null, null, 2) + '\n'), { flag: 'w', mode: 0o600 });
+    // The brief is the last of the three, and whole: a case that has one is not given another.
+    await createFile(join(directory, 'briefs', `${index}.md`), brief.text);
     report.briefs++;
   }
   return report;
@@ -165,9 +176,11 @@ async function localCaseReturns(root: string, dir: string, autoid: string): Prom
         if (text !== null) commands = (commands ?? 0) + sessionCommandCount(text);
       }
       const logPath = here(row.log);
-      const logText = row.verdict === 'pass' && logPath ? await readFile(resolve(root, logPath), 'utf8').catch(() => null) : null;
+      // A pass that could not be read again (its plan was checked by another version of the pack) stays what the run ended with; one whose log shows a failure, or the reply of another command, does not.
+      const verdict = row.runner_verdict === 'pass' && row.missing_fact !== undefined && row.pass_review === undefined && row.misread === undefined ? 'pass' : row.verdict;
+      const logText = verdict === 'pass' && logPath ? await readFile(resolve(root, logPath), 'utf8').catch(() => null) : null;
       rows.push({
-        job: job.job, plan_run: typeof job.plan_run === 'string' && job.plan_run ? job.plan_run : null, verdict: String(row.verdict ?? ''),
+        job: job.job, plan_run: typeof job.plan_run === 'string' && job.plan_run ? job.plan_run : null, verdict: String(verdict ?? ''),
         ...(logText ? { step_commands: stepCommands(logText) } : {}),
         log: here(row.log), sessions, device_commands: commands,
         execution_refused: (Array.isArray(row.execution_refused) ? row.execution_refused.filter(isRecord) : []).map((refusal) => ({ command: String(refusal.command ?? ''), reply: Array.isArray(refusal.reply) ? refusal.reply.map(String) : [] })),
@@ -232,12 +245,17 @@ export interface RunStructuredContext {
   bedFactsData: BedFacts | null;
   triggerTypes: string[];
   failureMarkers: string[];
+  /** What the rules of the executor say that it does by itself (RuntimeContract.facts). */
+  executorFacts: string[];
+  destructive?: DestructiveCommands;
   runnerCleanup: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
   certification?: Certification;
   allowedCalls?: readonly AllowedCall[];
   responderServices?: readonly ResponderService[];
   seats?: RuntimeProfile['seats'];
+  scripts?: ScriptGuide | null;
+  maxWaitSeconds?: number | null;
   late?: RunLate | null;
 }
 
@@ -254,24 +272,29 @@ export interface StructuredBriefReport {
 async function loadOptionalBoundSources(
   directory: string,
   bedHint: string | null,
+  leases?: { entries: LeaseRow[]; now: string },
 ): Promise<{
   bedFactsData: BedFacts | null;
   triggerTypes: string[];
   failureMarkers: string[];
+  executorFacts: string[];
+  destructive?: DestructiveCommands;
   runnerCleanup: RunnerCleanup | null;
   sessions?: readonly ManagedSession[];
   certification?: Certification;
   allowedCalls?: readonly AllowedCall[];
   responderServices?: readonly ResponderService[];
   seats?: RuntimeProfile['seats'];
+  scripts?: ScriptGuide | null;
+  maxWaitSeconds?: number | null;
 }> {
   let rawSources: unknown;
   try {
     rawSources = parsed('sources.json', await readFile(join(directory, 'sources.json'), 'utf8'));
   } catch {
-    return { bedFactsData: null, triggerTypes: [], failureMarkers: [], runnerCleanup: null };
+    return { bedFactsData: null, triggerTypes: [], failureMarkers: [], executorFacts: [], runnerCleanup: null };
   }
-  if (!Array.isArray(rawSources)) return { bedFactsData: null, triggerTypes: [], failureMarkers: [], runnerCleanup: null };
+  if (!Array.isArray(rawSources)) return { bedFactsData: null, triggerTypes: [], failureMarkers: [], executorFacts: [], runnerCleanup: null };
 
   const root = realpathSync(directory);
   const readSlotJson = async (slot: string): Promise<unknown> => {
@@ -285,7 +308,7 @@ async function loadOptionalBoundSources(
       const digest=sha256(bytes);
       if (row.reference !== undefined && row.reference !== 'src:' + digest) return null;
       if (row.sha256 !== undefined && row.sha256 !== digest) return null;
-      return parsed(row.file, bytes.toString('utf8'));
+      return boundDocument(bytes, digest);
     } catch {
       return null;
     }
@@ -308,20 +331,27 @@ async function loadOptionalBoundSources(
   const selectedBedName = profile?.bed ?? bedHint;
   const manifestBed = selectedBedName ? beds.find((b) => b.name === selectedBedName) ?? null : null;
   const triggerSet = triggerTypesOf(profile?.trigger_types);
-  const bedFactsData = manifestBed ? bedFacts(manifestBed, triggerSet) : null;
+  const bedFactsData = manifestBed ? bedFacts(manifestBed, triggerSet, leases) : null;
 
   return {
     bedFactsData,
     triggerTypes: [...triggerSet].sort(),
     failureMarkers,
+    executorFacts: contract?.facts ?? [],
+    destructive: contract?.destructive,
     runnerCleanup: contract?.cleanup ?? null,
     sessions: profile?.execution_contexts,
     certification: profile?.certification,
     allowedCalls: profile?.allowed,
     responderServices: profile?.responder_services,
     seats: profile?.seats,
+    scripts: contract && profile ? scriptGuide(contract, profile) : null,
+    maxWaitSeconds: profile?.max_wait_seconds ?? null,
   };
 }
+
+/** The one thing an auditor is told of a run: what the rules of its executor say that it does by itself. */
+export const executorFactsOf = async (directory: string): Promise<string[]> => (await loadOptionalBoundSources(directory, null)).executorFacts;
 
 export async function loadRunStructuredContext(directory: string): Promise<RunStructuredContext | null> {
   const knowledge = await readKnowledge(directory);
@@ -334,7 +364,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
   const bedHint =
     groups.map((g) => (typeof g.bed === 'string' ? g.bed : isRecord(g.profile) && typeof g.profile.bed === 'string' ? g.profile.bed : null)).find((v) => v !== null) ?? null;
 
-  const { bedFactsData, triggerTypes, failureMarkers, runnerCleanup, sessions, certification, allowedCalls, responderServices, seats } = await loadOptionalBoundSources(directory, bedHint);
+  const { bedFactsData, triggerTypes, failureMarkers, executorFacts, destructive, runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts, maxWaitSeconds } = await loadOptionalBoundSources(directory, bedHint, groups.map((g) => g.leases).find(isRecord) as { entries: LeaseRow[]; now: string } | undefined);
   const params = isRecord(runRec.parameters) ? runRec.parameters : {};
   const exclusions = Array.isArray(params.exclude) ? params.exclude.filter((v): v is string => typeof v === 'string') : [];
   const runMeta = {
@@ -358,74 +388,9 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
     late: readLateFile(directory, runMeta.run || undefined),
     bedFactsData,
     triggerTypes,
-    failureMarkers,
-    runnerCleanup, sessions, certification, allowedCalls, responderServices, seats,
+    failureMarkers, executorFacts, destructive,
+    runnerCleanup, sessions, certification, allowedCalls, responderServices, seats, scripts, maxWaitSeconds,
   };
-}
-
-export async function loadPlumbCandidates(
-  directory: string,
-  index: string,
-  expectedItemId?: string,
-): Promise<PlumbBriefCandidates | undefined> {
-  const root = realpathSync(directory);
-  const stems = [...new Set([index, index.padStart(2, '0'), ...( /^\d+$/.test(index) ? [String(Number(index))] : [])])];
-  for (const stem of stems) {
-    const rel = join('plumb', 'cmd_candidates', `${stem}.json`);
-    const target = resolve(root, rel);
-    if (!isInsideRoot(target, root)) continue;
-    const st = await lstat(target).catch(() => null);
-    if (!st || st.isSymbolicLink() || !st.isFile()) continue;
-    try {
-      const raw = parsed(rel, await readFile(target, 'utf8'));
-      if (
-        !isRecord(raw)
-        || raw.schema !== 'plumb-cmd-candidates@1'
-        || (raw.status !== 'unconfirmed' && raw.status !== '未确认')
-        || (raw.decided_by !== 'model' && raw.decided_by !== '模型')
-        || !Array.isArray(raw.steps)
-      ) {
-        continue;
-      }
-      if (expectedItemId && typeof raw.item === 'string' && raw.item !== expectedItemId) continue;
-      const steps: PlumbBriefCandidateStep[] = raw.steps.filter(isRecord).map((s) => ({
-        step_index: typeof s.step_index === 'number' ? s.step_index : 0,
-        step_text: typeof s.step_text === 'string' ? s.step_text : '',
-        recalled_count: typeof s.recalled_count === 'number' ? s.recalled_count : 0,
-        selected: isRecord(s.selected) && typeof s.selected.command === 'string' && typeof s.selected.path === 'string'
-          ? {
-              command: s.selected.command,
-              path: s.selected.path,
-              definition: typeof s.selected.definition === 'string' ? s.selected.definition : '',
-            }
-          : null,
-        none_selected: s.none_selected === true,
-        review_required: s.review_required === true,
-        rejected: s.rejected === true,
-        ...(typeof s.note === 'string' && s.note ? { note: s.note } : {}),
-        candidates: Array.isArray(s.candidates)
-          ? s.candidates
-              .filter(isRecord)
-              .filter((c) => typeof c.command === 'string' && typeof c.path === 'string')
-              .map((c) => ({
-                command: String(c.command),
-                path: String(c.path),
-                summary: typeof c.summary === 'string' ? c.summary : '',
-              }))
-          : [],
-      }));
-      return {
-        status: 'unconfirmed',
-        decided_by: 'model',
-        model_version: typeof raw.model_version === 'string' ? raw.model_version : null,
-        source_file: rel,
-        steps,
-      };
-    } catch {
-      continue;
-    }
-  }
-  return undefined;
 }
 
 export function buildSingleCaseStructuredBrief(params: {
@@ -433,13 +398,14 @@ export function buildSingleCaseStructuredBrief(params: {
   item: unknown;
   index: string;
   round: number;
+  /** The last round this case may have, where its compile went on under a new pack: rounds of the earlier pack are behind it. */
+  roundLimit?: number;
   mode?: CompileBriefMode;
   targetPlanPath?: string;
   planExists?: boolean;
   priorRounds?: readonly PriorRoundRecord[];
   unrecordedAttribution?: PriorAttributionItem | null;
   scopeText?: string;
-  plumbCandidates?: PlumbBriefCandidates;
   priorDeviceHistory?: PriorDeviceHistory;
 }): CompileBriefV1 | null {
   const mode: CompileBriefMode = params.mode ?? (params.round > 1 ? 'rework_device' : 'initial');
@@ -456,17 +422,19 @@ export function buildSingleCaseStructuredBrief(params: {
     bedFacts: params.ctx.bedFactsData,
     triggerTypes: params.ctx.triggerTypes,
     executionFailureMarkers: params.ctx.failureMarkers,
+    scripts: params.ctx.scripts,
+    maxWaitSeconds: params.ctx.maxWaitSeconds,
     ...(params.scopeText === undefined ? {} : {scopeRulings: extractScopeUserRulings(params.scopeText, ids, target)}),
     runnerCleanup: params.ctx.runnerCleanup,
     sessions: params.ctx.sessions, certification: params.ctx.certification,
     allowedCalls: params.ctx.allowedCalls, responderServices: params.ctx.responderServices, seats: params.ctx.seats,
     round: params.round,
+    ...(params.roundLimit === undefined ? {} : { attemptLimit: params.roundLimit }),
     mode,
     ...(params.targetPlanPath !== undefined ? { targetPlanPath: params.targetPlanPath } : {}),
     ...(params.planExists !== undefined ? { planExists: params.planExists } : {}),
     ...(params.priorRounds ? { priorRounds: params.priorRounds } : {}),
     ...(params.unrecordedAttribution ? { unrecordedAttribution: params.unrecordedAttribution } : {}),
-    ...(params.plumbCandidates ? { plumbCandidates: params.plumbCandidates } : {}),
     ...(params.priorDeviceHistory ? { priorDeviceHistory: params.priorDeviceHistory } : {}),
   });
 }
@@ -547,8 +515,6 @@ export async function writeStructuredBriefs(options: WriteStructuredBriefsOption
       unrecordedAttribution = loaded.unrecordedAttribution;
     }
 
-    const itemId = isRecord(item) && typeof item.id === 'string' ? item.id : undefined;
-    const plumbCandidates = await loadPlumbCandidates(runResolved.canonical, index, itemId);
     const itemFields = isRecord(item) && isRecord(item.fields) ? item.fields : {};
     const priorDeviceHistory = await loadPriorDeviceHistory(directory, typeof itemFields.autoid === 'string' ? itemFields.autoid : '', cwd.canonical);
     const compiled = buildSingleCaseStructuredBrief({
@@ -561,7 +527,6 @@ export async function writeStructuredBriefs(options: WriteStructuredBriefsOption
       mode,
       priorRounds,
       unrecordedAttribution,
-      ...(plumbCandidates ? { plumbCandidates } : {}),
     });
     if (!compiled) {
       report.without_record++;

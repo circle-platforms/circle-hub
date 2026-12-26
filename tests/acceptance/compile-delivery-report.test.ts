@@ -79,6 +79,9 @@ test('a pass volume binds its executed workbooks in every form a delivery has, a
   // The final delivery lists the workbooks the merged case.xlsx was put together from; those files stay in their scopes, and the merged file is no workbook of its own.
   const merged = bindingsOf({ file: 'case.xlsx', sha256: sha256Hex('merged'), items: [...one.items, ...two.items], executed_as_whole: false, composed_of: [{ scope: 1, delivery: 'delivery-1', ...one }, { scope: 2, delivery: 'compile-scopes/2/delivery-1', ...two }] });
   assert.deepEqual([merged.parts.map((p) => p.job), merged.filesHere], [[one.job, two.job], false]);
+  // One of several batches does so too, also where they do not fit in one file: then each executed workbook says in which file its cases are.
+  const batches = bindingsOf({ files: [{ file: 'case.xlsx', sha256: sha256Hex('merged'), items: one.items, executed_as_whole: false }, { ...two, executed_as_whole: true }], items: [...one.items, ...two.items], executed_as_whole: false, composed_of: [{ in: 'case.xlsx', ...one, file: undefined, executed: 'merge-1/case.xlsx' }, { in: 'case-1.xlsx', ...two, file: undefined }] });
+  assert.deepEqual([batches.parts.map((p) => p.job), batches.items, batches.filesHere], [[one.job, two.job], [...one.items, ...two.items], false]);
   assert.throws(() => bindingsOf({ ...one, items: undefined }));
   assert.throws(() => bindingsOf({ file: 'case.xlsx', sha256: one.sha256, items: one.items }));
   assert.throws(() => bindingsOf({ ...one, file: '../case.xlsx' }));

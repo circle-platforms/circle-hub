@@ -4,45 +4,46 @@
   "subcommands": {
     "init": [],
     "resume": [
-      "%HUB_TOKEN%",
-      "%PLUMB_API_KEY%",
-      "%JEV_API_KEY%"
+      "%HUB_TOKEN%"
     ],
     "next": [
-      "%HUB_TOKEN%",
-      "%PLUMB_API_KEY%",
-      "%JEV_API_KEY%"
+      "%HUB_TOKEN%"
     ],
-    "collect": [],
+    "collect": [
+      "%HUB_TOKEN%"
+    ],
     "rework": [
-      "%HUB_TOKEN%",
-      "%PLUMB_API_KEY%",
-      "%JEV_API_KEY%"
+      "%HUB_TOKEN%"
+    ],
+    "apart": [],
+    "whole": [
+      "%HUB_TOKEN%"
     ],
     "reopen": [
-      "%HUB_TOKEN%",
-      "%PLUMB_API_KEY%",
-      "%JEV_API_KEY%"
+      "%HUB_TOKEN%"
     ],
     "renew": [
-      "%HUB_TOKEN%",
-      "%PLUMB_API_KEY%",
-      "%JEV_API_KEY%"
+      "%HUB_TOKEN%"
     ],
+    "booking": [
+      "%HUB_TOKEN%"
+    ],
+    "rebook": [],
     "position": [],
     "finish-scope": [],
     "set-aside": [],
     "inputs": [
       "%HUB_TOKEN%"
     ],
+    "plan-fault": [],
+    "left-open": [],
     "note": [],
     "checkpoint": [],
     "stop": [
       "%HUB_TOKEN%"
     ],
     "answer": [],
-    "stop-case": [],
-    "resume-judge": []
+    "stop-case": []
   },
   "options": [
     {
@@ -68,6 +69,30 @@
       "multiple": false,
       "placeholder": "open-compile.json",
       "type": "path"
+    },
+    {
+      "name": "opened",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "open-compile.json",
+      "type": "path"
+    },
+    {
+      "name": "recompose",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "documents",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
     },
     {
       "name": "model",
@@ -110,20 +135,28 @@
       "type": "hub"
     },
     {
-      "name": "plumb",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "%PLUMB_URL%",
-      "type": "plumb"
-    },
-    {
       "name": "out",
       "required": false,
       "kind": "string",
       "multiple": false,
       "placeholder": "plans",
       "type": "path"
+    },
+    {
+      "name": "batch",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<batch number>",
+      "type": "int"
+    },
+    {
+      "name": "meanwhile",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
     },
     {
       "name": "note",
@@ -156,6 +189,30 @@
       "multiple": false,
       "placeholder": "<merge refused.json>",
       "type": "path"
+    },
+    {
+      "name": "unjudged",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<merge unjudged.json>",
+      "type": "path"
+    },
+    {
+      "name": "said",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<answer of the Hub>",
+      "type": "text"
+    },
+    {
+      "name": "waiting",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
     },
     {
       "name": "pause",
@@ -206,6 +263,22 @@
       "type": "text"
     },
     {
+      "name": "last",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "stopped",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<base64>",
+      "type": "text"
+    },
+    {
       "name": "runs",
       "required": false,
       "kind": "string",
@@ -246,11 +319,19 @@
       "type": "text"
     },
     {
+      "name": "install-run",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<install run id>",
+      "type": "run"
+    },
+    {
       "name": "end",
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<nothing_delivered|not_opened>",
+      "placeholder": "<nothing_delivered|not_opened|cut|full|refused>",
       "type": "text"
     },
     {
@@ -300,6 +381,62 @@
       "multiple": false,
       "placeholder": "<observed reason>",
       "type": "text"
+    },
+    {
+      "name": "english",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<base64>",
+      "type": "text"
+    },
+    {
+      "name": "not-returned",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<fact>",
+      "type": "text"
+    },
+    {
+      "name": "blocked",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "lacking-check",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<check>",
+      "type": "text"
+    },
+    {
+      "name": "used-up",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "item",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<item file>",
+      "type": "path"
+    },
+    {
+      "name": "run",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<plan run dir>",
+      "type": "path"
     }
   ]
 }

@@ -13,6 +13,8 @@
   ],
   "header_columns": 9,
   "max_preparation_calls": 32,
+  "max_case_addresses": 256,
+  "job_seconds": 2400,
   "manifest_device_types": [
     "load-balancer",
     "router",
@@ -31,7 +33,7 @@
   ],
   "method_review_field": "reviewed",
   "parameter_role_basis": {
-    "executor_return": "由执行器提供明确来源的原文输出：旧计划为前一步，新块可由 I 指向已捕获的实际原文；模型不能在 G 填写",
+    "executor_return": "由执行器提供明确来源的原文输出：平面的自动化用例为前一步，分块的可由 I 指向已捕获的实际原文；模型不能在 G 填写",
     "device_cli": "设备命令文字",
     "host_shell": "主机 shell 文字",
     "device_readonly_shell": "设备后台只读 Linux shell 命令（不走设备 CLI 命令树，无清理义务）",

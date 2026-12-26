@@ -59,6 +59,22 @@
       "type": "text"
     },
     {
+      "name": "given",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<lines of reference>",
+      "type": "text"
+    },
+    {
+      "name": "held",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<passed|ran|new>",
+      "type": "text"
+    },
+    {
       "name": "round",
       "required": false,
       "kind": "string",
@@ -67,7 +83,23 @@
       "type": "int"
     },
     {
+      "name": "round-limit",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<last round>",
+      "type": "int"
+    },
+    {
       "name": "run",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<run dir>",
+      "type": "path"
+    },
+    {
+      "name": "rules",
       "required": false,
       "kind": "string",
       "multiple": false,
@@ -159,7 +191,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<test-bed 预订号>",
+      "placeholder": "<test-bed booking id>",
       "type": "run"
     },
     {
@@ -167,7 +199,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<doc:doc:名字>",
+      "placeholder": "<doc:doc:name>",
       "type": "text"
     },
     {
@@ -175,7 +207,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<测试环境名>",
+      "placeholder": "<bed name>",
       "type": "text"
     }
   ],
@@ -229,8 +261,23 @@
           "optional": true
         },
         {
+          "name": "given",
+          "placeholder": "<lines of reference>",
+          "optional": true
+        },
+        {
+          "name": "held",
+          "placeholder": "<passed|ran|new>",
+          "optional": true
+        },
+        {
           "name": "round",
           "placeholder": "<round>",
+          "optional": true
+        },
+        {
+          "name": "round-limit",
+          "placeholder": "<last round>",
           "optional": true
         },
         {
@@ -357,6 +404,11 @@
           "name": "batch",
           "placeholder": "<audit dir>",
           "optional": false
+        },
+        {
+          "name": "rules",
+          "placeholder": "<run dir>",
+          "optional": true
         }
       ]
     },
@@ -392,6 +444,11 @@
           "name": "round",
           "placeholder": "<n>",
           "optional": false
+        },
+        {
+          "name": "round-limit",
+          "placeholder": "<last round>",
+          "optional": true
         },
         {
           "name": "item",
@@ -432,6 +489,11 @@
           "name": "task-dir",
           "placeholder": "<audit task dir>",
           "optional": false
+        },
+        {
+          "name": "rules",
+          "placeholder": "<run dir>",
+          "optional": true
         }
       ]
     },
@@ -462,6 +524,11 @@
           "name": "task-file",
           "placeholder": "<task file>",
           "optional": false
+        },
+        {
+          "name": "rules",
+          "placeholder": "<run dir>",
+          "optional": true
         }
       ]
     },
@@ -504,8 +571,23 @@
           "optional": true
         },
         {
+          "name": "given",
+          "placeholder": "<lines of reference>",
+          "optional": true
+        },
+        {
+          "name": "held",
+          "placeholder": "<passed|ran|new>",
+          "optional": true
+        },
+        {
           "name": "round",
           "placeholder": "<round>",
+          "optional": true
+        },
+        {
+          "name": "round-limit",
+          "placeholder": "<last round>",
           "optional": true
         },
         {

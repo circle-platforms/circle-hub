@@ -187,6 +187,21 @@ test('every rule is applied, in the order of the rules, and a value the row allo
   assert.deepEqual(checkValue(RULES, 'a'.repeat(300)).map((one) => one.kind), ['max_bytes', 'part_max_characters']);
 });
 
+test('what a rule refuses is said in English too, and names the characters that cannot be seen', () => {
+  const q = 'q', said = (value: string, rule: ValueRule): string[] => checkValue([rule], value).map((one) => one.english);
+  assert.deepEqual(said('中'.repeat(85), { kind: 'max_bytes', limit: 253, quote: q }), ['it has 255 bytes, and the manual allows at most 253']);
+  assert.deepEqual(said('😀'.repeat(4), { kind: 'max_characters', limit: 3, quote: q }), ['it has 4 characters, and the manual allows at most 3']);
+  assert.deepEqual(said(`a.${'b'.repeat(64)}.c`, { kind: 'part_max_characters', limit: 63, separator: '.', quote: q }), ['split at ".", its part 2 has 64 characters, and the manual allows at most 63 in a part']);
+  assert.deepEqual(said('a b\t:\u00a0', { kind: 'allowed_specials', characters: ['.', '_'], quote: q }), ['it holds a blank, a tab, ":", U+00A0, and the manual allows only letters, digits and ".", "_"']);
+  assert.deepEqual(said('!"#$%&()*', { kind: 'forbidden_characters', characters: [...'!"#$%&()*'], quote: q }), ['it holds "!", a double quote, "#", "$", "%", "&", "(", ")", ... (9 in all), which the manual forbids']);
+  assert.deepEqual(said('.ab', { kind: 'not_at_start', characters: ['.'], quote: q }), ['it begins with ".", which the manual does not allow']);
+  assert.deepEqual(said('ab.', { kind: 'not_at_end', characters: ['.'], quote: q }), ['it ends with ".", which the manual does not allow']);
+  assert.deepEqual(said('a*', { kind: 'wildcard', character: '*', quote: q }), ['the wildcard "*" may stand only at the beginning of the value']);
+  assert.deepEqual(said('DEFAULT', { kind: 'reserved_words', words: ['default'], case_insensitive: true, quote: q }), ['"default" is a reserved word by the manual, whatever the case of its letters']);
+  assert.deepEqual(said('default', { kind: 'reserved_words', words: ['default'], case_insensitive: false, quote: q }), ['"default" is a reserved word by the manual']);
+  assert.deepEqual(said('a b', { kind: 'no_whitespace', quote: q }), ['it holds white space, and the manual allows no blanks in the value']);
+});
+
 test('claims that state a kind of rule differently are not used for that kind; the kinds they agree on are', () => {
   const same = effectiveRules([claim(), claim([{ ...RULES[0]!, quote: '另一处写的长度不大于120个字节' }] as ValueRule[])]);
   assert.deepEqual(same.disagreed, []);

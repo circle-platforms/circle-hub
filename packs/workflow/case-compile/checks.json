@@ -15,7 +15,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "检查原始执行器签名、执行器规则启用与本轮允许的交集、显式值和命令拒绝表；不复制默认值；同时检查并披露 contract.cleanup（清配对象上命中其规则的正用步骤免写撤销命令，cleanup:true 段不要放入执行器收尾执行的清理/存盘命令）",
+      "basis": "检查原始执行器签名、执行器规则启用与本轮允许的交集、显式值和命令拒绝表；不复制默认值；同时检查并披露 contract.cleanup（清配对象上命中其规则的正用步骤免写撤销命令，cleanup:true 段不要放入执行器自己执行的清理/存盘命令），以及自动化用例替产品给出的撤销命令",
       "catalog": "commands@1",
       "catalog_select": {
         "module": "functions/subject.ts",
@@ -36,7 +36,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "决定 35：本测试环境所有设备接口及本血缘分配地址均可出现；测试环境外原地址经 replacements 换入，掩码、前缀与非地址令牌不当作主机地址",
+      "basis": "决定 35：本测试环境所有设备接口、本血缘分配地址和测试环境登记给用例用的地址均可出现；测试环境外原地址经 replacements 换入，掩码、前缀与非地址令牌不当作主机地址",
       "catalog": "commands@1",
       "catalog_select": {
         "module": "functions/subject.ts",
@@ -53,7 +53,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "计划设备命令由锁定 /commands 完整语法逐词解析为 CommandIdentity，再核类型、角色与效果授权；用例明确声明身份时额外核一致性，缺声明不限制计划解析（清理校验以 contract.cleanup 为准：清配对象上命中其规则的正用步骤记为 runnerOwned 放行，cleanup:true 段禁止出现由执行器收尾执行的清理或存盘命令）",
+      "basis": "自动化用例的设备命令由锁定 /commands 完整语法逐词解析为 CommandIdentity，再核类型、角色与效果授权；用例明确声明身份时额外核一致性，缺声明不限制解析（清理检查以 contract.cleanup 为准：清配对象上命中其规则的正用步骤记为 runnerOwned 放行，cleanup:true 段禁止出现由执行器自己执行的清理或存盘命令）",
       "function": {
         "module": "functions/checks.ts",
         "export": "checkCommandsKnown"
@@ -78,7 +78,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "expected_grounded：quote 有逐字来源；默认 text 出自引文，显式 model_judgment 只检查本测试用例预期结果节点、after 与取值规则，语义选择以判断为前提；分块计划的类型化判据同样只检查引文和取值规则，未显式绑定 criteria_review 时记为模型判断（状态未确认）并由测试执行裁定",
+      "basis": "expected_grounded：quote 有逐字来源；默认 text 出自引文，显式 model_judgment 只检查本测试用例预期结果节点、after 与取值规则，语义选择以判断为前提；分块的自动化用例的类型化判据同样只检查引文和取值规则，未显式绑定 criteria_review 时记为模型判断（状态未确认）并由测试执行决定",
       "catalog": "commands@1",
       "catalog_select": {
         "module": "functions/subject.ts",
@@ -106,7 +106,7 @@
     },
     {
       "id": "author_step_coverage",
-      "title": "每条作者动作原句都有计划步骤写了它的编号",
+      "title": "每条作者动作原句都有自动化用例的步骤写了它的编号",
       "function": {
         "module": "functions/checks.ts",
         "export": "checkAuthorStepCoverage"
@@ -118,11 +118,11 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "要求 scenario_kept 里不需要审计就能检查的一半：作者写的每个动作都要落进计划。本包没有步骤结构层，按计划自己写的编号检查：重组记录里每条 kind 为 action 的原句，至少有一个步骤（分块计划是块）的 author_step_refs 写了它的编号，没有的退回编写。只检查编号，计划步骤是否真的实现了它由场景保真审计判断"
+      "basis": "要求 scenario_kept 里不需要审计就能检查的一半：作者写的每个动作都要落进自动化用例。本包没有步骤结构层，按自动化用例自己写的编号检查：重组记录里每条 kind 为 action 的原句，至少有一个步骤（分块的是块）的 author_step_refs 写了它的编号，没有的退回编写。只检查编号，步骤是否真的实现了它由场景保真审计判断"
     },
     {
       "id": "scenario_fidelity",
-      "title": "审计判断对得上这份计划，作者场景逐条保留",
+      "title": "审核的判断对得上这份自动化用例，提的意见记在结果里",
       "function": {
         "module": "functions/checks.ts",
         "export": "checkScenarioFidelity"
@@ -134,7 +134,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "要求 scenario_kept：场景保真审计的判断须针对按同一规则重算的这份计划的简报（摘要相等），每条测试步骤原句恰好一行、结论属闭集、判保留的引用计划步骤；改了、没实现、保留却未引用的退回编写"
+      "basis": "要求 scenario_kept：场景保真审核的判断须针对按同一规则重算的这份自动化用例的简报（摘要相等），每条测试步骤原句恰好一行、结论属闭集、判保留的引用自动化用例的步骤，不符合的退回编写；判改了、没实现的是审核的意见，只作记录"
     },
     {
       "id": "workbook_verified",
@@ -149,7 +149,7 @@
       },
       "judges": "artifact_under_verification",
       "tier": "blocking",
-      "basis": "只认可冻结槽位、绑定身份和配置的工作簿（多个用例时按计划运行受理的全部计划逐条重算）；读取与生成独立，原字节摘要须与同版生成器重算相等",
+      "basis": "只认可冻结槽位、绑定身份和配置的工作簿；读取与生成独立，原字节摘要须与同版生成器重算相等。多个用例时，创建运行时按脚本编写运行受理的全部自动化用例读取并重算一次，结果和每条自动化用例的摘要冻结在运行里，检查每条用例时对照摘要",
       "catalog": "commands@1",
       "catalog_select": {
         "module": "functions/subject.ts",

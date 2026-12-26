@@ -5,7 +5,7 @@ import TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {blockSchema} from '../testing/gen-block-schema.ts';
 import {cellFixture,cellPlan,fixture,positiveBlocks} from '../testing/blocks.ts';
 import {coreModel} from '../testing/workbook-model.ts';
-import {fidelityBrief,formatBlockForFidelity,partitionFidelityBlocks,renderFidelityStepState} from './fidelity.ts';
+import {fidelityBrief,fidelityState} from './fidelity.ts';
 import {generateWorkbook,pathCell} from './generate.ts';
 import {readSlots,type PlanSlots} from './slots.ts';
 import {readWorkbook} from './workbook.ts';
@@ -44,7 +44,7 @@ for(const [kind,data] of Object.entries(positiveBlocks())){
  });
 }
 
-test('a block description round-trips into column D of the workbook exactly as a flat step description does, and an assertion row has none',()=>{
+test('column D of the workbook says what each block does, in the words of its description that may stand there, and an assertion row has none',()=>{
  const words=['配置：把合成值设为 5','查看：读取合成状态并核对','清理：撤销合成值'];
  const plan=described(positiveBlocks().CONFIG,(_kind,index)=>words[index]!),parsed=readSlots(plan);
  assert.ok(parsed.ok,JSON.stringify(parsed));if(!parsed.ok)return;
@@ -53,20 +53,21 @@ test('a block description round-trips into column D of the workbook exactly as a
  assert.ok(read.ok,JSON.stringify(read));if(!read.ok)return;
  const path=pathCell(f.fields.path)!,steps=read.executions.filter(execution=>!execution.assertion),asserts=read.executions.filter(execution=>execution.assertion);
  assert.equal(steps.length,3);assert.equal(asserts.length,1);
- assert.deepEqual(steps.map(execution=>columnD(model,execution.row)),[path+'\n'+words[0],words[1],words[2]],'the first row keeps the case path, then the description, as stepDescription writes it');
+ assert.deepEqual(steps.map(execution=>columnD(model,execution.row)),[path+'\n步骤：把合成值设为 5','查看：读取合成状态并核对','清理：撤销合成值'],'the first row keeps the case path, then the text of the step (step-text.ts)');
  assert.deepEqual(asserts.map(execution=>columnD(model,execution.row)),[''],'the reader requires an assertion row to have an empty D');
  assert.deepEqual(generateWorkbook(recipe),bytes,'generation stays deterministic');
- const other=described(positiveBlocks().CONFIG,(_kind,index)=>words[index]!+'。'),again=readSlots(other);assert.ok(again.ok);if(!again.ok)return;
+ const other=described(positiveBlocks().CONFIG,(_kind,index)=>words[index]!.replace('合成','另一个合成')),again=readSlots(other);assert.ok(again.ok);if(!again.ok)return;
  assert.notDeepEqual(generateWorkbook({...recipe,slots:again.slots}),bytes);
  assert.equal(readWorkbook(coreModel(bytes),{...recipe,slots:again.slots}).ok,false,'a workbook written for other descriptions is refused by the independent reader');
 });
 
-test('a block without a description leaves column D empty after the path, as before',()=>{
+test('a block without a description is said by its call: no step of a workbook is without a text',()=>{
  const parsed=readSlots(positiveBlocks().CONFIG);assert.ok(parsed.ok);if(!parsed.ok)return;
  assert.deepEqual(parsed.slots.steps.map(step=>step.description),[undefined,undefined,undefined]);
  const recipe={slots:parsed.slots,contract:f.contract,profile:f.profile,fields:f.fields,...RUN},model=coreModel(generateWorkbook(recipe)),read=readWorkbook(model,recipe);
  assert.ok(read.ok);if(!read.ok)return;
- assert.deepEqual(read.executions.map(execution=>columnD(model,execution.row)),[pathCell(f.fields.path)!,'','','']);
+ const texts=read.executions.filter(execution=>!execution.assertion).map(execution=>columnD(model,execution.row));
+ assert.ok(texts[0]!.startsWith(pathCell(f.fields.path)!+'\n步骤：'));assert.ok(texts.every(text=>/(?:^|\n)(?:步骤|查看|清理)：\S/.test(text)),JSON.stringify(texts));
 });
 
 test('a cell-selection block keeps its own description over the engine sentence, and the engine sentence when it has none',()=>{
@@ -95,13 +96,13 @@ test('a description that would break a workbook cell is refused at its block wit
  if(!flat.ok)assert.deepEqual(flat.problems.map(problem=>problem.pointer),['/steps/0/description']);
 });
 
-test('the audit never sees a block description: not in the brief, not in what Plumb is asked',()=>{
+test('the audit never sees a block description: not in the brief, not in what the program compares',()=>{
  const secrets=new Map<string,string>();
  const plan=described(positiveBlocks().CONFIG,(kind,index)=>{const text=`编写自述${index}：${kind} 的内部说明不应出现在审计里`;secrets.set(kind+index,text);return text;});
  assert.ok(readSlots(plan).ok,'the plan with its descriptions is one the checks accept');
- const brief=fidelityBrief('doc-1:c-1',RECORD,plan)!;
+ const brief=fidelityBrief('doc-1:c-1',RECORD,plan)!,state=fidelityState('doc-1:c-1',RECORD,plan)!;
  assert.ok(brief,'the plan has a brief');
- const everywhere=[JSON.stringify(brief),...brief.blocks.map(block=>formatBlockForFidelity(block)),renderFidelityStepState(brief,0,partitionFidelityBlocks(brief)).state].join('\n');
+ const everywhere=JSON.stringify([brief,state]);
  for(const text of secrets.values())assert.equal(everywhere.includes(text),false,text);
  assert.equal(everywhere.includes('编写自述'),false);
  assert.equal(brief.blocks.every(block=>!('description' in block)),true);

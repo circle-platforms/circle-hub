@@ -1,11 +1,12 @@
-import { CallFailure, failCall, formatCallError } from './text.ts';
+import { CallFailure, failCall, formatCallError, inEnglish } from './text.ts';
 import { HubReplyError } from './generated/skills/run-tools/hub-client/index.ts';
 
+const HUB_FORM = "--hub '<the http or https address of the MCP entry>'";
 export function parseHubOrigin(value: string): string {
   let url: URL;
   try { url = new URL(value); }
-  catch { failCall('invalid_parameters', '--hub 不是可解析的绝对 URL', '从当前 MCP 条目复制完整 http 或 https 地址后重试', { path: '/hub', legal_form: "--hub '<MCP 条目中的 http 或 https 地址>'" }); }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') failCall('invalid_parameters', '--hub 的协议不是 http 或 https', '从当前 MCP 条目复制 http 或 https 地址，不使用文件或其他协议', { path: '/hub', legal_form: "--hub '<MCP 条目中的 http 或 https 地址>'" });
+  catch { failCall('invalid_parameters', '--hub 不是可解析的绝对 URL', '从当前 MCP 条目复制完整 http 或 https 地址后重试', { path: '/hub', legal_form: "--hub '<MCP 条目中的 http 或 https 地址>'", ...inEnglish('--hub is not an absolute URL', 'Copy the whole http or https address of the present MCP entry', HUB_FORM) }); }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') failCall('invalid_parameters', '--hub 的协议不是 http 或 https', '从当前 MCP 条目复制 http 或 https 地址，不使用文件或其他协议', { path: '/hub', legal_form: "--hub '<MCP 条目中的 http 或 https 地址>'", ...inEnglish(`--hub has the scheme ${url.protocol} instead of http: or https:`, 'Copy the http or https address of the present MCP entry', HUB_FORM) });
   return url.origin;
 }
 
@@ -20,6 +21,10 @@ export function hubReplyFailure(error: unknown): CallFailure | null {
   return null;
 }
 
+/**
+ * The failure line of a tool that the workflow runs: compile-flow.js reads its category word and shows the line to people. A tool that a model runs
+ * itself (check-plan, check-record, contract-lookup, host-read) prints englishCallError of text.ts instead.
+ */
 export function formatClientCallError(error: unknown): string {
   return formatCallError(hubReplyFailure(error) ?? error);
 }

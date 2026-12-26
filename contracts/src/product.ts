@@ -60,6 +60,7 @@ export const CommandPolicy=z.strictObject({
  global_only_prefixes:z.array(CommandPrefix).optional().describe('Command-tree prefixes that exist only in the global (non-segment) execution scope and are refused in a named segment session'),
  global_only_sections:z.array(z.array(z.string().min(1)).min(1)).optional().describe('Documentation section-path prefixes whose commands exist only in the global (non-segment) execution scope and are refused in a named segment session'),
  session_transition_prefixes:z.array(CommandPrefix).optional().describe('Command-tree prefixes that switch CLI session mode or user identity and are refused on runner-managed execution_context sessions'),
+ no_undo:z.array(z.strictObject({command_prefix:CommandPrefix,source:PolicySource})).max(64).optional().describe('Commands that owe no inverse because they leave no configuration behind: they clear run-time state such as counters, sessions or a cache, or act once. Each prefix covers the commands under it, so a prefix that also holds a command that removes configuration is never declared; that command is not covered by a neighbour. A command declared nowhere still owes a declared inverse or a runner cleanup.'),
  lexer:CommandLexer.optional().describe('Product CLI lexical and quoting rules enforced on locked command-tree signatures'),
 }).superRefine((policy,ctx)=>{
  if(policy.configuration_access&&new Set(policy.configuration_access).size!==policy.configuration_access.length)ctx.addIssue({code:'custom',path:['configuration_access'],message:'a level is declared twice'});
@@ -79,6 +80,13 @@ export const CommandPolicy=z.strictObject({
   const key=JSON.stringify(section.map(part=>part.normalize('NFC')));
   if(globalSections.has(key))ctx.addIssue({code:'custom',path:['global_only_sections',index],message:'this section path is declared twice'});
   globalSections.add(key);
+ }
+ const withoutUndo=new Set<string>();
+ for(const [index,row] of (policy.no_undo??[]).entries()){
+  if(withoutUndo.has(row.command_prefix))ctx.addIssue({code:'custom',path:['no_undo',index],message:`${row.command_prefix} is declared twice`});
+  withoutUndo.add(row.command_prefix);
+  const undone=policy.inverse_rules.find(rule=>row.command_prefix===rule.source_prefix||row.command_prefix.startsWith(rule.source_prefix+'/')||rule.source_prefix.startsWith(row.command_prefix+'/'));
+  if(undone)ctx.addIssue({code:'custom',path:['no_undo',index],message:`${row.command_prefix} meets the inverse rule of ${undone.source_prefix}: a command owes an inverse or it does not`});
  }
  const transitionPrefixes=new Set<string>();
  for(const [index,prefix] of (policy.session_transition_prefixes??[]).entries()){

@@ -1,4 +1,4 @@
-import {compileGrammar,commandIdentity,commandTokens,lexerParamRefusal,parseCommandState,type CommandDefinition,type CommandGrammarOptions} from './generated/skills/command-tools/command-check/grammar.ts';
+import {compileGrammar,commandIdentity,commandTokens,joinRefusals,lexerParamRefusal,parseCommandState,type CommandDefinition,type CommandGrammarOptions,type Refusal} from './generated/skills/command-tools/command-check/grammar.ts';
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
 import {identityOf,identityKey} from './typed-contract.ts';
 import TYPE from '../tables/declared-type.schema.json' with {type:'json'};
@@ -69,7 +69,7 @@ export function commandTemplate(definitions:readonly CommandDefinition[],line:st
  const unique=[...new Map(candidates.map(candidate=>[resolvedKey(candidate),candidate])).values()];
  return unique.length===1?unique[0]:null;
 }
-export function templateLexerRefusal(definitions:readonly CommandDefinition[],line:string,register:string,cellOutputType?:'ipv4'|'ipv6',options?:CommandGrammarOptions):string|null{
+export function templateLexerRefusal(definitions:readonly CommandDefinition[],line:string,register:string,cellOutputType?:'ipv4'|'ipv6',options?:CommandGrammarOptions):Refusal|null{
  if(!options?.lexer)return null;
  const tokens=commandTokens(line,options.lexer);if(!tokens)return null;
  const tokenOnlyOptions={lexer:{quote_chars:options.lexer.quote_chars,backslash_escape:options.lexer.backslash_escape}};
@@ -79,7 +79,7 @@ export function templateLexerRefusal(definitions:readonly CommandDefinition[],li
  const signature=definition?.signatures.find(sig=>sig.reference===base.signature);
  if(!definition||!signature)return null;
  const args=tokens.slice(definition.words.length);
- const refusals:string[]=[];
+ const refusals:Refusal[]=[];
  for(let argIdx=0;argIdx<base.parameters.length;argIdx++){
   const p=base.parameters[argIdx]!;
   if(p.parsed.kind==='runtime_cell')continue;
@@ -88,5 +88,5 @@ export function templateLexerRefusal(definitions:readonly CommandDefinition[],li
   const refusal=lexerParamRefusal(signature,param,tok,argIdx,options);
   if(refusal)refusals.push(refusal);
  }
- return refusals.length?refusals.join('；'):null;
+ return joinRefusals(refusals);
 }

@@ -4,7 +4,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { knowledgeFiles } from '../../../packs/workflow/case-compile/functions/generated/skills/run-tools/hub-client/index.ts';
+import { kindLine } from '../../../packs/workflow/case-compile/functions/failure.ts';
 import type { CliProbe } from '../verify-tool-cli.ts';
+import { NO_TOKEN } from './local-cli-probes.ts';
 
 export const REMOTE_CASE_COMPILE_TOOLS = ['tools/assemble-delivery.ts', 'tools/assemble-scopes.ts', 'tools/download-returns.ts', 'tools/download-run.ts', 'tools/fetch-run.ts', 'tools/submit-plans.ts'] as const;
 export const REMOTE_RECOMPOSE_TOOLS = ['tools/download-run.ts', 'tools/submit-records.ts'] as const;
@@ -58,7 +60,7 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
   await writeFile(join(plans, '01.json'), JSON.stringify({ item: item.id, handling: 'handled', slots: { plan: [{ text: '合成计划', quotes: [], data: {} }] } }));
   await writeFile(join(records, '01.json'), JSON.stringify({ item: item.id, method: { kind: 'declared', text: '合成方法', sources: ['synthetic-reference'], basis: '合成依据' } }));
   const notes = join(workRoot, 'notes.json'); await writeFile(notes, '{"cases":{}}');
-  // The record that opened the compile (a plain one: no judge field, which means Plumb); the delivery tool reads it before it reads the Hub.
+  // The record that opened the compile (a plain one); the delivery tool reads it before it reads the Hub.
   const opened = join(workRoot, 'opened.json');
   await writeFile(opened, JSON.stringify({
     schema: 'open-compile@1', ready: true,
@@ -72,7 +74,7 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
     child.once('message', value => resolve((value as { origin: string }).origin));
     child.send({ token, run: RUN, receipt, routes });
   });
-  const probe = (argv: string[], complete: CliProbe['complete'] = { status: 0 }): CliProbe[] => [{ argv, cwd: workRoot, subcommand: null, stdinValues: [token], complete, empty: { status: 78, stdout: '', stderr: EMPTY_TOKEN_STDERR } }];
+  const probe = (argv: string[], complete: CliProbe['complete'] = { status: 0 }): CliProbe[] => [{ argv, cwd: workRoot, subcommand: null, stdinValues: [token], complete, empty: { ...NO_TOKEN, stderr: EMPTY_TOKEN_STDERR } }];
   const recomposeProbe = (argv: string[], complete: CliProbe['complete'] = { status: 0 }): CliProbe[] => [{ argv, cwd: workRoot, subcommand: null, stdinValues: [token], complete, empty: { status: 1, stdout: '', stderr: EMPTY_TOKEN_STDERR } }];
   const plumbDir = join(workRoot, 'plumb-run');
   const plumbKnowledgeRoot = 'a'.repeat(64);
@@ -121,27 +123,28 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
   ];
   await writeFile(join(lateDir, 'knowledge', 'nodes.jsonl'), lateNodes.map((line) => JSON.stringify(line)).join('\n') + '\n');
   const lateReport = { run: LATE, dir: 'late-run', resolved_at: late.resolved_at, inputs: late.late.inputs, accepted: 1, newly_accepted: ['case-0'], waiting: [{ item: 'case-1', state: 'no_result', problem: '合成：还没有已受理提交' }], briefs: 1 };
-  const openArgv = ['--hub', origin + '/mcp', '--plumb', origin, '--subject', 'agile:mindmap:990001', '--product', 'synth-switch', '--build', 'b1', '--booking', PLAN, '--out', join(workRoot, 'open-compile.json')];
+  const openArgv = ['--hub', origin + '/mcp', '--subject', 'agile:mindmap:990001', '--product', 'synth-switch', '--build', 'b1', '--booking', PLAN, '--out', join(workRoot, 'open-compile.json')];
   const openProbe: CliProbe = {
-    argv: openArgv, cwd: workRoot, subcommand: null, stdinValues: [token, 'synthetic-plumb-key', 'synthetic-jev-key'],
-    complete: { status: 64, stdout: '无法编译：Hub 答复 400：\n', stderr: '' },
-    empty: { status: 78, stdout: OPEN_EMPTY_STDOUT, stderr: '' },
+    argv: openArgv, cwd: workRoot, subcommand: null, stdinValues: [token],
+    complete: { status: 64, stdout: '无法编译：Hub 答复 400：\n' + kindLine({ kind: 'fault', english: 'the Hub answered with the HTTP status 400' }), stderr: '' },
+    empty: { status: 78, stdout: OPEN_EMPTY_STDOUT + NO_TOKEN.stdout, stderr: '' },
   };
   return {
     caseCompile: {
-      'tools/assemble-delivery.ts': probe(['--hub', origin + '/mcp', '--runs', EMPTY, '--notes', notes, '--out', join(workRoot, 'delivery'), '--open', opened], { status: 69, stdout: '', stderr: NO_DISPATCH_STDERR }),
-      'tools/assemble-scopes.ts': probe(['--hub', origin + '/mcp', '--index', 'compile-scopes/index.json', '--open', 'opened.json', '--state', 'pipeline.json', '--out', 'delivery-final'], { status: 65, stdout: '', stderr: NOT_CUT_STDERR }),
+      'tools/assemble-delivery.ts': probe(['--hub', origin + '/mcp', '--runs', EMPTY, '--notes', notes, '--out', join(workRoot, 'delivery'), '--open', opened], { status: 69, stdout: kindLine({ kind: 'hub_failed' }), stderr: NO_DISPATCH_STDERR }),
+      'tools/assemble-scopes.ts': probe(['--hub', origin + '/mcp', '--index', 'compile-scopes/index.json', '--open', 'opened.json', '--state', 'pipeline.json', '--out', 'delivery-final'], { status: 65, stdout: kindLine({ kind: 'fault' }), stderr: NOT_CUT_STDERR }),
       'tools/download-returns.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'returns')]),
       'tools/download-run.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'compile-download')]),
-      'tools/fetch-run.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'fetched')]),
+      'tools/fetch-run.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'fetched')]).map((row) => ({ ...row, empty: { status: 78, stdout: '', stderr: EMPTY_TOKEN_STDERR } })),
       'tools/submit-plans.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--model', 'synthetic-model', '--plans', plans]),
     },
     plumbCaseCompile: {
       'tools/open-compile.ts': [openProbe],
     },
     readCaseCompile: {
-      'tools/device-read.ts': probe(['--hub', origin + '/mcp', '--booking', PLAN, '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', join(workRoot, 'device-read.txt')], { status: 0, stdout: JSON.stringify({ read: false, why: 'Hub 答复 400' }) + '\n', stderr: '' }),
-      'tools/host-read.ts': probe(['--hub', origin + '/mcp', '--booking', PLAN, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'host-reads/probe.txt'], { status: 0, stdout: JSON.stringify({ read: false, why: 'Hub 答复 400' }) + '\n', stderr: '' }),
+      'tools/device-read.ts': probe(['--hub', origin + '/mcp', '--booking', PLAN, '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', join(workRoot, 'device-read.txt')], { status: 0, stdout: JSON.stringify({ read: false, why: 'Hub 答复 400', english: '"show widget name" was not read on device dev0: the Hub answered with the HTTP status 400' }) + '\n', stderr: '' }),
+      // The writer of a plan runs this one and is told in English what was not read; the words of the Hub lie in the file beside the output.
+      'tools/host-read.ts': probe(['--hub', origin + '/mcp', '--booking', PLAN, '--inventory', 'doc:doc:bed-topology', '--host', 'client0', '--line', 'uname -sr', '--out', 'host-reads/probe.txt'], { status: 0, stdout: JSON.stringify({ read: false, why: '"uname -sr" was not read on test host client0: the Hub answered with the HTTP status 400' }) + '\n', stderr: '' }).map((row) => ({ ...row, empty: { status: 78, stdout: '' } })),
     },
     recompose: {
       'tools/download-run.ts': recomposeProbe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'recompose-download')]),

@@ -97,11 +97,12 @@ test('a case verified before gets its entries in the brief and in the writer\'s 
     const task = await buildTaskBrief({ role: 'write', caseRef: CASE, briefPath: join('plan-run', 'briefs', '00.md'), outPath: join('cases', '00', 'plan', '00.json'), runDir: 'plan-run', cwd: work, packRoot: PACK });
     const lines = historyLines(task);
     assert.deepEqual(historyLines(markdown), lines);
+    assert.ok(task.includes(`## Runs of this case before this compile\n${lines[0]!}`));
     assert.deepEqual(lines, [
       `- Prior test-execution history (available, 3 entries matched by autoid): ${PRIOR_DEVICE_HISTORY_DISCLAIMER}`,
-      `  · [run ${V2} | plan ${P2} | build synthetic-build-7 | ended 2026-11-18T01:30:00.000Z | verdict pass (通过)] run log ${join(folder2, 'log.txt')}; 1 session file(s) in ${folder2}${sep}: dev-a.txt; 4 device command(s) issued in session (full text in log and sessions)`,
-      `  · [run ${V1} | plan ${P1} | build synthetic-build-7 | ended 2026-11-19T01:30:00.000Z | verdict fail (未通过)] run log ${join(folder1, 'log.txt')}; 2 session file(s) in ${folder1}${sep}: dev-a.txt, dev-b.txt; 5 device command(s) issued in session (full text in log and sessions); 1 execution refusal(s): "widget record add ${'n'.repeat(62)}…" -> "The synthetic record cannot coexist with another record type / Failed to run the synthetic command"; 1 syntax rejection(s): "widget sync to seat" (at sync)`,
-      `  · [run ${V3} | plan ${P2} | build synthetic-build-7 | ended 2026-11-17T01:30:00.000Z | verdict fail (未通过)] ${DEVICE_OUTPUT_NOT_LOCAL}: ${V3_REASON}`,
+      `  · [run ${V2} | plan ${P2} | build synthetic-build-7 | ended 2026-11-18T01:30:00.000Z | verdict pass] run log ${join(folder2, 'log.txt')}; 1 session file(s) in ${folder2}${sep}: dev-a.txt; 4 device command(s) issued in session (full text in log and sessions)`,
+      `  · [run ${V1} | plan ${P1} | build synthetic-build-7 | ended 2026-11-19T01:30:00.000Z | verdict fail] run log ${join(folder1, 'log.txt')}; 2 session file(s) in ${folder1}${sep}: dev-a.txt, dev-b.txt; 5 device command(s) issued in session (full text in log and sessions); 1 execution refusal(s): "widget record add ${'n'.repeat(62)}…" -> "The synthetic record cannot coexist with another record type / Failed to run the synthetic command"; 1 syntax rejection(s): "widget sync to seat" (at sync)`,
+      `  · [run ${V3} | plan ${P2} | build synthetic-build-7 | ended 2026-11-17T01:30:00.000Z | verdict fail] ${DEVICE_OUTPUT_NOT_LOCAL}: ${V3_REASON}`,
     ]);
     for (const text of [lines.join('\n'), JSON.stringify(prior)]) { assert.ok(!text.includes(NAME), 'the 253-character name is in the log and the session, not in the brief'); for (const word of WORDS) assert.ok(!text.includes(word), word); }
     assert.ok(Buffer.byteLength(JSON.stringify(prior)) < 4000 && Buffer.byteLength(lines.join('\n')) < 3000, 'three entries stay small');
@@ -110,6 +111,31 @@ test('a case verified before gets its entries in the brief and in the writer\'s 
     assert.deepEqual([other.status, other.entries.map((entry) => [entry.verification_run, entry.verdict, entry.log, entry.files_missing])], ['available', [[V1, 'pass', null, DEVICE_OUTPUT_NOT_LOCAL]]], 'the returns hold no row of this case, so only the Hub\'s facts are stated');
   } finally { await rm(work, { recursive: true, force: true }); }
 });
+// The history of a real compile told its writers that four runs of a case had come to nothing; each had passed. The pack had been published again since, so
+// the passes could not be read again, and the commands that had passed were not shown either.
+test('a pass that another version of the pack left unread is told as the pass it was, with its commands; one whose log shows a failure is not', async () => {
+  const work = await workdir();
+  try {
+    const log = ['2026-11-18 10:00:00 #######   step1: 配置', '2026-11-18 10:00:00 seat - sends command in config: widget on', '2026-11-18 10:00:05 #######   end case: ' + CASE].join('\n');
+    const cases: Array<[string, Record<string, unknown>, string, number]> = [
+      ['not read again', { runner_verdict: 'pass', missing_fact: '原始期望尚未核实' }, 'pass', 1],
+      ['a failure line in its log', { runner_verdict: 'pass', missing_fact: '原始期望尚未核实', pass_review: { where: '运行日志', line: 'Failed' } }, 'inconc', 0],
+      ['the reply of another command', { runner_verdict: 'pass', misread: ['ls'] }, 'inconc', 0],
+    ];
+    for (const [name, marks, verdict, commands] of cases) {
+      await rm(join(work, 'history'), { recursive: true, force: true });
+      await returns(work, V1, P1, { verdict: 'inconc', sessions: {} });
+      const file = join(work, 'history', V1, 'index.json'), index = JSON.parse(await readFile(file, 'utf8'));
+      Object.assign(index.jobs[0].rows[0], marks);
+      await writeFile(file, JSON.stringify(index));
+      await writeFile(join(work, 'history', V1, index.jobs[0].rows[0].log), log);
+      await writeFile(join(work, 'plan-run', 'history.json'), JSON.stringify(history([listed(V1, P1, 18, { [CASE]: 'pass' })], [{ run: V1, dir: join('history', V1) }])));
+      const [entry] = (await loadPriorDeviceHistory(join(work, 'plan-run'), CASE, work)).entries;
+      assert.deepEqual([entry!.verdict, entry!.passed_commands?.total ?? 0], [verdict, commands], name);
+    }
+  } finally { await rm(work, { recursive: true, force: true }); }
+});
+
 test('a case nothing verified, a Hub that gave no history and a run downloaded without one are said as they are', async () => {
   const work = await workdir();
   try {
@@ -129,7 +155,7 @@ test('a case nothing verified, a Hub that gave no history and a run downloaded w
       await writeFile(join(run, 'history.json'), JSON.stringify(history([...runs], runs.map((row) => ({ run: row.run, dir: null, reason: '合成' })))));
       const none = await briefOf(round);
       assert.deepEqual([none.brief.prior_device_history.status, none.brief.prior_device_history.entries, 'unavailable_reason' in none.brief.prior_device_history], ['none_found', [], false]);
-      assert.equal(none.lines, "- Prior test-execution history (none_found): None of Hub's prior test executions reported this case (matched by autoid, 0 entries).");
+      assert.equal(none.lines, "- Prior test-execution history (none_found): None of the test executions that the Hub listed when this compile began is of this case (matched by autoid, 0 entries).");
       assert.deepEqual(validateCompileBrief(none.brief, item(CASE)), { ok: true, problems: [] });
     }
     await writeFile(join(run, 'history.json'), '{"schema":"device-returns@1"}');

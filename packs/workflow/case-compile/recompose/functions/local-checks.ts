@@ -9,7 +9,7 @@ import { checkRecomposition } from './recompose-check.ts';
 import { shapeIssues } from './record-shape.ts';
 import seal from './seal.ts';
 import { selectCatalog, subject as recordSubject } from './subject.ts';
-import { CallFailure, isRecord } from './text.ts';
+import { CallFailure, isRecord, type BothTexts } from './text.ts';
 import { isVerdict, labelOf, type Verdict } from './generated/vocabulary.ts';
 const ALLOWS_REASON = { none: false, pass: false, inconc: true, fail: false, error: true } as const satisfies Record<Verdict, boolean>;
 
@@ -117,7 +117,16 @@ export async function readFrozenEvidence(directory: string, bindings: ReadonlyMa
   return evidence;
 }
 
-export function frozenEvidence(item: Row, slots: Row, boundEvidence?: ReadonlyMap<string, FrozenSourceEvidence>): Row[] {
+/** The text behind a reference of the locked tree, as the Hub reads it: the statement of an entry, or those of a node. Null where the tree, which was read whole, has no such place. */
+function treeText(nodes: KnowledgeNodes | undefined, reference: string): string | null | undefined {
+  const path = /^tree:[a-f0-9]{64}(\/[^@]*)/.exec(reference)?.[1], node = path === undefined ? undefined : nodes?.get(path);
+  const entries: Row[] = node === undefined || !Array.isArray(node.entries) ? [] : node.reference === reference ? node.entries : node.entries.filter((entry: Row) => entry.reference === reference);
+  if (nodes !== undefined && node?.reference !== reference && !entries.length) return null;
+  const statements = entries.flatMap((entry) => (typeof entry.statement === 'string' ? [entry.statement] : []));
+  return statements.length ? statements.join('\n\n') : undefined;
+}
+
+export function frozenEvidence(item: Row, slots: Row, boundEvidence?: ReadonlyMap<string, FrozenSourceEvidence>, nodes?: KnowledgeNodes): Row[] {
   const parts = new Map<string, Array<{ start: number; text: string }>>();
   for (const atom of Array.isArray(item.fields?.atoms) ? item.fields.atoms : []) {
     if (typeof atom?.reference !== 'string' || typeof atom.text !== 'string') continue;
@@ -133,7 +142,8 @@ export function frozenEvidence(item: Row, slots: Row, boundEvidence?: ReadonlyMa
       rows.push({ reference: quote.reference, resolved: true, source: null, role: 'subject', text: found.sort((a, b) => a.start - b.start).map((part) => part.text).join('') });
     }
     for (const reference of Array.isArray(claim?.grounds) ? claim.grounds : []) {
-      const source = boundEvidence?.get(reference);
+      const text = typeof reference === 'string' && reference.startsWith('tree:') ? treeText(nodes, reference) : undefined;
+      const source = text === undefined ? boundEvidence?.get(reference) : { reference, resolved: text !== null, source: null, role: 'expected', text };
       if (source && !seen.has(reference)) {
         seen.add(reference);
         rows.push(source);
@@ -152,27 +162,28 @@ const outcomeShape = (value: unknown): boolean =>
   && (value.verdict !== 'inconc' || (value.missing !== undefined && value.reason !== undefined))
   && (value.verdict !== 'error' || value.reason !== undefined);
 
-function outputProblem(outcomes: Row[], pack: string): string | undefined {
+/** message: the words of the Hub for the same fault, which a test compares; english: what the recomposer is told. */
+function outputProblem(outcomes: Row[], pack: string): BothTexts | undefined {
   for (const [index, outcome] of outcomes.entries()) {
-    const at = `第 ${index + 1} 项`;
-    if (outcome.verdict === 'fail' && outcome.code === undefined) return `${at}是${labelOf('verdict', 'fail')}却没有码`;
-    if (outcome.verdict !== 'fail' && outcome.code !== undefined) return `${at}不是${labelOf('verdict', 'fail')}却带了码 ${outcome.code}`;
-    if (outcome.verdict === 'inconc' && (typeof outcome.missing !== 'string' || !outcome.missing.trim())) return `${at}是未知却没有顶层 missing`;
-    if (isVerdict(outcome.verdict) && !ALLOWS_REASON[outcome.verdict] && outcome.reason !== undefined) return `${at}不是未知或出错却带了原因 ${outcome.reason}`;
+    const at = `第 ${index + 1} 项`, where = `the outcome ${index + 1}`;
+    if (outcome.verdict === 'fail' && outcome.code === undefined) return { message: `${at}是${labelOf('verdict', 'fail')}却没有码`, english: `${where} is a fail without a code` };
+    if (outcome.verdict !== 'fail' && outcome.code !== undefined) return { message: `${at}不是${labelOf('verdict', 'fail')}却带了码 ${outcome.code}`, english: `${where} is no fail and has the code ${outcome.code}` };
+    if (outcome.verdict === 'inconc' && (typeof outcome.missing !== 'string' || !outcome.missing.trim())) return { message: `${at}是未知却没有顶层 missing`, english: `${where} is an inconc without missing` };
+    if (isVerdict(outcome.verdict) && !ALLOWS_REASON[outcome.verdict] && outcome.reason !== undefined) return { message: `${at}不是未知或出错却带了原因 ${outcome.reason}`, english: `${where} is neither an inconc nor an error and has the reason ${outcome.reason}` };
     if (outcome.code !== undefined) {
-      if (outcome.code.startsWith('core.')) return `${at}的码 ${outcome.code} 属于核心解释器或协议，包内函数不能给出`;
-      if (!outcome.code.startsWith(`${pack}.`) || outcome.code.length <= pack.length + 1) return `${at}的码 ${outcome.code} 不在包命名空间 ${pack}. 下`;
+      if (outcome.code.startsWith('core.')) return { message: `${at}的码 ${outcome.code} 属于核心解释器或协议，包内函数不能给出`, english: `${where} has the code ${outcome.code} of the core, which a function of a pack does not give` };
+      if (!outcome.code.startsWith(`${pack}.`) || outcome.code.length <= pack.length + 1) return { message: `${at}的码 ${outcome.code} 不在包命名空间 ${pack}. 下`, english: `${where} has the code ${outcome.code}, which is not in the namespace ${pack}. of the pack` };
     }
   }
   return undefined;
 }
 
 export function hubOutcomes(name: string, output: unknown, pack: string): Row[] {
-  const refused = (detail: string): Row[] => [{ verdict: 'error', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking' }];
-  if (!Array.isArray(output) || output.length > 10_000 || !output.every(outcomeShape)) return refused(`包内函数 ${name} 的输出不是 check-outcome@1 数组`);
+  const refused = (detail: string, english: string): Row[] => [{ verdict: 'error', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking', data: { english: `the function ${name} of the pack ${english}` } }];
+  if (!Array.isArray(output) || output.length > 10_000 || !output.every(outcomeShape)) return refused(`包内函数 ${name} 的输出不是 check-outcome@1 数组`, 'gave no list of check-outcome@1');
   const problem = outputProblem(output, pack);
-  if (problem !== undefined) return refused(`包内函数 ${name} 的输出无效：${problem}`);
-  if (output.length === 0) return refused(`包内函数 ${name} 没有给出结果`);
+  if (problem !== undefined) return refused(`包内函数 ${name} 的输出无效：${problem.message}`, `gave an invalid output: ${problem.english}`);
+  if (output.length === 0) return refused(`包内函数 ${name} 没有给出结果`, 'gave no outcome');
   return output;
 }
 
@@ -203,6 +214,7 @@ const LITE_FIELD: ReadonlyArray<readonly [string, string]> = [
   ['/expected_results/method', 'method'],
   ['/expected_results/slots', 'slots'],
   ['/preconditions', 'preconditions'],
+  ['/branch_conditions', 'branch_conditions'],
   ['/traceability/candidates', 'candidates'],
   ['/test_inputs/actions', 'adapted'],
   ['/open_issues', 'open_issues'],
@@ -265,7 +277,7 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
           const field = LITE_FIELD.find(([prefix]) => issue.pointer === prefix || issue.pointer.startsWith(prefix + '/'));
           const where = field ? `${field[1]} (${issue.pointer})` : issue.pointer === '' ? 'record' : issue.pointer;
           const statement = `${where}: ${issue.found}; expected ${issue.expected}. Fix and re-check`;
-          result.outcomes.push({ check: 'slots', item: entry.item, outcome: { verdict: 'fail', code: 'SUBMISSION_SCHEMA_VIOLATION', statement, grounds: [], tier: 'blocking', pointer: `/slots/${key}/${index}/data${issue.pointer}` } });
+          result.outcomes.push({ check: 'slots', item: entry.item, outcome: { verdict: 'fail', code: 'SUBMISSION_SCHEMA_VIOLATION', statement, grounds: [], tier: 'blocking', pointer: `/slots/${key}/${index}/data${issue.pointer}`, data: { found: issue.found, expected_shape: issue.expected } } });
         }
       }
     }
@@ -290,9 +302,9 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
       for (const entry of checked) {
         const item = frozen.get(entry.item);
         if (item === undefined) continue;
-        const raw = { applies: 'item', item: subjectItem(item), slots: entry.slots, evidence: frozenEvidence(item, entry.slots, input.boundEvidence), context };
+        const raw = { applies: 'item', item: subjectItem(item), slots: entry.slots, evidence: frozenEvidence(item, entry.slots, input.boundEvidence, input.nodes), context };
         let built: Row = raw;
-        let catalog: Row[] | undefined;
+        let catalog: Row[] | undefined, unread: string | undefined;
         if (check.catalog !== undefined) {
           let selected: ReturnType<typeof selectedCatalog>;
           try {
@@ -301,10 +313,13 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
             selected = { missing: UNREADABLE_PATH };
           }
           catalog = 'entries' in selected ? selected.entries : [];
-          built = { ...raw, catalog, catalog_complete: 'entries' in selected, ...('missing' in selected ? { catalog_missing: selected.missing } : {}) };
+          unread = 'missing' in selected ? selected.missing : undefined;
+          built = { ...raw, catalog, catalog_complete: 'entries' in selected, ...(unread === undefined ? {} : { catalog_missing: unread }) };
         }
         const outcomes = await guarded(check, async () => {
           const subject = check.subject !== undefined ? await call(check.subject, built) : { item: item.id, label: item.label, location: item.location, fields: item.fields, slots: entry.slots, evidence: raw.evidence };
+          // Why the tree was not read: the selection of the Hub says it to people, in Chinese, and the one made here to the recomposer, in English.
+          if (unread !== undefined && isRecord(subject) && isRecord(subject.catalog)) subject.catalog.missing_english = unread;
           return await call(check.function, checkInput(check, subject, catalog));
         });
         for (const outcome of outcomes) result.outcomes.push({ check: check.id, item: entry.item, outcome });

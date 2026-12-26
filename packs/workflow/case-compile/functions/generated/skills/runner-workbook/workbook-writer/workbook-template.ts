@@ -94,7 +94,19 @@ function firstRowWith(row: string, cells: Record<string, string>, text: CellText
   }
   return out;
 }
-export function fillTemplate(template: WorkbookTemplate, identity: Record<string, string>, rows: ReadonlyArray<ReadonlyArray<string | number>>, text: CellText, requirements?: readonly string[][]): Uint8Array {
+/** The worksheet of the scripts a workbook carries: a header row, then one row of plain texts for each script. */
+export interface ScriptSheet { name: string; header: readonly string[]; rows: ReadonlyArray<readonly string[]> }
+export const SCRIPTS_PART = 'xl/worksheets/sheet3.xml';
+export const SCRIPTS_ID = 'rIdScripts';
+const SCRIPT_WIDTHS = [22, 28, 48, 110];
+/** The template's own style for text of several lines (wrapped, from the top of the cell), so that a program can be read in the cell. None: the cells have no style. */
+function wrappedStyle(styles: string): string {
+  const formats = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)?.[1] ?? '';
+  const at = [...formats.matchAll(/<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g)].findIndex(([xf]) => /<alignment\b[^>]*\bwrapText="1"/.test(xf) && /<alignment\b[^>]*\bvertical="top"/.test(xf));
+  return at < 0 ? '' : ` s="${at}"`;
+}
+const letter = (column: number): string => String.fromCharCode(65 + column);
+export function fillTemplate(template: WorkbookTemplate, identity: Record<string, string>, rows: ReadonlyArray<ReadonlyArray<string | number>>, text: CellText, requirements?: readonly string[][], scripts?: ScriptSheet): Uint8Array {
   if (template.headerRow + rows.length > template.lastRow) refuse(`工作簿 ${rows.length} 行超出运行器模板的 ${template.lastRow} 行；把脑图拆成几份分别编译`);
   let sheet = template.sheet;
   const firstStart = sheet.indexOf('<row r="1"'), firstEnd = sheet.indexOf('</row>', firstStart) + '</row>'.length;
@@ -108,27 +120,29 @@ export function fillTemplate(template: WorkbookTemplate, identity: Record<string
   }
   const worksheet = Buffer.from(sheet.slice(0, start) + body + sheet.slice(at), 'utf8');
   const members = template.members.map(member => member.name === FORMAT.worksheet_part ? { name: member.name, bytes: worksheet } : member);
-  if (requirements) {
-    const insert = (part: string, end: string, xml: string) => {
-      const index = members.findIndex(m => m.name === part);
-      const original = members[index]?.bytes.toString('utf8');
-      if (!original || original.split(end).length !== 2) return refuse('运行器模板缺少唯一的 ' + part);
-      members[index] = { name: part, bytes: Buffer.from(original.replace(end, xml + end)) };
-    };
-    if (members.some(m => m.name === REQUIREMENTS_PART) || template.relationships.some(rel => rel.id === REQUIREMENTS_ID))
-      refuse('运行器模板已占用执行要求工作表或关系');
-    insert('xl/workbook.xml', '</sheets>', '<sheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" name="执行要求" sheetId="2" state="visible" r:id="' + REQUIREMENTS_ID + '"/>');
-    insert('xl/_rels/workbook.xml.rels', '</Relationships>', '<Relationship Id="' + REQUIREMENTS_ID + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>');
-    insert('[Content_Types].xml', '</Types>', '<Override PartName="/' + REQUIREMENTS_PART + '" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>');
-    const lines = requirements.map((row, i) => {
-      const cells = row.map((value, j) => {
-        const ref = String.fromCharCode(65 + j) + (i + 1);
-        return '<c r="' + ref + '" t="inlineStr"><is><t xml:space="preserve">' + text(value, '/requirements/' + ref) + '</t></is></c>';
-      });
-      return '<row r="' + (i + 1) + '">' + cells.join('') + '</row>';
-    });
-    const xml = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="9" width="26" customWidth="1"/></cols><sheetData>' + lines.join('') + '</sheetData></worksheet>';
-    members.push({ name: REQUIREMENTS_PART, bytes: Buffer.from(xml) });
+  const insert = (part: string, end: string, xml: string) => {
+    const index = members.findIndex(m => m.name === part);
+    const original = members[index]?.bytes.toString('utf8');
+    if (!original || original.split(end).length !== 2) return refuse('运行器模板缺少唯一的 ' + part);
+    members[index] = { name: part, bytes: Buffer.from(original.replace(end, () => xml + end)) };
+  };
+  const addSheet = (name: string, number: number, part: string, id: string, taken: string, xml: string) => {
+    if (members.some(m => m.name === part) || template.relationships.some(rel => rel.id === id)) refuse(taken);
+    insert('xl/workbook.xml', '</sheets>', '<sheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" name="' + text(name, '/sheets/' + number) + '" sheetId="' + number + '" state="visible" r:id="' + id + '"/>');
+    insert('xl/_rels/workbook.xml.rels', '</Relationships>', '<Relationship Id="' + id + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/' + part.split('/').at(-1) + '"/>');
+    insert('[Content_Types].xml', '</Types>', '<Override PartName="/' + part + '" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>');
+    members.push({ name: part, bytes: Buffer.from(xml) });
+  };
+  const inline = (table: ReadonlyArray<readonly string[]>, at: string, style: (row: number) => string) => table.map((row, i) => '<row r="' + (i + 1) + '">' + row.map((value, j) => {
+    const ref = letter(j) + (i + 1);
+    return '<c r="' + ref + '"' + style(i) + ' t="inlineStr"><is><t xml:space="preserve">' + text(value, at + ref) + '</t></is></c>';
+  }).join('') + '</row>').join('');
+  const worksheetOf = (cols: string, body: string) => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>' + cols + '</cols><sheetData>' + body + '</sheetData></worksheet>';
+  if (requirements) addSheet('执行要求', 2, REQUIREMENTS_PART, REQUIREMENTS_ID, '运行器模板已占用执行要求工作表或关系', worksheetOf('<col min="1" max="9" width="26" customWidth="1"/>', inline(requirements, '/requirements/', () => '')));
+  if (scripts) {
+    const wrapped = wrappedStyle(members.find(m => m.name === 'xl/styles.xml')?.bytes.toString('utf8') ?? ''), heading = new RegExp(`<c r="A${template.headerRow}"( s="\\d+")?`).exec(template.sheet)?.[1] ?? '';
+    const cols = scripts.header.map((_, j) => `<col min="${j + 1}" max="${j + 1}" width="${SCRIPT_WIDTHS[j] ?? 26}" customWidth="1"/>`).join('');
+    addSheet(scripts.name, 3, SCRIPTS_PART, SCRIPTS_ID, '运行器模板已占用脚本工作表或关系', worksheetOf(cols, inline([scripts.header, ...scripts.rows], '/scripts/', row => row ? wrapped : heading)));
   }
   return zipStore(members);
 }

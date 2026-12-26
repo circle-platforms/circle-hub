@@ -30,8 +30,16 @@
       "name": "block",
       "required": false,
       "kind": "string",
-      "multiple": false,
+      "multiple": true,
       "placeholder": "<block kind>",
+      "type": "text"
+    },
+    {
+      "name": "field",
+      "required": false,
+      "kind": "string",
+      "multiple": true,
+      "placeholder": "<field of a draft>",
       "type": "text"
     }
   ],
@@ -77,6 +85,106 @@
         {
           "name": "block",
           "placeholder": "<block kind>",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "positional": null,
+      "pairs": [
+        {
+          "name": "run",
+          "placeholder": "<run dir>",
+          "optional": false
+        },
+        {
+          "name": "method",
+          "placeholder": "<object>.<method>",
+          "optional": false
+        },
+        {
+          "name": "methods",
+          "placeholder": "<object>",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "positional": null,
+      "pairs": [
+        {
+          "name": "run",
+          "placeholder": "<run dir>",
+          "optional": false
+        },
+        {
+          "name": "method",
+          "placeholder": "<object>.<method>",
+          "optional": false
+        },
+        {
+          "name": "block",
+          "placeholder": "<block kind>",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "positional": null,
+      "pairs": [
+        {
+          "name": "run",
+          "placeholder": "<run dir>",
+          "optional": false
+        },
+        {
+          "name": "methods",
+          "placeholder": "<object>",
+          "optional": false
+        },
+        {
+          "name": "block",
+          "placeholder": "<block kind>",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "positional": null,
+      "pairs": [
+        {
+          "name": "run",
+          "placeholder": "<run dir>",
+          "optional": false
+        },
+        {
+          "name": "method",
+          "placeholder": "<object>.<method>",
+          "optional": false
+        },
+        {
+          "name": "methods",
+          "placeholder": "<object>",
+          "optional": false
+        },
+        {
+          "name": "block",
+          "placeholder": "<block kind>",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "positional": null,
+      "pairs": [
+        {
+          "name": "run",
+          "placeholder": "<run dir>",
+          "optional": false
+        },
+        {
+          "name": "field",
+          "placeholder": "<field of a draft>",
           "optional": false
         }
       ]

@@ -153,6 +153,14 @@ describe('parseManifest rejects, listing every problem at once', () => {
     malformed.beds[0].reserved = ['192.0.2.1'];
     assert.ok(problemsOf(malformed).some((p) => p.pointer === '/beds/0/reserved/0'));
   });
+  it('reserved: a range of more than 4,096 addresses is refused, as one that counts for none would give its addresses away as free', () => {
+    const long = structuredClone(valid);
+    long.beds[0].reserved = ['2001:db8:1::1-2001:db8:1::1001'];
+    assert.deepEqual(problemsOf(long).map((p) => [p.pointer, p.message]), [['/beds/0/reserved/0', '保留段 "2001:db8:1::1-2001:db8:1::1001" 有 4097 个地址，超过上限 4096']]);
+    long.beds[0].reserved = ['2001:db8:1::1-2001:db8:1::1000'];
+    const parsed = parseManifest(long);
+    assert.ok(parsed.ok && parsed.beds[0].reserved[0].addresses.length === 4096);
+  });
   it('installed: not an object, missing or empty build, bad base — every problem listed with its pointer', () => {
     const bad = {
       schema: 'test-bed-manifest@1',

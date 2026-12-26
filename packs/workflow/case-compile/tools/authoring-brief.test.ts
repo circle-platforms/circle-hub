@@ -1,10 +1,11 @@
+import '../../../../hub/testing/own-folder.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { authoringBrief, canonicalPath, commandPath, inverseOf, nodeBlock, pairedSibling, parameterRows, planEnvelope, policyOf, referencedPaths } from '../functions/authoring-brief.ts';
+import { authoringBrief, canonicalPath, commandPath, inverseOf, nodeBlock, pairedSibling, parameterRows, planShell, policyOf, referencedPaths } from '../functions/authoring-brief.ts';
 import { ENTRY_HEADING, knowledgeFiles } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import * as authoringBriefTool from './authoring-brief.ts';
 import { readBriefCommands, readKnowledge, writeBriefs } from './authoring-brief.ts';
@@ -34,7 +35,7 @@ const rows: Row[] = [
   { path: '/manual', children: ['guide'], statements: [] },
   { path: '/manual/guide', children: ['parameters', 'two words', 'whole chapter'], statements: [] },
   { path: '/manual/guide/parameters', children: [], statements: [
-    ['behaviour', '| peer_name | 合成参数说明：特殊字符仅支持“._-”。 |', { form: 'table_row', parameter: { commands: ['widget sync to', 'widget sync from'], name: 'peer_name' } }],
+    ['behaviour', '| peer_name | 合成参数说明：特殊字符仅支持“._-”。 |', { form: 'table_row', parameter: { commands: ['widget sync to', 'widget sync rollback'], name: 'peer_name' } }],
     ['behaviour', '| mode | 合成参数说明：取值为 full 或 delta。 |', { form: 'table_row', parameter: { commands: ['widget sync to'], name: 'mode' } }],
     ['behaviour', '| 合成表头 | 不是参数行。 |', { form: 'table_row' }],
     ['behaviour', '| broken | 合成的不完整数据。 |', { form: 'table_row', parameter: { commands: [], name: 'broken' } }],
@@ -47,7 +48,7 @@ const batch = () => {
   const nodes = rows.map((row) => ({
     path: row.path, reference: `tree:${ROOT}${row.path}`, name: row.path.split('/').at(-1), level: row.children.length ? 'branch' : 'leaf', digest: digest(seed++),
     children: row.children.map((name) => ({ name, path: child(row.path, name), digest: digest(seed++) })),
-    entries: row.statements.map(([kind, statement, data], at) => ({ entry: digest(200 + at), kind, statement, reference: `tree:${ROOT}${row.path}@${digest(200 + at)}`, data: data ?? {} })),
+    entries: row.statements.map(([kind, statement, data], at) => ({ entry: digest(200 + at), kind, statement, reference: `tree:${ROOT}${row.path}@${digest(200 + at)}`, data: data ?? (kind === 'definition' ? { words: row.path.split('/').slice(2), signatures: [] } : {}) })),
   }));
   const head = { schema: 'run-knowledge@1', run: RUN, root: ROOT, composition: null, nodes: nodes.length, entries: nodes.reduce((sum, node) => sum + node.entries.length, 0) };
   return Buffer.from([head, ...nodes].map((line) => JSON.stringify(line)).join('\n') + '\n');
@@ -68,7 +69,7 @@ const ITEM = {
         schema: 'recompose-record@2',
         test_case_identifier: { id: 'case-0001', node: 'n/1', source_ref: `src:${digest(8)}/kityminder@1/n/c-1` },
         test_objective: { text: '合成意图', quote_ref: `src:${digest(8)}/kityminder@1/n/c-1`, verbatim: true },
-        traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: 'widget sync to peer-b', quote_ref: `src:${digest(8)}/kityminder@1/n/s-1` }, { id: 'a2', kind: 'action', text: '合成步骤，不是命令', quote_ref: `src:${digest(8)}/kityminder@1/n/s-2` }, { id: 'a3', kind: 'action', text: 'widget sync', quote_ref: `src:${digest(8)}/kityminder@1/n/s-3` }] },
+        traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: 'widget sync to peer-b', quote_ref: `src:${digest(8)}/kityminder@1/n/s-1` }, { id: 'a2', kind: 'action', text: '合成步骤，不是命令', quote_ref: `src:${digest(8)}/kityminder@1/n/s-2` }, { id: 'a3', kind: 'action', text: 'widget sync', quote_ref: `src:${digest(8)}/kityminder@1/n/s-3` }, { id: 'a4', kind: 'expectation', text: '合成期望一', quote_ref: `src:${digest(8)}/kityminder@1/n/e-1` }, { id: 'a5', kind: 'expectation', text: '合成期望二', quote_ref: `src:${digest(8)}/kityminder@1/n/e-2` }] },
         preconditions: [],
         test_inputs: {
           actions: [{
@@ -109,13 +110,27 @@ test('the writer sees only calls for the original declaration or the admitted cl
   const claimed = { ...ITEM.fields, path: [claim.quote], recomposition: { ...ITEM.fields.recomposition, record: { ...ITEM.fields.recomposition.record, execution_context: claim } } };
   for (const fields of [{ ...ITEM.fields, execution_context: declared }, claimed]) {
     const brief = render(fields);
-    assert.ok(brief.includes(JSON.stringify({ object: allowed.object, method: allowed.method, keywords: { context: allowed.id } })));
+    assert.ok(brief.includes(`· ${allowed.object}.${allowed.method}(context=${allowed.id})`));
     assert.ok(!brief.includes(other.identity) && !brief.includes(other.id));
   }
   for (const fields of [ITEM.fields, { ...claimed, execution_context: null }]) {
     const brief = render(fields);
     assert.ok(!brief.includes(allowed.id) && !brief.includes(other.id));
   }
+});
+
+// On 2026-12-23 the brief of a global case left out the service the case had to set up on the other device, and said that the precheck looks for it. The managed calls were one line of 14,000 characters.
+test('a case in the global scope is told of the service it sets up on the other device, and what each criterion takes once', () => {
+  const session = (object: string) => ({ id: `${object}.global`, object, method: 'managed', segment: null, identity: 'keeper' }), sessions = [session('seat0'), session('seat1')];
+  const rule = { id: 'small@1', minimum: '20260101-1', resource: 'web-small', equals: { bytes: 18, sha256: 'a'.repeat(64) }, ranges: {}, reject_when: { timed_out: true } };
+  const certification = { methods: sessions.map((one) => ({ object: one.object, method: one.method, minimum: '20260101-1', parameters: { cmd: '1', context: '1' }, contexts: { [one.id]: '1' }, observations: [rule] })) } as unknown as Parameters<typeof authoringBrief>[7];
+  const claim = { segment: null, identity: { from_plan: true }, quote: '合成：全局', depth: 0 };
+  const fields = { ...ITEM.fields, path: [claim.quote], recomposition: { ...ITEM.fields.recomposition, record: { ...ITEM.fields.recomposition.record, execution_context: claim } } };
+  const text = authoringBrief({ ...ITEM, fields }, '00', { root: ROOT, nodes: new Map(), lines: new Map() }, null, null, null, sessions, certification, [{ name: 'web-small', application: 'https', host: 'dut1', ip: '192.0.2.71', proto: 'tcp', port: 443, authentication: false }], {
+    responderServices: [{ name: 'web-small', host: 'dut1', target_addresses: ['192.0.2.71', '192.0.2.72'], temporary_tls_endpoint: true }], seats: [{ object: 'seat0', device: 'dut0', ordinal: 0 }, { object: 'seat1', device: 'dut1', ordinal: 1 }] })!.text;
+  assert.match(text, /service web-small: hosted on device dut1 \(seat seat1; address 192\.0\.2\.71, 192\.0\.2\.72.*\); set up by this plan/);
+  assert.match(text, /· seat0\.managed\(context=seat0\.global\).*criteria small@1\n/);
+  assert.equal(text.split('· small@1 (service web-small): it passes only when bytes is 18, sha256 is aaaaaaaaaaaa..., and not when timed_out is true').length, 2);
 });
 
 test('the tree paths a record references are read off its strings: whole references, and ones written with their entry inside a sentence', () => {
@@ -158,7 +173,7 @@ test('a brief holds the commands the record names with their entries word for wo
   const withCred = authoringBrief(ITEM, '00', knowledge, policyOf({ ...POLICY, credentials: [{ command_prefix: '/commands/widget/name', parameter: 1, source: 'synthetic manual' }] }))!;
   assert.equal(withCred.text, text);
   assert.match(text, /^# Authoring Brief 00: 合成用例\n/);
-  assert.match(text, /facts only, no judgments, not a plan/);
+  assert.match(text, /sentences the recomposition model wrote/);
   assert.ok(text.includes(`Item doc-1:c-1; locked root ${ROOT}.`));
   assert.ok(text.includes('read-only prefixes /commands/show; mutually inverse pairs on/off. Undo precedence:'));
   const commands = await readFile(join(directory, 'knowledge', 'commands.txt'), 'utf8');
@@ -175,7 +190,7 @@ test('a brief holds the commands the record names with their entries word for wo
   assert.ok(text.includes('Command is under a product-declared read-only prefix.'));
   assert.ok(!text.includes('/commands/widget/off@' + entry) && !text.includes(OTHER_ROOT), 'nothing of another root');
   assert.match(text, new RegExp(`## Other nodes cited by recomposition \\(2\\)\\n\\nPre-selected excerpt \\(locked knowledge-tree reference\\):\\n# \\/manual\\/guide\\/two words\\n${ENTRY_HEADING.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}tree:a{64}\\/manual\\/guide\\/two words@[0-9a-f]{64}\\n合成手册句：部件默认关闭。\\n`));
-  assert.match(text, /# \/manual\/guide\/whole chapter\n\(exceeds inline brief byte cap; query with cmd-lookup\.ts instead of reading or searching raw knowledge\/\*\.txt\)\n/);
+  assert.match(text, /# \/manual\/guide\/whole chapter\n\(not printed here; cmd-lookup\.ts --node '\/manual\/guide\/whole chapter' prints it\)\n/);
   assert.ok(!text.includes('到 knowledge/ 里搜') && !text.includes('knowledge/manual.txt 第') && !text.includes('knowledge/commands.txt 第'));
   assert.ok(text.includes('## Cited paths absent from locked root\n- /commands/widget/gone\n\n## Plan file shell for this test case\n'));
 });
@@ -183,8 +198,8 @@ test('a brief holds the commands the record names with their entries word for wo
 test('a brief lists under a command the manual rows that state its parameters, word for word with their references', async () => {
   const directory = await downloaded([ITEM]);
   const knowledge = (await readKnowledge(directory))!;
-  assert.deepEqual([...knowledge.parameters!.keys()].sort(), ['widget sync from', 'widget sync to'], 'by the words of each command form a row names; a row without a whole statement names none');
-  assert.deepEqual(parameterRows(knowledge.nodes.values()).get('widget sync from')!.map((row) => row.name), ['peer_name']);
+  assert.deepEqual([...knowledge.parameters!.keys()].sort(), ['widget sync rollback', 'widget sync to'], 'by the words of each command form a row names; a row without a whole statement names none');
+  assert.deepEqual(parameterRows(knowledge.nodes.values()).get('widget sync rollback')!.map((row) => row.name), ['peer_name']);
   const text = authoringBrief(ITEM, '00', knowledge, policyOf(POLICY))!.text;
   assert.match(text, /parameter bounds and value_domains, verbatim manual parameter descriptions, product-declared undo rules/);
   const block = nodeBlock(knowledge.nodes.get('/commands/widget/sync/to')!).join('\n');
@@ -200,31 +215,43 @@ test('a brief lists under a command the manual rows that state its parameters, w
   assert.ok(!on.slice(0, on.indexOf('\n### ', 1)).includes('Manual parameter descriptions'), 'a command whose parameters no row states gets no such list');
 });
 
-test('the brief ends with the envelope of the plan file: the Hub’s shape, the item’s identities filled in, the writer’s parts empty', async () => {
+// The import had linked 46 rows of one manual to the command of an earlier heading, and briefs showed them there.
+test('a brief gives a row of the manual to the command of the heading above it, a repeated one once, and says of a text below a heading that is not in the tree that its command is not certain', async () => {
+  const directory = await downloaded([ITEM]), file = join(directory, 'knowledge', 'nodes.jsonl'), [head, ...nodes] = (await readFile(file, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  const node = (path: string) => nodes.find((one: { path: string }) => one.path === path);
+  for (const words of [['widget', 'on'], ['widget', 'sync', 'to']]) node(`/commands/${words.join('/')}`).entries[0].data = { words, signatures: [{ id: '1', params: [{ name: 'mode', type: 'string' }] }] };
+  const texts: Array<[number, string, Record<string, unknown>?]> = [[1, '**widget on** *<mode>*'], [3, '| mode | 合成参数说明：取值为 slow。 |', { form: 'table_row', parameter: { commands: ['widget sync to'], name: 'mode' } }], [5, '**widget gone** *<name>*'], [7, '合成说明：这条命令装入部件。'],
+    [9, '**widget on** *[mode]*'], [11, '| mode | 合成参数说明：取值为 slow。 |', { form: 'table_row', parameter: { commands: ['widget sync to'], name: 'mode' } }]];
+  node('/manual/guide/two words').entries = texts.map(([line, statement, data]) => ({ entry: digest(220 + line), kind: 'behaviour', statement, reference: `tree:${ROOT}/manual/guide/two words@${digest(220 + line)}`, fragments: [`src:${digest(9)}/text@1/l/${line}`], data: { form: 'text', section_path: ['two words'], ...data } }));
+  await writeFile(file, [head, ...nodes].map((line) => JSON.stringify(line)).join('\n') + '\n');
+  const knowledge = (await readKnowledge(directory))!, text = authoringBrief(ITEM, '00', knowledge, policyOf(POLICY))!.text;
+  assert.deepEqual(knowledge.parameters!.get('widget on')?.map((one) => one.statement), [texts[1]![1]]);
+  const on = text.slice(text.indexOf('### widget on\n'));
+  assert.ok(on.slice(0, on.indexOf('\n### ', 1)).includes(`Manual parameter descriptions (1 line(s), verbatim):\n${ENTRY_HEADING}tree:${ROOT}/manual/guide/two words@${digest(223)}`), on.slice(0, 600));
+  assert.ok(text.includes(`@${digest(227)}  src ${digest(9).slice(0, 12)} line 7  command not certain: the heading "widget gone" is no command of the tree\n${texts[3]![1]}\n`), text.slice(text.indexOf('## Other nodes')));
+});
+
+test('the brief ends with the shell of the draft: the format a writer hands in, the item and the expected results filled in, and no field that the program writes', async () => {
   const knowledge = (await readKnowledge(await downloaded([])))!;
-  const envelope = planEnvelope(ITEM, 'bed-a')!;
-  assert.deepEqual(envelope, {
-    item: 'doc-1:c-1', handling: 'handled',
-    slots: { plan: [{
-      text: '',
-      quotes: [{ reference: `src:${digest(8)}/kityminder@1/n/e-1`, text: '合成期望一' }, { reference: `src:${digest(8)}/kityminder@1/n/e-2`, text: '合成期望二' }],
-      data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [], expects: [], recomposition: { receipt: `rec:${digest(7)}`, case_id: 'case-0001', slots: [{ slot: 'e1', assertions: [] }, { slot: 'e2', assertions: [] }], rebindings: [] } },
-    }] },
+  const shell = planShell(ITEM)!;
+  assert.deepEqual(shell, {
+    schema: 'plan-ir@1', item: 'doc-1:c-1', handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', steps: [],
+    expects: [{ locator: { reference: `src:${digest(8)}/kityminder@1/n/e-1` } }, { locator: { reference: `src:${digest(8)}/kityminder@1/n/e-2` } }],
   });
-  const example = JSON.parse(readFileSync(new URL('../examples/submit-result.json', import.meta.url), 'utf8')).items[0];
-  const schema = JSON.parse(readFileSync(new URL('../slots.schema.json', import.meta.url), 'utf8')).item.plan;
-  const statement = (envelope.slots as { plan: Array<Record<string, unknown>> }).plan[0];
-  assert.deepEqual([Object.keys(envelope), Object.keys(statement)], [Object.keys(example), Object.keys(example.slots.plan[0])]);
-  assert.deepEqual([schema.min, schema.max, (envelope.slots as { plan: unknown[] }).plan.length], [1, 1, 1]);
-  for (const key of schema.data.required) assert.ok(Object.hasOwn(statement.data as object, key), key);
-  for (const key of Object.keys(statement.data as object)) assert.ok(Object.hasOwn(schema.data.properties, key), key);
+  const schema = JSON.parse(readFileSync(new URL('../../../skill/command-tools/functions/modules/plan-lowering/plan-ir.schema.json', import.meta.url), 'utf8'));
+  for (const key of Object.keys(shell)) assert.ok(Object.hasOwn(schema.properties, key), key);
   const text = authoringBrief(ITEM, '00', knowledge, policyOf(POLICY), 'bed-a')!.text;
-  assert.ok(text.endsWith('\n```json\n' + JSON.stringify(envelope, null, 2) + '\n```\n'));
-  assert.match(text, /## Plan file shell for this test case\n\nOne JSON file per item\. Hub submission shape: slots\.plan is a single-entry array of \{text, quotes, data\}/);
-  assert.ok(text.includes('bucket (selected test environment), recomposition receipt') && text.includes('fill remaining fields'));
-  const open = authoringBrief(ITEM, '00', knowledge, policyOf(POLICY))!.text;
-  assert.ok(open.includes('"bucket": ""') && !open.includes('bucket (selected test environment)'));
-  assert.equal(planEnvelope({ fields: {} }, 'bed-a'), null, 'an item without an id has no file to name');
+  assert.ok(text.endsWith('\n```json\n' + JSON.stringify(shell, null, 2) + '\n```\n'));
+  assert.match(text, /## Plan file shell for this test case\n\nOne JSON file per item: a draft in the format plan-ir@1 /);
+  assert.ok(text.includes('(1 "合成期望一", 2 "合成期望二")') && text.includes('the test environment bed-a'), text.slice(text.indexOf('## Plan file shell')));
+  for (const lowered of ['"slots"', '"bucket"', '"recomposition"', '"replacements"', '"quotes"', 'slot_bindings']) assert.ok(!text.slice(text.indexOf('## Plan file shell')).includes(lowered), lowered);
+  // A cell with two sentences has two expected results, and only their ids tell them apart: an entry with the reference of the cell is refused.
+  const cell = `src:${digest(8)}/kityminder@1/n/e-1`, two = structuredClone(ITEM) as any;
+  two.fields.expected_nodes[0].text = '1.合成期望甲\n2.合成期望乙'; two.fields.source_atoms = [{ id: 'a4', kind: 'expectation', reference: cell, text: '1.合成期望甲\n' }, { id: 'a5', kind: 'expectation', reference: cell, text: '2.合成期望乙' }];
+  assert.deepEqual(planShell(two)!.expects, [{ locator: { atom_id: 'a4' } }, { locator: { atom_id: 'a5' } }, { locator: { reference: `src:${digest(8)}/kityminder@1/n/e-2` } }]);
+  assert.ok(authoringBrief(two, '00', knowledge, policyOf(POLICY), 'bed-a')!.text.includes('(1 "1.合成期望甲\\n", 2 "2.合成期望乙", 3 "合成期望二")'));
+  assert.deepEqual(planShell(ITEM, true)!.expects, [], 'where the managed calls carry the criteria, the program binds the expected results');
+  assert.equal(planShell({ fields: {} }), null, 'an item without an id has no file to name');
 });
 
 test('without a declared policy no inverse is stated; without a record there is no brief; siblings cap at 8 with cmd-lookup guidance', async () => {
@@ -242,7 +269,6 @@ test('without a declared policy no inverse is stated; without a record there is 
 
 test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains inject bounds/refs while compile-writer logs 0 greps and 0 raw manual/commands reads', async () => {
   const { renderAgentDefinition, SUBAGENT_ROLES } = await import('../functions/subagent-roles.ts');
-  const { WRITER_TOOLS } = await import('./case-writers/extension.ts');
   const { writeTaskBrief } = await import('./task-brief.ts');
   const { main: cmdLookupMain } = await import('../../../skill/command-tools/tools/cmd-lookup.ts');
   const { buildSingleCaseStructuredBrief, loadRunStructuredContext } = authoringBriefTool;
@@ -262,7 +288,8 @@ test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains 
   assert.ok(!('local_corpus' in compiled.materials.commands_and_manual) && compiled.materials.commands_and_manual.named_commands.find((c) => c.words === 'widget sync to')?.value_domains?.[0]?.reference === domainRef);
 
   const role = SUBAGENT_ROLES.find((r) => r.key === 'plan')!, writerTools = new Set(role.tools);
-  assert.ok(!role.tools.includes('grep') && !(WRITER_TOOLS as readonly string[]).includes('grep') && !renderAgentDefinition(role).includes('按需本地搜索 `knowledge/`'));
+  // The writer looks a section of the manual up by the command that its task prints.
+  assert.ok(!/knowledge\/(?:manual|commands)\.txt/.test(renderAgentDefinition(role)));
   const recordedCalls: Array<{ tool: string; target?: string }> = [];
   const callWriterTool = async (tool: string, args: Record<string, string>) => {
     assert.ok(writerTools.has(tool));
@@ -281,7 +308,7 @@ test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains 
   await callWriterTool('read_file', { file_path: 'tasks/00.md' });
   await callWriterTool('read_file', { file_path: 'briefs/00.md' });
   await callWriterTool('execute', { command: 'cmd-lookup.ts --param widget sync to' });
-  await callWriterTool('write_file', { file_path: 'plans/00.json', content: JSON.stringify(planEnvelope(ITEM, null)) });
+  await callWriterTool('write_file', { file_path: 'plans/00.json', content: JSON.stringify(planShell(ITEM)) });
   assert.equal(recordedCalls.filter((c) => c.tool === 'grep').length, 0);
   assert.equal(recordedCalls.filter((c) => c.tool === 'read_file' && /knowledge\/(?:manual|commands)\.txt/.test(c.target ?? '')).length, 0);
 });
@@ -316,7 +343,7 @@ test('a run that brought no knowledge root gets no briefs and no briefs director
   assert.deepEqual((await readdir(directory)).sort(), ['items', 'run.json']);
 });
 
-test('authoringBrief and writeBriefs disclose contract.cleanup rules and ban writing them into cleanup:true', async () => {
+test('authoringBrief and writeBriefs disclose what the executor clears and say that the program writes every other undo', async () => {
   const { CONTRACT_DOC } = await import('../functions/test-support.ts');
   const { parseRuntimeContract, runtimeDigest } = await import('../functions/runtime-contract.ts');
   const directory = await downloaded([ITEM]);
@@ -354,15 +381,16 @@ test('authoringBrief and writeBriefs disclose contract.cleanup rules and ban wri
   const withPolicy = authoringBrief(saveItem, '00', knowledge, policyOf(POLICY), 'bed-a', parsed.contract.cleanup)!;
   assert.match(withPolicy.text, /Executor auto-cleanup \(lib\/demo\/clear\.py@eeeeeeeeeeee\): for cleanup objects widget-seat, before case 2\+ and on workbook close/);
   assert.match(withPolicy.text, /tail actions run last: demo save/);
-  assert.match(withPolicy.text, /also covered by executor auto-cleanup \(cleanup objects widget-seat match rule 1 \(lib\/demo\/clear\.py line 120\), prefix "demo save", triggers "demo save", runs in tail stage\): omit cleanup:true on declared cleanup objects unless mutually inverse, and don't mark executor tail\/save commands as cleanup:true/);
+  assert.match(withPolicy.text, /also cleared by the executor \(cleanup objects widget-seat match rule 1 \(lib\/demo\/clear\.py line 120\), prefix "demo save", triggers "demo save", runs in tail stage\): on those objects the program writes its undo only where a parameter takes one value of a mutually inverse pair/);
   const noRulePolicy = { schema: 'command-policy@1' as const, read_only: [], inverse_rules: [], inverse_alternatives: [] };
   const withoutInverse = authoringBrief(saveItem, '00', knowledge, policyOf(noRulePolicy), 'bed-a', parsed.contract.cleanup)!;
-  assert.match(withoutInverse.text, /Executor tail cleanup \(no manual cleanup:true\): cleanup objects widget-seat match rule 1 \(lib\/demo\/clear\.py line 120\), prefix "demo save", triggers "demo save", runs in tail stage; no manual cleanup:true needed, and don't put executor tail cleanup or save commands in cleanup:true \(keep in main if needed\)\./);
+  assert.match(withoutInverse.text, /Cleared by the executor: cleanup objects widget-seat match rule 1 \(lib\/demo\/clear\.py line 120\), prefix "demo save", triggers "demo save", runs in tail stage; it needs no undo\. /);
   assert.doesNotMatch(withoutInverse.text, /### demo save[\s\S]*No unique product-declared undo rule/);
   assert.deepEqual(await writeBriefs(directory), { briefs: 1, kept: 0, without_record: 0 });
   const written = await readFile(join(directory, 'briefs', '00.md'), 'utf8');
   assert.match(written, /Executor auto-cleanup \(lib\/demo\/clear\.py@eeeeeeeeeeee\)/);
-  assert.match(written, /don't mark executor tail cleanup or save commands as cleanup:true/);
+  assert.match(written, /The program writes the undo of every other state-changing device command, .*; a draft has no cleanup field\./);
+  for (const brief of [withPolicy.text, withoutInverse.text, written]) assert.ok(!brief.includes('cleanup:true'), 'a draft has no such field');
 });
 
 test('both writer brief formats retain declared paired inverses despite automatic runner clearing',async()=>{
@@ -370,10 +398,10 @@ test('both writer brief formats retain declared paired inverses despite automati
  const {buildCompileBrief}=await import('../functions/authoring-brief.ts');
  const runner={source:'fixture/clear',sha256:'e'.repeat(64),objects:['widget-seat'],pinned:false,rules:[{prefixes:['widget'],clears:['clear widget all'],line:7}]};
  const text=authoringBrief(ITEM,'00',knowledge,policy,'bed-a',runner)!.text;
- assert.ok(text.includes('still write per-device cleanup:true before executor reset'));
+ assert.ok(text.includes('the program writes this undo too, before the executor clears')&&!text.includes('cleanup:true'));
  const brief=buildCompileBrief({item:ITEM,index:'00',knowledge,policy,runnerCleanup:runner})!;
  const detail=brief.materials.commands_and_manual.named_commands.find(command=>command.path==='/commands/widget/on')!.inverse;
- assert.equal(detail.kind,'paired_sibling');assert.match(detail.detail,/still write per-device cleanup:true before executor reset/);assert.doesNotMatch(detail.detail,/omit cleanup:true/);
+ assert.equal(detail.kind,'paired_sibling');assert.match(detail.detail,/the program writes this undo too, before the executor clears/);assert.doesNotMatch(detail.detail,/cleanup:true/);
  assert.ok(detail.node_block.join('\n').includes('widget off'));
 });
 

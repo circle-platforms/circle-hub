@@ -1,23 +1,29 @@
 // The bookings a compile holds when a launch of the flow ends, settled by one set of rules for the delivery, for a stop the user asked for and for the end of a
-// compile that delivers nothing. A launch settles the booking the compile ran on (the one its open record names) and, when it was given another, that one too.
+// compile that delivers nothing. A launch settles the booking the compile ran on (the one its open record names), the one that the round it is at is under, and the one it was given, each once.
 // A booking is released only when this compile took it itself or the user asked for it, and one the flow state already records as released is not released
 // again: what was released is written into the flow state (compile-checkpoint.json), where a later launch in the same work folder reads it.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
 import { failCall, isRecord } from './text.ts';
+import { replaceFile } from './whole-file.ts';
 import { DEFAULT_DOCS, settledBooking, type GivenBooking, type OpenedBooking, type Settled } from '../tools/open-compile.ts';
 
-/** The booking the compile ran on (the open record's), or the one this launch was given when that is another. */
-export type BookingRole = 'ran_on' | 'given';
+/** The booking the compile ran on (the open record's), the one its round is under, or the one this launch was given, where they are others. */
+export type BookingRole = 'ran_on' | 'round' | 'given';
 export interface BookingToSettle extends OpenedBooking { role: BookingRole }
 export interface SettledBooking { role: BookingRole; settled: Settled }
 
 /**
  * What a launch settles when it ends: the booking the compile ran on first, then the one this launch was given when it is another. A launch given the
- * record's own booking, or none, settles the record's; a record that names none leaves the booking this launch was given as the only one.
+ * record's own booking, or none, settles the record's; a record that names none leaves the booking this launch was given as the only one. `round`: the one of the round's own record, which an earlier launch may have been given.
  */
-export function bookingsToSettle(recorded: OpenedBooking | null, given: GivenBooking | null): BookingToSettle[] {
+export function bookingsToSettle(recorded: OpenedBooking | null, given: GivenBooking | null, round: OpenedBooking | null = null): BookingToSettle[] {
+  if (round !== null && recorded !== null && round.run !== recorded.run) {
+    const [first, ...others] = bookingsToSettle(recorded, given);
+    // The record of the round says whether the compile took it itself, as that of the compile does for its own.
+    return [first!, { ...round, role: others.some((one) => one.run === round.run) ? 'given' : 'round' }, ...others.filter((one) => one.run !== round.run)];
+  }
   const named = settledBooking(recorded, given);
   if (named === null) return [];
   if (recorded === null) return [{ ...named, role: 'given' }];
@@ -93,42 +99,45 @@ export async function recordReleased(statePath: string, runs: readonly string[],
   const next = { ...BASE_CHECKPOINT, ...(existing ?? {}), ...patch, ...(released.length ? { released_bookings: released } : {}) };
   const target = checkpointFile(statePath);
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-  await writeFile(target, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
+  await replaceFile(target, JSON.stringify(next, null, 2) + '\n');
 }
 
 // ---------------------------------------------------------------- what is said
 
-const SUBJECT = { single: '测试环境的预订', ran_on: '编译开始时用的测试环境预订', given: '这次启动给的测试环境预订', both: '两份测试环境的预订' } as const;
-const reasonWords = (reason: string): string => reason.replace(/。+$/u, '');
+const SUBJECT = { single: '测试环境的预订', ran_on: '编译开始时用的测试环境预订', round: '编译现在用的测试环境预订', given: '这次启动给的测试环境预订', both: '两份测试环境的预订' } as const;
+/** Why the Hub did not release one, or did not say whether it had, is told to the model beside it (bookingNext, bookingJson). */
 function sentence(settled: Settled, subject: string, both: boolean): string {
   const all = both ? '都' : '';
   switch (settled.state) {
     case 'released': return `${subject}${all}已释放。`;
-    case 'released_before': return `${subject}在此前${all}已释放，这次没有再释放。`;
+    case 'released_before': return `${subject}之前${all}已经释放。`;
     case 'kept':
-      if (settled.reason !== undefined) return `${subject}${all}暂未释放（${reasonWords(settled.reason)}）。不再使用时请要求释放。`;
-      return settled.asked ? `${subject}${all}按要求保留。` : `${subject}${all}仍保留（不是这次编译预订的）。不再使用时请要求释放。`;
-    default: return `${subject}${settled.state === 'unknown' ? '是否已释放未知' : '没有释放'}：${reasonWords(settled.reason)}。请再要求释放一次，或请管理员检查。`;
+      if (settled.reason !== undefined) return `${subject}${all}还没有释放（${settled.reason.replace(/。+$/u, '')}）。不用时可以要求释放。`;
+      return settled.asked ? `${subject}${all}按您的要求保留。` : `${subject}${all}还保留着（是您预订的）。不用时可以要求释放。`;
+    default: return `${settled.state === 'unknown' ? `没能确认${subject}有没有释放` : `${subject}没有释放`}。请再要求释放一次，或请管理员检查。`;
   }
 }
 const alike = (a: Settled, b: Settled): boolean => a.state === b.state && (a.state === 'released' || a.state === 'released_before' || (a.state === 'kept' && b.state === 'kept' && a.asked === b.asked && a.reason === b.reason));
 
-/** The sentences a user reads about the bookings of a launch, one line each and no run numbers: one booking in the words of the single booking, two by their roles or together when they ended alike. */
+/** The sentences a user reads about the bookings of a launch, one line each and no run numbers: one booking in the words of the single booking, several by their roles, or two together when they ended alike. */
 export function bookingLines(outcomes: readonly SettledBooking[]): string[] {
-  const [first, second] = outcomes;
+  const [first, second, third] = outcomes;
   if (first === undefined) return [];
   if (second === undefined) return [sentence(first.settled, SUBJECT.single, false)];
-  if (alike(first.settled, second.settled)) return [sentence(first.settled, SUBJECT.both, true)];
+  if (third === undefined && alike(first.settled, second.settled)) return [sentence(first.settled, SUBJECT.both, true)];
   return outcomes.map((outcome) => sentence(outcome.settled, SUBJECT[outcome.role], false));
 }
 
-/** What the machine part of an answer adds about a booking: the next step for the model, with the run it is about. */
+/** What the model is told to do about a booking that is still held, or may be, with the run it is about. */
 export function bookingNext(settled: Settled): string[] {
-  if (settled.state === 'kept' && !settled.asked && settled.reason === undefined) return [`预订 ${settled.run} 不是这次编译预订的，没有释放；用户要求时在重跑时加 \`--release-booking yes\`，或按 test-bed skill 的 release 释放`];
-  if (settled.state === 'not_released') return [`预订 ${settled.run} 没有释放（原因见 booking.reason）：按 test-bed skill 的 release 再试一次，仍被拒绝就把原话告诉用户`];
-  if (settled.state === 'unknown') return [`预订 ${settled.run} 是否已释放未知（原因见 booking.reason）：按 test-bed skill 的 release 再试一次；答复说没有持有这个预订的，不能当成已经释放，把原话告诉用户，请预订的持有人或管理员检查`];
+  if (settled.state === 'kept' && !settled.asked && settled.reason === undefined) return [`The compile did not make the booking ${settled.run} and has not released it. When the user asks for that, start compile-flow again with release_booking true, or release it as the test-bed skill says.`];
+  if (settled.state === 'not_released') return [`The booking ${settled.run} was not released, for the reason in booking.reason. Release it once more as the test-bed skill says. Where that is refused too, tell the user the words of the refusal.`];
+  if (settled.state === 'unknown') return [`Whether the booking ${settled.run} is released is not known, for the reason in booking.reason. Release it once more as the test-bed skill says. An answer that this account does not hold it does not show that it was released: tell the user these words, and that whoever holds the booking or an administrator has to look.`];
   return [];
 }
+
+/** The same of all the bookings of a launch, as the field `next` of an answer; none where nothing is to be done. */
+export const nextOf = (outcomes: readonly SettledBooking[]): { next?: string } => { const next = outcomes.flatMap(({ settled }) => bookingNext(settled)); return next.length ? { next: next.join(' ') } : {}; };
 
 /** The machine form of one outcome: the run and what became of it, with the Hub's words when it gave some. */
 export const bookingJson = (settled: Settled): { run: string; state: Settled['state']; reason?: string } => ({ run: settled.run, state: settled.state, ...('reason' in settled && settled.reason ? { reason: settled.reason } : {}) });

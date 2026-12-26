@@ -7,7 +7,7 @@ import {readSlots, type PlanSlots} from './slots.ts';
 import {compactModel, type WorkbookModel} from './generated/skills/runner-workbook/workbook-writer/xlsx-model.ts';
 import {cellFixture, cellPlan, EXPECTED, EXPECTED_REF} from '../testing/blocks.ts';
 import {TEMPLATE_HEADER_ROW} from '../testing/template.ts';
-import {coreModel, digest} from '../testing/workbook-model.ts';
+import {coreModel, digest, judgedAtStart} from '../testing/workbook-model.ts';
 import DISPATCH from '../policies/dispatch.json' with {type: 'json'};
 
 type Kind = 'block' | 'flat';
@@ -43,7 +43,8 @@ function put(model: WorkbookModel, number: number, column: string, text: string)
 function itemInput(s: Scenario, k: number, model: WorkbookModel = compactModel(s.model)) {
   const plans = s.inputs.map((input, j) => ({item: itemOf(j), fields: {autoid: input.fields.autoid, title: input.fields.title, path: input.fields.path, priority: input.fields.priority, steps: input.fields.steps, expected_nodes: input.fields.expected_nodes}, plan: input.slots, command_catalog: input.fields.command_catalog, command_identities: input.fields.command_identities}));
   const own = s.inputs[k];
-  return s.f.subject(own.slots, {item: itemOf(k), fields: {...own.fields}, generation: {plan_run: own.plan_run, build: own.build, generator: GENERATOR}, workbook: {model, sha256: digest(s.bytes)}, plan_set: plans});
+  const made = s.f.subject(own.slots, {item: itemOf(k), fields: {...own.fields}, generation: {plan_run: own.plan_run, build: own.build, generator: GENERATOR}, workbook: {model, sha256: digest(s.bytes)}});
+  return {...made, subject: judgedAtStart(made.subject, plans, own)};
 }
 
 const MIXTURES: Kind[][] = [['block', 'flat'], ['flat', 'block'], ['block', 'flat', 'block']];

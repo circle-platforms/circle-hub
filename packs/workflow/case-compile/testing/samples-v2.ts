@@ -44,7 +44,7 @@ const record={schema:'recompose-record@2',test_case_identifier:{id:'doc-1:c-1',n
 const kept=subject();kept.subject.recomposition={record};const brief=fidelityBrief('doc-1:c-1',record,kept.subject.data)!;
 kept.subject.data.fidelity={brief_sha256:brief.brief_sha256,steps:[{n:'a2',verdict:'preserved',step_indices:[1],rationale:'合成理由：第 1 步配置了作者写的间隔'}],disclosure:'合成说明：作者的一步由计划第 1 步实现。'};
 save('positive','typed-scenario_fidelity','scenario_fidelity',kept);
-const changed=structuredClone(kept);changed.subject.data.fidelity.steps[0].verdict='changed';save('negative','typed-scenario_fidelity','scenario_fidelity',changed,'case-compile.scenario_changed');
+const unbound=structuredClone(kept);unbound.subject.data.fidelity.steps[0].step_indices=[];save('negative','typed-scenario_fidelity','scenario_fidelity',unbound,'case-compile.author_step_unbound');
 const named=subject();named.subject.recomposition={record};named.subject.data.steps[0].author_step_refs=['a2'];
 save('positive','typed-author_step_coverage','author_step_coverage',named);
 const unnamed=structuredClone(named);delete unnamed.subject.data.steps[0].author_step_refs;save('negative','typed-author_step_coverage','author_step_coverage',unnamed,'case-compile.author_step_unreferenced');

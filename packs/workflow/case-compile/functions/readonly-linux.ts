@@ -1,4 +1,8 @@
 import { hasBalancedCommandText } from './binding.ts';
+import type { BothTexts } from './text.ts';
+
+/** A refusal in the words the Hub shows and, where these are Chinese, the same in English for the model that wrote the command. */
+const refuse = (message: string, english: string = message): BothTexts => ({ message, english });
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f\u0085\u2028\u2029]/;
 
@@ -137,7 +141,7 @@ interface ReadOptions {
   firstOperandAt: number;
 }
 
-function readOptions(bin: string, args: string[]): ReadOptions | string {
+function readOptions(bin: string, args: string[]): ReadOptions | BothTexts {
   const [short, long] = READ_OPTIONS[bin]!;
   const arity = new Map<string, 'flag' | 'required' | 'optional'>();
   for (const match of short.matchAll(/([^:])(:{0,2})/g)) {
@@ -164,14 +168,14 @@ function readOptions(bin: string, args: string[]): ReadOptions | string {
       continue;
     }
     const position = i + 1;
-    const invalid = () => `${bin} argument ${position}: received ${JSON.stringify(arg)}. Allowed options (full spellings): ${allowed || 'none'}`;
+    const invalid = () => refuse(`${bin} argument ${position}: received ${JSON.stringify(arg)}. Allowed options (full spellings): ${allowed || 'none'}`);
     if (arg.startsWith('--')) {
       const eq = arg.indexOf('=');
       const name = eq < 0 ? arg : arg.slice(0, eq);
       const kind = arity.get(name);
       if (kind === undefined || (kind === 'flag' && eq >= 0)) return invalid();
       const value = eq >= 0 ? arg.slice(eq + 1) : kind === 'required' ? args[++i] : undefined;
-      if (kind === 'required' && value === undefined) return `${bin} argument ${position}: received ${JSON.stringify(arg)}; ${name} requires a value`;
+      if (kind === 'required' && value === undefined) return refuse(`${bin} argument ${position}: received ${JSON.stringify(arg)}; ${name} requires a value`);
       options.push({ name, value, position });
       continue;
     }
@@ -184,7 +188,7 @@ function readOptions(bin: string, args: string[]): ReadOptions | string {
         continue;
       }
       const value = arg.slice(offset + 1) || (kind === 'required' ? args[++i] : undefined);
-      if (kind === 'required' && value === undefined) return `${bin} argument ${position}: received ${JSON.stringify(arg)}; ${name} requires a value`;
+      if (kind === 'required' && value === undefined) return refuse(`${bin} argument ${position}: received ${JSON.stringify(arg)}; ${name} requires a value`);
       options.push({ name, value, position });
       break;
     }
@@ -263,10 +267,10 @@ interface TokenizedSegments {
   ok: true;
   segments: string[][];
 }
-interface TokenizeError {
+interface TokenizeError extends BothTexts {
   ok: false;
-  message: string;
 }
+const unreadable = (message: string, english: string = message): TokenizeError => ({ ok: false, message, english });
 
 function tokenizePipeline(text: string): TokenizedSegments | TokenizeError {
   const segments: string[][] = [];
@@ -282,9 +286,9 @@ function tokenizePipeline(text: string): TokenizedSegments | TokenizeError {
       hasWord = false;
     }
   };
-  const flushSegment = (): string | null => {
+  const flushSegment = (): TokenizeError | null => {
     flushWord();
-    if (current.length === 0) return '只读 Linux 命令包含空的管道或分隔段';
+    if (current.length === 0) return unreadable('只读 Linux 命令包含空的管道或分隔段', 'a read-only Linux command has nothing between two pipes or separators');
     segments.push(current);
     current = [];
     expectCommand = true;
@@ -302,7 +306,7 @@ function tokenizePipeline(text: string): TokenizedSegments | TokenizeError {
     if (ch === "'") {
       hasWord = true;
       const end = text.indexOf("'", i + 1);
-      if (end < 0) return { ok: false, message: '只读 Linux 命令的英文单引号未配对' };
+      if (end < 0) return unreadable('只读 Linux 命令的英文单引号未配对', 'a single quote of the read-only Linux command is not closed');
       word += text.slice(i + 1, end);
       i = end + 1;
       expectCommand = false;
@@ -315,7 +319,7 @@ function tokenizePipeline(text: string): TokenizedSegments | TokenizeError {
       while (i < text.length) {
         const c = text[i]!;
         if (c === '\\') {
-          if (i + 1 >= text.length) return { ok: false, message: '只读 Linux 命令不能以反斜杠结尾' };
+          if (i + 1 >= text.length) return unreadable('只读 Linux 命令不能以反斜杠结尾', 'a read-only Linux command does not end in a backslash');
           const next = text[i + 1]!;
           // In double quotes the shell only removes escapes of $, backtick, ", and backslash.
           if (['$', '`', '"', '\\'].includes(next)) {
@@ -333,17 +337,17 @@ function tokenizePipeline(text: string): TokenizedSegments | TokenizeError {
           break;
         }
         if (c === '`' || c === '$') {
-          return { ok: false, message: 'Shell variable and command expansion is forbidden' };
+          return unreadable('Shell variable and command expansion is forbidden');
         }
         word += c;
         i++;
       }
-      if (!closed) return { ok: false, message: '只读 Linux 命令的英文双引号未配对' };
+      if (!closed) return unreadable('只读 Linux 命令的英文双引号未配对', 'a double quote of the read-only Linux command is not closed');
       expectCommand = false;
       continue;
     }
     if (ch === '\\') {
-      if (i + 1 >= text.length) return { ok: false, message: '只读 Linux 命令不能以反斜杠结尾' };
+      if (i + 1 >= text.length) return unreadable('只读 Linux 命令不能以反斜杠结尾', 'a read-only Linux command does not end in a backslash');
       hasWord = true;
       word += text[i + 1]!;
       i += 2;
@@ -361,49 +365,49 @@ function tokenizePipeline(text: string): TokenizedSegments | TokenizeError {
         next === ';' ||
         text.slice(i + 4, i + 6) === '&&';
       if (boundary) {
-        if (current.length === 0) return { ok: false, message: '2>&1 必须跟在只读命令之后' };
+        if (current.length === 0) return unreadable('2>&1 必须跟在只读命令之后', '2>&1 must stand behind a read-only command');
         i += 4;
         continue;
       }
-      return { ok: false, message: '只读 Linux 命令禁止除 2>&1 外的重定向语法' };
+      return unreadable('只读 Linux 命令禁止除 2>&1 外的重定向语法', 'a read-only Linux command takes no redirection but 2>&1');
     }
     if (ch === '`' || ch === '$') {
-      return { ok: false, message: 'Shell variable and command expansion is forbidden' };
+      return unreadable('Shell variable and command expansion is forbidden');
     }
     if ('*?[]'.includes(ch)) {
-      return { ok: false, message: 'Unquoted filename expansion is forbidden; quote or escape the literal pattern' };
+      return unreadable('Unquoted filename expansion is forbidden; quote or escape the literal pattern');
     }
     if (ch === '(' || ch === ')' || ch === '{' || ch === '}') {
-      return { ok: false, message: '只读 Linux 命令禁止子 shell 或花括号块语法' };
+      return unreadable('只读 Linux 命令禁止子 shell 或花括号块语法', 'a read-only Linux command takes no subshell and no block in braces');
     }
     if (ch === '>' || ch === '<') {
-      return { ok: false, message: '只读 Linux 命令禁止重定向语法（仅允许 2>&1）' };
+      return unreadable('只读 Linux 命令禁止重定向语法（仅允许 2>&1）', 'a read-only Linux command takes no redirection; only 2>&1 is allowed');
     }
     if (ch === '&') {
       if (text[i + 1] === '&') {
         const err = flushSegment();
-        if (err) return { ok: false, message: err };
+        if (err) return err;
         i += 2;
         continue;
       }
-      return { ok: false, message: '只读 Linux 命令禁止后台运行 & 或 &> 重定向' };
+      return unreadable('只读 Linux 命令禁止后台运行 & 或 &> 重定向', 'a read-only Linux command takes no & (background) and no &> (redirection)');
     }
     if (ch === '|') {
-      if (text[i + 1] === '&') return { ok: false, message: '只读 Linux 命令禁止 |& 语法' };
+      if (text[i + 1] === '&') return unreadable('只读 Linux 命令禁止 |& 语法', 'a read-only Linux command takes no |&');
       const err = flushSegment();
-      if (err) return { ok: false, message: err };
+      if (err) return err;
       i += text[i + 1] === '|' ? 2 : 1;
       continue;
     }
     if (ch === ';') {
-      if (text[i + 1] === ';') return { ok: false, message: '只读 Linux 命令禁止 ;; 语法' };
+      if (text[i + 1] === ';') return unreadable('只读 Linux 命令禁止 ;; 语法', 'a read-only Linux command takes no ;;');
       const err = flushSegment();
-      if (err) return { ok: false, message: err };
+      if (err) return err;
       i++;
       continue;
     }
     if (!hasWord && ch === '#') {
-      return { ok: false, message: '只读 Linux 命令禁止 shell 注释 #' };
+      return unreadable('只读 Linux 命令禁止 shell 注释 #', 'a read-only Linux command takes no shell comment (#)');
     }
     hasWord = true;
     word += ch;
@@ -411,14 +415,14 @@ function tokenizePipeline(text: string): TokenizedSegments | TokenizeError {
     i++;
   }
   if (expectCommand && !hasWord && current.length === 0) {
-    return { ok: false, message: '只读 Linux 命令不能以管道或分隔符结尾' };
+    return unreadable('只读 Linux 命令不能以管道或分隔符结尾', 'a read-only Linux command does not end in a pipe or a separator');
   }
   const err = flushSegment();
-  if (err) return { ok: false, message: err };
+  if (err) return err;
   return { ok: true, segments };
 }
 
-function sedExpressionProblem(expr: string): string | null {
+function sedExpressionProblem(expr: string): BothTexts | null {
   let i = 0;
   const n = expr.length;
   const skipWs = () => {
@@ -447,11 +451,11 @@ function sedExpressionProblem(expr: string): string | null {
         i++;
       } else if (expr[i] === '/') {
         i++;
-        if (!skipDelimited('/')) return 'sed 正则地址未闭合';
+        if (!skipDelimited('/')) return refuse('sed 正则地址未闭合', 'a regular expression that is an address of sed is not closed');
       } else if (expr[i] === '\\' && i + 1 < n) {
         const delim = expr[i + 1]!;
         i += 2;
-        if (!skipDelimited(delim)) return 'sed 正则地址未闭合';
+        if (!skipDelimited(delim)) return refuse('sed 正则地址未闭合', 'a regular expression that is an address of sed is not closed');
       } else if (expr[i] === ' ' || expr[i] === '\t' || expr[i] === '!') {
         i++;
       } else {
@@ -466,16 +470,16 @@ function sedExpressionProblem(expr: string): string | null {
     }
     if (cmd === 's' || cmd === 'y') {
       i++;
-      if (i >= n) return 'sed 替换表达式不完整';
+      if (i >= n) return refuse('sed 替换表达式不完整', 'the substitution of sed is not complete');
       const delim = expr[i]!;
       i++;
-      if (!skipDelimited(delim)) return 'sed 替换表达式未闭合';
-      if (!skipDelimited(delim)) return 'sed 替换表达式未闭合';
+      if (!skipDelimited(delim)) return refuse('sed 替换表达式未闭合', 'the substitution of sed is not closed');
+      if (!skipDelimited(delim)) return refuse('sed 替换表达式未闭合', 'the substitution of sed is not closed');
       if (cmd === 's') {
         while (i < n && expr[i] !== ';' && expr[i] !== '}' && expr[i] !== '\n') {
           const flag = expr[i]!;
           if (flag === 'e' || flag === 'w' || flag === 'W') {
-            return 'sed 禁止执行命令（e）或写文件（w/W）标志';
+            return refuse('sed 禁止执行命令（e）或写文件（w/W）标志', 'sed takes no flag that runs a command (e) or writes a file (w, W)');
           }
           i++;
         }
@@ -492,14 +496,14 @@ function sedExpressionProblem(expr: string): string | null {
       while (i < n && expr[i] !== ';' && expr[i] !== '}') i++;
       continue;
     }
-    return `sed 仅允许只读子命令，不允许 ${JSON.stringify(cmd)}`;
+    return refuse(`sed 仅允许只读子命令，不允许 ${JSON.stringify(cmd)}`, `sed takes read-only commands only, and ${JSON.stringify(cmd)} is none`);
   }
   return null;
 }
 
-function sedProblem(args: ReadOptions): string | null {
+function sedProblem(args: ReadOptions): BothTexts | null {
   if (!args.options.some(({name}) => ['-n', '--quiet', '--silent'].includes(name))) {
-    return 'sed requires -n, --quiet or --silent';
+    return refuse('sed requires -n, --quiet or --silent');
   }
   const explicit = args.options.filter(({ name }) => name === '-e' || name === '--expression');
   const scripts = explicit.map(({ value }) => value!);
@@ -512,7 +516,7 @@ function sedProblem(args: ReadOptions): string | null {
   return null;
 }
 
-function awkProgramProblem(prog: string): string | null {
+function awkProgramProblem(prog: string): BothTexts | null {
   // Strip double-quoted strings so text inside a string is not evaluated as an awk command.
   let stripped = '';
   let i = 0;
@@ -537,15 +541,15 @@ function awkProgramProblem(prog: string): string | null {
     stripped += ch;
     i++;
   }
-  if (/@(?:include|load)\b/.test(stripped)) return 'awk forbids loading external code';
-  if (/\bsystem\s*\(/.test(stripped)) return 'awk 禁止调用 system()';
-  if (/\bgetline\b/.test(stripped)) return 'awk 禁止使用 getline';
-  if (/(^|[^|])\|([^|]|$)/.test(stripped)) return 'awk 程序内禁止管道执行';
-  if (/>>/.test(stripped) || /\bprintf?\b[^;{}]*>/.test(stripped)) return 'awk 禁止重定向写文件';
+  if (/@(?:include|load)\b/.test(stripped)) return refuse('awk forbids loading external code');
+  if (/\bsystem\s*\(/.test(stripped)) return refuse('awk 禁止调用 system()', 'awk must not call system()');
+  if (/\bgetline\b/.test(stripped)) return refuse('awk 禁止使用 getline', 'awk must not use getline');
+  if (/(^|[^|])\|([^|]|$)/.test(stripped)) return refuse('awk 程序内禁止管道执行', 'an awk program must not run a command through a pipe');
+  if (/>>/.test(stripped) || /\bprintf?\b[^;{}]*>/.test(stripped)) return refuse('awk 禁止重定向写文件', 'an awk program must not write a file by redirection');
   return null;
 }
 
-function awkProblem(args: ReadOptions): string | null {
+function awkProblem(args: ReadOptions): BothTexts | null {
   const explicit = args.options.filter(({ name }) => name === '-e' || name === '--source');
   const programs = explicit.map(({ value }) => value!);
   if (args.firstOperandAt < (explicit[0]?.position ?? Infinity)) programs.push(args.operands[0]!);
@@ -556,7 +560,7 @@ function awkProblem(args: ReadOptions): string | null {
   return null;
 }
 
-function ipProblem(args: string[]): string | null {
+function ipProblem(args: string[]): BothTexts | null {
   let i = 0;
   while (i < args.length && args[i]!.startsWith('-')) {
     const flag = args[i]!;
@@ -564,44 +568,44 @@ function ipProblem(args: string[]): string | null {
       i++;
       continue;
     }
-    return `ip 不允许选项 ${flag}`;
+    return refuse(`ip 不允许选项 ${flag}`, `ip does not take the option ${flag} here; allowed: ${[...IP_LEADING_FLAGS].join(', ')}`);
   }
   const obj = args[i];
   if (!obj || !IP_OBJECTS.has(obj)) {
-    return `ip 仅允许只读子命令 addr/address/route/link/neigh（收到 ${obj ?? '空'}）`;
+    return refuse(`ip 仅允许只读子命令 addr/address/route/link/neigh（收到 ${obj ?? '空'}）`, `ip takes only addr, address, route, link and neigh; got ${obj ?? 'nothing'}`);
   }
   const rest = args.slice(i + 1);
   if (rest.length === 0) return null;
   for (const token of rest) {
-    if (IP_MUTATING.has(token)) return `ip ${obj} 禁止修改动作 ${token}`;
+    if (IP_MUTATING.has(token)) return refuse(`ip ${obj} 禁止修改动作 ${token}`, `ip ${obj} must not change anything; got ${token}`);
   }
   const first = rest[0]!;
   if (first === 'show' || first === 'list' || first === 'dev') return null;
-  return `ip ${obj} 仅允许 show/list/dev 只读查询（收到 ${first}）`;
+  return refuse(`ip ${obj} 仅允许 show/list/dev 只读查询（收到 ${first}）`, `ip ${obj} takes only show, list and dev; got ${first}`);
 }
 
-function ifconfigProblem(args: string[]): string | null {
+function ifconfigProblem(args: string[]): BothTexts | null {
   if (args.length === 0) return null;
   if (args.length === 1 && (args[0] === '-a' || args[0] === '-s' || /^[A-Za-z0-9][A-Za-z0-9._:@-]*$/.test(args[0]!))) {
     return null;
   }
-  return 'ifconfig 仅允许无参数或单个接口名只读查询';
+  return refuse('ifconfig 仅允许无参数或单个接口名只读查询', 'ifconfig takes no argument or the name of one interface');
 }
 
-function findProblem(args: string[]): string | null {
+function findProblem(args: string[]): BothTexts | null {
   for (const arg of args) {
     if (/^-(?:exec|execdir|ok|okdir|delete|fls|fprint|fprint0|fprintf)(?:$|=)/i.test(arg)) {
-      return `find 禁止修改或执行选项 ${arg}`;
+      return refuse(`find 禁止修改或执行选项 ${arg}`, `find takes no option that changes or runs something; got ${arg}`);
     }
   }
   return null;
 }
 
-function opensslProblem(args: string[]): string | null {
+function opensslProblem(args: string[]): BothTexts | null {
   const sub = args[0];
   if (sub === 'version') {
     for (const arg of args.slice(1)) {
-      if (!OPENSSL_VERSION_FLAGS.has(arg)) return `openssl version 不允许参数 ${arg}`;
+      if (!OPENSSL_VERSION_FLAGS.has(arg)) return refuse(`openssl version 不允许参数 ${arg}`, `openssl version does not take ${arg}; allowed: ${[...OPENSSL_VERSION_FLAGS].join(', ')}`);
     }
     return null;
   }
@@ -614,28 +618,28 @@ function opensslProblem(args: string[]): string | null {
       } else if (OPENSSL_X509_VALUES.has(arg) && i + 1 < args.length) {
         i++;
       } else {
-        return `openssl x509 argument ${i}: received ${JSON.stringify(arg)}. Allowed options: ${[...OPENSSL_X509_FLAGS, ...OPENSSL_X509_VALUES].join(', ')}`;
+        return refuse(`openssl x509 argument ${i}: received ${JSON.stringify(arg)}. Allowed options: ${[...OPENSSL_X509_FLAGS, ...OPENSSL_X509_VALUES].join(', ')}`);
       }
     }
-    return noOut ? null : 'openssl x509 requires -noout';
+    return noOut ? null : refuse('openssl x509 requires -noout');
   }
-  return `openssl 仅允许 version 或 x509 -noout 只读查询（收到 ${sub ?? '空'}）`;
+  return refuse(`openssl 仅允许 version 或 x509 -noout 只读查询（收到 ${sub ?? '空'}）`, `openssl takes only version and x509 -noout; got ${sub ?? 'nothing'}`);
 }
 
-function dateProblem(args: ReadOptions): string | null {
-  return args.operands.every(arg => arg.startsWith('+')) ? null : 'date requires + at the start of every format operand';
+function dateProblem(args: ReadOptions): BothTexts | null {
+  return args.operands.every(arg => arg.startsWith('+')) ? null : refuse('date requires + at the start of every format operand');
 }
 
-function hostnameProblem(args: string[]): string | null {
+function hostnameProblem(args: string[]): BothTexts | null {
   for (const arg of args) {
-    if (!HOSTNAME_FLAGS.has(arg)) return `hostname 仅允许只读显示选项（禁止修改主机名参数 ${arg}）`;
+    if (!HOSTNAME_FLAGS.has(arg)) return refuse(`hostname 仅允许只读显示选项（禁止修改主机名参数 ${arg}）`, `hostname takes only options that show the name and must not set it; got ${arg}, allowed: ${[...HOSTNAME_FLAGS].join(', ')}`);
   }
   return null;
 }
 
-function segmentOptionsProblem(bin: string, args: string[]): string | null {
+function segmentOptionsProblem(bin: string, args: string[]): BothTexts | null {
   const parsed = readOptions(bin, args);
-  if (typeof parsed === 'string') return parsed;
+  if ('message' in parsed) return parsed;
   switch (bin) {
     case 'sed':
       return sedProblem(parsed);
@@ -644,29 +648,34 @@ function segmentOptionsProblem(bin: string, args: string[]): string | null {
     case 'date':
       return dateProblem(parsed);
     case 'uniq':
-      return parsed.operands.length <= 1 ? null : 'uniq forbids an output file operand';
+      return parsed.operands.length <= 1 ? null : refuse('uniq forbids an output file operand');
     default:
       return null;
   }
 }
 
-function segmentProblem(segment: string[]): string | null {
+/** What a line that only reads may run, and how to learn a tool's presence without running it. The task of a writer has it, and so has the refusal of a program: two rounds lost 226 calls to guessing, and of 197 reads by writers that were told only that the line reads, 58 read nothing. */
+export const ALLOWED_PROGRAMS = `Allowed programs: ${[...Object.keys(READ_OPTIONS), ...SPECIAL_READONLY].sort().join(', ')}. curl, nghttp and h2load only with --version. Programs may be joined with | ; && or ||. To see whether a tool is there, use which <tool>. A program is never run for that.`;
+
+/** program: the one that is not on the list. */
+export interface LinuxRefusal extends BothTexts { program?: string }
+const notListed = (bin: string): LinuxRefusal => ({ ...refuse(`${bin} is not on the read-only list of host commands. ${ALLOWED_PROGRAMS}`), program: bin });
+
+function segmentProblem(segment: string[]): LinuxRefusal | null {
   const [bin, ...args] = segment;
-  if (!bin) return '只读 Linux 命令段缺少可执行程序名';
-  if (bin.includes('=')) return `只读 Linux 命令禁止环境变量赋值前缀 ${bin}`;
-  if (bin.includes('/')) return `只读 Linux 命令必须使用白名单内的裸命令名（不允许路径 ${bin}）`;
+  if (!bin) return refuse('只读 Linux 命令段缺少可执行程序名', 'a part of the read-only Linux command names no program');
+  if (bin.includes('=')) return refuse(`只读 Linux 命令禁止环境变量赋值前缀 ${bin}`, `a read-only Linux command takes no variable in front of the program; got ${bin}`);
+  if (bin.includes('/')) return refuse(`只读 Linux 命令必须使用白名单内的裸命令名（不允许路径 ${bin}）`, `a read-only Linux command names its program without a path; got ${bin}`);
   if (Object.hasOwn(READ_OPTIONS, bin)) return segmentOptionsProblem(bin, args);
+  if (!SPECIAL_READONLY.has(bin)) return notListed(bin);
   // These programs have their own grammar. None accepts arbitrary double-dash options.
   const longFlags = bin === 'hostname' ? [...HOSTNAME_FLAGS].filter(flag => flag.startsWith('--'))
     : ['curl', 'nghttp', 'h2load'].includes(bin) ? ['--version']
       : bin === 'find' ? ['--help', '--version'] : [];
   for (const [i, arg] of args.entries()) {
     if (arg.startsWith('--') && arg !== '--' && !longFlags.includes(arg)) {
-      return `${bin} argument ${i + 1}: received ${JSON.stringify(arg)}. Allowed long options (full spellings): ${longFlags.join(', ') || 'none'}`;
+      return refuse(`${bin} argument ${i + 1}: received ${JSON.stringify(arg)}. Allowed long options (full spellings): ${longFlags.join(', ') || 'none'}`);
     }
-  }
-  if (!SPECIAL_READONLY.has(bin)) {
-    return `命令 ${bin} 不在只读 Linux 命令白名单中`;
   }
   switch (bin) {
     case 'ip':
@@ -678,32 +687,35 @@ function segmentProblem(segment: string[]): string | null {
     case 'curl':
       return args.length === 1 && (args[0] === '-V' || args[0] === '--version')
         ? null
-        : 'curl 仅允许 -V 或 --version 只读版本查询';
+        : refuse('curl may only be asked for its version (-V or --version). What it can do is listed in that answer; a request belongs in a step of the plan.');
     case 'nghttp':
-      return args.length === 1 && args[0] === '--version' ? null : 'nghttp 仅允许 --version 只读版本查询';
+      return args.length === 1 && args[0] === '--version' ? null : refuse('nghttp may only be asked for its version (--version); a request belongs in a step of the plan.');
     case 'h2load':
-      return args.length === 1 && args[0] === '--version' ? null : 'h2load 仅允许 --version 只读版本查询';
+      return args.length === 1 && args[0] === '--version' ? null : refuse('h2load may only be asked for its version (--version); a request belongs in a step of the plan.');
     case 'openssl':
       return opensslProblem(args);
     case 'hostname':
       return hostnameProblem(args);
     default:
-      return `命令 ${bin} 不在只读 Linux 命令白名单中`;
+      return notListed(bin);
   }
 }
+
+/** The words of the Hub for a command readonlyLinuxRefusal refuses. */
+export const readonlyLinuxProblem = (cmd: string): string | null => readonlyLinuxRefusal(cmd)?.message ?? null;
 
 /**
  * Deterministic read-only Linux shell validator shared by `device_readonly_shell` plan checks and `tools/host-read.ts`.
  * Returns null when the command is an allowed single-line balanced read-only command/pipeline, or a refusal reason.
  */
-export function readonlyLinuxProblem(cmd: string): string | null {
-  if (typeof cmd !== 'string') return '只读 Linux 命令必须是字符串';
+export function readonlyLinuxRefusal(cmd: string): LinuxRefusal | null {
+  if (typeof cmd !== 'string') return refuse('只读 Linux 命令必须是字符串', 'a read-only Linux command must be a string');
   const trimmed = cmd.trim();
-  if (!trimmed) return '只读 Linux 命令不能为空';
-  if (CONTROL_CHARS.test(trimmed)) return '只读 Linux 命令必须是单行文字，不能包含换行或控制字符';
-  if (!hasBalancedCommandText(trimmed)) return '只读 Linux 命令引号必须成对且不能以反斜杠结尾';
+  if (!trimmed) return refuse('只读 Linux 命令不能为空', 'the read-only Linux command is empty');
+  if (CONTROL_CHARS.test(trimmed)) return refuse('只读 Linux 命令必须是单行文字，不能包含换行或控制字符', 'a read-only Linux command is one line, without a line break or a control character');
+  if (!hasBalancedCommandText(trimmed)) return refuse('只读 Linux 命令引号必须成对且不能以反斜杠结尾', 'the quotes of a read-only Linux command are closed, and it does not end in a backslash');
   const tokenized = tokenizePipeline(trimmed);
-  if (!tokenized.ok) return tokenized.message;
+  if (!tokenized.ok) return refuse(tokenized.message, tokenized.english);
   for (const segment of tokenized.segments) {
     const err = segmentProblem(segment);
     if (err) return err;

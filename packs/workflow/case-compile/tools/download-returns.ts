@@ -1,8 +1,8 @@
 import { realpathSync } from 'node:fs';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, settledDispatch, neverReachedBed, unexecutedRows, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
+import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, reachedNoDevice, settledDispatch, neverReachedBed, notProven, unexecutedRows, isUnproven, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import {
   DEFAULT_TIMING,
@@ -21,19 +21,23 @@ import {
   type RetryTiming,
 } from '../functions/hub-retry.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, failExit, type SysExitCode } from '../functions/sysexits.ts';
-import { CallFailure, failCall, isRecord, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, failCall, inEnglish, isRecord, parseCliOptions } from '../functions/text.ts';
+import { failureOf, kindLine } from '../functions/failure.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { fetchRunInputs } from '../functions/fetch-run.ts';
+import { passShowsNothing } from '../functions/device-runs.ts';
 import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
+import { misreadChecks } from '../functions/host-reply.ts';
 import { hostDevices, sessionRejections } from '../functions/session-rejections.ts';
 
 function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Record<string, unknown>[] }): string | null {
-  if (!round.rows.length) return round.unsent ? `有 ${round.unsent} 个测试执行作业没有发到设备，不算一轮测试执行，也不返工：按 missing_facts 的原因和下一步处理` : null;
+  if (!round.rows.length) return round.unsent ? `有 ${round.unsent} 个测试执行作业没有发到设备，不算一轮测试执行，也不重新编写：按 missing_facts 的原因和下一步处理` : null;
   if (!round.ended) return null;
   const blamed = culprits(round.rows), total = round.rows.length;
   const wrong = round.rows.filter((row) => failed(row, blamed)).length, open = round.rows.filter((row) => row.verdict !== 'pass').length - wrong;
   if (wrong) return `这一轮测试执行 ${total} 条里 ${wrong} 条未通过`;
-  if (open) return `这一轮测试执行 ${total} 条里 ${open} 条的报告不完整、没有得出结论${open < total ? `，其余 ${total - open} 条通过` : ''}`;
+  const lacking = round.rows.filter(isUnproven).length;
+  if (open) return `这一轮测试执行 ${total} 条里 ${open} 条${lacking === open ? '没有得出结论，Hub 没能证实它们的结果' : '的报告不完整、没有得出结论'}${open < total ? `，其余 ${total - open} 条通过` : ''}`;
   return `这一轮测试执行 ${total} 条全部通过`;
 }
 
@@ -41,7 +45,7 @@ const SOURCE = /^src:([0-9a-f]{64})$/;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
 const NO_HOSTS: ReadonlySet<string> = new Set();
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
-const OPTIONS: Record<string, boolean> = { hub: true, run: true, out: true, wait: false };
+const OPTIONS: Record<string, boolean> = { hub: true, run: true, out: true, wait: false, beside: false };
 export const WAIT_MAX_SECONDS = 86_400, POLL_MS = 20_000, FIRST_POLL_MS = 1_000, UNDISPATCHED_MS = 300_000;
 /**
  * How long to wait before reading the job list again when the Hub names no interval: a second, then twice the wait before, up to
@@ -69,7 +73,8 @@ async function assertEmptyOutput(out: string): Promise<void> {
 export class OperationTimeoutError extends ExitFailure {
   readonly operation: Record<string, unknown>;
   constructor(fact: string, nextAction: string, operation: Record<string, unknown>, exitCode: SysExitCode = SYSEXITS.EX_TEMPFAIL) {
-    super('temporarily_unavailable', fact, nextAction, { exitCode });
+    // The time for a wait is used up. Where the Hub was not to be reached at its end, that is what people are told; else the state of the job in the operation says it.
+    super('temporarily_unavailable', fact, nextAction, { exitCode, ...(exitCode === SYSEXITS.EX_UNAVAILABLE ? { failure: { kind: 'hub_silent' } } : {}) });
     this.operation = operation;
   }
 }
@@ -103,7 +108,7 @@ const pollHintMs = (listed: unknown, retryAfterMs: number | null): number | null
   return null;
 };
 
-export async function downloadReturns(input: { origin: string; bearer: string; run: string; out: string; wait?: number }, timing: Timing = REAL_TIME, retry?: Omit<RetryControl, 'timing'>): Promise<Record<string, unknown>> {
+export async function downloadReturns(input: { origin: string; bearer: string; run: string; out: string; wait?: number; /** The jobs an earlier attempt of the same run has shown: a list of these alone holds no job of the hand-in that is waited for. */ known?: ReadonlySet<string> }, timing: Timing = REAL_TIME, retry?: Omit<RetryControl, 'timing'>): Promise<Record<string, unknown>> {
     const args = { run: input.run, out: input.out }, origin = input.origin, bearer = input.bearer, wait = input.wait ?? 0;
     const opName = `operations/device-run/${args.run}`;
     await assertEmptyOutput(args.out);
@@ -111,9 +116,10 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
     const jobsUrl = `${origin}/run-export/${args.run}/jobs`;
     const started = timing.now(), deadline = started + wait * 1000;
     const initialBudget = wait ? Math.min(retry?.maxWaitMs ?? READ_RETRY_BUDGET_MS, wait * 1000) : retry?.maxWaitMs;
-    const parsed = (bytes: Uint8Array) => { let answer: unknown; try { answer = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { failCall('temporarily_unavailable', '测试执行作业列表不是完整的 UTF-8 JSON', '请维护者恢复符合声明协议的完整作业列表，再按同一请求读取'); } return { answer, own: parseRunJobs(answer, args.run).filter((job) => job.verification_run === args.run) }; };
+    const parsed = (bytes: Uint8Array) => { let answer: unknown; try { answer = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { failCall('temporarily_unavailable', '测试执行作业列表不是完整的 UTF-8 JSON', '请维护者恢复符合声明协议的完整作业列表，再按同一请求读取', inEnglish('The list of the test executions is not complete UTF-8 JSON', 'The maintainer restores the list on the Hub; then read it again')); } return { answer, own: parseRunJobs(answer, args.run).filter((job) => job.verification_run === args.run) }; };
     const initial = await getRetryingWithMeta(jobsUrl, bearer, { ...readRetry, ...(initialBudget !== undefined ? { maxWaitMs: initialBudget } : {}) });
     let { answer: listed, own: jobs } = parsed(initial.bytes);
+    const none = () => !jobs.some((job) => !input.known?.has(job.job));
     let pendingRetryAfterMs: number | null = pollHintMs(listed, initial.retryAfterMs);
     let pollIntervalSeconds: number | undefined = pendingRetryAfterMs !== null ? Math.ceil(pendingRetryAfterMs / 1000) : undefined;
     if (wait) {
@@ -122,22 +128,27 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       let unhinted = 0;
       let pollAttempts = 1;
       let lastPollFailure: { reason: string; status?: number; code?: string } | null = null;
+      // Jobs of which the Hub does not know what they came to on the devices. It asks the executor for a while, and what it cannot find out waits for an administrator, however long this tool waits.
+      const outcomeUnknown = (): string[] => (jobs.some((job) => job.ended === null) ? [] : jobs.filter((job) => job.ended === 'unknown' || job.frozen).map((job) => job.job));
       const inProgressMeta = (elapsedMs: number) => ({
         schema: 'device-returns-operation@1',
         run: args.run,
         waited_seconds: Math.round(elapsedMs / 1000),
-        ended: jobs.map((job) => job.ended ?? 'running'),
+        ended: jobs.filter((job) => !input.known?.has(job.job)).map((job) => job.ended ?? 'running'),
+        ...(outcomeUnknown().length ? { outcome_unknown: outcomeUnknown() } : {}),
         ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
       });
-      process.stderr.write(`等待测试执行结束，最多 ${wait} 秒；结束后保存设备输出\n`);
+      // Marked as waiting, as open-compile.ts marks its lines: the client puts it before the answer, and without the mark every stop at a failed wait gave it as the reason.
+      process.stderr.write(`等待：正在等待测试执行结束，最多 ${wait} 秒；结束后保存设备输出\n`);
       // A frozen receipt can still be reconciled by the Hub. Poll this run without creating another attempt directory.
       while (
-        !jobs.length ||
+        none() ||
         jobs.some((job) => job.ended !== 'done' || job.frozen) ||
-        (pendingRetryAfterMs !== null && jobs.every((job) => job.outcome === 'not_dispatched'))
+        (pendingRetryAfterMs !== null && jobs.every((job) => reachedNoDevice(job.outcome)))
       ) {
         const now = timing.now();
-        if (!jobs.length && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) {
+        // No job of what was handed in: the Hub may still be at its checks, or have sent nothing. Whoever waits asks it (functions/sending.ts). The jobs of attempts before are no answer.
+        if (none() && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) {
           const fact = '尚未开始测试执行，设备输出尚未保存';
           throw new OperationTimeoutError(fact, '原样再做一次脚本合并，查看 Hub 的测试执行说明', {
             name: opName, done: false, metadata: inProgressMeta(now - started), error: { code: SYSEXITS.EX_TEMPFAIL, message: fact },
@@ -150,8 +161,8 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
               name: opName, done: false, metadata: inProgressMeta(now - started), error: { code: SYSEXITS.EX_UNAVAILABLE, message: fact },
             }, SYSEXITS.EX_UNAVAILABLE);
           }
-          const fact = `等了 ${wait} 秒，测试执行还没有结束，设备输出尚未保存`;
-          throw new OperationTimeoutError(fact, '用同一命令继续等待', {
+          const unknown = outcomeUnknown().length > 0, fact = unknown ? '测试执行的结果未知，设备输出没有取回' : `等了 ${wait} 秒，测试执行还没有结束，设备输出尚未保存`;
+          throw new OperationTimeoutError(fact, unknown ? '请管理员在 Hub 上处置这次测试执行，处置后用同一命令读取' : '用同一命令继续等待', {
             name: opName, done: false, metadata: inProgressMeta(now - started), error: { code: SYSEXITS.EX_TEMPFAIL, message: fact },
           }, SYSEXITS.EX_TEMPFAIL);
         }
@@ -173,7 +184,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         } else {
           zeroRetryAfterCount = 0;
           // a run that shows no job is given up at its own limit, so the pause ends there
-          const untilGivenUp = jobs.length ? remainingWait : Math.min(UNDISPATCHED_MS, wait * 1000) - (now - started);
+          const untilGivenUp = !none() ? remainingWait : Math.min(UNDISPATCHED_MS, wait * 1000) - (now - started);
           nextPause = Math.min(pollPauseMs(unhinted++), remainingWait, untilGivenUp);
         }
         await timing.pause(nextPause);
@@ -207,17 +218,18 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         }
       }
     }
-    if (!jobs.length) failExit('temporarily_unavailable', '尚未开始测试执行', '--run 使用已开始测试执行的编号后重试', { exitCode: SYSEXITS.EX_TEMPFAIL });
+    if (!jobs.length) failExit('temporarily_unavailable', '尚未开始测试执行', '--run 使用已开始测试执行的编号后重试', { exitCode: SYSEXITS.EX_TEMPFAIL, ...inEnglish('No test execution of this run has begun', 'Give --run the id of a run whose test execution has begun') });
     if (wait && !ranJob(jobs) && !neverReachedBed(args.run, jobs)) settledDispatch(args.run, jobs);
     const outputs: Array<{ name: string; bytes: Uint8Array }> = [{ name: 'jobs.json', bytes: json(listed) }];
+    // The task files of the next round hand these on to a model (withheldNotes of rework-history.ts).
     const withheld: string[] = [];
     const piece = async (reference: string | null | undefined, name: string): Promise<string | null> => {
       const sha = SOURCE.exec(String(reference ?? ''))?.[1];
       if (!sha) return null;
       let bytes: Uint8Array;
       try { bytes = await getRetrying(`${origin}/run-export/${args.run}/sources/${sha}`, bearer, readRetry); }
-      catch (error) { if (error instanceof HubReplyError && error.status === 403) { withheld.push(`${name}，没有读取这份设备输出的权限`); return null; } throw error; }
-      if (sha256(bytes) !== sha) failCall('invalid_parameters', `${name} 与 Hub 保存的设备输出摘要不一致，设备输出尚未保存`, '重新读取并检查该设备输出原件后重试');
+      catch (error) { if (error instanceof HubReplyError && error.status === 403) { withheld.push(`${name}: the Hub does not let this account read this device output`); return null; } throw error; }
+      if (sha256(bytes) !== sha) failCall('invalid_parameters', `${name} 与 Hub 保存的设备输出摘要不一致，设备输出尚未保存`, '重新读取并检查该设备输出原件后重试', inEnglish(`${name} does not have the digest of the device output that the Hub keeps; no device output was saved`, 'Read this device output again'));
       outputs.push({ name, bytes });
       return name;
     };
@@ -273,19 +285,24 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         }
       }
       for (const row of job.rows ?? []) {
-        if (!/^[0-9A-Za-z_-]{1,64}$/.test(row.item)) failCall('invalid_parameters', '测试用例的编号不能作为设备输出的目录名', '检查测试用例编号格式并重新导出后重试');
+        if (!/^[0-9A-Za-z_-]{1,64}$/.test(row.item)) failCall('invalid_parameters', '测试用例的编号不能作为设备输出的目录名', '检查测试用例编号格式并重新导出后重试', inEnglish('The id of a test case cannot be the name of the directory of its device output', 'Check the ids of the test cases and export them again'));
         const log = await piece(row.evidence?.log, join(folder, 'cases', row.item, 'log.txt'));
         let dropped: RowAudit | null = null;
+        const passed = row.verdict === 'pass' && log ? outputs.find((output) => output.name === log)?.bytes : undefined;
+        const misread = passed ? [...new Set(misreadChecks(new TextDecoder().decode(passed), 'passed').map((check) => check.command))] : [];
         if (row.verdict === 'pass' && review && typeof review !== 'string' && review.markers.length && review.assertions !== null) {
           const bytes = log === null ? undefined : outputs.find((output) => output.name === log)?.bytes;
           if (!bytes) passReview.wordless++;
           else { passReview.read++; dropped = failureLine({ 运行日志: new TextDecoder().decode(bytes) }, review.markers, review.assertions.get(row.item) ?? []); if (dropped) passReview.downgraded++; }
         }
+        if (misread.length && !dropped) passReview.downgraded++;
         const unverified = row.verdict === 'pass' && review && typeof review !== 'string' &&
           (review.blocks.has(row.item) && (!log || !review.assertions) ||
-           review.assertions !== null && (!review.assertions.has(row.item) || review.unverified.has(row.item)));
-        if (unverified && !dropped) passReview.downgraded++;
-        const verdict = dropped || unverified ? 'inconc' : row.verdict;
+           review.assertions !== null && (!review.assertions.has(row.item) || review.unverified.has(row.item) ||
+             passed !== undefined && passShowsNothing(new TextDecoder().decode(passed), review.absences.get(row.item) ?? [])));
+        if (unverified && !dropped && !misread.length) passReview.downgraded++;
+        // A check that passed on the reply of another command has not seen its own.
+        const verdict = dropped || unverified || misread.length ? 'inconc' : row.verdict;
         const sessions: Record<string, string | null> = {};
         for (const [k, [name, reference]] of Object.entries(row.evidence?.sessions ?? {}).entries()) {
           const file = SAFE_NAME.test(name) && name !== 'log.txt' ? name : `session-${k + 1}.txt`;
@@ -309,7 +326,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         built.push({
           entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(row.execution_contexts ? { execution_contexts:row.execution_contexts } : {}),
             ...(row.reported_verdict !== undefined && (row.execution_contexts || row.reported_verdict !== verdict) ? {runner_verdict:row.reported_verdict} :
-              dropped || unverified ? {runner_verdict:row.verdict} : {}), ...(dropped ? { pass_review: dropped } : {}), ...(unverified ? { missing_fact: '原始期望尚未核实' } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
+              dropped || unverified || misread.length ? {runner_verdict:row.verdict} : {}), ...(notProven(row) ? { unproven: row.missing_facts } : {}), ...(dropped ? { pass_review: dropped } : {}), ...(misread.length ? { misread } : {}), ...(unverified ? { missing_fact: '原始期望尚未核实' } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
           reach: { item: row.item, reached: Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0, log: logBytes ? new TextDecoder().decode(logBytes) : null },
         });
       }
@@ -327,13 +344,18 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       }
       index.push({ outcome: job.outcome, missing_facts: job.missing_facts ?? [], ...(job.member_missing_facts ? { member_missing_facts: job.member_missing_facts } : {}), next_action: job.next_action ?? null, job: job.job, plan_run: job.plan_run, workbook_sha256: job.sha256, ended: job.ended, device_return: deviceReturn, ...(abort ? { aborted: abort } : {}), rows });
     }
-    outputs.push({ name: 'index.json', bytes: json({ schema: 'device-returns@1', format: RETURNS_FORMAT, run: args.run, jobs: index, withheld, pass_review: passReview }) });
+    // The logs of some environments have no clock. The Hub says when the run was opened to hand its workbook in, and when each of its jobs ended; the one that ran began after those before it. What a Hub does not say is left out.
+    const theRan = ranJob(jobs), said = async (path: string): Promise<unknown> => { try { return JSON.parse(new TextDecoder().decode(await getRetrying(`${origin}/run-export/${args.run}/${path}`, bearer, { ...readRetry, maxWaitMs: 0 }))); } catch { return null; } };
+    const [record, timed] = theRan === undefined ? [null, null] : [await said('run'), await said('jobs?version=2')];
+    const ends = isRecord(timed) && Array.isArray(timed.jobs) ? timed.jobs.filter(isRecord).flatMap((job) => (typeof job.ended_at === 'string' ? [{ job: job.job, at: job.ended_at }] : [])) : [], to = ends.find((one) => one.job === theRan?.job)?.at;
+    const opened = isRecord(record) && isRecord(record.run) && typeof record.run.started_at === 'string' ? record.run.started_at : undefined, from = to === undefined || opened === undefined ? undefined : [opened, ...ends.map(({ at }) => at).filter((at) => at < to)].sort().at(-1);
+    outputs.push({ name: 'index.json', bytes: json({ schema: 'device-returns@1', format: RETURNS_FORMAT, run: args.run, jobs: index, ...(from === undefined ? {} : { ran: { from, to } }), withheld, pass_review: passReview }) });
     for (const { name } of outputs) await mkdir(join(args.out, name, '..'), { recursive: true, mode: 0o700 });
     for (const { name, bytes } of outputs) await writeFile(join(args.out, name), bytes, { flag: 'wx', mode: 0o600 });
     const ended = jobs.map((job) => job.ended ?? 'running');
     const outcomes: Record<string, number> = {};
     for (const job of jobs) outcomes[job.outcome] = (outcomes[job.outcome] ?? 0) + 1;
-    const unsent = jobs.filter(job => job.outcome === 'not_dispatched');
+    const unsent = jobs.filter(job => reachedNoDevice(job.outcome));
     const missing = unsent.flatMap(job => job.missing_facts ?? []);
     const ran = ranJob(index);
     const next = roundStatus({ unsent: unsent.length, ended: jobs.every((job) => job.ended === 'done'), rows: (ran?.rows ?? []) as Array<Record<string, unknown>> });
@@ -350,7 +372,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
       },
       response: {
-        outcomes, missing_facts: missing, ...(next ? { message: next } : {}), run: args.run, out: resolve(args.out),
+        outcomes, ...(unsent.length ? { unsent: unsent.length } : {}), missing_facts: missing, ...(next ? { message: next } : {}), run: args.run, out: resolve(args.out),
         jobs: jobs.length, ended, verdicts, files: outputs.length, withheld, syntax_rejected: refused, execution_refused: unexecuted,
         ...(unreached ? { not_executed: unreached } : {}), ...(aborted ? { aborted } : {}), pass_review: passReview,
       },
@@ -359,18 +381,22 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, timing: Timing = REAL_TIME, retry?: Omit<RetryControl, 'timing'>): Promise<number> {
   try {
-    const args = parseCliOptions(argv, OPTIONS, 'download-returns.ts --hub <MCP地址> --run <运行编号> --out <新的空目录> [--wait <秒数>]') as Record<string, string>;
+    const args = parseCliOptions(argv, OPTIONS, 'download-returns.ts --hub <MCP地址> --run <运行编号> --out <新的空目录> [--wait <秒数>] [--beside <这个运行上一次下载的回传目录>]') as Record<string, string>;
     if (!RUN_ID.test(args.run)) failExit('invalid_parameters', '--run 不是声明格式的运行编号', '使用本次测试执行的编号后重试', { exitCode: SYSEXITS.EX_USAGE });
     const wait = args.wait === undefined ? 0 : Number(args.wait);
     if (args.wait !== undefined && !(/^[1-9][0-9]{0,4}$/.test(args.wait) && wait <= WAIT_MAX_SECONDS)) failExit('invalid_parameters', '--wait 不在允许范围内', `填写 1 到 ${WAIT_MAX_SECONDS} 的整数秒数后重试`, { exitCode: SYSEXITS.EX_USAGE });
     const origin = parseHubOrigin(args.hub);
     await assertEmptyOutput(args.out);
     const bearer = await requireBearerToken(readToken);
-    process.stdout.write(JSON.stringify(await downloadReturns({ origin, bearer, run: args.run, out: args.out, wait }, timing, retry)) + '\n');
+    const before: unknown = args.beside === undefined ? null : await readFile(join(args.beside, 'jobs.json'), 'utf8').then((text) => JSON.parse(text) as unknown).catch(() => null);
+    const known = new Set(isRecord(before) && Array.isArray(before.jobs) ? before.jobs.filter(isRecord).map((job) => String(job.job)) : []);
+    process.stdout.write(JSON.stringify(await downloadReturns({ origin, bearer, run: args.run, out: args.out, wait, known }, timing, retry)) + '\n');
     return SYSEXITS.EX_OK;
   } catch (error) {
     const code = clientErrorExitCode(error);
     process.stderr.write(formatClientCallError(error) + '\n');
+    // What a wait that is not over waits for is in the operation. It is no failure.
+    if (!(error instanceof OperationTimeoutError) || error.failure) process.stdout.write(kindLine(failureOf(error)));
     if (error instanceof OperationTimeoutError) process.stdout.write(JSON.stringify(error.operation) + '\n');
     return code;
   }

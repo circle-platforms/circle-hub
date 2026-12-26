@@ -1,9 +1,7 @@
 {
   "schema": "tool-cli@2",
   "stdin": [
-    "%HUB_TOKEN%",
-    "%PLUMB_API_KEY%",
-    "%JEV_API_KEY%"
+    "%HUB_TOKEN%"
   ],
   "options": [
     {
@@ -13,14 +11,6 @@
       "multiple": false,
       "placeholder": "%HUB_URL%",
       "type": "hub"
-    },
-    {
-      "name": "plumb",
-      "required": false,
-      "kind": "string",
-      "multiple": false,
-      "placeholder": "%PLUMB_URL%",
-      "type": "plumb"
     },
     {
       "name": "subject",
@@ -187,7 +177,7 @@
       "required": false,
       "kind": "string",
       "multiple": false,
-      "placeholder": "<plumb|jev|model>",
+      "placeholder": "model",
       "type": "text"
     }
   ],
@@ -199,11 +189,6 @@
           "name": "hub",
           "placeholder": "%HUB_URL%",
           "optional": false
-        },
-        {
-          "name": "plumb",
-          "placeholder": "%PLUMB_URL%",
-          "optional": true
         },
         {
           "name": "subject",
@@ -307,7 +292,7 @@
         },
         {
           "name": "judge",
-          "placeholder": "<plumb|jev|model>",
+          "placeholder": "model",
           "optional": true
         }
       ]

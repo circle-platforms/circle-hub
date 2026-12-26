@@ -16,6 +16,7 @@ function fixture(configure?: (recipe: GenerationInput) => void, count = 1) {
   const f = cellFixture(), doc = structuredClone(f.contractDoc);
   const method = doc.entries.find((e: Record<string, unknown>) => e.f === 'table_cell');
   method.cell_effect = { device_calls: false, value_policy: { schema: 'ascii-cell-value@1', characters: 'abcABC.+-0123456789;{}', min_length: 1, max_length: 16 } };
+  doc.runtime.block_model.cell_table_formats = ['delimited', 'key_value', 'blanks'];
   const signed = signTypedRuntime(doc), c = parseRuntimeContract(signed), m = parseManifest(f.inventory);
   assert.ok(c.ok && m.ok);
   f.profileDoc.workbook.template = profileDocument(signed).workbook.template;
@@ -85,6 +86,15 @@ test('a key-value row is split once, and the header counts only rows of the decl
   const raw = 'banner\n\nkey:val\r\nother:ignore:me\u2028k:13\n';
   assert.equal(createCellRuntime(options(raw, '13'))?.(consumer)?.rendered, 'demo set 13');
   assert.equal(createCellRuntime(options(raw, 'ignore'))?.(consumer), null);
+});
+
+test('a row that is cut at its runs of blanks gives the command the part that the executor took', () => {
+  const { options, consumer } = fixture(recipe => {
+    Object.assign(recipe.slots.blocks[1], { table: { format: 'blanks', separator: '', columns: 4, header: false }, column: 3, select: { where: [{ column: 1, value: 'node-a' }] } });
+  });
+  const raw = 'demo show\r\n  node-b   :   6 \t 0\r\n  node-a \t :   7   0  \r\ndemo#';
+  assert.equal(createCellRuntime(options(raw, '7'))?.(consumer)?.rendered, 'demo set 7');
+  for (const [output, selected] of [[raw, '6'], [raw, null], [raw.replace('7', '7 7'), '7'], [raw + '\r\nnode-a : 7 0', '7']] as const) assert.equal(createCellRuntime(options(output, selected))?.(consumer), null);
 });
 
 test('selected filenames are single declared arguments, including cleanup, never substituted syntax or unrelated values', () => {

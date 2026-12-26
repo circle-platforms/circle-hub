@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import {recompositionGaps} from './recomposition.ts';
 import {bindObservationSlots} from './plan-ir.ts';
 import type {PlanSlots} from './slots.ts';
+import {saidToBoth} from '../testing/both-readers.ts';
 
 const SOURCE = 'src:' + 'a'.repeat(64);
 const QUOTE_REF = SOURCE + '/kityminder@1/n/f5c66ca69c44';
@@ -148,4 +149,31 @@ test('a record the check cannot read is judged as it always was: inconc without 
 
 test('a plan checked against no admitted recomposition has nothing to refuse', () => {
   assert.deepEqual(recompositionGaps(plan(), null, { item: ITEM }), []);
+});
+
+test('each refusal of the declaration is said to both readers', () => {
+  const DIGEST = 'd'.repeat(64), OTHER = SOURCE + '/kityminder@1/n/other', IDS = '（平面的自动化用例是 expects 从 1 起的序号写成字符串，分块的是断言自己的 id）';
+  const at = `冻结条目文件 items/<序号>.json（里面的 id 是 ${ITEM}）的 /fields/recomposition：receipt 在 /fields/recomposition/receipt，case_id 在 /fields/recomposition/record/test_case_identifier/id，预期结果判断依据在 /fields/recomposition/record/expected_results/slots`;
+  const lateAt = `运行目录的 late.json 里 items 中 id 为 ${ITEM} 的条目的 /late/recomposition（late.json 由 download-run.ts 或 refresh-late.ts 写，是 Hub 这次检查时取的最近受理的重组结果）：record_sha256 在 /late/recomposition/record_sha256，case_id 在 /late/recomposition/record/test_case_identifier/id，预期结果判断依据在 /late/recomposition/record/expected_results/slots，receipt 在 /late/recomposition/receipt（只披露，不检查）`;
+  const missing = (where: string, ids: string, next: string) => `自动化用例没有声明它消费的重组记录（recomposition）；位置：${DECLARED}；看到：没有这个字段；值都在${where}；编写简报 briefs/<序号>.md 的自动化用例文件外壳里已经填好同样的 recomposition；各预期结果判断依据可用的断言 id（引文与它的用例原句相同，平面的自动化用例是 expects 从 1 起的序号写成字符串，分块的是断言自己的 id）：${ids}；下一步：在 /slots/plan/0/data 里加上 "recomposition": ${next}`;
+  const sentence = `reference ${JSON.stringify(QUOTE_REF)}，text ${JSON.stringify(QUOTE_TEXT)}`, late = { ...proof(), late: true, record_sha256: DIGEST };
+  const elsewhere = expect({ quote: { reference: OTHER, text: '别的原句' } }), slotsOf = (...slots: unknown[]) => proof({ expected_results: { slots } });
+  const cases: Array<[PlanSlots, unknown, string, RegExp]> = [
+    [plan(), proof(), missing(at, 'e1 用 1、2', JSON.stringify(declared(e1('1', '2')))), /^the plan does not declare in recomposition which recomposition record it uses \(at \/slots\/plan\/0\/data\/recomposition; got nothing\)\. .*e1 takes 1, 2\. Next: add to /],
+    [plan(undefined, [elsewhere]), late, missing(lateAt, `e1 本条自动化用例没有断言引用它的用例原句（${sentence}），先写这样的断言`, JSON.stringify({ receipt: RECEIPT, record_sha256: DIGEST, case_id: CASE_ID, slots: e1('<断言 id>'), rebindings: [] })), /late\.json of the run directory, .*e1 has no assertion in this plan .*"assertions":\["<assertion id>"\]/],
+    [plan(declared(e1('1'), { receipt: 'rec:x', case_id: '999' })), proof(), `recomposition 的 receipt、case_id 不是本条用例已受理的重组记录的，不能用评审或别的用例的替代；位置：${DECLARED}/receipt、${DECLARED}/case_id；看到：receipt "rec:x"，case_id "999"；允许：receipt 只能是 "${RECEIPT}"、case_id 只能是 "${CASE_ID}"；这些值披露在${at}；下一步：照允许的值改写`, /^recomposition does not have the receipt and case_id of .*; got receipt "rec:x", case_id "999"; allowed: receipt only "rec:9+", case_id only /],
+    [plan(declared(e1('1'), { record_sha256: 'no' })), late, `recomposition 的 record_sha256 不是本条用例已受理的重组记录的，不能用评审或别的用例的替代；位置：${DECLARED}/record_sha256；看到：record_sha256 "no"；允许：record_sha256 只能是 "${DIGEST}"；这些值披露在${lateAt}；这一条的重组记录按 record_sha256 检查：同一重组运行里别的用例被受理只换 receipt，不换这个值；这个值变了，说明这一条的重组记录重新被受理过，自动化用例要按新记录检查改写；下一步：照允许的值改写`, /only receipt changes and not this value\. .* Next: write the allowed values$/],
+    [plan(declared([...e1('1'), { slot: 'e9', assertions: ['2'] }])), proof(), `对应关系里有重组记录之外的预期结果判断依据；位置：${DECLARED}/slots/1/slot；看到："e9"；允许：e1；下一步：改成允许的预期结果判断依据，或删去这一行`, /got "e9"; allowed: e1\)\. Next: write one of the allowed slots, or remove this row$/],
+    [plan(declared([{ slot: 'e1', assertions: ['1'] }, { slot: 'e2', assertions: ['1'] }])), slotsOf({ slot_id: 'e1', atom_id: 'a6' }, { slot_id: 'e2', atom_id: 'a6' }), `不同的预期结果判断依据不能共用一个断言；位置：${DECLARED}/slots/1/assertions/0；看到：断言 "1" 已经列在 e1 下，又列在 e2 下；下一步：每个断言只列在一个预期结果判断依据下；e2 另选断言 id（本条自动化用例的断言 id：1、2）`, /got assertion "1" under e1 and again under e2\)\. .*assertion ids of this plan: 1, 2\)$/],
+    [plan(declared(e1())), proof(), `重组记录里的预期结果判断依据 e1 还没有自己的断言；位置：${DECLARED}/slots；看到：e1 的一行 assertions 是空的；允许：1、2；允许的是本条自动化用例里引文与 e1 的用例原句相同的断言；下一步：为 e1 写且只写一行 {"slot":"e1","assertions":["1","2"]}`, /got a row for e1 with empty assertions; allowed: 1, 2\)\. .* Next: write exactly one row for e1: \{"slot":"e1","assertions":\["1","2"\]\}$/],
+    [plan(declared([]), [elsewhere]), proof(), `重组记录里的预期结果判断依据 e1 还没有自己的断言；位置：${DECLARED}/slots；看到：e1 写了 0 行；允许：无；允许的是本条自动化用例里引文与 e1 的用例原句相同的断言；现在没有这样的断言（${sentence}）；下一步：为 e1 写且只写一行 {"slot":"e1","assertions":["<断言 id>"]}，并先在自动化用例里写一条引文是这句原文的断言`, /got 0 rows for e1; allowed: none\)\. .*; before that, write an assertion in the plan whose quote is this sentence$/],
+    [plan(declared(e1('x')), [elsewhere, expect()]), proof(), `预期结果判断依据 e1 列的断言不在本条自动化用例里；位置：${DECLARED}/slots/0/assertions/0；看到："x"；允许：1、2；其中引文与 e1 的用例原句相同的是 2；下一步：改成允许的断言 id${IDS}`, /Those that quote the sentence of the case for e1: 2\. Next: /],
+    [plan(declared(e1('x')), [elsewhere]), proof(), `预期结果判断依据 e1 列的断言不在本条自动化用例里；位置：${DECLARED}/slots/0/assertions/0；看到："x"；允许：1；其中没有引文与 e1 的用例原句相同的（${sentence}）；下一步：改成允许的断言 id${IDS}`, /None of these quotes the sentence of the case for e1 \(reference /],
+    [plan(declared(e1('1')), [elsewhere, expect()]), proof(), `预期结果判断依据 e1 的断言 "1" 与它的用例原句对不上；位置：/slots/plan/0/data/expects/0/quote；看到：quote.reference 是 "${OTHER}"，应是 "${QUOTE_REF}"，quote.text 是 "别的原句"，应是 "${QUOTE_TEXT}"；下一步：把这条断言的引文改成 e1 的用例原句（${sentence}），断言文字不用变；或在 recomposition 里为 e1 改列引文已经是它的断言：2`, /; got quote\.reference ".*" in place of ".*", quote\.text "别的原句" in place of "对端同步完整"\)\. .* that already quotes it: 2$/],
+    [plan(declared(e1('1')), [expect({ criterion: 'c2' })]), slotsOf({ slot_id: 'e1', atom_id: 'a6', criterion_id: 'c1' }), `预期结果判断依据 e1 的断言 "1" 与它的用例原句对不上；位置：/slots/plan/0/data/expects/0/quote；看到：criterion 是 "c2"，应是 "c1"；下一步：把这条断言的 criterion 改成 "c1"`, /; got criterion "c2" in place of "c1"\)\. .*write criterion "c1" in this assertion$/],
+  ];
+  for (const [slots, admitted, chinese, english] of cases) {
+    const gaps = recompositionGaps(slots, admitted, { item: ITEM });
+    saidToBoth(gaps, [chinese]); assert.match(gaps[0]!.english, english);
+  }
 });

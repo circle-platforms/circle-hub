@@ -21,7 +21,7 @@ test('the guard lets --booking-acquired, --keep-booking and --release-booking th
     }
     const env = environment(home, workdir, 'ops-allow.declaration.json');
     const call = async (command: string) => decisionOf(await decideRaw(env, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: workdir, tool_name: 'execute', tool_input: { command } })));
-    const open = (extra: string) => `node '${join(tools, 'open-compile.ts')}' --hub %HUB_URL% --plumb %PLUMB_URL% --subject 'agile:mindmap:900001' --product 'widget' --build 'B1' --booking 'run_01aaaaaaaaaaaaaaaaaaaaaaaa'${extra} --out 'open-compile.json' <<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF`;
+    const open = (extra: string) => `node '${join(tools, 'open-compile.ts')}' --hub %HUB_URL% --subject 'agile:mindmap:900001' --product 'widget' --build 'B1' --booking 'run_01aaaaaaaaaaaaaaaaaaaaaaaa'${extra} --out 'open-compile.json' <<'EOF'\n%HUB_TOKEN%\nEOF`;
     const deliver = (extra: string) => `node '${join(tools, 'assemble-delivery.ts')}' --hub %HUB_URL% --runs 'run_01cccccccccccccccccccccccc' --recompose 'run_01bbbbbbbbbbbbbbbbbbbbbbbb' --notes 'notes.json' --open 'open-compile.json' --out 'delivery'${extra} <<'EOF'\n%HUB_TOKEN%\nEOF`;
     for (const command of [open(''), open(' --booking-acquired yes'), deliver(''), deliver(' --keep-booking yes'), deliver(' --release-booking yes')]) assert.deepEqual(await call(command), {}, command);
     for (const command of [open(' --booking-acquired'), deliver(' --keep-booking'), deliver(' --release-booking'), deliver(' --keep-booking=yes'), deliver(' --release-booking=yes')]) {
@@ -83,12 +83,11 @@ test('the guard lets pipeline.ts renew and open-compile.ts --booking-fallback th
     }
     const env = environment(home, workdir, 'ops-allow.declaration.json');
     const call = async (command: string) => decisionOf(await decideRaw(env, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: workdir, tool_name: 'execute', tool_input: { command } })));
-    const threeKeys = '%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%';
-    const renewCmd = (extra: string, stdin = threeKeys) => `node '${join(tools, 'pipeline.ts')}' renew --state 'pipeline.json' --open 'open-compile.json'${extra} --hub %HUB_URL% --plumb %PLUMB_URL% <<'EOF'\n${stdin}\nEOF`;
-    const openFallback = (extra: string) => `node '${join(tools, 'open-compile.ts')}' --hub %HUB_URL% --plumb %PLUMB_URL% --subject 'agile:mindmap:900001' --product 'widget' --build 'B1' --booking 'run_01aaaaaaaaaaaaaaaaaaaaaaaa'${extra} --out 'open-compile.json' <<'EOF'\n${threeKeys}\nEOF`;
+    const renewCmd = (extra: string, stdin = '%HUB_TOKEN%') => `node '${join(tools, 'pipeline.ts')}' renew --state 'pipeline.json' --open 'open-compile.json'${extra} --hub %HUB_URL% <<'EOF'\n${stdin}\nEOF`;
+    const openFallback = (extra: string) => `node '${join(tools, 'open-compile.ts')}' --hub %HUB_URL% --subject 'agile:mindmap:900001' --product 'widget' --build 'B1' --booking 'run_01aaaaaaaaaaaaaaaaaaaaaaaa'${extra} --out 'open-compile.json' <<'EOF'\n%HUB_TOKEN%\nEOF`;
     const booking = " --booking 'run_01aaaaaaaaaaaaaaaaaaaaaaaa'";
     for (const command of [renewCmd(''), renewCmd(booking), renewCmd(`${booking} --booking-acquired yes`), openFallback(' --booking-fallback yes')]) assert.deepEqual(await call(command), {}, command);
-    for (const command of [renewCmd('', '%HUB_TOKEN%'), renewCmd(' --booking'), openFallback(' --booking-fallback')]) {
+    for (const command of [renewCmd('', '%HUB_TOKEN%\n%PLUMB_API_KEY%'), renewCmd(' --booking'), openFallback(' --booking-fallback')]) {
       const refused = await call(command);
       assert.equal(refused.decision, 'deny', command);
     }

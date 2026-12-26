@@ -10,8 +10,11 @@ import { checkScenarioFidelity } from '../functions/checks.ts';
 import { planSubject } from '../functions/subject.ts';
 import { lockedTreeOf } from '../testing/locked-tree.ts';
 import { offlineValidation, type OfflineSubmissionItem } from '../testing/offline-hub.ts';
-import { fidelityBrief } from '../functions/fidelity.ts';
+import { earlierBriefDigest, fidelityBrief } from '../functions/fidelity.ts';
 import { formatFidelityForRunPack, main, parseRunPackVersion, planItems, type HeldRunItem } from './submit-plans.ts';
+import { assertEnglish } from '../testing/english.ts';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
+import PUBLISHED from '../../../../contracts/generated/tools.json' with { type: 'json' };
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa';
 const TOKEN = 'synthetic-token-1234';
@@ -101,6 +104,24 @@ test('the case files become one submit_result call in name order, with the token
   assert.match(result.out, /2 份自动化用例已交给 Hub 做脚本合并/);
 });
 
+// The role tells every writer to say in its plan what it could not settle, also one whose file is in the form it was sent in. For one plan with that field the Hub refuses the whole call, and no case of the batch is merged.
+test('what a writer could not settle stays in the file of its plan and is not handed in: the Hub takes no such field, and refuses every plan of the call with it', async () => {
+  const taken = new AjvJsonSchemaValidator().getValidator(PUBLISHED.find((tool) => tool.name === 'submit_result')!.inputSchema as never), told = { ...item('doc:b'), unsettled: ['合成：没有查到单位'] };
+  assert.equal(taken({ run: RUN, model: 'synthetic-model', items: [item('doc:a'), told] }).valid, false);
+  const directory = await plans({ '01.json': item('doc:a'), '02.json': told }), stub = await hub(said('受理')), result = await run(stub.url, directory);
+  await stub.close();
+  assert.equal(result.code, 0, result.err);
+  const sent = stub.seen[0].body.params.arguments;
+  assert.deepEqual([taken(sent).errorMessage, sent.items], [undefined, [item('doc:a'), item('doc:b')]]);
+  assert.deepEqual(JSON.parse(await readFile(join(directory, '02.json'), 'utf8')), told, 'the next writer of the case finds it');
+});
+
+test('what the Hub says of sending the workbook is the last line, in fields', async () => {
+  const stub = await hub(said(`检查已完成。\n供模型引用：\n${JSON.stringify({ acceptance: 'accepted', dispatch: [{ text: '合成', ended: null, run: RUN }] })}`)), result = await run(stub.url, await plans({ '01.json': item('doc:a') }));
+  await stub.close();
+  assert.deepEqual([result.code, JSON.parse(result.out.trim().split('\n').at(-1)!)], [0, { sending: 'checking' }]);
+});
+
 test('a skipped case passes through as written', async () => {
   const skipped = { item: 'doc:c', handling: 'skipped', reason: '合成理由' };
   assert.deepEqual(await planItems(await plans({ '01.json': skipped })), [skipped]);
@@ -114,7 +135,7 @@ test('a case handed in as skipped is answered with the closing rule after the Hu
   assert.equal(result.code, 0);
   assert.deepEqual(stub.seen[0].body.params.arguments.items, [item('doc:a'), skipped], 'the skip reaches the Hub as written');
   assert.deepEqual(checkSent(stub.seen[0].body.params.arguments, RUN_ITEMS), [{ item: 'doc:a', ran: planChecks, problems: [] }]);
-  assert.match(result.out, /未完成 1（修复轮数用完 1）\n全文在 .+\n测试用例 990000000000000102 合成用例 2，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按测试用例继续编写；声明跳过不是已验证的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败归因。决定者程序。\n$/);
+  assert.match(result.out, /未完成 1（修复轮数用完 1）\n全文在 .+\n测试用例 990000000000000102 合成用例 2，还没有完成脚本编写，状态未知。原因缺资料，下一步由编写模型按测试用例继续编写；声明跳过不是已验证的不可编写结论；已有具名缺失事实出口时按出口处理，否则继续编写或补齐证据；计数只陈述已记录尝试，不证明失败原因。决定者程序。\n$/);
   const plain = await hub(said('受理'));
   assert.doesNotMatch((await run(plain.url, await plans({ '01.json': item('doc:a') }))).out, /还没有完成脚本编写/);
   await plain.close();
@@ -221,7 +242,7 @@ test('a final verification takes the same plan directory: files of items the run
   } finally { RUN_ITEMS = ['doc:a', 'doc:b']; }
 });
 
-test('invalid JSON is located by filename with explicit unknown offset, and nothing is sent', async () => {
+test('invalid JSON is located by filename, line and column, and nothing is sent', async () => {
   const good = JSON.stringify(item('doc:a'));
   const directory = await plans({ '01.json': good, '02.json': JSON.stringify(item('doc:b')).slice(0, -1) });
   const stub = await hub(said('受理'));
@@ -229,7 +250,8 @@ test('invalid JSON is located by filename with explicit unknown offset, and noth
   await stub.close();
   assert.equal(result.code, 65);
   assert.equal(stub.seen.length, 0);
-  assert.match(result.err, /02\.json 不是合法的 JSON.*具体字符位置未知.*JSON 结构.*位置：02\.json.*合法写法/);
+  assert.match(result.err, /02\.json 不是合法的 JSON：Expected .*, line 1, column \d+: .*<-- here -->.*JSON 结构.*位置：02\.json/);
+  assert.doesNotMatch(result.err, /合法写法/, 'where the text of a file is broken nothing is said of its format: an auditor\'s file and a draft have another');
   const bytes = await plans({ '01.json': Buffer.from([0x7b, 0xff, 0x7d]).toString('latin1') });
   await writeFile(join(bytes, '01.json'), Buffer.from([0x7b, 0xff, 0x7d]));
   const stub2 = await hub(said('受理'));
@@ -280,7 +302,7 @@ test('local fidelity precheck blocks missing, stale, or malformed data.fidelity 
     await stubStale.close();
     assert.equal(resStale.code, 65);
     assert.equal(stubStale.seen.length, 0);
-    assert.match(resStale.err, /不是这份计划的简报/);
+    assert.match(resStale.err, /不是这份自动化用例的简报/);
     assert.match(resStale.err, /fidelity-apply/);
 
     const badShapePlan = { ...plan, fidelity: { brief_sha256: brief.brief_sha256, steps: [], disclosure: '空步骤' } };
@@ -521,9 +543,16 @@ test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and 
   assert.equal((sentItem.slots as any).plan[0].data.bucket, PROFILE_DOC.bed);
   assert.match((sentItem.slots as any).plan[0].data.steps[0].args[0], /^widget health interval 192\.0\.2\./);
   assert.equal(JSON.parse(await readFile(join(dir, '01.json'), 'utf8')).schema, 'plan-ir@1');
+
+  // A plan that cannot be lowered: no writer is told by this tool, so it prints the line for people, with the place, and the words that are there in English alone.
+  const wrong = await run(url, await plans({ '01.json': { ...ir, address_bindings: { vip: { role: 'custom', family: 'ipv4' } } } }));
+  const [people, writer, ...rest] = wrong.err.trimEnd().split('\n');
+  assert.deepEqual([wrong.code, rest, submitted.length], [65, [], 1]);
+  assert.equal(people, '参数无效：自动化用例文件 doc:a 展开不成要提交的格式，有 1 处问题（/address_bindings/vip/literal）。请修正自动化用例文件后重试。');
+  assertEnglish(writer); assert.match(writer, /^Invalid parameters: doc:a cannot be lowered: \/address_bindings\/vip\/literal: ./);
 });
 
-test('formatFidelityForRunPack adapts fidelity markers and brief_sha256 for case-compile@3.30.33 and passes through for 3.31.0', async () => {
+test('a judgment handed in to a run of an earlier pack carries the digest that its pack makes: with the old markers before 3.31, as 3.39 wrote it, and as it is for any other', async () => {
   assert.equal(parseRunPackVersion('case-compile@3.30.33'), '3.30.33');
   assert.equal(parseRunPackVersion('case-compile@3.31.0'), '3.31.0');
   assert.equal(parseRunPackVersion(undefined), null);
@@ -612,6 +641,10 @@ test('formatFidelityForRunPack adapts fidelity markers and brief_sha256 for case
 
   const forUnknown = formatFidelityForRunPack(outboundInput, held, null, () => v2Digest);
   assert.equal(forUnknown, outboundInput);
+  for (const [release, form] of [['3.39.0', '1.3.0'], ['3.40.0', '1.4.0'], ['3.40.2', '1.4.0'], ['3.41.0', '1.5.0'], ['3.42.0', '1.6.0'], ['3.42.1', '1.6.0'], ['3.43.0', '1.7.0'], ['3.44.1', '1.7.0'], ['3.45.0', '1.7.0'], ['3.46.0', '1.8.0']] as const) {
+    const sent = (formatFidelityForRunPack(outboundInput, held, parseRunPackVersion(`case-compile@${release}`))[0]!.slots as any).plan[0].data.fidelity;
+    assert.deepEqual([sent.brief_sha256, sent.model_disclosure.status], [earlierBriefDigest(form, 'doc:a', record, plan), 'unconfirmed'], release);
+  }
 
   // End-to-end submission against run-export pack version 3.30.33 and 3.31.0.
   const brief = fidelityBrief('doc:a', record, plan)!;

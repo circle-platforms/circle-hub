@@ -20,12 +20,6 @@ export interface ScriptAudit { files: number; issues: ScriptIssue[]; reviewed: C
 
 /** Only this source fragment was reviewed; no filesystem operation is exempt as a whole. */
 export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
-  file: 'packs/workflow/case-compile/functions/batch-runs.ts',
-  operation: 'rename', call: 'rename(staged, path)',
-  snippetSha256: '37cb2f5370fd078966df0ba77b761bdf98a0de6273406784751e1510450d83c9',
-  reviewer: 'Claude', date: '2026-12-15',
-  reason: '临时文件由本方法用 wx 新建为普通文件，路径是目标文件名加进程号后缀，与目标同目录；rename 只作这一个登记文件的原子替换，失败时删除临时文件；不能创建链接，也不改名目录。',
-}, {
   file: 'packs/workflow/case-compile/functions/compile-schedule.ts',
   operation: 'rename', call: 'rename(temp, INDEX)',
   snippetSha256: '9a755ff0a714aee8ad10b40d31c000e887bc3de8a5a7a22152709add9296cc24',
@@ -38,6 +32,12 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   reviewer: 'Claude', date: '2026-11-22',
   reason: '临时文件由本方法用 wx 新建为普通文件，rename 只作同目录文件原子替换，失败时删除临时文件；不能创建链接。',
 }, {
+  file: 'packs/workflow/case-compile/functions/whole-file.ts',
+  operation: 'rename', call: 'rename(staged, path)',
+  snippetSha256: '8bcfd57e5d136dbef707801728c41c0e260bb784e9b6167439652aa18dcaa025',
+  reviewer: 'Claude', date: '2026-12-23',
+  reason: '整份替换一个普通文件：临时文件的名字是目标文件名加进程号后缀，与目标同目录；先删掉这个名字上的残留，再用 wx 新建，所以它总是本方法刚写的普通文件，不会经由别人放在那里的链接写出去；rename 只替换这一个文件，失败时删除临时文件；不能创建链接，也不改名目录。用它的是流水线的状态、检查点、写手的计划、就绪的计划和草稿、失败分析的记录、已受理的重组记录、编写简报、创建运行记录、收拢后展开的计划，以及合并状态，路径都是工作目录里编译自己建的。',
+}, {
   file: 'packs/workflow/case-compile/tools/assemble-scopes.ts',
   operation: 'rename', call: 'rename(temp, join(KEPT, name))',
   snippetSha256: '57fafea8fcb288a4c1f0e86f247f6d5e58683cfa5f902737977ef24b7dc4c19f',
@@ -46,9 +46,21 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/assemble-scopes.ts',
   operation: 'rename', call: 'rename(temp, out)',
-  snippetSha256: 'b4a456cd86623ef3dc4cbf9222239d8119721ebedf5a97de1495a5f4a20cbd5a',
-  reviewer: 'Codex', date: '2026-12-20',
-  reason: '最终交付先写入 compile-scopes/final-reads/output.tmp 的新目录并记录全部文件摘要，再将该目录改名为固定相对路径 delivery-final。已有交付先走恢复分支，不删除它，也不创建链接。',
+  snippetSha256: '0cd88d177289412e454800d1c4ec086ad205e3db93feed221e802866ea05a3a6',
+  reviewer: 'Claude', date: '2026-12-25',
+  reason: '最终交付先写入 compile-scopes/final-reads/output.tmp 的新目录并记录全部文件摘要，再将该目录改名为固定相对路径 delivery-final。已有交付先走恢复分支，不删除它，也不创建链接。2026-12-23 复核：同一函数里把没有写成的用例停下时的原话一起带进最后的 delivery.json；rename 调用本身没有变。2026-12-24 复核（决定 403）：同一函数里不再合成一份 Excel，执行通过的各份原样写入同一个临时目录，文件名固定为 case.xlsx、case-1.xlsx 等；rename 调用本身没有变。2026-12-25 复核（3.43.1）：同一函数里改了给用户看的一句话，预订没有释放时给模型的下一步另写在 next，出错时多打印一行失败的种类；rename 调用本身没有变。',
+}, {
+  file: 'packs/workflow/case-compile/tools/check-plan.ts',
+  operation: 'node:child_process.spawnSync', call: "spawnSync('python3', ['-I', '-c', PYTHON_CHECK, ...(module !== undefined && /^[A-Za-z_]\\w*$/.test(module) ? [module] : [])], { input: program, encoding: 'utf8', timeout: 10_000 })",
+  snippetSha256: 'f4a29308f2f8b1cd203694bc8af90b666bb9afe00027b085bbe4d79b4a15824a',
+  reviewer: 'Claude', date: '2026-12-23',
+  reason: '用本机的 python3 看计划里的 Python 程序能不能编译。运行的程序是写死在本文件里的两行：compile 只编译、不执行，find_spec 只查有没有同名的顶层模块，不导入它；名字里有点时 Python 会先导入点前面的包，所以只传由字母、数字和下划线组成的名字，别的名字不问。计划里的程序只从标准输入传入，脚本名只作参数；-I 不读当前目录和环境变量里的模块；不经 shell，10 秒超时；没有 python3 时当作没有问题。',
+}, {
+  file: 'packs/workflow/case-compile/tools/check-plan.ts',
+  operation: 'node:child_process.spawnSync', call: "spawnSync('python3', ['-I', '-c', PYTHON_TREE], { input: program, encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024 * 1024 })",
+  snippetSha256: 'e8027a99477f895a46f53012e37d33e8509fba839248c16def58ba85a5f44a18',
+  reviewer: 'Claude', date: '2026-12-24',
+  reason: '用本机的 python3 把计划里的 Python 程序读成语法树，好查它用到的名字在测试主机的包里有没有。运行的程序是写死在 functions/script-names.ts 里的 PYTHON_TREE：只导入 Python 自带的模块，对标准输入的文字调用 ast.parse，再输出语法树和自带类的名字；ast.parse 只解析，不编译、不执行，也不导入程序里写的模块。计划里的程序只从标准输入传入；-I 不读当前目录和环境变量里的模块；不经 shell，10 秒超时，输出最多 64 MiB；没有 python3 或输出读不懂时不检查。',
 }, {
   file: 'packs/workflow/case-compile/tools/download-run.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] })",
@@ -56,11 +68,17 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   reviewer: 'Claude', date: '2026-11-22',
   reason: '用当前 Node 在后台重跑本脚本自身（同一文件、同一参数），令牌只从标准输入传入，输出丢弃；不经 shell，不运行别的程序。',
 }, {
+  file: 'packs/workflow/case-compile/tools/download-run.ts',
+  operation: 'rename', call: 'rename(staged, input.out)',
+  snippetSha256: 'befee86eba24125a1cb28a6a2e5ce6bb6e3f33d30406bc5378c43d3fcbfa7f89',
+  reviewer: 'Claude', date: '2026-12-23',
+  reason: '下载的运行目录先在旁边的“<目录名>.part”里写齐，再整个改名成 --out。开始前查过 --out 不存在或是空的普通目录（不是链接），否则拒绝；.part 是本工具自己的名字，上次断在半路留下的先删掉再建。只改名这一个目录，不覆盖已有内容，不能创建链接。',
+}, {
   file: 'packs/workflow/case-compile/tools/open-compile.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [tool, 'hub', '--hub', hub, '--subject', subject], { stdio: ['pipe', 'pipe', 'pipe'] })",
-  snippetSha256: 'b0897f09dd15e52c260a8885909a7ff4480e5efe836d72e1aa89c5234345bac1',
-  reviewer: 'Claude', date: '2026-12-20',
-  reason: '用当前 Node 运行已装技能 mindmap-format 的 tools/read-mindmap.ts，读出整份脑图里有哪些测试用例，好把编译切成编译范围；路径由技能目录和字面的技能名、脚本名拼成，参数是子命令 hub、Hub 地址和脑图标识，不经 shell；令牌只从标准输入传入，输出只读成 JSON；这个脚本在 mindmap-format 包的清单扫描里，不运行别的程序。',
+  snippetSha256: 'aa5b27f2e063d19d246119399bf049198a88266701927793ee4cd0ce2f95e895',
+  reviewer: 'Claude', date: '2026-12-25',
+  reason: '用当前 Node 运行已装技能 mindmap-format 的 tools/read-mindmap.ts，读出整份脑图里有哪些测试用例，好把编译切成编译范围；路径由技能目录和字面的技能名、脚本名拼成，参数是子命令 hub、Hub 地址和脑图标识，不经 shell；令牌只从标准输入传入，输出只读成 JSON；这个脚本在 mindmap-format 包的清单扫描里，不运行别的程序。2026-12-25 复核（3.43.1）：脚本出错时给错误加上失败的种类；运行的程序、参数和传入的输入都没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [join(skillsRoot, skill, 'tools', tool), ...args], { stdio: ['pipe', 'pipe', 'pipe'] })",
@@ -76,33 +94,39 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: "rename(audits, join('cases', c.k, `audit-${c.attempts.write}-${Date.now()}`))",
-  snippetSha256: '1ace3c527a3b6857bdf2d5143f0fe577ad99c07200b5a7d81e2d412a711ded89',
-  reviewer: 'Codex', date: '2026-12-21',
-  reason: '把运行目录下 cases/<两位序号>/audit 改名为同一父目录下的 audit-<次数>-<毫秒>，留存上一版审计；源和目标都是流水线自己建的相对路径，不创建链接，失败即略过。2026-12-19 复核：同类函数内文案统一，并在函数开头加了清理计划目录里多余 .json 文件的调用（只删文件，不改名、不建链接）；rename 调用本身没有变。2026-12-20 复核（并入 wp/claude/fast-regression-1219）：函数末尾改由 taskFor 组装任务，任务多带一个字段 autoid；rename 调用本身没有变。2026-12-20 复核（并入 wp/claude/all-local-swarm-1220）：函数末尾多了读出写者文件字节、留存草稿绑定摘要的几行（只读文件，不改名、不建链接）；rename 调用本身没有变，源和目标仍是流水线自己建的相对路径。2026-12-21 复核：移除同一编写任务的重派及草稿预算。上轮审计仍只在本用例目录内按次数和时间改名。',
+  snippetSha256: '9261bd67ed3f7354e914af1d1f5b695e60a556fda7ba9534a6f54bc0d863a552',
+  reviewer: 'Claude', date: '2026-12-23',
+  reason: '把运行目录下 cases/<两位序号>/audit 改名为同一父目录下的 audit-<次数>-<毫秒>，留存上一版审计；源和目标都是流水线自己建的相对路径，不创建链接，失败即略过。2026-12-19 复核：同类函数内文案统一，并在函数开头加了清理计划目录里多余 .json 文件的调用（只删文件，不改名、不建链接）；rename 调用本身没有变。2026-12-20 复核（并入 wp/claude/fast-regression-1219）：函数末尾改由 taskFor 组装任务，任务多带一个字段 autoid；rename 调用本身没有变。2026-12-20 复核（并入 wp/claude/all-local-swarm-1220）：函数末尾多了读出写者文件字节、留存草稿绑定摘要的几行（只读文件，不改名、不建链接）；rename 调用本身没有变，源和目标仍是流水线自己建的相对路径。2026-12-21 复核：移除同一编写任务的重派及草稿预算。上轮审计仍只在本用例目录内按次数和时间改名。2026-12-23 复核：这一步从 dispatchWrite 里挪成单独的函数 setAuditAside，只剩判断目录在不在和改名两行；rename 调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(file, archive)',
   snippetSha256: '4a81c3a1ee0723abb80938d72c861cc909aec17ffd53341aa520c8deadaf1644',
-  reviewer: 'Codex', date: '2026-12-21',
+  reviewer: 'Codex', date: '2026-12-24',
   reason: '核实后到的回执前，保留该序号原有的编写简报和重组记录。两个路径都先检查工作目录边界、数字序号、符号链接与文件类型。只移动独立的普通文件，归档名在原文件名后追加固定文字和时间，留在同一目录。归档名已存在时停止。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
-  operation: 'rename', call: 'rename(join(audits, name), kept(name))',
-  snippetSha256: '78f6b8d81811602fe1fd12afe3c0ca890f246cc77dfd122c6c2dd8bd1d58b0ad',
-  reviewer: 'Codex', date: '2026-12-21',
-  reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。2026-12-19 复核（合并决定 264 与术语统一）：盲审由当场派出改为等空位再派，仅同类函数内文案统一，调用本身没有变。2026-12-20 复核（并入术语整改）：同一函数里给用户看的停下原因与给写手看的重试说明分成两份，门禁的失败按结构化的错误码判断，调用本身没有变。2026-12-21 复核：审计拒绝后不再派发原任务。独立审计前仍只对该审计目录列出的待复核文件更换固定后缀。',
+  operation: 'rename', call: "rename(join(audits, name), join(audits, name.replace(/\\.verdict\\.json$/, '.first-audit.json')))",
+  snippetSha256: '1eb7f6c5d1a89be46fbf7148de48560631fabe70029035757baa8dd7544c3afe',
+  reviewer: 'Claude', date: '2026-12-26',
+  reason: '再请一位审核之前，把第一位审核交回的 *.verdict.json 改名为 *.first-audit.json 留存。名字只来自对这条用例审核目录（cases/<两位序号>/audit）的 readdir，并且以 .verdict.json 结尾；目标只换成这个固定后缀，仍在同一目录，不出目录，不创建链接，也不会覆盖计划或简报。2026-12-24 复核（两位审核都不放行才退回之后）：第一位审核不放行时也先这样改名留存，再请第二位；前一份结果不能用、后一位又不放行时，同名的旧 *.first-audit.json 会被后一份换掉。同日复核（矩阵 421）：同一函数里先把审核的结论写进状态文件，再挪开审核目录；审核目录不在时按没有文件处理。rename 调用本身没有变。同日再次复核（并入只找反例的审核）：同一函数里改了给编写模型的一句说明和给人看的一句记录，rename 调用本身没有变。2026-12-24 复核（写手任务书改正）：同一函数里只改了交给编写模型的说明，先写审核的意见；rename 调用本身没有变。2026-12-24 复核（换包后先重新审核被退回的计划）：同一函数里，审核有了结论就删掉状态里以前版本的审核查出的内容（audit_before）；rename 调用本身没有变。同日复核（用词按决定 262b 统一）：只改了同一函数里给用户看的几句话，调用本身没有变。同日再次复核（审核意见里的编号换算成草稿里的步骤）：同一函数里换算编号时多传了编译状态，rename 调用本身没有变。同日复核（换用例重组包以后沿用审核）：函数末尾把放行的计划写进 ready 的几行移进了 setReady，rename 调用本身没有变。2026-12-24 复核（通过以后又被审核退回的自动化用例）：同一函数里，审核有了结论时改由 judgedAnew 更新状态里以前查出的内容（audit_before、refused_pass）；rename 调用本身没有变。2026-12-25 复核（3.43.1）：同一函数里改了给用户看的几句记录，rename 调用本身没有变。2026-12-26 复核（3.47.0，编译不再用 Plumb 和 Jev）：同一函数里删掉了 Jev 的判断拿不准时先改名留存、再请审核的一段，那一处改名连同它的登记一起去掉；换算审核意见里编号的 numbersIn 改为总是调用，它只读草稿，没有草稿时返回空；这一处 rename 调用本身没有变，名字仍只来自同一个审核目录。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
-  operation: 'rename', call: 'rename(temporary, path)',
-  snippetSha256: '5b381a45e52fa260c191fef328eb46c5da4c425da14314d07a6f4ce7a6e0b533',
-  reviewer: 'Claude', date: '2026-11-22',
-  reason: '状态文件原子替换：同目录的临时文件刚由本方法写入，rename 只替换目标文件，不能创建链接。',
+  operation: 'rename', call: 'rename(dir, join(round, `${BOOKING_PREFIX}${n}`, basename(dir)))',
+  snippetSha256: '7d2c3ba14712772bf6eed82afb7d8d857e1000bee1f7b02c5dd8305dcda1c699',
+  reviewer: 'Claude', date: '2026-12-25',
+  reason: '一轮换用新的预订时，把合并好而没有执行的 merge-* 目录和它们的 returns-* 目录挪进同一轮的 booking-<序号> 留存。源只来自对这一轮自己目录的 readdir，名字要整个对上固定前缀加数字（可带 -b 加数字）；目标是刚新建的、序号最小的空目录，名字不变。都在工作目录里，不创建链接，不覆盖已有文件。中途停下时，下次启动挪进下一个序号。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(name, join(into, name))',
-  snippetSha256: 'bca98ce86f0c82aa5a3b9c880e615b969d67d6446cc68cda7bdbec0e7352645c',
-  reviewer: 'Codex', date: '2026-12-21',
-  reason: '决定 232 的 set-aside：把工作目录里一份编译自己的文件和目录（开运行记录、状态、检查点、两份下载的运行和按名字、按前缀列出的目录）挪进同一目录下新建的 previous-compile-<n>；名字先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，不删除、不覆盖。2026-12-15 复核（决定 252）：清单多了开运行记录旁各批运行的登记文件和各批的重组记录提交目录，都进同一份规整和拒绝，调用本身没有变。2026-12-20 复核（并入 wp/claude/fin-p-1220）：清单多了 compile-scopes（分成编译范围的编译把第二个起各范围的文件放在这个目录里，目录存在时整个挪进去），名字照旧先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，调用本身没有变。2026-12-20 复核：编译范围索引经 validateSchedule 检查，首个范围的交付目录只能是工作目录下的 delivery-N；该目录与固定名称 delivery-final 一并挪入归档，保留索引的相对路径；其他交付目录照旧留在原处。新增目录通过原有规整和拒绝，仍不创建链接或覆盖文件。决定 382 的两份重派记录和一次性令牌登记目录均使用固定名称，一并归档。2026-12-21 复核：旧代理记录只按原固定文件名归档。移动前仍检查规范化后的相对路径，目标仍在新建的归档目录下。',
+  snippetSha256: '3fe110a6a095fbad0a24672dce3fdc6646113660c358908b2fd442a8f1eba5d4',
+  reviewer: 'Claude', date: '2026-12-25',
+  reason: '决定 232 的 set-aside：把工作目录里一份编译自己的文件和目录（开运行记录、状态、检查点、两份下载的运行和按名字、按前缀列出的目录）挪进同一目录下新建的 previous-compile-<n>；名字先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，不删除、不覆盖。2026-12-15 复核（决定 252）：清单多了开运行记录旁各批运行的登记文件和各批的重组记录提交目录，都进同一份规整和拒绝，调用本身没有变。2026-12-20 复核（并入 wp/claude/fin-p-1220）：清单多了 compile-scopes（分成编译范围的编译把第二个起各范围的文件放在这个目录里，目录存在时整个挪进去），名字照旧先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，调用本身没有变。2026-12-20 复核：编译范围索引经 validateSchedule 检查，首个范围的交付目录只能是工作目录下的 delivery-N；该目录与固定名称 delivery-final 一并挪入归档，保留索引的相对路径；其他交付目录照旧留在原处。新增目录通过原有规整和拒绝，仍不创建链接或覆盖文件。决定 382 的两份重派记录和一次性令牌登记目录均使用固定名称，一并归档。2026-12-21 复核：旧代理记录只按原固定文件名归档。移动前仍检查规范化后的相对路径，目标仍在新建的归档目录下。2026-12-23 复核：换过用例重组运行的编译，重组记录目录取最早那一份（recompose_history 第一项），后来各份在 renew-<n> 里随轮次目录一起挪；名字照旧先规整，绝对路径和以 .. 开头的拒绝，调用本身没有变。2026-12-25 复核（3.43.1）：清单多了记着每次为什么停下的 compile-stops.jsonl，和状态文件在同一个目录里，走同一份规整和拒绝，调用本身没有变。',
+}, {
+  file: 'packs/workflow/recompose/tools/download-run.ts',
+  operation: 'rename', call: 'rename(staged, args.out)',
+  snippetSha256: 'a2aa0f82c291c909d4becc2743a7cbca15bc4e774e43c3f2e16889bf4eda5b8c',
+  reviewer: 'Claude', date: '2026-12-23',
+  reason: '与 case-compile 的 download-run.ts 同样的做法：下载的运行目录先在“<目录名>.part”里写齐，再整个改名成 --out。开始前查过 --out 不存在或是空的普通目录（不是链接），否则拒绝；.part 是本工具自己的名字，上次断在半路留下的先删掉再建。只改名这一个目录，不覆盖已有内容，不能创建链接。2026-12-23 复核（并入文字分支之后）：同一函数里 --run 不合法时的说明改为给人看的中文、另带给模型的英文；rename 调用本身没有变。',
 }, {
   file: 'packs/workflow/knowledge-contribution/tools/jev/lib/local.ts',
   operation: 'rename', call: 'rename(temp,file)',

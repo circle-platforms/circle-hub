@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { eventOf } from './journal.ts';
 import { observationLockFree, setup } from './testing/context.ts';
 
 async function worker(c: Awaited<ReturnType<typeof setup>>) {
@@ -120,4 +121,56 @@ test('R15 terminal hangup during the one submission does not cancel it',{timeout
   const c=await setup({onSubmit:async()=>{child!.kill('SIGHUP');await new Promise(resolve=>setTimeout(resolve,30));}});t.after(()=>c.close());
   const w=await worker(c);child=w.child;t.after(()=>child?.kill('SIGKILL'));child.send('go');
   const exit=await w.exited;assert.equal(exit.code,0);assert.equal(exit.signal,null);assert.equal(c.calls.filter(n=>n==='send_blob').length,1);
+});
+
+/** What the journal of a job says of the lease under which its run stood, on the result that was kept. */
+const integrityOf = async (c: Awaited<ReturnType<typeof setup>>, job: string) => {
+  const kept = eventOf(await c.service.journal.events(job), 'result')?.body.detail.execution_integrity as { continuity: boolean; lease_interrupted: boolean } | undefined;
+  return kept && { continuity: kept.continuity, lease_interrupted: kept.lease_interrupted };
+};
+
+test('the first read of a result waits as long as its call declares, however short the time is in which an unfinished report is asked for again', async t => {
+  const c = await setup({ delay: { read_blob: 300 }, reportWindowMs: 40 }); t.after(() => c.close());
+  const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(state.outcome, 'effective'); assert.equal(state.frozen, false);
+  assert.deepEqual(await integrityOf(c, state.job), { continuity: true, lease_interrupted: false });
+  assert.equal(c.calls.filter(n => n === 'read_blob').length, 1);
+});
+
+test('a result that nobody could read after the run had ended is read later, when it is resumed or when the frozen job is reconciled, and the lease of the run counts as held', async t => {
+  for (const frozen of [false, true]) {
+    const delay = { read_blob: 1200 }, c = await setup({ delay, callTimeouts: { result: 300 } }); t.after(() => c.close());
+    let state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+    for (let more = 0; more < (frozen ? 2 : 1); more++) state = await c.service.resume(c.admin, state.job);
+    assert.equal(state.frozen, frozen); assert.equal(await integrityOf(c, state.job), undefined);
+    assert.ok((await c.service.journal.events(state.job)).some(e => e.body.detail.lease_interrupted === true));
+    delay.read_blob = 0;
+    state = frozen ? await c.service.dispose(c.admin, state.job, { choice: 'reconcile', remote_id: 'synthetic-remote' }) : await c.service.resume(c.admin, state.job);
+    assert.equal(state.outcome, 'effective'); assert.equal(state.frozen, false);
+    assert.deepEqual(await integrityOf(c, state.job), { continuity: true, lease_interrupted: false });
+    assert.equal(c.calls.filter(n => n === 'send_blob').length, 1);
+  }
+});
+
+test('a lease that the target refuses to extend while the result is read for the first time counts as broken, as it may have been lost before the end', async t => {
+  let ended = false;
+  const c = await setup({ delay: { read_blob: 2500 }, ttl: 1800, alter: (name, value) => {
+    if (name === 'inspect_blob' && value.state === 'ended') ended = true;
+    return name === 'touch_slot' && ended ? { ...value, ok: false } : value;
+  } }); t.after(() => c.close());
+  const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(state.outcome, 'effective');
+  const events = await c.service.journal.events(state.job), at = (test: (detail: Record<string, unknown>) => boolean) => events.findIndex(e => test(e.body.detail));
+  assert.ok(at(d => d.phase === 'terminal') < at(d => d.lease_interrupted === true), 'the refusal came in after the end');
+  assert.deepEqual(await integrityOf(c, state.job), { continuity: false, lease_interrupted: true });
+});
+
+test('a lease that broke while the run was still on the devices is not made good by a result that is read later', async t => {
+  const delay = { inspect_blob: 1200 }, c = await setup({ delay, callTimeouts: { status: 300 } }); t.after(() => c.close());
+  let state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(state.frozen, false); assert.equal(await integrityOf(c, state.job), undefined);
+  delay.inspect_blob = 0;
+  state = await c.service.resume(c.admin, state.job);
+  assert.equal(state.outcome, 'effective');
+  assert.deepEqual(await integrityOf(c, state.job), { continuity: false, lease_interrupted: true });
 });

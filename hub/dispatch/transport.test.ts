@@ -4,6 +4,7 @@ import { InvocationDefinitionError, RpcClient } from './transport.ts';
 import { ExecutorDefinition } from './definition.ts';
 import { definition } from './testing/definition.ts';
 import { startEndpoint } from './testing/server.ts';
+import { assertLinearGrowth } from '../testing/growth.ts';
 
 test('a standalone service reading cannot use a write tool, lose its lease or carry job bytes', async t => {
   const entry = definition('http://127.0.0.1:1');
@@ -87,6 +88,18 @@ test('JSON-escaped and nested escaped key echoes are redacted before source stor
   const client = new RpcClient(ExecutorDefinition.parse(definition(endpoint.endpoint)), 'synthetic-secret', 'synthetic-job', async bytes => { assert.ok(!new TextDecoder().decode(bytes).includes('synthetic-secret')); return 'src:' + 'a'.repeat(64); });
   await client.connect(); const result = await client.call('precheck', {});
   assert.equal((result.value as any).debug, '[已隐藏]'); assert.equal(JSON.parse(String((result.value as any).nested)).debug, '[已隐藏]');
+});
+
+test('an answer that was cut inside a string is masked up to its end, in time that grows with its length alone', () => {
+  const secret = 'synthetic-secret', client = new RpcClient(ExecutorDefinition.parse(definition('http://127.0.0.1:1')), secret, 'synthetic-job', async () => 'src:' + 'a'.repeat(64));
+  // What a target answers: the reply holds a text, the text is JSON again, and its logs are full of quotation marks.
+  const answer = (lines: number): string => JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify({ rows: Array.from({ length: lines }, (_, k) => ({ id: k, log: `{"line": ${k}, "said": "synthetic \\"words\\""}\n` })) }) }] } });
+  const whole = answer(40), spelled = [...secret].map(c => String.fromCharCode(92) + 'u' + c.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+  assert.equal(client.redact(whole), whole);
+  for (let cut = whole.length - 60; cut < whole.length; cut++) assert.equal(client.redact(whole.slice(0, cut)), whole.slice(0, cut), 'nothing changes where there is nothing to mask');
+  const said = JSON.stringify({ text: JSON.stringify({ log: secret + ' and more' }) }).replaceAll(secret, spelled);
+  for (const text of [said, said.slice(0, -4), said.slice(0, said.indexOf(' and more') + 3)]) assert.ok(!client.redact(text).includes(spelled) && client.redact(text).includes('[已隐藏]'), text);
+  assertLinearGrowth('a cut answer', (lines) => answer(lines).slice(0, -40), (text) => client.redact(text), { small: 2000 });
 });
 
 test('a storage refusal takes precedence over interpreting an invalid remote reply', async t => {

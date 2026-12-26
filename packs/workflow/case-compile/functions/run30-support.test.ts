@@ -10,7 +10,7 @@ test('declared skip and frozen exclusion share stage eligibility without a claim
   assert.equal(planStateOf({item:'x',handling:'skipped'}).process,false);
   assert.equal(planStateOf({item:'x',handling:'handled'},new Set(['x'])).process,false);
   assert.equal(planStateOf({item:'x',handling:'handled'}).process,true);
-  assert.match(planStateOf({item:'x',handling:'skipped'}).reason!,/尚未因此核验为真/);
+  assert.match(planStateOf({item:'x',handling:'skipped'}).reason!,/理由没有经过检查/);
 });
 test('source names are derived from explicit slot and media type',()=>{
   assert.equal(sourceFileName('contract','application/json'),'contract.json');assert.equal(sourceFileName('subject','text/plain',1),'subject.2.txt');assert.throws(()=>sourceFileName('../escape','application/json'));

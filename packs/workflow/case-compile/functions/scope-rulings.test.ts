@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { extractScopeUserRulings } from './scope.ts';
+import { deviceDefectRulings, extractScopeUserRulings } from './scope.ts';
 import { buildCompileBrief, withScopeUserRulings, validateCompileBrief } from './authoring-brief.ts';
 
 test('scope rulings bind exact declared headings and preserve the recorded wording', () => {
@@ -28,12 +28,12 @@ test('scope headings are declared syntax, never global keywords, ID substrings o
   const text = '## 全局其他文字\n使用者决定：不属于全局声明\n## Global extra\nUser decision: not global\n## 用例 case-ab\n使用者决定：不属于case-a\n## Case case-ab\nUser decision: not case-a\n## case-a（显示标题）\n```text\n使用者决定：这是引用\n用户决定：这是引用\nUser decision: fenced quote\n```\n使用者决定：这是明确记录\n### 未声明的标题\n使用者决定：没有明确归属\n';
   assert.deepEqual(extractScopeUserRulings(text, new Set(['case-a']), 'case-a'), [{ target: 'case-a', ruling: '使用者决定：这是明确记录' }]);
 });
-test('scope rulings accept both English and Chinese declared headings and all three ruling prefixes', () => {
+test('scope rulings accept both English and Chinese declared headings, all three ruling prefixes and a colon of either width', () => {
   const text = [
     '# Scope',
     '## Global',
     'User decision: use ipv4 only',
-    '- 用户决定：跳过对端重启',
+    '- 用户决定:跳过对端重启',
     '## Case case-a (display)',
     '- User decision: keep default port',
     '使用者决定：保留原超时',
@@ -49,4 +49,26 @@ test('scope rulings accept both English and Chinese declared headings and all th
     { target: 'case-a', ruling: '使用者决定：保留原超时' },
     { target: 'case-a', ruling: '用户决定：使用测试端口' },
   ]);
+});
+test('a ruling that a failure is a defect of the device has a registered form, holds for the case it stands under and is no order to a writer', () => {
+  const text = [
+    '## Global',
+    'User decision (device defect): every failure of this mind map',
+    '## Case case-a',
+    'User decision (device defect): the device answers with the old value  ',
+    '- 用户决定（设备缺陷）：按 A 处理，整理原文报研发',
+    '使用者决定(设备缺陷):旧写法',
+    '用户决定（设备缺陷）：',
+    'the analysis says: device defect',
+    'User decision: keep default port',
+    '```',
+    '用户决定（设备缺陷）：引用的例子',
+    '```',
+    '## 用例 case-b（显示标题）',
+    '用户决定（设备缺陷）：另一条',
+  ].join('\n');
+  assert.deepEqual(deviceDefectRulings(text, new Set(['case-a', 'item-a'])), ['the device answers with the old value', '按 A 处理，整理原文报研发', '旧写法']);
+  assert.deepEqual(deviceDefectRulings(text, new Set(['case-b'])), ['另一条']);
+  assert.deepEqual(deviceDefectRulings(text, new Set(['case-c'])), [], 'what is said of the whole mind map rules on no case');
+  assert.deepEqual(extractScopeUserRulings(text, new Set(['case-a']), 'case-a'), [{ target: 'case-a', ruling: 'User decision: keep default port' }]);
 });

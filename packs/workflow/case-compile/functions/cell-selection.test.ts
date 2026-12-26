@@ -144,7 +144,8 @@ test('selection format belongs to the declared closed set',()=>{
 test('selection arguments reject formatter braces outside the first input position',()=>{
  for(const mutate of [(block:Record<string,any>)=>{block.select.where[0].value='{field}';},(block:Record<string,any>)=>{block.table.separator='}';},(block:Record<string,any>)=>{block.table.separator='{separator}';}]){const data=cellPlan();mutate(data.blocks[1]);assert.equal(readSlots(data).ok,false);}
  const literal=recipe();literal.slots.blocks[1].select.where[0].value='{{field}}';assert.ok(checkContractShape(literal.subject(literal.slots)).every(outcome=>outcome.verdict==='pass'));
- const input=recipe();input.slots.blocks[1].select.where[0].value=`a,'quoted',"value"`;assert.ok(checkContractShape(input.subject(input.slots)).some(outcome=>outcome.verdict==='fail'&&outcome.code==='case-compile.param_value'));
+ const quoted=recipe();quoted.slots.blocks[1].select.where[0].value=`a,'quoted',"value"`;assert.ok(checkContractShape(quoted.subject(quoted.slots)).every(outcome=>outcome.verdict==='pass'),'the runner reads it back in one pair of quotes');
+ const input=recipe();input.slots.blocks[1].select.where[0].value=`a"b'c`;assert.ok(checkContractShape(input.subject(input.slots)).some(outcome=>outcome.verdict==='fail'));
 });
 test('literal JSON without an input keeps its existing G representation',()=>{
  const input=recipe(),step={object:'device0',method:'command',args:['{"field":"value"}'],keywords:{}};

@@ -23,10 +23,12 @@ function peer(planned: string, authored: string, replacements: Array<{ case: str
   return value;
 }
 
+const MASK = [255, 255, 255, 0].join('.'), HOST_MASK = [255, 255, 255, 255].join('.');
+
 test('an off-environment address the author wrote is kept and disclosed; the same address made up by the plan is refused', () => {
   const rows = checkAddresses(peer(OFF, OFF));
   assert.equal(rows[0]?.verdict, 'pass', JSON.stringify(rows));
-  assert.match(rows[0]!.statement, new RegExp(`作者在步骤或预期结果里写的 1 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写入披露），测试执行时可能连不通：${OFF.replaceAll('.', '\\.')}`));
+  assert.match(rows[0]!.statement, new RegExp(`作者在步骤或预期结果里写的 1 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒自动化用例自己编的地址，作者写的写入披露），测试执行时可能连不通：${OFF.replaceAll('.', '\\.')}`));
   const refused = checkAddresses(peer(OFF, '203.0.113.9'));
   assert.ok(refused.some((row) => row.code === 'case-compile.address_off_bed' && /也不是作者在步骤或预期结果里写的地址/.test(row.statement)), JSON.stringify(refused));
 });
@@ -47,21 +49,22 @@ test('an address the author wrote in a string parameter or in a sentence is the 
     assert.ok(said(OFF, text).some((row) => row.code === 'case-compile.address_off_bed'), text);
   }
   // By value, never by spelling; an address is read whole.
-  const key = (text: string) => [...writtenAddresses([text])];
+  const key = (text: string) => [...writtenAddresses([text]).keys()];
   assert.deepEqual(key('"2001:DB8:1::116/128" 6'), key('2001:db8:1:0::116'));
   assert.equal(key('2001:db8::192.0.2.4').length, 1);
   assert.notDeepEqual(key('2001:db8::192.0.2.4'), key('2001:db8::1'));
   assert.deepEqual([key('a2001:db8:1::116x'), key('不是地址'), key('版本 1.2.3'), key('deed face')], [[], [], [], []]);
-  // What a replacement may replace is unchanged: an address the author only names in a sentence is not a source.
-  const replaced = said(ON, `应答里带 ${OFF}`, [{ case: OFF, bed: ON }]);
-  assert.ok(replaced.some((row) => row.code === 'case-compile.replacement_invalid'), JSON.stringify(replaced));
+  // The task of the writer asks for the name of every address of the author that one of the environment takes the place of, in a command or in a sentence, for the audit reads an exchange without a word as a changed
+  // value. Four plans of one compile were refused for having done so with the address of a client that only a sentence names.
+  const replaced = said(ON, `客户端使用${OFF}请求`, [{ case: OFF, bed: ON }]);
+  assert.ok(!replaced.some((row) => row.code === 'case-compile.replacement_invalid'), JSON.stringify(replaced));
 });
 
 test('a replacement may replace an address of the author’s commands, and is refused, not left unknown, for any other source', () => {
   const ok = checkAddresses(peer(ON, OFF, [{ case: OFF, bed: ON }]));
   assert.ok(!ok.some((row) => row.code === 'case-compile.replacement_invalid' || row.verdict === 'inconc'), JSON.stringify(ok));
   const rows = checkAddresses(peer(ON, OFF, [{ case: '203.0.113.9', bed: ON }]));
-  assert.ok(rows.some((row) => row.verdict === 'fail' && row.code === 'case-compile.replacement_invalid' && /替换的来源 203\.0\.113\.9 不是作者命令里的地址/.test(row.statement)), JSON.stringify(rows));
+  assert.ok(rows.some((row) => row.verdict === 'fail' && row.code === 'case-compile.replacement_invalid' && /替换的来源 203\.0\.113\.9 不是作者写过的地址/.test(row.statement)), JSON.stringify(rows));
   assert.ok(!rows.some((row) => row.verdict === 'inconc'), 'a plan error, not a missing maintainer fact');
 });
 
@@ -88,4 +91,24 @@ test('an inverse with several valid leading-parameter counts accepts the cleanup
   }
   const wrong = checkCommandsKnown(ambiguous(['demo gate set g1 5', cleanup('no demo gate set g2')]));
   assert.ok(wrong.some((row) => row.verdict === 'fail' && /在逆序位置的清理应是下面之一：no demo gate set g1；no demo gate set g1 5/.test(row.statement)), JSON.stringify(wrong));
+});
+
+// Six cases of the compile of 2026-12-22 lost the route back to the client because its destination, a network, is no device's address.
+test('the destination of a route is a network: one that covers a segment of the environment stands, one that does not is refused', () => {
+  const route = (network: string, mask: string, gateway: string) => {
+    const value = fixture([`show demo route ${network} ${mask} ${gateway}`]);
+    const catalog = value.subject.command_catalog as { root: string; entries: Array<Record<string, unknown>> };
+    const at = `src:${catalog.root}/xml@1/x/commands/route[1]/arguments`;
+    const param = (name: string, type: string, n: number) => ({ name, type, native_type: { name: type.toUpperCase(), declaration: `${at}/arg[${n}]`, grammar: 'famx-command-tree@1' } });
+    catalog.entries.push({ words: ['show', 'demo', 'route'], reference: `tree:${catalog.root}/commands/show/demo/route`, signatures: [{ id: '1', reference: at, params: [param('network', 'ipv4', 1), param('mask', 'string', 2), param('gateway', 'ipv4', 3)] }] });
+    (value.subject as unknown as Record<string, unknown>).case_texts = [];
+    return checkAddresses(value).filter((row) => row.code === 'case-compile.address_off_bed').map((row) => row.pointer);
+  };
+  const net = ON.replace(/\d+$/, '0');
+  assert.deepEqual(route(net, MASK, ON), []);
+  assert.deepEqual(route(net, '24', ON), []);
+  assert.equal(route('198.51.100.0', MASK, ON).length, 1, 'a network no device is on');
+  assert.equal(route(net, MASK, OFF).length, 1, 'the gateway is still a device address');
+  assert.equal(route(OFF, HOST_MASK, ON).length, 1, 'a host route names one address');
+  assert.equal(route(ON.replace(/\d+$/, '77'), MASK, ON).length, 1, 'host bits set: an address, not a network');
 });

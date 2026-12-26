@@ -1,6 +1,6 @@
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { BRIEF_SCHEMA, FidelityCallError, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, formatFidelityCallError, isFidelityBrief, isRecord } from '../functions/modules/fidelity-audit/index.ts';
+import { BRIEF_SCHEMA, briefText, FidelityCallError, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, formatFidelityCallError, isFidelityBrief, isRecord, problemsForModel } from '../functions/modules/fidelity-audit/index.ts';
 
 const USAGE = "Usage: node '<skill_dir>/tools/fidelity-audit.ts' brief --original <case_json> --plan <plan_json> [--item <item_id>] --out <brief_json> | check --file <verdict_json> --brief <brief_json>";
 const EXIT_OF = { permission_denied: 77, not_found: 66, occupied: 75, invalid_parameters: 64, temporarily_unavailable: 1 } as const;
@@ -26,12 +26,12 @@ async function readJson(pathArg: string | undefined, name: string, cwd: string):
   catch { throw new FidelityCallError('invalid_parameters', `--${name} (${pathArg}) is not valid UTF-8 JSON`, 'Fix the JSON syntax and retry'); }
 }
 
-async function writeNewOut(pathArg: string | undefined, cwd: string, payload: unknown): Promise<void> {
+async function writeNewOut(pathArg: string | undefined, cwd: string, content: string): Promise<void> {
   if (!pathArg) throw new FidelityCallError('invalid_parameters', 'Missing required option --out', USAGE);
   const base = await realpath(cwd), full = resolve(base, pathArg);
   if (isAbsolute(pathArg) || relative(base, full).startsWith('..')) throw new FidelityCallError('permission_denied', '--out must be a relative path inside the current working directory', 'Pass a relative path inside the working directory for --out');
   await mkdir(dirname(full), { recursive: true, mode: 0o700 });
-  try { await writeFile(full, JSON.stringify(payload, null, 2) + '\n', { flag: 'wx', mode: 0o600 }); }
+  try { await writeFile(full, content, { flag: 'wx', mode: 0o600 }); }
   catch (e) { throw new FidelityCallError((e as NodeJS.ErrnoException)?.code === 'EEXIST' ? 'occupied' : 'temporarily_unavailable', `Failed to write ${pathArg}`, 'Choose a new path that does not already exist for --out and retry'); }
 }
 
@@ -44,7 +44,7 @@ export async function runFidelityAuditCli(argv: readonly string[], io: { cwd?: s
       const original = await readJson(flags.original, 'original', cwd), plan = await readJson(flags.plan, 'plan', cwd);
       const brief = fidelityBrief(flags.item?.trim() || (isRecord(original) && typeof original.item === 'string' && original.item) || 'case-1', original, plan);
       if (!brief) throw new FidelityCallError('invalid_parameters', 'Test case has no executable test steps (atoms or author_steps)', 'Provide at least one test step in --original and retry');
-      await writeNewOut(flags.out, cwd, brief);
+      await writeNewOut(flags.out, cwd, briefText(brief));
       out(JSON.stringify({ ok: true, item: brief.item, brief_sha256: brief.brief_sha256, author_steps: brief.author_steps.length, out: flags.out }) + '\n');
       return 0;
     }
@@ -53,7 +53,7 @@ export async function runFidelityAuditCli(argv: readonly string[], io: { cwd?: s
     const checked = isRecord(verdict) && 'brief_sha256' in verdict ? fidelityProblems(brief, verdict) : fidelityJudgmentProblems(brief, verdict);
     const ok = !checked.problems.some((p) => p.code === 'fidelity_shape' || p.code === 'fidelity_stale');
     const count = (v: string) => checked.rows.filter((r) => r.verdict === v).length;
-    out(JSON.stringify({ ok, valid: ok, brief_sha256: brief.brief_sha256, problems: checked.problems, rows: checked.rows, preserved: count('preserved'), changed: count('changed'), unrealized: count('unrealized') }) + '\n');
+    out(JSON.stringify({ ok, valid: ok, brief_sha256: brief.brief_sha256, problems: problemsForModel(checked.problems), rows: checked.rows, preserved: count('preserved'), changed: count('changed'), unrealized: count('unrealized') }) + '\n');
     return ok ? 0 : 1;
   } catch (error) {
     if (error instanceof FidelityCallError) { err(error.message + '\n'); return EXIT_OF[error.category]; }

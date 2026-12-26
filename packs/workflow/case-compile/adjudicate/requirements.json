@@ -3,7 +3,7 @@
   "requirements": [
     {
       "key": "decision",
-      "name": "重组分歧裁定",
+      "name": "重组分歧复核",
       "description": "结构与来源凭证由程序检查，语义结论由带逐字引文的独立模型判断",
       "target": "item",
       "required": true,

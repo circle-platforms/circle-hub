@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { authorRewritesOf, deliveryReport, rewriteCounts, unsuccessfulReport, type CaseOutcome, type ReportInput } from './delivery.ts';
+import { authorRewritesOf, deliveryReport, loginsOfEnvironment, toReview, type CaseOutcome, type ReportInput } from './delivery.ts';
 import { replyText } from '../tools/assemble-delivery.ts';
 
 // A recomposition record in the shape the Hub binds to a plan run (recompose-record@2), with synthetic words: a step completed with its
@@ -31,23 +31,23 @@ test('of the steps a recomposition adapted, only one whose value or wording was 
   assert.deepEqual(authorRewritesOf(record(bare)), [{ original: ORIGINAL, rewritten: '', reason: REASON }]);
 });
 
-test('a generated case with a rewritten step shows the author\'s sentence, the rewritten step and the reason in the report, and the reply counts it', () => {
-  const rewrites = { a: authorRewritesOf(record()) };
-  const report = deliveryReport(input({ rewrites }));
-  for (const fact of [ORIGINAL, REWRITTEN, REASON]) assert.ok(report.includes(fact), fact + '\n' + report);
-  assert.doesNotMatch(report, /tree:[a-f0-9]{64}/, 'the reference the model wrote into its reason is not shown to the user');
-  assert.deepEqual(rewriteCounts(input({ rewrites })), { cases: 1, steps: 1 });
-  const reply = replyText('/out', ['case.xlsx'], [delivered], input({ rewrites }));
-  assert.ok(reply.split('\n').some((line) => line.includes('改写') && line.includes('1 条') && line.includes('1 处')), reply);
-  // Nothing is said where no step was rewritten.
-  assert.equal(deliveryReport(input({ rewrites: {} })), deliveryReport(input()));
-  assert.ok(!deliveryReport(input()).includes('改写') && !replyText('/out', ['case.xlsx'], [delivered], input()).includes('改写'));
+test('passed cases with a step that is not as the author wrote it are counted once, whatever was changed in them, and one that did not pass is not counted', () => {
+  const rewrites = { a: authorRewritesOf(record()) }, line = '- 1 条通过的用例，步骤和作者写的不完全一样：模型改了写法或取值，或者换成了测试环境的地址和账号。';
+  for (const changed of [{ rewrites }, { replacements: { a: [{ case: '192.0.2.8', bed: '198.51.100.7' }] } }, { logins: { a: ['amy'] } }, { rewrites, logins: { a: ['amy'] } }]) {
+    const report = deliveryReport(input(changed));
+    assert.ok(report.split('\n').includes(line), report);
+    for (const detail of [ORIGINAL, REWRITTEN, REASON, 'amy', '198.51.100.7']) assert.ok(!report.includes(detail), 'the steps and the reasons stand in delivery.json');
+    assert.ok(replyText('/out', ['case.xlsx'], [delivered], input(changed)).includes('通过的用例里有 1 条请您复核'));
+  }
+  const failed: CaseOutcome = { autoid: 'a', status: 'failed', history: [{ ordinal: 1, run: 'first', job: 'first', verdict: 'fail' }] };
+  assert.deepEqual([toReview(input({ rewrites: {} })).all, toReview(input({ rewrites, assembly: { cases: [failed], totals: { cases: 1 } } as never })).all], [[], []]);
 });
 
-test('a case that failed on the devices lists its rewritten steps in both reports, so the failure is not read as a failure of the sentence the author wrote', () => {
-  const failed: CaseOutcome = { autoid: 'a', status: 'failed', history: [{ ordinal: 1, run: 'first', job: 'first', verdict: 'fail' }] };
-  const rewrites = { a: [...authorRewritesOf(record()), { original: '另一句合成原句', rewritten: '', reason: '合成理由' }] };
-  const shared = input({ assembly: { cases: [failed], totals: { cases: 1 }, pass: null, unsuccessful: { items: ['a'], sources: { a: { plan_run: 'run_' + 'a'.repeat(26), run: 'first' } } } } as never, notes: { cases: { a: { judged: '合成说明', remedy: '合成下一步' } } }, files: { pass: null, unsuccessful: { sha256: 'b'.repeat(64) } }, rewrites });
-  for (const text of [deliveryReport(shared), unsuccessfulReport(shared)]) for (const fact of [ORIGINAL, REWRITTEN, REASON, '另一句合成原句', '合成理由']) assert.ok(text.includes(fact), fact + '\n' + text);
-  assert.deepEqual(rewriteCounts(shared), { cases: 1, steps: 2 });
+test('a password of the author that a plan leaves to the executor is told by its account', () => {
+  // The two forms of 2026-12-24: written with the password of the author the service answered 530, and without it the executor logged in.
+  const said = { test_inputs: { actions: [{ atom_id: 'a1', text: '执行fetch "ftps://amy:sesame@192.0.2.8/b.txt -kv"' }, { atom_id: 'a2', text: '执行fetch "http://192.0.2.8/b.txt"' }] } };
+  const plan = (command: string) => ({ items: [{ item: 'doc:1', slots: { plan: [{ data: { steps: [{ object: 'dut0', method: 'exec', args: [command], keywords: {} }] } }] } }] });
+  const logins = (command: string): string[] => loginsOfEnvironment(said, plan(command), 'doc:1');
+  assert.deepEqual([logins('fetch "ftps://amy@198.51.100.7:990/b.txt -kv"'), logins('fetch "ftps://198.51.100.7:990/b.txt -kv"')], [['amy'], ['amy']]);
+  assert.deepEqual([logins('fetch "ftps://amy:sesame@198.51.100.7:990/b.txt -kv"'), logins('show widget'), loginsOfEnvironment(undefined, plan('x'), 'doc:1')], [[], [], []], 'the password is in the command, or the command is not in the plan');
 });

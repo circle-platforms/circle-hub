@@ -167,7 +167,7 @@ test('writeStructuredBriefs generates compile-brief@1 round-1 & round-2 JSON + M
     assert.equal(brief1.materials.prerequisites.manual_scan_required, true);
     assert.equal(brief1.materials.bed_facts.facts_status, 'extracted_from_frozen_manifest');
     assert.ok(brief1.materials.bed_facts.blind.some((b: { address: string }) => b.address === '192.0.2.130'));
-    assert.equal(brief1.task.user_rulings[0].ruling, '使用者决定：保留开启步骤');
+    assert.deepEqual(brief1.task.user_rulings, [], 'the words of a settled row are the recomposer\'s');
 
     const okCheck = await checkBriefTarget({
       file: 'run1/briefs/00.round-1.json',
@@ -213,7 +213,7 @@ test('writeStructuredBriefs generates compile-brief@1 round-1 & round-2 JSON + M
 
     const mismatchRet = join(workDir, 'returns-mismatch');
     await mkdir(join(mismatchRet, 'b'.repeat(12), 'cases', '990000000000000301'), { recursive: true });
-    await writeFile(join(mismatchRet, 'b'.repeat(12), 'cases', '990000000000000301', 'dut0.txt'), 'seat#show status\nseat#\n');
+    await writeFile(join(mismatchRet, 'b'.repeat(12), 'cases', '990000000000000301', 'dut0.txt'), '\nseat#show status\nseat#\n');
     await writeFile(
       join(mismatchRet, 'index.json'),
       JSON.stringify({
@@ -252,7 +252,7 @@ test('writeStructuredBriefs generates compile-brief@1 round-1 & round-2 JSON + M
     const r2Check = await checkBriefTarget({ file: 'run1/briefs', item: 'run1/items/00.json', cwd: workDir });
     assert.equal(r2Check.ok, true, JSON.stringify(r2Check));
     const md2 = await readFile(r2.md_files[0], 'utf8');
-    assert.ok(md2.includes('device output for this step falls outside the retained trailing 12,000 chars'));
+    assert.ok(md2.includes('device output for this step stands before the part of the session that was returned'));
     assert.ok(md2.includes("Don't treat steps without located evidence as passing or irrelevant."));
 
     const r3 = await writeStructuredBriefs({
@@ -390,49 +390,13 @@ test('buildCompileBrief and renderCompileBriefMd disclose contract.cleanup for r
     assert.equal(compiled.materials.commands_and_manual.runner_cleanup?.objects[0], 'widget-seat');
     const cmd = compiled.materials.commands_and_manual.named_commands.find((c) => c.words === 'demo save');
     assert.equal(cmd?.inverse.kind, 'runner_cleanup');
-    assert.match(cmd!.inverse.detail, /don't put executor tail cleanup or save commands in cleanup:true/);
+    assert.match(cmd!.inverse.detail, /; it needs no undo\./);
     const md = renderCompileBriefMd(compiled);
+    assert.match(md, /The program writes the undo of every other state-changing device command, .*; a draft has no cleanup field\./);
+    assert.ok(!md.includes('cleanup:true') && !md.includes('"bucket"') && md.includes('"schema": "plan-ir@1"'), 'the shell and the cleanup sentences are those of a draft');
     assert.match(md, /Executor auto-cleanup \(lib\/demo\/clear\.py@dddddddddddd\)/);
     assert.match(md, /Undo \(runner_cleanup:/);
 
-    const baselineSha = compiled.brief_sha256;
-    await mkdir(join(workDir, 'plumb', 'cmd_candidates'), { recursive: true });
-    await writeFile(
-      join(workDir, 'plumb', 'cmd_candidates', '00.json'),
-      JSON.stringify({
-        schema: 'plumb-cmd-candidates@1',
-        status: '未确认',
-        decided_by: '模型',
-        model_version: 'plumb-27b-0.5.0',
-        item: 'item-save-1',
-        index: '00',
-        steps: [
-          {
-            step_index: 1,
-            step_text: '保存配置',
-            recalled_count: 1,
-            selected: { command: 'demo save', path: '/commands/demo/save', definition: 'demo save' },
-            none_selected: false,
-            review_required: false,
-            rejected: false,
-            candidates: [{ command: 'demo save', path: '/commands/demo/save', summary: 'demo save' }],
-          },
-        ],
-      }),
-    );
-    const { loadPlumbCandidates } = await import('../tools/authoring-brief.ts');
-    const pc = await loadPlumbCandidates(workDir, '00', 'item-save-1');
-    assert.ok(pc);
-    const withPlumb = buildSingleCaseStructuredBrief({ ctx, item, index: '00', round: 1, plumbCandidates: pc })!;
-    assert.equal(validateCompileBrief(withPlumb, item).ok, true);
-    assert.equal(withPlumb.materials.commands_and_manual.plumb_candidates?.status, 'unconfirmed');
-    assert.equal(withPlumb.materials.commands_and_manual.plumb_candidates?.decided_by, 'model');
-    assert.notEqual(withPlumb.brief_sha256, baselineSha);
-    assert.match(renderCompileBriefMd(withPlumb), /Plumb pre-selected command candidates \(status: unconfirmed, decided_by: model/);
-
-    const badPlumb = structuredClone(withPlumb) as Record<string, any>;
-    badPlumb.materials.commands_and_manual.plumb_candidates.decided_by = '程序';
-    assert.equal(validateCompileBrief(badPlumb, item).ok, false);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

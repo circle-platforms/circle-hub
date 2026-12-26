@@ -85,37 +85,74 @@ export function observationFor(profile: RuntimeProfile, step: PlanStep, criterio
   return profile.certification && methodFor(profile.certification, step)?.observations.find(rule => rule.id === criterion);
 }
 
+/** What keeps the criteria a plan binds from standing for its expectations: where in the plan, and in words what is seen there and what is taken, for people and for the model that writes the plan. */
+export interface Unbound { path: string; message: string; english: string }
 // A structured observation may replace a checkpoint only when every frozen expectation has a distinct binding.
 // Do not reinterpret an author's explicit check operator as a successful execution.
-export function coversOriginals(plan: PlanSlots, profile: RuntimeProfile, nodes: unknown, services?: unknown): boolean {
-  const rules = plan.execution_requirements;
-  if (!rules?.length || !profile.certification || !Array.isArray(nodes) || rules.length !== nodes.length ||
-      plan.obligations?.length || plan.criteria?.length || new Set(rules.map(r => r.expectation)).size !== rules.length) return false;
+/** The first thing that does not hold, or null. Told only that something did not, one writer of 2026-12-23 handed the same fault in five times. */
+export function unboundOriginals(plan: PlanSlots, profile: RuntimeProfile, nodes: unknown, services?: unknown): Unbound | null {
+  const rules = plan.execution_requirements ?? [], at = '/execution_requirements';
+  const unbound = (path: string, message: string, english: string): Unbound => ({ path, message, english });
+  if (!rules.length) return unbound(at, '一条也没有写', 'it is empty');
+  if (!profile.certification) return unbound(at, '这个执行器没有登记判据，预期要写成断言', 'the runner of this run has no registered criteria: delete it and write an assertion for every expectation');
+  const frozen = Array.isArray(nodes) ? nodes.filter(isRecord).filter((node) => typeof node.reference === 'string' && typeof node.text === 'string' && node.text) : [], references = frozen.map((node) => String(node.reference));
+  if (!frozen.length || frozen.length !== (nodes as unknown[]).length || new Set(references).size !== references.length) return unbound(at, '这条用例没有逐条冻结的原始预期', 'this case has no expectations frozen one by one: delete it and write an assertion for every expectation');
+  const own = plan.obligations?.length ? 'obligations' : plan.criteria?.length ? 'criteria' : undefined;
+  if (own) return unbound(`/${own}`, `自动化用例里另外写了 ${own}：预期由登记的判据检查时，不再写断言和它们的依据`, `the plan has ${own} as well. A plan whose expectations are bound to registered criteria has no assertions of its own and no ${own}: delete those, or delete execution_requirements and write an assertion for every expectation`);
   // A register can check a configuration read-back before the author's observation.
   // That extra check cannot replace, assert or discharge any of the structured criteria.
-  for (const check of plan.expects) {
-    const step = plan.steps[check.after - 1];
-    if (!check.register || check.operator !== 'abs_found' || check.criterion || check.actual_register ||
-        !step || step.block_kind !== 'EXPECT_FROM' || step.cleanup || !step.output || check.output !== step.id ||
-        !rules.some(rule => rule.expectation === check.expectation && rule.after > check.after)) return false;
-    const selected = plan.steps.findIndex(s => s.block_kind === 'SELECT_CELL' && s.save_as === check.register && s.object === step.object);
-    if (selected < 0 || !plan.steps.slice(selected + 1, check.after - 1).some(s => !s.cleanup && s.block_kind === 'CONFIG' &&
-        s.object === step.object && s.input_register === check.register)) return false;
+  for (const [i, check] of plan.expects.entries()) {
+    const step = plan.steps[check.after - 1], selected = plan.steps.findIndex(s => s.block_kind === 'SELECT_CELL' && s.save_as === check.register && s.object === step?.object);
+    const readBack = check.register && check.operator === 'abs_found' && !check.criterion && !check.actual_register &&
+      step && step.block_kind === 'EXPECT_FROM' && !step.cleanup && step.output && check.output === step.id &&
+      rules.some(rule => rule.expectation === check.expectation && rule.after > check.after) &&
+      selected >= 0 && plan.steps.slice(selected + 1, check.after - 1).some(s => !s.cleanup && s.block_kind === 'CONFIG' &&
+        s.object === step.object && s.input_register === check.register);
+    if (!readBack) return unbound(check.origin ?? `/expects/${i}`, '自动化用例里另外写了断言：预期由登记的判据检查时，只能再写一种断言，就是在这次观察之前，用 EXPECT_FROM 读回配置进去的单格', 'the plan has an assertion as well. A plan whose expectations are bound to registered criteria has none, except an EXPECT_FROM that reads back a configured cell before the observation. Delete the assertion, or delete execution_requirements and write an assertion for every expectation');
   }
-  return nodes.every(node => {
-    if (!isRecord(node) || typeof node.reference !== 'string' || typeof node.text !== 'string' || !node.text || node.declaration !== undefined) return false;
-    const row = rules.find(r => r.expectation === node.reference);
-    const step = row && plan.steps[row.after - 1];
-    const rule = row && step && observationFor(profile,step,row.criterion);
-    if (!rule || !step || step.cleanup || (plan.blocks.length && step.output !== true)) return false;
+  const listed = references.join(', '), again = rules.findIndex((rule, i) => rules.findIndex((one) => one.expectation === rule.expectation) !== i), unknown = rules.findIndex((rule) => !references.includes(rule.expectation));
+  if (again >= 0) return unbound(`${at}/${again}/expectation`, `同一条预期绑了两次：${rules[again]!.expectation}`, `${rules[again]!.expectation} is bound twice; each expectation takes one entry`);
+  if (unknown >= 0) return unbound(`${at}/${unknown}/expectation`, `这条用例没有这条预期：收到 ${rules[unknown]!.expectation}，允许 ${listed}`, `got ${rules[unknown]!.expectation}, which is no expectation of this case; allowed: ${listed}`);
+  const left = frozen.find((node) => !rules.some((rule) => rule.expectation === node.reference));
+  if (left) return unbound(at, `这条预期没有绑定：${String(left.reference)}（${String(left.text)}）。判据和断言不能各管一部分`, `${String(left.reference)} (${String(left.text)}) is not bound. Bind every expectation, or delete execution_requirements and write an assertion for every one`);
+  for (const [i, row] of rules.entries()) {
+    const step = plan.steps[row.after - 1], node = frozen.find((one) => one.reference === row.expectation)!;
+    if (!step) return unbound(`${at}/${i}/after`, `收到第 ${row.after} 步，自动化用例只有 ${plan.steps.length} 步`, `got step ${row.after}; the plan has ${plan.steps.length}`);
+    const place = step.origin ?? `/steps/${row.after - 1}`, call = `${step.object}.${step.method}`;
+    if (node.declaration !== undefined) return unbound(`${at}/${i}/expectation`, `作者给这条预期写明了检查方式，要写成断言：${String(node.text)}`, `the author says how this expectation is checked, so it takes an assertion: ${String(node.text)}`);
+    if (step.cleanup) return unbound(`${at}/${i}/after`, `第 ${row.after} 步是清理，判据要绑在观察预期的那一步`, `step ${row.after} is an undo; bind the step whose result shows the expectation`);
+    const rule = observationFor(profile, step, row.criterion), known = profile.certification.methods.find((one) => one.object === step.object && one.method === step.method)?.observations.map((one) => one.id).join(', ');
+    if (!rule) return unbound(`${at}/${i}/criterion`, `收到 ${row.criterion}，${call} 登记的判据是：${known || '没有'}`, `got ${row.criterion}; the criteria registered for ${call}: ${known || 'none'}`);
+    if (plan.blocks.length && step.output !== true) return unbound(place.replace(/\/call$/, '/output'), `这一块没有写 output，判据没有输出可读；output 写本块的 id（${step.id}）`, `this block has no output for the criterion to read; write its own id there: ${step.id}`);
     if (rule.resource) {
-      const matches = Array.isArray(services) && services.filter(s => isRecord(s) && s.name === rule.resource);
-      if (!matches || matches.length !== 1) return false;
-      const file = matches[0].file;
-      if (file && (rule.equals.bytes !== file.bytes || rule.equals.sha256 !== file.sha256)) return false;
+      const matches = Array.isArray(services) ? services.filter(s => isRecord(s) && s.name === rule.resource) : [], file = matches[0]?.file;
+      if (matches.length !== 1 || file && (rule.equals.bytes !== file.bytes || rule.equals.sha256 !== file.sha256)) return unbound(`${at}/${i}/criterion`, `${row.criterion} 要用的资源 ${rule.resource} 在这套测试环境里${matches.length === 1 ? '登记的文件和判据的不一样' : `登记了 ${matches.length} 份，要正好一份`}`, `${row.criterion} is about the resource ${rule.resource}, and this test environment ${matches.length === 1 ? 'registers another file for it' : `registers ${matches.length} of it, not one`}: take another criterion, or an assertion`);
     }
-    return profile.execution_contexts?.some(s => s.object === step.object && s.method === step.method && s.id === step.keywords.context);
-  }) && new Set(nodes.map(node => node.reference)).size === nodes.length;
+    const contexts = (profile.execution_contexts ?? []).filter(s => s.object === step.object && s.method === step.method).map(s => s.id);
+    if (!contexts.includes(String(step.keywords.context))) return unbound(`${place}/keywords/context`, `收到 ${String(step.keywords.context ?? '没有')}，${call} 的受管会话有：${contexts.join('、') || '没有'}`, `got ${String(step.keywords.context ?? 'nothing')}; the managed sessions of ${call}: ${contexts.join(', ') || 'none'}`);
+  }
+  return null;
+}
+export const coversOriginals = (plan: PlanSlots, profile: RuntimeProfile, nodes: unknown, services?: unknown): boolean => unboundOriginals(plan, profile, nodes, services) === null;
+
+/** A check registered with the runner on the results of its calls: the calls it is certified for, and in words what it takes. */
+export interface ExecutionCriterion { id: string; calls: string[]; takes: string }
+/** What a check of the runner takes, in words. A digest is told from another by its first characters. */
+export function criterionTakes(rule: Pick<ObservationRule, 'equals' | 'ranges' | 'reject_when'>): string {
+  const sorted = <T>(set: Record<string, T> | undefined): Array<[string, T]> => Object.entries(set ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
+  const shown = (value: number | boolean | string): string => (typeof value === 'string' && value.length > 12 ? `${value.slice(0, 12)}...` : String(value));
+  const wanted = [...sorted(rule.equals).map(([name, value]) => `${name} is ${shown(value)}`), ...sorted(rule.ranges).map(([name, { minimum, maximum }]) => `${name} is ${minimum === maximum ? minimum : `${minimum} to ${maximum}`}`)];
+  const refused = sorted(rule.reject_when).map(([name, value]) => `${name} is ${value}`);
+  return `it passes only when ${wanted.join(', ')}${refused.length ? `, and not when ${refused.join(' or ')}` : ''}`;
+}
+export function executionCriteria(profile: Pick<RuntimeProfile, 'certification'> | null | undefined): ExecutionCriterion[] {
+  const rows = new Map<string, ExecutionCriterion>();
+  for (const { object, method, observations } of profile?.certification?.methods ?? []) for (const rule of observations) {
+    const takes = criterionTakes(rule), key = `${rule.id} ${takes}`;
+    const row = rows.get(key) ?? { id: rule.id, calls: [], takes };
+    row.calls.push(`${object}.${method}`); rows.set(key, row);
+  }
+  return [...rows.values()];
 }
 
 export function initializationDigest(calls: NonNullable<RuntimeProfile['preparation']>): string {

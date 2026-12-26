@@ -41,9 +41,10 @@ function rebound(licensed:string|null,caseText=`发起请求 http://${AUTHOR}/a.
  return checkAddresses(value).filter(row=>row.code==='case-compile.replacement_invalid').map(row=>row.pointer);
 }
 
-test('an author address licensed by the recomposition may be replaced; unlicensed, or not in the author text, it is refused',()=>{
+test('an address of the author may be replaced, named by the recomposition or not; one that is not in the author text is refused',()=>{
  assert.deepEqual(rebound(AUTHOR),[]);
- assert.deepEqual(rebound(null),['/data/replacements/0']);
+ assert.deepEqual(rebound(null),[]);
+ assert.deepEqual(rebound(null,'发起请求 http://198.51.100.61/a.txt'),['/data/replacements/0']);
  assert.deepEqual(rebound(AUTHOR,'发起请求 http://198.51.100.61/a.txt'),['/data/replacements/0']);
  assert.deepEqual(rebound(AUTHOR,`发起请求 http://${AUTHOR}0/a.txt`),['/data/replacements/0'],'a longer address that starts with the literal does not license it');
  for(const text of [`服务器IP:${AUTHOR}`,`curl http://${AUTHOR}:8080/a.txt`,`从 ${AUTHOR}.`])assert.deepEqual(rebound(AUTHOR,text),[],text);
@@ -55,7 +56,7 @@ test('the delivery reads the unmet preconditions and the replaced addresses of t
   {id:'p1',state:'unmet',missing:'合成：对端服务在本环境没有来源'},{id:'p2',state:'present',missing:'不列'},{id:'p3',state:'unmet',missing:'合成：对端服务在本环境没有来源'},
   {id:'p4',state:'unmet',quote:{reference:'ref',text:'合成：服务端要有这个文件'}},
  ]}}}]}},{item:'i2',slots:{plan:[{text:'t',data:{}}]}}]};
- assert.deepEqual(planDisclosuresOf(submission,'i1'),{unmet:['合成：对端服务在本环境没有来源','合成：服务端要有这个文件'],replacements:[],claims:[{case:AUTHOR,bed:ON}]});
- assert.deepEqual(planDisclosuresOf(submission,'i2'),{unmet:[],replacements:[],claims:[]});
- assert.deepEqual(planDisclosuresOf(submission,'missing'),{unmet:[],replacements:[],claims:[]});
+ assert.deepEqual(planDisclosuresOf(submission,'i1'),{unmet:['合成：对端服务在本环境没有来源','合成：服务端要有这个文件'],replacements:[],claims:[{case:AUTHOR,bed:ON}],absent:[]});
+ assert.deepEqual(planDisclosuresOf(submission,'i2'),{unmet:[],replacements:[],claims:[],absent:[]});
+ assert.deepEqual(planDisclosuresOf(submission,'missing'),{unmet:[],replacements:[],claims:[],absent:[]});
 });

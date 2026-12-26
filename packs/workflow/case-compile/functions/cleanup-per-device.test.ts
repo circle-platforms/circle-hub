@@ -51,7 +51,7 @@ test('with the runner covering both devices, an explicit inverse on the second d
   supported(value);
   const [shape] = checkContractShape(value);
   assert.equal(shape?.verdict, 'pass', JSON.stringify(shape));
-  assert.doesNotMatch(shape!.statement, /由执行器自己的清理收尾/, 'the declared switch inverse must run in the case before runner clearing');
+  assert.doesNotMatch(shape!.statement, /由执行器自己清理/, 'the declared switch inverse must run in the case before runner clearing');
   assert.doesNotMatch(shape!.statement, /demo pool add/, 'the case undid both pool entries itself');
 });
 
@@ -60,10 +60,10 @@ test('an explicit inverse of a runner-covered configuration stands anywhere on i
   supported(twoDevices(steps, ['demo pool']));
 });
 
-test('within one device the later configuration is still cleaned first, and a step left over is named with what it undoes', () => {
-  refused(twoDevices([on(A, 'demo pool add one 10'), on(A, 'demo relay enable'), undo(A, 'no demo pool add one'), undo(A, 'demo relay disable')]), '缺同设备、逆序的清理操作');
-  const result = refused(twoDevices([on(A, 'demo relay enable'), on(B, 'demo pool add two 20'), undo(A, 'demo lamp dim'), undo(A, 'demo relay disable')]), '清理步骤是第 1 步配置“demo relay enable”的撤销命令，但不在同一设备的逆序位置');
-  assert.ok(!result.some((row) => row.statement.includes('清理段含没有对应执行命令的额外配置操作')), JSON.stringify(result));
+test('within one device the later configuration is still cleaned first, and a step that undoes nothing is named and moves no other from its place', () => {
+  refused(twoDevices([on(A, 'demo pool add one 10'), on(A, 'demo relay enable'), undo(A, 'no demo pool add one'), undo(A, 'demo relay disable')]), '的撤销命令“demo relay disable”写了，但不在逆序的位置');
+  const result = refused(twoDevices([on(A, 'demo relay enable'), on(B, 'demo pool add two 20'), undo(A, 'demo lamp dim'), undo(A, 'demo relay disable')]), '清理段含没有对应执行命令的额外配置操作：“demo lamp dim”不是本设备任何配置的声明撤销命令');
+  assert.ok(!result.some((row) => /demo relay|逆序的?位置/.test(row.statement)), JSON.stringify(result));
 });
 
 test('a cleanup step that undoes nothing live on its device is still an extra operation, even when another device has it live', () => {

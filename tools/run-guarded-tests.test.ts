@@ -92,7 +92,7 @@ test('a helper counts only when it skips by itself, and each host reads only its
 test('the Linux shards together run every selected file once', () => {
   for (const kind of ['unit', 'acceptance'] as const) {
     const all = guardedTestFiles('linux')[kind];
-    for (const total of [2, 3, 6]) {
+    for (const total of [2, 3, 6, 10]) {
       const slices = Array.from({ length: total }, (_, i) => guardedShardFiles('linux', kind, { index: i + 1, total }));
       assert.deepEqual(slices.flat().sort(), all, `${kind} in ${total} slices`);
       for (const slice of slices) assert.ok(slice.length > 0, `no empty ${kind} slice of ${total}`);
@@ -111,7 +111,7 @@ test('the Linux slices stay balanced and each isolation acceptance file has a ti
     if (kind === 'acceptance') {
       for (const file of linux.acceptance) assert.ok(GUARDED_MEASURED_SECONDS[file]! > 0, file);
     }
-    for (const total of kind === 'unit' ? [2] : [2, 6]) {
+    for (const total of kind === 'unit' ? [2] : [2, 6, 10]) {
       const loads = Array.from({ length: total }, (_, i) => guardedShardFiles('linux', kind, { index: i + 1, total }).reduce((sum, file) => sum + guardedSeconds(kind, file), 0));
       assert.ok(Math.max(...loads) <= Math.min(...loads) * 1.2, `balanced ${kind} slices: ${loads.join(', ')}`);
     }

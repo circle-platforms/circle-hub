@@ -33,9 +33,11 @@ describe("test-bed facts", () => {
     assert.equal(isBackend(facts, '192.0.2.90'), true);
     assert.deepEqual(
       facts.backends.map((f) => f.service),
-      ['client0:9000/tcp', 'server0:80/tcp'],
-      '后端候选照服务条目（bedFacts 本身不动，和 test-bed 的漂移对照保持）',
+      ['9000/tcp', '80/tcp'],
+      '后端候选照服务条目；清单没有起名的服务不写名字，主机名不是服务名',
     );
+    const named = bedFacts({ ...bedsOf()[0], services: ['web', 'files'].map((name) => ({ name, host: 'server0', ip: '192.0.2.90', proto: 'tcp' as const, port: 80 })) });
+    assert.deepEqual(named.backends.map((f) => f.service), ['web|files:80/tcp'], 'one listener is listed once, with the names it has');
     assert.equal(isBlind(facts, '192.0.2.130'), true);
     assert.equal(isBlind(facts, '192.0.2.10'), false);
   });

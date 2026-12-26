@@ -1,16 +1,22 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { currentTargetBuilds, envelopeOf, givenBookingOf, hubRunReader, main, NotReady, OpenWait, settledBooking, startRunWaiting, versionBeingRead, type CallTool, type ReadRun, type ToolAnswer, type WaitOptions } from './open-compile.ts';
+import { envelopeOf } from '../functions/envelope.ts';
+import { currentTargetBuilds, givenBookingOf, hubRunReader, hubTools, main, NotReady, OpenWait, roundBooking, settledBooking, startRunWaiting, versionBeingRead, type CallTool, type ReadRun, type ToolAnswer, type WaitOptions } from './open-compile.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileMindmap, compileProjection } from '../testing/tool-projection.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
+import { agentsAtOnce } from '../functions/agents-at-once.ts';
+import { failureOf, kindLine } from '../functions/failure.ts';
+import { assertEnglish } from '../testing/english.ts';
+import { neededProblems } from '../pack-files.ts';
 import { MANIFEST_DOC } from '../functions/test-support.ts';
+import { INTERNAL, pausedClock, scriptedHub } from '../testing/scripted-hub.ts';
 
 const BOOKING = 'run_01bookingbookingbooking0', BOOKING_B = 'run_01bookingbookingbooking1', RECOMPOSE = 'run_01recomposerecompose00', PLAN = 'run_01planplanplanplanplan00';
 const said = (envelope: Record<string, unknown>, failed = false): ToolAnswer => ({ failed, text: `合成答复\n供模型引用\n${JSON.stringify(envelope)}`, envelope });
@@ -29,13 +35,11 @@ function hub(answers: Partial<Record<string, ToolAnswer>>, autoids = SCOPED_REOP
 const packs = (cc = '3.22.0', rc = '1.3.0', rows: unknown[] = [bookingRow()], extra: Record<string, unknown> = {}) => said({ call_result: 'ok', booking_documents: rows, packs: [{ pack: `case-compile@${cc}`, id: 'case-compile', version: cc, products: ['widget'] }, { pack: `recompose@${rc}`, id: 'recompose', version: rc, products: ['widget'] }], ...extra });
 const RECOMPOSED = said({ call_result: 'ok', record: 'rec:' + 'a'.repeat(64), run: { run: RECOMPOSE } });
 const PLANNED = said({ call_result: 'ok', record: 'rec:' + 'b'.repeat(64), run: { run: PLAN } });
-const argv = (out: string, extra: string[] = []) => ['--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9', '--subject', 'agile:mindmap:900001', '--product', 'widget', '--build', 'Fixture_Build_A', '--booking', BOOKING, '--out', out, ...extra];
-const modelArgv = (out: string, extra: string[] = []) => argv(out, ['--judge', 'model', ...extra]).filter((v, n, all) => v !== '--plumb' && all[n - 1] !== '--plumb');
-const jevArgv = (out: string) => argv(out, ['--judge', 'jev']).filter((v, n, all) => v !== '--plumb' && all[n - 1] !== '--plumb');
-const autoArgv = (out: string, extra: string[] = []) => ['--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9', '--subject', 'agile:mindmap:900001', '--out', out, ...extra];
-const JEV_KEY = 'synthetic-jev-key-1234', MISSING_KEY = 'Plumb 模型未配置（缺密钥 PLUMB_API_KEY）', MISSING_JEV_KEY = 'Jev 服务未配置（缺密钥 JEV_API_KEY）；向管理员申请并保存为客户端密钥 JEV_API_KEY 后重跑';
+const argv = (out: string, extra: string[] = []) => ['--hub', 'http://127.0.0.1:9/mcp', '--subject', 'agile:mindmap:900001', '--product', 'widget', '--build', 'Fixture_Build_A', '--booking', BOOKING, '--out', out, ...extra];
+const modelArgv = (out: string, extra: string[] = []) => argv(out, ['--judge', 'model', ...extra]);
+const autoArgv = (out: string, extra: string[] = []) => ['--hub', 'http://127.0.0.1:9/mcp', '--subject', 'agile:mindmap:900001', '--out', out, ...extra];
 
-async function run(args: string[], connect: (o: string, b: string) => CallTool, root: string, stdin: string[] = ['synthetic-token-1234', 'synthetic-plumb-key'], readRun?: ReadRun, wait?: WaitOptions) {
+async function run(args: string[], connect: (o: string, b: string) => CallTool, root: string, stdin: string[] = ['synthetic-token-1234'], readRun?: ReadRun, wait?: WaitOptions) {
   const out: string[] = []; const write = process.stdout.write;
   process.stdout.write = ((text: string) => { out.push(text); return true; }) as typeof process.stdout.write;
   try { return { code: await main(args, async () => stdin, connect, root, readRun, wait), out: out.join('') }; } finally { process.stdout.write = write; }
@@ -49,7 +53,7 @@ test('ready: both runs open in order, the plan run binds the recompose run after
   const { root, at, read } = await setup(), h = hub({ list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED });
   const result = await run(argv(at('open-compile.json')), h.connect, root);
   assert.equal(result.code, 0, result.out);
-  assert.match(result.out, new RegExp(`^就绪：用例重组运行 ${RECOMPOSE}、脚本编写运行 ${PLAN}，共 2 条用例`));
+  assert.match(result.out, new RegExp(`^就绪：用例重组运行 ${RECOMPOSE}、脚本编写运行 ${PLAN}，共 2 条用例，同时最多派 ${agentsAtOnce()} 个子代理`));
   assert.deepEqual(h.calls.map((c) => c.name + ':' + String(c.args.pack ?? '')), ['list_task_packs:', 'start_run:recompose', 'start_run:case-compile']);
   const plan = h.calls[2]!.args as { predecessor: string; inputs: Record<string, unknown> };
   assert.equal(plan.predecessor, BOOKING);
@@ -69,10 +73,10 @@ test('not ready: installed skill mismatch, refused starts and bad arguments stop
   const s2 = await setup();
   const refused = said({ call_result: 'error', errors: [{ code: 'case-compile.profile_invalid', message: '运行环境配置有 1 个问题，整份拒绝：/bed：运行环境配置属于自动化测试环境 bed-a，本谱系预订的是 bed-b', fix: '/bed：绑定属于 bed-b 的运行环境配置命名文档', path: '/inputs/profile' }] }, true);
   const h2 = hub({ list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': refused }), r1 = await run(argv(s2.at('o.json')), h2.connect, s2.root);
-  assert.equal(r1.code, 65); assert.equal(r1.out, `无法编译：运行环境配置有 1 个问题，整份拒绝：/bed：运行环境配置属于自动化测试环境 bed-a，本谱系预订的是 bed-b（位置 /inputs/profile）；下一步：/bed：绑定属于 bed-b 的运行环境配置命名文档。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n`); assert.equal(h2.calls.filter((c) => c.name === 'start_run').length, 2, 'no rebinding and no retry');
+  assert.equal(r1.code, 65); assert.equal(r1.out, `无法编译：运行环境配置有 1 个问题，整份拒绝：/bed：运行环境配置属于自动化测试环境 bed-a，本谱系预订的是 bed-b（位置 /inputs/profile）；下一步：/bed：绑定属于 bed-b 的运行环境配置命名文档。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n` + kindLine({ kind: 'hub_refused' })); assert.equal(h2.calls.filter((c) => c.name === 'start_run').length, 2, 'no rebinding and no retry');
 
   const h3 = hub({ list_task_packs: packs(), 'start_run:recompose': said({ call_result: 'error', errors: [{ code: 'SOURCE_ABSENT', message: '敏捷平台上没有文档 900001', path: '/inputs/subject', fix: '核对文档号' }] }, true) }), r2 = await run(argv(s2.at('o2.json')), h3.connect, s2.root);
-  assert.equal(r2.code, 65); assert.equal(r2.out, '无法编译：用例重组运行开不起来：敏捷平台上没有文档 900001（位置 /inputs/subject）；下一步：核对文档号\n');
+  assert.equal(r2.code, 65); assert.equal(r2.out, '无法编译：用例重组运行开不起来：敏捷平台上没有文档 900001（位置 /inputs/subject）；下一步：核对文档号\n' + kindLine({ kind: 'mind_map_unreadable' }));
   await writeFile(s2.at('exists.json'), '{}'); const again = hub({});
   const out = await run(argv(s2.at('exists.json')), again.connect, s2.root);
   assert.equal(out.code, 75); assert.match(out.out, /^无法编译：--out .+ 已经存在，不覆盖/); assert.equal(again.calls.length, 0);
@@ -89,51 +93,106 @@ test('the machine part of a tool answer is the JSON after the marker', () => {
   assert.deepEqual(envelopeOf('文字\n供模型引用\n{"a":{"b":1}}\n合成尾部', { marked: true }), { a: { b: 1 } });
 });
 
-test('the current build of a typed booking requires each device under test, even when auxiliary version fields are absent', () => {
-  const bed = MANIFEST_DOC.beds[0]!, manifest = { ...MANIFEST_DOC, beds: [bed, { ...bed, name: 'bed-b' }] };
-  const inventory = '3'.repeat(64), document = BED_DOCS.inventory;
+/** A booking of the whole of bed-a as the Hub keeps it, what the Hub lists of it, and what it answers of its devices now. The answers have the shape of real ones: a device that was not read has no row, and `reason` says which and whom to ask. */
+const WHOLE_BED = (() => {
+  const bed = MANIFEST_DOC.beds[0]!, manifest = { ...MANIFEST_DOC, beds: [bed, { ...bed, name: 'bed-b' }] }, inventory = '3'.repeat(64);
   const held = bed.devices.map(device => ({ mine: true, run: BOOKING, key: `bed/bed-a/${device.name}`, until: null }));
-  const booking = { run: BOOKING, pack: 'test-bed@1.0.0', groups: [{ action: 'acquire', bed: 'bed-a', inventory, manifest }], sources: [{ slot: 'inventory', external: document, reference: 'src:' + inventory }], leases: [{ keys: held.map(row => row.key), lease: 'lease_synthetic', until: null }] };
-  const envelope = { booking_documents: [bookingRow()], context: { leases: [{ prefix: 'bed/', held }] } };
-  const readings = [
-    { label: 'bed-a/dut0', build: 'Build_A', base: null },
-    { label: 'bed-a/dut1', build: 'Build_A', base: null },
-    { label: 'bed-a/client0', build: null, base: null },
-    { label: 'bed-a/router0', build: null, base: null },
-    { label: 'bed-a/server0', build: null, base: null },
-  ];
-  const reply = (now = readings, changed: boolean | null = null) => ({ schema: 'run-inputs@1', run: BOOKING, devices: { sealed: 'Build_A', now, changed } });
-  const builds = currentTargetBuilds(BOOKING, envelope, reply(), booking);
-  assert.deepEqual(builds, [{ label: 'bed-a/dut0', build: 'Build_A' }, { label: 'bed-a/dut1', build: 'Build_A' }]);
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(1)), booking), null, 'missing target');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply([{ ...readings[0]!, build: null }, ...readings.slice(1)]), booking), null, 'unread target');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply([...readings, readings[0]!]), booking), null, 'ambiguous target');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply([{ ...readings[0]!, label: 'bed-b/dut0' }, ...readings.slice(1)]), booking), null, 'another bed');
-  assert.equal(currentTargetBuilds(BOOKING, { ...envelope, context: { leases: [{ prefix: 'bed/', held: held.slice(1) }] } }, reply(), booking), null, 'lost target lease');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(), { ...booking, leases: [{ ...booking.leases[0]!, keys: held.slice(1).map(row => row.key) }] }), null, 'target absent from acquisition');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(), { ...booking, sources: [{ ...booking.sources[0]!, reference: 'src:' + 'a'.repeat(64) }] }), null, 'unbound manifest');
-  const onlyOne = reply(readings.slice(0, 1), false);
+  const run = { run: BOOKING, pack: 'test-bed@1.0.0', groups: [{ action: 'acquire', bed: 'bed-a', inventory, manifest }], sources: [{ slot: 'inventory', external: BED_DOCS.inventory, reference: 'src:' + inventory }], leases: [{ keys: held.map(row => row.key), lease: 'lease_synthetic', until: null }] };
+  const rows = ['dut0', 'dut1', 'client0', 'router0', 'server0'].map((name) => ({ label: 'bed-a/' + name, build: name.startsWith('dut') ? 'Fixture_Build_A' : null, base: null }));
+  const without = (...names: string[]) => rows.filter((row) => !names.some((name) => row.label === 'bed-a/' + name));
+  return { held, run, rows, without, envelope: { booking_documents: [bookingRow()], context: { leases: [{ prefix: 'bed/', held }] } },
+    answer: (now: Array<{ label: string; build: string | null; base: null }> = rows, reason?: string, changed: boolean | null = null) => ({ schema: 'run-inputs@1', run: BOOKING, devices: { sealed: 'Fixture_Build_A', now, changed, ...(reason === undefined ? {} : { reason }) } }) };
+})();
+const NOT_REACHED = (name: string): string => `bed-a/${name} 这次没能连上设备（原因在管理员记录里），请找这套环境的主人 合成主人 维修`;
+
+test('the current build of a typed booking is that of each device under test: what was not read of the others stops nothing and is told, and a device under test without a build is named', () => {
+  const { run: booking, rows, without, envelope, answer, held } = WHOLE_BED;
+  const read = (fresh: ReturnType<typeof answer>, of: Record<string, unknown> | null = booking) => currentTargetBuilds(BOOKING, envelope, fresh, of);
+  const builds = ['dut0', 'dut1'].map((name) => ({ label: 'bed-a/' + name, build: 'Fixture_Build_A' })), off = NOT_REACHED('client0'), UNUSABLE = { builds: null, missing: [] };
+  assert.deepEqual(read(answer()), { builds }, 'a test host names no build');
+  assert.deepEqual(read(answer(without('client0'), off)), { builds, unread: off }, 'one test host is switched off');
+  const uncovered = 'bed-a/client0、bed-a/router0、bed-a/server0 共 3 台不接收命令，未读取构建版本';
+  assert.deepEqual(read(answer(without('client0', 'router0', 'server0'), uncovered)), { builds, unread: uncovered }, 'the registration that read the hosts was taken out after the booking');
+  assert.deepEqual(read(answer(rows, off)), { builds, unread: off }, 'a reason beside a row for every device');
+  assert.deepEqual(read(answer(without('client0', 'router0', 'server0'))), { builds }, 'no comparison and no reason');
+  assert.deepEqual(read(answer(without('dut1'), NOT_REACHED('dut1'))), { builds: null, missing: ['bed-a/dut1'], unread: NOT_REACHED('dut1') });
+  assert.deepEqual(read(answer([{ ...rows[0]!, build: null }, ...rows.slice(1)])), { builds: null, missing: ['bed-a/dut0'] }, 'a device under test that names no build');
+  assert.deepEqual(read(answer([], '这次没能读到设备上的构建')), { builds: null, missing: ['bed-a/dut0', 'bed-a/dut1'], unread: '这次没能读到设备上的构建' });
+  assert.deepEqual(read(answer([{ ...rows[0]!, build: 'Different_Build' }, ...rows.slice(1)])), { builds: [{ label: 'bed-a/dut0', build: 'Different_Build' }, builds[1]] }, 'a different target version reaches the build comparison');
+
+  assert.deepEqual(read(answer([...rows, rows[0]!])), UNUSABLE, 'ambiguous target');
+  assert.deepEqual(read(answer([{ ...rows[0]!, label: 'bed-b/dut0' }, ...rows.slice(1)])), UNUSABLE, 'another bed');
+  assert.deepEqual(currentTargetBuilds(BOOKING, { ...envelope, context: { leases: [{ prefix: 'bed/', held: held.slice(1) }] } }, answer(without('dut0')), booking), UNUSABLE, 'lost target lease');
+  assert.deepEqual(read(answer(), { ...booking, leases: [{ ...booking.leases[0]!, keys: held.slice(1).map(row => row.key) }] }), UNUSABLE, 'target absent from acquisition');
+  const onlyOne = answer(rows.slice(0, 1), undefined, false);
   for (const conflict of [
     { ...booking, sources: [{ ...booking.sources[0]!, reference: 'src:' + 'a'.repeat(64) }] },
     { ...booking, groups: [{ ...booking.groups[0], action: 'facts' }] },
-    { ...booking, groups: [{ ...booking.groups[0], manifest: { ...manifest, beds: [] } }] },
+    { ...booking, groups: [{ ...booking.groups[0], manifest: { ...booking.groups[0]!.manifest, beds: [] } }] },
     { ...booking, groups: [...booking.groups, ...booking.groups] },
-  ]) assert.equal(currentTargetBuilds(BOOKING, envelope, onlyOne, conflict), null, 'a binding conflict cannot select legacy readings');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(0, 2)), booking), null, 'unknown comparison without an auxiliary reading');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(), null), null, 'unknown role');
-  const unclear = reply(); Object.assign(unclear.devices, { reason: 'synthetic missing read' });
-  assert.equal(currentTargetBuilds(BOOKING, envelope, unclear, booking), null);
-  assert.deepEqual(currentTargetBuilds(BOOKING, envelope, reply([{ ...readings[0]!, build: 'Different_Build' }, ...readings.slice(1)]), booking)?.map(row => row.build), ['Different_Build', 'Build_A'], 'a different target version reaches the build comparison');
-  assert.deepEqual(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(0, 2), false), null), builds, 'the legacy complete-reading path remains available');
-  assert.equal(currentTargetBuilds(BOOKING, envelope, reply(readings.slice(0, 2), false), { ...booking, run: BOOKING_B }), null, 'another booking cannot qualify for the legacy path');
+  ]) assert.deepEqual(read(onlyOne, conflict), UNUSABLE, 'a binding conflict cannot select legacy readings');
+  // Which devices of an older booking are under test is not known: every one has to be read there.
+  assert.deepEqual(read(answer(), null), UNUSABLE, 'unknown role');
+  assert.deepEqual(read(answer(rows.slice(0, 2), undefined, false), null), { builds }, 'the legacy complete-reading path remains available');
+  assert.deepEqual(read(answer(rows.slice(0, 2), off, false), null), { ...UNUSABLE, unread: off });
+  assert.deepEqual(read(answer(rows.slice(0, 2), undefined, false), { ...booking, run: BOOKING_B }), UNUSABLE, 'another booking cannot qualify for the legacy path');
 });
 
-// Decision 262 (2026-12-18): a compile asks Plumb for nothing before it opens, as it asks Jev for nothing. The cases that pinned the reading of Plumb's status answer (a service
-// asleep, a model still loading, a status that cannot be asked for, a plumb skill that is not installed) went with that reading; what a judging service needs is its key.
-test('not ready: no Plumb key on stdin stops before any run is opened', async () => {
-  const { root, at } = await setup();
-  const keyless = hub({ list_task_packs: packs() }), noKey = await run(argv(at('b.json')), keyless.connect, root, ['synthetic-token-1234']);
-  assert.equal(noKey.out.split('\n')[0], `无法编译：${MISSING_KEY}`); assert.equal(JSON.parse(noKey.out.trimEnd().split('\n').at(-1)!).code, 'missing_key'); assert.deepEqual(keyless.calls.map((c) => c.name), ['list_task_packs']);
+// Until 3.43.1 a reason in the answer stopped every opening, whichever device it spoke of: with one test host of a booking switched off no compile was opened, reworked or renewed on it (matrix row 584).
+test('a compile is opened, and goes on under a renewal, where every device under test was read, and says which test hosts were not; without the build of a device under test nothing is opened, and it is named', async (t) => {
+  const { root, at, read } = await setup(), { run: booking, rows, without, envelope, answer } = WHOLE_BED, off = NOT_REACHED('client0'), gone = NOT_REACHED('dut1');
+  for (const [way, more] of [['launch', []], ['renewal', ['--booking-fallback', 'yes', '--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64)]]] as const) for (const [name, fresh, unread] of [
+    ['all read', answer(), undefined], ['one host missing', answer(without('client0'), off), off], ['a reason and every device', answer(rows, off), off], ['one device under test missing', answer(without('dut1'), gone), null],
+  ] as const) {
+    const planned = { groups: [{ batches: [{ batch: 1, total: 1, count: 2, cases: SCOPED_REOPEN.scope.cases }] }] };
+    const hub = await scriptedHub(t, (args) => ({ says: args.pack === 'recompose' ? RECOMPOSED.envelope! : args.pack === 'case-compile' ? PLANNED.envelope! : { ...packs().envelope!, ...envelope } }),
+      { [`/run-export/${BOOKING}/inputs`]: fresh, [`/run-export/${BOOKING}/run`]: { run: booking }, [`/run-export/${BOOKING}/successors`]: { schema: 'run-successors@1', run: BOOKING, successors: [] }, [`/run-export/${PLAN}/run`]: { run: { run: PLAN, ...planned } } });
+    const file = `${way} ${name}.json`, result = await run(argv(at(file), [...more]).map((word) => (word === 'http://127.0.0.1:9/mcp' ? hub.hub : word)), hubTools, root), started = hub.starts.filter((args) => args.pack !== undefined).length;
+    if (unread === null) {
+      assert.deepEqual([result.code, result.out.split('\n')[0], started, existsSync(at(file))], [69, `暂时不可用：没有读到被测设备 bed-a/dut1 的构建：${gone}。检查设备读取通道。`, 0, false], `${way}, ${name}`);
+      continue;
+    }
+    assert.equal(result.code, 0, `${way}, ${name}: ${result.out}`);
+    assert.deepEqual([started, (await read(file)).builds_unread, JSON.parse(result.out.trimEnd().split('\n').at(-1)!).notes], [way === 'launch' ? 2 : 1, unread, unread && [`测试主机没有都读到：${unread}`]], `${way}, ${name}`);
+  }
+});
+
+// Matrix row 588: until 3.43.2 a round went on under the booking that it was opened with, whatever the next launch was given.
+test('a round can go on under another booking where its own is over and the other holds the same devices with the same build; else the launch is told which devices, or which build, are not there', async () => {
+  const { run: old, rows, envelope, held } = WHOLE_BED, open = { booking: BOOKING, build: 'Fixture_Build_A', ...BED_DOCS }, gone = said({ call_result: 'error', errors: [{ code: 'SOURCE_ABSENT', path: '/booking/run', message: '合成：这次预订没有当前账户持有的有效租约' }] }, true);
+  const mine = held.map((row) => ({ ...row, run: BOOKING_B })), other = { ...old, run: BOOKING_B, leases: [{ ...old.leases[0]!, keys: [...old.leases[0]!.keys, 'bed/bed-a/ip/192.0.2.66'] }] };
+  const here = { ...packs().envelope!, ...envelope, context: { leases: [{ prefix: 'bed/', held: mine }] } };
+  const asked: string[] = [];
+  const ask = (more: { old?: ToolAnswer; now?: ToolAnswer; run?: Record<string, unknown>; builds?: typeof rows; open?: Record<string, unknown> } = {}) => roundBooking(async (name, args) => {
+    const of = (args.booking as { run: string; workflow: string } | undefined);
+    asked.push(name + ' ' + of?.run + ' ' + of?.workflow);
+    return of?.run === BOOKING ? more.old ?? gone : more.now ?? said(here);
+  }, { ...open, ...more.open }, BOOKING_B, async (run) => (run === BOOKING ? { ...old, leases: [{ ...old.leases[0]!, keys: [...old.leases[0]!.keys, 'bed/bed-a/ip/192.0.2.99'] }] } : more.run ?? other), async () => ({ schema: 'run-inputs@1', run: BOOKING_B, devices: { sealed: null, now: more.builds ?? rows, changed: null } }));
+
+  assert.deepEqual(await ask(), { schema: 'round-booking@1', over: true }, 'the addresses that a booking took beside the devices are others each time');
+  assert.deepEqual(asked, [BOOKING, BOOKING_B].map((run) => `list_task_packs ${run} case-compile`));
+  // As long as the round's own booking holds, also one that the executor has left behind, nothing is asked about the other.
+  asked.length = 0;
+  const behind = { code: 'SOURCE_READ_FAILED', path: '/booking/run', message: '合成：这次预订用的是旧修订', fix: '合成：请重新预订' };
+  assert.deepEqual(await ask({ old: said(here) }), { schema: 'round-booking@1', over: false });
+  assert.deepEqual(await ask({ old: said({ call_result: 'error', errors: [behind] }, true) }), { schema: 'round-booking@1', over: false, refused: { fact: behind.message, next_action: behind.fix } }, 'why the Hub has no documents for it is said in its words');
+  assert.equal(asked.length, 2);
+  // The rules of the executor were registered anew since the round was opened, or both were.
+  const contract = BED_DOCS.contract.replace(/[0-9a-f]{64}$/, '8'.repeat(64)), profile = BED_DOCS.profile.replace(/[0-9a-f]{64}$/, '9'.repeat(64)), anew = (inputs: object) => said({ ...here, booking_documents: [{ ...bookingRow(), inputs: { ...bookingRow().inputs, ...inputs } }] });
+  assert.deepEqual(await ask({ old: anew({ contract }) }), { schema: 'round-booking@1', over: false, newer: [{ slot: 'contract', document: contract }] });
+  assert.deepEqual((await ask({ old: anew({ contract, profile }) })).newer, [{ slot: 'contract', document: contract }, { slot: 'profile', document: profile }]);
+  assert.deepEqual(await ask({ now: anew({ contract }) }), { schema: 'round-booking@1', over: true, newer: [{ slot: 'contract', document: contract }] }, 'those of the new booking are told where the round goes on under it as it is');
+  // Other documents for these devices, by revision for the list of devices and by name for the two others, whose later revisions a compile does not take up.
+  const documents = (manifest: string, contract = BED_DOCS.contract) => said({ ...here, booking_documents: [{ ...bookingRow(), manifest, inputs: { ...bookingRow().inputs, contract } }] });
+  for (const [open, documentsOther] of [[{ inventory: BED_DOCS.inventory.replace(/3{64}$/, '4'.repeat(64)) }, true], [{ contract: 'doc:doc:other-contract@' + '2'.repeat(64) }, true], [{ profile: BED_DOCS.profile.replace(/[0-9a-f]{64}$/, '9'.repeat(64)) }, undefined]] as const) assert.equal((await ask({ open })).documents, documentsOther, JSON.stringify(open));
+  assert.equal((await ask({ now: documents(BED_DOCS.inventory) })).documents, undefined);
+
+  const failed = async (more: Parameters<typeof ask>[0]) => { const error = await ask(more).then(() => assert.fail('it can'), (cause: unknown) => cause); return failureOf(error); };
+  assert.deepEqual(await failed({ now: gone }), { kind: 'booking_over' });
+  const keys = old.leases[0]!.keys, onBed = (names: string[]) => ({ ...other, leases: [{ ...other.leases[0]!, keys: names }] });
+  assert.deepEqual(await failed({ run: onBed(keys.filter((key) => key !== 'bed/bed-a/dut1')) }), { kind: 'booking_other', bed: 'bed-a', devices: ['bed-a/dut1'] });
+  assert.deepEqual(await failed({ run: onBed(keys.map((key) => key.replace('bed-a', 'bed-b'))) }), { kind: 'booking_other', bed: 'bed-a' });
+  assert.deepEqual(await failed({ old: said({ call_result: 'error', errors: [{ code: 'SOURCE_ABSENT', path: '/booking/workflow', message: '合成：没有分配' }] }, true) }), { kind: 'booking_over' });
 });
 
 test('a rework plan run reuses the accepted recompose run, and scope/exclude/autoid persist faithfully', async () => {
@@ -152,7 +211,7 @@ test('a rework plan run reuses the accepted recompose run, and scope/exclude/aut
   const written = await read('open-compile.json');
   assert.deepEqual([written.scope, written.exclude], [scope, ['990000000000000009', '990000000000000008']]);
   assert.deepEqual(JSON.parse(given.out.trimEnd().split('\n')[1]!), written);
-  assert.deepEqual(JSON.parse(given.out.trimEnd().split('\n').at(-1)!), { schema: 'open-compile-ready@1', recompose_run: RECOMPOSE, plan_run: PLAN });
+  assert.deepEqual(JSON.parse(given.out.trimEnd().split('\n').at(-1)!), { schema: 'open-compile-ready@1', recompose_run: RECOMPOSE, plan_run: PLAN, cases: 2, batches: 1 });
   assert.deepEqual(scopedHub.calls.filter((c) => c.name === 'start_run').map((c) => c.args.parameters), [{ scope }, { scope, exclude: ['990000000000000009', '990000000000000008'] }]);
 
   for (const [name, flags, count] of [['scope-only', ['--scope', at('scope.json')], 4], ['exclude-only', ['--exclude', scope.cases[0]!], 3]] as const) {
@@ -168,6 +227,9 @@ test('a rework plan run reuses the accepted recompose run, and scope/exclude/aut
   const reopened = await run(argv(at('again.json'), ['--scope', at('scope-again.json'), '--exclude', SCOPED_REOPEN.exclude.join(','), '--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64)]), again.connect, root);
   assert.equal(reopened.code, 0, reopened.out); assert.deepEqual(again.calls[1]!.args.parameters, SCOPED_REOPEN);
   assert.match((await run(argv(at('bad.json'), ['--scope', at('missing.json')]), hub(answers).connect, root)).out, /^无法编译：--scope 文件 .*missing\.json 读不出 JSON/);
+  // A launch gave the content where the path of a file belongs, and was told to write the content it had written.
+  const content = await run(argv(at('bad.json'), ['--scope', JSON.stringify(scope)]), hub(answers).connect, root);
+  assert.deepEqual([content.code, /文件的路径/.test(content.out), content.out.includes(scope.cases[0]!)], [64, true, false], content.out);
   assert.equal(existsSync(at('bad.json')), false);
 });
 
@@ -210,45 +272,32 @@ test('a booking whose executor registers no rule or configuration document is re
   ] as const) {
     const h = hub({ list_task_packs: packs(undefined, undefined, [row], extra) }), result = await run(argv(at(name)), h.connect, root);
     assert.equal(result.code, 69, name);
-    assert.equal(result.out.trimEnd(), `暂时不可用：${name.startsWith('no lease') ? '这次预订的测试环境' : '测试环境 bed-a'}的执行器没有登记${missing}的文档。${COMMAND}`, name);
+    assert.equal(result.out, `暂时不可用：${name.startsWith('no lease') ? '这次预订的测试环境' : '测试环境 bed-a'}的执行器没有登记${missing}的文档。${COMMAND}\n` + kindLine({ kind: 'executor_unset', ...(name.startsWith('no lease') ? {} : { bed: 'bed-a' }) }), name);
     assert.ok(!/槽位|slot|inputs/.test(result.out), `${name}: no internal name in the sentence`);
     assert.deepEqual(h.calls.map((c) => c.name), ['list_task_packs'], `${name}: nothing was opened`);
   }
 });
 
-test('judge selection: default plumb vs explicit model vs explicit jev and stdin positioning', async () => {
+// The owner, 2026-12-25: neither Plumb nor Jev judges a plan any more.
+test('the model is the one judge: a compile is opened for it with the Hub token alone, and another judge is refused before the Hub is asked', async () => {
   const { root, at, read } = await setup();
   const answers = { list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED };
-  assert.equal((await run(modelArgv(at('m.json')), hub(answers).connect, root, ['synthetic-token-1234'])).code, 0);
-  assert.equal((await read('m.json')).judge, 'model');
-  assert.equal((await run(modelArgv(at('m2.json')), hub(answers).connect, root, ['synthetic-token-1234', '%PLUMB_API_KEY%'])).code, 0);
-
-  const usual = await run(argv(at('p.json')), hub(answers).connect, root);
-  assert.equal(usual.code, 0); assert.equal('judge' in (await read('p.json')), false);
-  const missing = await run(argv(at('a.json')).filter((v, n, all) => v !== '--plumb' && all[n - 1] !== '--plumb'), hub(answers).connect, root);
-  assert.equal(missing.code, 64); assert.equal(missing.out, '无法编译：缺 --plumb <Plumb地址>；只有用户明确说这次不经 Plumb 时才写 --judge model 或 --judge jev\n');
-  assert.equal((await run(argv(at('b.json'), ['--judge', 'gpt']), hub(answers).connect, root)).code, 64);
+  for (const [name, words] of [['m.json', ['--judge', 'model']], ['p.json', []]] as const) {
+    const opened = await run(argv(at(name), [...words]), hub(answers).connect, root);
+    assert.equal(opened.code, 0, opened.out); assert.equal((await read(name)).judge, 'model', name);
+  }
+  for (const judge of ['plumb', 'jev', 'gpt']) {
+    const asked = hub(answers), refused = await run(argv(at('a.json'), ['--judge', judge]), asked.connect, root);
+    assert.deepEqual([refused.code, refused.out, asked.calls.length], [64, `无法编译：--judge 收到 ${judge}，只能写 model，不写也是 model：编译不再使用 Plumb 和 Jev，自动化用例都由通用大模型审核\n` + kindLine({ kind: 'arguments' }), 0]);
+  }
 
   const events: string[] = [], ho = hub(answers);
   const ordered = await run(argv(at('ord.json')), () => async (name, args) => { events.push(`hub ${name}${name === 'start_run' ? ` ${String(args.pack)}` : ''}`); return ho.connect()(name, args); }, root);
   assert.equal(ordered.code, 0); assert.deepEqual(events, ['hub list_task_packs', 'hub start_run recompose', 'hub start_run case-compile']);
 
-  const j = await setup({ 'case-compile': '3.22.0', recompose: '1.3.0' });
-  const jr = await run(jevArgv(j.at('j.json')), hub(answers).connect, j.root, ['synthetic-token-1234', '%PLUMB_API_KEY%', JEV_KEY]);
-  assert.equal(jr.code, 0, jr.out); assert.match(jr.out, /判断方式 jev：命令验证和场景保真由 Jev/);
-  const jRec = await j.read('j.json'); assert.equal(jRec.judge, 'jev'); assert.ok(!JSON.stringify(jRec).includes(JEV_KEY));
-
-  const sOld = await setup({ 'case-compile': '3.21.7' });
-  for (const [n, third] of [[1, undefined], [2, ''], [3, '%JEV_API_KEY%']] as const) {
-    const res = await run(jevArgv(sOld.at(`e${n}.json`)), hub({ list_task_packs: packs() }).connect, sOld.root, third === undefined ? ['synthetic-token-1234', 'p'] : ['synthetic-token-1234', 'p', third]);
-    assert.equal(res.code, 69); assert.ok(res.out.includes(MISSING_JEV_KEY) && !res.out.includes('jev-judge'));
-  }
-  const jOnly = await run(jevArgv(at('jo.json')), hub({ list_task_packs: packs() }).connect, root, ['synthetic-token-1234', 'p', '']);
-  assert.equal(jOnly.out.split('\n')[0], `无法编译：${MISSING_JEV_KEY}`); assert.equal(JSON.parse(jOnly.out.trimEnd().split('\n').at(-1)!).code, 'missing_key');
-
   const mod = new URL('./open-compile.ts', import.meta.url).href;
   const readPos = (input: string) => JSON.parse(spawnSync(process.execPath, ['--input-type=module', '-e', `import { readStdinByPosition } from ${JSON.stringify(mod)}; console.log(JSON.stringify(await readStdinByPosition()));`], { input, encoding: 'utf8' }).stdout) as string[];
-  assert.deepEqual([readPos('tok\nplumb\njev\n'), readPos('tok\n\njev\n'), readPos('tok\n  plumb \r\n\r\n'), readPos('')], [['tok', 'plumb', 'jev'], ['tok', '', 'jev'], ['tok', 'plumb', ''], []]);
+  assert.deepEqual([readPos('tok\none\ntwo\n'), readPos('tok\n\ntwo\n'), readPos('tok\n  one \r\n\r\n'), readPos('')], [['tok', 'one', 'two'], ['tok', '', 'two'], ['tok', 'one', ''], []]);
 });
 
 test('not ready preconditions report in deterministic order without running anything', async () => {
@@ -256,7 +305,7 @@ test('not ready preconditions report in deterministic order without running anyt
   const h1 = hub({ list_task_packs: said({ call_result: 'ok', packs: [{ pack: 'case-compile@3.22.0', id: 'case-compile', version: '3.22.0' }] }) });
   const r1 = await run(argv(s1.at('o.json')), h1.connect, s1.root, ['synthetic-token-1234']);
   assert.equal(r1.code, 69);
-  assert.equal(r1.out.split('\n')[0], ['无法编译：当前账户没有分配 recompose 工作流；下一步：请管理员为该账户或所在团队分配 recompose（Hub 上还没有发布时先发布）', '本机 case-compile skill 是 3.21.7，Hub 发布的是 3.22.0；下一步：重装 3.22.0 再开编译', MISSING_KEY].join('；另：'));
+  assert.equal(r1.out.split('\n')[0], ['无法编译：当前账户没有分配 recompose 工作流；下一步：请管理员为该账户或所在团队分配 recompose（Hub 上还没有发布时先发布）', '本机 case-compile skill 是 3.21.7，Hub 发布的是 3.22.0；下一步：重装 3.22.0 再开编译'].join('；另：'));
   assert.equal(JSON.parse(r1.out.trimEnd().split('\n').at(-1)!).code, 'not_ready');
   assert.equal(existsSync(s1.at('o.json')), false);
 
@@ -271,6 +320,28 @@ test('not ready preconditions report in deterministic order without running anyt
   assert.equal(JSON.parse(r3.out.trimEnd().split('\n').at(-1)!).code, 'not_ready');
   assert.equal((await run(modelArgv(s1.at('m.json')), hub({ list_task_packs: packs() }).connect, s1.root, ['synthetic-token-1234'])).code, 69);
   assert.equal((await run(argv(s3.at('none.json')), hub({ list_task_packs: said({ call_result: 'ok', packs: [] }) }).connect, (await setup({})).root)).out.includes('当前账户没有分配 case-compile 工作流'), true);
+});
+
+test('a recompose pack older than the one that case-compile needs stops the compile with both versions, before a run is opened', async () => {
+  const s = await setup({ 'case-compile': '3.22.0', recompose: '1.5.8' }), needs = async (version: string) => { await mkdir(join(s.root, 'case-compile', 'tables'), { recursive: true }); await writeFile(join(s.root, 'case-compile', 'tables', 'needed-packs.json'), JSON.stringify({ recompose: version })); };
+  await needs('1.5.12');
+  const stopped = hub({ list_task_packs: packs('3.22.0', '1.5.8') }), refused = await run(argv(s.at('old.json')), stopped.connect, s.root);
+  assert.equal(refused.out.split('\n')[0], '无法编译：Hub 发布的 recompose 是 1.5.8，本机 case-compile 3.22.0 至少需要 recompose 1.5.12；下一步：请管理员在 Hub 上发布 recompose 1.5.12 或更新的版本，重装 recompose skill 后再开编译');
+  assert.deepEqual([refused.code, JSON.parse(refused.out.trimEnd().split('\n').at(-1)!).code, stopped.calls.map((c) => c.name), existsSync(s.at('old.json'))], [69, 'not_ready', ['list_task_packs'], false]);
+  // The published version decides, compared by its numbers; a newer one is as good as the one named.
+  for (const enough of ['1.5.8', '1.5.7', '1.4.10']) {
+    await needs(enough);
+    assert.equal((await run(argv(s.at(enough + '.json')), hub({ list_task_packs: packs('3.22.0', '1.5.8'), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED }).connect, s.root)).code, 0, enough);
+  }
+  // The pack itself carries the table among its published files. What it needs is raised by hand: a recompose pack that is raised beside it and not published yet stops no launch, and one that does not exist cannot be asked for.
+  const own = JSON.parse(await readFile(new URL('../tables/needed-packs.json', import.meta.url), 'utf8')), manifest = JSON.parse(await readFile(new URL('../pack.json', import.meta.url), 'utf8'));
+  assert.match(own.recompose, /^\d+\.\d+\.\d+$/);
+  assert.ok(manifest.files.some((file: { path: string }) => file.path === 'tables/needed-packs.json'));
+  const beside = async (needed: string, version: string): Promise<string[]> => {
+    for (const [path, value] of [['tables/needed-packs.json', { recompose: needed }], ['recompose/pack.json', { version }]] as const) { await mkdir(dirname(s.at(path)), { recursive: true }); await writeFile(s.at(path), JSON.stringify(value)); }
+    return await neededProblems(s.dir);
+  };
+  assert.deepEqual([await beside('1.5.12', '1.5.12'), await beside('1.5.9', '1.5.12'), await beside('1.5.13', '1.5.12')], [[], [], ['tables/needed-packs.json asks for recompose 1.5.13, and the one beside this pack is 1.5.12']]);
 });
 
 test('booking_acquired and --autoid persist as declared', async () => {
@@ -301,7 +372,7 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
     device_observations: [{ qualifier: { provenance: 'observed', collected_at: '2026-11-26T08:00:00Z' }, statement: { data: { inventory: 'inv_hash', device: '/beds/0/devices/0', build: 'Build_From_Booking' } } }],
   };
   const hAuto = hub({ list_task_packs: packs(undefined, undefined, [bookingRow()], { context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0'), heldRow(BOOKING, 'bed/bed-a/ip/192.0.2.10'), heldRow(BOOKING_B, 'bed/bed-b/dut9', false), heldRow('run_01expiredexpired000', 'bed/bed-c/dut8', true, '2020-01-01T00:00:00Z')]) }), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED });
-  const ok = await run(autoArgv(at('auto.json')), hAuto.connect, root, ['synthetic-token-1234', 'synthetic-plumb-key'], async (r) => (r === BOOKING ? runBody : null));
+  const ok = await run(autoArgv(at('auto.json')), hAuto.connect, root, ['synthetic-token-1234'], async (r) => (r === BOOKING ? runBody : null));
   assert.equal(ok.code, 0, ok.out);
   assert.deepEqual(hAuto.calls.map((c) => c.name), ['list_task_packs', 'list_task_packs', 'start_run', 'start_run']);
   assert.deepEqual([hAuto.calls[2]!.args.product, hAuto.calls[2]!.args.build, 'version' in hAuto.calls[2]!.args, hAuto.calls[3]!.args.predecessor], ['widget', 'Build_From_Booking', false, BOOKING]);
@@ -310,7 +381,7 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
 
   // Fallback to context.observations when readRun returns null, and reuse run supplies product + version cleanly.
   const hObs = hub({ list_task_packs: packs(undefined, undefined, [bookingRow()], { context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0')], [{ label: 'bed-a/dut0', build: 'Build_From_Obs', base: null, observed_at: '2026-11-26T09:00:00Z', packs: [] }]) }), 'start_run:case-compile': PLANNED });
-  const rReuse = await run(autoArgv(at('reuse.json'), ['--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64)]), hObs.connect, root, ['synthetic-token-1234', 'synthetic-plumb-key'], async (r) => (r === RECOMPOSE ? { product: 'reused-prod', version: 'v4' } : null));
+  const rReuse = await run(autoArgv(at('reuse.json'), ['--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64)]), hObs.connect, root, ['synthetic-token-1234'], async (r) => (r === RECOMPOSE ? { product: 'reused-prod', version: 'v4' } : null));
   assert.equal(rReuse.code, 0, rReuse.out);
   assert.deepEqual([hObs.calls[2]!.args.product, hObs.calls[2]!.args.version, hObs.calls[2]!.args.build], ['reused-prod', 'v4', 'Build_From_Obs']);
 
@@ -320,7 +391,8 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
   const multiBook = await run(autoArgv(at('mb.json')), hub({ list_task_packs: packs(undefined, undefined, [bookingRow()], { context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0'), heldRow(BOOKING_B, 'bed/bed-b/dut1')], [{ label: 'bed-a/dut0', build: 'B1', base: null, observed_at: 't1', packs: [] }]) }) }).connect, root);
   assert.equal(multiBook.code, 65);
   const mbDec = JSON.parse(multiBook.out.trimEnd().split('\n').at(-1)!);
-  assert.deepEqual([mbDec.schema, mbDec.decision, mbDec.options.map((o: any) => o.booking)], ['open-compile-decision@1', 'booking', [BOOKING, BOOKING_B]]);
+  assert.deepEqual([mbDec.schema, mbDec.decision, mbDec.options], ['open-compile-decision@1', 'booking', [{ booking: BOOKING, beds: ['bed-a'], devices: ['dut0'], builds: ['B1'] }, { booking: BOOKING_B, beds: ['bed-b'], devices: ['dut1'], builds: [] }]]);
+  assertEnglish(multiBook.out);
 
   // 0 builds -> unavailable; inconsistent device builds -> invalid_parameters naming devices & builds; 0 / >=2 products -> refused / decision.
   const noBuild = await run(autoArgv(at('nb.json')), hub({ list_task_packs: packs(undefined, undefined, [bookingRow()], { context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0')]) }) }).connect, root);
@@ -337,7 +409,7 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
   assert.equal(mp.code, 65);
   const mpDec = JSON.parse(mp.out.trimEnd().split('\n').at(-1)!);
   assert.deepEqual([mpDec.decision, mpDec.options.map((o: any) => o.product)], ['product', ['alpha', 'beta']]);
-  assert.match(mpDec.question, /脑图来源和这次的构建都确定不了是哪一条/);
+  assert.match(mpDec.pass_back, /product/); assertEnglish(mp.out);
   const asked = hAsk.calls.filter((c) => c.name === 'start_run');
   assert.deepEqual(asked.map((c) => [c.args.pack, 'product' in c.args, c.args.build]), [['recompose', false, 'B1']], 'one question to the Hub, with the build and no product');
   // The Hub settles the line (one line stands behind the names, or only one of the lines has this build): the run it opens names
@@ -358,7 +430,7 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
   assert.equal(np.code, 77); assert.match(np.out, /^无权限：当前账户名下没有绑定可用产品线/);
 
   const srcSub = 'src:' + compileMindmap(SCOPED_REOPEN.scope.cases).sha256;
-  const subArgv = (sub: string, outPath: string) => ['--hub', 'http://127.0.0.1:9/mcp', '--plumb', 'https://127.0.0.1:9', '--subject', sub, '--out', outPath];
+  const subArgv = (sub: string, outPath: string) => ['--hub', 'http://127.0.0.1:9/mcp', '--subject', sub, '--out', outPath];
   const twoPacks = (rows: unknown[] = [{ ...bookingRow(), workflow: 'case-compile', run: BOOKING }]) => packs('3.22.0', '1.3.0', rows, {
     context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0')], [{ label: 'bed-a/dut0', build: 'Build_Obs', base: null, observed_at: '2026-11-26T09:00:00Z', packs: [] }]),
     packs: [{ pack: 'case-compile@3.22.0', id: 'case-compile', version: '3.22.0', products: ['alpha', 'widget'] }, { pack: 'recompose@1.3.0', id: 'recompose', version: '1.3.0', products: ['alpha', 'widget'] }, { pack: 'source-read@1.0.0', id: 'source-read', version: '1.0.0' }],
@@ -626,10 +698,17 @@ test('start_run waits while the Hub reads: the same arguments again every 30 s w
   assert.equal(await startRunWaiting(call, c.wait)(args), RECOMPOSED);
   assert.deepEqual(seen, [args, args, args]);
   assert.deepEqual([c.slept, c.lines], [[30_000, 30_000], [WAIT_LINE(0), WAIT_LINE(30)]]);
-  for (const answer of [RECOMPOSED, READING('/inputs/subject'), READING('/build', 'SOURCE_ABSENT')]) {
+  for (const answer of [RECOMPOSED, READING('/inputs/subject', 'SOURCE_NOT_PERMITTED'), READING('/build', 'SOURCE_ABSENT')]) {
     const quiet = clock(), asked: unknown[] = [];
     assert.equal(await startRunWaiting(async (_name, given) => { asked.push(given); return answer; }, quiet.wait)(args), answer);
     assert.deepEqual([asked.length, quiet.slept, quiet.lines], [1, [], []]);
+  }
+
+  // A source that the Hub did not come to read this time is asked for again, twice, and what it says then is the answer. That spends nothing of the budget.
+  for (const code of ['SOURCE_RETRYABLE', 'SOURCE_READ_FAILED']) for (const [failures, answered, slept] of [[1, RECOMPOSED, [5_000]], [2, RECOMPOSED, [5_000, 15_000]], [3, undefined, [5_000, 15_000]]] as const) {
+    const quick = clock(), unread = READING('/inputs/subject', code), replies: unknown[] = [];
+    assert.equal(await startRunWaiting(async (_name, given) => { replies.push(given); return replies.length > failures ? RECOMPOSED : unread; }, { ...quick.wait, budgetMs: 0 })(args), answered ?? unread);
+    assert.deepEqual([replies.every((given) => given === args), quick.slept, quick.lines.length], [true, slept, slept.length], `${code} ${failures}`);
   }
 
   // The budget is the tool's: what the first run waited is spent for the second. 100 s, asked every 30 s from the first answer of the Hub.
@@ -646,6 +725,14 @@ test('start_run waits while the Hub reads: the same arguments again every 30 s w
   const none = clock(), once: unknown[] = [];
   await assert.rejects(startRunWaiting(async (_name, given) => { once.push(given); return READING('/version'); }, { ...none.wait, budgetMs: 0 })(args), (e: unknown) => e instanceof OpenWait && e.payload.waited_seconds === 0);
   assert.deepEqual([once.length, none.slept, none.lines], [1, [], []]);
+});
+
+test('a start_run that the Hub itself failed to carry out is sent again where it carries a client key, and only there: a second one without a key could open another run', async (t) => {
+  for (const [key, starts, paused, code] of [['synthetic-key', 2, [5_000], undefined], [undefined, 1, [], 65]] as const) {
+    const hub = await scriptedHub(t, (_args, before) => (before ? { says: PLANNED.envelope! } : INTERNAL)), clock = pausedClock();
+    const answer = await startRunWaiting(hubTools(hub.origin, 'synthetic-token-1234'), { now: clock.timing.now, sleep: clock.timing.pause })({ pack: 'case-compile', ...(key ? { client_key: key } : {}) }).catch((error: unknown) => error as NotReady);
+    assert.deepEqual([hub.starts.length, clock.paused, answer instanceof NotReady ? answer.exitCode : undefined], [starts, paused, code], String(key));
+  }
 });
 
 test('open-compile asks the Hub again while it reads the manuals and the command tree, opens the compile when it has read them, and says nothing of the waiting on the standard output', async () => {
@@ -694,21 +781,21 @@ test('open-compile gives up when the Hub has not read the manuals and the comman
   assert.equal(existsSync(at('late.json')), false);
 });
 
-test('a refusal of another place or another code is not waited for, and a Hub that is reading while the product line is not settled is waited for and not turned into a question for the user', async () => {
+test('a refusal of another code is not waited for, a source that the Hub did not come to read is asked for twice more, and a Hub that is reading while the product line is not settled is waited for and not turned into a question for the user', async () => {
   const { root, at } = await setup();
-  // SOURCE_RETRYABLE at the subject of the run, other codes at the places the Hub reads for a build: refused at the first answer, as before.
-  for (const [n, answer, path] of [[1, READING('/inputs/subject'), '/inputs/subject'], [2, READING('/build', 'SOURCE_ABSENT'), '/build'], [3, READING('/version', 'REFERENCE_UNRESOLVED'), '/version']] as const) {
+  // SOURCE_RETRYABLE at the subject of the run is refused in the end with the words of the Hub, other codes at the places the Hub reads for a build at the first answer.
+  for (const [n, answer, path, pauses, failure] of [[1, READING('/inputs/subject'), '/inputs/subject', [5_000, 15_000], { kind: 'source_unread', what: 'subject' }], [2, READING('/build', 'SOURCE_ABSENT'), '/build', [], { kind: 'hub_refused' }], [3, READING('/version', 'REFERENCE_UNRESOLVED'), '/version', [], { kind: 'hub_refused' }]] as const) {
     const c = clock(), h = hub({ list_task_packs: packs(), 'start_run:recompose': answer });
     const refused = await run(argv(at(`refused-${n}.json`)), h.connect, root, undefined, undefined, c.wait);
     assert.equal(refused.code, 65, path);
-    assert.equal(refused.out, `无法编译：用例重组运行开不起来：${READING_WORDS(path)}\n`);
-    assert.deepEqual([startsOf(h.calls, 'recompose').length, c.slept, c.lines], [1, [], []], path);
+    assert.equal(refused.out, `无法编译：用例重组运行开不起来：${READING_WORDS(path)}\n` + kindLine(failure));
+    assert.deepEqual([startsOf(h.calls, 'recompose').length, c.slept, c.lines.length], [1 + pauses.length, pauses, pauses.length], path);
   }
   const cp = clock(), plan = hub({ list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': READING('/inputs/contract') });
   const planRefused = await run(argv(at('plan.json')), plan.connect, root, undefined, undefined, cp.wait);
   assert.equal(planRefused.code, 65);
-  assert.equal(planRefused.out, `无法编译：${READING_WORDS('/inputs/contract')}。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n`);
-  assert.deepEqual([startsOf(plan.calls, 'case-compile').length, cp.slept], [1, []]);
+  assert.equal(planRefused.out, `无法编译：${READING_WORDS('/inputs/contract')}。已开的用例重组运行 ${RECOMPOSE} 没有用到，不影响下一次\n` + kindLine({ kind: 'source_unread', what: 'documents' }));
+  assert.deepEqual([startsOf(plan.calls, 'case-compile').length, cp.slept], [3, [5_000, 15_000]]);
 
   // The line of the compile is not settled (two lines carry the names) and the Hub is still reading: that is no question for the user. The tool waits, and the Hub's next answer settles the line.
   const held = [{ key: 'bed/bed-a/dut0', since: '2026-11-26T00:00:00.000Z', until: '2099-01-01T00:00:00.000Z', run: BOOKING, jobs: [], mine: true }];

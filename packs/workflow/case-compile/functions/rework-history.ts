@@ -1,31 +1,46 @@
+import { stepsOfData, textsUnder, type CallFacts, type StepSeen } from './step-text.ts';
+import { beginningMissing, HIDDEN_PATH, lineSaid, ofOneStep, scriptLogins, sessionCut, stepSeconds, withoutPacked } from './failure-packet.ts';
 import { recordSha256 } from './recomposition.ts';
 import { recompositionRecordOf } from './late.ts';
 import { failureLine, LEADING_PROMPT, LOG_STAMP, MAX_ROUNDS, type RowAudit } from './delivery.ts';
-import { isAcceptance, type Acceptance } from './generated/vocabulary.ts';
+import { isAcceptance, isAttribution, type Acceptance, type Attribution } from './generated/vocabulary.ts';
+import { quotesSpecification } from './generated/skills/failure-attribution/attribution/index.ts';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
+import { foundIn, leavesOpen, stepAnswer, type Found, type StepAnswer } from './found-count.ts';
 import { expandText, expandValue } from './length-literals.ts';
+import { ANSI_ESCAPE, collapseAnsiCrLine, decodeHorizontalScrollRedraw, lastCrSegment, promptAlone } from './terminal-line.ts';
 import { PLAN_IR_SCHEMA_VERSION } from './plan-ir.ts';
+import { placedRuns, repeatRuns, type RepeatRun } from './repeat-log.ts';
+import { hostFileTexts, HOST_WIDTH_LINE } from './generated/skills/command-tools/plan-lowering/host-file.ts';
+import { planScripts, scriptCall, scriptLine, scriptTexts, type PlanScript } from './generated/skills/command-tools/plan-lowering/host-script.ts';
 import { CallFailure, isRecord, wrapProseLine } from './text.ts';
-import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
-import { selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 
-export const SESSION_RETAINED_CHARS = 12_000;
-export const SESSION_RETENTION_NEAR_CHARS = 11_000;
 export const INLINE_TAIL_CHARS = 6_000;
 export const MAX_PRIOR_HISTORY_CHARS = 48_000;
 export const MAX_TASK_BRIEF_CHARS = 80_000;
 export const MAX_ANOMALY_LINES = 5;
 
-export const MISSING_STEP_TRUNCATION_MSG = 'device output for this step falls outside the retained trailing 12,000 chars';
+export const MISSING_STEP_TRUNCATION_MSG = 'device output for this step stands before the part of the session that was returned';
 export const MISSING_STEP_NOT_FOUND_MSG = 'step not found in retained device output';
+export const PRINTED_NOTHING_MSG = 'the device ran this command and printed nothing';
 export const AMBIGUOUS_STEP_MSG = 'step output could not be uniquely located';
+/** The most that is kept of the reply to one step, and of the echo of its command: a command of thousands of characters would take the place of what it was answered. */
+const EXCERPT_CHARS = 2_400, ECHO_CHARS = 400;
 export const MISSING_EVIDENCE_CAVEAT = "Don't treat steps without located evidence as passing or irrelevant.";
-export const UNCONFIRMED_HYPOTHESIS_NOTE = 'All failure-attribution conclusions below are unconfirmed hypotheses (confidence: "hypothesis"); verify independently against the raw device outputs above before adopting or discarding them.';
+export const UNCONFIRMED_HYPOTHESIS_NOTE = 'A model wrote this from the device outputs above, and nobody has confirmed it. Where its next step asks for something that your own rules do not allow, your rules hold.';
 
-export interface PlanStepSummary { index: number; object: string; method: string; args: string[]; keywords?: Record<string, unknown>; description?: string; cleanup?: boolean; commandText: string; summary: string }
-export interface PlanBlockSummary { id: string; kind: string; object?: string; method?: string; target?: string; commandText?: string; summary: string; isCleanup?: boolean }
-export interface PlanExpectSummary { index: number; text: string; after?: number; op?: string; basis?: string; quoteText?: string; summary: string }
-export interface PriorPlanSnapshot { item: string; planRun?: string; handling: string; text: string; isBlocks: boolean; replacementsCount: number; steps: PlanStepSummary[]; blocks: PlanBlockSummary[]; expects: PlanExpectSummary[] }
+/** A command that only carries a file to a test host: a part of it or, without `part`, the end, which unpacks the file, compiles it and prints FILE_OK. */
+export interface FileSent { path: string; part?: true }
+/** A text a plan brings to the test hosts, a script it carries or a file its commands send. `at` is the first call that needs it, by its place in the plan; null where no call names it. */
+export interface PlanText { name: string; purpose?: string; text: string; at: number | null }
+/** The first line of a summary is the call, and the texts that stand with it follow. `host` is the test host a script step is given. */
+export interface PlanStepSummary { index: number; object: string; method: string; host?: string; args: string[]; keywords?: Record<string, unknown>; description?: string; cleanup?: boolean; commandText: string; sends?: FileSent; summary: string }
+/** logged: the description of the block, by which the runner's log names its step. The summary has only the name of the block. */
+export interface PlanBlockSummary { id: string; kind: string; object?: string; method?: string; host?: string; target?: string; logged?: string; commandText?: string; sends?: FileSent; summary: string; isCleanup?: boolean }
+export interface PlanExpectSummary { index: number; text: string; after?: number; output?: string; op?: string; count?: number; min?: number; max?: number; basis?: string; quoteText?: string; summary: string }
+/** The steps of a plan as the workbook sees them (functions/step-text.ts), by the list of its steps: a snapshot is written into briefs, and this is for the reader of a log alone. */
+const SEEN = new WeakMap<readonly unknown[], StepSeen[]>();
+export interface PriorPlanSnapshot { item: string; planRun?: string; handling: string; text: string; isBlocks: boolean; replacementsCount: number; steps: PlanStepSummary[]; blocks: PlanBlockSummary[]; expects: PlanExpectSummary[]; texts?: PlanText[] }
 export interface PlanDiffSummary { fromRound: number; toRound: number; handlingChanged?: { from: string; to: string }; replacementsChanged?: { from: number; to: number }; added: string[]; removed: string[]; modified: string[]; unchanged: boolean; lines: string[] }
 export interface SyntaxRejectionItem { session?: string; command: string; token?: string; prompt?: string; runner_own?: true; unlogged?: true }
 export interface ExecutionRefusalItem { session?: string; command: string; prompt: string; reply: string[]; echo_cut?: true; runner_own?: true; unlogged?: true }
@@ -57,14 +72,21 @@ export interface PriorDeviceRejection {
 /** A rejection a plan repeats, with the call of the plan that repeats it. */
 export interface RepeatedDeviceRejection extends PriorDeviceRejection { via?: CallTarget }
 export interface GateRefusalItem { round: number; source: 'hub_gate' | 'local_check'; code: string; path: string; message: string; fix: string }
+/** What stands as the proposal of a note, which must have one, where nobody proposed anything (faultNote of plan-fault.ts). A writer is told of none. */
+export const NO_PROPOSAL = '-';
 export interface PriorAttributionItem {
-  round: number | null; roundRecorded?: boolean; sourceFile: string; confidence: 'hypothesis'; judged: string; remedy: string;
+  round: number | null; roundRecorded?: boolean; sourceFile: string; confidence: 'hypothesis'; judged: string; remedy: string; cause?: string; label?: Attribution;
   layer?: string; disposition?: string; fixDirection?: string; evidenceQuotes: string[];
   defectCandidate?: { repro: string; expected: string; actual: string }; authorConflict?: { author: string; manual: string; reference: string };
 }
+/**
+ * label and call name the step to a reader: its place in the plan, and the method it goes through with the host of a script. began: its second in the log. silent: the command ran and nothing came back:
+ * nothing stands between it and the next prompt, or its executor wrote no file of it (PRINTED_NOTHING_MSG). rows: where the reply stands in sessionRows of its session, from the first row to the one
+ * behind the last. again: how often a command was read that the executor reads again, and where in the session all of it stands; what is said of its reply is then of the last read.
+ */
 export interface StepDeviceExcerpt {
-  stepIndex?: number; stepSummary: string; commandText: string; source: 'syntax_rejected' | 'execution_refused' | 'pass_review' | 'log_step' | 'plan_step';
-  found: boolean; ambiguous?: boolean; sessionName?: string; sessionChars?: number; missingNotice?: string; excerpt?: string;
+  stepIndex?: number; label?: string; began?: number; call?: string; stepSummary: string; commandText: string; source: 'syntax_rejected' | 'execution_refused' | 'pass_review' | 'log_step' | 'plan_step';
+  found: boolean; ambiguous?: boolean; sessionName?: string; sessionChars?: number; missingNotice?: string; excerpt?: string; silent?: true; rows?: [number, number]; again?: Pick<RepeatRun, 'sends' | 'of' | 'reads' | 'seconds' | 'end'> & { rows?: Array<[number, number]> };
 }
 export interface DeviceReturnEvidence {
   round: number; verificationRun: string; job: string; verdict: string; runnerVerdict?: string; passReview: RowAudit | null;
@@ -72,10 +94,14 @@ export interface DeviceReturnEvidence {
   anomalyLines: string[]; inlineTail: string; logExcerpt: string; logFile: string | null;
   sessionFiles: Record<string, string | null>; sessionLengths: Record<string, number>; withheldNotes: string[]; errorSignatures: string[];
   notExecuted?: { reason: string; next_action: string };
+  /** What the runner measured for the criteria bound to its calls, from its own records beside the sessions. */
+  criteria?: string[];
+  /** For the checks of the plan that count or want a number, by their index in it: what they look for as it stands in the answer to their step, where the session has that. */
+  counted?: Array<Found & { expect: number }>;
 }
 export interface HubAnswerNotices { acceptanceParsed: boolean; acceptance: Acceptance | null; refusals: GateRefusalItem[]; acceptedNotices: GateRefusalItem[] }
 export interface PriorRoundRecord {
-  round: number; planSource?: string; plan?: PriorPlanSnapshot | null; deviceEvidence?: DeviceReturnEvidence | null;
+  round: number; planSource?: string; plan?: PriorPlanSnapshot | null; deviceEvidence?: DeviceReturnEvidence | null; /** The executor has published other rules since the run of this round (executor-rules.ts). */ otherRules?: true;
   gateRefusals: GateRefusalItem[]; acceptedNotices?: GateRefusalItem[]; attribution?: PriorAttributionItem | null; errorSignatures: string[];
 }
 export interface StreakAnalysis {
@@ -84,67 +110,17 @@ export interface StreakAnalysis {
 }
 
 const WAIT_ONLY_METHOD = /^(?:sleep|wait|pause|delay)$/i;
-const ANSI_ESCAPE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 const CTRL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
-function lastCrSegment(rawNoAnsi: string): string {
-  const parts = rawNoAnsi.split('\r');
-  if (parts[parts.length - 1]) return parts[parts.length - 1]!;
-  for (let idx = parts.length - 1; idx >= 0; idx--) if (parts[idx]) return parts[idx]!;
-  return '';
-}
-
-const collapseAnsiCrLine = (rawLine: string): string => lastCrSegment(rawLine.replace(ANSI_ESCAPE, ''));
-
-export function decodeHorizontalScrollRedraw(rawLine: string): string | null {
-  const lastCr = collapseAnsiCrLine(rawLine);
-  if (!lastCr.includes('\x08')) return null;
-  const prompted = LEADING_PROMPT.exec(lastCr), tsPrefixed = !prompted ? /^(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+Z?)?\s+)/.exec(lastCr) : null;
-  const prompt = prompted ? prompted[1] : tsPrefixed ? tsPrefixed[1] : '', rest = lastCr.slice(prompt.length);
-  const tokens: Array<{ bs: number } | { text: string }> = [];
-  for (let i = 0; i < rest.length;) {
-    let j = i;
-    if (rest[i] === '\x08') { while (j < rest.length && rest[j] === '\x08') j++; tokens.push({ bs: j - i }); }
-    else { while (j < rest.length && rest[j] !== '\x08') j++; tokens.push({ text: rest.slice(i, j) }); }
-    i = j;
-  }
-  if (tokens.length < 3 || !('text' in tokens[0]) || !('bs' in tokens[1]) || tokens[0].text.length < 20) return null;
-  const width = tokens[0].text.length;
-  let out = tokens[0].text, scrolled = false, k = 1;
-  const isEnterResetFrame = (txt: string) => txt.length >= Math.min(20, width - 2) && txt.length <= width && txt.endsWith('$') && out.startsWith(txt.slice(0, -1));
-  while (k < tokens.length) {
-    const t = tokens[k], nxt = tokens[k + 1];
-    if (!('bs' in t)) return null;
-    if (!nxt) { k++; break; }
-    if (!('text' in nxt)) return null;
-    if (scrolled && isEnterResetFrame(nxt.text)) { k += k + 2 === tokens.length - 1 && 'bs' in tokens[k + 2] ? 3 : 2; break; }
-    if (t.bs === width && nxt.text.startsWith('$') && nxt.text.length === width) {
-      scrolled = true;
-      const after = tokens[k + 2], nextChunk = tokens[k + 3];
-      if (after && 'bs' in after && after.bs < width && nextChunk && 'text' in nextChunk && !isEnterResetFrame(nextChunk.text)) {
-        const vis = nxt.text.slice(1, width - after.bs);
-        if (!vis) return null;
-        out += vis.slice(-1) + nextChunk.text; k += 4; continue;
-      }
-      const nextIsScroll = Boolean(after && 'bs' in after && after.bs === width && nextChunk && 'text' in nextChunk && nextChunk.text.startsWith('$') && !isEnterResetFrame(nextChunk.text));
-      const visTrimmed = nextIsScroll ? nxt.text.slice(1) : nxt.text.slice(1).replace(/ +$/, '');
-      if (!visTrimmed) return null;
-      out += visTrimmed.slice(-1); k += 2; continue;
-    }
-    return null;
-  }
-  return scrolled && k === tokens.length ? prompt + out : null;
-}
-
-function sanitizeTerminalExcerptLine(rawLine: string): string {
+export function sanitizeTerminalExcerptLine(rawLine: string): string {
   const decoded = decodeHorizontalScrollRedraw(rawLine);
-  if (decoded !== null) return decoded.replace(CTRL_CHARS, '');
+  if (decoded !== null) return withoutPacked(decoded.replace(CTRL_CHARS, ''));
   const lastCr = collapseAnsiCrLine(rawLine);
-  if (!lastCr.includes('\x08')) return lastCr.replace(CTRL_CHARS, '');
+  if (!lastCr.includes('\x08')) return withoutPacked(lastCr.replace(CTRL_CHARS, ''));
   const chars: string[] = [];
   let col = 0;
   for (const ch of lastCr) { if (ch === '\x08') col = Math.max(0, col - 1); else chars[col++] = ch; }
-  return chars.join('').replace(CTRL_CHARS, '').trimEnd();
+  return withoutPacked(chars.join('').replace(CTRL_CHARS, '').trimEnd());
 }
 
 const cleanLineForMatch = (line: string): string => collapseAnsiCrLine(line).replace(CTRL_CHARS, '').trim();
@@ -213,6 +189,7 @@ function resolvePlanDataObject(
       ...(expects ? { expects } : {}),
       ...(isRecord(raw.block_context) ? { block_context: raw.block_context } : {}),
       ...(Array.isArray(raw.criteria) ? { criteria: raw.criteria } : {}),
+      ...(Array.isArray(raw.scripts) ? { scripts: raw.scripts } : {}),
     };
     return { item, ...(planRun ? { planRun } : {}), handling, text: typeof raw.text === 'string' ? raw.text : '', data };
   }
@@ -259,7 +236,7 @@ function resolvePlanDataObject(
   throw new CallFailure("invalid_parameters", `${sourceLabel} is not a valid single-case plan JSON (expected slots.plan[0].data.steps or blocks)`, "Provide a single-case plan file with slots.plan[0].data.steps or blocks, or its directory");
 }
 
-function blockCommandText(block: Record<string, unknown>): string {
+function blockCommandText(block: Record<string, unknown>, scripts: readonly PlanScript[]): string {
   for (const field of ['cmd', 'command']) {
     if (typeof block[field] === 'string' && block[field].trim()) return block[field].trim();
   }
@@ -269,7 +246,8 @@ function blockCommandText(block: Record<string, unknown>): string {
   if (Array.isArray(block.args) && typeof block.args[0] === 'string' && block.args[0].trim()) {
     return block.args[0].trim();
   }
-  const call = isRecord(block.call) ? block.call : null;
+  const call = isRecord(block.call) ? block.call : null, script = call && scriptCall(call, scripts);
+  if (script) return script;
   if (call && Array.isArray(call.args) && typeof call.args[0] === 'string' && call.args[0].trim()) {
     return call.args[0].trim();
   }
@@ -281,7 +259,81 @@ function blockCommandText(block: Record<string, unknown>): string {
 function dataAsSent(raw: unknown, sourceLabel: string, written: Record<string, unknown>): Record<string, unknown> {
   try { return resolvePlanDataObject(expandValue(raw).value, sourceLabel).data; } catch { return written; }
 }
+const textAsSent = (text: string): string => { try { return expandText(text).text; } catch { return text; } };
 const asText = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
+
+/** The test host a call runs a script on: what the runner takes first, by its place or by its name. Null for a call that runs none. */
+export function scriptHost(call: { args?: unknown; keywords?: unknown }, scripts: readonly PlanScript[]): string | null {
+  if (scriptCall(call, scripts) === null) return null;
+  const first = Array.isArray(call.args) ? call.args[0] : undefined, host = typeof first === 'string' && !scripts.some((script) => script.name === first) ? first : isRecord(call.keywords) ? call.keywords.host : undefined;
+  return typeof host === 'string' && host.trim() ? host.trim() : null;
+}
+/** The method a step goes through and, for a script, the host it runs on: two hosts may run the same script with the same arguments. */
+export const callName = (step: { object?: string; method?: string; host?: string | null }): string => [step.object, step.method].filter(Boolean).join('.') + (step.host ? ` on ${step.host}` : '');
+
+const SENDS_FILE = /^printf %s [A-Za-z0-9+/=]+ >>?(\/tmp\/[A-Za-z0-9_.-]+)\.b64( && )?/;
+const fileSent = (line: string): FileSent | undefined => { const sent = SENDS_FILE.exec(line); return sent ? { path: sent[1]!, ...(sent[2] ? {} : { part: true as const }) } : undefined; };
+/** What the calls of a plan say and bring. A command that carries a file is said as the file it writes, and a text stands with the first call that needs it. */
+function readCalls(calls: ReadonlyArray<{ call: Record<string, unknown>; line: string }>, scripts: readonly PlanScript[]): { said: Array<string | null>; sends: Array<FileSent | undefined>; texts: PlanText[] } {
+  const files = hostFileTexts(calls.map(({ call, line }) => ({ object: `${asText(call.object)}.${asText(call.method)}`, line }))), named = scriptTexts(calls.map(({ call }) => call), scripts);
+  const sends = calls.map(({ line }, at) => (files[at] === line ? undefined : fileSent(line) ?? { path: files[at]!.split(/[ ,]/)[1] ?? '' })), texts: PlanText[] = [], placed = new Set<PlanScript>();
+  const place = (script: PlanScript, at: number | null): void => { placed.add(script); texts.push({ name: script.name, purpose: script.purpose, text: script.program.trimEnd(), at }); };
+  calls.forEach((_, at) => {
+    for (const script of scripts) if (!placed.has(script) && script.program.trim() && named[at]!.includes(script.program.trimEnd())) place(script, at);
+    const first = files[at]!.indexOf('\n');
+    if (sends[at] && first >= 0) texts.push({ name: sends[at].path, text: files[at]!.slice(first + 1).trimEnd(), at });
+  });
+  for (const script of scripts) if (!placed.has(script) && script.program.trim()) place(script, null);
+  return { said: files.map((text, at) => (sends[at] ? text.split('\n', 1)[0]! : null)), sends, texts };
+}
+
+const UNDER = '      ', TEXT_LINE = `${UNDER}| `;
+const clipMiddle = (line: string, maxChars: number): string => { const end = Math.floor(maxChars / 3); return line.length <= maxChars + 60 ? line : `${line.slice(0, maxChars - end)} ... (${line.length - maxChars} characters left out) ... ${line.slice(line.length - end)}`; };
+/** The beginning and the end of a text in whole lines, very long ones without their middle, and what is left out. Null where all of it fits, or nearly: a gap of a few words is not worth its notice. */
+function clipLines(text: string, maxChars: number): { head: string[]; tail: string[]; left: string } | null {
+  if (text.length <= maxChars * 1.1) return null;
+  const all = text.split('\n'), lines = all.map((line) => clipMiddle(line, Math.max(80, Math.floor(maxChars / 3))));
+  let head = 0, tail = lines.length;
+  for (let room = maxChars * 0.6; head < tail && lines[head]!.length < room; head++) room -= lines[head]!.length + 1;
+  for (let room = maxChars * 0.4; tail > head && lines[tail - 1]!.length < room; tail--) room -= lines[tail - 1]!.length + 1;
+  return { head: lines.slice(0, head), tail: lines.slice(tail), left: tail > head ? `${tail - head} lines, ${all.slice(head, tail).join('\n').length} characters left out` : '' };
+}
+/** The same as one text, the gap named between the two. */
+const clipText = (text: string, maxChars: number): string => { const clipped = clipLines(text, maxChars); return clipped === null ? text : [...clipped.head, ...(clipped.left ? [`... (${clipped.left}) ...`] : []), ...clipped.tail].join('\n'); };
+
+/** A plan as its reader is given it. leftOut: what is not there of its texts. */
+interface PlanShown { calls: string[]; expects: string[]; leftOut: string[] }
+/** The calls of a plan in their order, each with its number. A file that is sent in parts is one call, under the numbers of all of them. `sent` is the call without the name its block has. */
+function planCalls(plan: PriorPlanSnapshot): Array<{ at: number; number: string; call: string; sent: string; description: string }> {
+  const rows: ReadonlyArray<PlanStepSummary | PlanBlockSummary> = plan.isBlocks ? plan.blocks : plan.steps, word = plan.isBlocks ? 'block ' : '', out: ReturnType<typeof planCalls> = [];
+  const follows = (from: number, at: number): boolean => rows[at]?.sends?.path === rows[from]!.sends?.path && callName(rows[at]!) === callName(rows[from]!);
+  for (let at = 0; at < rows.length; at++) {
+    const from = at;
+    let end = at;
+    while (rows[end]!.sends?.part && follows(from, end + 1)) end++;
+    if (!rows[end]!.sends?.part) at = end;
+    const row = rows[at]!, line = row.summary.split('\n', 1)[0]!.slice(`[${word}${at + 1}] `.length), description = 'description' in row && row.description ? ` // ${row.description}` : '';
+    const call = description && line.endsWith(description) ? line.slice(0, -description.length) : line;
+    out.push({ at, number: `[${word}${from === at ? '' : `${from + 1}-`}${at + 1}]`, call, sent: 'kind' in row ? call.slice(`${row.id}:${row.kind} `.length) : call, description });
+  }
+  return out;
+}
+/** The descriptions of the calls of a plan in their order, by which the runner's log names their steps. */
+export const descriptionsOf = (plan: PriorPlanSnapshot): Array<string | undefined> => (plan.isBlocks ? plan.blocks.map((block) => block.logged) : plan.steps.map((step) => step.description));
+/** textChars: how much of each text is given. */
+function planShown(plan: PriorPlanSnapshot, textChars: number): PlanShown {
+  const seen = new Map<string, string>(), leftOut: string[] = [];
+  const under = (at: number | null): string[] => (plan.texts ?? []).filter((text) => text.at === at).flatMap((text) => {
+    const label = text.purpose === undefined ? [] : [`${UNDER}${text.name}, ${text.purpose}. Its text:`], elsewhere = seen.get(text.text), clipped = clipLines(text.text, textChars), bar = (line: string): string => TEXT_LINE + line;
+    if (elsewhere !== undefined) return [...label, `${UNDER}(the same text as ${elsewhere})`];
+    seen.set(text.text, `${text.name} above`);
+    if (clipped === null) return [...label, ...text.text.split('\n').map(bar)];
+    leftOut.push(`${text.name}: ${clipped.left || 'the middle of its long lines left out'}`);
+    return [...label, ...clipped.head.map(bar), ...(clipped.left ? [`${UNDER}... (${clipped.left}) ...`] : []), ...clipped.tail.map(bar)];
+  });
+  const calls = planCalls(plan).flatMap(({ at, number, call, description }) => [`${number} ${call}${description}`, ...under(at)]), unnamed = under(null);
+  return { calls: [...calls, ...(unnamed.length ? ['Scripts that no call names:', ...unnamed] : [])], expects: plan.expects.map((expect) => expect.summary), leftOut };
+}
 
 export function parsePriorPlanSnapshot(
   raw: unknown,
@@ -303,75 +355,97 @@ export function parsePriorPlanSnapshot(
   const sentSteps = Array.isArray(sent.steps) ? sent.steps.filter(isRecord) : [];
   const sentBlocks = Array.isArray(sent.blocks) ? sent.blocks.filter(isRecord) : [];
 
+  // A file of a test host is shown as the text it holds: that is what the next writer corrects.
+  const isBlocks = rawBlocks.length > 0 && rawSteps.length === 0, scripts = planScripts(data), sentScripts = planScripts(sent);
+  const blockCall = (block: Record<string, unknown>): Record<string, unknown> => (isRecord(block.call) ? block.call : block), waits = (call: Record<string, unknown>): boolean => WAIT_ONLY_METHOD.test(asText(call.method)) || WAIT_ONLY_METHOD.test(asText(call.object));
+  const read = readCalls(isBlocks ? rawBlocks.map((block) => ({ call: blockCall(block), line: blockCommandText(block, scripts) })) : rawSteps.map((step) => ({ call: step, line: Array.isArray(step.args) && step.args.length ? asText(step.args[0]) : '' })), scripts);
+  const told = new Set<string>();
+  // A call reads the same in a plan of steps and in one of blocks, so that a plan that changes its form is still compared by what it sends.
+  const callText = (object: string, method: string, given: string | readonly string[], keywords: Record<string, unknown> | undefined, cleanup: boolean): string =>
+    `${object}.${method}(${typeof given === 'string' ? given : given.map((value) => JSON.stringify(value)).join(', ')})${keywords && Object.keys(keywords).length > 0 ? ` ${JSON.stringify(keywords)}` : ''}${cleanup ? ' [cleanup]' : ''}`;
+  // The texts are here for whoever reads one summary; planShown gives them once for a plan.
+  const withTexts = (line: string, at: number): string => [line, ...read.texts.filter((text) => text.at === at && !told.has(text.text)).flatMap((text) => {
+    told.add(text.text);
+    return [...(text.purpose === undefined ? [] : [`${UNDER}${text.name}, ${text.purpose}. Its text:`]), ...text.text.split('\n').map((row) => TEXT_LINE + row)];
+  })].join('\n');
+
   const steps: PlanStepSummary[] = rawSteps.map((step, i) => {
     const object = typeof step.object === 'string' ? step.object : '';
     const method = typeof step.method === 'string' ? step.method : '';
-    const written = Array.isArray(step.args) ? step.args.map(asText) : [];
+    const written = Array.isArray(step.args) ? step.args.map(asText) : [], sends = read.sends[i], host = scriptHost(step, scripts);
     const sentStep = sentSteps[i] ?? step;
     const args = Array.isArray(sentStep.args) ? sentStep.args.map(asText) : [];
     const keywords = isRecord(step.keywords) ? step.keywords : undefined;
-    const description = typeof step.description === 'string' ? step.description.trim() : undefined;
+    const description = typeof step.description === 'string' ? step.description.trim().replace(/\s*\n\s*/g, ' ') : undefined;
     const cleanup = step.cleanup === true;
     const firstArg = args[0] ?? '';
-    const isWait = WAIT_ONLY_METHOD.test(method) || WAIT_ONLY_METHOD.test(object);
-    const commandText = !isWait && firstArg && !/^\d+$/.test(firstArg.trim()) ? firstArg.trim() : '';
-    const kwNote = keywords && Object.keys(keywords).length > 0 ? ` ${JSON.stringify(keywords)}` : '';
-    const cleanTag = cleanup ? ' [cleanup]' : '';
-    const descTag = description ? ` // ${description}` : '';
-    const summary = `[${i + 1}] ${object}.${method}(${written.map((a) => JSON.stringify(a)).join(', ')})${kwNote}${cleanTag}${descTag}`;
+    const commandText = scriptCall(sentStep, sentScripts) ?? (!waits(step) && firstArg && !/^\d+$/.test(firstArg.trim()) ? firstArg.trim() : '');
     return {
       index: i + 1,
       object,
       method,
+      ...(host ? { host } : {}),
       args,
       ...(keywords ? { keywords } : {}),
       ...(description ? { description } : {}),
       ...(cleanup ? { cleanup } : {}),
       commandText,
-      summary,
+      ...(sends ? { sends } : {}),
+      summary: withTexts(`[${i + 1}] ${callText(object, method, read.said[i] ?? written, keywords, cleanup)}${description ? ` // ${description}` : ''}`, i),
     };
   });
 
   const blocks: PlanBlockSummary[] = rawBlocks.map((block, i) => {
     const id = typeof block.id === 'string' ? block.id : `b${i + 1}`;
     const kind = typeof block.kind === 'string' ? block.kind : 'unknown';
-    const object = typeof block.object === 'string' ? block.object : typeof block.device === 'string' ? block.device : undefined;
-    const method = typeof block.method === 'string' ? block.method : undefined;
-    const target = typeof block.target === 'string' ? block.target : typeof block.for === 'string' ? block.for : undefined;
-    const writtenCommand = blockCommandText(block);
-    const commandText = blockCommandText(sentBlocks[i] ?? block);
+    // A block of a written plan holds its one call as `call`: the object and the method of it say where the command goes.
+    const call = blockCall(block), text = (...values: unknown[]): string | undefined => values.find((value): value is string => typeof value === 'string');
+    const object = text(block.object, block.device, call.object), method = text(block.method, call.method), host = scriptHost(call, scripts), target = text(block.target, block.for);
+    const file = isBlocks ? read.said[i] : null, sends = isBlocks ? read.sends[i] : undefined, line = blockCommandText(block, scripts), written = Array.isArray(call.args) ? call.args.map(asText) : line ? [line] : [];
+    const commandText = waits(call) || kind === 'SLEEP' ? '' : blockCommandText(sentBlocks[i] ?? block, sentScripts);
     const isCleanup = kind === 'RESTORE_FROM' || block.cleanup === true || block.phase === 'cleanup';
+    const said = (...keys: string[]): string[] => keys.flatMap((key) => (typeof block[key] === 'string' ? [`${key}=${JSON.stringify(block[key])}`] : []));
     const bodyParts = [
       `${id}:${kind}`,
-      object || method ? `${object ?? ''}${method ? '.' + method : ''}` : '',
-      writtenCommand ? JSON.stringify(writtenCommand) : '',
-      typeof block.literal === 'string' ? `literal=${JSON.stringify(block.literal)}` : '',
-      typeof block.text === 'string' ? `text=${JSON.stringify(block.text)}` : '',
-      typeof block.pattern === 'string' ? `pattern=${JSON.stringify(block.pattern)}` : '',
+      object || method || written.length ? callText(object ?? '', method ?? '', file ?? written, isRecord(call.keywords) ? call.keywords : undefined, isCleanup) : '',
+      ...said('literal', 'text', 'pattern'),
       target ? `target=${target}` : '',
       typeof block.op === 'string' ? `op=${block.op}` : '',
+      ...said('register', 'input_register', 'from', 'expected_from', 'left', 'right', 'relation'),
+      // What is read out of a printed table is told by these.
+      ...['table', 'column', 'select'].flatMap((key) => (block[key] === undefined ? [] : [`${key}=${JSON.stringify(block[key])}`])),
     ].filter(Boolean);
     return {
       id,
       kind,
       ...(object ? { object } : {}),
       ...(method ? { method } : {}),
+      ...(host ? { host } : {}),
       ...(target ? { target } : {}),
+      ...(typeof block.description === 'string' ? { logged: block.description } : {}),
       ...(commandText ? { commandText } : {}),
+      ...(sends ? { sends } : {}),
       ...(isCleanup ? { isCleanup } : {}),
-      summary: `[block ${i + 1}] ${bodyParts.join(' | ')}`,
+      summary: withTexts(`[block ${i + 1}] ${bodyParts.join(' ')}`, isBlocks ? i : -1),
     };
   });
 
-  const expects: PlanExpectSummary[] = rawExpects.map((exp, i) => {
+  // What a plan in blocks expects stands on its blocks; `output` is the block whose reply is read.
+  const asserted = rawBlocks.flatMap((block) => (Array.isArray(block.assertions) ? block.assertions.filter(isRecord).map((one) => ({ ...one, output: one.output ?? block.id, text: one.literal ?? (isRecord(one.quote) ? one.quote.text : undefined) })) : []));
+  const expects: PlanExpectSummary[] = [...rawExpects, ...asserted].map((exp: Record<string, unknown>, i) => {
     const expText = typeof exp.text === 'string' ? exp.text : '';
     const after = typeof exp.after === 'number' ? exp.after : undefined;
+    const output = typeof exp.output === 'string' ? exp.output : undefined;
     const op = typeof exp.op === 'string' ? exp.op : undefined;
     const basis = typeof exp.basis === 'string' ? exp.basis : undefined;
     const quoteText = isRecord(exp.quote) && typeof exp.quote.text === 'string' ? exp.quote.text : undefined;
+    const range = typeof exp.min === 'number' && typeof exp.max === 'number' ? { min: exp.min, max: exp.max } : undefined;
     const flags = [
       after !== undefined ? `after=${after}` : '',
+      output ? `output=${output}` : '',
       op ? `op=${op}` : '',
+      typeof exp.count === 'number' ? `count=${exp.count}` : '',
+      range ? `min=${range.min}, max=${range.max}` : '',
       basis ? `basis=${basis}` : '',
     ].filter(Boolean).join(', ');
     const summary = `[expect ${i + 1}] ${flags ? `(${flags}) ` : ''}${JSON.stringify(expText)}`;
@@ -379,64 +453,137 @@ export function parsePriorPlanSnapshot(
       index: i + 1,
       text: expText,
       ...(after !== undefined ? { after } : {}),
+      ...(output ? { output } : {}),
       ...(op ? { op } : {}),
+      ...(typeof exp.count === 'number' ? { count: exp.count } : {}),
+      ...range,
       ...(basis ? { basis } : {}),
       ...(quoteText ? { quoteText } : {}),
       summary,
     };
   });
 
+  const seen = stepsOfData(sent);
+  if (seen) SEEN.set(steps, seen);
   return {
     item,
     ...(planRun ? { planRun } : {}),
     handling,
     text,
-    isBlocks: blocks.length > 0 && steps.length === 0,
+    isBlocks,
     replacementsCount,
     steps,
     blocks,
     expects,
+    texts: read.texts,
   };
 }
 
 function diffLineLists(prevLines: readonly string[], currLines: readonly string[]): Array<{ kind: 'same' | 'del' | 'add'; line: string }> {
-  const n = prevLines.length, m = currLines.length, dp: number[][] = Array.from({ length: n + 1 }, () => Array<number>(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = prevLines[i] === currLines[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-  const ops: Array<{ kind: 'same' | 'del' | 'add'; line: string }> = [];
+  // What the two begin and end with alike is taken off first: of a script of a thousand lines a round changes a few.
+  let from = 0, prevEnd = prevLines.length, currEnd = currLines.length;
+  while (from < prevEnd && from < currEnd && prevLines[from] === currLines[from]) from++;
+  while (prevEnd > from && currEnd > from && prevLines[prevEnd - 1] === currLines[currEnd - 1]) { prevEnd--; currEnd--; }
+  const was = prevLines.slice(from, prevEnd), is = currLines.slice(from, currEnd), same = (line: string) => ({ kind: 'same' as const, line });
+  const ops: Array<{ kind: 'same' | 'del' | 'add'; line: string }> = prevLines.slice(0, from).map(same);
+  // Two texts of thousands of lines with nothing alike at their ends are two texts: they are not worth a table of every pair of lines.
+  const n = was.length * is.length > 4_000_000 ? 0 : was.length, m = n === 0 ? 0 : is.length, dp: number[][] = Array.from({ length: n + 1 }, () => Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = was[i] === is[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
   let i = 0, j = 0;
   while (i < n && j < m) {
-    if (prevLines[i] === currLines[j]) { ops.push({ kind: 'same', line: prevLines[i++] }); j++; }
-    else if (dp[i + 1][j] >= dp[i][j + 1]) ops.push({ kind: 'del', line: prevLines[i++] });
-    else ops.push({ kind: 'add', line: currLines[j++] });
+    if (was[i] === is[j]) { ops.push(same(was[i++])); j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) ops.push({ kind: 'del', line: was[i++] });
+    else ops.push({ kind: 'add', line: is[j++] });
   }
-  while (i < n) ops.push({ kind: 'del', line: prevLines[i++] });
-  while (j < m) ops.push({ kind: 'add', line: currLines[j++] });
-  return ops;
+  while (i < was.length) ops.push({ kind: 'del', line: was[i++] });
+  while (j < is.length) ops.push({ kind: 'add', line: is[j++] });
+  return [...ops, ...prevLines.slice(prevEnd).map(same)];
+}
+
+const GONE_LINES = 40, ENTRY_CHARS = 300;
+/** Two commands of which one took the place of the other: long ones by the part in which they differ, for a command may spell out a whole script. */
+function differing(was: string, is: string): [string, string] {
+  if (was.length <= ENTRY_CHARS && is.length <= ENTRY_CHARS) return [was, is];
+  const shorter = Math.min(was.length, is.length);
+  let from = 0, end = 0;
+  while (from < shorter && was[from] === is[from]) from++;
+  while (end < shorter - from && was[was.length - 1 - end] === is[is.length - 1 - end]) end++;
+  const start = Math.max(0, from - 40), part = (line: string): string => { const to = Math.min(line.length, line.length - end + 40); return `${start ? `(${start} characters alike) ... ` : ''}${clipMiddle(line.slice(start, to), ENTRY_CHARS)}${to < line.length ? ` ... (${line.length - to} characters alike)` : ''}`; };
+  return [part(was), part(is)];
+}
+/** What became of the texts of a plan. The last plan is given with its texts whole: of an older version of one only the lines are given that the next no longer has, so that no line stands twice. */
+function textChanges(prev: PriorPlanSnapshot, curr: PriorPlanSnapshot, fromRound: number): string[] {
+  // Two hosts may hold different files under one path.
+  const of = (plan: PriorPlanSnapshot) => (text: PlanText): string => { const row = text.at === null || text.purpose !== undefined ? undefined : (plan.isBlocks ? plan.blocks : plan.steps)[text.at]; return (row ? callName(row) + ' ' : '') + text.name; };
+  const before = new Map((prev.texts ?? []).map((text) => [of(prev)(text), text.text])), now = new Set((curr.texts ?? []).map(of(curr))), count = (text: string): number => text.split('\n').length;
+  const changes = (curr.texts ?? []).flatMap((one) => {
+    const { name, text } = one, then = before.get(of(curr)(one));
+    if (then === undefined) return [`+ added text: ${name} (${count(text)} lines)`];
+    if (then === text) return [];
+    let line = 0;
+    const ops = diffLineLists(then.split('\n'), text.split('\n')), gone = ops.flatMap((op) => { if (op.kind !== 'add') line++; return op.kind === 'del' ? [`    ${String(line).padStart(4)} | ${clipMiddle(op.line, ENTRY_CHARS)}`] : []; }), added = ops.filter((op) => op.kind === 'add').length;
+    return [`~ changed text: ${name}, ${gone.length} line(s) gone and ${added} new${gone.length ? `. What round ${fromRound} had there:` : ''}`, ...gone.slice(0, GONE_LINES), ...(gone.length > GONE_LINES ? [`         ... (${gone.length - GONE_LINES} more)`] : [])];
+  });
+  return [...changes, ...[...before].flatMap(([name, text]) => (now.has(name) ? [] : [`- removed text: ${name} (${count(text)} lines)`]))];
+}
+
+/** What stands in a plan, and in which place of it: `key` is what makes two of them the same, `of` what they have in common where one took the place of the other. */
+interface PlanEntry { at: number; of: string; key: string; number: string; line: string }
+const entryText = ({ number, line }: PlanEntry): string => `${number} ${line}`;
+/** The differences between two lists of entries, and for each entry of the earlier one the entry it is now. ordered: another place among the others is a difference. */
+function diffEntries(was: readonly PlanEntry[], is: readonly PlanEntry[], ordered: boolean): { added: string[]; removed: string[]; modified: string[]; lines: string[]; now: Map<PlanEntry, PlanEntry> } {
+  const added: string[] = [], removed: string[] = [], modified: string[] = [], lines: string[] = [], now = new Map<PlanEntry, PlanEntry>(), hunks: Array<{ dels: PlanEntry[]; adds: PlanEntry[] }> = [];
+  const ops = diffLineLists(was.map((entry) => entry.key), is.map((entry) => entry.key));
+  for (let idx = 0, i = 0, j = 0; idx < ops.length; idx++) {
+    const { kind } = ops[idx];
+    if (kind !== 'same' && (idx === 0 || ops[idx - 1].kind === 'same')) hunks.push({ dels: [], adds: [] });
+    if (kind === 'same') now.set(was[i]!, is[j]!);
+    if (kind !== 'add') { if (kind === 'del') hunks.at(-1)!.dels.push(was[i]!); i++; }
+    if (kind !== 'del') { if (kind === 'add') hunks.at(-1)!.adds.push(is[j]!); j++; }
+  }
+  // An entry that stands in both, at another place among the others, is one line and not the whole of it twice.
+  const arrived = hunks.flatMap(({ adds }) => adds), landed = new Set<PlanEntry>();
+  for (const gone of hunks.flatMap(({ dels }) => dels)) { const at = arrived.findIndex((entry) => entry.key === gone.key); if (at >= 0) { const [place] = arrived.splice(at, 1); now.set(gone, place!); landed.add(place!); } }
+  const brief = (entry: PlanEntry): string => clipMiddle(entryText(entry), ENTRY_CHARS), add = (entry: PlanEntry): void => { added.push(entryText(entry)); lines.push(`+ added: ${brief(entry)}`); };
+  for (const { dels, adds: all } of hunks) {
+    const adds = all.filter((entry) => !landed.has(entry));
+    for (const gone of dels) {
+      const place = now.get(gone), at = adds.findIndex((entry) => entry.of === gone.of);
+      if (place) { if (ordered && place.number !== gone.number) { modified.push(`${entryText(gone)} ==> ${place.number}`); lines.push(`~ moved: ${brief(gone)}  ==>  ${place.number}`); } continue; }
+      if (at < 0) { removed.push(entryText(gone)); lines.push(`- removed: ${brief(gone)}`); continue; }
+      adds.splice(0, at).forEach(add);
+      const next = adds.shift()!, [before, after] = differing(gone.line, next.line);
+      now.set(gone, next); modified.push(`${entryText(gone)} ==> ${entryText(next)}`); lines.push(`~ changed: ${gone.number} ${before}  ==>  ${next.number} ${after}`);
+    }
+    adds.forEach(add);
+  }
+  return { added, removed, modified, lines, now };
 }
 
 export function diffPlanSnapshots(prev: PriorPlanSnapshot, curr: PriorPlanSnapshot, fromRound: number, toRound: number): PlanDiffSummary {
-  const entries = (s: PriorPlanSnapshot) => [...(s.isBlocks ? s.blocks.map((b) => b.summary) : s.steps.map((st) => st.summary)), ...s.expects.map((e) => e.summary)];
-  const ops = diffLineLists(entries(prev), entries(curr));
-  const added: string[] = [], removed: string[] = [], modified: string[] = [], lines: string[] = [];
+  // A call is compared by what it sends, not by its number or the name its block has: one step more at the beginning is one difference. The line that widens
+  // a terminal is the program's and no change of the writer.
+  const calls = (plan: PriorPlanSnapshot): PlanEntry[] => {
+    const rows: ReadonlyArray<PlanStepSummary | PlanBlockSummary> = plan.isBlocks ? plan.blocks : plan.steps, words = (at: number): string => (rows[at]!.commandText ?? '').split(/\s+/).slice(0, 2).filter((word) => /^[a-z][\w.-]*$/i.test(word)).join(' ');
+    return planCalls(plan).filter(({ at }) => rows[at]!.commandText !== HOST_WIDTH_LINE).map(({ at, number, call, sent }) => ({ at, of: `${callName(rows[at]!)} ${words(at)}`, key: sent, number, line: call.replace(' Its text:)', ')') }));
+  };
+  const was = calls(prev), is = calls(curr), called = diffEntries(was, is, true);
+  // An expectation is compared by its text and the call it reads, which may have moved or changed.
+  const expects = (plan: PriorPlanSnapshot, list: readonly PlanEntry[], read: (entry: PlanEntry) => number | string): PlanEntry[] => plan.expects.map((expect, at) => {
+    const place = expect.after !== undefined ? expect.after - 1 : plan.blocks.findIndex((block) => block.id === expect.output), entry = list.find((one) => one.at === place), of = entry ? read(entry) : `none ${expect.after ?? expect.output}`;
+    return { at, of: `expect ${of}`, key: JSON.stringify([of, expect.op ?? 'found', expect.text, expect.basis ?? null, /\b(?:count=\d+|min=\d+, max=\d+)/.exec(expect.summary)?.[0] ?? null]), number: `[expect ${expect.index}]`, line: expect.summary.slice(`[expect ${expect.index}] `.length) };
+  });
+  const expected = diffEntries(expects(prev, was, (entry) => called.now.get(entry)?.at ?? `gone ${entry.at}`), expects(curr, is, (entry) => entry.at), false);
   const handlingChanged = prev.handling !== curr.handling ? { from: prev.handling, to: curr.handling } : undefined;
-  const replacementsChanged = prev.replacementsCount !== curr.replacementsCount ? { from: prev.replacementsCount, to: prev.replacementsCount } : undefined;
-  if (handlingChanged) lines.push(`~ handling: ${handlingChanged.from} -> ${handlingChanged.to}`);
-  if (replacementsChanged) lines.push(`~ replacements count: ${replacementsChanged.from} -> ${replacementsChanged.to}`);
-  for (let idx = 0; idx < ops.length;) {
-    if (ops[idx].kind === 'same') { idx++; continue; }
-    const dels: string[] = [], adds: string[] = [];
-    while (idx < ops.length && ops[idx].kind !== 'same') { if (ops[idx].kind === 'del') dels.push(ops[idx].line); else adds.push(ops[idx].line); idx++; }
-    const paired = Math.min(dels.length, adds.length);
-    for (let k = 0; k < paired; k++) { modified.push(`${dels[k]} ==> ${adds[k]}`); lines.push(`~ changed: ${dels[k]}  ==>  ${adds[k]}`); }
-    for (let k = paired; k < dels.length; k++) { removed.push(dels[k]); lines.push(`- removed: ${dels[k]}`); }
-    for (let k = paired; k < adds.length; k++) { added.push(adds[k]); lines.push(`+ added: ${adds[k]}`); }
-  }
+  const replacementsChanged = prev.replacementsCount !== curr.replacementsCount ? { from: prev.replacementsCount, to: curr.replacementsCount } : undefined;
+  const lines = [...(handlingChanged ? [`~ handling: ${handlingChanged.from} -> ${handlingChanged.to}`] : []), ...(replacementsChanged ? [`~ replacements count: ${replacementsChanged.from} -> ${replacementsChanged.to}`] : []), ...called.lines, ...expected.lines, ...textChanges(prev, curr, fromRound)];
   const unchanged = lines.length === 0;
   if (unchanged) lines.push('(no diff in steps/blocks/expects/handling compared with previous round)');
-  return { fromRound, toRound, ...(handlingChanged ? { handlingChanged } : {}), ...(replacementsChanged ? { replacementsChanged } : {}), added, removed, modified, unchanged, lines };
+  return { fromRound, toRound, ...(handlingChanged ? { handlingChanged } : {}), ...(replacementsChanged ? { replacementsChanged } : {}), added: [...called.added, ...expected.added], removed: [...called.removed, ...expected.removed], modified: [...called.modified, ...expected.modified], unchanged, lines };
 }
 
-type MatchKind = 'exact' | 'redraw' | 'ambiguous';
+/** hidden: more than one command reads as this line, because the gateway hides the paths they differ in. */
+type MatchKind = 'exact' | 'redraw' | 'hidden' | 'ambiguous';
 interface SessionLineCandidate { lineIndex: number; kind: MatchKind }
 const normWs = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const unquoteSimpleTokens = (text: string): string => normWs(text).replace(/"([^"\s]+)"/g, '$1');
@@ -449,7 +596,7 @@ function inspectSessionLine(rawLine: string) {
     return { rawNoAnsi, cleaned, body: prompted ? cleaned.slice(prompted[1].length).trim() : cleaned, prompt: prompted ? prompted[1] : '', promptMatched: prompted !== null, isRedraw: true, redrawHead: '', redrawTail: '', collapsedAll: normWs(cleaned) };
   }
   const crParts = rawNoAnsi.split('\r'), lastCr = lastCrSegment(rawNoAnsi), cleaned = lastCr.replace(CTRL_CHARS, '').trim(), prompted = LEADING_PROMPT.exec(cleaned);
-  const body = prompted ? cleaned.slice(prompted[1].length).trim() : cleaned, afterPromptRaw = prompted ? lastCr.slice(prompted[1].length) : lastCr;
+  const typed = prompted ? cleaned.slice(prompted[1].length).trim() : cleaned, body = prompted ? scriptLine(typed) ?? typed : typed, afterPromptRaw = prompted ? lastCr.slice(prompted[1].length) : lastCr;
   const spacedDollar = afterPromptRaw.search(/\s{2,}\$/), tightDollar = afterPromptRaw.indexOf('$');
   const dollarPos = spacedDollar >= 0 ? spacedDollar : tightDollar >= 8 ? tightDollar : -1, hasInlineCtrl = CTRL_CHARS.test(lastCr.replace(/\r/g, ''));
   const isRedraw = dollarPos >= 0 || (crParts.length > 2 && lastCr.trim().length > 0) || hasInlineCtrl;
@@ -470,15 +617,80 @@ function longestCommonPrefix(strings: readonly string[]): string {
   return prefix;
 }
 
+/** The gateway writes a path of a test host as this word in the sessions and the log it returns; the plan has the path itself. An "&" does not end a path for it: all 3,492 such commands of one compile read so. */
+const HOST_PATH = /\/(?:tmp|var|home|root|opt|etc|usr)\/[^\s'";|<>()]*/g;
+const hidePaths = (text: string): string => normWs(text.replace(HOST_PATH, HIDDEN_PATH));
+/**
+ * What a command has to look like for a line that came back to be it. A path of a test host stands there as a word of its own, and so does a login in an address; asterisks stand over other text that is kept back.
+ * Null for a line with none of these.
+ */
+const KEPT_BACK = /(<internal-path>|<user-home>|<redacted>|\*{4,})/;
+function hiddenForm(shown: string): RegExp | null {
+  const parts = shown.split(KEPT_BACK);
+  return parts.length === 1 ? null : new RegExp(`^${parts.map((part, at) => (at % 2 === 0 ? escapeRegExp(part) : part === HIDDEN_PATH ? String.raw`\/[^\s'";|<>()]*` : String.raw`[^\s"']*`)).join('')}$`);
+}
+/** Whether the shell shows its prompt on a line, whatever it wrote over it after. */
+const showsPrompt = (rawLine: string): boolean => LEADING_PROMPT.test(rawLine.replace(ANSI_ESCAPE, '').split('\r').find(Boolean) ?? '');
+/** The lines of a session. Output that does not end its line leaves the next prompt in the middle of one: the prompt that most lines begin with begins a line there too. */
+function sessionLines(text: string): string[] {
+  const lines = text.replace(/\r\n/g, '\n').split('\n'), shown = new Map<string, number>();
+  for (const line of lines) { const prompt = LEADING_PROMPT.exec(line)?.[1]; if (prompt && line[prompt.length] === ' ') shown.set(`${prompt} `, (shown.get(`${prompt} `) ?? 0) + 1); }
+  const prompt = [...shown].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return prompt === undefined ? lines : lines.flatMap((line) => { const at = line.indexOf(prompt); return at > 0 && line.slice(0, at).trim() ? [line.slice(0, at), line.slice(at)] : [line]; });
+}
+/**
+ * The rows of a session as StepDeviceExcerpt.rows counts them, each as a terminal shows it and with the number the client's file reader gives that line. A lone carriage return ends one there, also where
+ * a program ends its line with one before the terminal adds its own: the text then stands in the line before.
+ */
+export function sessionRows(text: string): Array<{ line: number; text: string }> {
+  let line = 1, open = '';
+  const source = text.replace(/\r\n/g, '\n').split('\n');
+  return sessionLines(text).map((row) => {
+    if (open === '') open = source.shift() ?? '';
+    const pieces = row.split('\r'), said = pieces.findLastIndex((piece) => piece.replace(ANSI_ESCAPE, '').replace(CTRL_CHARS, '').trim() !== ''), at = line, last = at + pieces.length - 1;
+    open = open.slice(row.length); line = open === '' ? last + 1 : last;
+    return { line: said < 0 ? last : at + said, text: sanitizeTerminalExcerptLine(row) };
+  });
+}
+/** A line longer than the terminal scrolls sideways: the shell writes its prompt again, a carriage return, "<" and the end of the command. opens: the line opens the session, whose first prompt was read at the login. */
+const scrolledTail = (rawLine: string, opens = false): string | null => {
+  const plain = rawLine.replace(ANSI_ESCAPE, ''), parts = plain.split('\r').filter(Boolean), last = parts.at(-1) ?? '';
+  return (showsPrompt(rawLine) ? parts.length > 1 : opens && plain.startsWith('\r')) && last.startsWith('<') && !last.startsWith(HIDDEN_PATH) ? normWs(last.slice(1).replace(CTRL_CHARS, '')) : null;
+};
+/** Whether a command ends as the terminal shows it. Where the part that is seen begins inside a path, the gateway hides the paths after it and leaves the rest of this one. */
+const endsAs = (command: string, tail: string): boolean => {
+  if (command.endsWith(tail) || hidePaths(command).endsWith(tail)) return true;
+  const head = tail.split(HIDDEN_PATH, 1)[0]!;
+  for (let at = head ? command.indexOf(head) : -1; at >= 0; at = command.indexOf(head, at + 1)) if (hidePaths(command.slice(at)) === tail) return true;
+  return false;
+};
+
 function findCommandCandidatesInSession(rawLines: readonly string[], command: string, competingCommands: readonly string[] = []): SessionLineCandidate[] {
   const cmdNorm = normWs(command);
   if (!cmdNorm) return [];
   const cmdUnq = unquoteSimpleTokens(cmdNorm), peers = [...new Set(competingCommands.map(normWs).filter(Boolean))];
   if (!peers.includes(cmdNorm)) peers.push(cmdNorm);
-  const candidates: SessionLineCandidate[] = [];
+  const candidates: SessionLineCandidate[] = [], hidden = hidePaths(cmdNorm);
+  // A session that shows prompts shows one before every command it ran but the first, whose prompt was read at the login. Any other line that is only the
+  // command is the echo of input sent ahead, and what follows it is the output of the command before: 592 steps of three compiles were handed the wrong
+  // output that way.
+  const prompts = rawLines.some(showsPrompt), start = prompts ? rawLines.findIndex((line) => line.trim()) : -1, opening = start >= 0 && !showsPrompt(rawLines[start]!) ? start : -1;
   for (let i = 0; i < rawLines.length; i++) {
+    const tail = scrolledTail(rawLines[i]!, i === opening);
+    if (tail !== null) {
+      if (tail.length < 8 || !endsAs(cmdNorm, tail)) continue;
+      candidates.push({ lineIndex: i, kind: peers.filter((peer) => endsAs(peer, tail)).length > 1 ? 'ambiguous' : 'exact' });
+      continue;
+    }
     const info = inspectSessionLine(rawLines[i]);
     if (!info.cleaned || !info.body) continue;
+    if (prompts && !info.promptMatched && !info.isRedraw && i !== opening) continue;
+    if ((info.promptMatched || i === opening) && info.body.includes(HIDDEN_PATH) && normWs(info.body) === hidden) {
+      candidates.push({ lineIndex: i, kind: peers.filter((peer) => hidePaths(peer) === hidden).length > 1 ? 'hidden' : 'exact' });
+      continue;
+    }
+    const form = info.promptMatched || i === opening ? hiddenForm(normWs(info.body)) : null;
+    if (form?.test(cmdNorm)) { candidates.push({ lineIndex: i, kind: peers.filter((peer) => form.test(peer)).length > 1 ? 'hidden' : 'exact' }); continue; }
     if (normWs(info.body) === cmdNorm || normWs(info.cleaned) === cmdNorm || unquoteSimpleTokens(info.body) === cmdUnq || unquoteSimpleTokens(info.cleaned) === cmdUnq) {
       candidates.push({ lineIndex: i, kind: 'exact' }); continue;
     }
@@ -493,29 +705,75 @@ function findCommandCandidatesInSession(rawLines: readonly string[], command: st
       candidates.push({ lineIndex: i, kind: selfTok && hasTok(selfTok) && !otherToks.some(hasTok) ? 'redraw' : 'ambiguous' });
     }
   }
+  // Input sent ahead is echoed on the first line too, and stands again after its prompt: there is one line more then than there are commands that read so.
+  const reads = rawLines.some((line) => line.includes(HIDDEN_PATH)) ? hidePaths : normWs, alike = competingCommands.filter((other) => reads(other) === reads(command)).length || 1;
+  if (candidates.length > alike && candidates[0]!.lineIndex === opening && scrolledTail(rawLines[opening]!, true) === null) candidates.shift();
   return candidates;
 }
 
-function extractExcerptAt(rawLines: readonly string[], matchIndex: number): string {
-  const start = Math.max(0, matchIndex - 1);
-  let end = matchIndex + 1;
-  while (end < rawLines.length && end < matchIndex + 18) {
-    const cleaned = cleanLineForMatch(rawLines[end]), prompted = LEADING_PROMPT.exec(cleaned);
-    if (prompted && end > matchIndex) { if (!cleaned.slice(prompted[1].length).trim()) end++; break; }
-    end++;
-  }
-  const sliceText = rawLines.slice(start, end).map(sanitizeTerminalExcerptLine).join('\n').trimEnd();
-  return sliceText.length > 1600 ? sliceText.slice(0, 1600) + '\n... (step output clipped at length cap; see session file for full text)' : sliceText;
+/** Said behind an output that ends with the stored text: the command may not have ended. */
+export const OPEN_END = '... (the stored text ends here; no prompt follows in it)';
+/** A packet that a step prints as text can begin like a prompt ("E...j.........#"), and the 160 lines behind it were lost to whoever read the reply. No host has a name with two dots in a row or one at its end. */
+const NO_HOST = /^[\w.-]*(?:\.\.|\.[#>])/;
+/**
+ * What a command was answered: its echo and the lines up to the next prompt, which is drawn over where the next command scrolled sideways. Where no prompt is shown from the command on, nothing says where its reply
+ * ends, and eighteen lines are taken. alone: the file holds this step alone, and no prompt stands behind it.
+ */
+function extractExcerptAt(rawLines: readonly string[], matchIndex: number, withEcho = true, alone = false): { excerpt: string; silent: boolean; rows: [number, number] } {
+  const isPrompt = (at: number): boolean => { const line = cleanLineForMatch(rawLines[at]!); return LEADING_PROMPT.test(line) && !NO_HOST.test(line) || scrolledTail(rawLines[at]!) !== null; };
+  let next = matchIndex + 1;
+  while (next < rawLines.length && !isPrompt(next)) next++;
+  const prompts = next < rawLines.length || isPrompt(matchIndex), end = prompts ? next : Math.min(rawLines.length, matchIndex + 18);
+  const reply = rawLines.slice(matchIndex + 1, end).map(sanitizeTerminalExcerptLine).join('\n').trimEnd().replace(/^\n+/, ''), open = prompts && end === rawLines.length;
+  return { excerpt: [withEcho ? clipMiddle(sanitizeTerminalExcerptLine(rawLines[matchIndex]!), ECHO_CHARS) : '', clipText(reply, EXCERPT_CHARS), open && !alone ? OPEN_END : ''].filter(Boolean).join('\n'), silent: prompts && (!open || alone) && !reply.trim(), rows: [matchIndex + 1, end] };
 }
 
 export function findCommandInSession(sessionText: string, command: string, options?: { occurrence?: number; minLine?: number; competingCommands?: readonly string[] }): { found: boolean; ambiguous?: boolean; lineIndex?: number; excerpt?: string } {
   const cmdTrim = cleanLineForMatch(command);
   if (!cmdTrim) return { found: false };
-  const rawLines = sessionText.replace(/\r\n/g, '\n').split('\n'), minLine = options?.minLine ?? 0, occ = options?.occurrence ?? 0;
+  const rawLines = sessionLines(sessionText), minLine = options?.minLine ?? 0, occ = options?.occurrence ?? 0;
   const cands = findCommandCandidatesInSession(rawLines, cmdTrim, options?.competingCommands).filter((c) => c.lineIndex >= minLine);
   if (occ >= cands.length) return { found: false };
   const chosen = cands[occ]!;
-  return chosen.kind === 'ambiguous' ? { found: false, ambiguous: true, lineIndex: chosen.lineIndex } : { found: true, lineIndex: chosen.lineIndex, excerpt: extractExcerptAt(rawLines, chosen.lineIndex) };
+  return chosen.kind === 'ambiguous' || chosen.kind === 'hidden' ? { found: false, ambiguous: true, lineIndex: chosen.lineIndex } : { found: true, lineIndex: chosen.lineIndex, excerpt: extractExcerptAt(rawLines, chosen.lineIndex).excerpt };
+}
+
+/** The line that stands in a returned text for the part before it that was left out. */
+const LEFT_OUT = /^\(\d+ characters before this line are left out\)/;
+const promptOf = (line = ''): string => LEADING_PROMPT.exec(line.replace(ANSI_ESCAPE, '').split('\r').find(Boolean) ?? '')?.[1] ?? '';
+/** The name in a prompt, without what stands behind it: the role and the mode of a device, the directory of a host. */
+const promptName = (prompt: string): string => prompt.split(/[:(#>]/, 1)[0]!;
+/**
+ * What a check of a step reads of a session: from behind the prompt of its echo to the prompt that ends the reply, word for word. names: those in the prompts at which commands were typed, for an output
+ * may have a line that reads like a prompt. Null where no such prompt ends the reply, or where one or a gap stands within: how far the reply goes is not known then.
+ */
+function answerAt(rawLines: readonly string[], [from, to]: readonly [number, number], command: string, names: ReadonlySet<string>, cut?: true): StepAnswer | null {
+  const last = promptOf(rawLines[to]), line = cut ? '' : rawLines[from - 1]!, own = promptOf(line);
+  if (!last || names.size && !names.has(promptName(last)) || rawLines.slice(from, to).some((one) => showsPrompt(one) || LEFT_OUT.test(one))) return null;
+  return stepAnswer(own && line.includes(own) ? line.slice(line.indexOf(own) + own.length) : line, ['', ...rawLines.slice(from, to), last].join('\n'), command, cut);
+}
+/** The same for a step that runs a script: what the script printed, without the line by which the executor closes it. Null where the terminal shows only the end of it. */
+function printedBy(rawLines: readonly string[], [from, to]: readonly [number, number]): StepAnswer | null {
+  const lines = rawLines.slice(from, to), end = lines.findLastIndex((line) => /^\[.+, call \d+-[0-9a-f]{8}\]\s*$/.test(line));
+  return end < 0 || /^\[the last \d+ characters\]/.test(lines[0]!) ? null : { echo: '', reply: lines.slice(0, end).join('\n') };
+}
+/**
+ * What the checks that count, or that want a number, have before them in the answers of one session, whose steps stand here in their order. A session without its beginning has first the end of the answer
+ * to the step before the first one that is there: that is certain where this step does not show in what came back. A host echoes a command sent ahead without a prompt, and draws over a long one.
+ */
+function countedIn(rawLines: readonly string[], steps: ReadonlyArray<{ step: StepDeviceExcerpt; script: boolean; checks: readonly PlanExpectSummary[] }>): NonNullable<DeviceReturnEvidence['counted']> {
+  const next = steps.findIndex(({ step }) => step.found), last = next - 1, prompt = rawLines.findIndex(showsPrompt);
+  const before = last < 0 ? [] : rawLines.slice(0, steps[next]!.step.rows![0] - 1).map((line) => ({ drawn: scrolledTail(line) !== null, text: normWs(line.replace(ANSI_ESCAPE, '').replace(CTRL_CHARS, ' ')) }));
+  const head = last < 0 ? '' : normWs(steps[last]!.step.commandText).split('/')[0]!.slice(0, 12).trim();
+  // Of the first case of a workbook the login to a host stands before its own part, and the gap may be between the two.
+  const certain = last >= 0 && prompt >= 0 && prompt <= before.length && steps[last]!.step.missingNotice === MISSING_STEP_TRUNCATION_MSG && head.length > 2 && !before.some(({ drawn, text }, at) => drawn || text.includes(head) || promptAlone(text) || at > 0 && LEFT_OUT.test(text));
+  const names = new Set(steps.flatMap(({ step }) => (step.found ? [promptName(promptOf(rawLines[step.rows![0] - 1]))] : [])).filter(Boolean));
+  return steps.flatMap(({ step, script, checks }, n) => {
+    if (!checks.length) return [];
+    // Of a script a part tells nothing: the terminal has the end of a long output alone.
+    const answer = step.found ? script ? printedBy(rawLines, step.rows!) : answerAt(rawLines, step.rows!, step.commandText, names) : certain && n === last && !script ? answerAt(rawLines, [LEFT_OUT.test(rawLines[0]!) ? 1 : 0, prompt], step.commandText, names, true) : null;
+    return answer === null ? [] : checks.flatMap((check) => { const had = foundIn(answer, { ...check, text: textAsSent(check.text || check.quoteText || '') }); return had ? [{ expect: check.index, ...had }] : []; });
+  });
 }
 
 const STRUCTURED_LOG_MARKER = /(?:^#{4,}\s+|^step\s+\d+\s+(?:dispatched|failed|timed out)\b|executes command:|end case:|\bdispatched\s+)/i;
@@ -526,33 +784,37 @@ function isExecutorFailureLogLine(line: string): boolean {
 }
 
 function extractExecutedLogCommands(logText: string): string[] {
-  const cmds: string[] = [];
-  for (const raw of logText.replace(/\r/g, '').split('\n')) {
+  const cmds: string[] = [], lines = logText.replace(/\r/g, '').split('\n'), logins = scriptLogins(lines);
+  for (const [at, raw] of lines.entries()) {
     const s = raw.replace(LOG_STAMP, '').trim();
-    if (!s) continue;
+    if (!s || logins.has(at)) continue;
     const m = /executes command:\s*(.+)$/i.exec(s) ?? /^(?:step\s+\d+\s+dispatched|dispatched)\s+(.+)$/i.exec(s);
-    if (m?.[1]?.trim()) cmds.push(m[1].trim());
+    const command = m?.[1]?.trim(), sent = command && (scriptLine(command) ?? command);
+    if (sent) cmds.push(sent);
   }
   return cmds;
 }
 
-const sentCommand = (line: string): string | undefined => (/sends command in [^:]*:\s*(.+)$/.exec(line) ?? /executes command:\s*(.+)$/i.exec(line))?.[1]?.trim();
+const sentCommand = (line: string): string | undefined => { const sent = (/sends command in [^:]*:\s*(.+)$/.exec(line) ?? /executes command:\s*(.+)$/i.exec(line))?.[1]?.trim(); return sent && ((scriptLine(sent) ?? sent) || undefined); };
 
 export function runnerOwnLogCommands(logText: string): Set<string> {
   const lines = logText.replace(/\r/g, '').split('\n');
   const marks = lines.flatMap((line, at) => (/#######\s+step\d+\s*:/.test(line) ? [at] : []));
   const own = new Set<string>();
   if (!marks.length) return own;
-  const ofSteps = new Set<string>();
+  // The command the framework logs in to a host with is its own; the command of that step is the script after it.
+  const ofSteps = new Set<string>(), logins = scriptLogins(lines), commandAt = (at: number): string | undefined => (logins.has(at) ? undefined : sentCommand(lines[at]!));
+  for (const at of logins) own.add(normWs(sentCommand(lines[at]!)!));
   marks.forEach((mark, n) => {
     const end = marks[n + 1] ?? lines.length;
-    for (let at = mark + 1; at < end; at++) { const command = sentCommand(lines[at]!); if (command) { ofSteps.add(normWs(command)); break; } }
+    for (let at = mark + 1; at < end; at++) { const command = commandAt(at); if (command) { ofSteps.add(normWs(command)); break; } }
   });
-  for (let at = 0; at < marks[0]!; at++) { const command = sentCommand(lines[at]!); if (command) own.add(normWs(command)); }
+  // What stands before the first step is the runner's own, unless the log came back without its beginning: then it is the rest of a step.
+  if (!beginningMissing(logText)) for (let at = 0; at < marks[0]!; at++) { const command = sentCommand(lines[at]!); if (command) own.add(normWs(command)); }
   let stepsOwn = true;
   for (let at = marks.at(-1)! + 1; at < lines.length; at++) {
     if (/#######\s+end case\b/.test(lines[at]!)) break;
-    const command = sentCommand(lines[at]!);
+    const command = commandAt(at);
     if (!command) continue;
     if (stepsOwn) { stepsOwn = false; continue; }
     own.add(normWs(command));
@@ -577,7 +839,14 @@ function collectCandidateLogLines(logText: string): string[] {
     .map((line) => sanitizeTerminalExcerptLine(line).trim())
     .filter(Boolean);
   if (lines.length <= 24) return lines;
-  const hitIndices = new Set<number>();
+  const hitIndices = new Set<number>(), bare = lines.map((line) => line.replace(LOG_STAMP, '').trim()), closing = bare.findIndex((line) => /^#{4,}\s+The (?:failed|passed) check point num/i.test(line));
+  // Where a check failed, the step and the command above it say what it read, and the line below it what a script came to. The first lines of a case, which
+  // repeat its plan, are taken only where no check failed.
+  bare.slice(0, closing < 0 ? undefined : closing).forEach((line, at) => {
+    if (!isExecutorFailureLogLine(line)) return;
+    for (const hit of [bare.slice(0, at).findLastIndex((one) => /^#{4,}\s+step\s*\d+/i.test(one)), bare.slice(0, at).findLastIndex((one) => /executes command:|sends command in /.test(one)), at, Math.min(at + 1, lines.length - 1)]) if (hit >= 0) hitIndices.add(hit);
+  });
+  if (hitIndices.size > 0) return [...hitIndices].sort((a, b) => a - b).slice(0, 40).map((at) => lines[at]!);
   for (let i = 0; i < lines.length; i++) {
     const stripped = lines[i].replace(LOG_STAMP, '').trim();
     if (STRUCTURED_LOG_MARKER.test(stripped) || isExecutorFailureLogLine(lines[i])) {
@@ -647,6 +916,10 @@ export function extractCaseDeviceEvidence(params: {
   logPath?: string | null;
   priorPlan?: PriorPlanSnapshot | null;
   markers?: readonly string[];
+  /** Whether a call of the plan types a command into the command line of a device (functions/profile.ts deviceLineOf). */
+  deviceLine?: (object: string, method: string) => boolean;
+  /** The calls by the profile and the policy of the run, for the log names a step by its text in the workbook. */
+  facts?: CallFacts;
 }): DeviceReturnEvidence | null {
   if (!isRecord(params.returnsIndex) || !Array.isArray(params.returnsIndex.jobs)) return null;
 
@@ -668,7 +941,9 @@ export function extractCaseDeviceEvidence(params: {
   const runnerOwn = runnerOwnLogCommands(params.logText ?? '');
   const logged = runnerLoggedCommands(params.logText ?? ''), loggedUnquoted = logged.map(unquoteSimpleTokens);
   const unlogged = (command: string): boolean => logged.length > 0 && !commandMatchesPlanSet(command, logged, loggedUnquoted, true);
-  const ownMark = (command: string): { runner_own?: true; unlogged?: true } => (runnerOwn.has(normWs(command)) ? { runner_own: true } : unlogged(command) ? { runner_own: true, unlogged: true } : {});
+  // A command that is not in a log without its beginning may stand in the part that is missing: whose it is, is not known then.
+  const nobodys = (command: string): boolean => unlogged(command) && beginningMissing(params.logText ?? '');
+  const ownMark = (command: string): { runner_own?: true; unlogged?: true } => (runnerOwn.has(normWs(command)) ? { runner_own: true } : unlogged(command) && !nobodys(command) ? { runner_own: true, unlogged: true } : {});
   const syntaxRejected: SyntaxRejectionItem[] = Array.isArray(matchedRow.syntax_rejected)
     ? matchedRow.syntax_rejected
         .filter(isRecord)
@@ -712,7 +987,7 @@ export function extractCaseDeviceEvidence(params: {
   const sessionRawLines = new Map<string, string[]>();
   for (const [name, entry] of params.sessionTexts.entries()) {
     sessionLengths[name] = entry.text.length;
-    sessionRawLines.set(name, entry.text.replace(/\r\n/g, '\n').split('\n'));
+    sessionRawLines.set(name, sessionLines(entry.text));
   }
   const hasSavedSessions = params.sessionTexts.size > 0;
   const sessionNames = [...params.sessionTexts.keys()];
@@ -731,16 +1006,16 @@ export function extractCaseDeviceEvidence(params: {
     ].filter(Boolean);
     const planCmdsUnq = planCmdsNorm.map(unquoteSimpleTokens);
 
-    for (const sr of syntaxRejected) if (!sr.runner_own && !commandMatchesPlanSet(sr.command, planCmdsNorm, planCmdsUnq, true)) {
+    for (const sr of syntaxRejected) if (!sr.runner_own && !nobodys(sr.command) && !commandMatchesPlanSet(sr.command, planCmdsNorm, planCmdsUnq, true)) {
       throw new CallFailure("invalid_parameters", `Prior plan (--prior-plans) and device returns (--prior-returns) are from different runs (syntax_rejected command "${sr.command}" not in plan steps)`, "Pair --prior-plans and --prior-returns from the same run");
     }
-    for (const er of executionRefused) if (!er.runner_own && !commandMatchesPlanSet(er.command, planCmdsNorm, planCmdsUnq, er.echo_cut === true)) {
+    for (const er of executionRefused) if (!er.runner_own && !nobodys(er.command) && !commandMatchesPlanSet(er.command, planCmdsNorm, planCmdsUnq, er.echo_cut === true)) {
       throw new CallFailure("invalid_parameters", `Prior plan (--prior-plans) and device returns (--prior-returns) are from different runs (execution_refused command "${er.command}" not in plan steps)`, "Pair --prior-plans and --prior-returns from the same run");
     }
     for (const lc of extractExecutedLogCommands(logText)) if (!commandMatchesPlanSet(lc, planCmdsNorm, planCmdsUnq, false)) {
       throw new CallFailure("invalid_parameters", `Prior plan (--prior-plans) and device returns (--prior-returns) are from different runs (log.txt command "${lc}" not in plan steps)`, "Pair --prior-plans and --prior-returns from the same run");
     }
-    if (planCmdsNorm.length > 0 && hasSavedSessions && ![...params.sessionTexts.values()].some((e) => e.text.length >= SESSION_RETENTION_NEAR_CHARS)) {
+    if (planCmdsNorm.length > 0 && hasSavedSessions && ![...params.sessionTexts].some(([name, { text }]) => sessionCut(text, undefined, name))) {
       const matchedAny = planCmdsNorm.some((cmd) => [...sessionRawLines.values()].some((raw) => findCommandCandidatesInSession(raw, cmd, planCmdsNorm).length > 0));
       if (!matchedAny) {
         const otherPromptedCmds: string[] = [];
@@ -757,14 +1032,14 @@ export function extractCaseDeviceEvidence(params: {
     }
   }
 
-  interface LocateTarget { slotIdx: number; stepIndex?: number; objectName: string; methodName: string; stepSummary: string; commandText: string; source: StepDeviceExcerpt['source']; preferredSession?: string; important: boolean }
+  interface LocateTarget { slotIdx: number; stepIndex?: number; label?: string; began?: number; objectName: string; methodName: string; host?: string; file?: string; stepSummary: string; commandText: string; source: StepDeviceExcerpt['source']; preferredSession?: string; important: boolean; again?: RepeatRun }
   const locateTargets: LocateTarget[] = [], usedRefusalIndices = new Set<string>();
   const matchRefusalSource = (cmdText: string): { source: 'syntax_rejected' | 'execution_refused'; session?: string } | null => {
     const n = normWs(cmdText), u = unquoteSimpleTokens(n);
     const tryList = <T extends { command: string; session?: string; echo_cut?: true }>(list: readonly T[], prefix: string, source: 'syntax_rejected' | 'execution_refused', allowPrefix: (item: T) => boolean) => {
       for (let i = 0; i < list.length; i++) {
         const key = `${prefix}:${i}`, item = list[i]!, c = normWs(item.command);
-        if (!usedRefusalIndices.has(key) && (c === n || unquoteSimpleTokens(c) === u || (allowPrefix(item) && c.length >= 16 && n.startsWith(c)))) {
+        if (!usedRefusalIndices.has(key) && (c === n || unquoteSimpleTokens(c) === u || hiddenForm(c)?.test(n) || (allowPrefix(item) && c.length >= 16 && n.startsWith(c)))) {
           usedRefusalIndices.add(key);
           return { source, session: item.session };
         }
@@ -774,39 +1049,26 @@ export function extractCaseDeviceEvidence(params: {
     return tryList(syntaxRejected, 'sr', 'syntax_rejected', () => true) ?? tryList(executionRefused, 'er', 'execution_refused', (er) => er.echo_cut === true);
   };
 
-  if (params.priorPlan) {
-    if (!params.priorPlan.isBlocks) {
-      for (const step of params.priorPlan.steps) {
-        if (!step.commandText) continue;
-        const refMatch = matchRefusalSource(step.commandText);
-        locateTargets.push({
-          slotIdx: locateTargets.length,
-          stepIndex: step.index,
-          objectName: step.object,
-          methodName: step.method,
-          stepSummary: step.summary,
-          commandText: step.commandText,
-          source: refMatch ? refMatch.source : 'plan_step',
-          preferredSession: refMatch?.session,
-          important: Boolean(refMatch) || !step.cleanup,
-        });
-      }
-    } else {
-      for (const block of params.priorPlan.blocks) {
-        if (!block.commandText) continue;
-        const refMatch = matchRefusalSource(block.commandText);
-        locateTargets.push({
-          slotIdx: locateTargets.length,
-          objectName: block.object ?? '',
-          methodName: block.method ?? '',
-          stepSummary: block.summary,
-          commandText: block.commandText,
-          source: refMatch ? refMatch.source : 'plan_step',
-          preferredSession: refMatch?.session,
-          important: Boolean(refMatch) || !block.isCleanup,
-        });
-      }
-    }
+  const plan = params.priorPlan, seen = plan ? SEEN.get(plan.steps) : undefined, seconds = plan ? stepSeconds(logText, descriptionsOf(plan), seen && params.facts && textsUnder(seen, params.facts)) : new Map<number, number>(), repeated = plan ? placedRuns((plan.isBlocks ? plan.blocks : plan.steps).map((row, at) => ({ command: row.commandText, checks: plan.expects.filter((one) => ('id' in row ? one.output === row.id : one.after === at + 1)).length, cell: 'kind' in row && row.kind === 'SELECT_CELL' })), repeatRuns(logText), beginningMissing(logText)) : new Map<number, RepeatRun>();
+  for (const [at, row] of (plan ? (plan.isBlocks ? plan.blocks : plan.steps) : []).entries()) {
+    // Nothing is looked for where the plan leaves no reply to read: a wait, the line that widens the terminal, a part of a file.
+    if (!row.commandText || row.commandText === HOST_WIDTH_LINE || row.sends?.part) continue;
+    const refMatch = matchRefusalSource(row.commandText), cleanup = 'index' in row ? row.cleanup : row.isCleanup;
+    locateTargets.push({
+      slotIdx: locateTargets.length,
+      ...('index' in row ? { stepIndex: row.index, label: `Step ${row.index}` } : { label: `Block ${at + 1} ${row.id}` }),
+      ...(seconds.has(at) ? { began: seconds.get(at)! } : {}),
+      objectName: row.object ?? '',
+      methodName: row.method ?? '',
+      ...(row.host ? { host: row.host } : {}),
+      ...(row.sends ? { file: row.sends.path } : {}),
+      stepSummary: row.summary.split('\n', 1)[0]!,
+      commandText: row.commandText,
+      source: refMatch ? refMatch.source : 'plan_step',
+      preferredSession: refMatch?.session,
+      important: Boolean(refMatch) || !cleanup,
+      ...(repeated.has(at) ? { again: repeated.get(at)! } : {}),
+    });
   }
   for (let i = 0; i < syntaxRejected.length; i++) {
     if (usedRefusalIndices.has(`sr:${i}`)) continue;
@@ -837,18 +1099,33 @@ export function extractCaseDeviceEvidence(params: {
     });
   }
 
-  const allCompetingCommands = locateTargets.map((t) => t.commandText);
-  const resolvedExcerpts: Array<StepDeviceExcerpt | null> = new Array(locateTargets.length).fill(null);
+  const resolvedExcerpts: Array<StepDeviceExcerpt | null> = new Array(locateTargets.length).fill(null), readsOf = ({ sends, of, reads, seconds, end }: RepeatRun): NonNullable<StepDeviceExcerpt['again']> => ({ sends, of, reads, seconds, end });
+  const settle = (t: LocateTarget, result: Pick<StepDeviceExcerpt, 'found'> & Partial<StepDeviceExcerpt>): void => {
+    const call = callName({ object: t.objectName, method: t.methodName, host: t.host });
+    resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), ...(t.label ? { label: t.label } : {}), ...(t.began === undefined ? {} : { began: t.began }), ...(call ? { call } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, ...(t.again ? { again: readsOf(t.again) } : {}), ...result };
+  };
 
+  // The row of the workbook that a file is named after, where the executor returns each step in files of its own.
+  const rowOf = (name: string | undefined): number | undefined => { const hit = /^(?:(?:cli|diag)-)?(\d+)\.txt$/.exec(name ?? ''); return hit ? Number(hit[1]) : undefined; }, planned = locateTargets.filter((t) => t.label);
   if (!hasSavedSessions) {
-    for (const t of locateTargets) if (t.source !== 'plan_step' || t.important) resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, found: false, missingNotice: 'No device session text was saved in this returns directory; terminal output for this step cannot be inspected line-by-line.' };
+    for (const t of locateTargets) if (!t.file && (t.source !== 'plan_step' || t.important)) settle(t, { found: false, missingNotice: 'No device session text was saved in this returns directory; terminal output for this step cannot be inspected line-by-line.' });
   } else {
-    const candidatesPerTargetSession = locateTargets.map((t) => new Map(sessionNames.map((s) => [s, findCommandCandidatesInSession(sessionRawLines.get(s)!, t.commandText, allCompetingCommands)])));
+    // A host's session bears its name. A step of the host is looked for there and in no other session, and what other steps sent is not looked for in it.
+    // The log names the hosts that ran a command: where none of the sessions has the name of one, its session did not come back.
+    const plainName = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, ''), ran = new Set([...logText.matchAll(/(\S+) executes command:/g)].map((hit) => plainName(hit[1]!)));
+    const hostOf = (t: LocateTarget): string | undefined => t.host ?? [t.methodName, t.objectName].find((name) => ran.has(plainName(name)));
+    const ownSessions = locateTargets.map((t) => {
+      const names = (t.host ? [t.host] : [t.methodName, t.objectName]).map(plainName).filter(Boolean);
+      return sessionNames.filter((name) => names.includes(plainName(name.replace(/\.[^.]+$/, ''))));
+    }), owned = new Set(ownSessions.flat());
+    const sessionsFor = locateTargets.map((t) => (hostOf(t) || ownSessions[t.slotIdx]!.length > 0 ? ownSessions[t.slotIdx]! : sessionNames.filter((name) => t.preferredSession === name || !(t.objectName || t.methodName) || !owned.has(name))));
+    const competing = new Map(sessionNames.map((name) => [name, locateTargets.filter((t) => sessionsFor[t.slotIdx]!.includes(name)).map((t) => t.commandText)]));
+    const candidatesPerTargetSession = locateTargets.map((t) => new Map(sessionsFor[t.slotIdx]!.map((s) => [s, findCommandCandidatesInSession(sessionRawLines.get(s)!, t.commandText, competing.get(s)!)])));
     const learnedObjectSession = new Map<string, string>(), byObjKey = new Map<string, Map<string, number>>();
     for (const t of locateTargets) {
       if (!t.objectName && !t.methodName) continue;
-      const key = `${t.objectName}::${t.methodName}`, counts = byObjKey.get(key) ?? new Map<string, number>();
-      for (const sName of inferSessionCandidates(t.objectName, t.methodName, t.preferredSession, sessionNames)) {
+      const key = callName({ object: t.objectName, method: t.methodName, host: t.host }), counts = byObjKey.get(key) ?? new Map<string, number>();
+      for (const sName of inferSessionCandidates(t.objectName, t.methodName, t.preferredSession, sessionsFor[t.slotIdx]!)) {
         if ((candidatesPerTargetSession[t.slotIdx].get(sName)?.length ?? 0) > 0) counts.set(sName, (counts.get(sName) ?? 0) + 1);
       }
       byObjKey.set(key, counts);
@@ -858,44 +1135,61 @@ export function extractCaseDeviceEvidence(params: {
       if (ranked.length === 1 || (ranked.length > 1 && ranked[0][1] > ranked[1][1])) learnedObjectSession.set(objKey, ranked[0][0]);
     }
 
-    const targetsBySession = new Map<string, LocateTarget[]>(), ambiguousAcrossSessions = new Set<number>();
+    // A command that is sent more than once stands in as many of these files, and its steps take them in the order of the rows.
+    const alike = new Map<string, LocateTarget[]>(), dealt = new Map<number, string>();
+    for (const t of planned) {
+      const hits = sessionsFor[t.slotIdx]!.filter((name) => candidatesPerTargetSession[t.slotIdx]!.get(name)?.length), key = JSON.stringify(hits);
+      if (hits.length > 1 && hits.every((name) => rowOf(name) !== undefined)) alike.set(key, [...(alike.get(key) ?? []), t]);
+    }
+    for (const [key, steps] of alike) {
+      const hits = (JSON.parse(key) as string[]).sort((a, b) => rowOf(a)! - rowOf(b)!);
+      if (hits.length === steps.length) for (const [at, t] of steps.entries()) dealt.set(t.slotIdx, hits[at]!);
+    }
+
+    const targetsBySession = new Map<string, LocateTarget[]>();
     for (const t of locateTargets) {
-      const cMap = candidatesPerTargetSession[t.slotIdx];
-      let chosenSession: string | undefined;
+      const cMap = candidatesPerTargetSession[t.slotIdx], names = sessionsFor[t.slotIdx]!;
+      let chosenSession: string | undefined, ambiguous = false;
       if (t.preferredSession && sessionNames.includes(t.preferredSession)) chosenSession = t.preferredSession;
+      else if (dealt.has(t.slotIdx)) chosenSession = dealt.get(t.slotIdx);
       else {
-        const objKey = t.objectName || t.methodName ? `${t.objectName}::${t.methodName}` : '', learned = objKey ? learnedObjectSession.get(objKey) : undefined;
-        const sessionsWithHits = sessionNames.filter((s) => (cMap.get(s)?.length ?? 0) > 0), affinity = inferSessionCandidates(t.objectName, t.methodName, undefined, sessionNames);
+        const learned = learnedObjectSession.get(callName({ object: t.objectName, method: t.methodName, host: t.host }));
+        const sessionsWithHits = names.filter((s) => (cMap.get(s)?.length ?? 0) > 0), affinity = inferSessionCandidates(t.objectName, t.methodName, undefined, names);
         const affinityWithHits = affinity.filter((s) => (cMap.get(s)?.length ?? 0) > 0);
         if (affinityWithHits.length === 1) chosenSession = affinityWithHits[0];
         else if (learned && affinity.includes(learned)) chosenSession = learned;
-        else if (sessionsWithHits.length > 1) ambiguousAcrossSessions.add(t.slotIdx);
+        else if (sessionsWithHits.length > 1) ambiguous = true;
         else if (sessionsWithHits.length === 1) chosenSession = sessionsWithHits[0];
-        else chosenSession = learned ?? affinity[0] ?? sessionNames[0];
+        else chosenSession = learned ?? affinity[0] ?? names[0];
       }
-      if (ambiguousAcrossSessions.has(t.slotIdx) || !chosenSession) {
-        resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, found: false, ambiguous: true, missingNotice: AMBIGUOUS_STEP_MSG };
+      if (!chosenSession) {
+        settle(t, ambiguous ? { found: false, ambiguous: true, missingNotice: AMBIGUOUS_STEP_MSG } : { found: false, missingNotice: `no session of ${hostOf(t) ?? callName({ object: t.objectName, method: t.methodName })} was returned` });
         continue;
       }
       const list = targetsBySession.get(chosenSession) ?? []; list.push(t); targetsBySession.set(chosenSession, list);
     }
 
     for (const [sName, sTargets] of targetsBySession.entries()) {
-      const rawLines = sessionRawLines.get(sName)!, sLength = entryTextLength(params.sessionTexts.get(sName)!), isTruncatedLen = sLength >= SESSION_RETENTION_NEAR_CHARS;
+      const rawLines = sessionRawLines.get(sName)!, session = params.sessionTexts.get(sName)!, isTruncatedLen = sessionCut(session.text, undefined, sName), place = { sessionName: sName, sessionChars: session.text.length };
+      // Of a command that was read again the session has every read, one behind the other: the last one is what is shown, and where the others stand is kept.
+      const found = (t: LocateTarget, ...lines: number[]): void => {
+        const reads = lines.map((line) => extractExcerptAt(rawLines, line, !t.file, ofOneStep(sName))), { excerpt, silent, rows } = reads.at(-1)!;
+        settle(t, { found: true, ...place, excerpt, ...(silent ? { silent } : {}), rows, ...(t.again ? { again: { ...readsOf(t.again), rows: reads.map((one) => one.rows) } } : {}) });
+      };
+      const sends = (t: LocateTarget): number => t.again?.sends ?? 1;
+      // Where the gateway hides paths, the commands that differ in one only read alike: they are told apart by their order, as the repeats of one command are.
+      const hides = session.text.includes(HIDDEN_PATH), form = (t: LocateTarget): string => (hides ? hidePaths(normWs(t.commandText)) : normWs(t.commandText));
       const cmdPlanCounts = new Map<string, number>();
-      for (const t of sTargets) { const cn = normWs(t.commandText); cmdPlanCounts.set(cn, (cmdPlanCounts.get(cn) ?? 0) + 1); }
+      for (const t of sTargets) { const cn = form(t); cmdPlanCounts.set(cn, (cmdPlanCounts.get(cn) ?? 0) + sends(t)); }
       const anchors: Array<{ pos: number; lineIndex: number }> = [];
       for (let pos = 0; pos < sTargets.length; pos++) {
         const t = sTargets[pos];
-        if ((cmdPlanCounts.get(normWs(t.commandText)) ?? 0) !== 1) continue;
+        if ((cmdPlanCounts.get(form(t)) ?? 0) !== 1) continue;
         const cands = candidatesPerTargetSession[t.slotIdx].get(sName) ?? [];
-        if (cands.length === 1 && cands[0].kind !== 'ambiguous' && (anchors.length === 0 || cands[0].lineIndex > anchors[anchors.length - 1].lineIndex)) anchors.push({ pos, lineIndex: cands[0].lineIndex });
+        if (cands.length === 1 && cands[0].kind !== 'ambiguous' && cands[0].kind !== 'hidden' && (anchors.length === 0 || cands[0].lineIndex > anchors[anchors.length - 1].lineIndex)) anchors.push({ pos, lineIndex: cands[0].lineIndex });
       }
       const anchorSet = new Map<number, number>(anchors.map((a) => [a.pos, a.lineIndex]));
-      for (const a of anchors) {
-        const t = sTargets[a.pos];
-        resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, found: true, sessionName: sName, sessionChars: sLength, excerpt: extractExcerptAt(rawLines, a.lineIndex) };
-      }
+      for (const a of anchors) found(sTargets[a.pos], a.lineIndex);
       const windows: Array<{ startPos: number; endPos: number; lowLine: number; highLine: number }> = [];
       let prevPos = -1, prevLine = -1;
       for (const a of anchors) { if (a.pos > prevPos + 1) windows.push({ startPos: prevPos + 1, endPos: a.pos - 1, lowLine: prevLine, highLine: a.lineIndex }); prevPos = a.pos; prevLine = a.lineIndex; }
@@ -905,69 +1199,36 @@ export function extractCaseDeviceEvidence(params: {
         const groups = new Map<string, LocateTarget[]>();
         for (let pos = win.startPos; pos <= win.endPos; pos++) {
           if (anchorSet.has(pos)) continue;
-          const t = sTargets[pos], cn = normWs(t.commandText), g = groups.get(cn) ?? []; g.push(t); groups.set(cn, g);
+          const t = sTargets[pos], cn = form(t), g = groups.get(cn) ?? []; g.push(t); groups.set(cn, g);
         }
         for (const grp of groups.values()) {
           const allCands = candidatesPerTargetSession[grp[0].slotIdx].get(sName) ?? [], winCands = allCands.filter((c) => c.lineIndex > win.lowLine && c.lineIndex < win.highLine);
-          if (winCands.some((c) => c.kind === 'ambiguous')) {
-            for (const t of grp) {
-              resolvedExcerpts[t.slotIdx] = { ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}), stepSummary: t.stepSummary, commandText: t.commandText, source: t.source, found: false, ambiguous: true, sessionName: sName, sessionChars: sLength, missingNotice: AMBIGUOUS_STEP_MSG,
-              };
-            }
-            continue;
-          }
-          if (winCands.length === grp.length && winCands.length > 0) {
-            for (let j = 0; j < grp.length; j++) {
-              const t = grp[j];
-              resolvedExcerpts[t.slotIdx] = {
-                ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}),
-                stepSummary: t.stepSummary,
-                commandText: t.commandText,
-                source: t.source,
-                found: true,
-                sessionName: sName,
-                sessionChars: sLength,
-                excerpt: extractExcerptAt(rawLines, winCands[j].lineIndex),
-              };
-            }
-            continue;
-          }
-          if (winCands.length === 0) {
-            const beforeRetained =
-              isTruncatedLen
-              && win.lowLine === -1
-              && allCands.length === 0;
-            const notice = beforeRetained ? MISSING_STEP_TRUNCATION_MSG : MISSING_STEP_NOT_FOUND_MSG;
-            for (const t of grp) {
-              resolvedExcerpts[t.slotIdx] = {
-                ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}),
-                stepSummary: t.stepSummary,
-                commandText: t.commandText,
-                source: t.source,
-                found: false,
-                sessionName: sName,
-                sessionChars: sLength,
-                missingNotice: notice,
-              };
-            }
-            continue;
-          }
-          for (const t of grp) {
-            resolvedExcerpts[t.slotIdx] = {
-              ...(t.stepIndex !== undefined ? { stepIndex: t.stepIndex } : {}),
-              stepSummary: t.stepSummary,
-              commandText: t.commandText,
-              source: t.source,
-              found: false,
-              ambiguous: true,
-              sessionName: sName,
-              sessionChars: sLength,
-              missingNotice: AMBIGUOUS_STEP_MSG,
-            };
-          }
+          if (winCands.length === grp.reduce((sum, t) => sum + sends(t), 0) && winCands.length > 0 && !winCands.some((c) => c.kind === 'ambiguous')) { const lines = winCands.map((c) => c.lineIndex); for (const t of grp) found(t, ...lines.splice(0, sends(t))); continue; }
+          const missing = winCands.length > 0 ? { ambiguous: true, missingNotice: AMBIGUOUS_STEP_MSG } : { missingNotice: isTruncatedLen && win.lowLine === -1 && allCands.length === 0 ? MISSING_STEP_TRUNCATION_MSG : MISSING_STEP_NOT_FOUND_MSG };
+          for (const t of grp) settle(t, { found: false, ...place, ...missing });
         }
       }
     }
+  }
+  // An executor that returns each step in a file of its own (cli-<row>.txt) writes none for a device command that printed nothing. What went wrong with a step, or kept it from being sent, it writes into
+  // diag-<row>.txt, and what it measured of a step into <row>.txt: such a step can be without its output although it printed some. So a device command ran and printed nothing where a later step of the plan has
+  // its file, and no file at all, kept or not, belongs between the steps around it.
+  const rows = planned.map((t) => (resolvedExcerpts[t.slotIdx]?.found ? rowOf(resolvedExcerpts[t.slotIdx]!.sessionName) : undefined)), files = Object.keys(sessionFiles).flatMap((name) => rowOf(name) ?? []);
+  for (const [at, t] of planned.entries()) {
+    const step = resolvedExcerpts[t.slotIdx], before = rows.slice(0, at).findLast((row) => row !== undefined) ?? 0, after = rows.slice(at + 1).find((row) => row !== undefined);
+    if (step?.missingNotice !== MISSING_STEP_NOT_FOUND_MSG || !params.deviceLine?.(t.objectName, t.methodName) || after === undefined || after <= before + 1 || files.some((row) => row > before && row < after)) continue;
+    const { sessionName: _name, sessionChars: _chars, ...rest } = step;
+    resolvedExcerpts[t.slotIdx] = { ...rest, silent: true, missingNotice: PRINTED_NOTHING_MSG };
+  }
+  // How often a text stands in an answer is counted here, where the whole of it is at hand: an excerpt is shortened in its middle.
+  const counting = plan?.expects.filter(leavesOpen) ?? [], counted = !counting.length ? [] : [...sessionRawLines].flatMap(([name, rawLines]) => countedIn(rawLines, locateTargets.flatMap((t) => {
+    const step = t.label ? resolvedExcerpts[t.slotIdx] : undefined;
+    return step?.sessionName === name ? [{ step, script: t.host !== undefined, checks: counting.filter((check) => (t.stepIndex === undefined ? check.output === t.label!.split(' ')[2] : check.after === t.stepIndex)) }] : [];
+  })));
+  // A file that came over whole answers FILE_OK, which says nothing of the case. What else its host said of it is given, without the packed text.
+  for (const t of locateTargets) {
+    const sent = t.file ? resolvedExcerpts[t.slotIdx] : null;
+    if (sent) resolvedExcerpts[t.slotIdx] = sent.found && /^\s*FILE_OK\b/.test(sent.excerpt ?? '') ? null : { ...sent, commandText: `write ${t.file}` };
   }
 
   const stepExcerpts = resolvedExcerpts.filter((x): x is StepDeviceExcerpt => x !== null);
@@ -986,21 +1247,14 @@ export function extractCaseDeviceEvidence(params: {
       .split('\n')
       .map(sanitizeTerminalExcerptLine)
       .join('\n');
+    // The heading that names the session and what is shown of it has its place: cut with the text, it lost the name.
+    const room = INLINE_TAIL_CHARS - 200;
     let slice = cleanText;
-    if (cleanText.length > INLINE_TAIL_CHARS) {
-      const rawSlice = cleanText.slice(-INLINE_TAIL_CHARS);
-      const nlIdx = rawSlice.indexOf('\n');
+    if (cleanText.length > room) {
+      const rawSlice = cleanText.slice(-room), nlIdx = rawSlice.indexOf('\n');
       slice = nlIdx >= 0 && nlIdx < rawSlice.length - 1 ? rawSlice.slice(nlIdx + 1) : rawSlice;
     }
-    const prefixNote =
-      cleanText.length > INLINE_TAIL_CHARS
-        ? `[${primaryName}: showing decoded tail ${slice.length} / ${cleanText.length} chars] `
-        : `[${primaryName}: ${cleanText.length} chars (raw ${primary.text.length} chars)] `;
-    const candidateTail = `${prefixNote}\n${slice}`;
-    inlineTail =
-      candidateTail.length > INLINE_TAIL_CHARS
-        ? candidateTail.slice(-INLINE_TAIL_CHARS)
-        : candidateTail;
+    inlineTail = `${cleanText.length > room ? `[${primaryName}: showing decoded tail ${slice.length} / ${cleanText.length} chars] ` : `[${primaryName}: ${cleanText.length} chars (raw ${primary.text.length} chars)] `}\n${slice}`;
   }
 
   const logLines = logText ? collectCandidateLogLines(logText) : [];
@@ -1049,17 +1303,27 @@ export function extractCaseDeviceEvidence(params: {
   if (contractMarkerHitLine) pushSig(`contract_marker:${normalizeErrorToken(contractMarkerHitLine)}`);
   for (const rf of runnerFailLines.slice(0, MAX_ANOMALY_LINES)) pushSig(`runner_fail:${normalizeErrorToken(rf)}`);
   if (!errorSignatures.length && verdict !== 'pass' && !notExecuted) pushSig(`device_verdict:${verdict}`);
+  const measured = [...params.sessionTexts.values()].flatMap((session) => measuredCriteria(session.text));
 
   return {
     round: params.round, verificationRun: typeof matchedJob.verification_run === 'string' ? matchedJob.verification_run : String(params.returnsIndex.run ?? ''),
     job: typeof matchedJob.job === 'string' ? matchedJob.job : '', verdict, ...(runnerVerdict ? { runnerVerdict } : {}), passReview,
     syntaxRejected, executionRefused, stepExcerpts, anomalyLines, inlineTail, logExcerpt,
     logFile: params.logPath ?? (typeof matchedRow.log === 'string' ? matchedRow.log : null),
-    sessionFiles, sessionLengths, withheldNotes, errorSignatures, ...(notExecuted ? { notExecuted } : {}),
+    sessionFiles, sessionLengths, withheldNotes, errorSignatures, ...(notExecuted ? { notExecuted } : {}), ...(measured.length ? { criteria: measured } : {}), ...(counted.length ? { counted } : {}),
   };
 }
 
-const entryTextLength = (entry: { path: string; text: string }): number => entry.text.length;
+/** The runner's record of what it measured on the result of one call for the criteria bound to it, or nothing where a text is no such record. */
+function measuredCriteria(text: string): string[] {
+  if (!text.trimStart().startsWith('{')) return [];
+  let record: unknown;
+  try { record = JSON.parse(text); } catch { return []; }
+  if (!isRecord(record) || !Array.isArray(record.observations)) return [];
+  const { object, method } = record;
+  return record.observations.filter(isRecord).map((row) => `${String(row.id)} on ${String(object)}.${String(method)}: ${isRecord(row.facts) && Object.keys(row.facts).length ? Object.entries(row.facts).map(([name, value]) => `${name}=${String(value)}`).join(', ') : 'no facts'}${row.complete === false ? ' (the record is not complete)' : ''}`);
+}
+
 const matchesItemIdentifier = (candidate: unknown, caseIds: ReadonlySet<string>): boolean | null =>
   typeof candidate !== 'string' || !candidate.trim() ? null : caseIds.size === 0 ? true : caseIds.has(candidate.trim());
 const truncateAnswerField = (value: string, maxChars: number): string => {
@@ -1383,7 +1647,9 @@ export function parsePriorAttribution(
         sourceFile,
         confidence: 'hypothesis',
         judged: typeof entry.judged === 'string' ? entry.judged.trim() : '',
-        remedy: typeof entry.remedy === 'string' ? entry.remedy.trim() : '',
+        remedy: typeof entry.remedy === 'string' && entry.remedy.trim() !== NO_PROPOSAL ? entry.remedy.trim() : '',
+        ...(typeof entry.cause === 'string' && entry.cause.trim() ? { cause: entry.cause.trim() } : {}),
+        ...(isAttribution(entry.attribution) ? { label: entry.attribution } : {}),
         evidenceQuotes,
         ...(isRecord(entry.defect_candidate)
           ? {
@@ -1496,23 +1762,35 @@ export function analyzeRoundHistory(params: { currentRound: number; attemptLimit
   return { currentRound: params.currentRound, attemptLimit, remainingAttempts, finalAttempt, consecutiveSameError, ...(repeatedCategory ? { repeatedCategory } : {}), ...(repeatedSignature ? { repeatedSignature } : {}), varyFormRequired, roundChanges };
 }
 
-function clipTextHeadTail(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  if (maxChars <= 60) return text.slice(0, maxChars);
-  const headLen = Math.floor(maxChars * 0.58), tailLen = Math.max(0, maxChars - headLen - 24);
-  return `${text.slice(0, headLen)}\n... (${text.length - headLen - tailLen} chars omitted)\n${text.slice(text.length - tailLen)}`;
-}
-
 const clipTextTail = (text: string, maxChars: number): string => (text.length <= maxChars ? text : `... (${text.length - maxChars} leading chars omitted)\n${text.slice(text.length - maxChars)}`);
 
-function renderAttributionLines(attr: PriorAttributionItem, heading: string): string[] {
+/**
+ * A piece of device output without the passages of three lines and more that stand above it in the same order: each is told by the number of its lines and the first of them.
+ * added: whether it has anything else than those, bare prompts and the heading of a tail.
+ */
+function addedTo(above: readonly string[], text: string): { text: string; added: boolean } {
+  const places = new Map<string, number[]>(), there = above.map(lineSaid), lines = text.split('\n'), here = lines.map(lineSaid), out: string[] = [];
+  let added = false;
+  there.forEach((line, at) => places.set(line, [...(places.get(line) ?? []), at]));
+  for (let at = 0; at < lines.length;) {
+    const alike = Math.max(0, ...(places.get(here[at]!) ?? []).map((from) => { let n = 0; while (at + n < here.length && here[at + n] === there[from + n]) n++; return n; }));
+    if (alike > 2) { out.push(`(${alike} lines that stand above, from "${clipMiddle(here.slice(at, at + alike).find((line) => line.trim()) ?? '', 80)}")`); at += alike; continue; }
+    if (here[at]!.trim() && !promptAlone(here[at]!) && !(at === 0 && lines[at]!.endsWith('] '))) added = true;
+    out.push(lines[at++]!);
+  }
+  return { text: out.join('\n'), added };
+}
+
+function renderAttributionLines(attr: PriorAttributionItem, heading: string, above: readonly string[]): string[] {
   const lines: string[] = ['', heading, `- Note: ${UNCONFIRMED_HYPOTHESIS_NOTE}`, `- Source file: ${attr.sourceFile}`];
   if (attr.layer || attr.disposition) lines.push(`- Layer / disposition: ${[attr.layer, attr.disposition].filter(Boolean).join(' / ')}`);
   if (attr.judged) lines.push(...wrapProseLine('- Attribution conclusion (unconfirmed): ', attr.judged));
+  if (attr.cause) lines.push(...wrapProseLine('- Cause it names (unconfirmed): ', attr.cause));
+  if (attr.label) lines.push(`- Where it puts the cause: ${attr.label}`);
   if (attr.remedy) lines.push(...wrapProseLine('- Suggested next step: ', attr.remedy));
-  for (const q of attr.evidenceQuotes) lines.push(`- Evidence quote: ${q}`);
+  for (const q of attr.evidenceQuotes) lines.push(`- Evidence quote: ${addedTo(above, q).text}`);
   if (attr.defectCandidate) lines.push(`- Prior defect_candidate (unverified): expected=${attr.defectCandidate.expected}; actual=${attr.defectCandidate.actual}`);
-  if (attr.authorConflict) lines.push(`- Prior author_conflict (unverified): author=${attr.authorConflict.author}; manual=${attr.authorConflict.manual}`);
+  if (attr.authorConflict) lines.push(`- Prior author_conflict (unverified): author=${attr.authorConflict.author}; ${quotesSpecification(attr.authorConflict.reference) ? 'specification' : 'manual'}=${attr.authorConflict.manual}`);
   return lines;
 }
 
@@ -1520,33 +1798,35 @@ export function renderPriorRoundsMarkdown(params: {
   caseRef: string; currentRound: number; rounds: readonly PriorRoundRecord[]; streak: StreakAnalysis; unrecordedAttribution?: PriorAttributionItem | null; maxChars?: number;
 }): string {
   const ordered = [...params.rounds].sort((a, b) => a.round - b.round), latest = ordered.at(-1), budget = params.maxChars ?? MAX_PRIOR_HISTORY_CHARS;
-  interface RenderState { inlineTailMode: 'full' | 'trim' | 'omit'; logMode: 'full' | 'trim' | 'omit'; excerptMaxChars: number | 'omit'; planMode: 'full' | 'compact' | 'omit'; keepHistoryFromIndex: number; gateLimit: number }
-  const assemble = (state: RenderState): { text: string; omissions: string[] } => {
+  /** changesFrom: the first round whose plan is told by its differences; roundsFrom: the first one that is told of at all. textChars: how much is given of each text of the plan. */
+  interface RenderState { changesFrom: number; roundsFrom: number; inlineTailMode: 'full' | 'trim' | 'omit'; logMode: 'full' | 'trim' | 'omit'; textChars: number; planMode: 'full' | 'compact' | 'omit'; excerptMaxChars: number | 'omit'; gateLimit: number }
+  /** What became of the plan into each round, and for the first one the beginning of the plan itself, unless that plan stands whole below. */
+  const first = ordered.find((r) => r.plan), changes = ordered.map((r): string[] => {
+    const diff = params.streak.roundChanges.find((d) => d.toRound === r.round);
+    if (diff) return diff.lines.map((line) => `  ${line}`);
+    if (!r.plan || r !== first || r === latest) return [];
+    const calls = planCalls(r.plan), entries = calls.slice(0, 12).map(({ number, call }) => `  · initial step ${number} ${clipMiddle(call, ENTRY_CHARS)}`);
+    return [...entries, ...(calls.length > 12 ? [`  · ... (${calls.length} steps total, first 12 shown)`] : []), ...r.plan.expects.slice(0, 8).map((exp) => `  · initial expect ${exp.summary}`)];
+  });
+  const assemble = (state: RenderState): string => {
     const omissions: string[] = [], headerLines: string[] = [
       '## Prior rounds and recurring error history (this test case only, generated)',
-      `- Current round: ${params.currentRound} (test-execution round limit ${params.streak.attemptLimit}, remaining rounds ${params.streak.remainingAttempts}${params.streak.finalAttempt ? '; final test-execution round' : ''})`,
+      `- Current round: ${params.currentRound}. ${params.streak.finalAttempt ? 'It is the last one' : `Up to ${params.streak.remainingAttempts} more can follow it`} (test-execution round limit ${params.streak.attemptLimit}).`,
     ];
-    if (params.streak.consecutiveSameError >= 2) headerLines.push(`- Warning — recurring error: this test case hit the same error category ${params.streak.consecutiveSameError} rounds in a row (${params.streak.repeatedSignature ?? params.streak.repeatedCategory ?? 'unknown'}). Below are verbatim diffs and errors across rounds; judge independently.`);
+    if (params.streak.consecutiveSameError >= 2) headerLines.push(`- Warning — recurring error: this test case hit the same error category ${params.streak.consecutiveSameError} rounds in a row (${params.streak.repeatedSignature ?? params.streak.repeatedCategory ?? 'unknown'}). Below are the plan changes and the errors of each round; judge independently.`);
     if (params.streak.varyFormRequired) headerLines.push('- Change approach: the same mechanical gate code recurred for two rounds or prior attribution is frozen—check manual command forms and prerequisites instead of minor tweaks.');
 
     const historyLines: string[] = [];
     if (ordered.length > 0) {
-      historyLines.push('', '### Round-by-round changes and failure summary (this test case, chronological)');
-      const startIdx = Math.min(state.keepHistoryFromIndex, ordered.length - 1);
+      historyLines.push('', '### Round-by-round changes and failure summary (this test case, chronological)', ...(ordered.some((r) => r.deviceEvidence?.logFile) ? ['The sessions of the devices and the test hosts in a round stand beside its log.'] : []));
+      const startIdx = Math.min(state.roundsFrom, ordered.length - 1), untold = ordered.map((r, idx) => ({ round: r.round, idx, chars: changes[idx].join('\n').length })).filter(({ idx, chars }) => idx >= startIdx && idx < state.changesFrom && chars > 0);
       if (startIdx > 0) omissions.push(`earlier round summaries: ${ordered.slice(0, startIdx).map((r) => `round ${r.round}`).join(', ')} (${startIdx} round(s))`);
+      if (untold.length > 0) omissions.push(`plan changes of round(s) ${untold.map(({ round }) => round).join(', ')} (${untold.reduce((sum, { chars }) => sum + chars, 0)} chars); the plan file of a round is named in its line`);
       for (let idx = startIdx; idx < ordered.length; idx++) {
         const r = ordered[idx], errLabel = r.errorSignatures.length ? r.errorSignatures.join('; ') : 'no error signature recorded';
-        historyLines.push(`- Round ${r.round} (${r.planSource ? `plan ${r.planSource}` : 'no plan attached'}): errors ${errLabel}`);
-        if (idx === startIdx && r.plan) {
-          const entries = r.plan.isBlocks ? r.plan.blocks.map((b) => b.summary) : r.plan.steps.map((s) => s.summary);
-          for (const line of entries.slice(0, 12)) historyLines.push(`  · initial step ${line}`);
-          if (entries.length > 12) historyLines.push(`  · ... (${entries.length} steps total, first 12 shown)`);
-          for (const exp of r.plan.expects.slice(0, 8)) historyLines.push(`  · initial expect ${exp.summary}`);
-        } else {
-          const diff = params.streak.roundChanges.find((d) => d.toRound === r.round);
-          if (diff) for (const line of diff.lines) historyLines.push(`  ${line}`);
-          else if (r.plan) historyLines.push(`  · plan summary: handling=${r.plan.handling}, ${r.plan.isBlocks ? r.plan.blocks.length + ' block(s)' : r.plan.steps.length + ' step(s)'}, ${r.plan.expects.length} expect(s)`);
-        }
+        historyLines.push(`- Round ${r.round} (${[r.planSource ? `plan ${r.planSource}` : 'no plan attached', ...(r.deviceEvidence?.logFile ? [`log ${r.deviceEvidence.logFile}`] : [])].join(', ')}): errors ${errLabel}`);
+        if (idx >= state.changesFrom && changes[idx].length > 0) historyLines.push(...changes[idx]);
+        else if (r.plan) historyLines.push(`  · plan summary: handling=${r.plan.handling}, ${r.plan.isBlocks ? r.plan.blocks.length + ' block(s)' : r.plan.steps.length + ' step(s)'}, ${r.plan.expects.length} expect(s)`);
         const acceptedNotices = r.acceptedNotices ?? [];
         if (r === latest) {
           if (r.gateRefusals.length > 0) historyLines.push(`  · Hub did not accept (${r.gateRefusals.length}: ${[...new Set(r.gateRefusals.map((g) => g.code))].join(', ')}; see below)`);
@@ -1560,105 +1840,133 @@ export function renderPriorRoundsMarkdown(params: {
           };
           pushHist(r.gateRefusals, 'Hub did not accept', 'fix', 'refusals');
           pushHist(acceptedNotices, 'Hub accepted with pending items', 'pending', 'accepted notices');
+          // What was thought of an older round: a writer that sees only the last analysis tries again what an earlier one had ruled out.
+          if (r.attribution) historyLines.push(`  · failure analysis then${r.attribution.label ? ` (${r.attribution.label})` : ''} (a model's judgment, unconfirmed): ${clipMiddle([r.attribution.cause || r.attribution.judged, r.attribution.remedy].filter(Boolean).join(' / '), 700)}`);
         }
       }
     }
 
     const planLines: string[] = [];
     if (latest?.plan) {
-      const plan = latest.plan, list = plan.isBlocks ? plan.blocks.map((b) => b.summary) : plan.steps.map((s) => s.summary);
+      const plan = latest.plan, given = planShown(plan, state.textChars), calls = planCalls(plan), expects = plan.expects.map((e) => e.summary), indent = (line: string): string => `  ${line}`;
       const fullPlanLines = [
         '', `### Previous round (round ${latest.round}) full plan summary`,
         `- handling: ${plan.handling}${plan.text ? `; note: ${plan.text}` : ''}; replacements=${plan.replacementsCount}`,
-        plan.isBlocks ? '- Blocks (blocks):' : '- Steps (steps):', ...(list.length ? list.map((l) => `  ${l}`) : ['  (no steps)']),
-        '- Assertions / expectations (expects):', ...(plan.expects.length ? plan.expects.map((e) => `  ${e.summary}`) : ['  (no expects)']),
+        plan.isBlocks ? '- Blocks (blocks):' : '- Steps (steps):', ...(given.calls.length ? given.calls.map(indent) : ['  (no steps)']),
+        '- Assertions / expectations (expects):', ...(expects.length ? expects.map(indent) : ['  (no expects)']),
       ];
       if (state.planMode === 'omit') omissions.push(`previous round full plan summary (${fullPlanLines.join('\n').length} chars)`);
       else if (state.planMode === 'compact') {
-        const keptSteps = list.slice(0, 8), keptExpects = plan.expects.slice(0, 5);
-        planLines.push('', `### Previous round (round ${latest.round}) plan summary (compact)`, `- handling: ${plan.handling}; ${list.length} item(s), ${plan.expects.length} expect(s)`,
-          ...keptSteps.map((l) => `  ${l}`), ...(list.length > keptSteps.length ? [`  ... (${list.length - keptSteps.length} more omitted)`] : []),
-          ...keptExpects.map((e) => `  ${e.summary}`), ...(plan.expects.length > keptExpects.length ? [`  ... (${plan.expects.length - keptExpects.length} more expects omitted)`] : []));
+        const keptCalls = calls.slice(0, 8), keptExpects = expects.slice(0, 5);
+        planLines.push('', `### Previous round (round ${latest.round}) plan summary (compact)`, `- handling: ${plan.handling}; ${calls.length} item(s), ${expects.length} expect(s)`,
+          ...keptCalls.map(({ number, call }) => indent(`${number} ${clipMiddle(call, ENTRY_CHARS)}`)), ...(calls.length > keptCalls.length ? [`  ... (${calls.length - keptCalls.length} more omitted)`] : []),
+          ...keptExpects.map(indent), ...(expects.length > keptExpects.length ? [`  ... (${expects.length - keptExpects.length} more expects omitted)`] : []));
         const origChars = fullPlanLines.join('\n').length, keptChars = planLines.join('\n').length;
         if (origChars > keptChars) omissions.push(`previous round steps/expects (${origChars} -> ${keptChars} chars, omitted ${origChars - keptChars})`);
-      } else planLines.push(...fullPlanLines);
+      } else {
+        planLines.push(...fullPlanLines);
+        if (given.leftOut.length > 0) omissions.push(`texts of the previous round's plan (${given.leftOut.join('; ')})`);
+      }
     }
 
     const deviceLines: string[] = [];
     if (latest?.deviceEvidence) {
       const dev = latest.deviceEvidence;
       deviceLines.push('', `### Previous round (round ${latest.round}) test-execution returns and verbatim step outputs`,
-        `- index.json result: run=${dev.verificationRun}, job=${dev.job}, verdict=${dev.verdict}${dev.runnerVerdict ? `, runner_verdict=${dev.runnerVerdict}` : ''}${dev.logFile ? `, log=${dev.logFile}` : ''}`,
+        `- index.json result: verdict=${dev.verdict}${dev.runnerVerdict ? `, runner_verdict=${dev.runnerVerdict}` : ''}`,
         ...(dev.notExecuted ? [`- Not executed on device (does not count as a test-execution round): ${dev.notExecuted.reason}${dev.notExecuted.next_action ? `. Next: ${dev.notExecuted.next_action}` : ''}`] : []),
         `- Evidence boundary: ${MISSING_EVIDENCE_CAVEAT}`, ...(dev.passReview ? [`- pass_review downgrade basis: ${dev.passReview.where} -> ${dev.passReview.line}`] : []));
-      if (Object.keys(dev.sessionLengths).length > 0) deviceLines.push(`- Saved session lengths (gateway retains trailing ${SESSION_RETAINED_CHARS} chars): ${Object.entries(dev.sessionLengths).map(([n, c]) => `${n}: ${c} chars`).join(', ')}`);
+      if (Object.keys(dev.sessionLengths).length > 0) deviceLines.push(`- Saved session lengths: ${Object.entries(dev.sessionLengths).map(([n, c]) => `${n}: ${c} chars`).join(', ')}`);
       if (dev.syntaxRejected.length > 0) deviceLines.push('- Syntax rejections (syntax_rejected):', ...dev.syntaxRejected.map((sr) => `  · [${sr.session ?? 'unknown session'}] ${sr.prompt ?? '(unknown prompt)'} ${sr.command}${sr.token ? ` (caret at: ${sr.token})` : ''}${runnerNote(sr)}`));
       if (dev.executionRefused.length > 0) deviceLines.push('- Execution refusals (execution_refused):', ...dev.executionRefused.map((er) => `  · [${er.session ?? 'unknown session'}] ${er.prompt} ${er.command}${er.echo_cut ? ' [long command echo cut by terminal redraw]' : ''}${runnerNote(er)} => ${er.reply.join(' | ')}`));
+      if (dev.criteria?.length) deviceLines.push('- Criteria the runner measured, with the facts of its record:', ...dev.criteria.map((row) => `  · ${row}`));
       if (dev.anomalyLines.length > 0) deviceLines.push('- Key anomaly lines (up to 5):', ...dev.anomalyLines.map((l) => `  · ${l}`));
       if (dev.stepExcerpts.length > 0) {
-        deviceLines.push('- Verbatim session excerpts per key step/command (distinguishing 12,000-char retention truncation, ambiguous location, and not found):');
+        const stepLines: string[] = [];
         let excerptOmittedChars = 0, excerptTrimmedCount = 0;
-        for (const step of dev.stepExcerpts) {
-          const hdr = step.stepIndex !== undefined ? `Step ${step.stepIndex}` : step.source;
-          if (step.found && step.excerpt) {
-            if (state.excerptMaxChars === 'omit') { excerptOmittedChars += step.excerpt.length; excerptTrimmedCount++; deviceLines.push(`  · ${hdr} \`${step.commandText}\` (from ${step.sessionName}): omitted ${step.excerpt.length} chars`); }
-            else if (step.excerpt.length > state.excerptMaxChars) { const c = clipTextHeadTail(step.excerpt, state.excerptMaxChars); excerptOmittedChars += step.excerpt.length - c.length; excerptTrimmedCount++; deviceLines.push(`  · ${hdr} \`${step.commandText}\` (from ${step.sessionName}):`, '```text', c, '```'); }
-            else deviceLines.push(`  · ${hdr} \`${step.commandText}\` (from ${step.sessionName}):`, '```text', step.excerpt, '```');
-          } else deviceLines.push(`  · ${hdr} \`${step.commandText}\`: ${step.missingNotice ?? MISSING_STEP_NOT_FOUND_MSG}`);
+        if (state.excerptMaxChars === 'omit') omissions.push(`key step verbatim excerpts (${dev.stepExcerpts.length} step(s), omitted ${dev.stepExcerpts.reduce((sum, step) => sum + (step.excerpt?.length ?? 0), 0)} chars)`);
+        else for (const step of dev.stepExcerpts) {
+          const hdr = [step.label ?? (step.stepIndex !== undefined ? `Step ${step.stepIndex}` : step.source), step.began === undefined ? '' : `at ${step.began} s`, step.call].filter(Boolean).join(' '), named = `  · ${hdr} \`${clipMiddle(step.commandText, 240)}\``;
+          if (step.found) {
+            if (step.silent) { stepLines.push(`${named} (from ${step.sessionName}): no output`); continue; }
+            const excerpt = step.excerpt ?? '', shown = clipText(excerpt, state.excerptMaxChars);
+            if (shown !== excerpt) { excerptOmittedChars += excerpt.length - shown.length; excerptTrimmedCount++; }
+            stepLines.push(`${named} (from ${step.sessionName}):`, '```text', shown, '```');
+          } else stepLines.push(`${named}: ${step.missingNotice ?? MISSING_STEP_NOT_FOUND_MSG}`);
         }
-        if (excerptOmittedChars > 0) omissions.push(`key step verbatim excerpts (${excerptTrimmedCount} step(s), omitted ${excerptOmittedChars} chars)`);
+        if (stepLines.length > 0) deviceLines.push(`- Session excerpts per step, each from its command to the next prompt${dev.stepExcerpts.some((step) => step.began !== undefined) ? '; "at N s" is when a call began by the log, counted from the first call that is in it' : ''}; a step whose output was not returned, not found or not told from another says so:`, ...stepLines);
+        if (excerptTrimmedCount > 0) omissions.push(`key step verbatim excerpts (${excerptTrimmedCount} step(s), omitted ${excerptOmittedChars} chars)`);
       }
-    const pushClipped = (label: string, text: string, mode: 'full' | 'trim' | 'omit', limit: number, headingLine: string) => {
-      if (!text) return;
-      if (mode === 'omit') { omissions.push(`${label} (${text.length} chars)`); return; }
-      const c = mode === 'trim' && text.length > limit ? clipTextTail(text, limit) : text;
-      if (c !== text) omissions.push(`${label} (${text.length} -> ${c.length} chars)`);
-      deviceLines.push(headingLine, '```text', c, '```');
+      const pushClipped = (label: string, text: string, mode: 'full' | 'trim' | 'omit', limit: number, headingLine: string) => {
+        if (!text) return;
+        if (mode === 'omit') { omissions.push(`${label} (${text.length} chars)`); return; }
+        const c = mode === 'trim' && text.length > limit ? clipTextTail(text, limit) : text;
+        if (c !== text) omissions.push(`${label} (${text.length} -> ${c.length} chars)`);
+        deviceLines.push(headingLine, '```text', c, '```');
+      };
+      pushClipped('previous round log.txt excerpt', dev.logExcerpt, state.logMode, 1500, '- log.txt excerpt:');
+      const tail = addedTo(deviceLines.flatMap((line) => line.split('\n')), dev.inlineTail);
+      pushClipped('device session tail excerpt', tail.added ? tail.text : '', state.inlineTailMode, 1200, '- Device session tail excerpt (context only):');
+      if (dev.withheldNotes.length > 0) deviceLines.push('- Withheld or unsaved return items:', ...dev.withheldNotes.map((w) => `  · ${w}`));
+    } else if (latest && latest.gateRefusals.length === 0) {
+      deviceLines.push('', `### Previous round (round ${latest.round}) device returns`, '- No prior returns directory provided; device terminal output unavailable.', `- Evidence boundary: ${MISSING_EVIDENCE_CAVEAT}`);
+    } else if (!latest) deviceLines.push(`- Evidence boundary: ${MISSING_EVIDENCE_CAVEAT}`);
+
+    const gateLines: string[] = [];
+    const pushNotices = (items: readonly GateRefusalItem[], title: string, fixLabel: string, omitLabel: string) => {
+      if (!latest || !items.length) return;
+      gateLines.push('', `### Previous round (round ${latest.round}) ${title}`);
+      const limit = Math.min(state.gateLimit, items.length);
+      for (const g of items.slice(0, limit)) gateLines.push(`- [${g.code}]${g.path ? ` path ${g.path}` : ''}: ${g.message}${g.fix ? `; ${fixLabel}: ${g.fix}` : ''}`);
+      if (items.length > limit) omissions.push(`${omitLabel} (kept first ${limit}, omitted ${items.length - limit})`);
     };
-    pushClipped('previous round log.txt excerpt', dev.logExcerpt, state.logMode, 1500, '- log.txt excerpt:');
-    pushClipped('device session tail excerpt', dev.inlineTail, state.inlineTailMode, 1200, '- Device session tail excerpt (context only):');
-    if (dev.withheldNotes.length > 0) deviceLines.push('- Withheld or unsaved return items:', ...dev.withheldNotes.map((w) => `  · ${w}`));
-  } else if (latest && latest.gateRefusals.length === 0) {
-    deviceLines.push('', `### Previous round (round ${latest.round}) device returns`, '- No prior returns directory provided; device terminal output unavailable.', `- Evidence boundary: ${MISSING_EVIDENCE_CAVEAT}`);
-  } else if (!latest) deviceLines.push(`- Evidence boundary: ${MISSING_EVIDENCE_CAVEAT}`);
+    if (latest) pushNotices(latest.gateRefusals, 'Hub did not accept', 'fix', 'previous round Hub refusals');
+    if (latest) pushNotices(latest.acceptedNotices ?? [], 'Hub accepted with pending items', 'pending', 'previous round accepted notices');
 
-  const gateLines: string[] = [];
-  const pushNotices = (items: readonly GateRefusalItem[], title: string, fixLabel: string, omitLabel: string) => {
-    if (!latest || !items.length) return;
-    gateLines.push('', `### Previous round (round ${latest.round}) ${title}`);
-    const limit = Math.min(state.gateLimit, items.length);
-    for (const g of items.slice(0, limit)) gateLines.push(`- [${g.code}]${g.path ? ` path ${g.path}` : ''}: ${g.message}${g.fix ? `; ${fixLabel}: ${g.fix}` : ''}`);
-    if (items.length > limit) omissions.push(`${omitLabel} (kept first ${limit}, omitted ${items.length - limit})`);
-  };
-  if (latest) pushNotices(latest.gateRefusals, 'Hub did not accept', 'fix', 'previous round Hub refusals');
-  if (latest) pushNotices(latest.acceptedNotices ?? [], 'Hub accepted with pending items', 'pending', 'previous round accepted notices');
-
-  const attrLines: string[] = [];
-  if (latest?.attribution) {
-    const a = latest.attribution, h = a.roundRecorded !== false && a.round !== null ? `### Previous round (round ${a.round}) failure attribution (confidence: "${a.confidence}", unconfirmed hypothesis)` : `### Latest failure attribution (round unrecorded) (confidence: "${a.confidence}", unconfirmed hypothesis)`;
-    attrLines.push(...renderAttributionLines(a, h));
-  }
-  if (params.unrecordedAttribution && !(latest?.attribution && latest.attribution.sourceFile === params.unrecordedAttribution.sourceFile && latest.attribution.judged === params.unrecordedAttribution.judged)) {
-    attrLines.push(...renderAttributionLines(params.unrecordedAttribution, `### Latest failure attribution (round unrecorded) (confidence: "${params.unrecordedAttribution.confidence}", unconfirmed hypothesis)`));
-  }
-  const allLines = [...headerLines, ...historyLines, ...planLines, ...deviceLines, ...gateLines, ...attrLines];
-  if (omissions.length > 0) allLines.push('', `### History context budget and omissions disclosure (cap ${budget} chars)`, '- Budget reached; trimmed lower-priority raw text in fixed order (key errors, mechanical gate refusals, and unconfirmed attribution preserved):', ...omissions.map((o) => `- Omitted/trimmed: ${o}`));
-  return { text: allLines.join('\n'), omissions };
+    const attrLines: string[] = [], above = deviceLines.flatMap((line) => line.split('\n'));
+    if (latest?.attribution) {
+      const a = latest.attribution, h = a.roundRecorded !== false && a.round !== null ? `### Previous round (round ${a.round}) failure attribution (confidence: "${a.confidence}", unconfirmed hypothesis)` : `### Latest failure attribution (round unrecorded) (confidence: "${a.confidence}", unconfirmed hypothesis)`;
+      attrLines.push(...renderAttributionLines(a, h, above));
+    }
+    if (params.unrecordedAttribution && !(latest?.attribution && latest.attribution.sourceFile === params.unrecordedAttribution.sourceFile && latest.attribution.judged === params.unrecordedAttribution.judged)) {
+      attrLines.push(...renderAttributionLines(params.unrecordedAttribution, `### Latest failure attribution (round unrecorded) (confidence: "${params.unrecordedAttribution.confidence}", unconfirmed hypothesis)`, above));
+    }
+    const allLines = [...headerLines, ...historyLines, ...planLines, ...deviceLines, ...gateLines, ...attrLines];
+    if (omissions.length > 0) allLines.push('', `### History context budget and omissions disclosure (cap ${budget} chars)`, '- Budget reached; trimmed in a fixed order, the plan changes of older rounds first and the outputs of the last round last (key errors, mechanical gate refusals, and unconfirmed attribution preserved):', ...omissions.map((o) => `- Omitted/trimmed: ${o}`));
+    return allLines.join('\n');
   };
 
-  const state: RenderState = { inlineTailMode: 'full', logMode: 'full', excerptMaxChars: Number.POSITIVE_INFINITY, planMode: 'full', keepHistoryFromIndex: 0, gateLimit: Number.POSITIVE_INFINITY };
+  const state: RenderState = { changesFrom: 0, roundsFrom: 0, inlineTailMode: 'full', logMode: 'full', textChars: Number.POSITIVE_INFINITY, planMode: 'full', excerptMaxChars: Number.POSITIVE_INFINITY, gateLimit: Number.POSITIVE_INFINITY };
   let rendered = assemble(state);
-  if (budget <= 0 || rendered.text.length <= budget) return rendered.text;
-  const steps: Array<() => void> = [
+  if (budget <= 0 || rendered.length <= budget) return rendered;
+  // What older rounds changed goes first, then the tail and the log, which mostly repeat the outputs, then the last plan, its texts before its calls. The
+  // outputs go last: 22 of 29 rework tasks of one compile held not one of them, for older plans and the packed text of files had taken the room.
+  const older = ordered.slice(0, -1).map((_, idx) => idx + 1), steps: Array<() => void> = [
+    ...older.map((from) => () => { state.changesFrom = from; }),
     () => { state.inlineTailMode = 'trim'; }, () => { state.inlineTailMode = 'omit'; }, () => { state.logMode = 'trim'; }, () => { state.logMode = 'omit'; },
-    () => { state.excerptMaxChars = 600; }, () => { state.excerptMaxChars = 240; }, () => { state.excerptMaxChars = 'omit'; },
+    () => { state.changesFrom = ordered.length; },
+    ...[6_000, 2_400, 800, 0].map((chars) => () => { state.textChars = chars; }),
     () => { state.planMode = 'compact'; }, () => { state.planMode = 'omit'; },
-    ...ordered.slice(0, Math.max(0, ordered.length - 1)).map((_, idx) => () => { state.keepHistoryFromIndex = Math.max(state.keepHistoryFromIndex, idx + 1); }),
+    ...older.map((from) => () => { state.roundsFrom = from; }),
     () => { state.gateLimit = 5; }, () => { state.gateLimit = 2; },
+    () => { state.excerptMaxChars = 600; }, () => { state.excerptMaxChars = 240; }, () => { state.excerptMaxChars = 'omit'; },
   ];
-  for (const applyStep of steps) { applyStep(); rendered = assemble(state); if (rendered.text.length <= budget) return rendered.text; }
-  const marker = `\n... (reached ${budget}-char budget; truncated ${Math.max(0, rendered.text.length - budget + 48)} chars)`;
-  return `${rendered.text.slice(0, Math.max(0, budget - marker.length))}${marker}`;
+  for (const applyStep of steps) {
+    applyStep(); rendered = assemble(state);
+    if (rendered.length > budget) continue;
+    // What went before something longer comes back where there is room for it after all: the log first.
+    for (const part of ['logMode', 'inlineTailMode'] as const) for (const mode of ['full', 'trim'] as const) {
+      const kept = state[part];
+      if (kept === 'full' || kept === mode) break;
+      state[part] = mode;
+      const again = assemble(state);
+      if (again.length <= budget) { rendered = again; break; }
+      state[part] = kept;
+    }
+    return rendered;
+  }
+  const marker = `\n... (reached ${budget}-char budget; truncated ${Math.max(0, rendered.length - budget + 48)} chars)`;
+  return `${rendered.slice(0, Math.max(0, budget - marker.length))}${marker}`;
 }
 
 const isNonSetupLine = (method: string, expandedLine: string): boolean =>
@@ -1818,10 +2126,11 @@ export function rejectedAdaptations(proof: unknown, run: string, autoid: string,
   return origins;
 }
 
-export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): RepeatedDeviceRejection | null {
-  if (!priorRejections.length) return null;
-  const cmds = extractPlanCommandItems(planRaw).filter((item) => !item.cleanup);
-  for (const item of cmds) {
+/** The commands of a plan the device rejected before, sent as they were then. */
+export function repeatedDeviceRejections(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): RepeatedDeviceRejection[] {
+  if (!priorRejections.length) return [];
+  const found = new Map<PriorDeviceRejection, RepeatedDeviceRejection>();
+  for (const item of extractPlanCommandItems(planRaw).filter((one) => !one.cleanup)) {
     const n = normWs(item.command), u = unquoteSimpleTokens(n);
     // What the device refused at execution is what the command says, and quotes around a plain word do not change that. A syntax rejection is about how the
     // command is written: with the word it marked in quotes the device's parser reads another command. On 2026-12-15 a device marked `*.com` in a command sent
@@ -1836,43 +2145,11 @@ export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: r
     const hit = priorRejections.find((r) => (r.normalized_command === n || (r.source !== 'syntax_rejected' && unquoteSimpleTokens(r.normalized_command) === u))
       && (!r.sent_through?.length || !item.object || !item.method || r.sent_through.some((call) => call.object === item.object && call.method === item.method))
       && (r.source === 'syntax_rejected' || !r.prior_setup?.length || r.prior_setup.some((seq) => sameSeq(seq, item.preceding_setup))));
-    if (hit) return { ...hit, ...(item.object && item.method ? { via: { object: item.object, method: item.method } } : {}) };
+    if (hit && !found.has(hit)) found.set(hit, { ...hit, ...(item.object && item.method ? { via: { object: item.object, method: item.method } } : {}) });
   }
-  return null;
+  return [...found.values()];
 }
 
-/**
- * The access levels (`CLI_LEVEL_*`) the locked command tree gives a command: those of the signatures of the deepest entry whose words the command begins
- * with. None where the tree does not know the command.
- */
-export function commandLevels(tree: LockedTree, command: string): string[] {
-  const tokens = commandTokens(command);
-  const selected = tokens ? selectedCatalog(tree, { base: '/commands', lines: [command] }, { allowMissingSignatures: true }) : null;
-  if (!tokens || !selected || !('entries' in selected)) return [];
-  const fits = selected.entries.filter((entry) => (entry.words as string[]).every((word, at) => tokens[at]?.value === word && !tokens[at]!.quoted));
-  const deepest = Math.max(0, ...fits.map((entry) => (entry.words as string[]).length));
-  const levels = new Set<string>();
-  for (const entry of fits) if ((entry.words as string[]).length === deepest) for (const signature of entry.signatures as unknown[]) if (isRecord(signature) && isRecord(signature.access) && typeof signature.access.name === 'string') levels.add(signature.access.name);
-  return [...levels];
-}
-
-/** The call the gate names: the one of the plan, when the rejection is known to have been of that call. */
-const namedCall = (hit: RepeatedDeviceRejection): string | null => (hit.sent_through?.length && hit.via ? `${hit.via.object}.${hit.via.method}` : null);
-
-/** What the writer is told when its plan sends again a command the device rejected through the same call (model-facing). */
-export function repeatedRejectionNote(hit: RepeatedDeviceRejection, levels: readonly string[]): string {
-  const call = namedCall(hit);
-  return [
-    `Round ${hit.round}: the device rejected "${hit.command}"${call ? ` sent through ${call}` : ''} (device reply: ${hit.device_reply})`,
-    ...(levels.length ? [`The command tree lists the command at level ${levels.join(' / ')}`] : []),
-    `This plan sends it ${call ? `through ${call} ` : ''}again`,
-  ].join('. ');
-}
-
-/** The same fact for the person who reads why the case stopped. */
-export function repeatedRejectionReason(hit: RepeatedDeviceRejection, levels: readonly string[]): string {
-  const call = namedCall(hit), level = levels.length ? `；命令树里它的级别是 ${levels.join('、')}` : '';
-  return call
-    ? `重复第 ${hit.round} 轮已遭设备拒收的命令“${hit.command}”，仍经 ${call} 下发（设备回复：${hit.device_reply}）${level}；命令和下发方法都没有改，禁止直接重发`
-    : `重复第 ${hit.round} 轮已遭设备拒收的命令“${hit.command}”（设备回复：${hit.device_reply}）${level}；禁止未改写命令直接重发`;
-}
+/** What the writer is told of them (model-facing): what the device said, for the writer to weigh. The call is named where the rejection is known to have been of it. */
+export const repeatedRejectionNote = (hits: readonly RepeatedDeviceRejection[]): string =>
+  `The device has rejected ${hits.length} command(s) of this plan before, sent in the same way: ${hits.map((hit) => `round ${hit.round}, "${hit.command}"${hit.sent_through?.length && hit.via ? ` through ${hit.via.object}.${hit.via.method}` : ''}, device reply: ${hit.device_reply}`).join('; ')}`;

@@ -7,7 +7,7 @@ import { availableParallelism } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TemporaryPostgres } from '../hub/testing/postgres.ts';
-import { exitOf, sharedEnv, startSharedPostgres } from './run-unit-tests.ts';
+import { exitOf, ownFolder, sharedEnv, startSharedPostgres } from './run-unit-tests.ts';
 import { LOCAL_ACCEPTANCE_SECONDS } from './local-test-timings.ts';
 import { orderedArguments, slowestFirst, usesCoverage } from './ordered-test-runner.ts';
 import { junitArguments } from './test-report.ts';
@@ -130,7 +130,13 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-batches.test.ts': 0,
   'tests/story/step-12-compile.test.ts': 0,
   'tests/story/step-12-flow-analysis-width.test.ts': 0,
+  'tests/story/step-12-flow-defects.test.ts': 0,
   'tests/story/step-12-flow-large.test.ts': 0,
+  'tests/story/step-12-flow-new-booking.test.ts': 0,
+  'tests/story/step-12-flow-new-commands.test.ts': 0,
+  'tests/story/step-12-flow-new-rules.test.ts': 0,
+  'tests/story/step-12-flow-on-devices.test.ts': 0,
+  'tests/story/step-12-flow-passed-stay.test.ts': 0,
   'tests/story/step-12-flow-relaunch.test.ts': 0,
   'tests/story/step-12-flow-reopen-lease.test.ts': 0,
   'tests/story/step-12-flow-republish-delivered.test.ts': 0,
@@ -140,7 +146,9 @@ export const MEASURED_SECONDS: Readonly<Record<string, number>> = {
   'tests/story/step-12-flow-rework.test.ts': 0,
   'tests/story/step-12-flow-roots.test.ts': 0,
   'tests/story/step-12-flow-skipped.test.ts': 0,
+  'tests/story/step-12-flow-rulings.test.ts': 0,
   'tests/story/step-12-flow-unsupported.test.ts': 0,
+  'tests/story/step-12-flow-whole.test.ts': 0,
   'tests/story/step-12-judge.test.ts': 50,
   'tests/story/step-12-legacy-partition.test.ts': 39,
   'tests/story/step-12-many-cases.test.ts': 0,
@@ -187,6 +195,7 @@ export async function runAcceptanceTests(shard: Shard | undefined, report?: stri
   const files = ordered ? slowestFirst(selected, file => LOCAL_ACCEPTANCE_SECONDS[file] ?? expectedSeconds(file)) : selected;
   if (files.length === 0) throw new Error('验收分片没有文件，拒绝空运行；减少分片数或检查 tests/acceptance');
   if (shard !== undefined) process.stderr.write(`acceptance shard ${shard.index}/${shard.total}: ${files.length} files\n`);
+  await ownFolder();
   let child: ChildProcess | undefined;
   let postgres: TemporaryPostgres | undefined;
   const forward = (signal: NodeJS.Signals): void => {

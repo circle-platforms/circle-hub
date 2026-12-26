@@ -11,7 +11,7 @@ export const BLOCK_ROOT='f'.repeat(64),EXPECTED='healthy+ready.[x]',EXPECTED_REF
 const source='src:'+BLOCK_ROOT+'/json@1/p';
 export const quote=()=>({reference:EXPECTED_REF,text:EXPECTED});
 export const call=(line='demo show')=>({object:'ORBIT_0',method:'command',args:[line],keywords:{} as Record<string,string|number>});
-export const assertion=(id='assertA',output='observe',op='abs_found')=>({id,output,op,literal:EXPECTED,quote:quote(),expectation:EXPECTED_REF,...(op==='found_times'?{count:2}:{})});
+export const assertion=(id='assertA',output='observe',op='abs_found')=>({id,output,op,literal:EXPECTED,quote:quote(),expectation:EXPECTED_REF,...(op==='found_times'?{count:2}:{}),...(op.startsWith('number_')?{min:45,max:60}:{})});
 export function plan(blocks:Array<Record<string,any>>,ops?:Array<Record<string,any>>):PlanSlots{return {bucket:'bed-a',blocks,steps:[],expects:[],replacements:[],block_context:{preconditions:[],causal_links:[],responders:[]},criteria:[],obligations:ops??[{expectation:EXPECTED_REF,status:'asserted',assertions:blocks.flatMap(block=>block.assertions?.map((value:any)=>value.id)??(block.kind==='CAPTURE_COMPARE'?[block.id,...(block.relation==='same'?[block.id+'_reverse']:[])]:block.kind==='EXPECT_FROM'?[block.id]:[]))}]};}
 export function fixture(){
  const base=runtimeDocument() as Record<string,any>;base.objects=['ORBIT_0','check','clock','client'].map(e=>({e,status:'enabled'}));
@@ -54,7 +54,8 @@ export function positiveBlocks():Record<string,PlanSlots>{
  return {CONFIG:configuration,OBSERVE_ASSERT:plan([observe]),OBSERVE_ONLY:plan([{kind:'OBSERVE_ONLY',id:'warmup',call:call()},observe]),CAPTURE:plan([capture,observe]),CAPTURE_COMPARE:plan([capture,second,{kind:'CAPTURE_COMPARE',id:'comparison',left:'baseline',right:'second',output:'second',relation:'same',quote:quote(),expectation:EXPECTED_REF}]),EXPECT_FROM:plan([capture,{kind:'EXPECT_FROM',id:'observe',call:call(),expected_from:'baseline',output:'observe',op:'found',quote:quote(),expectation:EXPECTED_REF}]),SLEEP:plan([{kind:'SLEEP',id:'wait',call:{object:'clock',method:'pause',args:['1'],keywords:{}}},observe]),STEP:plan([{kind:'STEP',id:'generic',call:{object:'clock',method:'pause',args:['1'],keywords:{}}},observe]),RESTORE_FROM:restore};
 }
 
-export function cellFixture(){
+/** change edits the declaration before it is signed. */
+export function cellFixture(change:(document:Record<string,any>)=>void=()=>{}){
  const f=fixture(),doc=structuredClone(f.contractDoc) as Record<string,any>&{runtime:{minimum_version:string;[name:string]:any}},originalDevice=f.profile.seats[0].object,device='device0';
  for(const object of doc.objects)if(object.e===originalDevice)object.e=device;
  for(const entry of doc.entries)if(entry.e===originalDevice)entry.e=device;
@@ -67,6 +68,7 @@ export function cellFixture(){
  const authority=Object.fromEntries(parameters.map(parameter=>[parameter.name,{type:['columns','column','header','row'].includes(parameter.name)?'cell_count':'text',role:parameter.name==='output'?'cell_source':'cell_selection'}]));
  doc.entries.push({...entry(device,'table_cell',parameters),dispatch:'direct_method_call',typed_authority:{source:source+'/methods/table_cell',parameters:authority,effects:['cell_selection']}});
  doc.runtime.block_model.cell_inputs=true;doc.runtime.block_model.cell_methods=[{object:device,method:'table_cell'}];doc.runtime.block_model.output_methods.push({object:device,method:'table_cell',output:'cell_text'});
+ change(doc);
  const contractDoc=signTypedRuntime(doc),profileDoc=structuredClone(f.profileDoc);for(const call of profileDoc.allowed)if(call.object===originalDevice)call.object=device;profileDoc.seats[0].object=device;profileDoc.workbook.template=(profileDocument(contractDoc) as Record<string,any>).workbook.template;profileDoc.allowed.push({object:device,method:'table_cell',reviewed:true,parameters:Object.fromEntries(Object.entries(authority).map(([name,value])=>[name,value.role]))});
  const contract=parseRuntimeContract(contractDoc),beds=parseManifest(inventory);if(!contract.ok||!beds.ok)throw new Error('synthetic cell runtime invalid');const profile=parseProfile(profileDoc,contract.contract,beds.beds);if(!profile.ok)throw new Error(JSON.stringify(profile.problems));
  const manifest_sha256=createHash('sha256').update(JSON.stringify(inventory)).digest('hex');

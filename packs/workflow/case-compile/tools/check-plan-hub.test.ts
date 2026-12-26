@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {attachCleanupOrigins,checkPlanObject} from './check-plan.ts';
+import {checkPlanObject,writerTerms} from './check-plan.ts';
 import {lowerPlanIrRecord} from '../functions/plan-ir.ts';
 import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
 import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
 import {cellFixture,cellPlan,fixture,plan as blockPlan,call as blockCall,assertion,quote as blockQuote} from '../testing/blocks.ts';
-import {COMMAND_CATALOG,QUOTE,goodData} from '../functions/test-support.ts';
-import {SUBAGENT_ROLES} from '../functions/subagent-roles.ts';
+import {COMMAND_CATALOG,CONTRACT_DOC,MANIFEST_DOC,QUOTE,goodData} from '../functions/test-support.ts';
+import {assertEnglish} from '../testing/english.ts';
+import {lookupField} from '../functions/contract-lookup.ts';
+import {readSlots} from '../functions/slots.ts';
+import {generateWorkbook} from '../functions/generate.ts';
+import {readWorkbook} from '../functions/workbook.ts';
+import {coreModel} from '../testing/workbook-model.ts';
 
 const LEASES={now:'2026-10-23T02:00:00.000Z',entries:[]};
 const baseGroup=caseGroup({},{leases:LEASES});
@@ -28,7 +33,7 @@ test('a claim without its text is refused here as the Hub refuses it (run 33)',(
  const result=check(value);
  assert.equal(result.ok,false);assert.equal(result.structure_ok,false);
  const problem=result.problems.find(row=>row.pointer==='/slots/plan/0/text')!;assert.ok(problem,JSON.stringify(result.problems));
- assert.equal(problem.code,'SUBMISSION_SCHEMA_VIOLATION');assert.match(problem.message,/要的是"<string>"，收到的是undefined/);
+ assert.equal(problem.code,'SUBMISSION_SCHEMA_VIOLATION');assert.equal(problem.message,'missing; expected a string');
  assert.ok(result.hub_checks!.every(row=>!row.ran),'the Hub runs no check on an item whose slot record has a structure problem');
 });
 
@@ -60,6 +65,16 @@ test('without the frozen run only the shape is checked and the answer says so',(
  assert.equal(result.ok,false);assert.equal(result.authority_checked,false);assert.deepEqual(result.problems.map(row=>row.code),['missing_input']);assert.match(result.disclosure!,/frozen run/);
 });
 
+test('what is wrong with the contract or the inventory of a frozen run is told to the writer in English, at its place in the document',()=>{
+ for(const [docs,document,pointer] of [[{contract:{...CONTRACT_DOC,complete:false}},'contract','/complete'],[{contract:'x'},'contract',''],[{manifest:{...MANIFEST_DOC,beds:[]}},'inventory','/beds']] as const){
+  const broken=caseGroup(docs,{leases:LEASES}),result=check(flatPlan(),{...flatRun(),groups:[broken.group],sources:broken.sources},undefined,broken.objects);
+  assert.equal(result.ok,false);
+  const own=(result.problems as Array<{document?:string;pointer:string;message:string}>).filter(row=>row.document===document);
+  assert.ok(own.some(row=>row.pointer===pointer),JSON.stringify(result.problems));
+  for(const row of own)assertEnglish(row.message,row.pointer);
+ }
+});
+
 test('a frozen run without the slot schema is refused instead of passing the plan unchecked',()=>{
  const run=flatRun();delete run.slots;
  const result=check(flatPlan(),run);assert.equal(result.ok,false);assert.ok(result.problems.some(row=>row.code==='SUBMISSION_SCHEMA_VIOLATION'&&row.message.includes('run.slots.schema')),JSON.stringify(result.problems));
@@ -75,7 +90,7 @@ test('the refusal of a one-space separator reaches the writer here with its fiel
  const f=cellFixture(),data=cellPlan(),built=blockRun(f);data.blocks[1].table={format:'delimited',separator:' ',columns:2,header:false};data.blocks[1].column=2;data.blocks[1].select={row:1};
  const result=check(blockItem(data),built.run,f.catalog,built.objects);
  const own=result.problems.filter(row=>row.pointer==='/blocks/1/table/separator');assert.equal(own.length,1,JSON.stringify(result.problems));
- assert.ok(own[0].message.includes('" "')&&own[0].message.includes('首尾带空白'),own[0].message);assert.ok(!own[0].message.includes('不以 = 开头'));
+ assert.ok(own[0].message.includes('" "')&&own[0].message.includes('it has a blank at an end'),own[0].message);assert.ok(!own[0].message.includes('begin with ='));
 });
 
 test('a responder output that is a saved name is refused here with the observation ids and the block id (item 2)',()=>{
@@ -83,10 +98,10 @@ test('a responder output that is a saved name is refused here with the observati
  data.block_context!.responders=[{output:'show_raw',kind:'device',ref:'dut0',quote:blockQuote()},{output:'b_probe',kind:'device',ref:'dut0',quote:blockQuote()}];
  const result=check(blockItem(data),built.run,f.catalog,built.objects);
  const own=result.problems.find(row=>row.pointer==='/block_context/responders/0/output')!;assert.ok(own,JSON.stringify(result.problems));
- assert.ok(own.message.includes('"show_raw"')&&own.message.includes('应填块 id b_show')&&own.message.includes('b_probe'),own.message);
+ assert.ok(own.message.includes('"show_raw"')&&own.message.includes('write the id of the block, b_show')&&own.message.includes('b_probe'),own.message);
 });
 
-test('automatic cleanup failures identify their source IR blocks while keeping the original code and generated location', () => {
+test('a failure of an undo step that the program added names the block of the file it undoes, with its code and verdict as they were', () => {
   const f = fixture(), cg = caseGroup({ contract: f.contractDoc, profile: f.profileDoc, manifest: f.inventory });
   const item = { id: 'synthetic-case', fields: f.fields };
   const policy = { ...f.catalog.policy, inverse_alternatives: [], inverse_rules: [{ source_prefix: '/commands/demo', inverse_prefix: '/commands/no/demo', leading_parameters: 1 }] };
@@ -99,7 +114,7 @@ test('automatic cleanup failures identify their source IR blocks while keeping t
   const writes = new Map([[0,'first'],[5,'second'],[7,'third'],[14,'fourth']]);
   const blocks = Array.from({ length: 16 }, (_, i) => {
     const id = writes.get(i);
-    if (id) return { kind: 'CONFIG', id, call: blockCall(i === 5 || i === 14 ? 'demo set 20' : 'demo set 5'), description: 'private-source-description' };
+    if (id) return { kind: 'CONFIG', id, call: blockCall(i === 5 ? 'demo set 20' : i === 14 ? 'demo set 21' : 'demo set 5'), description: 'private-source-description' };
     if (i === 15) return { kind: 'OBSERVE_ASSERT', id: 'last', call: blockCall(), assertions: [{ ...checkRow, locator }] };
     return { kind: 'OBSERVE_ONLY', id: 'read_' + i, call: blockCall() };
   });
@@ -127,22 +142,48 @@ test('automatic cleanup failures identify their source IR blocks while keeping t
     const lowered = lowerPlanIrRecord(ir, { run, item, catalog: lockedTreeOf(prior), objects: cg.objects });
     assert.ok(lowered.ok);
     const result = check(lowered.value, run, catalog, cg.objects);
-    attachCleanupOrigins(ir, lowered.value.slots!.plan[0].data, result.problems);
     assert.equal(result.ok, false);
     assert.equal(result.counts?.blocks, 20);
     assert.equal(result.counts?.cleanup_steps, 4);
-    assert.deepEqual(result.problems.map(({ pointer, code, verdict, cleanup_origin }) => ({ pointer, code, verdict, cleanup_origin })),
-      [[16,14],[18,5]].map(([generated, source]) => {
-        const pointer = `/blocks/${generated}/call/args/0`;
-        return { pointer, code: complete ? 'case-compile.method_forbidden' : 'missing_input', verdict: complete ? 'fail' : 'inconc',
-          cleanup_origin: { source_block_id: writes.get(source), source_pointer: `/blocks/${source}/call/args/0`, generated_pointer: pointer } };
-      }));
-    const direct = check(lowered.value, run, catalog, cg.objects);
-    assert.deepEqual(result.problems.map(({ cleanup_origin, ...problem }) => problem), direct.problems);
+    assert.deepEqual(result.problems.map(p => p.pointer), ['/blocks/16/call/args/0', '/blocks/18/call/args/0']);
+    const told = writerTerms(lowered.value, null)!.problems(result.problems);
+    assert.deepEqual(told.map(({ pointer, code, verdict }) => ({ pointer, code, verdict })), [14, 5].map(source =>
+      ({ pointer: `/blocks/${source}/call/args/0`, code: complete ? 'case-compile.method_forbidden' : 'missing_input', verdict: complete ? 'fail' : 'inconc' })));
+    assert.deepEqual(told.map(p => p.message), result.problems.map((p, n) => `In the step no demo set ${n ? 20 : 21}, which the program added to undo this command: ${p.message}`));
   }
 });
 
+test('a count of plan-ir@1 passes, is told what the echo of its command adds, and becomes a row with the pattern in G, H blank and the count in I', () => {
+  const f = fixture(), cg = caseGroup({ contract: f.contractDoc, profile: f.profileDoc, manifest: f.inventory }), reference = blockQuote().reference;
+  // As in the cases that need it: the author wrote a sentence with a number, and the writer chooses the text that stands once in a row.
+  const item = { id: 'synthetic-case', fields: { ...f.fields, expected_nodes: [{ reference, text: '显示 2 行' }] } };
+  const run = frozenRun({ groups: [cg.group], sources: cg.sources, items: [item], root: f.catalog.root, command_policy: { ...f.catalog.policy, inverse_alternatives: [] } });
+  const ir = (count: number) => { const row = { literal: 'demo', count, expectation: reference, locator: { reference } }; return {
+    schema: 'plan-ir@1', item: item.id, handling: 'handled',
+    blocks: [{ kind: 'OBSERVE_ASSERT', id: 'list', call: blockCall(), description: '列出全部', assertions: [{ id: 'rows', output: 'list', op: 'found_times', criterion: 'each_row', ...row }] }],
+    block_context: { preconditions: [], causal_links: [], responders: [] }, criteria: [{ id: 'each_row', kind: 'count', operator: 'found_times', rationale: '每行一次', ...row }],
+    obligations: [{ expectation: reference, status: 'asserted', assertions: ['rows'] }],
+  }; };
+  const passed = check(ir(3), run, f.catalog, cg.objects);
+  assert.equal(passed.ok, true, JSON.stringify(passed.problems)); assert.equal(passed.authority_checked, true);
+  assert.deepEqual(passed.advice, ['The output of list begins with the echo of its command, and the command holds "demo" 1 time(s): with count 3 the check passes when the rest of the output holds it 2 time(s).']);
+  assert.deepEqual(check(ir(1), run, f.catalog, cg.objects).problems.map((row) => [row.code, row.pointer]), [['case-compile.assertion_in_command', '/blocks/0/assertions/0/count']]);
+
+  // An output that is checked for nothing but an absent text: the plan is taken, and its writer is told what such a check holds for.
+  const absent = (more: unknown[] = []) => { const plan = ir(3), [block] = plan.blocks; block!.assertions = [...more as typeof block.assertions, { id: 'none', output: 'list', op: 'not_found', literal: 'refused', expectation: reference, locator: { reference } } as never]; plan.obligations[0]!.assertions = block!.assertions.map((row) => row.id); if (!more.length) plan.criteria = []; return plan; };
+  const alone = check(absent(), run, f.catalog, cg.objects), told = /^Of the output of ".*" on \S+ it is only checked that a text is not there, which holds for an empty output too\.$/;
+  assert.deepEqual([alone.ok, alone.problems, (alone.advice ?? []).filter((line) => told.test(line)).length], [true, [], 1], JSON.stringify(alone));
+  const beside = check(absent(ir(3).blocks[0]!.assertions), run, f.catalog, cg.objects);
+  assert.deepEqual([beside.ok, (beside.advice ?? []).filter((line) => told.test(line))], [true, []]);
+
+  const lowered = lowerPlanIrRecord(ir(3), { run, item, catalog: lockedTreeOf(f.catalog), objects: cg.objects }); assert.ok(lowered.ok);
+  const read = readSlots(lowered.value.slots!.plan[0].data); assert.ok(read.ok);
+  const recipe = { slots: read.slots, fields: { ...item.fields, steps: f.fields.steps }, contract: f.contract, profile: f.profile, plan_run: 'run_00000000000000000000000000', build: 'SYN_ORBIT_10_8_1' };
+  const model = coreModel(generateWorkbook(recipe)), back = readWorkbook(model, recipe); assert.ok(back.ok, JSON.stringify(back));
+  const cells = model.sheets[0].rows.map((row) => ['E', 'F', 'G', 'H', 'I'].map((column) => row.cells.find((cell) => cell.reference.startsWith(column))?.text ?? ''));
+  assert.deepEqual(cells.filter((row) => row[0] === 'check'), [['check', 'found_times', 'demo', '', '3']]);
+});
+
 test('the writer is told that the claim of a plan carries a text, the field run 33 left out',()=>{
- const writer=SUBAGENT_ROLES.find(role=>role.key==='plan')!;
- assert.match(writer.body,/IR file:.*schema:"plan-ir@1",item,handling,text.*lowered automatically to slots\.plan/);
+ assert.match(lookupField('text'),/text: string \(non-empty\) — One Chinese sentence: what this plan does/);
 });

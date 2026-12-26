@@ -90,14 +90,12 @@
         }
       ],
       "fidelity": {
-        "brief_sha256": "f32a4c9ebc91e1a45df8f128d1c0a4ae4b72a186c2a30a8eea6819ceb48dd25e",
+        "brief_sha256": "566998e3c7eb963a74b90904d70596bea0226c8c3e94242831afe7fe52de59c8",
         "steps": [
           {
             "n": "a2",
-            "verdict": "changed",
-            "step_indices": [
-              1
-            ],
+            "verdict": "preserved",
+            "step_indices": [],
             "rationale": "合成理由：第 1 步配置了作者写的间隔"
           }
         ],
@@ -203,7 +201,7 @@
   "expect": [
     {
       "verdict": "fail",
-      "code": "case-compile.scenario_changed",
+      "code": "case-compile.author_step_unbound",
       "item": "doc-1:c-1",
       "tier": "blocking"
     }

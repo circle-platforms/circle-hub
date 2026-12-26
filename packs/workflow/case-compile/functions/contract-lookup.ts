@@ -1,8 +1,17 @@
+import { scriptGuide, scriptGuideLines } from './script-method.ts';
 import FORMAT from '../tables/runtime-contract-format.json' with { type: 'json' };
+import NOTES from '../tables/plan-ir-notes.json' with { type: 'json' };
+import { BASE_IR_SCHEMA } from './generated/skills/command-tools/plan-lowering/index.ts';
+import { planIrOutline } from './schema-outline.ts';
 import { parseManifest, type ManifestBed, type ManifestDevice } from './manifest.ts';
 import { parseProfile, type AllowedCall, type RuntimeProfile } from './profile.ts';
-import { parseRuntimeContract, refusedAccess, runtimeMethod, sourceDocument, type RuntimeContract, type Problem } from './runtime-contract.ts';
+import { blockChecks } from './block-runtime.ts';
+import { isNumberOp } from './number-check.ts';
+import { CELL_FORMATS_UNLISTED } from './cell-selection.ts';
+import { isRepeatMethod } from './repeat-method.ts';
+import { destructiveNames, parseRuntimeContract, refusedAccess, runtimeMethod, sourceDocument, type RuntimeContract } from './runtime-contract.ts';
 import { commandLine, type Authority, type Effect, type ValueType } from './typed-contract.ts';
+import { planText } from './plan-files.ts';
 import { CallFailure, clip, isRecord } from './text.ts';
 
 type Row = { [key: string]: any };
@@ -14,7 +23,6 @@ export const CONTRACT_BOUNDS = {
   literals: 40,
   literalChars: 300,
   addresses: 8,
-  sources: 24,
   unopenedRows: 6,
   reasonChars: 400,
   textChars: 600,
@@ -23,7 +31,7 @@ export const CONTRACT_BOUNDS = {
   objects: 60,
   fields: 40,
   fieldChars: 900,
-  exampleChars: 1200,
+  exampleChars: 2400,
   kinds: 40,
 } as const;
 
@@ -38,7 +46,8 @@ export interface MethodSource {
   files: { contract: SourceFile; profile: SourceFile; inventory: SourceFile };
 }
 
-const firstProblem = (problems: readonly Problem[]): string => (problems[0] === undefined ? '' : `${problems[0].pointer || '/'} ${problems[0].message}`);
+/** What is wrong with a frozen document, as the model that asks is told it: the Chinese text beside it is for the people of the Hub. */
+const firstProblem = ([first]: ReadonlyArray<{ pointer: string; english: string }>): string => (first === undefined ? '' : `${first.pointer || '/'} ${first.english}`);
 
 export function methodSourceOf(documents: { contract: unknown; profile: unknown; inventory: unknown }, files: MethodSource['files']): MethodSource {
   const contract = parseRuntimeContract(documents.contract);
@@ -96,6 +105,8 @@ function indexOf(source: MethodSource): Index {
   for (const [at, entry] of ((Array.isArray(doc.entries) ? doc.entries : []) as Row[]).entries()) {
     if (!isRecord(entry)) continue;
     const object = String(entry.e), name = String(entry.f);
+    // A method that no plan calls: the program writes it into the rows of a workbook (repeat-read.ts).
+    if (isRepeatMethod(source.contract, { object, method: name })) continue;
     const status = String(entry.status);
     const state: State = status === 'disabled' ? 'disabled' : status === 'internal' ? 'internal' : runtimeMethod(source.contract, object, name) === null ? 'candidate' : index.allowed.has(pair(object, name)) ? 'usable' : 'unopened';
     const method: Method = { object, name, index: at, entry, state };
@@ -153,7 +164,6 @@ const deviceOf = (source: MethodSource, name: string): { device: ManifestDevice;
   const at = source.beds[bed]!.devices.findIndex((candidate) => candidate.name === name);
   return at < 0 ? null : { device: source.beds[bed]!.devices[at]!, bed, at };
 };
-const buildOf = (device: ManifestDevice): string => (device.installed === null ? '' : `, installed build ${device.installed.build}`);
 
 interface Seat { line: string; cites: string[] }
 function seatOf(source: MethodSource, object: string, method: string | null, cuts: Cuts): Seat[] {
@@ -162,7 +172,7 @@ function seatOf(source: MethodSource, object: string, method: string | null, cut
     const found = deviceOf(source, name);
     if (found === null) return { text: `device ${name}`, cite: null };
     const { device } = found;
-    return { text: `device ${name} (${extra}${device.type}${buildOf(device)}); addresses ${addressesOf(device, cuts)}`, cite: `device ${sourceAt(source.files.inventory, `/beds/${found.bed}/devices/${found.at}`)}` };
+    return { text: `device ${name} (${extra}${device.type}); addresses ${addressesOf(device, cuts)}`, cite: `device ${sourceAt(source.files.inventory, `/beds/${found.bed}/devices/${found.at}`)}` };
   };
   const seat = source.profile.seats.findIndex((row) => row.object === object);
   const hostRows = source.profile.hosts.map((row, at) => ({ row, at })).filter(({ row }) => row.object === object && (method === null || row.method === method));
@@ -184,8 +194,8 @@ function seatOf(source: MethodSource, object: string, method: string | null, cut
 function typeText(type: ValueType): string {
   const kind = type.address_kind ?? type.declaration.catalog_type;
   const parts: string[] = [];
-  if (type.values !== undefined) parts.push(type.values.join('|'));
-  if (type.literal !== undefined) parts.push(`literal ${type.literal}`);
+  if (type.values !== undefined) parts.push(type.values.map((value) => JSON.stringify(value)).join(' | '));
+  if (type.literal !== undefined) parts.push(`literal ${JSON.stringify(type.literal)}`);
   if (type.minimum !== undefined || type.maximum !== undefined) parts.push(`${type.minimum ?? ''}..${type.maximum ?? ''}`);
   if (type.minLength !== undefined || type.maxLength !== undefined) parts.push(`length ${type.minLength ?? ''}..${type.maxLength ?? ''}`);
   if (type.pattern !== undefined) parts.push(`pattern ${type.pattern}`);
@@ -206,13 +216,14 @@ function parameterLines(entry: Row, allowed: AllowedCall | undefined, authority:
     else if (role !== undefined) parts.push(`role ${role}`);
     const typed = authority?.parameters[name];
     if (typed !== undefined) parts.push(`type ${typeText(typed.type)}`);
+    if (typed?.type.declaration.name === 'runner_prompt' && role !== undefined) parts.push('for a command that asks something on the device: the text of its question, at which the executor goes on. The very next step, on the same object with the same method, holds the answer');
     out.push(`#   ${parts.join('; ')}`);
   }
   return out;
 }
 
 function effectLines(source: MethodSource, effect: Effect, cuts: Cuts): string[] {
-  const out = [`#   Effect ${effect.id}: no per-plan call cap (contract recorded budget ${effect.budget}); roles ${list(effect.roles)}.`];
+  const out = [`#   Effect ${effect.id}: no limit on the number of calls in a plan; roles ${list(effect.roles)}.`];
   if (effect.commands !== undefined && (effect.commands.length > 0 || effect.roles.includes('device_cli'))) {
     const lines = effect.commands.map((identity) => commandLine(identity)).filter((line): line is string => line !== null);
     const shown = lines.slice(0, CONTRACT_BOUNDS.commands);
@@ -224,7 +235,7 @@ function effectLines(source: MethodSource, effect: Effect, cuts: Cuts): string[]
     const destructive = source.contract.destructive;
     out.push(destructive === undefined
       ? '#     No command_scope and no destructive-command declaration: device commands cannot be authorized via command tree.'
-      : `#     No command_scope: all locked command-tree commands allowed except declared destructive commands (exact ${destructive.exact.length}, prefixes ${destructive.prefixes.length}, segments ${destructive.segments.length}).`);
+      : `#     No command_scope in this contract: it sets no limit beyond the commands that are never sent: ${destructiveNames(destructive)}. For managed calls the executor has a list of its own of the commands it sends, which is not in the contract: another command comes back as not_sent and does not reach the device.`);
   }
   if (effect.roles.includes('host_shell')) {
     out.push('#     Host shell (host_shell): accepts a single-line Linux root shell command with balanced quotes and no trailing backslash (pipes, redirections, connectors, subshells, and background syntax allowed; not restricted to literals or program allowlists; no call cap).');
@@ -270,7 +281,7 @@ function blockModelLines(doc: Row, method: Method, firstPositional: string | und
     out.push(`# Cell value policy (cell_effect): ${String(policy.schema)}; characters ${String(policy.characters)}; length ${String(policy.min_length)}..${String(policy.max_length)}; budget ${String(effect.budget)}; ${effect.device_calls === false ? 'no device calls (device_calls=false)' : `device_calls=${String(effect.device_calls)}`}.`);
     out.push('# This policy governs only the captured cell value, not the full command line after substitution; capture only the device-generated segment and keep fixed segments in the consuming command.');
   }
-  if (firstPositional !== undefined) {
+  if (firstPositional !== undefined && method.entry.i_semantics !== 'not taken') {
     out.push(model.cell_inputs === true
       ? `# Cell inputs: runtime.block_model.cell_inputs enabled; CONFIG and STEP input_register substitutes the captured cell into {} (or {0}) inside first positional parameter ${firstPositional}.`
       : '# Cell inputs: cell_inputs not enabled; cannot use input_register.');
@@ -368,15 +379,14 @@ function methodLines(source: MethodSource, index: Index, object: ObjectRow, meth
   out.push(`# Dispatch: ${String(entry.dispatch)}; implementation ${String(entry.python_symbol)} (${String(entry.source?.path)} line ${String(entry.source?.line)}).`);
   out.push(`# ${column(6, 'G')}: ${clip(String(entry.g_syntax), CONTRACT_BOUNDS.textChars)}`, `# ${column(7, 'H')}: ${clip(String(entry.h_semantics), CONTRACT_BOUNDS.textChars)}`, `# ${column(8, 'I')}: ${clip(String(entry.i_semantics), CONTRACT_BOUNDS.textChars)}`);
   out.push(...parameterLines(entry, allowed.call, authority, cuts));
-  const used = new Set<string>(), usedTypes = new Set<string>();
   if (authority === null) out.push('# Contract has no typed_authority for this method.');
   else {
     out.push('# Typed authority (contract typed_authority):');
     const effects = authority.effects.slice(0, CONTRACT_BOUNDS.effects);
     if (authority.effects.length > effects.length) cuts.note(`effects: ${authority.effects.length}, showing ${effects.length}`);
-    for (const effect of effects) { out.push(...effectLines(source, effect, cuts)); for (const role of effect.roles) used.add(role); }
-    for (const parameter of Object.values(authority.parameters)) { used.add(parameter.role); usedTypes.add(parameter.type.declaration.name); }
+    for (const effect of effects) out.push(...effectLines(source, effect, cuts));
   }
+  if (authority?.effects.some((effect) => effect.roles.includes('script_name'))) out.push(...scriptGuideLines(scriptGuide(source.contract, source.profile)).map((line) => `# ${line}`));
   out.push(...blockModelLines(doc, method, ((Array.isArray(signature.parameters) ? signature.parameters : []) as Row[]).find((row) => row.kind === 'positional_only' || row.kind === 'positional_or_keyword')?.name));
   const refused = refusedAccess(source.contract, method.object, method.name);
   if (refused.length > 0) out.push(`# Refused command access levels (refused_access, source ${source.contract.refusedAccess!.source}): ${list(refused)}; commands at these levels cannot be sent via this method.`);
@@ -385,16 +395,6 @@ function methodLines(source: MethodSource, index: Index, object: ObjectRow, meth
   cites.push(`allowed ${sourceAt(source.files.profile, `/allowed/${allowed.index}`)}`);
   for (const seat of seats) cites.push(...seat.cites);
   out.push(`# Ref: ${cites.join('; ')}.`);
-  if (authority !== null) {
-    const rows: string[] = [];
-    if (typedSource !== null) rows.push(`#   typed_authority source: ${typedSource}`);
-    for (const effect of authority.effects) rows.push(`#   effect ${effect.id} source: ${effect.source}`);
-    for (const role of used) { const declared = authority.roles[role]; if (declared !== undefined) rows.push(`#   role ${role} source: ${declared.source}${declared.bed_member === true ? '; bed_member=true' : ''}`); }
-    for (const parameter of Object.values(authority.parameters)) if (usedTypes.delete(parameter.type.declaration.name)) rows.push(`#   type ${parameter.type.declaration.name} declaration: ${parameter.type.declaration.declaration}`);
-    const kept = rows.slice(0, CONTRACT_BOUNDS.sources);
-    if (rows.length > kept.length) cuts.note(`sources: ${rows.length}, showing ${kept.length}`);
-    out.push('# Contract-recorded authority sources (copy verbatim):', ...kept);
-  }
   out.push(...truncationLines(cuts));
   return out;
 }
@@ -445,12 +445,15 @@ export function lookupMethods(source: MethodSource, name: string): string {
   return `${out.join('\n')}\n`;
 }
 
-export interface BlockExample { file: string; index: number; count: number; block: unknown }
+/** A sample plan of the pack that has a block of the kind. */
+export interface BlockExample { file: string; data: Row }
 export interface BlockSource {
   schema: unknown;
   schemaSha256: string | null;
   table: Row;
   example: (kind: string) => BlockExample | null;
+  /** What the executor of this run declares of blocks, and whether the profile of this run turned them on. */
+  runtime?: { block_model: Row | null; enabled: boolean; found_times: boolean; allowed: readonly unknown[] } | null;
 }
 
 const CLOSED_FIELDS: Readonly<Record<string, string>> = {
@@ -549,6 +552,105 @@ function planOf(schema: unknown): { arms: Map<string, Row>; members: Map<string,
   return { arms: kinds, members, required: Array.isArray(required) ? required.filter((name): name is string => typeof name === 'string') : [] };
 }
 
+/** What the matching mode that a contract declares for an op says of the comparison: the pattern the program writes for it (blocks.ts escapedLiteral), or the text as it is. */
+const MATCHING: Readonly<Record<string, string>> = {
+  escaped_literal: 'the words are looked for as they stand, and a run of blanks matches any run of blanks',
+  literal: 'the text is looked for character for character',
+  exact_text: 'the whole output equals the text',
+};
+
+/** What the executor of this run can carry out of the closed values: the table of the pack lists what a plan may name, not what runs. */
+function executorLines(source: BlockSource, scope: string, properties: Row): string[] {
+  const runtime = source.runtime;
+  if (!runtime) return [];
+  const model = runtime.block_model, out: string[] = [];
+  if (!runtime.enabled || model === null) return ['# Executor of this run: declares no blocks, so a plan with blocks is not run; write steps and expects.'];
+  const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(isRecord) as Row[] : []);
+  const checks = blockChecks(model, runtime.found_times, runtime.allowed);
+  const said = (what: string, runs: string[], all: string[], named = runs): string => {
+    const not = all.filter((one) => !runs.includes(one));
+    return runs.length ? `# Executor of this run: ${what} runs for ${list(named)}${not.length ? `; not available: ${list(not)}. A plan that uses one of those is refused` : ''}.` : `# Executor of this run: ${scope} is not available. A plan that uses it is refused.`;
+  };
+  if ('assertions' in properties || scope === 'EXPECT_FROM') {
+    // The frozen schema of a run that an earlier version of the pack opened has no place for the range of a number.
+    const ranged = fieldPaths({ properties }).has('assertions.min'), runs = scope === 'EXPECT_FROM' ? checks.kept : checks.literal.filter((row) => ranged || !isNumberOp(row.op));
+    out.push(said(`op with a ${scope === 'EXPECT_FROM' ? 'captured value' : 'literal'}`, runs.map((row) => row.op), rows(source.table.assertion_ops).map((row) => String(row.op)), runs.map((row) => (isNumberOp(row.op) ? row.op : `${row.op} (${MATCHING[row.matching]})`))));
+  }
+  if (scope === 'CAPTURE_COMPARE') out.push(said('relation', checks.relations, source.table.relations));
+  if (scope === 'SELECT_CELL') {
+    const table = properties.table as { properties?: { format?: { enum?: string[] } } } | undefined, cut = Array.isArray(model.cell_table_formats) ? model.cell_table_formats : CELL_FORMATS_UNLISTED;
+    const not = (table?.properties?.format?.enum ?? []).filter((one) => !cut.includes(one));
+    out.push(`# Executor of this run: cell selection ${rows(model.cell_methods).length ? `runs with ${list(rows(model.cell_methods).map((row) => `${String(row.object)}.${String(row.method)}`))}` : 'is not available'}${not.length ? `; format ${list(not)} is not available` : ''}; a single cell as the input of a later command ${model.cell_inputs === true ? 'runs' : 'is not available'}.`);
+  }
+  if (scope === 'CAPTURE' && model.capture_registers !== true) out.push('# Executor of this run: captured values are not available.');
+  if (scope === 'RESTORE_FROM' && !(model.restore_registers === true && rows(model.restore_methods).length)) out.push('# Executor of this run: restoring a captured value is not available.');
+  return out;
+}
+
+const NOTED = NOTES.notes as Record<string, string>;
+/** What the program writes into a block, or takes from another field of the draft. */
+const FILLED_IN: ReadonlySet<string> = new Set(['id', 'output', 'expectation', 'criterion', 'quote']);
+/** A kind of block as a writer gives it. The frozen schema has the lowered one: with quote in place of locator, with the undo that the program writes, and with the copies it makes. */
+function draftArm(arm: Row): Row {
+  const out = structuredClone(arm) as Row, props = out.properties as Row, noted = (name: string, node: Row): Row => { const { description: _was, ...rest } = node, said = NOTED[name]; return said === undefined ? node : { ...rest, description: `${said}.` }; };
+  const gone = new Set(['cleanup', 'quote', 'expectation']);
+  const named = Object.entries(props).flatMap(([name, node]): Array<[string, Row]> => {
+    if (name === 'quote') return [['locator', noted('blocks[].locator', { type: 'object' })]];
+    if (gone.has(name)) return [];
+    if (name !== 'assertions') return [[name, noted(`blocks[].${name}`, node)]];
+    const items = node.items as Row, checks = Object.fromEntries([...Object.entries(items.properties as Row).filter(([field]) => !FILLED_IN.has(field)), ['rationale', { type: 'string' }], ['locator', { type: 'object' }]].map(([field, one]) => [field, noted(`blocks[].assertions[].${String(field)}`, one as Row)]));
+    return [[name, { ...node, items: { ...items, required: ['literal'], properties: checks } }]];
+  });
+  out.properties = Object.fromEntries(named);
+  out.required = (Array.isArray(out.required) ? out.required as string[] : []).filter((name) => !gone.has(name));
+  return out;
+}
+/** An example of the pack, which is a lowered block, as a draft has it. */
+function draftBlock(block: unknown): unknown {
+  if (!isRecord(block)) return block;
+  const { cleanup: _undo, quote, expectation: _served, criterion: _copy, ...own } = block, locator = { atom_id: 'a2' };
+  return { ...own, ...(quote === undefined ? {} : { locator }), ...(Array.isArray(block.assertions) ? { assertions: block.assertions.map((one) => (isRecord(one) ? { ...Object.fromEntries(Object.entries(one).filter(([field]) => !FILLED_IN.has(field))), rationale: '<one Chinese sentence>', locator } : one)) } : {}) };
+}
+
+/**
+ * The sample plan around a block, which is a lowered one, as the draft that a writer hands in: without the undo that the program writes and the copies it makes. The case it is made up for has one action, a1, which the block
+ * does that a link names as the cause, or else the first one, and one expected result, a2: a draft in which no block names an action is sent back, and so is a check against a kept text without its criterion, the only one that
+ * the program does not write.
+ */
+function draftAround(data: Row): Row {
+  const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(isRecord) : []), context = isRecord(data.block_context) ? data.block_context : {}, links = rows(context.causal_links).map(({ quote: _words, ...link }) => ({ ...link, locator: { reference: '<tree: reference of the manual>' } }));
+  const given = rows(data.blocks).filter((block) => block.cleanup !== true), does = rows(context.causal_links)[0]?.from ?? given[0]?.id, kept = given.find((block) => block.kind === 'EXPECT_FROM' || block.kind === 'CAPTURE_COMPARE');
+  const blocks = given.map((block) => ({ ...(draftBlock(block) as Row), ...(block === kept ? { criterion: 'c1' } : {}), ...(block.id === does ? { author_step_refs: ['a1'] } : {}) }));
+  const criterion = kept && { id: 'c1', expectation: '<reference of the expected result>', locator: { atom_id: 'a2' }, kind: 'capture_relation', operator: 'abs_found', ...(kept.relation === undefined ? {} : { relation: kept.relation }), rationale: '<one Chinese sentence>' };
+  return { schema: 'plan-ir@1', item: '<id of the case>', handling: 'handled', text: '<one Chinese sentence>', blocks, ...(criterion ? { criteria: [criterion] } : {}), block_context: { ...context, causal_links: links } };
+}
+
+/** Of the field list of a draft (tools/plan-ir.md), the part on one field: at its top, or wherever a field of that name stands inside another one. */
+export function lookupField(query: string): string {
+  const typed = query.trim(), [head, ...sections] = planIrOutline(BASE_IR_SCHEMA, NOTES).split('\n## ');
+  const fields = new Map<string, string[]>(), inside: Array<{ name: string; path: string; lines: string[] }> = [], open: Array<{ depth: number; path: string; lines: string[] }> = [];
+  for (const line of head!.split('\n')) {
+    const [, indent = '', name] = /^( *)(\w+)\*?: /.exec(line) ?? [], depth = name === undefined ? line.search(/\S/) : indent.length;
+    if (depth < 0) continue;
+    while (open.length && open.at(-1)!.depth >= depth) open.pop();
+    for (const one of open) one.lines.push(line);
+    if (name === undefined) continue;
+    const path = [...open.slice(-1).map((one) => one.path), name].join('.'), lines = [line];
+    open.push({ depth, path, lines });
+    if (depth === 0) fields.set(name, lines); else inside.push({ name, path, lines });
+  }
+  for (const section of sections) fields.set(Object.entries(NOTES.titles).find(([, title]) => section.startsWith(`${title}\n`))?.[0] === 'hostFile' ? 'file' : 'locator', [`## ${section.trimEnd()}`]);
+  const withSections = (text: string): string => [text, ...sections.filter((section) => Object.values(NOTES.titles).some((title) => section.startsWith(`${title}\n`) && text.includes(`${title} (see section below)`))).map((section) => `## ${section.trimEnd()}`)].join('\n');
+  const found = fields.get(typed);
+  if (found !== undefined) return `# Field ${typed} of a draft (plan-ir@1); * = required.\n${withSections(found.join('\n'))}\n`;
+  // "assertions" and "responders" were asked for by their own names, and the answer that a draft has no such field at its top sent the asker on without saying where they stand.
+  // What the program writes itself is no place for a writer to look at.
+  const last = typed.split(/[.[\]]+/).filter(Boolean).at(-1), left = (path: string): boolean => NOTED[path.split('.')[0]!]?.startsWith('Leave it out') === true;
+  const deeper = inside.filter(({ name, path }) => name === last && !left(path) && (typed === last || path.endsWith(typed.replaceAll('[]', ''))));
+  if (deeper.length) return `# Field ${last} of a draft (plan-ir@1) stands in ${list([...new Set(deeper.map(({ path }) => path.slice(0, -last!.length - 1)))])}; * = required.\n${withSections(deeper.map(({ lines }) => lines.join('\n')).join('\n'))}\n`;
+  return `# A draft (plan-ir@1) has no field ${JSON.stringify(typed)}. At its top it has: ${list([...fields.keys()])}.\n`;
+}
+
 export function lookupBlock(source: BlockSource, query: string): string {
   const typed = query.trim();
   if (!KIND.test(typed)) throw new CallFailure('invalid_parameters', `--block expects a block kind or plan member name (letters, digits, underscores; got ${JSON.stringify(query)})`, "Use --block '<block kind>', e.g. --block 'CAPTURE_COMPARE' or --block 'block_context'");
@@ -587,10 +689,12 @@ export function lookupBlock(source: BlockSource, query: string): string {
   const out: string[] = [];
   let node: Row, scope: string;
   if (kind !== undefined) {
-    const row = declared(typed);
+    const row = declared(typed), does = (NOTES.kinds as Record<string, string>)[typed];
     out.push(`# Block kind ${typed}: present in ${where}; tables/blocks-format.json marks it ${row === undefined ? 'undeclared (status unknown)' : row.enabled === false ? 'disabled' : 'enabled'}.`);
-    if (row?.enabled === false) out.push(`# Disabled reason: ${String(row.missing)}; next: ${String(row.next_action)}.`, '# Using this kind yields unknown (not refusal) with named missing facts; use an enabled block kind to realize this expectation.');
-    node = kind;
+    if (does !== undefined) out.push(`# ${does}`);
+    if (row?.enabled === false) out.push(`# Disabled reason: ${String(row.english)}.`, '# Using this kind yields unknown (not refusal) with named missing facts; use an enabled block kind to realize this expectation.');
+    out.push('# Its fields in a draft (plan-ir@1):');
+    node = draftArm(kind);
     scope = typed;
   } else {
     node = member!;
@@ -628,14 +732,16 @@ export function lookupBlock(source: BlockSource, query: string): string {
     const values = table === undefined ? undefined : source.table[table];
     if (Array.isArray(values) && values.length > 0) closed.push(`${path}: ${list(values.map((value) => (isRecord(value) ? String(value.op) : String(value))))}`);
   }
+  if (kind === undefined && [...fieldPaths(node)].some((path) => /(?:^|\.)(?:quote|cleanup)$/.test(path))) out.push('# These are the fields after check-plan.ts has lowered a draft. A plan-ir@1 draft has locator in place of quote, ${addr:<key>} in place of an address, and no cleanup field: the program writes the undo of device commands.');
   if (closed.length > 0) out.push(`# Closed values from tables/blocks-format.json: ${closed.join('; ')}.`);
+  out.push(...executorLines(source, `${scope}`, properties));
   if (kind !== undefined) {
     const example = source.example(typed);
     if (example === null) out.push('# No synthetic example for this block kind in the pack.');
     else {
-      const line = JSON.stringify(example.block);
-      out.push(`# Example (synthetic sample ${example.file} block ${example.index}/${example.count}; objects, commands, and refs are synthetic—follow field structure only, don't copy values):`, clip(line, CONTRACT_BOUNDS.exampleChars));
-      if (line.length > CONTRACT_BOUNDS.exampleChars) cuts.note(`example: ${line.length} chars, showing ${CONTRACT_BOUNDS.exampleChars}`);
+      const text = planText(draftAround(example.data)).trimEnd();
+      out.push('# A whole draft with it, for the form alone; its objects, commands and references are made up:', clip(text, CONTRACT_BOUNDS.exampleChars));
+      if (text.length > CONTRACT_BOUNDS.exampleChars) cuts.note(`example: ${text.length} chars, showing ${CONTRACT_BOUNDS.exampleChars}`);
     }
   }
   out.push(...truncationLines(cuts));

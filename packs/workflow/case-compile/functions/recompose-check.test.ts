@@ -2,9 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import projectRecompose from '../recompose/functions/project.ts';
 import { fixture } from '../testing/recompose.ts';
+import { assertEnglish } from '../testing/english.ts';
 import { checkRecomposition } from './recompose-check.ts';
 import { reviewSubject } from './recompose-evidence.ts';
-const outcomes = (f: ReturnType<typeof fixture>) => checkRecomposition({ subject: f.subject });
+/** Every outcome that is no pass has two readers: the statement is Chinese, for the people on the Hub, and data.english says the same to the recomposer, whose self-check runs this function too. */
+const outcomes = (f: ReturnType<typeof fixture>) => {
+  const out = checkRecomposition({ subject: f.subject });
+  for (const row of out) if (row.verdict !== 'pass') { assert.match(row.statement, /[\u4e00-\u9fff]/); assertEnglish(row.data?.english, row.statement); }
+  return out;
+};
 const act0 = (f: any) => f.record.test_inputs.actions[0];
 const pre0 = (f: any) => f.record.preconditions[0];
 const atom0 = (f: any) => f.record.traceability.source_atoms[0];
@@ -108,6 +114,44 @@ for (const [name, mutate, code] of [
 ] as const)
   test('dedicated refusal ' + name, () => { const f = fixture(); mutate(f); assert.ok(outcomes(f).some(o => o.code === 'recompose.' + code), JSON.stringify(outcomes(f))); });
 
+test('a refusal tells the recomposer what is wrong with its record and which value it has there, not the rule as if the record kept it', () => {
+  const quote = '合成分区 area-a，身份 role-a', shown = JSON.stringify(quote), own = { segment: 'other', identity: 'other' };
+  const claiming = (change: object, more: (f: any) => void = () => undefined) => (f: any) => { f.subject.fields.path = ['合成', quote]; f.record.execution_context = { segment: 'area-a', identity: 'role-a', depth: 1, quote, ...change }; more(f); };
+  const parts = (...changes: object[]) => (f: any) => { f.subject.fields.path = ['合成', quote]; f.record.execution_parts = changes.map((change) => ({ atom_id: 'a1', segment: 'area-a', identity: 'role-a', depth: 1, quote, ...change })); };
+  const candidates = (...refs: string[]) => (f: any) => { Object.assign(pre0(f), { status: 'unmet', adjudication_state: 'conflict', source_refs: [], ...(refs.length ? { conflicts: refs } : {}) }); };
+  const cases: Array<[string, (f: any) => void, string]> = [
+    ['a quote of another level', claiming({ depth: 0 }), `execution_context: quote ${shown} is not the text of the path at depth 0, which is "合成"`],
+    ['a level the path does not have', claiming({ depth: 5 }), `execution_context: quote ${shown} is not the text of the path at depth 5, and the path has the levels 0 to 1`],
+    ['a segment that is not in the quote', claiming({ segment: 'area-b' }), `execution_context: segment "area-b" does not stand in quote ${shown}`],
+    ['an identity that is not in the quote', claiming({ identity: 'role-b' }), `execution_context: identity "role-b" does not stand in quote ${shown}, and no other place is quoted for it`],
+    ['an identity quoted from another level', claiming({ identity_depth: 0, identity_quote: quote }), `execution_context: identity_quote ${shown} is not the text of the path at identity_depth 0, which is "合成"`],
+    ['a scope the author declared', claiming({}, (f) => { f.subject.fields.execution_context = own; }), `execution_context stands beside the declaration of the test case, ${JSON.stringify(own)}, and cannot replace what the author declared`],
+    ['both forms of a scope', (f) => { parts({}, { segment: null })(f); claiming({})(f); }, 'execution_context and execution_parts are both given'],
+    ['a part for no action', parts({}, { atom_id: 'a2' }), 'atom_id of execution_parts[1] is "a2", which is no action of this case; its actions: a1'],
+    ['a part that is there twice', parts({}, {}), 'execution_parts[1] repeats the atom, the segment and the identity of an entry before it'],
+    ['a part that quotes nothing of the path', parts({ quote: 'nothing' }, { segment: null }), `execution_parts[0]: quote "nothing" is not the text of the path at depth 1, which is ${shown}`],
+    ['a part of a scope the author declared', (f) => { parts({}, { segment: null })(f); f.subject.fields.execution_context = own; }, 'execution_parts[0] stands beside the declaration of the test case'],
+    ['an action in other words', (f) => { act0(f).text = '别的原文'; }, 'test_inputs.actions does not repeat the actions of the author one by one: the entry of a1 has another text or reference'],
+    ['an action too many', (f) => { f.record.test_inputs.actions.push({ ...act0(f), atom_id: 'foreign' }); }, 'test_inputs.actions does not repeat the actions of the author one by one: the entries are for a1, foreign, and the actions are a1'],
+    ['an atom without coverage', (f) => { delete f.record.traceability.coverage.mapped.a2; }, 'traceability.coverage does not account for each atom of this case once: the atoms are a1, a2; author_atoms has a1, a2, mapped a1, unmapped none'],
+    ['an invented predecessor', (f) => { f.record.predecessor = 'run_invented'; }, 'predecessor is "run_invented", and this run follows no other'],
+    ['a missing predecessor', (f) => { f.subject.context.predecessor = 'run_before'; }, 'predecessor is missing, and the run that this one follows is run_before'],
+    ['a predecessor without this case', (f) => { f.subject.context.predecessor = f.record.predecessor = 'run_before'; }, 'the run that this one follows, run_before, has no accepted recomposition of this case'],
+    ['a row for no atom', (f) => { f.record.preconditions.push({ ...pre0(f), id: 'pre-foreign', atom_id: 'foreign' }); }, 'preconditions does not have one row for each atom of this case: its rows are for a1, a2, foreign, and the atoms are a1, a2'],
+    ['a conflict of two candidates', candidates('src:a', 'src:b'), 'a side of the conflict of the atom a1 is no governing source of this version: "src:a", "src:b"; a candidate makes no conflict'],
+    ['a conflict without sides', candidates(), 'the conflict of the atom a1 names no source, and a conflict has two sides'],
+    ['a candidate that signs', (f) => { f.record.traceability.candidates = [{ ref: 'src:x', found_by: 'search', signing_authority: true }]; }, 'signing_authority of the candidate "src:x" is true; allowed: false'],
+    ['a governing source nobody declared', (f) => { f.subject.authority_run = f.subject.authority_result = undefined; f.record.traceability.governing_sources[0].ref = 'src:x'; }, 'governing_sources names "src:x", and no declaration of normative sources is bound to this run'],
+    ['a method called missing', (f) => { f.record.expected_results.method.kind = 'missing'; f.record.open_issues = []; }, 'method.kind is "missing", and open_issues has no row that says what is missing'],
+    ['a complete record of another status', (f) => { f.record.status = 'inconc'; }, 'status is "inconc", although coverage, sources, texts, adapted inputs, expected results and postconditions are complete'],
+  ];
+  for (const [name, change, english] of cases) {
+    const f = fixture(); change(f);
+    const told = outcomes(f).map((row) => String(row.data?.english));
+    assert.ok(told.some((one) => one.startsWith(english)), `${name}: ${JSON.stringify(told, null, 1)}`);
+  }
+});
+
 test('two distinct synthetic beds cannot affect bytes or conclusions', async () => {
   const f = fixture(), before = JSON.stringify(f.record), a = checkRecomposition({ subject: { ...f.subject, bed: { name: 'bed-a' } } }), b = checkRecomposition({ subject: { ...f.subject, bed: { name: 'bed-b' } } });
   assert.deepEqual(a, b);
@@ -181,7 +225,7 @@ test('a concrete value needs actual scalar evidence and the product closed set, 
 test('an accepted judgment from another root is not rebound to current conditions', () => {
   const f = fixture();
   for (const item of (f.review.run.model.body as any).items) item.fields.scope.root = '0'.repeat(64);
-  assert.ok(outcomes(f).some(o => o.verdict === 'inconc' && o.missing.includes('裁定')));
+  assert.ok(outcomes(f).some(o => o.verdict === 'inconc' && o.missing.includes('复核')));
 });
 
 test('missing predecessor context and mismatching actual predecessor never synthesize history', () => {
@@ -258,7 +302,7 @@ test('conflict requires two genuinely different closed declarations and current 
   assert.ok(outcomes(a).some(o => o.verdict === 'fail' && o.statement.includes('完全相等')));
   const b = fixture('conflict');
   b.subject.review_run = { ...b.review.run, meta: null } as any;
-  assert.ok(outcomes(b).some(o => o.verdict === 'inconc' && o.missing.includes('独立裁定')));
+  assert.ok(outcomes(b).some(o => o.verdict === 'inconc' && o.missing.includes('独立复核')));
 });
 
 test("a user's ruling on an author step against the manual is carried by the fields a record already has, and waiting for one is an underdetermined atom", () => {
@@ -309,9 +353,9 @@ test('adapted catalog and syntax errors emit repairable recompose.command_syntax
     assert.ok(hit.statement.includes('第 1 条命令'), hit.statement);
     if (expectedKind === 'signature_mismatch') {
       if (expectedPiece === 'extra') {
-        assert.ok(hit.statement.includes('不接受多余参数'), JSON.stringify(hit));
+        assert.ok(hit.statement.includes('不接受多余参数') && hit.data?.english.includes('nothing more is taken there'), JSON.stringify(hit));
       } else {
-        assert.ok(hit.statement.includes('要求 int') && Array.isArray(hit.data?.expected_types) && hit.data.expected_types.some((t: string) => t.startsWith('int')), JSON.stringify(hit));
+        assert.ok(hit.statement.includes('要求 int') && /takes int\b/.test(hit.data?.english) && Array.isArray(hit.data?.expected_types) && hit.data.expected_types.some((t: string) => t.startsWith('int')), JSON.stringify(hit));
       }
     }
     if (expectedKind === 'template_placeholder') {
@@ -530,7 +574,7 @@ test('frozen lexer establishes a unique full command identity for both the autho
   assert.ok(outcomes(f).some(row => row.verdict === 'inconc' && row.pointer === pointer));
 });
 
-test('frozen lexer does not choose between distinct remaining complete signatures', () => {
+test('frozen lexer takes remaining complete signatures that read the command alike for one, and does not choose between others', () => {
   const { f, entry, original } = overloadedInterval();
   for (let i = 1; i < 6; i++) entry.signatures.push({
     ...structuredClone(original),
@@ -538,10 +582,33 @@ test('frozen lexer does not choose between distinct remaining complete signature
     reference: 'src:' + f.context.root + '/xml@1/x/integer-' + i + '/arguments',
   });
   Object.assign(f.subject.context, { command_policy: frozenLexerPolicy });
+  assert.deepEqual(outcomes(f).map(row => row.verdict), ['pass']);
+  const [name, seconds] = original.params;
+  entry.signatures.push({ ...structuredClone(original), id: 'later', reference: 'src:' + f.context.root + '/xml@1/x/later/arguments', params: [structuredClone(name), Object.assign(structuredClone(seconds), { name: 'retries', optional: true, default: '1' }), structuredClone(seconds)] });
   const result = outcomes(f);
   assert.ok(result.some(row => row.verdict === 'inconc' &&
     row.pointer === '/record/test_inputs/actions/0/adaptation/commands/0'));
   assert.ok(!result.some(row => row.verdict === 'pass'));
+});
+
+test('a remark of the author behind a command stops only a step that is not adapted, and what an adaptation sends is checked as before', () => {
+  const remarked = (command?: string) => {
+    const f = fixture(), { traceability, preconditions, test_inputs } = f.record, text = 'widget pool add Remark!';
+    const atom = { ...f.entry.atoms[0]!, id: 'a3', text, content: text, selector: 'n/remarked', node_id: 'remarked', reference: f.subject.fields.source_ref + '/kityminder@1/n/remarked', end: text.length };
+    f.subject.fields.atoms.push(atom);
+    traceability.source_atoms.push({ id: atom.id, kind: atom.kind, text, quote_ref: atom.reference, span: [0, atom.end] });
+    traceability.coverage.author_atoms.push(atom.id);
+    traceability.coverage.mapped[atom.id] = ['e1'];
+    preconditions.push({ ...preconditions[0], id: 'pre-a3', atom_id: atom.id, adjudicated_by: null, source_refs: [atom.reference] });
+    test_inputs.actions.push({ atom_id: atom.id, text, quote_ref: atom.reference, parameter_bindings: [], ...(command === undefined ? {} : { adaptation: { ...structuredClone(act0(f).adaptation), commands: [command], adapted_text: command, source_of_value: atom.reference } }) });
+    Object.assign(f.subject.context, { command_policy: { ...frozenLexerPolicy, lexer: { ...frozenLexerPolicy.lexer, unquoted_native_patterns: { 'synthetic-string': { global: '^[a-z0-9]+$', segment: '^[a-z0-9]+$' } } } } });
+    return outcomes(f);
+  };
+  assert.deepEqual(remarked('widget pool add pool1').map((row) => row.verdict), ['pass'], JSON.stringify(remarked('widget pool add pool1')));
+  const verbatim = remarked();
+  assert.ok(verbatim.some((row) => row.verdict === 'inconc' && String(row.data?.english).includes('Remark!')), JSON.stringify(verbatim));
+  const kept = remarked('widget pool add Remark!');
+  assert.ok(kept.some((row) => row.verdict !== 'pass' && row.pointer === '/record/test_inputs/actions/1/adaptation/commands/0'), JSON.stringify(kept));
 });
 
 test('the actual lexer refuses a disallowed argument quote and cannot silently fall back on a malformed frozen policy', () => {

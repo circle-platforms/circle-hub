@@ -6,8 +6,12 @@ import {admittedRecomposition, recompositionProblem} from './recomposition.ts';
 import {acceptsPack, envelope} from './recompose-evidence.ts';
 import RECOMPOSE_FORMAT from '../tables/recompose-format.json' with { type: 'json' };
 import { isRecord, refusal, type PackWarning } from './text.ts';
+import { packed } from './packed.ts';
+import { frozenWorkbook } from './workbook.ts';
 import { parseRuntimeContract } from './runtime-contract.ts';
 import { bookingProblem, parseProfile, templateProblem } from './profile.ts';
+import { executionCriteria } from './runner-version.ts';
+import { serviceFacts, withCaseAddresses } from './bed.ts';
 import { parseManifest } from './manifest.ts';
 import WORKBOOK_FORMAT from '../tables/workbook-format.json' with { type: 'json' };
 import DISPATCH from '../policies/dispatch.json' with { type: 'json' };
@@ -48,15 +52,15 @@ export function projectItems(input: unknown): unknown {
   if (subject.parser !== 'kityminder@1') return refusal('subject_not_mindmap', '用例文档不是 kityminder@1 解析的脑图', '绑定敏捷平台导出的 KityMinder 脑图');
   const contractSlot = slotOf(inputs, 'contract');
   if (contractSlot === undefined || contractSlot.model === null || contractSlot.model === undefined) {
-    return refusal('no_contract', '没有运行器原格式合约', '在 inputs.contract 绑定管理员发布的原格式合约命名文档', [], '/inputs/contract');
+    return refusal('no_contract', '没有执行器原格式规则', '在 inputs.contract 绑定管理员发布的执行器规则命名文档', [], '/inputs/contract');
   }
   const contractRead = parseRuntimeContract(contractSlot.model);
   if (!contractRead.ok) {
     const first = contractRead.problems[0];
     return refusal(
       'contract_invalid',
-      `运行器合约有 ${contractRead.problems.length} 个问题，整份拒绝`,
-      first === undefined ? '按合约的运行器原格式改正后重新发布' : `${first.pointer === '' ? '整份' : first.pointer}：${first.fix}`,
+      `执行器规则有 ${contractRead.problems.length} 个问题，整份拒绝`,
+      first === undefined ? '按执行器规则的原格式改正后重新发布' : `${first.pointer === '' ? '整份' : first.pointer}：${first.fix}`,
       problemWarnings('case-compile.contract_problem', contractRead.problems),
       '/inputs/contract',
     );
@@ -90,8 +94,7 @@ export function projectItems(input: unknown): unknown {
   const workbook = slotOf(inputs, 'workbook');
   if (workbook) {
     if (workbook.parser !== 'xlsx@1' || typeof workbook.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(workbook.sha256) || !readWorkbookModel(workbook.model)) return refusal('workbook_input', '工作簿不是完整的 xlsx@1 绑定原件', '用普通 upload_file（不标客户端捕获）上传原始 xlsx，在 inputs.workbook 填 {"reference":"<upload_file 返回的 src: 引用>"}，不上传自行转换的 JSON', [], '/inputs/workbook');
-    if (Buffer.byteLength(JSON.stringify(workbook.model), 'utf8') > WORKBOOK_FORMAT.max_model_bytes) return refusal('workbook_input', '工作簿模型超过核验预算', '减少用例内的非必要内容，或把脑图拆成几份分别上传、各开一次运行（也可填 autoid 一次编一条）后重新生成；不能截断模型或拆掉要执行的行', [], '/inputs/workbook');
-    if (typeof parameters.plan_run !== 'string' || !/^run_[a-z0-9]+$/.test(parameters.plan_run)) return refusal('workbook_context', '缺少已满足的计划运行号 parameters.plan_run', '在 parameters.plan_run 填已满足计划编写的运行号（如 run_…），并以同一运行号填顶层 predecessor；多于一个用例时同时在 inputs.plan_result 填 {"run":"<同一运行号>"}，再绑定 inputs.workbook 开新运行', [], '/parameters/plan_run');
+    if (typeof parameters.plan_run !== 'string' || !/^run_[a-z0-9]+$/.test(parameters.plan_run)) return refusal('workbook_context', '缺少已满足的脚本编写运行号 parameters.plan_run', '在 parameters.plan_run 填已满足的脚本编写运行号（如 run_…），并以同一运行号填顶层 predecessor；多于一个用例时同时在 inputs.plan_result 填 {"run":"<同一运行号>"}，再绑定 inputs.workbook 开新运行', [], '/parameters/plan_run');
   }
   const rule: CaseRule = parameters.case_rule === 'tagged' ? 'tagged' : 'marked';
   const whole = parameters.autoid === undefined, autoidShape = new RegExp(profileRead.profile.workbook.autoid_pattern, 'u');
@@ -145,17 +148,20 @@ export function projectItems(input: unknown): unknown {
   let totalBatches = 0;
   // A later model claim cannot change the membership of an already opened recomposition run.
   // Isolate unresolved choices only when this environment actually offers incompatible destinations.
-  const authorized = profileRead.profile.execution_contexts ?? [];
+  const bed = manifestRead.beds.find((one) => one.name === profileRead.profile.bed)!, authorized = profileRead.profile.execution_contexts ?? [], criteria = executionCriteria(profileRead.profile), services = serviceFacts(bed, profileRead.profile.responder_services);
   const alternatives = new Set(authorized.map(s => JSON.stringify([s.segment,s.identity])));
+  // The run of a whole compile has its cases in one batch, whatever their number and their identity: the client has seen that one workbook can hold them, and leaves the others out of the run (exclude).
+  const together = parameters.whole === true;
   const resources = new Set(profileRead.profile.certification?.methods.flatMap(m =>
     m.observations.map(rule => rule.resource ?? null)));
   const assigned = taken.map((c, index) => {
+    if (together) return totalBatches = 1;
     const scope = contextOf(c.node).execution_context;
     const identities = !scope ? [] : (Array.isArray(scope) ? scope : [scope]).map(x => JSON.stringify([x.segment,x.identity]));
     const separate = (!scope && alternatives.size > 1) || resources.size > 1;
     const key = separate ? String(index) : JSON.stringify([...new Set(identities)].sort());
     let group = buckets.get(key);
-    if (!group || group.size === DISPATCH.max_items) {
+    if (!group || group.size === DISPATCH.batch_items) {
       group = { batch: ++totalBatches, size: 0 };
       buckets.set(key,group);
     }
@@ -208,7 +214,7 @@ export function projectItems(input: unknown): unknown {
   const recompositionRun=slotOf(inputs,'recomposition_run'),recompositionResult=slotOf(inputs,'recomposition_result');
   const lateResult=recompositionResult?undefined:(Array.isArray(context.late_inputs)?context.late_inputs:[]).find((row:unknown):row is {slot:string;run:string}=>isRecord(row)&&row.slot==='recomposition_result'&&typeof row.run==='string');
   const recompositionRequested=!!recompositionRun||!!recompositionResult||!!lateResult||parameters.pipeline==='recomposed';
-  if (!recompositionRequested && selected.length > 1) return refusal('invalid_parameter', '整份脑图要先走重组：缺重组记录，写手拿不到改写后的步骤和缺口', '先用 recompose 工作流重组这份脑图，再绑定 recomposition_run 和 recomposition_result', [], '/parameters/pipeline');
+  if (!recompositionRequested && selected.length > 1) return refusal('invalid_parameter', '整份脑图要先走重组：缺重组记录，编写子代理拿不到改写后的步骤和缺口', '先用 recompose 工作流重组这份脑图，再绑定 recomposition_run 和 recomposition_result', [], '/parameters/pipeline');
   if ((parameters.pipeline === 'recomposed' || selected.length > 1) && (!recompositionRun || (!recompositionResult && !lateResult))) return refusal('invalid_parameter', '整份脑图编译或写了 recomposed，却没有绑定重组记录', '绑定 recomposition_run 和 recomposition_result；还没重组就先用 recompose 工作流', [], '/inputs');
   const recompRunEnv = recompositionRun ? envelope(recompositionRun, 'run') : null;
   if (
@@ -280,8 +286,8 @@ export function projectItems(input: unknown): unknown {
       ...(recompositionRequested ? {
         pipeline: 'recomposed',
         pipeline_note: lateResult
-          ? '本条重组记录由 Hub 每次检查时取；下载后读运行目录 records/ 下与本条同序号的文件，late.json 是全部条目的合集'
-          : '读本条 recomposition：record.expected_results 与 test_objective 是目标预期结果与验证方法，record.test_inputs.actions 含改写与 parameter_bindings，record.preconditions 与 record.open_issues 是要编写阶段补的缺口',
+          ? 'The Hub reads the recomposition record of this case at every check. In the downloaded run directory it is the file of the same number in records/; late.json holds the records of all cases'
+          : 'In recomposition of this case record.expected_results and test_objective are the expected results and the method, record.test_inputs.actions holds the adaptations and parameter_bindings, and record.preconditions and record.open_issues are the gaps left to the writing of the plan',
       } : {}),
       recomposition:proofOf(found.selector)??undefined,
       recomposition_problem:recompositionRequested&&!lateResult&&!proofOf(found.selector)?recompositionProblem(recompositionRun,recompositionResult,context,'src:'+sha256,found.selector??''):undefined,
@@ -291,6 +297,7 @@ export function projectItems(input: unknown): unknown {
       ...contextOf(found.node),
       title: found.title,
       path: found.path,
+      ...(found.branch_notes ? { branch_notes: found.branch_notes } : {}),
       tags: found.tags,
       priority: found.priority,
       autoid: found.autoid,
@@ -307,14 +314,14 @@ export function projectItems(input: unknown): unknown {
   const planResult = slotOf(inputs, 'plan_result');
   if (workbook && (planResult || items.length > 1)) {
     const accepted = planResult && isRecord(planResult.meta) && planResult.meta.kind === 'validation_result' && typeof planResult.meta.record === 'string' && planResult.external === null && isRecord(planResult.model) && planResult.model.kind === 'validation_result' && isRecord(planResult.model.body) ? planResult.model.body : null;
-    if (!accepted || accepted.schema !== 'validation@1' || accepted.acceptance !== 'accepted' || accepted.run !== parameters.plan_run || !isRecord(accepted.locks) || accepted.locks.pack !== WORKBOOK_FORMAT.generator || !isRecord(accepted.partitions) || !Array.isArray(accepted.partitions.accepted)) return refusal('workbook_context', '整份文档的工作簿要按计划运行受理的全部计划核验，缺可用的 inputs.plan_result', '在 inputs.plan_result 填 {"run":"<计划运行号>"}（与顶层 predecessor、parameters.plan_run 同一运行号，Hub 会换成它最近一次受理的结果），并以同版包的该计划运行为 predecessor 重开核验运行', [], '/inputs/plan_result');
+    if (!accepted || accepted.schema !== 'validation@1' || accepted.acceptance !== 'accepted' || accepted.run !== parameters.plan_run || !isRecord(accepted.locks) || accepted.locks.pack !== WORKBOOK_FORMAT.generator || !isRecord(accepted.partitions) || !Array.isArray(accepted.partitions.accepted)) return refusal('workbook_context', '整份文档的工作簿要按脚本编写运行受理的全部自动化用例检查，缺可用的 inputs.plan_result', '在 inputs.plan_result 填 {"run":"<脚本编写运行号>"}（与顶层 predecessor、parameters.plan_run 同一运行号，Hub 会换成它最近一次受理的结果），并以同版包的该脚本编写运行为 predecessor 重开脚本合并运行', [], '/inputs/plan_result');
     planSet = [];
     for (const item of items) {
       const delivered = (accepted.partitions.accepted as unknown[]).filter((row) => isRecord(row) && row.item === item.id);
       const requirement = (key: string) => { const row = delivered.length === 1 && isRecord(delivered[0]) && Array.isArray(delivered[0].requirements) ? (delivered[0].requirements as unknown[]).find((value) => isRecord(value) && value.requirement === key) : undefined; return isRecord(row) && row.status === 'satisfied' && Array.isArray(row.claims) ? row.claims.filter((claim: unknown) => isRecord(claim) && isRecord(claim.statement)) : []; };
       const plans = requirement('plan').filter((claim: any) => isRecord(claim.statement.data) && claim.statement.verdict === undefined);
       const catalogs = requirement('commands_known').filter((claim: any) => claim.statement.verdict === 'pass' && isRecord(claim.statement.data) && Object.hasOwn(claim.statement.data, 'command_catalog'));
-      if (plans.length !== 1 || catalogs.length !== 1) return refusal('workbook_context', `计划运行没有受理用例 ${item.fields.autoid} 的唯一计划和命令目录回执`, '先在计划运行里让每个用例的计划要求都满足并被受理，再在 inputs.plan_result 填 {"run":"<该运行号>"}', [], '/inputs/plan_result');
+      if (plans.length !== 1 || catalogs.length !== 1) return refusal('workbook_context', `脚本编写运行里，用例 ${item.fields.autoid} 没有唯一受理的自动化用例和命令目录回执`, '先在脚本编写运行里让每个用例的要求都满足并被受理，再在 inputs.plan_result 填 {"run":"<该运行号>"}', [], '/inputs/plan_result');
       const data = (catalogs[0] as any).statement.data;
       planSet.push({ item: item.id, fields: { ...verifiedContext(item.fields.execution_context, data.execution_context), autoid: item.fields.autoid, title: item.fields.title, path: item.fields.path, priority: item.fields.priority, steps: item.fields.steps.map((step: { text: string }) => ({ text: step.text })), source_atoms: item.fields.source_atoms, expected_nodes: item.fields.expected_nodes }, plan: (plans[0] as any).statement.data, command_catalog: data.command_catalog ?? null, ...(item.fields.command_identities !== undefined ? { command_identities: item.fields.command_identities } : {}) });
     }
@@ -322,7 +329,13 @@ export function projectItems(input: unknown): unknown {
       return refusal('workbook_context', `本次脚本合并运行选出 ${items.length} 条用例，所检查的脚本编写运行受理了 ${(accepted.partitions.accepted as unknown[]).length} 条，两次运行的 parameters.scope 或 parameters.exclude 不一致`, '脚本合并运行与脚本编写运行必须传入相同的 parameters.scope 和 parameters.exclude；若需更换范围，请重新用 start_run 开启新的脚本编写运行', [], excluded.size ? '/parameters' : '/parameters/scope');
     }
   }
-  const batchSize = DISPATCH.max_items;
+  // The workbook of several cases is judged here, once, against all their plans (functions/workbook.ts), and the check of each case takes the outcome from the run. One case alone can be handed in with a plan that the run does
+  // not know, so its check is given the workbook, packed: the Hub refuses an object of more than 8 MiB.
+  const criteriaReview = {result:slotOf(inputs,'criteria_review')??null,run:slotOf(inputs,'criteria_review_run')??null}, manifestSha256 = typeof inventorySlot.sha256 === 'string' ? inventorySlot.sha256 : '';
+  const judged = workbook && planSet !== null ? frozenWorkbook(workbook.model, planSet, { contract: contractRead.contract, profile: profileRead.profile, plan_run: String(parameters.plan_run), build: String(context.build), ...(together ? { whole: true as const } : {}) }, { bed_services: bed.services, manifest_sha256: manifestSha256, criteria_review: criteriaReview }) : null;
+  const contents = workbook && judged === null ? packed({ model: compactModel(readWorkbookModel(workbook.model)!) }) : null;
+  if (contents && contents.packed.length > WORKBOOK_FORMAT.max_contents_bytes) return refusal('workbook_input', `自动化用例 Excel 连同其中的自动化用例压缩后有 ${contents.packed.length} 字节，超过检查一条用例时能带的 ${WORKBOOK_FORMAT.max_contents_bytes} 字节`, '减少用例内的非必要内容，或把脑图拆成几份分别上传、各开一次运行（也可填 autoid 一次编一条）后重新生成；不能截断模型或拆掉要执行的行', [], '/inputs/workbook');
+  const batchSize = DISPATCH.batch_items;
   const batches = batchesMeta;
   const batchNote = batches.length > 1 ? `；自动分 ${batches.length} 批（每批最多 ${batchSize} 条）` : '';
   const scopeNote = frozenScope ? `（按创建运行 scope 纳入 ${items.length} 条${excluded.size ? `，scope 里另有 ${excluded.size} 条由 exclude 排除` : ''}，另有 ${outOfScopeCases.length} 条未纳入本次范围）` : '';
@@ -342,19 +355,20 @@ export function projectItems(input: unknown): unknown {
         kind: 'case-compile',
         projection_report: read.structure,
         recomposition_requested:recompositionRequested,
-        criteria_review:{result:slotOf(inputs,'criteria_review')??null,run:slotOf(inputs,'criteria_review_run')??null},
+        criteria_review:criteriaReview,
         ...(frozenScope ? { scope: { words: frozenScope.words, cases: frozenScope.cases, out_of_scope: outOfScopeCases } } : {}),
         contract: docRef(contractSlot, 'contract'),
         manifest: docRef(inventorySlot, 'inventory'),
         profile: docRef(profileSlot, 'profile'),
-        manifest_sha256: typeof inventorySlot.sha256 === 'string' ? inventorySlot.sha256 : '',
+        manifest_sha256: manifestSha256,
         bed: profileRead.profile.bed,
         ...(profileRead.profile.execution_contexts ? { execution_contexts: profileRead.profile.execution_contexts } : {}),
-        workbook: workbook ? { model: compactModel(readWorkbookModel(workbook.model)!), sha256: workbook.sha256, source: `src:${workbook.sha256}` } : null,
+        ...(criteria.length ? { execution_criteria: criteria } : {}),
+        ...(services.length ? { services } : {}),
+        workbook: workbook ? { ...(judged ?? { contents }), sha256: workbook.sha256, source: `src:${workbook.sha256}` } : null,
         generation: { plan_run: parameters.plan_run ?? null, build: context.build ?? null, generator: WORKBOOK_FORMAT.generator },
-        plan_set: planSet,
         batches,
-        leases: { now: typeof frozenLeases.now === 'string' ? frozenLeases.now : new Date(0).toISOString(), entries: Array.isArray(frozenLeases.entries) ? frozenLeases.entries : [] },
+        leases: { now: typeof frozenLeases.now === 'string' ? frozenLeases.now : new Date(0).toISOString(), entries: withCaseAddresses(Array.isArray(frozenLeases.entries) ? frozenLeases.entries : [], bed, profileRead.profile) },
         case_rule: rule,
         marked_only: read.marked_only,
         rule_summary: read.rule_summary,
