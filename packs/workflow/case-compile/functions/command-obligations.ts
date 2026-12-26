@@ -6,7 +6,7 @@ import {unreadReason} from './generated/skills/command-tools/command-check/unrea
 import {isRecord} from './text.ts';
 import {addressKey} from './manifest.ts';
 import {blockPointer} from './blocks.ts';
-import {readCommandPolicy,within,pathSegments,inverseLine,inverseLines,READ_LINES,signatureAccess,writesConfiguration,type CommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
+import {readCommandPolicy,within,pathSegments,inverseLine,inverseLines,READ_LINES,undoRules,signatureAccess,writesConfiguration,type CommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {identityOf} from './typed-contract.ts';
 import {commandTemplate,isCommandTemplate,resolvedKey,resolvedLine,type ResolvedCommand} from './cell-commands.ts';
 import {TEXT_PARAMETER_TYPES} from './generated/skills/command-tools/command-check/value-domain.ts';
@@ -261,7 +261,7 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
  // The rules by which the product declares a command as the undo of others, as no X is that of X. Of a pair that is declared both ways, the undo is the one with the longer name. Where nothing that the plan has set before is taken back
  // by such a command, it removes or stops what the plan did not make, and the environment lacks that after the case.
  const reverseOf=(rule:Rule,other:Rule)=>other.source_prefix===rule.inverse_prefix&&other.inverse_prefix===rule.source_prefix;
- const removals=policy.inverse_rules.filter(rule=>{const from=pathSegments(rule.source_prefix)!.length,to=pathSegments(rule.inverse_prefix)!.length;return to>1&&(to>from||!policy.inverse_rules.some(other=>reverseOf(rule,other)));});
+ const removals=undoRules(policy);
  const isRemoval=(identity:Pick<ResolvedCommand,'path'>)=>removals.some(rule=>within(identity.path,rule.inverse_prefix));
  // The names of what a removal removes: X for "no X", where the product has the one rule for all commands and its way back, and the name that a closer rule goes out from, as "sync to" for the "sync back" that undoes it.
  const removedName=(identity:ResolvedCommand)=>{const own=sourceRule(identity);return own&&removals.some(rule=>within(identity.path,rule.inverse_prefix)&&reverseOf(rule,own))?inversePath(identity,own):undefined;};
@@ -382,7 +382,7 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
    if(collect)for(const row of removed)if(row.proof.until===undefined&&row.proof.object===operation.object&&inverseProblem(operation,{...row.inverse,restore:undefined})===null)row.proof.until=ordinal(operation.pointer);
    let undone=-1;for(let k=live.length-1;k>=0;k--)if(live[k].object===operation.object&&inverseProblem(live[k],{...operation,restore:undefined})===null){undone=k;break;}
    if(undone>=0){
-    const object=objectOf(live[undone].identity!),about=(other:typeof main[number])=>object!==undefined&&sameSession(other,operation)&&objectOf(other.identity!)===object,maker=live.find(about),[configured]=live.splice(undone,1);
+    const object=objectOf(live[undone].identity!),about=(other:typeof main[number])=>object!==undefined&&!takenBack.has(other.pointer)&&sameSession(other,operation)&&objectOf(other.identity!)===object,maker=live.find(about),[configured]=live.splice(undone,1);
     // An undo that the product declares by the leading parameters alone names the thing and not one of the commands that made it, as "clear ssl host h" after "ssl host virtual h" and "ssl host virtual h v": it takes all of it back at once.
     if(sourceRule(configured.identity!)?.leading_parameters!==undefined&&!alternativeInverses(configured.identity!,undefined,configured.segmentScope).identities.length)for(let k=live.length-1;k>=0;k--)if(live[k].object===operation.object&&inverseProblem(live[k],{...operation,restore:undefined})===null)live.splice(k,1);
     // The first command of the plan about an object is the one that made it, as far as a program can tell. Where that one is taken back, what the plan has set on the object may go with it: no undo is asked for it then, and one that the plan
@@ -459,7 +459,7 @@ type Problem={pointer:string;message:string;english:string;verdict:Extract<Verdi
   type Written=typeof own[number];
   // The first command of the plan about an object made it, as far as a program can tell, unless it switches something or has no undo itself.
   const makerOf=(operation:typeof main[number])=>{
-   const object=objectOf(operation.identity!),maker=object===undefined?undefined:mine.findLast(other=>sameSession(other,operation)&&objectOf(other.identity!)===object);
+   const object=objectOf(operation.identity!),maker=object===undefined?undefined:mine.findLast(other=>!takenBack.has(other.pointer)&&sameSession(other,operation)&&objectOf(other.identity!)===object);
    return maker&&maker!==operation&&makes(maker,object)?maker:undefined;
   };
   // A later command of the plan that sets the same thing again: what stays in the end is that one.

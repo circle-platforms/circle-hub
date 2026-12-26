@@ -62,6 +62,12 @@ export function alternativeLines(policy:CommandPolicy|null,lines:readonly string
  }
  return [...asked];
 }
+type InverseRule=CommandPolicy['inverse_rules'][number];
+/** The rules by which the product declares a command as the undo of others, as "no X" is that of X. Of a pair that is declared both ways, the undo is the one with the longer name. */
+export const undoRules=(policy:CommandPolicy):InverseRule[]=>policy.inverse_rules.filter(rule=>{
+ const from=pathSegments(rule.source_prefix)!.length,to=pathSegments(rule.inverse_prefix)!.length;
+ return to>1&&(to>from||!policy.inverse_rules.some(other=>other.source_prefix===rule.inverse_prefix&&other.inverse_prefix===rule.source_prefix));
+});
 /** The most lines that the tree is asked for one plan: its lines and their undo commands together. */
 export const READ_LINES=128;
 /**
