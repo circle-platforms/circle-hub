@@ -77,13 +77,12 @@ test('no inverse is guessed for a missing signature, a non-unique arity or an ou
     doc.contract_sha256 = runtimeDigest(doc);
   });
   for (const context of [
-    env(policy, fixture([]), ambiguous), env(policy, restricted),
+    env({ ...policy, inverse_rules: [] }), env(policy, fixture([]), ambiguous), env(policy, restricted),
     { ...env(), catalog: undefined },
   ]) {
     const result = lowerPlanIrRecord({ ...ir, steps: [call(create)] }, context);
     assert.ok(!result.ok && result.problems.some(p => p.code === 'cleanup_inverse_unknown' && p.pointer === '/steps/0'));
   }
-  assert.deepEqual(lowered([create], env({ ...policy, inverse_rules: [] })).map(s => s.args[0]), [create], 'without a rule of the product nothing is added, and the check of the plan says that nothing undoes the command');
   assert.equal(lower([drop]).ok, false);
   assert.deepEqual(lowered([create], env(alternatives, fixture([]), ambiguous)).at(-1)!.args, [drop]);
 });

@@ -13,18 +13,16 @@ const withoutInverse=(lines:Parameters<typeof fixture>[0])=>{
  catalog.entries=catalog.entries.filter(entry=>entry.words[0]!=='no');return value;
 };
 
-// Such a command was refused, first whatever the plan had, then until the plan gave an undo of its own: the way the manual sets up a secure host could not be written, and nothing in the answer said how else.
-test('a command whose undo the locked tree lacks is not refused, and what is known of its undo is said: that nothing undoes it, or the one that the plan gives',()=>{
+// Such a command was refused whatever the plan had, with the advice to report the gap: the way the manual sets up a secure host could not be written at all.
+test('a command whose undo the locked tree lacks is refused until the plan gives one of its own, which is taken for the plan\'s and not for the product\'s',()=>{
  const line='demo pool add one 10',undo='demo poolish add one 1',given=(...lines:Parameters<typeof fixture>[0])=>editSubjectDoc(withoutInverse(lines).input,'contract',doc=>{doc.effects.effect_0.command_scope.push('/commands/demo/poolish');doc.contract_sha256=runtimeDigest(doc);});
- for(const [plan,row,said] of [
-  [given(line),{},'没有东西撤销它，它改动了什么，用例结束后就一直是改动后的样子'],
-  [given(line,cleanup(undo)),{undo,undo_pointer:'/steps/1/args/0'},`用自动化用例自己给出的“${undo}”撤销，程序没有检查它是否真的撤销了这条配置`],
- ] as const){
-  assert.ok(checkCommandsKnown(plan).every(value=>value.verdict==='pass'),JSON.stringify(checkCommandsKnown(plan)));
-  const [shape]=checkContractShape(plan);
-  assert.deepEqual((shape!.data as {undos_of_plan?:unknown}).undos_of_plan,[{pointer:'/steps/0/args/0',object:'widget-seat',line,...row}]);
-  assert.ok(shape!.statement.includes(`；产品没有给出 1 条配置命令的撤销命令${'undo' in row?'':'，其中 1 条没有东西撤销'}：widget-seat 的“${line}”${said}（`),shape!.statement);
- }
+ const rows=checkCommandsKnown(given(line)),row=rows.find(value=>value.statement.includes('/commands/no/demo/pool/add 不在锁定命令树里。')&&value.statement.includes('所以撤销命令要由自动化用例给出'));
+ assert.ok(row,JSON.stringify(rows));assert.equal(row.verdict,'fail','the plan can mend it');
+ const taken=given(line,cleanup(undo));
+ assert.ok(checkCommandsKnown(taken).every(value=>value.verdict==='pass'),JSON.stringify(checkCommandsKnown(taken)));
+ const [shape]=checkContractShape(taken);
+ assert.deepEqual((shape!.data as {undos_of_plan?:unknown}).undos_of_plan,[{pointer:'/steps/0/args/0',object:'widget-seat',line,undo,undo_pointer:'/steps/1/args/0'}]);
+ assert.ok(shape!.statement.includes(`；产品没有给出 1 条配置命令的撤销命令：widget-seat 的“${line}”用自动化用例自己给出的“${undo}”撤销，程序没有检查它是否真的撤销了这条配置（`),shape!.statement);
  // Where the product gives the undo, that one is asked for as before, and nothing of the kind is said.
  const [known]=checkContractShape(fixture([line,cleanup('no demo pool add one')]).input);
  assert.equal((known!.data as {undos_of_plan?:unknown}).undos_of_plan,undefined);assert.doesNotMatch(known!.statement,/产品没有给出/);
