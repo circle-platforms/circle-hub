@@ -68,6 +68,8 @@ export interface DispatchOptions {
   workflows: Pick<WorkflowStore, 'byDigest'>; close?: () => Promise<void>; now?: () => Date; sleep?: (ms: number) => Promise<void>;
   /** Test seam: called before a later round is opened. Production leaves it unset. */
   beforeRound?: (round: number) => Promise<void>;
+  /** Test seam: how long an unfinished report is asked for again. Production leaves it unset (REPORT_READ_WINDOW_MS). */
+  reportWindowMs?: number;
 }
 interface BookingDiagnosis {
   target:string;
@@ -303,20 +305,15 @@ export class DispatchService {
     if (this.journal.targets === Journal.prototype.targets) {
       const followed = await activeReservationCandidates(this.options.records.store, { openTries: 2, openWaitMs: 20 });
       if (followed !== null) {
-        if (followed.unreserved.length > 0) {
-          const unreservedSet = new Set(followed.unreserved);
-          const targetEvents = await this.journal.targets(keys);
-          const unreservedMatching = [
-            ...new Set(targetEvents.map((e) => String(e.body.detail.job)).filter((job) => unreservedSet.has(job))),
-          ].sort();
-          if (unreservedMatching.length > 0) {
-            const unreservedHistories = await this.journal.histories(unreservedMatching);
-            for (const job of unreservedMatching) {
-              const history = unreservedHistories.get(job) ?? [];
-              const reservation = history.find((e) => e.body.detail.phase === 'reservation');
-              const binding = reservation?.body.detail.binding as JobBinding | undefined;
-              if (!binding) throw new Error('作业缺少资源登记，请管理员恢复作业登记后核验');
-            }
+        // The index says whether a job without a reservation touches one of the keys. Reading the events under the keys for it
+        // took 11 seconds of the main thread per call on a Hub where every read of a device is such a job (2026-12-23).
+        const indexed = new Set(keys.map((key) => sha256Hex(key)));
+        const unreserved = followed.unreserved.filter(({ resources }) => resources.some((resource) => indexed.has(resource))).map(({ job }) => job).sort();
+        if (unreserved.length > 0) {
+          const histories = await this.journal.histories(unreserved);
+          for (const job of unreserved) {
+            const reservation = (histories.get(job) ?? []).find((e) => e.body.detail.phase === 'reservation');
+            if (!reservation?.body.detail.binding) throw new Error('作业缺少资源登记，请管理员恢复作业登记后核验');
           }
         }
         const candidateJobs = followed.active
@@ -1432,27 +1429,30 @@ export class DispatchService {
     });
   }
   private async latestDispatchedOwner(binding: JobBinding): Promise<string | null> {
-    const queries = [
-      this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.executor', values: [binding.executor] }),
-      ...(binding.resources.length
-        ? [this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.resource', values: binding.resources.map((r) => sha256Hex(r)) })]
-        : []),
-    ];
-    const seen = new Set<string>();
-    const intents: Event[] = [];
-    for (const rows of await Promise.all(queries)) {
-      for (const record of rows) {
-        if (seen.has(record.digest)) continue;
-        seen.add(record.digest);
-        if (record.body.detail.phase === 'intent' && record.body.detail.job !== binding.job) intents.push(record);
+    const resources = binding.resources.map((r) => sha256Hex(r));
+    // The resources first: they are under dispatches only, while each device read adds events under the executor.
+    let latest = await this.journal.newest('intent', [...resources.map((value) => ({ key: 'dispatch.resource', value })), { key: 'dispatch.executor', value: binding.executor }]);
+    if (latest === undefined || latest?.body.detail.job === binding.job) {
+      const queries = [
+        this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.executor', values: [binding.executor] }),
+        ...(resources.length ? [this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.resource', values: resources })] : []),
+      ];
+      const seen = new Set<string>();
+      const intents: Event[] = [];
+      for (const rows of await Promise.all(queries)) {
+        for (const record of rows) {
+          if (seen.has(record.digest)) continue;
+          seen.add(record.digest);
+          if (record.body.detail.phase === 'intent' && record.body.detail.job !== binding.job) intents.push(record);
+        }
       }
+      intents.sort((a, b) =>
+        Date.parse(a.created_at) - Date.parse(b.created_at)
+        || (a.body.detail.sequence_scope === b.body.detail.sequence_scope ? Number(a.body.detail.dispatch_sequence ?? 0) - Number(b.body.detail.dispatch_sequence ?? 0) : 0),
+      );
+      latest = intents.at(-1) ?? null;
     }
-    if (!intents.length) return null;
-    intents.sort((a, b) =>
-      Date.parse(a.created_at) - Date.parse(b.created_at)
-      || (a.body.detail.sequence_scope === b.body.detail.sequence_scope ? Number(a.body.detail.dispatch_sequence ?? 0) - Number(b.body.detail.dispatch_sequence ?? 0) : 0),
-    );
-    const latest = intents.at(-1)!;
+    if (latest === null) return null;
     if (typeof latest.body.detail.on_behalf_of === 'string') return latest.body.detail.on_behalf_of;
     try { return (await this.journal.binding(String(latest.body.detail.job))).user; } catch { return null; }
   }
@@ -1761,9 +1761,12 @@ export class DispatchService {
       }
       await this.sleep(d.poll_ms);
     }
-    const reportStart=performance.now(),reportDeadline=this.now().getTime()+REPORT_READ_WINDOW_MS;
-    const remaining=()=>REPORT_READ_WINDOW_MS-(performance.now()-reportStart);
-    let response=await this.retryRead(binding,client,'result',context,reportDeadline,remaining);
+    // The first read of a result waits as long as its call declares. The target puts the logs of all cases together before it answers, and for 72 cases in one workbook that took four minutes (2026-12-25).
+    // The window bounds how long a report that is not finished yet is asked for again.
+    const window=this.options.reportWindowMs??REPORT_READ_WINDOW_MS;
+    let response=await this.retryRead(binding,client,'result',context,Math.max(deadline,this.now().getTime()+window));
+    const reportStart=performance.now(),reportDeadline=this.now().getTime()+window;
+    const remaining=()=>window-(performance.now()-reportStart);
     let pending=false;
     for(let attempt=1;attempt<=REPORT_READ_ATTEMPTS;attempt++){
       // A wrong identity is never a missing report and must take the existing reconciliation exit.
@@ -1796,7 +1799,11 @@ export class DispatchService {
     const bed = options?.seal === false && !pending ? null : await this.finishBed(binding, d, client, context);
     await stopHeartbeat();
     if (!options?.execution && await this.effectivelyComplete(binding.job)) return this.status(by, binding.job);
-    const leaseInterrupted=options?.execution?(options.execution.lease_interrupted??false):(await this.journal.events(binding.job)).some(e=>e.body.detail.lease_interrupted===true);
+    // The lease has to hold while the run is on the devices. Once the target has reported the end, a read that fails gives the lease up as well (pendingRead), and neither that nor a refusal after it says anything of what ran.
+    // A refusal before it counts, also where it comes in after the end: the lease may have been lost while the run was still going.
+    const written=await this.journal.events(binding.job),phaseAfter=(phase:string,from:number)=>written.findIndex((e,index)=>index>from&&e.body.detail.phase===phase);
+    const ended=phaseAfter('terminal',written.findLastIndex(e=>e.body.detail.phase==='intent')),givenUp=ended<0?-1:phaseAfter('read_pending',ended);
+    const leaseInterrupted=options?.execution?(options.execution.lease_interrupted??false):written.slice(0,givenUp<0?undefined:givenUp).some(e=>e.body.detail.lease_interrupted===true);
     const contextsCertified = !!input.execution_contexts && await this.certified(binding,d,client,'execution_contexts');
     const certifiedRuntime = certifiedRuntimeOf(d);
     const ownershipCertified = await this.certified(binding,d,client,'result_ownership');

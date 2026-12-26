@@ -26,6 +26,16 @@ export class IncompleteReplyError extends Error {constructor(){super('目标回�
 export class ResponseStorageError extends Error {constructor(){super('目标原件未能保存；先修复本地存储后重读');}}
 export class RpcReplyError extends Error {constructor(){super('目标的完整回答不符合 RPC 协议；修正接口后重读原作业');}}
 export class CapabilityPolicyError extends Error { constructor(){super('密钥权限超出运行权限；换成仅运行权限的密钥后重跑，未调用任何工具');} }
+/** What a JSON string token says. The last one of a text can have no end, and is then read up to where the text was cut: `rest` is what is left of an escape there, at most five characters. */
+function stringToken(token: string, last: boolean): { text: string; rest: string | null } | null {
+  for (const rest of last ? [null, 0, 1, 2, 3, 4, 5] : [null]) {
+    try {
+      const text: unknown = JSON.parse(rest === null ? token : token.slice(0, token.length - rest) + '"');
+      if (typeof text === 'string') return { text, rest: rest === null ? null : token.slice(token.length - rest) };
+    } catch { /* not a string this way */ }
+  }
+  return null;
+}
 export class RpcClient {
   readonly definition: ExecutorDefinition;
   readonly #redactor:Redactor|undefined;
@@ -52,13 +62,12 @@ export class RpcClient {
     const scrub = (value: string, depth: number): string => {
       const first = direct(value);
       if (depth >= 8) return first;
-      return first.replace(/"(?:[^"\\]|\\.)*"/g, token => {
-        try {
-          const decoded: unknown = JSON.parse(token);
-          if (typeof decoded !== 'string') return token;
-          const cleaned = scrub(decoded, depth + 1);
-          return cleaned === decoded ? token : JSON.stringify(cleaned);
-        } catch { return token; }
+      // An answer that was cut has a string without an end. It is one match up to the end of the text: looked for again from every quotation mark inside it, an answer of 512 KB took 14 seconds, in which the Hub did nothing else.
+      return first.replace(/"(?:[^"\\]|\\.)*(?:"|\\?$)/gs, (token, at: number) => {
+        const read = stringToken(token, at + token.length === first.length);
+        if (read === null) return token;
+        const cleaned = scrub(read.text, depth + 1);
+        return cleaned === read.text ? token : JSON.stringify(cleaned).slice(0, read.rest === null ? undefined : -1) + (read.rest ?? '');
       });
     };
     const own=scrub(text,0);return this.#redactor?.maskText(own)??own;

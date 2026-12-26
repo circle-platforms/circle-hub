@@ -1,6 +1,6 @@
 import { sha256Hex, type ActionBody, type Principal } from '../records/api.ts';
 import { at, type ExecutorDefinition } from './definition.ts';
-import { eventOf, type JobBinding } from './journal.ts';
+import { eventOf, type Event, type JobBinding } from './journal.ts';
 import { RpcClient, ToolReplyError, object } from './transport.ts';
 import { parseReply, captureText, type BedRead, type BedReport, type Canonical } from './bed-state.ts';
 import type { DispatchService } from './service.ts';
@@ -96,10 +96,12 @@ export async function openBedHold(this: BedContext, bed: string): Promise<{ job:
   }
 
 export async function latestExecutorHold(this: BedContext, executor: string): Promise<{ job: string; bed: string; state: string } | null> {
-    const rows = await this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.executor', values: [executor] });
-    const holds = rows.filter(row => row.body.detail.phase === 'bed_hold' && typeof row.body.detail.bed === 'string' && typeof row.body.detail.job === 'string' && typeof row.body.detail.state === 'string');
-    holds.sort((left, right) => left.created_at < right.created_at ? -1 : left.created_at > right.created_at ? 1 : 0);
-    const last = holds.at(-1);
+    const isHold = (row: Event) => row.body.detail.phase === 'bed_hold' && typeof row.body.detail.bed === 'string' && typeof row.body.detail.job === 'string' && typeof row.body.detail.state === 'string';
+    let last = await this.journal.newest('bed_hold', [{ key: 'dispatch.executor', value: executor }]);
+    if (last === undefined || last && !isHold(last)) {
+      const rows = await this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.executor', values: [executor] });
+      last = rows.filter(isHold).sort((left, right) => left.created_at < right.created_at ? -1 : left.created_at > right.created_at ? 1 : 0).at(-1) ?? null;
+    }
     if (!last) return null;
     return { job: String(last.body.detail.job), bed: String(last.body.detail.bed), state: String(last.body.detail.state) };
   }
