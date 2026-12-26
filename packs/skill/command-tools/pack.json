@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/cmd-lookup.ts",
-      "sha256": "a6bd742eb66ef776617ad7bb56ab6cd72f677e52db7e0c8d45990b04a5d45d99",
-      "size": 75095
+      "sha256": "a306c75897fc2e582974b26b2c61e5c37feb633c7f71380dd079b843cfbd193e",
+      "size": 74969
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -73,8 +73,8 @@
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "b55bbad7a73d4ba6252c1ffb0636d97fa26ff0d27333ea4476541b5549692f6b",
-      "size": 100514
+      "sha256": "6ff9c824ab026bf4854c533dc85deffe6bcd08b5ff5f3fd82bfc3a218281751c",
+      "size": 100375
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",

@@ -154,16 +154,11 @@ function runnerCleanupText(contract: RuntimeContract, covered: readonly RunnerCo
   const beforeText = c.order?.before.length ? `；顺序约束：${c.order.before.map(([a, b]) => `“${a}”先于“${b}”`).join('、')}` : '';
   return `；其中 ${covered.length} 条配置命令由执行器自己清理，不要求逆命令（规则 ${c.source}@${c.sha256.slice(0, 12)}：自第 2 条用例开始前及整本关闭连接时，按清配对象（${c.objects.join('、')}）上发出的配置命令行逐条比前缀、第一条命中即用${tailText}${beforeText}；${pinned}）：${listed}${covered.length > 5 ? ` 等 ${covered.length} 条` : ''}`;
 }
-/** The commands that the product gives no undo for, each with what undoes it in the plan, or that nothing does. That an undo of the plan really undoes the command is not known here, and is not said to be. */
+/** The commands that the product gives no undo for, each with the one that the plan gives. That it really undoes the command is not known here, and is not said to be. */
 export function undosOfPlanText(rows: readonly UndoOfPlan[]): string {
   if (!rows.length) return '';
-  const how = ({ undo, object_of, in_partition }: UndoOfPlan): string => (in_partition ? '在执行器为这条用例建的分区里执行，随分区一起清掉'
-    : object_of !== undefined ? `没有单独撤销，它的第一个参数和“${object_of}”的相同；${undo === undefined ? '那条命令撤销以后' : `那条命令用“${undo}”撤销以后`}它是不是跟着没有了，程序没有检查`
-    : undo !== undefined ? `用自动化用例自己给出的“${undo}”撤销，程序没有检查它是否真的撤销了这条配置` : '没有东西撤销它，它改动了什么，用例结束后就一直是改动后的样子');
-  // What stays on the device stands first, each of it, then what a person can still check.
-  const rank = ({ undo, object_of, in_partition }: UndoOfPlan): number => (in_partition ? 3 : object_of !== undefined ? 1 : undo !== undefined ? 2 : 0);
-  const stays = rows.filter((row) => rank(row) === 0).length, shown = Math.max(5, stays), listed = [...rows].sort((a, b) => rank(a) - rank(b)).slice(0, shown).map((row) => `${row.object} 的“${row.line}”${how(row)}`).join('；');
-  return `；产品没有给出 ${rows.length} 条配置命令的撤销命令${stays ? `，其中 ${stays} 条没有东西撤销` : ''}：${listed}${rows.length > shown ? ` 等 ${rows.length} 条` : ''}`;
+  const listed = rows.slice(0, 5).map(({ object, line, undo }) => `${object} 的“${line}”用“${undo}”`).join('；');
+  return `；产品没有给出 ${rows.length} 条配置命令的撤销命令，用的是自动化用例自己给出的，程序没有检查它是否真的撤销了这条配置：${listed}${rows.length > 5 ? ` 等 ${rows.length} 条` : ''}`;
 }
 /** How device commands are authorised (decision 114): by the locked command tree except the declared destructive commands. */
 function destructiveText(contract: RuntimeContract): string {

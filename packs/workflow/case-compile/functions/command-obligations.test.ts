@@ -35,7 +35,7 @@ test('a cleanup that is missing, wrong or cannot be written is said to both read
  saidToBoth(gapsOf([POOL,cleanup('')],catalog,{steps:[{},{restore_for:1}]}),['缺同设备、逆序且绑定该配置的捕获恢复守卫']);
  saidToBoth(gapsOf(['demo both on enable'],catalogWith({'demo both':[[native('enum',['on','off']),native('enum',['enable','disable'])]]})),['声明的枚举互逆不能在同一签名中得到唯一完整身份；下一步由产品包作者修正互逆声明或命令树后重核']);
  saidToBoth(gapsOf(['demo feature on']),['配置命令 /commands/demo/feature 缺同设备、逆序的清理操作（声明的枚举互逆：demo feature off）']);
- const own=(path:string,why:string,name='',received='')=>`产品没有给出配置命令 ${path} 的撤销命令：${why}。自动化用例在它前面没有一条命令是这一行收回的，也没有一条建立了它所指的对象（导入这类不是命令行的调用，程序看不出设置了什么），所以撤销命令要由自动化用例给出：同一设备上、放在逆序位置的一条配置命令，锁定命令树能完整解析，${why.includes('写不成完整的命令')?`就是 ${why.split(' ')[1]}，参数写全，对象是这一行写到的，`:name&&`参数里有${name}，`}并且不是自动化用例里别的命令的撤销命令${received&&`；收到的是“${received}”`}`;
+ const own=(path:string,why:string,name='',received='')=>`产品没有给出配置命令 ${path} 的撤销命令：${why}。执行器的清理规则也没有写到它，所以撤销命令要由自动化用例给出：同一设备上、放在逆序位置的一条配置命令，锁定命令树能完整解析，${why.includes('写不成完整的命令')?`就是 ${why.split(' ')[1]}，参数写全，对象是这一行写到的，`:name&&`参数里有${name}，`}并且不是自动化用例里别的命令的撤销命令${received&&`；收到的是“${received}”`}`;
  saidToBoth(gapsOf(['demo lamp dim']),[own('/commands/demo/lamp/dim','产品没有为它声明唯一的撤销命令规则')]);
  saidToBoth(gapsOf(['demo lamp dim'],catalogWith({},{inverse_rules:[{source_prefix:'/commands/demo/lamp',inverse_prefix:'/commands/no/demo/lamp'}]})),[own('/commands/demo/lamp/dim','产品规则给出的撤销命令 /commands/no/demo/lamp/dim 不在锁定命令树里')]);
  saidToBoth(gapsOf([POOL]),['配置命令 /commands/demo/pool/add 缺同设备、逆序的清理操作 /commands/no/demo/pool/add（清理命令必须由锁定树完整解析）']);
@@ -56,24 +56,27 @@ test('a cleanup that is missing, wrong or cannot be written is said to both read
  saidToBoth(gapsOf([POOL,cleanup('no demo pool add 5')],catalogWith({'no demo pool add':[[native('int')]]})),[own('/commands/demo/pool/add','产品规则给出的撤销命令 /commands/no/demo/pool/add 用这条命令的参数写不成完整的命令','“a”','no demo pool add 5')]);
 });
 
-test('a removal under another name takes back the earlier command on the same object that has all its words, and the rest goes with the object',()=>{
+test('a removal under another name takes back the earlier command on the same object that has all its words, and what else is set on the object has an undo of its own',()=>{
  const both={inverse_alternatives:[['on','off']],inverse_rules:[{source_prefix:'/commands',inverse_prefix:'/commands/no'},{source_prefix:'/commands/no',inverse_prefix:'/commands'}]},one=[[native('string')]],two=[[native('string'),native('int')]];
  const raw=catalogWith({'demo box':one,'no demo box':one,'demo box colour':one,'demo key import':two,'demo key use':two,'no demo key':two,'demo note':one,'demo speed fast':[[]],'demo speed slow':[[]],'no demo speed':[[]],'demo echo on':[[]],'demo echo off':[[]],'no demo echo':[[]]},both);
- const told=(...lines:Line[])=>{const undos:UndoOfPlan[]=[];assert.deepEqual(gapsOf(lines,raw,{undos}),[],lines.join(' | '));return undos.map(({line,undo,object_of})=>[line,undo??null,object_of??null]);};
- assert.deepEqual(told('demo key import a 1','demo key use a 1','no demo key a 1'),[['demo key import a 1','no demo key a 1',null],['demo key use a 1','no demo key a 1',null]]);
- assert.deepEqual(told('demo box a','demo key import a 1','demo key import a 2','no demo key a 2','demo box colour a',cleanup('no demo box a')),[['demo key import a 2','no demo key a 2',null],['demo box colour a',null,'demo box a'],['demo key import a 1',null,'demo box a']]);
- assert.deepEqual([told('demo speed fast','no demo speed'),told('demo echo off','no demo echo')],[[['demo speed fast','no demo speed',null]],[]],'without an object the words are all there is; and off has an undo of the product, which this plan does not need');
+ const told=(...lines:Line[])=>{const undos:UndoOfPlan[]=[];assert.deepEqual(gapsOf(lines,raw,{undos}),[],lines.join(' | '));return undos.map(({line,undo})=>[line,undo]);};
+ assert.deepEqual(told('demo key import a 1','demo key use a 1','no demo key a 1'),[['demo key import a 1','no demo key a 1'],['demo key use a 1','no demo key a 1']]);
+ // Whether the colour of the box and its other key go with the box, no program can say.
+ const onTheBox=['demo box a','demo key import a 1','demo key import a 2','no demo key a 2','demo box colour a'];
+ assert.deepEqual(gapsOf([...onTheBox,cleanup('no demo box a')],raw).map(gap=>/^the product gives no undo command for (\S+): .* No rule of the executor clears it either, so the plan has to give one: /.exec(gap.english)?.[1]),['/commands/demo/box/colour','/commands/demo/key/import']);
+ assert.deepEqual([told('demo speed fast','no demo speed'),told('demo echo off','no demo echo')],[[['demo speed fast','no demo speed']],[]],'without an object the words are all there is; and off has an undo of the product, which this plan does not need');
  for(const lines of [['no demo key a 1'],['demo note a','demo key import b 1','no demo key a 1'],['no demo key a 1','demo key import a 1'],['demo speed fast','no demo key a 1']])assert.match(gapsOf(lines,raw).map(gap=>gap.english).join(' | '),/(?:^| \| )the product gives no undo command for \/commands\/no\/demo\/key: /,lines.join(' | '));
 });
 
 test('a closer rule of the product gives a thing its undo: that one takes back all that made it, and nothing else that begins with the same word is one',()=>{
  const one=[[native('string')]],rules={inverse_rules:[{source_prefix:'/commands',inverse_prefix:'/commands/no'},{source_prefix:'/commands/no',inverse_prefix:'/commands'},{source_prefix:'/commands/demo/host/make',inverse_prefix:'/commands/wipe/demo/host',leading_parameters:1}]};
  const raw=catalogWith({'demo host make':[[native('string'),native('string')]],'no demo host make':[[native('string')],[native('string'),native('string')]],'wipe demo host':one,'wipe demo vlan':[[]],'demo host level':one,'demo vlan':[[native('int')]],'no demo vlan':[[native('int')]]},rules),make='demo host make h v',wipe=cleanup('wipe demo host h');
- for(const [line,path] of [['wipe demo vlan','/commands/wipe/demo/vlan'],['wipe demo host other','/commands/wipe/demo/host']] as const)assert.deepEqual(gapsOf([line],raw).map(gap=>/^the product gives no undo command for (\S+): .* So the plan has to give one: /.exec(gap.english)?.[1]),[path]);
+ for(const [line,path] of [['wipe demo vlan','/commands/wipe/demo/vlan'],['wipe demo host other','/commands/wipe/demo/host']] as const)assert.deepEqual(gapsOf([line],raw).map(gap=>/^the product gives no undo command for (\S+): .* so the plan has to give one: /i.exec(gap.english)?.[1]),[path]);
  for(const lines of [[make,'wipe demo host h'],[make,wipe]])assert.deepEqual(gapsOf(lines,raw),[]);
  // To take the plan's own host away by its general name owes no undo that would make it again, and the undo of the closer rule stays: it removes what may be left.
  for(const removal of ['no demo host make h','no demo host make h v']){
-  const undos:UndoOfPlan[]=[];assert.deepEqual([gapsOf([make,'demo host level h',removal,wipe],raw,{undos}),undos.map(({line,object_of})=>[line,object_of])],[[],[['demo host level h',make]]]);
+  assert.deepEqual(gapsOf([make,removal,wipe],raw),[]);
+  assert.deepEqual(gapsOf([make,'demo host level h',removal,wipe],raw).map(gap=>gap.english.startsWith('the product gives no undo command for /commands/demo/host/level: ')),[true],'what was set on the host is another matter');
   assert.deepEqual(gapsOf([make,removal],raw).map(gap=>gap.english.includes('/commands/wipe/demo/host')),[true],removal);
  }
  assert.ok(gapsOf([make,'no demo host make other',wipe],raw).length,'the host of another');
@@ -91,31 +94,32 @@ const mixed=()=>{
  const rules={lexer,inverse_alternatives:[['on','off']],inverse_rules:[{source_prefix:'/commands',inverse_prefix:'/commands/no'},{source_prefix:'/commands/no',inverse_prefix:'/commands'},{source_prefix:'/commands/demo/host/make',inverse_prefix:'/commands/wipe/demo/host',leading_parameters:1},{source_prefix:'/commands/demo/sync/to',inverse_prefix:'/commands/demo/sync/back',leading_parameters:1}]};
  const raw=catalogWith({'demo host make':[[s(),s()]],'wipe demo host':[[s()]],'demo auth key on':[[s()]],'demo auth key off':[[s()]],'demo import key':[[s(),s()]],'no demo key':[[s()]],'demo import cert':[[s()],[s(),n()]],'demo activate cert':[[s(),n()]],'no demo cert':[[s(),n()]],'demo role user':[[s(),s()]],'no demo role user':[[s(),s()]],
   'demo least':[[s(),n()]],'no demo least':[[s()]],'demo limit real':[[n(),s()]],'no demo limit real':[[s()]],'demo gate off':[[s()]],'demo gate on':[[s(),n()]],'demo clock off':[[]],'demo clock on':[[],[n()]],'demo proto':[[s(),s()]],'demo cipher':[[s(),s()]],'demo sync to':[[s()]],'demo sync more to':[[s()]],'demo sync back':[[s()]]},rules);
- return (lines:Line[])=>{const undos:UndoOfPlan[]=[],gaps=gapsOf(lines,raw,{undos}).map(gap=>gap.english);return {gaps,told:undos.map(({line,undo,object_of})=>[line,undo??null,object_of??null])};};
+ return (lines:Line[])=>{const undos:UndoOfPlan[]=[],gaps=gapsOf(lines,raw,{undos}).map(gap=>gap.english);return {gaps,told:undos.map(({line,undo})=>[line,undo])};};
 };
 test('a removal is taken for the undo of what it can have made, and for nothing else about the same name',()=>{
  const check=mixed(),missing=(path:string)=>new RegExp(`^the product gives no undo command for /commands/${path}: `);
  // A switch of a user is not what made the key of the user: it keeps its own undo.
  const keys=['demo auth key on u','demo import key u f','no demo key u'];
  assert.deepEqual(check(keys).gaps.map(gap=>gap.includes('"demo auth key off u"')),[true]);
- assert.deepEqual(check([...keys,cleanup('demo auth key off u')]),{gaps:[],told:[['demo import key u f','no demo key u',null]]});
+ assert.deepEqual(check([...keys,cleanup('demo auth key off u')]),{gaps:[],told:[['demo import key u f','no demo key u']]});
  // Another index is another thing. One that only the removal says is the default of the other.
  for(const [first,right] of [['demo import cert v 1',true],['demo import cert v',true],['demo import cert v 2',false]] as const){const {gaps}=check([first,'no demo cert v 1']);assert.deepEqual([gaps.length>0,gaps.some(gap=>missing('no/demo/cert').test(gap))],[!right,!right],first);}
- assert.deepEqual(check(['demo import cert v 1','demo activate cert v 1','no demo cert v 1']).told,[['demo import cert v 1','no demo cert v 1',null],['demo activate cert v 1','no demo cert v 1',null]]);
+ assert.deepEqual(check(['demo import cert v 1','demo activate cert v 1','no demo cert v 1']).told,[['demo import cert v 1','no demo cert v 1'],['demo activate cert v 1','no demo cert v 1']]);
  // What stands between a setting and its undo is no part of the setting: the user and the host are those of the environment.
  for(const [lines,path] of [[['demo role user u r','no demo key u','no demo role user u r'],'no/demo/key'],[['demo least v 1','no demo cert v 1','no demo least v'],'no/demo/cert']] as const)assert.deepEqual(check([...lines]).gaps.map(gap=>missing(path).test(gap)),[true],lines.join(' | '));
  // The host of the plan is another matter, whatever put the certificate on it.
- assert.deepEqual(check(['demo host make h v','no demo cert h 1',cleanup('wipe demo host h')]),{gaps:[],told:[['no demo cert h 1',null,'demo host make h v']]});
+ assert.deepEqual(check(['demo host make h v','no demo cert h 1',cleanup('wipe demo host h')]),{gaps:[],told:[]});
  // The declared undo of one command takes back another that has all the words of that one.
- assert.deepEqual(check(['demo sync more to a','demo sync back a']),{gaps:[],told:[['demo sync more to a','demo sync back a',null]]});
+ assert.deepEqual(check(['demo sync more to a','demo sync back a']),{gaps:[],told:[['demo sync more to a','demo sync back a']]});
  assert.equal(check(['demo sync back a']).gaps.length,1);
 });
 
 test('an undo by hand goes to the command that has to have one, and else to the one that is most like it',()=>{
  const check=mixed();
- // The setting stands on a host of the plan and needs none, and the removal of another host's certificate does.
- assert.deepEqual(check(['demo host make h v','no demo cert e 1','demo proto h e',cleanup('demo import cert e 1'),cleanup('wipe demo host h')]),{gaps:[],told:[['demo proto h e',null,'demo host make h v'],['no demo cert e 1','demo import cert e 1',null]]});
- assert.deepEqual(check(['demo host make h v','demo proto h a','demo cipher h b',cleanup('demo proto h c'),cleanup('wipe demo host h')]),{gaps:[],told:[['demo cipher h b',null,'demo host make h v'],['demo proto h a','demo proto h c',null]]});
+ // The plan made the host, so what it takes from it needs no undo, and the setting does; and of a setting that the plan sets again, the last one.
+ for(const lines of [['demo proto h a','no demo cert h 1'],['no demo cert h 1','demo proto h a']])assert.deepEqual(check(['demo host make h v',...lines,cleanup('demo proto h c'),cleanup('wipe demo host h')]),{gaps:[],told:[['demo proto h a','demo proto h c']]},lines.join(' | '));
+ assert.deepEqual(check(['demo proto e a','demo proto e b','demo cipher e x',cleanup('demo cipher e y'),cleanup('demo proto e z')]),{gaps:[],told:[['demo cipher e x','demo cipher e y'],['demo proto e b','demo proto e z']]});
+ assert.deepEqual(check(['demo proto e a','demo cipher e b',cleanup('demo proto e c')]).gaps.length,1,'one undo stands for one command');
 });
 
 test('an undo that the product names and that takes more or other arguments than the line is asked for, and is taken where the plan sends it whole',()=>{
@@ -132,19 +136,15 @@ test('an undo that the product names and that takes more or other arguments than
 test('an undo that belongs to a command of its own as well stands in the plan once for each',()=>{
  const rules={inverse_rules:[{source_prefix:'/commands/demo/sync/to',inverse_prefix:'/commands/demo/sync/back',leading_parameters:1}]},one=[[native('string')]],raw=catalogWith({'demo sync to':one,'demo sync more':one,'demo sync back':one},rules),back=cleanup('demo sync back a');
  const undos:UndoOfPlan[]=[];assert.deepEqual([gapsOf(['demo sync to a','demo sync more a',back,back],raw,{undos}),undos.map(({line,undo})=>[line,undo])],[[],[['demo sync more a','demo sync back a']]]);
- // With one alone, the second is about what the first one made, and goes with that.
- const alone:UndoOfPlan[]=[];assert.deepEqual([gapsOf(['demo sync to a','demo sync more a',back],raw,{undos:alone}),alone.map(({line,object_of})=>[line,object_of])],[[],[['demo sync more a','demo sync to a']]]);
+ assert.equal(gapsOf(['demo sync to a','demo sync more a',back],raw).length,1);
 });
 
-test('people read of each command without an undo of the product what is known of it, first of all that stay',()=>{
- const row=(line:string,more:Partial<UndoOfPlan>={}):UndoOfPlan=>({pointer:'/steps/0/args/0',object:'D',line,...more});
+test('people read of an undo that the plan gives itself that nobody has checked it',()=>{
+ const row=(line:string,undo:string):UndoOfPlan=>({pointer:'/steps/0/args/0',object:'D',line,undo,undo_pointer:'/steps/1/args/0'});
  assert.equal(undosOfPlanText([]),'');
- assert.equal(undosOfPlanText([row('p',{in_partition:true}),row('u',{undo:'v'}),row('o',{object_of:'m'}),row('b',{object_of:'m',undo:'w'}),row('s')]),'；产品没有给出 5 条配置命令的撤销命令，其中 1 条没有东西撤销：D 的“s”没有东西撤销它，它改动了什么，用例结束后就一直是改动后的样子；'
-  +'D 的“o”没有单独撤销，它的第一个参数和“m”的相同；那条命令撤销以后它是不是跟着没有了，程序没有检查；D 的“b”没有单独撤销，它的第一个参数和“m”的相同；那条命令用“w”撤销以后它是不是跟着没有了，程序没有检查；'
-  +'D 的“u”用自动化用例自己给出的“v”撤销，程序没有检查它是否真的撤销了这条配置；D 的“p”在执行器为这条用例建的分区里执行，随分区一起清掉');
- const many=undosOfPlanText([...Array.from({length:3},(_,n)=>row(`o${n}`,{object_of:'m'})),...Array.from({length:7},(_,n)=>row(`s${n}`))]);
- assert.deepEqual([many.includes('10 条配置命令的撤销命令，其中 7 条没有东西撤销'),(many.match(/没有东西撤销它/g)??[]).length,many.endsWith(' 等 10 条')],[true,7,true],many);
- assert.ok(!undosOfPlanText([row('u',{undo:'v'})]).includes('其中'));
+ assert.equal(undosOfPlanText([row('u','v')]),'；产品没有给出 1 条配置命令的撤销命令，用的是自动化用例自己给出的，程序没有检查它是否真的撤销了这条配置：D 的“u”用“v”');
+ const many=undosOfPlanText(Array.from({length:7},(_,n)=>row(`u${n}`,`v${n}`)));
+ assert.deepEqual([(many.match(/”用“/g)??[]).length,many.endsWith(' 等 7 条')],[5,true],many);
 });
 
 test('of a plan with very many commands it is said which undo was not looked up, and no undo is demanded that the tree does not have',()=>{

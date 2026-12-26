@@ -27,8 +27,7 @@ export interface HubCheckCoverage {
 }
 export interface BoundaryProblem { code?:string;pointer:string;message:string;english?:string;verdict?:Extract<Verdict,'fail'|'inconc'>;[key:string]:unknown }
 /** absent_only: the assertions of an observation that is checked for nothing but a text that is not there. They are taken, and said. */
-/** left_on_device: the commands of the plan that nothing undoes, neither the product nor the plan nor the end of a partition, and that are about no object which the plan makes and takes back. */
-export interface BoundaryResult { structure_ok:boolean;problems:BoundaryProblem[];coverage:HubCheckCoverage[];absent_only:string[];left_on_device:Array<Pick<UndoOfPlan,'pointer'|'object'|'line'>> }
+export interface BoundaryResult { structure_ok:boolean;problems:BoundaryProblem[];coverage:HubCheckCoverage[];absent_only:string[] }
 
 function selectionOf(check:typeof CHECKS.checks[number]):((input:unknown)=>unknown)|undefined{
  const select=(check as {catalog_select?:{module:string;export:string}}).catalog_select;
@@ -108,7 +107,7 @@ function quoteCheck(found:QuotePlaces,run:Record<string,unknown>,tree:LockedTree
 }
 
 export function planBoundary(input:{run:Record<string,unknown>;item:string;slots:unknown;catalog?:LockedTree;checks?:readonly string[];late?:RunLate|null;objects?:Readonly<Record<string,unknown>>;reader?:Reader}):BoundaryResult{
- const coverage:HubCheckCoverage[]=[],problems:BoundaryProblem[]=[],seen=new Set<string>(),absent=new Set<string>(),left:BoundaryResult['left_on_device']=[];
+ const coverage:HubCheckCoverage[]=[],problems:BoundaryProblem[]=[],seen=new Set<string>(),absent=new Set<string>();
  const add=(row:BoundaryProblem):void=>{const key=canonical(row);if(!seen.has(key)){seen.add(key);problems.push(row);}};
  const frozen=isRecord(input.run.slots)?input.run.slots.schema:undefined;
  const structure=slotRecordProblems(frozen,input.slots);
@@ -153,10 +152,9 @@ export function planBoundary(input:{run:Record<string,unknown>;item:string;slots
    coverage.push({check:check.id,requirements,ran:false,why:'Local execution error'});continue;
   }
   for(const {data} of outcomes)if(isRecord(data)&&Array.isArray(data.absent_only))for(const pointer of data.absent_only)absent.add(stripData(String(pointer)));
-  for(const {data} of outcomes)if(isRecord(data)&&Array.isArray(data.undos_of_plan))for(const {pointer,object,line,undo,object_of,in_partition} of data.undos_of_plan as UndoOfPlan[])if(undo===undefined&&object_of===undefined&&!in_partition)left.push({pointer:stripData(pointer),object,line});
   const rows=outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(outcome=>refusalsFor(input.reader??'model',outcome));
   for(const row of rows)add(row);
   coverage.push({check:check.id,requirements,ran:true,problems:rows.length});
  }
- return {structure_ok:structure.length===0,problems,coverage,absent_only:[...absent],left_on_device:left};
+ return {structure_ok:structure.length===0,problems,coverage,absent_only:[...absent]};
 }

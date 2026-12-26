@@ -22,7 +22,7 @@ test('a command whose undo the locked tree lacks is refused until the plan gives
  assert.ok(checkCommandsKnown(taken).every(value=>value.verdict==='pass'),JSON.stringify(checkCommandsKnown(taken)));
  const [shape]=checkContractShape(taken);
  assert.deepEqual((shape!.data as {undos_of_plan?:unknown}).undos_of_plan,[{pointer:'/steps/0/args/0',object:'widget-seat',line,undo,undo_pointer:'/steps/1/args/0'}]);
- assert.ok(shape!.statement.includes(`；产品没有给出 1 条配置命令的撤销命令：widget-seat 的“${line}”用自动化用例自己给出的“${undo}”撤销，程序没有检查它是否真的撤销了这条配置（`),shape!.statement);
+ assert.ok(shape!.statement.includes(`；产品没有给出 1 条配置命令的撤销命令，用的是自动化用例自己给出的，程序没有检查它是否真的撤销了这条配置：widget-seat 的“${line}”用“${undo}”`),shape!.statement);
  // Where the product gives the undo, that one is asked for as before, and nothing of the kind is said.
  const [known]=checkContractShape(fixture([line,cleanup('no demo pool add one')]).input);
  assert.equal((known!.data as {undos_of_plan?:unknown}).undos_of_plan,undefined);assert.doesNotMatch(known!.statement,/产品没有给出/);

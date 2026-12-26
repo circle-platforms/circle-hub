@@ -45,9 +45,9 @@ export interface PlanLoweringContext {
   /** Only live operations are returned, by original pointer. A null inverse is unresolved. */
   /**
    * Of each operation that needs one, its undo command: null where none may be sent. `unread` where the tree gives the line no one command: why, or null where the line
-   * matches none. `no_undo` where the line has no one undo command: why, and the first `forms` where the tree has more than one; `by_plan` where the product gives none: the plan can give one, and needs none. `cleared`: also of those that the executor clears by itself.
+   * matches none. `no_undo` where the line has no one undo command: why, and the first `forms` where the tree has more than one; `needs_none` where this plan needs none for it. `cleared`: also of those that the executor clears by itself.
    */
-  requiredInverses?: (operations: readonly CleanupSource[], cleared?: boolean) => ReadonlyMap<string, string | null | { unread: string | null } | { no_undo: string; forms: string[]; by_plan?: boolean }>;
+  requiredInverses?: (operations: readonly CleanupSource[], cleared?: boolean) => ReadonlyMap<string, string | null | { unread: string | null } | { no_undo: string; forms: string[]; needs_none?: boolean }>;
   /** `answers`: which of these calls, in the order they are sent, answer a question of the device and are no commands. `asks`: the prompt and the answer that the product declares for a command, where the method takes a prompt. The check of the lowered plan goes by the same rules. */
   dialogue?: { answers: (calls: readonly SentCall[]) => ReadonlySet<number>; asks: (object: string, method: string, line: string) => { prompt: Record<string, string>; answer: string } | undefined };
 }
@@ -986,8 +986,7 @@ export function lowerPlanIr(rawIr: unknown, ctx: PlanLoweringContext): { ok: tru
         if (!required.has(e.ptr)) continue;
         const undo = required.get(e.ptr)!;
         if (e.observed && typeof undo !== 'string') continue;
-        // Where the product gives none the plan can, and the check of the lowered plan says what nothing undoes.
-        if (isRecord(undo) && 'no_undo' in undo && undo.by_plan) continue;
+        if (isRecord(undo) && 'no_undo' in undo && undo.needs_none) continue;
         if (isRecord(undo) && 'no_undo' in undo) {
           problems.push({ code: 'cleanup_inverse_unknown', pointer: e.ptr, message: `${e.id} (${e.line}): ${undo.forms.length > 1
             ? `its undo command has more than one form in the locked tree, such as ${undo.forms.map((form) => JSON.stringify(form)).join(' and ')}, and the program does not choose. Write the one that undoes this line into manual_cleanup_blocks, with cleanup_mode "manual"`

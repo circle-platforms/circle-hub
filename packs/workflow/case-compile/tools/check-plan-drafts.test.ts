@@ -522,10 +522,12 @@ const owed = (w: ReturnType<typeof world>, plan: Record<string, unknown>) => w.c
 /** The plan is taken, here and at the Hub, or it is refused for these commands and for nothing else. */
 const isOwed = async (w: ReturnType<typeof world>, plan: Record<string, unknown>, lines: readonly string[], why?: string) => assert.deepEqual([owed(w, plan), refusals(w.check(plan)).length, lines.length ? [] : await w.hub(plan)], [[...lines].sort(), lines.length, []], why);
 
-test('a command that the product gives no undo for is taken with the undo that the plan gives or with the object that is cleared, and is refused with neither', async (t) => {
+test('a command that the product gives no undo for is taken with a rule of the executor that covers it or with the undo that the plan gives, and is refused with neither', async (t) => {
   const w = askingWorld(), all = ['demo host make h1 v1', 'demo tls level h1 v13', 'demo cert bind h1 1', 'demo host start h1'];
-  for (const plan of inBothForms(all)) { await isOwed(w, plan, []); assert.deepEqual(undone(w, plan).map(([line]) => line), ['demo host stop h1', 'demo host drop h1', 'YES'], 'what is set on a host goes with it'); }
-  for (const plan of inBothForms(['demo tls level h2 v13', ...all, 'demo timer 5'])) await isOwed(w, plan, ['demo tls level h2 v13', 'demo timer 5'], 'the plan did not make h2, and a timer is no object');
+  const cleared = askingWorld(['demo host make', 'demo tls', 'demo cert']);
+  for (const plan of inBothForms(all)) { await isOwed(cleared, plan, []); assert.deepEqual(undone(cleared, plan).map(([line]) => line), ['demo host stop h1'], 'the executor clears the host and what is set on it'); }
+  for (const world of [w, askingWorld(['demo host make'])]) for (const plan of inBothForms(all)) await isOwed(world, plan, ['demo tls level h1 v13', 'demo cert bind h1 1'], 'that a setting goes with its host is guaranteed by no rule');
+  for (const plan of inBothForms([...all, 'demo timer 5'])) await isOwed(cleared, plan, ['demo timer 5']);
   for (const plan of inBothForms(all, [2, 'demo tls level h1 v12'], [3, 'demo cert release h1 all'])) {
     assert.deepEqual([refusals(w.check(plan)), await w.hub(plan)], [[], []]);
     assert.deepEqual(undone(w, plan).map(([line]) => line), ['demo host stop h1', 'demo cert release h1 all', 'demo tls level h1 v12', 'demo host drop h1', 'YES'], 'what was set last is undone first, whoever gives the undo');
@@ -536,7 +538,7 @@ test('a command that the product gives no undo for is taken with the undo that t
   // An undo by hand that is none for the command is answered with what one has to be, and with what was received.
   for (const [line, undo, accepted] of [['demo cert bind h1 1', 'demo cert release h2 all', 'has "h1" among its arguments and is'], ['demo cert bind h1 1', 'demo cert bind h1 1', 'has "h1" among its arguments and is'], ['demo timer 5', 'demo cert release h2 all', 'has "5" among its arguments, or is this command with another value, and is']] as const) for (const plan of inBothForms(['demo pool add p1 5', line], [2, undo])) {
     const { problems } = w.check(plan);
-    assert.deepEqual(problems.map(({ message }) => message.includes(' So the plan has to give one: ') && message.includes(accepted) && message.endsWith(`is the undo of no other command of the plan. Received: ${JSON.stringify(undo)}`)), [true], `${undo}: ${JSON.stringify(problems)}`);
+    assert.deepEqual(problems.map(({ message }) => message.includes(' No rule of the executor clears it either, so the plan has to give one: ') && message.includes(accepted) && message.endsWith(`is the undo of no other command of the plan. Received: ${JSON.stringify(undo)}`)), [true], `${undo}: ${JSON.stringify(problems)}`);
     assert.deepEqual(await w.hub(plan), problems.map((row) => row.message), 'the Hub says the same');
   }
   // An undo by hand that the mode would leave out is told, whatever the mode is.
@@ -546,8 +548,8 @@ test('a command that the product gives no undo for is taken with the undo that t
   for (const plan of inBothForms(['demo cert bind h1 1'])) assert.ok(w.check({ ...plan, cleanup_mode: 'manual', manual_cleanup_blocks: [{ step_or_block_id: 'blocks' in plan ? 'b1' : 'step_1', call: { ...device, object: 'client', method: 'shell', args: ['demo cert release h1 all'] } }] }).problems.some(({ message }) => message.includes('the product gives no undo command for /commands/demo/cert/bind')), 'another host undoes nothing here');
   // The look-up says it of the same lines before a plan has them, and names no way to undo what no plan may have.
   const look = await looksUp(t, w), said = async (...lines: string[]) => [...(await look(commandLookup, ...lines.flatMap((line) => ['--check', line]))).matchAll(/ undo: (.*); refs: /g)].map((row) => row[1]!);
-  const answers = await said('demo tls level h1 v13', 'demo cert bind h1 1', 'demo timer 5', 'demo pool drop p1', 'no demo key k1 1'), none = /^the product gives none: its rule makes ".*", which the locked command tree does not read as a whole command; (.*) in manual_cleanup_blocks, with cleanup_mode "manual"(, unless the line .*)?$/;
-  assert.deepEqual(answers.map((answer) => none.exec(answer)?.slice(1)), [...Array.from({ length: 3 }, () => ['a plan has to give its own', ', unless the line is about an object that the plan makes and that is undone']), ['a plan has to give that command with all its arguments', undefined], ['a plan has to give its own', ', unless the line takes back what the plan has set before']]);
+  const answers = await said('demo tls level h1 v13', 'demo cert bind h1 1', 'demo timer 5', 'demo pool drop p1', 'no demo key k1 1'), none = /^the product gives none: its rule makes ".*", which the locked command tree does not read as a whole command; (.*) in manual_cleanup_blocks, with cleanup_mode "manual"(, unless the line takes back what the plan has set before)?$/;
+  assert.deepEqual(answers.map((answer) => none.exec(answer)?.slice(1)), [...Array.from({ length: 3 }, () => ['a plan has to give its own', undefined]), ['a plan has to give that command with all its arguments', undefined], ['a plan has to give its own', ', unless the line takes back what the plan has set before']]);
   assert.deepEqual(await said('demo host start h1', 'reboot'), ['demo host stop h1', 'none (the contract declares the command destructive: it is not sent, and a plan with it is refused)']);
   assert.match(await look(commandLookup, '--param', 'reboot'), /^# Undo: none; the contract declares the command destructive: it is not sent, and a plan with it is refused\.$/m);
 });
@@ -556,32 +558,31 @@ test('where the executor clears the object by itself, its undo by hand is sent w
   const w = askingWorld(['demo host make']), lines: Line[] = ['demo host make h1 v1', 'demo cert bind h1 1'], drop: Array<[number, Line]> = [[1, ['demo host drop h1', { prompt: 'sure:' }]], [1, 'YES']], sent = [['demo host drop h1', { prompt: 'sure:' }], ['YES', {}]];
   for (const plan of inBothForms(lines, [2, 'demo cert release h1 all'])) assert.deepEqual([refusals(w.check(plan)), undone(w, plan)], [[], [['demo cert release h1 all', {}]]]);
   for (const plan of inBothForms(lines, ...drop, [2, 'demo cert release h1 all'])) assert.deepEqual([refusals(w.check(plan)), undone(w, plan)], [[], [['demo cert release h1 all', {}], ...sent]]);
-  for (const plan of inBothForms(lines, ...drop.map(([, line]): [number, Line] => [2, line]))) assert.deepEqual([refusals(w.check(plan)), undone(w, plan)], [[], sent], 'it undoes the host, and what was set on the host goes with it');
+  for (const plan of inBothForms(lines, ...drop.map(([, line]): [number, Line] => [2, line]))) assert.deepEqual(w.check(plan).problems.map(({ message }) => /^the product gives no undo command for (\S+): .* Received: "demo host drop h1"$/.exec(message)?.[1]), ['/commands/demo/cert/bind'], 'it undoes the host, and is no undo of what was set on it');
   // One that undoes nothing is left out, and its answer with it.
   for (const plan of inBothForms(['demo pool add p1 5', 'demo show'], [2, ['demo host drop h1', { prompt: 'sure:' }]], [2, 'YES'])) assert.deepEqual([refusals(w.check(plan)), undone(w, plan)], [[], [['no demo pool add p1', {}]]]);
 });
 
-test('what the plan sets on an object that it makes goes with the object, and what it sets elsewhere is owed an undo', async () => {
+test('what the plan sets on an object is owed an undo, also where the plan makes the object and takes it back', async () => {
   const w = askingWorld(), drop: Line = ['demo host drop h1', { prompt: 'sure:' }];
-  for (const plan of [...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES']), ...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', 'demo host make h1 v2', drop, 'YES'])]) { await isOwed(w, plan, []); assert.equal(undone(w, plan).some(([line]) => String(line).startsWith('demo cert')), false); }
-  // Whether the setting is gone with the object is not known, so an undo that the writer gives is sent.
+  for (const plan of [...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES']), ...inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', 'demo host make h1 v2', drop, 'YES'])]) await isOwed(w, plan, ['demo cert bind h1 1'], 'whether the setting is gone with the object is not known');
   for (const plan of inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES'], [2, 'demo cert release h1 all'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan)], [[], [], [['demo cert release h1 all', {}]]]);
-  // Cleared and made again, the host is one of the plan as before, and what is set on it then goes with it too.
-  for (const plan of inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES', 'demo host make h1 v1', 'demo cert bind h1 2', 'demo tls level h1 v13'])) await isOwed(w, plan, []);
+  // Set again on the host that is made again, it is one setting, and the undo of the last one is that of both.
+  for (const plan of inBothForms(['demo host make h1 v1', 'demo cert bind h1 1', drop, 'YES', 'demo host make h1 v1', 'demo cert bind h1 2', 'demo tls level h1 v13'])) { await isOwed(askingWorld(['demo host make', 'demo tls', 'demo cert']), plan, []); await isOwed(w, plan, ['demo cert bind h1 2', 'demo tls level h1 v13']); }
   // A number is no object: a timer of 5 has nothing to do with a host of the name 5.
   for (const [byHand, lines] of [[[[2, 'demo timer 3']], []], [[], ['demo timer 5']]] as Array<[Array<[number, Line]>, string[]]>) for (const plan of inBothForms(['demo host make 5 v1', 'demo timer 5', ['demo host drop 5', { prompt: 'sure:' }], 'YES'], ...byHand)) { await isOwed(w, plan, lines); if (!lines.length) assert.deepEqual(undone(w, plan), [['demo timer 3', {}]]); }
   for (const [lines, stays, why] of [
-    [['demo host make h1 v1', 'demo host start h1', 'demo cert bind h1 1', 'demo host stop h1'], [], 'the undo at the end takes the host back'], [['demo host make h1 v1', 'demo cert bind h2 1', drop, 'YES'], ['demo cert bind h2 1'], 'it is about another one'],
-    [['demo cert bind h1 1', 'demo host make h1 v1', drop, 'YES'], ['demo cert bind h1 1'], 'it was set before the plan made this one'],
+    [['demo host make h1 v1', 'demo host start h1', 'demo cert bind h1 1', 'demo host stop h1'], ['demo cert bind h1 1'], 'the undo at the end is that of the host'], [['demo host make h1 v1', 'demo cert bind h2 1', drop, 'YES'], ['demo cert bind h2 1'], 'it is about another one'],
   ] as Array<[Line[], string[], string]>) for (const plan of inBothForms(lines)) await isOwed(w, plan, stays, why);
 });
 
 test('a removal has another name than the command that made the thing: it takes back what the plan made before, and what the plan did not make needs an undo by hand', async () => {
   const w = askingWorld(), drop: Line = ['demo host drop h1', { prompt: 'sure:' }];
-  for (const plan of [...inBothForms(['demo key import k1 1', 'no demo key k1 1']), ...inBothForms(['demo host make k1 v1', 'demo key import k1 1', 'demo key use k1 1', 'no demo key k1 1', 'demo key import k1 2'])]) await isOwed(w, plan, []);
+  for (const plan of inBothForms(['demo key import k1 1', 'no demo key k1 1'])) await isOwed(w, plan, []);
+  for (const plan of inBothForms(['demo host make k1 v1', 'demo key import k1 1', 'demo key use k1 1', 'no demo key k1 1', 'demo key import k1 2'])) { await isOwed(askingWorld(['demo host make', 'demo key']), plan, []); await isOwed(w, plan, ['demo key import k1 2']); }
   for (const [lines, owes] of [[['no demo key k1 1'], ['no demo key k1 1']], [['demo key import k2 1', 'no demo key k1 1'], ['demo key import k2 1', 'no demo key k1 1']], [['demo cert bind h1 1', drop, 'YES'], ['demo cert bind h1 1', 'demo host drop h1']]] as Array<[Line[], string[]]>) for (const plan of inBothForms(lines)) {
     await isOwed(w, plan, owes);
-    for (const { message } of w.check(plan).problems) assert.ok(message.includes('. The program finds no command of the plan before this line that it takes back, and none that made what it names; ') && message.includes(' So the plan has to give one: write'), message);
+    for (const { message } of w.check(plan).problems) assert.ok(message.includes(/\((?:no demo key|demo host drop)/.test(message) ? '. The program finds no command of the plan before this line that it takes back, and none that made what it names; ' : '. No rule of the executor clears it either, so ') && /[Ss]o the plan has to give one: write/.test(message), message);
   }
   for (const plan of inBothForms(['no demo key k1 1'], [1, 'demo key import k1 1'])) assert.deepEqual([refusals(w.check(plan)), await w.hub(plan), undone(w, plan)], [[], [], [['demo key import k1 1', {}]]]);
   for (const plan of inBothForms(['demo key import k1 1', 'no demo key k1 1', 'no demo key k1 1'])) assert.equal(refusals(w.check(plan)).length, 1, 'the second takes away what the plan did not make');
