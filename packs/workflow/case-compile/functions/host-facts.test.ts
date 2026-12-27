@@ -14,31 +14,41 @@ test('the packages that were put on every host stand once, and what one host has
 
 const read = (host: string, ports: number[], programs: string[], cut = false) => ({ host, text: [`# Read-only output of host ${host} for "uname" (read 2026-01-03T10:00:00.000Z). The host reports it itself${cut ? '. The output was too long and is cut' : ''}`, '# It shows the tools of the host.', 'Linux 5.4.0', 'State Recv-Q Send-Q Local Address:Port Peer Address:Port', ...ports.map((port) => `LISTEN 0 128 127.0.0.1:${port} *:*`), '192.0.2.0/24 dev eth0 proto kernel scope link', '/usr/bin:', ...programs].join('\n') });
 
+// A writer was told of the ports in use, and not that they were those of TCP: the server of his plan needed a port of UDP that another program had, and one that was free looked taken.
+test('the ports of UDP are told beside those of TCP, and where nobody has read them', () => {
+  const both = (host: string, rows: string[]) => ({ host, text: ['# Read-only output of host (read 2026-01-03T10:00:00.000Z).', '# It shows the tools of the host.', 'Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port', ...rows].join('\n') });
+  const lines = (environment: Array<{ host: string; text: string }>): string[] => hostFactLines({ python: [], environment }).filter((line) => line.includes(' ports '));
+  assert.deepEqual(lines([both('host1', ['udp UNCONN 0 0 *:69 *:*', 'udp UNCONN 0 0 192.0.2.53%lo:53 *:*', 'tcp LISTEN 0 128 *:443 *:*']), both('host2', ['udp UNCONN 0 0 [::]:69 [::]:*', 'tcp LISTEN 0 128 *:22 *:*'])]), [
+    '- TCP ports in use: host1 443; host2 22 (read 2026-01-03).', '- UDP ports in use: 69 on host1 and host2; host1 also 53 (read 2026-01-03).']);
+  assert.deepEqual(lines([both('host1', ['tcp LISTEN 0 128 *:22 *:*'])]), ['- TCP ports in use: host1 22 (read 2026-01-03).', '- UDP ports in use: none (read 2026-01-03).']);
+  assert.deepEqual(lines([read('host1', [22], [])]), ['- TCP ports in use: host1 22 (read 2026-01-03).', '- The UDP ports of host1 were not read.'], 'a read of a pack before 3.55.0');
+});
+
 test('the ports that every host has in use stand once, and the others by host', () => {
   assert.deepEqual(hostFactLines({ python: [], environment: [read('host1', [80, 22, 8001, 8002, 8003], []), read('host2', [22], []), read('host3', [22, 443], [])] }), [
-    '- Ports in use: 22 on host1, host2 and host3; host1 also 80, 8001-8003; host3 also 443 (read 2026-01-03).',
+    '- TCP ports in use: 22 on host1, host2 and host3; host1 also 80, 8001-8003; host3 also 443 (read 2026-01-03).', '- The UDP ports of host1, host2 and host3 were not read.',
     '- In host-reads (read 2026-01-03), host-<host>.txt has the routes of a host and each program without a dot or a dash in its name.']);
-  assert.equal(hostFactLines({ python: [], environment: [read('host1', [22, 80], [])] })[0], '- Ports in use: host1 22, 80 (read 2026-01-03).');
+  assert.equal(hostFactLines({ python: [], environment: [read('host1', [22, 80], [])] })[0], '- TCP ports in use: host1 22, 80 (read 2026-01-03).');
 });
 
 // "22, 53, 80 on each of them" stood behind the names of eight hosts of which three had been read.
 test('no port is said of a host that was not read: the hosts of the common ports are named unless they are those of the line above', () => {
-  const python3 = ['host1', 'host2', 'host3'].map((host) => python(host, '3.8', [])), ports = (hosts: string[]): string => hostFactLines({ python: python3, environment: hosts.map((host) => read(host, [22], [])) }).find((line) => line.startsWith('- Ports'))!;
-  assert.equal(ports(['host1', 'host2', 'host3']), '- Ports in use: 22 on each of them (read 2026-01-03).');
-  assert.equal(ports(['host1', 'host3']), '- Ports in use: 22 on host1 and host3 (read 2026-01-03).');
-  assert.equal(hostFactLines({ python: python3, environment: [read('host1', [22], []), read('host2', [22], []), read('host3', [], [])] })[1], '- Ports in use: 22 on host1 and host2 (read 2026-01-03).', 'nor of one that has none');
+  const python3 = ['host1', 'host2', 'host3'].map((host) => python(host, '3.8', [])), ports = (hosts: string[]): string => hostFactLines({ python: python3, environment: hosts.map((host) => read(host, [22], [])) }).find((line) => line.startsWith('- TCP ports'))!;
+  assert.equal(ports(['host1', 'host2', 'host3']), '- TCP ports in use: 22 on each of them (read 2026-01-03).');
+  assert.equal(ports(['host1', 'host3']), '- TCP ports in use: 22 on host1 and host3 (read 2026-01-03).');
+  assert.equal(hostFactLines({ python: python3, environment: [read('host1', [22], []), read('host2', [22], []), read('host3', [], [])] })[1], '- TCP ports in use: 22 on host1 and host2 (read 2026-01-03).', 'nor of one that has none');
 });
 
 test('until a host is read anew, the read of a pack before 3.43 tells its ports and the tools that it found there', () => {
   const python3 = ['host1', 'host2', 'host3'].map((host) => python(host, '3.8', [])), before = (host: string) => ({ host, text: `# 主机 ${host} 的只读输出（2026-01-02T10:00:00.000Z 读到）\nLinux 5.4.0\n/usr/bin/probe\nState   Recv-Q  Send-Q\nLISTEN   0        128      127.0.0.1:22   *:*` });
   assert.deepEqual(hostFactLines({ python: python3, environment: [], before: [before('host1'), before('host2')] }).slice(1), [
     '- probe is on host1 and host2.',
-    '- Ports in use: 22 on host1 and host2 (read 2026-01-02).',
+    '- TCP ports in use: 22 on host1 and host2 (read 2026-01-02).', '- The UDP ports of host1 and host2 were not read.',
     '- In host-reads (read 2026-01-01 to 2026-01-03), python-<host>.txt has the Python packages of the operating system of a host.',
     '- The ports, programs and routes of host3 were not read.',
     '- The routes and the other programs of host1 and host2 were not read.']);
-  const mixed = hostFactLines({ python: python3, environment: [read('host1', [22, 80], ['probe']), read('host3', [22], [])], before: [before('host2')], run: ['probe'] });
-  assert.deepEqual(mixed.slice(1, 3), ['- probe is on host2.', '- Ports in use: 22 on each of them; host1 also 80 (read 2026-01-02 to 2026-01-03).']);
+  const mixed = hostFactLines({ python: python3, environment: [read('host1', [22, 80], ['probe']), read('host3', [22], [])], before: [before('host2')], run: ['probe'] }).filter((line) => !line.startsWith('- The UDP'));
+  assert.deepEqual(mixed.slice(1, 3), ['- probe is on host2.', '- TCP ports in use: 22 on each of them; host1 also 80 (read 2026-01-02 to 2026-01-03).']);
   assert.ok(mixed[3]!.endsWith(' Some hosts lack a program that plans of this compile run: probe is on host1.'), mixed[3]);
   assert.deepEqual(mixed.slice(4), ['- The routes and the other programs of host2 were not read.']);
 });

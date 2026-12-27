@@ -1,0 +1,37 @@
+{
+  "id": "install_support",
+  "source": "author",
+  "check": "install",
+  "note": "合成正例：安装请求和预订都在",
+  "subject": {
+    "item": {
+      "id": "component",
+      "label": "执行器组件 demo-runtime 20300102-1",
+      "location": "src:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/json@1/p/beds/0",
+      "fields": {
+        "bed": "bed-a",
+        "name": "demo-runtime",
+        "release": "20300102-1",
+        "attempt": 1
+      }
+    },
+    "group": {
+      "kind": "component-install",
+      "bed": "bed-a",
+      "bed_pointer": "p/beds/0",
+      "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "request_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "item": "component",
+      "name": "demo-runtime",
+      "release": "20300102-1",
+      "attempt": 1
+    },
+    "predecessor": "run_synthetic_booking"
+  },
+  "expect": [
+    {
+      "verdict": "pass",
+      "item": "component"
+    }
+  ]
+}

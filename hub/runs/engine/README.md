@@ -804,7 +804,9 @@ a held source is tried once for each request, source and set of evidence it was 
 permits one more try), and the result and the proof of a dispatch job are written once for each state of the job (outcome,
 frozen, ended, result reference, disposition), never for each line its journal gains while it runs. A scheduled round leaves
 a job whose journal grew since its last visit to the observer that is writing it (`MaintenanceMemory.watching`), and takes it
-over once for each length the journal then stands at. A job shared with a plan run is resumed only by its
+over once for each length the journal then stands at. That observer may give up right after, and nothing names the run again:
+the next round visits it once more for that (`MaintenanceMemory.again`). A job at work whose target cannot be reached is not
+taken over by that: every round tries it again until the target answers, and logs it once for each length. A job shared with a plan run is resumed only by its
 verification run, so the two observers cannot keep waking each other by appending more journal entries. Both
 runs still project the job and track their own disposition requests. An expired run with no accepted submission gets
 one append-only Hub delivery containing every frozen item as not-covered/incomplete and a named disposition request.

@@ -597,7 +597,9 @@ test('the auditor of a plan reads in its task where a text the plan expects to b
     return t.calls.findLast((call) => call.tool === 'case-compile/task-brief.ts')!.args;
   };
   const first = await audited();
-  assert.deepEqual([flagOf(first, '--note'), flagOf(first, '--rules')], [`Of texts that the plan expects to be absent: ${seen}`, 'plan-run']);
+  assert.deepEqual([flagOf(first, '--note'), flagOf(first, '--rules'), first.includes('--device-reads')], [`Of texts that the plan expects to be absent: ${seen}`, 'plan-run', false]);
+  await mkdir('device-reads');
+  assert.equal(flagOf(await audited(), '--device-reads'), 'device-reads');
   found = undefined; turned = ["The plan has 198.51.100.0/24 in the place of the author's 192.0.2.0/24. The author's 192.0.2.9 lies inside 192.0.2.0/24, but 203.0.113.5, which stands in its place, lies outside 198.51.100.0/24."];
   assert.equal(flagOf(await audited(), '--note'), turned[0]);
   turned = undefined; again = ['The executor sends the command of block 3 again until one output has every text that has to be there.'];

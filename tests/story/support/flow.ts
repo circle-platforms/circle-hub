@@ -126,6 +126,8 @@ export interface FlowRun {
   roots?: { before: string; after: string };
   /** The knowledge roots the plans of this launch cited an entry of (a writer cites what the plan run it works in locked). */
   cited: string[];
+  /** What people read while the launch ran, line by line. */
+  said: string[];
 }
 
 /** `STORY_TIMINGS=<file>`: one JSON line per command of the flow (its label, its tool, its milliseconds) and one for the flow with the cases of each run, less those that failed, to see where a slow story spends its time. */
@@ -538,11 +540,11 @@ export async function runCompileFlow(bed: CompileBed, options: FlowOptions): Pro
     assert.ok(schedule() && schedule()!.scopes.length > 1, 'the legacy opener recorded multiple scopes');
   }
   const flowBegan = Date.now();
-  const totals: Record<string, number> = {};
+  const totals: Record<string, number> = {}, said: string[] = [];
   const phase = (title: string, options?: { total?: number }): void => { if (options?.total !== undefined) totals[stageOf(title)] = options.total; };
-  const result = (await body(guarded(agent), guarded(execute), args, () => undefined, phase)) as Record<string, unknown>;
+  const result = (await body(guarded(agent), guarded(execute), args, (line: unknown) => { said.push(typeof line === 'string' ? line : JSON.stringify(line)); }, phase)) as Record<string, unknown>;
   const runs = sent().map(({ ids }, at): DeviceRun => ({ ids, failed: ids.filter((id) => failsIn(id, sent().slice(0, at + 1).filter((one) => one.ids.includes(id)).length)) }));
   if (TIMINGS) appendFileSync(TIMINGS, JSON.stringify({ label: 'FLOW', ms: Date.now() - flowBegan, agents: agents.length, runs: runs.map((run) => run.ids.length + (run.failed.length ? '-' + run.failed.length : '')) }) + '\n');
   if (broken !== undefined) throw broken;
-  return { folder, booking, result, args, commands, mergeRefusals, agents, agentCalls, agentEnds, sent: sent(), schedule: schedule(), totals, submissions: runs.map((one) => one.ids.length), runs, failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited] };
+  return { folder, booking, result, args, commands, mergeRefusals, agents, agentCalls, agentEnds, sent: sent(), schedule: schedule(), totals, submissions: runs.map((one) => one.ids.length), runs, failed: [...failed], analysing: mostAnalysing, ...(roots === undefined ? {} : { roots }), cited: [...cited], said };
 }

@@ -68,7 +68,8 @@ const answersOf = async (c: Case): Promise<PlanFault[]> => { try { const value: 
 /** The answer on this plan of a case. Undefined where nobody has given one. */
 export const faultSaid = async (c: Case, work: string): Promise<PlanFault | undefined> => (await answersOf(c)).findLast((one) => one.work === digest(work));
 
-const strings = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(strings) : isRecord(value) ? Object.values(value).flatMap(strings) : []);
+/** Every text in a value. */
+export const strings = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(strings) : isRecord(value) ? Object.values(value).flatMap(strings) : []);
 /** A line as it stands in a plan or an output, without what the task shows before it: its number there, the name and the second of a step and its call, and the words around what a check looks for. */
 function bare(line: string): { text: string; check?: true } {
   const said = line.trim().replace(/^`+|`+$/g, '').replace(/^\d+\s*[|:\t]\s?/, '').replace(/^(?:step )?\S+\s+(?:\d+ s\s+)?(?=[A-Za-z][\w-]*\.\w+: )/, '').replace(/^[A-Za-z][\w-]*\.\w+: /, ''), check = /^(?:- )?(?:step \S+?,? )?(?:check )?(?:absence of )?("(?:[^"\\]|\\.)*")/.exec(said);

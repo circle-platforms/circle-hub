@@ -19,11 +19,13 @@ export const DeploymentSyncIntent = z.strictObject({ schema: z.literal(DEPLOYMEN
 export type DeploymentSyncIntent = z.infer<typeof DeploymentSyncIntent>;
 
 export const DeploymentVariable = VariableRecord;
+/** Largest named document that a definition carries: a kit in use (hub/server/kits.ts). `doc put` holds every other one to 2 MiB. */
+const MAX_DOCUMENT_BYTES = 9_900_000;
 export const DeploymentDocument = z.strictObject({
   name: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
   sha256: Sha256,
-  size: z.number().int().nonnegative().max(2 * 1024 * 1024),
-  bytesBase64: z.string().max(4 * Math.ceil(2 * 1024 * 1024 / 3)).regex(/^[A-Za-z0-9+/]*={0,2}$/).refine(value => value.length % 4 === 0, 'base64 length is divisible by four'),
+  size: z.number().int().nonnegative().max(MAX_DOCUMENT_BYTES),
+  bytesBase64: z.string().max(4 * Math.ceil(MAX_DOCUMENT_BYTES / 3)).regex(/^[A-Za-z0-9+/]*={0,2}$/).refine(value => value.length % 4 === 0, 'base64 length is divisible by four'),
   mediaType: z.string().min(1).max(200),
   fileName: z.string().min(1).max(300),
 });

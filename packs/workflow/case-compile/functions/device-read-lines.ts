@@ -3,12 +3,12 @@ import { dirname, relative, resolve } from 'node:path';
 export const READS_DIRECTORY = 'device-reads';
 export const HOST_READS_DIRECTORY = 'host-reads';
 /**
- * What the program reads of every test host for all writers: the system, the listening ports, without the padding of ss (1,965 characters instead of 7,993), the routes, and the names of its programs, each once. On most hosts
+ * What the program reads of every test host for all writers: the system, the ports in use of TCP and of UDP, without the padding of ss (1,965 characters instead of 7,993), the routes, and the names of its programs, each once. On most hosts
  * /bin and /sbin are links into /usr; on one of eight they are folders of their own, with ss and the like in them. Until 3.42 six names were asked for, two of them of one protocol, and a compile of another protocol was told
  * nothing of its own tools. The texts of a compile give no names instead: those of the authors of two mind maps named no program. Names with a dot or a dash, half of them and mostly of versions and tool chains, are left out,
  * because the Hub gives the first 16,000 characters of an answer.
  */
-export const HOST_LINE = 'uname -sr; ss -tlnp | tr -s " " ; ip route; ip -6 route; ls /usr/local/bin /usr/local/sbin /usr/bin /usr/sbin /bin /sbin | grep -v -E "[.-]" | sort -u';
+export const HOST_LINE = 'uname -sr; ss -tulnp | tr -s " " ; ip route; ip -6 route; ls /usr/local/bin /usr/local/sbin /usr/bin /usr/sbin /bin /sbin | grep -v -E "[.-]" | sort -u';
 /**
  * The Python of a host: what python3 is, and the packages beside the standard library that a script of a plan may import, one line of names with their
  * versions for each folder (77 packages in 1,336 characters on one host, where their paths take 4,388). Python can change a host and is not run: the link of
@@ -80,6 +80,25 @@ const OUT = 'while a batch of this compile is out for its test execution';
 function placeOf(files: readonly string[]): { directory: string; name: (file: string) => string } {
   const directories = [...new Set(files.map((file) => dirname(resolve(file))))], directory = directories.length === 1 ? directories[0]! : resolve('.');
   return { directory: relative(resolve('.'), directory) || '.', name: (file) => relative(directory, resolve(file)) };
+}
+
+/** The first line of a kept read of a device (tools/device-read.ts). */
+const READ_HEAD = /^# Output of device .+? for "(.+)"(?: \(read [^)]*\))?\. The device /;
+/** Of a longer output the beginning is given: the names of its columns stand there. Of 32 reads of one compile 26 had fewer characters. */
+const PRINTED_CHARS = 2_000;
+/**
+ * What was read of the device for the commands of a plan, by the program or by a writer, for its auditor, who reads no file but the brief: a plan that looked for the number in front of `RW Local` was sent back by two auditors in turn, who did not
+ * know which side of the row it stands on. A command of the plan can go on behind what was read, mostly with the name of an object; the longest one that was read counts.
+ */
+export function printedFor(texts: ReadonlySet<string>, files: ReadonlyArray<{ name: string; text: string }>): string[] {
+  const reads = new Map<string, string>();
+  for (const { name, text } of files) { const line = READ_HEAD.exec(text)?.[1]; if (line !== undefined && (!reads.has(line) || name === readFileName(line))) reads.set(line, text.trimEnd()); }
+  const lines = [...reads.keys()].sort((a, b) => b.length - a.length), wanted = new Set([...texts].flatMap((text) => lines.find((line) => text === line || text.startsWith(line + ' ')) ?? []));
+  return [...reads].filter(([line]) => wanted.has(line)).map(([, text]) => {
+    if (text.length <= PRINTED_CHARS) return text;
+    const kept = text.slice(0, text.lastIndexOf('\n', PRINTED_CHARS)), left = text.split('\n').length - kept.split('\n').length;
+    return `${kept}\n(${left} more ${left === 1 ? 'line' : 'lines'})`;
+  });
 }
 
 export function deviceReadNote(device: string, reads: ReadonlyArray<{ line: string; file: string; lines?: number }>, coming: ReadonlyArray<{ line: string; file: string }> = [], missed: readonly string[] = [], held: readonly string[] = []): string | undefined {

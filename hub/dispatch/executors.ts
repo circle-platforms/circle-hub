@@ -296,8 +296,8 @@ export class ExecutorRegistry {
       if (!Array.isArray(found)) return found;
       return [...new Map(found.map(({ documents }) => [canonicalize(documents), documents])).values()];
     }
-    /** The caller's live booking selects the executor. Only its document bindings leave this package. */
-    async bookingExecutors(by: Principal, booking: RunRecord, workflow: string, leases: Pick<LeaseService, 'holderSnapshot'>, now: Date, adminNote: (note: string) => void): Promise<Array<{ documents: BookingDocuments; executor: RegisteredExecutor }> | ProtocolError> {
+    /** The caller's live booking selects the executor, among those of one workflow or, for null, of all. Only its document bindings leave this package. */
+    async bookingExecutors(by: Principal, booking: RunRecord, workflow: string | null, leases: Pick<LeaseService, 'holderSnapshot'>, now: Date, adminNote: (note: string) => void): Promise<Array<{ documents: BookingDocuments; executor: RegisteredExecutor }> | ProtocolError> {
       const noLease: ProtocolError = {code:'SOURCE_ABSENT', path:'/booking/run', message:'这次预订没有当前账户持有的有效租约', fix:'请重新预订测试环境'};
       if (booking.runner !== by.id) return noLease;
       const grants = new Map((booking.leases ?? []).flatMap(grant =>
@@ -313,7 +313,7 @@ export class ExecutorRegistry {
       let unresolved = false;
       for (const entry of await this.internalSources()) {
         const source = entry.source;
-        if (!source.enabled || source.proof.package !== workflow || !source.resources.length || !source.resources.every(key => keys.has(key))) continue;
+        if (!source.enabled || workflow !== null && source.proof.package !== workflow || !source.resources.length || !source.resources.every(key => keys.has(key))) continue;
         let resolved: Awaited<ReturnType<typeof resolveExecutor>>;
         try {
           resolved = await resolveExecutor(this.records, source);

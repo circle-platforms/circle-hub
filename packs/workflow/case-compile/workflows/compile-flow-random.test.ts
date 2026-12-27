@@ -281,6 +281,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
       return done({ schema: 'carry-plans@1', carried, needs_recheck: [], skipped: { rework: again } });
     },
     intercept: (tool, words) => {
+      // What is drawn goes by the number of the command, and this one does nothing here: the numbers keep the compiles that they stand for.
+      if (tool === 'update-environment.ts') return undefined;
       look();
       const step = tool === 'pipeline.ts' ? words[0]! : tool;
       if (['download-returns.ts', 'assemble-delivery.ts', 'rework', 'reopen', 'renew'].includes(step)) user(step);

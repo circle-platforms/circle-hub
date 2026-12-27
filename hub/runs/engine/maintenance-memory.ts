@@ -43,6 +43,12 @@ export interface MaintenanceMemory {
   /** Pack versions a repair request of which is answered: a run newly started on one is told about its repair. */
   repaired: Set<string>;
   watching: Map<string, number>;
+  /**
+   * Runs that the next round visits again though no record names them: one with a job whose journal had grown, since whoever reads the job may give it up right after, and one with a job at work whose target was not reached.
+   */
+  again: Set<string>;
+  /** The length of the journal of a job at which its target was not reached, by the job: it is logged once for each. */
+  unreached: Map<string, number>;
   /** What a visit learned from an accepted result alone, by the result's digest (ResultFacts). */
   results: Map<string, ResultFacts>;
 }
@@ -65,7 +71,7 @@ export function newMaintenanceMemory(): MaintenanceMemory {
   return {
     fullAt: null, log: null, arrived: [], accounts: null, visits: new Set(), started: new Set(),
     requests: { all: false, runs: new Set(), packs: new Set(), answered: new Set(), versions: new Set() },
-    deadlines: new Map(), due: new Map(), sources: new Map(), repaired: new Set(), watching: new Map(), results: new Map(),
+    deadlines: new Map(), due: new Map(), sources: new Map(), repaired: new Set(), watching: new Map(), again: new Set(), unreached: new Map(), results: new Map(),
   };
 }
 

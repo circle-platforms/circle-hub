@@ -26,6 +26,7 @@ import { assertEnglish } from '../testing/english.ts';
 import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
 import { lookUpLines, writerTools } from '../functions/writer-task.ts';
 import { assertStopped, withoutHowFar } from '../testing/screen-lines.ts';
+import { commandOf } from '../testing/step-names.ts';
 import { externalOf } from '../functions/specification-search.ts';
 import { initialSchedule, recordDelivery, saveSchedule, selectionOf } from '../functions/compile-schedule.ts';
 import { compileScopes } from '../functions/compile-scopes.ts';
@@ -43,7 +44,8 @@ const quote = (value: string): string => process.platform === 'win32' ? '"' + va
 const wordsOf = (line: string): string[] => [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
 const commandLine = (command: string): string => command.split('\n')[0]!.replace(/^\(echo [^)]*\) \| /, '');
 const toolOf = (c: string): string => commandLine(c).replace(/^node ["'][^"']*\/(?:recompose|case-compile)\/tools\/|^node ["'][^"']*\/tools\//, '').split(/["']/)[0]!;
-const shape = (cs: string[]): string[] => cs.map((c) => { const t = toolOf(c), w = commandLine(c).slice(commandLine(c).indexOf(t) + t.length + 2).split(' '); return t === 'pipeline.ts' ? t + ' ' + w[0] : t; });
+/** The commands that a compile consists of. That every launch compares the test environment first is none of them: here the Hub has nothing to say of it. */
+const shape = (cs: string[]): string[] => cs.filter((c) => toolOf(c) !== 'update-environment.ts').map((c) => { const t = toolOf(c), w = commandLine(c).slice(commandLine(c).indexOf(t) + t.length + 2).split(' '); return t === 'pipeline.ts' ? t + ' ' + w[0] : t; });
 const word = (c: string, name: string): string => { const f = wordsOf(commandLine(c)); return f[f.indexOf(name) + 1]!; };
 const readJson = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
 /** Cases as people read of them: by the number of the mind map, with the title where they are one or two. */
@@ -105,7 +107,8 @@ test('every kind of failure that a tool can name is told to people in a sentence
   const about: Partial<Record<Failure['kind'], Omit<Failure, 'kind'>>> = {
     booking_no_device: { bed: 'bed-a' }, booking_other: { bed: 'bed-a', devices: ['bed-a/dev2'] }, executor_unset: { bed: 'bed-a' }, build_unread: { devices: ['dev0', 'dev1'] }, build_other: { build: 'Fixture_Build_B' },
     step_differs: { k: '05', was: '正在审核', now: '已经退回重新编写' }, folder_changed: { what: 'plan', k: '05' }, run_lacks: { what: 'case', autoid: '990000000000001000' }, task_not_made: { what: 'write', autoid: '990000000000001000' },
-    builds_differ: { builds: [{ device: 'dev0', build: 'Fixture_Build_A' }, { device: 'dev1', build: 'Fixture_Build_B' }] }, workflow_old: { workflow: 'case-compile', version: '3.1.0', needed: '3.2.0' }, skill_other: { workflow: 'recompose', version: '2.1.0', needed: '2.2.0' },
+    builds_differ: { builds: [{ device: 'dev0', build: 'Fixture_Build_A' }, { device: 'dev1', build: 'Fixture_Build_B' }] }, workflow_old: { workflow: 'case-compile', version: '3.1.0', needed: '3.2.0' }, skill_other: { skills: [{ pack: 'command-tools', version: '2.1.0', needed: '2.2.0' }] },
+    environment_old: { bed: 'bed-a', was: '1.0.0', needed: '1.1.0', part: { kind: 'component', name: 'synthetic-runtime', state: 'rolled_back', step: 'switched' } }, environment_busy: { bed: 'bed-a', part: { kind: 'component', name: 'synthetic-runtime' } },
   };
   const told = new Map<string, string>();
   for (const kind of FAILURE_KINDS) {
@@ -113,7 +116,7 @@ test('every kind of failure that a tool can name is told to people in a sentence
     const stopped = await w.run(startArgs({ booking_acquired: false })), reason = String(stopped.reason);
     assertStopped(stopped, kind, /^open-compile\.ts, exit code 65: Synthetic: the words of the tool\.$/);
     assert.equal(told.get(reason), undefined, kind + ' is told apart from the others: ' + reason);
-    for (const fact of JSON.stringify({ ...about[kind], workflow: undefined, what: undefined }).matchAll(/:"([^"]+)"|\["(dev\d)"/g)) assert.ok(reason.includes((fact[1] ?? fact[2])!), kind + ' names ' + (fact[1] ?? fact[2]) + ': ' + reason);
+    for (const fact of JSON.stringify({ ...about[kind], workflow: undefined, what: undefined, part: undefined }).matchAll(/:"([^"]+)"|\["(dev\d)"/g)) assert.ok(reason.includes((fact[1] ?? fact[2])!), kind + ' names ' + (fact[1] ?? fact[2]) + ': ' + reason);
     told.set(reason, kind);
   }
   assert.ok([...told.keys()].some((reason) => reason.includes('继续编译时，Circle 沿用了上一次运行的记录，记录里 05 号用例正在审核，而工作目录里 05 号用例已经退回重新编写，两边不一致。再启动一次编译，会按工作目录里的进度继续。')));
@@ -1100,21 +1103,45 @@ test('while a batch is on the devices the next one is made ready up to its merge
 const held = (): { gate: Promise<void>; open: () => void } => { let open = (): void => {}; const gate = new Promise<void>((resolve) => { open = resolve; }); return { gate, open }; };
 const calledFor = (w: Awaited<ReturnType<typeof makeWorld>>, tool: string, batch: number): number => w.commands.findIndex((c) => toolOf(c) === tool && word(c, '--batch') === String(batch));
 
+test('a launch that finds a test execution of its compile at work compares the environment when the results are here, before it writes or sends anything more', async () => {
+  // It did not compare at all then: the plans that failed were written anew for the old component, and the next workbook went to it.
+  let launch = 1;
+  const w = await makeWorld({ cases: 1, verdict: (run) => (run === 1 ? 'fail' : 'pass'), intercept: (tool) => (tool === 'download-returns.ts' && launch === 1 ? Promise.reject(new Error('hook denied execute')) : undefined) });
+  assert.equal((await w.run(startArgs())).status, 'stopped');
+  launch = 2;
+  const from = w.commands.length;
+  assert.equal((await w.run(startArgs())).status, 'done');
+  const tools = w.commands.slice(from).map((command) => commandOf(command)), at = (tool: string): number => tools.indexOf(tool);
+  assert.ok(at('download-returns.ts') < at('update-environment.ts') && at('update-environment.ts') < at('pipeline.ts rework'), tools.join(' '));
+  assert.equal(tools.filter((tool) => tool === 'update-environment.ts').length, 1, tools.join(' '));
+});
+
 test('a batch whose cases are all written goes to the devices while a case of another one is still written, what failed there is analysed meanwhile, and both batches are reworked together', async () => {
   // On 2026-12-24 finished batches of two compiles waited 42 to 82 minutes for the last writer of their round, and the devices stood still.
-  const slow = held(), failed = autoidOf(0);
+  const slow = held(), waiting = held(), again = held(), failed = autoidOf(0);
   let analysed = 0;
   const w = await makeWorld({ cases: 4, batchSize: 2, meanwhile: true, verdict: (run, autoid) => (run === 1 && autoid === failed ? 'fail' : 'pass'),
     // The writer of a case in the second batch ends when the failure of the first one has been analysed: before the change this never came.
-    ends: async (label, start) => { if (label.startsWith('编写 03') && start === 1) await slow.gate; return true; },
+    ends: async (label, start) => { if (label.startsWith('编写 03') && start === 1) await slow.gate; if (label.startsWith('编写 02')) { if (start === 1) await waiting.gate; else setTimeout(again.open, 5); } return true; },
+    writes: (label, start) => !label.startsWith('编写 02') || start > 1,
     attributor: () => { analysed++; return undefined; },
-    intercept: (tool, argv) => { if (tool === 'pipeline.ts' && argv[0] === 'note') setTimeout(slow.open, 5); return undefined; } });
+    intercept: async (tool, argv, nth) => {
+      if (tool === 'pipeline.ts' && argv[0] === 'note') setTimeout(slow.open, 5);
+      // While the devices are waited for another case gets a second writer, and the flow then waits for them again.
+      if (tool !== 'download-returns.ts' || nth !== 1) return undefined;
+      const run = argv[argv.indexOf('--run') + 1]!;
+      waiting.open(); await again.gate;
+      return { code: SYSEXITS.EX_TEMPFAIL, output: JSON.stringify({ name: 'operations/device-run/' + run, done: false, metadata: { schema: 'device-returns-operation@1', run, ended: ['running'] }, error: { code: SYSEXITS.EX_TEMPFAIL, message: '合成：还没有结束' } }) };
+    } });
   const result = await w.run(startArgs());
   assert.equal(result.status, 'done', String(result.reason ?? ''));
   assert.ok(w.logs.some((line) => /^正在做脚本编写：.*；正在做测试执行：第 1 份，2 条用例$/.test(line)), 'one line says both: ' + w.logs.join('\n').slice(0, 1500));
   const reads = w.commands.map((c) => (toolOf(c) === 'download-returns.ts' ? 'returns' : toolOf(c) === 'pipeline.ts' ? commandLine(c).split("'").at(2)!.trim().split(' ')[0]! : toolOf(c)));
   assert.ok(reads.indexOf('returns') < reads.indexOf('note') && reads.indexOf('note') < w.commands.findIndex((c) => c.includes('--finished ' + quote('编写 03'))), reads.join(' '));
   assert.ok(calledFor(w, 'open-merge.ts', 1) < calledFor(w, 'open-merge.ts', 2));
+  // On 2026-12-27 the wait for the devices was shown under the writing, which had long ended: each of the two calls a stage its own, and a command belonged to the one entered last.
+  const under = (command: string): string[] => [...new Set(w.stages.filter((_, i) => commandOf(w.commands[i]!) === command))];
+  assert.deepEqual([under('download-returns.ts'), under('open-merge.ts'), under('pipeline.ts note'), under('pipeline.ts next')], [['测试执行'], ['合并'], ['失败分析'], ['编写']]);
   assert.equal(analysed, 1, 'what was analysed while others were written is not analysed again at the end of the round');
   assert.equal(w.commands.filter((c) => toolOf(c) === 'pipeline.ts' && c.includes(' rework ')).length, 1, 'one rework of the round');
   assertMatchesWorkflowCommands(w.commands);
@@ -3631,7 +3658,7 @@ test('where the user names no specification the workflow looks for it before it 
   } }), done = await w.run(startArgs({ spec: undefined }));
   assert.equal(done.status, 'done', String(done.reason));
   const said = '创建编译时没有点名规格书，工作流在手册库里找到 2 份，已经带上：《spec-SW_Spec 合成》（编号 90638）、《spec-SW_Spec_widget2_relay》（正文里有 90554）。';
-  assert.deepEqual([w.commands.slice(0, 4).map((command) => toolOf(command)), word(openOf(w), '--spec'), word(openOf(w), '--searched')], [['pipeline.ts', 'find-specifications.ts', 'find-specifications.ts', 'open-compile.ts'], 'specification-search/spec.json', 'yes']);
+  assert.deepEqual([w.commands.slice(0, 5).map((command) => toolOf(command)), word(openOf(w), '--spec'), word(openOf(w), '--searched')], [['pipeline.ts', 'update-environment.ts', 'find-specifications.ts', 'find-specifications.ts', 'open-compile.ts'], 'specification-search/spec.json', 'yes']);
   assert.deepEqual([asked.length, asked[0]!.startsWith('The list: specification-search/list.txt, 1090 lines.')], [1, true]);
   assert.deepEqual([w.logs.some((line) => line.includes(said.slice(0, -1))), String(done.reply).split('\n').filter((line) => line === said).length, String(done.reply).includes(BARE)], [true, 1, false], w.logs.join('\n') + '\n' + done.reply);
   assertMatchesWorkflowCommands(w.commands);
@@ -3739,6 +3766,12 @@ test('what a set-aside that was cut has left is put away before anything is open
     writeFileSync(kept, JSON.stringify({ ...register, compiles: [{ ...register.compiles[0], moved: false }] }));
     const done = await w.run(startArgs());
     assert.deepEqual([done.status, setAsideIn(), names.filter((name) => !existsSync(join('previous-compile-1', name)))], ['done', ['previous-compile-1'], []], from + ' ' + String(done.reason ?? ''));
+  }
+  // The list is read back from a file of the work folder. A name in it that leads out of the folder moved what lies there.
+  writeFileSync(join('..', 'beside.txt'), 'another folder');
+  for (const wrong of [{ names: [join('..', 'beside.txt')] }, { into: '..' }]) {
+    writeFileSync(kept, JSON.stringify({ ...register, compiles: [{ ...register.compiles[0], moved: false, ...wrong }] }));
+    assert.deepEqual([(await w.run(startArgs())).kind, existsSync(join('..', 'beside.txt'))], ['folder_changed', true]);
   }
 });
 

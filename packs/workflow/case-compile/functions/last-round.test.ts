@@ -27,6 +27,12 @@ test('the last run stands step by step under the numbers of the writer\'s own fi
     '4  11 s  SEAT_0.cmd_enable: show widget', '    | as at step 2, but for', '    | w1     4', '    check "hits 9": FAILED', 'At the end the program undid the configuration: no widget', 'Whole files: returns-1/j/cases/c1/log.txt.'].join('\n'));
 });
 
+// The first case of a workbook has the steps of the executor's own preparation before it, with numbers from 9000. All of its steps stood without a second (2026-12-26).
+test('the steps that the executor runs ahead of a case take none of its own the second that it began at', () => {
+  const plan = { steps: [step(1, 'SEAT_0', 'cmd_enable', 'show widget'), step(2, 'SEAT_0', 'cmd_enable', 'show pool')] }, log = [at(1, 9000), at(2, 9001), at(5, 2), at(9, 3)].join('\n');
+  assert.deepEqual(lastRoundLines({ log, record: record(plan, {}) }).filter((line) => /^\d /.test(line)), ['1  0 s  SEAT_0.cmd_enable: show widget', '2  4 s  SEAT_0.cmd_enable: show pool']);
+});
+
 test('a repeated answer that lost a row stands there whole and is not told as the one before', () => {
   const lines = lastRoundLines({ log: null, record: record({ steps }, { stepExcerpts: [reply(4, 'show widget', TABLE), reply(6, 'show widget', TABLE.replace('\nw1     3', ''))] }) });
   assert.deepEqual(lines.slice(lines.findIndex((line) => line.startsWith('4  ')), -2), ['4  SEAT_0.cmd_enable: show widget', '    | name   hits', '    | -----------', '    | pool   up']);
@@ -36,8 +42,13 @@ test('a check that the log has no result for is not said to have held, and of a 
   const rows = [step(1, 'SEAT_0', 'cmd_enable', 'show widget'), step(2, 'SEAT_0', 'cmd_enable', 'show version'), step(3, 'SEAT_0', 'cmd_enable', 'show pool')], expects = ['w1', '9.9', 'up'].map((text, i) => ({ index: i + 1, text, after: i + 1, summary: '' }));
   const results = (log: string): string[] => lastRoundLines({ log, record: record({ steps: rows, expects }, {}) }).filter((line) => line.includes('check "'));
   const broken = '2026-01-02 10:00:01 #### Success Num 1: successed to find w1 in : \n2026-01-02 10:00:02 #### Fail Num 1: fail to find 9.9 in: \n';
-  assert.deepEqual(results(broken + 'the session was closed'), ['    check "w1": not known', '    check "9.9": FAILED', '    check "up": not known'], 'it broke off before the last check');
+  assert.deepEqual(results(broken + 'the session was closed'), ['    check "w1": held', '    check "9.9": FAILED', '    check "up": not known'], 'it broke off before the last check');
+  // What the executor looks at of itself is no check of the plan: until 3.55.0 one such failure made all that had passed "not known", 13 checks of 182 in the logs of one run.
+  assert.deepEqual(results(broken + '2026-01-02 10:00:03 #### Fail Num 2: fail to find 脚本正常结束 in: \n'), ['    check "w1": held', '    check "9.9": FAILED', '    check "up": not known']);
   assert.deepEqual(results(broken + '2026-01-02 10:00:03 #### Success Num 2: successed to find up in : '), ['    check "w1": held', '    check "9.9": FAILED', '    check "up": held']);
+  // A log that came back without its beginning has the results in the list at its end, where a text that was rightly not there reads "fail to find".
+  const cut = '#### Fail Num 1: fail to find: 9.9\n#### Fail Num 2: fail to find: 脚本正常结束\n#### Success Num 1: successed to find: w1\n#### Success Num 2: fail to find: up\n';
+  assert.deepEqual(lastRoundLines({ log: '################# The failed check point num:   2   ####\n' + cut, record: record({ steps: rows, expects: expects.map((one) => (one.text === 'up' ? { ...one, op: 'not_found' } : one)) }, {}) }).filter((line) => line.includes('check ')).slice(-3), ['    check "w1": held', '    check "9.9": FAILED', '    check absence of "up": held']);
   const lines = lastRoundLines({ log: 'connecting to the seat\nTimeoutError: no prompt within 60 s\n', record: record({ steps: rows, expects }, {}) });
   assert.deepEqual(lines.slice(-4), ['No step can be told apart in returns-1/j/cases/c1/log.txt. It ends with:', '    | connecting to the seat', '    | TimeoutError: no prompt within 60 s', 'Whole files: returns-1/j/cases/c1/log.txt.']);
 });
@@ -139,7 +150,9 @@ test('an analysis of an earlier round that is cut names its file, and one that i
 test('where the runner counts its steps in another way no second is given, and a block is named by its id', () => {
   const block = (id: string, kind: string, commandText: string, more: Rows = {}) => ({ id, kind, object: 'SEAT_0', method: 'cmd_enable', commandText, summary: '', ...more }), blocks = [block('look', 'CAPTURE', 'show widget'), block('pick', 'SELECT_CELL', '', { summary: '[block 2] pick:SELECT_CELL SEAT_0.table_cell() from="look" table={"separator":"|","columns":3} column=2 select={"row":1}' }), block('ask', 'OBSERVE_ASSERT', 'show widget w1')];
   const run = (log: string): string[] => lastRoundLines({ log, record: record({ isBlocks: true, blocks, expects: [{ index: 1, text: 'up', output: 'ask', summary: '' }] }, {}) }), cell = 'from="look" table={"separator":"|","columns":3} column=2 select={"row":1}';
-  assert.deepEqual(run([at(1, 2), at(2, 3), at(3, 5)].join('\n')).filter((line) => /^(look|pick|ask) /.test(line)), ['look  0 s  SEAT_0.cmd_enable: show widget', `pick  1 s  a cell of a kept output, ${cell}`, 'ask  2 s  SEAT_0.cmd_enable: show widget w1'], 'the runner checks each cell it takes');
+  assert.deepEqual(run([at(1, 2), at(2, 3), at(3, 5)].join('\n')).filter((line) => /^(look|pick|ask) /.test(line)), ['look  0 s  SEAT_0.cmd_enable: show widget', `pick  1 s  a cell of a kept output, ${cell}`, 'ask  2 s  SEAT_0.cmd_enable: show widget w1'], 'a cell that was not taken is a check of its own');
+  // In three cases of one real run, with 17 cells among them, no step was told and no second: a cell that is taken has no number beside that of its step.
+  assert.deepEqual(run([at(1, 2), at(2, 3), at(3, 4)].join('\n')).filter((line) => /^(look|pick|ask) /.test(line)), ['look  0 s  SEAT_0.cmd_enable: show widget', `pick  1 s  a cell of a kept output, ${cell}`, 'ask  2 s  SEAT_0.cmd_enable: show widget w1']);
   assert.deepEqual(run([at(1, 2), at(3, 9)].join('\n')).filter((line) => /^(look|pick|ask) /.test(line)), ['look  SEAT_0.cmd_enable: show widget', `pick  a cell of a kept output, ${cell}`, 'ask  SEAT_0.cmd_enable: show widget w1']);
 });
 

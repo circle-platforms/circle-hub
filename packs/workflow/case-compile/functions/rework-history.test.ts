@@ -1228,6 +1228,18 @@ test('a step of a host is looked for in the session of that host only, and a scr
   }
 });
 
+test('a command into which the executor put a value that the plan took before is found in the session, and stands with that value', () => {
+  // 76 steps of one real case were "not found: what they printed, and whether they were carried out, is not known", though the session had each. The gateway hides the paths of a host too, so two commands that differ in one read alike.
+  const add = (file: string) => call('host1', 'shell', [`echo {} >> /tmp/x_${file}.txt`], { input_register: 'n' }), steps = [add('base'), add('base'), add('after'), add('after'), call('host1', 'shell', ["awk '{{print $1}}' /tmp/a.txt; echo {}"], { input_register: 'n' })];
+  const sends = (shown: (path: string) => string, last = 'echo 13 >>') => session('host1', [`echo 3 >> ${shown('/tmp/x_base.txt')}`], [`echo 5 >> ${shown('/tmp/x_base.txt')}`], [`echo 8 >> ${shown('/tmp/x_after.txt')}`], [`${last} ${shown('/tmp/x_after.txt')}`], [`awk '{print $1}' ${shown('/tmp/a.txt')}; echo 21`, 'one']);
+  for (const data of [{ steps }, asBlocks(steps)]) for (const shown of [(path: string) => path, () => '<internal-path>']) {
+    const { deviceEvidence } = ranRound(1, data, { 'host1.txt': sends(shown) });
+    assert.deepEqual(deviceEvidence.stepExcerpts.map((step) => [step.rows?.[0], step.sent]), [[1, 'echo 3 >> /tmp/x_base.txt'], [2, 'echo 5 >> /tmp/x_base.txt'], [3, 'echo 8 >> /tmp/x_after.txt'], [4, 'echo 13 >> /tmp/x_after.txt'], [5, "awk '{print $1}' /tmp/a.txt; echo 21"]]);
+    // A line that differs elsewhere is no send of it.
+    assert.equal(ranRound(1, data, { 'host1.txt': sends(shown, 'echo 13 >') }).deviceEvidence.stepExcerpts[3]!.found, false);
+  }
+});
+
 test('the first command after a login stands without a prompt, and a line that scrolled sideways may begin inside a path: both are found, and a host whose session did not come back is named', () => {
   const stop = 'pkill -f peer.py; rm -f /tmp/peer.py /tmp/peer.log', start = 'nohup python3 /tmp/peer.py 192.0.2.1 18612 >/tmp/peer.log 2>&1 </dev/null &', read = 'cat /tmp/peer.log';
   const seen = (line: string, from: string): string => `\r<${hidden(line.slice(line.indexOf(from)))}\r`, steps = [stop, start, read, stop].map((line) => call('host1', 'shell', [line]));

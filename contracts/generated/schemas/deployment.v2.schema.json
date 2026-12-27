@@ -627,6 +627,48 @@
                       "observed"
                     ],
                     "additionalProperties": false
+                  },
+                  "component": {
+                    "description": "The executor installs the runner of its target: the Hub compares what the target reports with the kits in use",
+                    "type": "object",
+                    "properties": {
+                      "observed": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "description": "JSON pointer to the report component-state@1 in the answer of calls.precheck: which release of the runner is in use on the target"
+                      },
+                      "rule": {
+                        "type": "object",
+                        "properties": {
+                          "workflow": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,99}$",
+                            "description": "The workflow whose executor on the same target reads the rule"
+                          },
+                          "slot": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_]*$",
+                            "description": "The document slot of the rule, the same in both executors"
+                          },
+                          "expected": {
+                            "type": "string",
+                            "maxLength": 500,
+                            "description": "JSON pointer in the rule to the digest that the report repeats as contract_sha256"
+                          }
+                        },
+                        "required": [
+                          "workflow",
+                          "slot",
+                          "expected"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "observed",
+                      "rule"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "additionalProperties": {}
@@ -1571,6 +1613,64 @@
                         "error"
                       ]
                     }
+                  },
+                  "document": {
+                    "description": "The result changes a named document: the Hub registers the changed one before the job counts as ended",
+                    "type": "object",
+                    "properties": {
+                      "slot": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$",
+                        "description": "The document slot that the result changes"
+                      },
+                      "state": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "description": "Response pointer to the word for how the job ended"
+                      },
+                      "states": {
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "description": "The words after which the changed document is registered"
+                      },
+                      "base": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "description": "Response pointer to the digest of the document that the change starts from"
+                      },
+                      "patch": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "description": "Response pointer to the change, a JSON Patch (RFC 6902) of add, remove, replace and move within one array"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "description": "Response pointer to the digest of the changed document"
+                      },
+                      "member": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "The top-level member in which the document carries its own digest: SHA-256 of the canonical JSON of the document without this member"
+                      }
+                    },
+                    "required": [
+                      "slot",
+                      "state",
+                      "states",
+                      "base",
+                      "patch",
+                      "digest",
+                      "member"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -2875,11 +2975,11 @@
           "size": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2097152
+            "maximum": 9900000
           },
           "bytesBase64": {
             "type": "string",
-            "maxLength": 2796204,
+            "maxLength": 13200000,
             "pattern": "^[A-Za-z0-9+/]*={0,2}$"
           },
           "mediaType": {

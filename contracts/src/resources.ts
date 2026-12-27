@@ -1116,6 +1116,14 @@ const base = z.strictObject({
       expected: pointer.describe('JSON pointer to the declared SHA-256 identity in the bound document'),
       observed: pointer.describe('JSON pointer to the independent SHA-256 identity in the precheck response'),
     }).optional(),
+    component: z.strictObject({
+      observed: pointer.refine(v=>v!=='').describe('JSON pointer to the report component-state@1 in the answer of calls.precheck: which release of the runner is in use on the target'),
+      rule: z.strictObject({
+        workflow: z.string().regex(/^[a-z][a-z0-9-]{0,99}$/).describe('The workflow whose executor on the same target reads the rule'),
+        slot: z.string().regex(/^[a-z][a-z0-9_]*$/).describe('The document slot of the rule, the same in both executors'),
+        expected: pointer.describe('JSON pointer in the rule to the digest that the report repeats as contract_sha256'),
+      }),
+    }).optional().describe('The executor installs the runner of its target: the Hub compares what the target reports with the kits in use'),
   }).catchall(z.unknown()).default({}),
   resources: z.array(z.string().regex(/^[a-z0-9][a-z0-9:._/-]{0,199}$/)).max(100).default([]),
   max_run_ms: z.number().int().min(1).max(86400000), max_bytes: z.number().int().min(256).max(8388608).default(4194304),
@@ -1132,7 +1140,16 @@ const base = z.strictObject({
   status: z.strictObject({ pointer, exit_code: pointer.optional(), map: z.record(z.string(), state) }),
   result: z.strictObject({
     execution_progress: pointer.refine(v=>v!=='').optional().describe('Response pointer to an incomplete, task-bound sequence of managed steps. Never a final receipt.'),
-    execution_contexts: pointer.refine(v=>v!=='').optional().describe('Per-item pointer to the execution receipt for managed sessions.'), ownership:z.strictObject({pointer,value:z.string().min(1).max(200),reason:pointer}).optional(), request_id:pointer.optional(), log_stale:pointer.optional().describe('relative to one result.items entry'), closing_marker:z.string().min(1).max(2000).optional(), log:pointer.optional().describe('relative to one result.items entry'), sessions:pointer.optional().describe('optional per-item evidence; successful cases may omit sessions; never a prerequisite for a device verdict'), id: pointer, sha256: pointer, submitted_at: pointer, submitted_at_scale_ms: z.number().positive().optional(), items: pointer.describe('response-root pointer to the item array'), item_id: pointer.describe('pointer relative to one item, not the response root'), item_outcome: pointer.describe('pointer relative to one item, not the response root; its exact scalar must be declared in result.map'), complete: pointer, map: z.record(z.string(), VerdictSchema) }),
+    execution_contexts: pointer.refine(v=>v!=='').optional().describe('Per-item pointer to the execution receipt for managed sessions.'), ownership:z.strictObject({pointer,value:z.string().min(1).max(200),reason:pointer}).optional(), request_id:pointer.optional(), log_stale:pointer.optional().describe('relative to one result.items entry'), closing_marker:z.string().min(1).max(2000).optional(), log:pointer.optional().describe('relative to one result.items entry'), sessions:pointer.optional().describe('optional per-item evidence; successful cases may omit sessions; never a prerequisite for a device verdict'), id: pointer, sha256: pointer, submitted_at: pointer, submitted_at_scale_ms: z.number().positive().optional(), items: pointer.describe('response-root pointer to the item array'), item_id: pointer.describe('pointer relative to one item, not the response root'), item_outcome: pointer.describe('pointer relative to one item, not the response root; its exact scalar must be declared in result.map'), complete: pointer, map: z.record(z.string(), VerdictSchema),
+    document: z.strictObject({
+      slot: z.string().regex(/^[a-z][a-z0-9_]*$/).describe('The document slot that the result changes'),
+      state: pointer.refine(v=>v!=='').describe('Response pointer to the word for how the job ended'),
+      states: z.array(z.string().min(1).max(200)).min(1).max(20).describe('The words after which the changed document is registered'),
+      base: pointer.refine(v=>v!=='').describe('Response pointer to the digest of the document that the change starts from'),
+      patch: pointer.refine(v=>v!=='').describe('Response pointer to the change, a JSON Patch (RFC 6902) of add, remove, replace and move within one array'),
+      digest: pointer.refine(v=>v!=='').describe('Response pointer to the digest of the changed document'),
+      member: z.string().min(1).max(200).describe('The top-level member in which the document carries its own digest: SHA-256 of the canonical JSON of the document without this member'),
+    }).optional().describe('The result changes a named document: the Hub registers the changed one before the job counts as ended') }),
   probes: probes.optional(),
   bed_state: bedState.optional(),
   side_effects: z.array(z.strictObject({message:z.string().min(1).max(2000),marker:z.string().min(1).max(2000).optional()})).max(100).default([]),
@@ -1150,6 +1167,11 @@ const definition=base.superRefine((d, ctx) => {
   if (identity && (!Object.hasOwn(d.input_documents ?? {}, identity.slot) || identity.slot === d.proof.slot)) {
     ctx.addIssue({ code: 'custom', path: ['precheck_context', 'document_identity', 'slot'], message: `收到 ${identity.slot}，只能写 input_documents 已登记的输入槽，不能用待核验产物槽` });
   }
+  const component = d.precheck_context.component;
+  for (const [path, slot] of [[['precheck_context', 'component', 'rule', 'slot'], component?.rule.slot], [['result', 'document', 'slot'], d.result.document?.slot]] as const) {
+    if (slot !== undefined && (!Object.hasOwn(d.input_documents ?? {}, slot) || slot === d.proof.slot)) ctx.addIssue({ code: 'custom', path: [...path], message: `收到 ${slot}，只能写 input_documents 已登记的输入槽，不能用待核验产物槽` });
+  }
+  if (component && ['lease_id', 'lease_token'].some(key => countBindings(d.calls.precheck.arguments, key) > 0)) ctx.addIssue({ code: 'custom', path: ['calls', 'precheck'], message: '报组件版本的检查不取得租约，不能绑定租约身份或令牌' });
   if(d.calls.submit.write) {
     const w=d.calls.submit.write;
     if(w.effect_class!=='job')ctx.addIssue({code:'custom',path:['calls','submit','write','effect_class'],message:'执行器只能声明作业'});

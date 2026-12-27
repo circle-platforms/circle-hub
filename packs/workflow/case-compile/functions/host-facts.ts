@@ -33,14 +33,25 @@ const ranges = (ports: readonly number[]): string => {
   for (const port of ports) if (out.length && out.at(-1)![1] === port - 1) out.at(-1)![1] = port; else out.push([port, port]);
   return out.map(([from, to]) => (from === to ? String(from) : to === from + 1 ? `${from}, ${to}` : `${from}-${to}`)).join(', ');
 };
-const portsOf = (text: string): number[] => [...new Set(text.split('\n').flatMap((line) => { const hit = /^LISTEN\s+\S+\s+\S+\s+\S*:(\d+)\s/.exec(line); return hit ? [Number(hit[1])] : []; }))].sort((a, b) => a - b);
+/** The ports in use of one protocol, which ss names first in each line where it was asked for both. A read of a pack before 3.55.0 has TCP alone, and no such column: null for UDP. */
+function portsOf(text: string, protocol: 'tcp' | 'udp'): number[] | null {
+  const lines = text.split('\n'), both = lines.some((line) => /^(?:Netid|tcp|udp)\s/.test(line));
+  if (!both && protocol === 'udp') return null;
+  return [...new Set(lines.flatMap((line) => { const hit = /^(?:(tcp|udp)\s+)?(?:LISTEN|UNCONN)\s+\S+\s+\S+\s+\S*:(\d+)\s/.exec(line); return hit && (hit[1] ?? 'tcp') === protocol ? [Number(hit[2])] : []; }))].sort((a, b) => a - b);
+}
 /** The ports that all these hosts listen on stand once. The hosts are named unless they are those of the line on Python above: said of "each of them", the ports of three hosts were those of five more that nobody had read. */
-function portLines({ python, environment, before = [] }: HostReads): string[] {
-  const reads = [...environment, ...before], rows = reads.map(({ host, text }) => ({ host, ports: portsOf(text) })).filter((row) => row.ports.length), hosts = rows.map((row) => row.host);
+function portLines(reads: HostReads): string[] {
+  const all = [...reads.environment, ...reads.before ?? []], without = all.filter(({ text }) => portsOf(text, 'udp') === null).map(({ host }) => host);
+  const udp = portsIn('udp', reads);
+  // A plan that wants a UDP port goes by this line: that none is in use is a fact, and that nobody looked is another.
+  return [...portsIn('tcp', reads), ...(udp.length || without.length === all.length ? udp : [`- UDP ports in use: none${without.length ? ` on ${list(all.map(({ host }) => host).filter((host) => !without.includes(host)))}` : ''}${days(all)}.`]), ...(without.length && all.some(({ text }) => portsOf(text, 'tcp')!.length) ? [`- The UDP ports of ${list(without)} were not read.`] : [])];
+}
+function portsIn(protocol: 'tcp' | 'udp', { python, environment, before = [] }: HostReads): string[] {
+  const reads = [...environment, ...before], rows = reads.map(({ host, text }) => ({ host, ports: portsOf(text, protocol) ?? [] })).filter((row) => row.ports.length), hosts = rows.map((row) => row.host);
   const above = python.flatMap((read) => pythonOf(read)?.host ?? []), same = above.length === hosts.length && above.every((host) => hosts.includes(host));
   const common = rows.length > 1 ? rows[0]!.ports.filter((port) => rows.every((row) => row.ports.includes(port))) : [];
   const own = rows.flatMap(({ host, ports }) => { const more = ports.filter((port) => !common.includes(port)); return more.length ? [`${host} ${common.length ? 'also ' : ''}${ranges(more)}`] : []; });
-  return rows.length ? [`- Ports in use: ${[...(common.length ? [`${ranges(common)} on ${same ? (hosts.length > 2 ? 'each of them' : 'both') : list(hosts)}`] : []), ...own].join('; ')}${days(reads)}.`] : [];
+  return rows.length ? [`- ${protocol.toUpperCase()} ports in use: ${[...(common.length ? [`${ranges(common)} on ${same ? (hosts.length > 2 ? 'each of them' : 'both') : list(hosts)}`] : []), ...own].join('; ')}${days(reads)}.`] : [];
 }
 
 /** A read that came back without its end (headOf of device-read.ts). The programs stand last in it. */

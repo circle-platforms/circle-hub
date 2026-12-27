@@ -1,5 +1,6 @@
 import { beforeThisCompile, deviceSaid, RUNS_FILE, runsListed, runsOfCase } from '../functions/device-said.ts';
-import { HOST_READS_DIRECTORY } from '../functions/device-read-lines.ts';
+import { strings } from '../functions/plan-fault.ts';
+import { HOST_READS_DIRECTORY, printedFor } from '../functions/device-read-lines.ts';
 import { HOSTS_LEFT_FILE, keptLeft, leftForModels } from '../functions/host-left.ts';
 import { codeDigest, frozenConfig, loadRunObjects } from './check-plan.ts';
 import { keptRuns } from '../functions/device-runs.ts';
@@ -89,6 +90,7 @@ export const TASK_OPTIONS: Record<string, boolean> = {
   'round-limit': false,
   run: false,
   rules: false,
+  'device-reads': false,
   'brief-json': false,
   item: false,
   'prior-plans': false,
@@ -103,7 +105,7 @@ export const TASK_OPTIONS: Record<string, boolean> = {
   'refused-pass': false,
 };
 const USAGE =
-  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution|plan-fault>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--rules <run dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] [--given '<lines of reference>'] [--held <passed|ran|silent|new>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
+  "node <skill dir>/tools/task-brief.ts --role '<recompose|write|fidelity|attribution|plan-fault>' --case <case or scope> --brief <brief or input path> --out <output file> --task-file <task file> [--scope <scope file>] [--note '<note>'] [--round <round>] [--round-limit <last round>] [--run <run dir>] [--rules <run dir>] [--device-reads <dir>] [--item <item json>] [--brief-json <brief json>] [--prior-plans <paths...>] [--prior-returns <dirs...>] [--prior-answers <paths...>] [--prior-notes <paths...>] [--given '<lines of reference>'] [--held <passed|ran|silent|new>] | --batch <batch manifest or audit dir> --task-dir <audit task dir>";
 const DEFAULT_SCOPE = 'scope.md';
 const MAX_SCOPE_BYTES = 16_384;
 export const VERBATIM_LINE_DISCLOSURE_THRESHOLD = 1_800;
@@ -123,6 +125,8 @@ export interface BuildTaskBriefOptions {
   runDir?: string;
   /** For an auditor, who is told nothing else of it: the run of the plan, whose executor may say in its rules what it does by itself. */
   rulesDir?: string;
+  /** For an auditor: the folder of what the program and the writers read of the device. */
+  deviceReadsDir?: string;
   briefJsonPath?: string;
   itemPath?: string;
   priorPlans?: string;
@@ -582,6 +586,12 @@ async function lookUpFiles(cwd: ResolvedCwd, run: RunStructuredContext | null, c
     ...((kinds) => (kinds.length ? [`Of the test hosts: ${kinds.map(([name, what]) => `${HOST_READS_DIRECTORY}/${name}-<host>.txt, ${what}`).join('; ')}.`] : []))(([['host', 'its programs, ports and routes'], ['env', 'its programs and ports'], ['python', 'the packages of its python3']] as const).filter(([name]) => hosts.some((one) => one.startsWith(`${name}-`) && one.endsWith('.txt'))))];
 }
 
+/** What was read of the device in `folder` for the commands of the plan in an auditor's brief. The look for what a case left (round-position.ts) is no such read. */
+async function readsForBrief(folder: string, brief: string): Promise<string[]> {
+  const plan = parsedPlanFile(brief, await readFile(brief)), names = (await readdir(folder)).filter((name) => name.endsWith('.txt') && !name.startsWith('cleanup-')).sort();
+  return printedFor(new Set(isRecord(plan) ? strings(plan.blocks).map((text) => text.trim()) : []), await Promise.all(names.map(async (name) => ({ name, text: await readFile(join(folder, name), 'utf8').catch(() => '') }))));
+}
+
 async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   brief: string;
   cwd: ResolvedCwd;
@@ -811,6 +821,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
       ...(priorRounds && streak ? { priorRounds, streak } : {}),
       ...(unrecordedAttribution ? { unrecordedAttribution } : {}),
       executorFacts,
+      ...(role.key === 'fidelity' && options.deviceReadsDir !== undefined ? { deviceReads: await readsForBrief(resolveExistingDirInsideCwd(cwd, options.deviceReadsDir, '--device-reads').canonical, join(cwd.canonical, briefPath)) } : {}),
       ...(role.key === 'recompose' && options.runDir !== undefined ? await documentsOf(resolveRunDirectory(options.runDir, cwd)) : {}),
     });
     add(before);
@@ -1023,6 +1034,7 @@ async function resolveBatchItems(
     ...(args.round !== undefined ? { round: args.round } : {}),
     ...(args.run !== undefined ? { runDir: args.run } : {}),
     ...(args.rules !== undefined ? { rulesDir: args.rules } : {}),
+    ...(args['device-reads'] !== undefined ? { deviceReadsDir: args['device-reads'] } : {}),
     packRoot: packReal,
     cwd: cwd.canonical,
   };
@@ -1166,6 +1178,7 @@ export function taskOptions(argv: readonly string[] | Record<string, string | un
     ...(args.round !== undefined ? { round: args.round } : {}),
     ...(args.run !== undefined ? { runDir: args.run } : {}),
     ...(args.rules !== undefined ? { rulesDir: args.rules } : {}),
+    ...(args['device-reads'] !== undefined ? { deviceReadsDir: args['device-reads'] } : {}),
     ...(args['brief-json'] !== undefined ? { briefJsonPath: args['brief-json'] } : {}),
     ...(args.item !== undefined ? { itemPath: args.item } : {}),
     ...(args['prior-plans'] !== undefined ? { priorPlans: args['prior-plans'] } : {}),

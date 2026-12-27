@@ -167,7 +167,7 @@ export async function makeWorld(options: Options = {}) {
   const count = options.cases ?? 1;
   // Downloads keep all item indices at one width. A pipeline label still has a minimum width of two.
   const indexOf = (n: number) => two(n).padStart(String(count - 1).length, '0');
-  const commands: string[] = [], labels: string[] = [], logs: string[] = [], phases: string[] = [], totals: Record<string, number> = {}, pipelineCalls: string[] = [], tasks: Array<{ words: string[] }> = [], started: string[] = [];
+  const commands: string[] = [], labels: string[] = [], logs: string[] = [], phases: string[] = [], stages: string[] = [], totals: Record<string, number> = {}, pipelineCalls: string[] = [], tasks: Array<{ words: string[] }> = [], started: string[] = [];
   const merges = new Map<string, { plan: string; cases: string[]; booking: string }>(), delivered: Array<{ notes: Record<string, unknown>; words: string[] }> = [];
   const resubmits: Array<{ run: string; model: string; plans: string }> = [], deviceReads: Array<{ booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }> = [];
   const asked = new Map<string, number>(), tally = (key: string): number => { const n = (asked.get(key) ?? 0) + 1; asked.set(key, n); return n; };
@@ -277,14 +277,15 @@ export async function makeWorld(options: Options = {}) {
     return ok();
   };
 
-  const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<Out> => {
+  const execute = async (command: string, opts: { timeout?: number; label?: string; phase?: string } = {}): Promise<Out> => {
     // The state of a compile has no lock. The commands of the writers' loop come one after another, and a batch may be merged and waited for beside them, by commands that do not write it; one that opens a run or
     // a round anew has nothing beside it. The checkpoint, a merge and a wait are files of their own, each written by one command at a time.
     const name = kindOf(command.split('\n')[0]!);
     assert.ok(!running.includes('alone') && (name !== 'alone' || running.length === 0) && (name === 'reads' || !running.includes(name)), 'commands side by side that write the same: ' + [...running, name].join(', '));
     running.push(name);
     try {
-      commands.push(command); labels.push(opts.label ?? '');
+      // As the client does it: a command that names no stage belongs to the one that was entered last.
+      commands.push(command); labels.push(opts.label ?? ''); stages.push(opts.phase === undefined ? phases.at(-1) ?? '' : stageOf(opts.phase));
       assert.ok(opts.timeout !== undefined && opts.timeout <= 600 && opts.label, 'each command names itself and takes at most what a command may');
       assertStepName(opts.label);
       const [first, ...rest] = command.split('\n'), heredoc = first!.endsWith(" <<'EOF'");
@@ -312,6 +313,8 @@ export async function makeWorld(options: Options = {}) {
         const said = await carryOut();
         return options.meanwhile ? said : { ...said, output: said.output.replace(/,"(?:settled|partly)":\[[\d,]*\]/g, '') };
       }
+      // A Hub that has nothing to say of the test environment: the tool prints this and the launch goes on.
+      if (tool === 'update-environment.ts') return { code: 0, output: JSON.stringify({ schema: 'environment-update@1' }) };
       if (tool === 'open-compile.ts') {
         const out = at(argv, '--out')!, decided = options.openDecision?.(argv);
         if (decided) return decided;
@@ -548,7 +551,7 @@ export async function makeWorld(options: Options = {}) {
     assertScreen(logs.slice(before));
     if (result.status === 'stopped') { assertStop(result); assert.ok(logs.at(-1)!.endsWith(String(result.reason)), 'the screen ends with what the user is told'); }
     return result;
-  }, commands, labels, logs, phases, totals, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, exported, most: () => most, source };
+  }, commands, labels, logs, phases, stages, totals, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, exported, most: () => most, source };
 }
 
 /** Two commands can run side by side in the one process of a test, and each has an output of its own. */

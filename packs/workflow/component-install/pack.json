@@ -1,0 +1,80 @@
+{
+  "schema": "pack@1",
+  "id": "component-install",
+  "version": "1.0.0",
+  "kind": "workflow",
+  "title": "测试环境更新组件",
+  "description": "把一套已预订的测试环境的执行器组件，或测试主机上的 Python 库，更新到管理员在 Hub 上设为在用的安装包。用例编译在开编以前自己比较、自己启动；成员不能指定版本。组件装好以后由 Hub 登记新的执行器规则",
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "aac4660ae2b37702b8f872c337acb5748e016f3629cf7beae5b2ed5c1088e734",
+      "size": 1734
+    },
+    {
+      "path": "checks.json",
+      "sha256": "1bdedc0357f194af172d14e7fe23b445783e860413a96b394bb4ae4f0eea5cb1",
+      "size": 530
+    },
+    {
+      "path": "examples/start-run.json",
+      "sha256": "e358b641b48ca2d2b61a7cc466a6f33047abbeb8ff37d2402d53e5499a3798e3",
+      "size": 391
+    },
+    {
+      "path": "functions/common.ts",
+      "sha256": "c7a22dd5a33e0a803a4ebcdccfb8b58ae6896edf083bc33d8c368a3a42cbc9e2",
+      "size": 1113
+    },
+    {
+      "path": "functions/install.ts",
+      "sha256": "e20ca6fe95235e246d3ee42080eb0256889951cb1b5145c87b6aecd999df9da5",
+      "size": 2383
+    },
+    {
+      "path": "functions/project.ts",
+      "sha256": "52dcca4d4ed6c532c621ba4d4ab0c7fdab5e83287d9213467fb68fc7eae29073",
+      "size": 3054
+    },
+    {
+      "path": "functions/subject.ts",
+      "sha256": "a1798edaabee5cba95257929d0db47ae488ad0d8300e13ca0a25bfa3d6409dd8",
+      "size": 976
+    },
+    {
+      "path": "policies/install.json",
+      "sha256": "d9dd1e01bd5217b14b0ce0debbf43ad5d4af32235829912ef780d9673f9f302a",
+      "size": 350
+    },
+    {
+      "path": "requirements.json",
+      "sha256": "96870f6621eee779a0b3a4550b576691a501b6eac38f627a4c77493a5cd4f49f",
+      "size": 1178
+    },
+    {
+      "path": "samples/negative/install-booking-missing.json",
+      "sha256": "1d2b8b3e36e532e7d3ae0b62f91a337ff99af02900d7e7493469f87db1a62ffb",
+      "size": 1056
+    },
+    {
+      "path": "samples/positive/install-support.json",
+      "sha256": "16a3856c2cecde29e1a5ebcafaecd8d6beaedd7caca9584f87d7837e7e8a6307",
+      "size": 1025
+    },
+    {
+      "path": "slots.schema.json",
+      "sha256": "851202e03d46a4b40941830a276007f860f657166b31d30da18d0d2268567516",
+      "size": 53
+    },
+    {
+      "path": "tables/english.json",
+      "sha256": "bc2ad425b2de9f868475429c7a621696500c6d3a907ce89360ea3da91beb8e5c",
+      "size": 4182
+    },
+    {
+      "path": "workflow.json",
+      "sha256": "f8aade941fe1a44868accaeaffd839fb5d821f03b067da76aa0a9eda2b04502c",
+      "size": 1644
+    }
+  ]
+}

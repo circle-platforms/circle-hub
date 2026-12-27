@@ -1,0 +1,18 @@
+{
+  "pack": "component-install",
+  "predecessor": "<test-bed 整台预订的运行号>",
+  "parameters": {
+    "bed": "bed-a"
+  },
+  "inputs": {
+    "inventory": {
+      "external": "<booking_documents 里的 manifest>"
+    },
+    "contract": {
+      "external": "<booking_documents 里的 inputs.contract>"
+    },
+    "request": {
+      "external": "kit:component:demo-runtime"
+    }
+  }
+}

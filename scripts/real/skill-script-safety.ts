@@ -32,6 +32,12 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   reviewer: 'Claude', date: '2026-12-27',
   reason: '把写好的手册文件夹改成正式的名称。源是同一次调用用 mkdtemp 在 <运行目录>/knowledge/ 下新建的 .manual- 目录，里面只有它自己写的文件；目标固定是同一处的 manual。两个参数都不含手册或模型给的字，运行目录已检查过在工作目录以内。节名只用在源目录里面的文件名，分隔符和开头的点都换成 % 写法，不会越出。已经有这个文件夹时先返回；同时做的两个，后一个只删自己那份。目标是空文件夹时会被换掉，有内容的不会。不创建链接。登记以前两次复核过源码，集成者同意。2026-12-27 复核（3.53.0）：调用没有变；写不成时不再报错停下，只删自己用 mkdtemp 建的那一份，改用 manual.txt，集成者同意。',
 }, {
+  file: 'packs/workflow/case-compile/functions/previous-compiles.ts',
+  operation: 'rename', call: 'rename(name, to)',
+  snippetSha256: '0fe4063eeb4f8f93677f3bbcce0c05f0c7cafd48e28562b8b29e97f596548ead',
+  reviewer: 'Claude', date: '2026-12-28',
+  reason: '决定 232 的 set-aside，3.54.0 从 tools/pipeline.ts 挪到这里：把工作目录里一份编译自己的文件和目录挪进同一目录下的 previous-compile-<n>。清单第一次由 compileNames 列出，断在半路后由 previous-compiles.json 读回；两条路都在 setAside 里先规整，绝对路径和以 .. 开头的拒绝（读回来的这一条 3.55.0 起），读回来的目的地还要整个对上 previous-compile-<数字>。目的地已有同名的，换一个旁边的名字，不覆盖；不删除，不创建链接。Windows 上文件被占着时等一会儿再试，最多 6 次，试的是同一次改名。',
+}, {
   file: 'packs/workflow/case-compile/functions/refresh-late.ts',
   operation: 'rename', call: 'rename(staged, target)',
   snippetSha256: '79411553b8a7a0d246b1675da7ae2137bc60233f25676695ce8d44bb602ddcd6',
@@ -76,9 +82,9 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/download-run.ts',
   operation: 'rename', call: 'rename(staged, input.out)',
-  snippetSha256: 'befee86eba24125a1cb28a6a2e5ce6bb6e3f33d30406bc5378c43d3fcbfa7f89',
-  reviewer: 'Claude', date: '2026-12-23',
-  reason: '下载的运行目录先在旁边的“<目录名>.part”里写齐，再整个改名成 --out。开始前查过 --out 不存在或是空的普通目录（不是链接），否则拒绝；.part 是本工具自己的名字，上次断在半路留下的先删掉再建。只改名这一个目录，不覆盖已有内容，不能创建链接。',
+  snippetSha256: '874e6432864a64c84aefab441803e49bcaf92ad6e9f117521b3e9f5c8b884ea9',
+  reviewer: 'Claude', date: '2026-12-28',
+  reason: '下载的运行目录先在旁边的“<目录名>.part”里写齐，再整个改名成 --out。开始前查过 --out 不存在或是空的普通目录（不是链接），否则拒绝；.part 是本工具自己的名字，上次断在半路留下的先删掉再建。只改名这一个目录，不覆盖已有内容，不能创建链接。2026-12-28 复核（3.54.0）：前面多了 ownLaunch()，只有还占着这次启动的才改名；rename 调用本身没有变。',
 }, {
   file: 'packs/workflow/case-compile/tools/open-compile.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [tool, 'hub', '--hub', hub, '--subject', subject], { stdio: ['pipe', 'pipe', 'pipe'] })",
@@ -121,12 +127,6 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   snippetSha256: '7d2c3ba14712772bf6eed82afb7d8d857e1000bee1f7b02c5dd8305dcda1c699',
   reviewer: 'Claude', date: '2026-12-25',
   reason: '一轮换用新的预订时，把合并好而没有执行的 merge-* 目录和它们的 returns-* 目录挪进同一轮的 booking-<序号> 留存。源只来自对这一轮自己目录的 readdir，名字要整个对上固定前缀加数字（可带 -b 加数字）；目标是刚新建的、序号最小的空目录，名字不变。都在工作目录里，不创建链接，不覆盖已有文件。中途停下时，下次启动挪进下一个序号。',
-}, {
-  file: 'packs/workflow/case-compile/tools/pipeline.ts',
-  operation: 'rename', call: 'rename(name, join(into, name))',
-  snippetSha256: '5a7cd3da9c272ef554db1d83406063f42e2be616e6999ae124b44cad52f76282',
-  reviewer: 'Claude', date: '2026-12-25',
-  reason: '决定 232 的 set-aside：把工作目录里一份编译自己的文件和目录（开运行记录、状态、检查点、两份下载的运行和按名字、按前缀列出的目录）挪进同一目录下新建的 previous-compile-<n>；名字先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，不删除、不覆盖。2026-12-15 复核（决定 252）：清单多了开运行记录旁各批运行的登记文件和各批的重组记录提交目录，都进同一份规整和拒绝，调用本身没有变。2026-12-20 复核（并入 wp/claude/fin-p-1220）：清单多了 compile-scopes（分成编译范围的编译把第二个起各范围的文件放在这个目录里，目录存在时整个挪进去），名字照旧先规整，绝对路径和以 .. 开头的拒绝，目的地只在当前工作目录里，调用本身没有变。2026-12-20 复核：编译范围索引经 validateSchedule 检查，首个范围的交付目录只能是工作目录下的 delivery-N；该目录与固定名称 delivery-final 一并挪入归档，保留索引的相对路径；其他交付目录照旧留在原处。新增目录通过原有规整和拒绝，仍不创建链接或覆盖文件。决定 382 的两份重派记录和一次性令牌登记目录均使用固定名称，一并归档。2026-12-21 复核：旧代理记录只按原固定文件名归档。移动前仍检查规范化后的相对路径，目标仍在新建的归档目录下。2026-12-23 复核：换过用例重组运行的编译，重组记录目录取最早那一份（recompose_history 第一项），后来各份在 renew-<n> 里随轮次目录一起挪；名字照旧先规整，绝对路径和以 .. 开头的拒绝，调用本身没有变。2026-12-25 复核（3.43.1）：清单多了记着每次为什么停下的 compile-stops.jsonl，和状态文件在同一个目录里，走同一份规整和拒绝，调用本身没有变。2026-12-27 复核（3.53.0）：清单多了一个固定名字的目录 specification-search（找规格书那一步写的列表和结果），名字照旧先规整，用户自己的 specifications 文件夹不在清单里，有测试；调用本身没有变，集成者同意。',
 }, {
   file: 'packs/workflow/recompose/tools/download-run.ts',
   operation: 'rename', call: 'rename(staged, args.out)',

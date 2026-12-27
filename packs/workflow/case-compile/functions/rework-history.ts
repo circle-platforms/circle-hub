@@ -87,6 +87,8 @@ export interface PriorAttributionItem {
  * without its beginning, and the text that it begins with is the end of the reply to this step. Where the program does not know whose that text is, no step has this.
  */
 export interface StepDeviceExcerpt {
+  /** The command with the values that the session shows in it, where the executor put them there: the plan had taken them before. */
+  sent?: string;
   stepIndex?: number; label?: string; began?: number; call?: string; stepSummary: string; commandText: string; source: 'syntax_rejected' | 'execution_refused' | 'pass_review' | 'log_step' | 'plan_step';
   found: boolean; ambiguous?: boolean; sessionName?: string; sessionChars?: number; missingNotice?: string; excerpt?: string; silent?: true; ending?: true; rows?: [number, number]; again?: Pick<RepeatRun, 'sends' | 'of' | 'reads' | 'seconds' | 'end'> & { rows?: Array<[number, number]> };
 }
@@ -691,6 +693,28 @@ function wrappedEchoEnd(lines: readonly string[], at: number, head: string, comm
   return undefined;
 }
 
+/** Where the executor puts a value into a command that the plan took before, and a brace that stands for itself. */
+const PLACES = /(\{\{|\}\}|\{\})/;
+/** What a command reads like once it has its values: every character beside them is that of the plan. Null for a command without a place for one. */
+function filledForm(command: string): RegExp | null {
+  const parts = command.split(PLACES);
+  return parts.includes('{}') ? new RegExp(`^${parts.map((part) => (part === '{}' ? '(.+)' : escapeRegExp(part === '{{' || part === '}}' ? part[0]! : part))).join('')}$`) : null;
+}
+/** The values that a line of a session has in the places of a command, null where it is no send of it. The gateway may hide the paths of the line. */
+function valuesIn(body: string, command: string): string[] | null {
+  for (const read of [normWs, unquoteSimpleTokens]) {
+    const line = read(body), sent = read(command);
+    for (const form of line.includes(HIDDEN_PATH) ? [sent, hidePaths(sent)] : [sent]) { const hit = filledForm(form)?.exec(line); if (hit) return hit.slice(1); }
+  }
+  return null;
+}
+/** The command of the plan with its values, as it was sent. Undefined for one without a place for a value; the line itself where a place stands in a path that the gateway hides. */
+function filledIn(body: string, command: string): string | undefined {
+  const values = valuesIn(body, command), parts = normWs(command).split(PLACES);
+  if (values === null) return undefined;
+  return parts.filter((part) => part === '{}').length === values.length ? parts.map((part) => (part === '{}' ? values.shift()! : part === '{{' || part === '}}' ? part[0]! : part)).join('') : normWs(body);
+}
+
 function findCommandCandidatesInSession(rawLines: readonly string[], command: string, competingCommands: readonly string[] = []): SessionLineCandidate[] {
   const cmdNorm = normWs(command);
   if (!cmdNorm) return [];
@@ -719,6 +743,11 @@ function findCommandCandidatesInSession(rawLines: readonly string[], command: st
     if (form?.test(cmdNorm)) { candidates.push({ lineIndex: i, kind: peers.filter((peer) => form.test(peer)).length > 1 ? 'hidden' : 'exact' }); continue; }
     if (normWs(info.body) === cmdNorm || normWs(info.cleaned) === cmdNorm || unquoteSimpleTokens(info.body) === cmdUnq || unquoteSimpleTokens(info.cleaned) === cmdUnq) {
       candidates.push({ lineIndex: i, kind: 'exact' }); continue;
+    }
+    // A line that is another command of the plan word for word is that one. Commands that differ in a path that is hidden are told apart by their order.
+    if ((info.promptMatched || i === opening) && valuesIn(info.body, cmdNorm) !== null && !peers.some((peer) => [peer, hidePaths(peer)].some((one) => asSent(one) === asSent(info.body)))) {
+      const alikes = peers.filter((peer) => valuesIn(info.body, peer) !== null);
+      candidates.push({ lineIndex: i, kind: alikes.length === 1 ? 'exact' : info.body.includes(HIDDEN_PATH) && alikes.every((peer) => hidePaths(peer) === hidden) ? 'hidden' : 'ambiguous' }); continue;
     }
     if (info.promptMatched || i === opening) {
       const head = normWs(info.body), end = wrappedEchoEnd(rawLines, i, head, info.body.includes(HIDDEN_PATH) ? hidden : cmdNorm);
@@ -816,7 +845,7 @@ function countedIn(rawLines: readonly string[], steps: ReadonlyArray<{ step: Ste
   return steps.flatMap(({ step, script, checks }, n) => {
     if (!checks.length) return [];
     // Of a script a part tells nothing: the terminal has the end of a long output alone.
-    const answer = step.found ? script ? printedBy(rawLines, step.rows!) : answerAt(rawLines, step.rows!, step.commandText, names) : certain && n === last && !script ? answerAt(rawLines, [LEFT_OUT.test(rawLines[0]!) ? 1 : 0, prompt], step.commandText, names, true) : null;
+    const answer = step.found ? script ? printedBy(rawLines, step.rows!) : answerAt(rawLines, step.rows!, step.sent ?? step.commandText, names) : certain && n === last && !script ? answerAt(rawLines, [LEFT_OUT.test(rawLines[0]!) ? 1 : 0, prompt], step.commandText, names, true) : null;
     return answer === null ? [] : checks.flatMap((check) => { const had = foundIn(answer, { ...check, text: textAsSent(check.text || check.quoteText || '') }); return had ? [{ expect: check.index, ...had }] : []; });
   });
 }
@@ -1310,8 +1339,8 @@ export function extractCaseDeviceEvidence(params: {
       const rawLines = sessionRawLines.get(sName)!, session = params.sessionTexts.get(sName)!, isTruncatedLen = sessionCut(session.text, undefined, sName), place = { sessionName: sName, sessionChars: session.text.length };
       // Of a command that was read again the session has every read, one behind the other: the last one is what is shown, and where the others stand is kept.
       const found = (t: LocateTarget, ...lines: number[]): void => {
-        const reads = lines.map((line) => extractExcerptAt(rawLines, line, !t.file, ofOneStep(sName), candidatesPerTargetSession[t.slotIdx]!.get(sName)?.find(hit => hit.lineIndex === line)?.echoEnd)), { excerpt, silent, rows } = reads.at(-1)!;
-        settle(t, { found: true, ...place, excerpt, ...(silent ? { silent } : {}), rows, ...(t.again ? { again: { ...readsOf(t.again), rows: reads.map((one) => one.rows) } } : {}) });
+        const reads = lines.map((line) => extractExcerptAt(rawLines, line, !t.file, ofOneStep(sName), candidatesPerTargetSession[t.slotIdx]!.get(sName)?.find(hit => hit.lineIndex === line)?.echoEnd)), { excerpt, silent, rows } = reads.at(-1)!, shown = inspectSessionLine(rawLines[lines.at(-1)!]!, true).body, filled = asSent(shown) === asSent(t.commandText) ? undefined : filledIn(shown, t.commandText);
+        settle(t, { found: true, ...place, ...(filled === undefined ? {} : { sent: filled }), excerpt, ...(silent ? { silent } : {}), rows, ...(t.again ? { again: { ...readsOf(t.again), rows: reads.map((one) => one.rows) } } : {}) });
       };
       const sends = (t: LocateTarget): number => t.again?.sends ?? 1;
       // Where the gateway hides paths, the commands that differ in one only read alike: they are told apart by their order, as the repeats of one command are.

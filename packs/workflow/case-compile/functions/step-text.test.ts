@@ -48,8 +48,10 @@ test('a clause loses words at its beginning and its end alone, so that no broken
 test('no clause stands in for the one with the act: the program says what the step does by its call', () => {
   // The clause behind it says what is not checked, what comes of it or what it is for, and would read as what the step does.
   assert.equal(text('原样执行作者命令：被测对象与边界均未改动，手册仅对这一动作限定 UDP 执行'), call);
-  assert.equal(text('加宽终端，后面的检查不会读错位', host), '步骤：在测试主机上执行 python3 /tmp/peer.py serve 18601');
-  assert.equal(text('记录对端已有的节点，确认节点 n1 由本用例新增', { line: 'show peer n1', looks: true }), '查看：在设备上执行 show peer n1');
+  assert.equal(text('加宽终端，后面的检查不会读错位', host), '步骤：加宽终端');
+  assert.equal(text('记录对端已有的节点，确认节点 n1 由本用例新增', { line: 'show peer n1', looks: true }), '查看：记录对端已有的节点');
+  // The first clause needs no verb that the program knows: 44 steps of one real compile were said by their calls for the want of one.
+  assert.equal(text('查看：读客户端一记录，确认两条HTTP/2连接已建立并各收到200应答。', { where: 'test_env.python_output', line: 'peer.py', does: undefined }), '查看：读客户端一记录');
   assert.equal(text('前置：手册写明该功能默认禁用，启用后该服务同时支持两种协议'), '前置：在设备上执行 service add "rs1" 192.0.2.10 80');
   assert.equal(text('手册载该动作仅在请求为 UDP 时执行，本组合不受限'), call);
   assert.equal(text('本次读取即该命令自身的应答原文'), call);
@@ -83,11 +85,16 @@ test('the label is one of six, by the call, the act or the label of the plan', (
   assert.equal(text('查看被测设备与查询主机之间的监听'), '步骤：查看被测设备与查询主机之间的监听');
   // A command on a host that a plan calls an observation, and that reads or is checked, prepares nothing.
   assert.equal(text('观察：读取抓包里的请求行', { ...host, setsUp: true }), '查看：读取抓包里的请求行');
-  assert.equal(text('观察：统计请求行', { ...host, setsUp: true, checked: true }), '查看：在测试主机上执行 python3 /tmp/peer.py serve 18601');
+  assert.equal(text('观察：统计请求行', { ...host, setsUp: true, checked: true }), '查看：统计请求行');
   assert.equal(text('观察：把读数写入暂存文件', { ...host, setsUp: true }), '前置：把读数写入暂存文件');
   assert.equal(text('原句动作：等待健康检查成功', host), '等待：健康检查成功');
   assert.equal(text('原句动作暂存：暂存客户端脚本第七段', host), '前置：暂存客户端脚本第七段');
   assert.equal(text('清理：删除本用例创建的目录', { ...host, line: 'rm -r /tmp/a' }), '清理：删除本用例创建的目录');
+  // One of the labels of a plan itself stands. Nine clean-ups of one real compile became 前置, by the 启动 in them, and two looks by their 放置.
+  assert.equal(text('清理：停掉本用例在后台主机启动的应答端进程。', { ...host, line: "pkill -f 'peer[.]py' || true" }), '清理：停掉本用例在后台主机启动的应答端进程');
+  assert.equal(text('查看：放置停止文件让后台应答端收尾退出。', { ...host, line: 'touch /tmp/peer.stop' }), '查看：放置停止文件让后台应答端收尾退出');
+  assert.equal(text('前置：清除全局查询统计', { line: 'clear statistics', looks: true }), '前置：清除全局查询统计');
+  assert.equal(text('收尾清理：停掉本用例启动的进程', { ...host, line: "pkill -f 'peer[.]py'" }), '清理：停掉本用例启动的进程');
   // A plan without labels says what sets up by its structure.
   assert.equal(text('启用日志功能', { setsUp: true }), '前置：启用日志功能');
   assert.equal(text('启用日志功能'), '步骤：启用日志功能');

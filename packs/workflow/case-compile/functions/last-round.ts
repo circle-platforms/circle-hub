@@ -75,15 +75,21 @@ export function lastManaged(plan: PriorPlanSnapshot, contexts: unknown): LastMan
 
 const STEP_LINE = /^(\d{4}-\d\d-\d\d) (\d\d):(\d\d):(\d\d)\S* #{3,}\s+step(\d+):/;
 /**
- * The steps by the number the runner gives them, each with the second it began at, counted from the first line of a step in the log. The runner counts the checks too, one of its own for each
- * cell that is taken, and its first step has the number 2. Where it counts in another way, nothing is said rather than what belongs to another step.
+ * The steps by the number the runner gives them, each with the second it began at, counted from the first line of a step in the log. The runner counts the checks too, and its first step has the
+ * number 2. Where it says of a cell that it was not taken, that is a check of its own with a number, which no step has then; of a cell that was taken it says nothing. Where it counts in another way, nothing is said rather than what belongs to another step.
  */
 export function numbered(log: string, steps: readonly RunStep[]): Map<number, { step: RunStep; began?: number }> {
   const seen = new Map<number, number>(), found = new Map<number, { step: RunStep; began?: number }>();
-  for (const line of log.split('\n')) { const hit = STEP_LINE.exec(line); if (hit && !seen.has(Number(hit[5]))) seen.set(Number(hit[5]), Date.parse(`${hit[1]}T${hit[2]}:${hit[3]}:${hit[4]}Z`) / 1000); }
+  for (const line of log.split('\n')) {
+    const hit = STEP_LINE.exec(line), n = Number(hit?.[5]);
+    if (!hit || seen.has(n)) continue;
+    // The numbers of a case go up. Those before a lower one are of what the executor does ahead of the first case of a workbook, which it counts from 9000: with them in it, that case had no step told and no second.
+    if (n < Math.max(...seen.keys())) seen.clear();
+    seen.set(n, Date.parse(`${hit[1]}T${hit[2]}:${hit[3]}:${hit[4]}Z`) / 1000);
+  }
   let number = 2;
-  const start = reversedClock(log) ? null : Math.min(...seen.values());
-  for (const step of steps) { const at = seen.get(number); if (at !== undefined) found.set(number, start === null ? { step } : { step, began: at - start }); number += 1 + step.checks.length + (step.cell === null ? 0 : 1); }
+  const start = reversedClock(log) ? null : Math.min(...seen.values()), first = Math.min(...seen.keys());
+  for (const step of steps) { const at = seen.get(number); if (at !== undefined) found.set(number, start === null ? { step } : { step, began: at - start }); number += 1 + step.checks.length + (step.cell !== null && number >= first && !seen.has(number + 1) ? 1 : 0); }
   return found.size === seen.size ? found : new Map();
 }
 
@@ -132,12 +138,33 @@ export function hadInstead({ lines, step, check, late }: Failure, log: string | 
   return found ? foundSaid(found) : '';
 }
 
-const PASSED_LINE = /#{2,}\s*Success Num\s*(\d+)\s*:/g;
+const PASSED_LINE = /#{2,}\s*Success Num\s*(\d+)\s*:/g, PASSED = /#{2,}\s*Success Num\s*(\d+)\s*:\s*(fail|success(?:ed)?(\s+not)?)\s+to\s+find(?::\s*|\s+)(.*?)(?:\s+in\s*:)?\s*$/i, CLOSING_LIST = /#{3,}\s*The (?:failed|passed) check point num/i;
 /**
- * Whether the log has a result for every check of the plan, and each failure is laid to its check. A run that broke off says nothing of the checks behind the break: told as held, they
- * would send the next writer away from them.
+ * The checks of the plan that held in a run, each by the line that the log has for it. A run that broke off says nothing of the checks behind the break: told as held, they would send the next writer away from them. Until 3.55.0
+ * one failure that is no check of the plan, such as the executor's own look at how a script ended, or one cell that was taken, made every check that had passed "not known" (13 of 182 in the logs of one run).
  */
-export const allTold = (log: string, steps: readonly RunStep[], failures: readonly Failure[]): boolean =>
+export function heldIn(log: string | null, steps: readonly RunStep[], failures: readonly Failure[], numbers = numbered(log ?? '', steps)): Set<PlanExpectSummary> {
+  const failed = new Set(failures.flatMap((one) => one.check ?? [])), open = steps.flatMap((step) => step.checks.filter((check) => !failed.has(check)).map((check) => ({ step, check })));
+  if (log === null) return new Set();
+  if (allTold(log, steps, failures)) return new Set(open.map((one) => one.check));
+  const passed = new Map<string, { step: number | null; absent: boolean; text: string }>(), held = new Set<PlanExpectSummary>();
+  let step: number | null = null;
+  for (const line of log.split(/\r\n|\n|\r/)) {
+    const begins = STEP_BEGINS.exec(line), hit = PASSED.exec(line);
+    if (begins) step = Number(begins[1]); else if (CLOSING_LIST.test(line)) step = null;
+    if (hit && !passed.has(hit[1]!)) passed.set(hit[1]!, { step, absent: /^fail/i.test(hit[2]!) || hit[3] !== undefined, text: words(hit[4]!) });
+  }
+  const names = (one: { absent: boolean; text: string }, check: PlanExpectSummary): boolean => (check.op === 'not_found') === one.absent && (loggedAs(check) === one.text || MASKED.test(one.text) && maskedForm(one.text).test(loggedAs(check)));
+  // The number of the step tells which of two checks of one text it was. Where the log does not have it, they held if it has as many lines as there are such checks.
+  const rest = [...passed.values()].filter((one) => { const own = numbers.get(one.step ?? -1)?.step.checks.find((check) => !failed.has(check) && !held.has(check) && names(one, check)); if (own) held.add(own); return own === undefined; });
+  for (const { check } of open) if (!held.has(check)) {
+    const alike = open.filter((other) => !held.has(other.check) && rest.some((one) => names(one, check) && names(one, other.check))), lines = rest.filter((one) => names(one, check));
+    if (lines.length && lines.length >= alike.length) for (const other of alike) held.add(other.check);
+  }
+  return held;
+}
+/** Whether the log has a result for every check of the plan, and each failure is laid to its check. */
+const allTold = (log: string, steps: readonly RunStep[], failures: readonly Failure[]): boolean =>
   new Set([...log.matchAll(PASSED_LINE)].map((hit) => hit[1])).size + failures.length >= steps.reduce((sum, step) => sum + step.checks.length + (step.cell === null ? 0 : 1), 0)
   && failures.every((one) => one.check !== null || (one.step !== null && one.step.cell !== null));
 
@@ -350,14 +377,14 @@ export function lastRoundLines({ record, log, sessions = {}, another = false, si
     if (steps.length) {
       const times = new Map([...numbers.values()].flatMap(({ step, began }) => began === undefined ? [] : [[step.at, began] as const])), before: Array<{ step: RunStep; key: string; reply: string[] }> = [];
       out.push('', `What was sent, and what came back without the echo of the command. ${another ? 'It is not the plan in your file. ' : ''}${plan!.isBlocks ? 'A step has the id of its block' : `A step has the number it has in ${another ? 'the file of the plan that ran' : 'your file'}; the steps that the program added are left out`}.${log && reversedClock(log) ? ' The clock in this log is unreliable.' : clockWords(steps, times)}`);
-      const told = log !== null && allTold(log, steps, failures), parts: Array<{ head: string[]; instead: Array<{ said: string; stand: string[] }>; rows: string[] }> = [];
+      const held = heldIn(log, steps, failures, numbers), parts: Array<{ head: string[]; instead: Array<{ said: string; stand: string[] }>; rows: string[] }> = [];
       const undo = steps.filter((step) => step.cleanup), placed = steps.map((step) => excerptOf(step, evidence.stepExcerpts, plan!.isBlocks)), silent: string[] = [];
       const instead = insteadOf({ steps, placed, log: { id: evidence.logFile?.split('/').at(-1) ?? 'the log', text: log ?? '' }, sessions: new Map(Object.entries(sessions).map(([name, text]) => [name, { id: name, rows: sessionRows(text), chars: text.length }])), numbers, failures });
       for (const [n, step] of steps.entries()) {
         // What the program adds is told where it shows: a file by the step that completes it, the undo in one line at the end.
         if (step.own === null) continue;
         const at = times.get(step.at), excerpt = placed[n];
-        const what = step.file !== null ? `file ${step.file}` : commandText(step.line);
+        const what = step.file !== null ? `file ${step.file}` : commandText(excerpt?.sent ?? step.line);
         const head = [`${step.own}  ${at === undefined ? '' : `${at} s  `}${step.cell !== null ? `a cell of a kept output, ${step.cell}` : step.wait ? 'wait' : `${step.call}: ${what}`}`], rows: string[] = [], beside: Array<{ said: string; stand: string[] }> = [];
         if (excerpt?.found) {
           const reply = replyOf(excerpt), key = `${step.call} ${step.line}`, same = reply.length > 1 ? before.find((one) => one.reply.join('\n') === reply.join('\n')) : undefined;
@@ -372,7 +399,7 @@ export function lastRoundLines({ record, log, sessions = {}, another = false, si
           if (stand.length) lines.push(...shown(stand.slice(echo ? 1 : 0).map((row) => row.text.trimEnd()), failing || kind === 'log' || kind === 'rest' ? REPLY_LINES : CUT_LINES).map((line) => `    | ${line}`));
           if (kind === 'lacking') head.push(`    ${said}`); else if (failing) rows.push(`    ${said}`, ...lines); else beside.push({ said: `    ${said}`, stand: lines });
         }
-        for (const check of step.checks) rows.push(`    check ${saysOf(check)}: ${failed.has(check) ? 'FAILED' : told ? 'held' : 'not known'}`);
+        for (const check of step.checks) rows.push(`    check ${saysOf(check)}: ${failed.has(check) ? 'FAILED' : held.has(check) ? 'held' : 'not known'}`);
         parts.push({ head, instead: beside, rows });
       }
       // What stands for the reply to a step of which no check failed has the room that all else leaves.

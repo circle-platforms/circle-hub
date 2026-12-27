@@ -65,8 +65,8 @@ export interface RunsEngineDeps {
   adminLog?: (entry: AdminLogEntry) => void;
   /** The lease service (D04 R[0]); without it a workflow that declares leases cannot start. */
   leases?: LeaseService;
-  /** Trusted, read-only unfinished jobs by resource key; no fencing data leaves this port. */
-  leaseJobs?: (keys: readonly string[]) => Promise<Array<{ key: string; job: string }>>;
+  /** Trusted, read-only unfinished jobs by resource key; no fencing data leaves this port. `updates`: the job updates the environment itself. */
+  leaseJobs?: (keys: readonly string[]) => Promise<Array<{ key: string; job: string; updates?: true }>>;
   /** What devices behind leases showed (decision 112): the newest observation of each probed seat, and a look at booked devices. */
   observations?: {
     latest(): Promise<DeviceObservation[]>;

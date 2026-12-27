@@ -136,6 +136,8 @@ async function compile(seed: number): Promise<{ wrong: string[]; met: Set<string
     refuse: (_n, { cases, stage, plans }) => { const found = cases.filter((autoid) => launch < 6 && drawn('refused', caseOf(autoid), plans[autoid], version) < refused / 2 && of(['plan', 'merge'] as const, 'refused at', caseOf(autoid), plans[autoid]) === stage); if (!found.length) return undefined; met.add('the Hub judges a plan wrong'); return { kind: stage, cases: found.map((autoid) => ({ item: 'doc:' + caseOf(autoid), requirement: 'x', words: '合成：不对' })) }; },
     handedIn: (cases, run) => { const state = readJson<{ whole?: { result?: string } }>('pipeline.json'); if (state?.whole && state.whole.result === undefined) wholes.add(run); for (const c of kept().cases ?? []) if (cases.includes(c.autoid) && c.stage !== 'ready') wrong.push(`${c.k} is ${c.stage} (${c.excluded ?? ''}) and goes to the devices`); },
     intercept: (tool, words) => {
+      // What is drawn goes by the number of the command, and this one does nothing here: the numbers keep the compiles that they stand for.
+      if (tool === 'update-environment.ts') return undefined;
       if (++commands > 4000) throw new Error('too many commands');
       if (!power.off) complete();
       look();

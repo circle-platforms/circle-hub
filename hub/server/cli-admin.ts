@@ -13,10 +13,12 @@ import { ADMIN_COMMANDS } from './command-registry.ts';
 // or a secret value: tokens come from stdin, credentials from stdin or explicitly named environment-file keys, never as argv values.
 import { RECORD_KINDS, type RecordKind } from '../../contracts/generated/protocol.ts';
 import { BotSecretChangeAudit } from '../../contracts/src/resources.ts';
-import { ExecutorRegistry } from '../dispatch/api.ts';
+import { ExecutorRegistry, type KitInUse } from '../dispatch/api.ts';
 import { unassignedOwners } from './assemble/claim-guard.ts';
 import { readUploadedSource, staleManifestLine } from './cli-job.ts';
 import { DOC_MEDIA_TYPES, DOC_SUFFIXES, docMediaType, docSuffixOf } from './docs.ts';
+import { isKitDocument } from './kits.ts';
+import type { AssembledHub } from './assemble/hub.ts';
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { isLeaseOp, labelOf, type BotSecretAction, type BotSecretSlot } from '../../contracts/generated/vocabulary.ts';
@@ -358,9 +360,13 @@ export async function leaseCommand(session: Session, args: readonly string[]): P
 
 // ---------------------------------------------------------------- doc: named documents
 
+const kitWords = (kit: KitInUse): string => `${kit.kind === 'component' ? '执行器组件' : '测试主机的库'} ${kit.name}\t${kit.release}\tkit_sha256 ${kit.kit_sha256}`;
+const kitLines = async (hub: Pick<AssembledHub, 'kits'>): Promise<Map<string, string>> => new Map((await hub.kits.kitsInUse()).map((kit) => [kit.document, kitWords(kit)]));
+
 /**
  * The `doc` command (C4, hub/server/docs.ts): an admin publishes a named document with `doc put` (the file through the
- * source pipeline, the pointer moved by compare-and-set); `doc list` and `doc show` print name, digest and size only.
+ * source pipeline, the pointer moved by compare-and-set); `doc list` and `doc show` print name, digest and size only, and of
+ * a kit (hub/server/kits.ts) also what it is.
  * Everyone who is not an admin gets the same answer as for a doc that does not exist.
  */
 export async function docCommand(session: Session, args: readonly string[]): Promise<number> {
@@ -388,7 +394,12 @@ export async function docCommand(session: Session, args: readonly string[]): Pro
     const hub = await session.hub();
     const fileName = uploaded !== null ? `${name}${docSuffixOf(mediaType) ?? ''}` : basename(source!);
     const put = await decided(() => hub.docs.put(admin, name, new Uint8Array(bytes), { fileName, mediaType }));
-    session.out(put.created ? `已发布命名文档 ${put.name}（摘要 ${put.sha256}，${put.size} 字节）` : `命名文档 ${put.name} 已经是这份（摘要 ${put.sha256}，${put.size} 字节）`);
+    session.out(put.created ? `已发布命名文档 ${put.name}（摘要 ${put.sha256}，${put.size} 字节）` : isKitDocument(name) ? `安装包 ${put.name} 内容没有变，已重新设为在用（摘要 ${put.sha256}）` : `命名文档 ${put.name} 已经是这份（摘要 ${put.sha256}，${put.size} 字节）`);
+    if (isKitDocument(name)) {
+      session.out(`现在在用的安装包：${(await kitLines(hub)).get(name)}`);
+      if (put.previous) session.out(`上一份是 ${put.previous}；放回去：circle-hub doc put ${name} --reference src:${put.previous}`);
+      return 0;
+    }
     if (put.previous) {
       const registry = new ExecutorRegistry(hub.records);
       let unread = false;
@@ -416,7 +427,8 @@ export async function docCommand(session: Session, args: readonly string[]): Pro
       session.out('还没有命名文档');
       return 0;
     }
-    for (const info of list) session.out(`${info.name}\t${info.sha256}\t${info.size} 字节`);
+    const kits = await kitLines(hub);
+    for (const info of list) session.out([info.name, info.sha256, `${info.size} 字节`, ...(kits.has(info.name) ? [kits.get(info.name)] : [])].join('\t'));
     return 0;
   }
   if (sub === 'show') {
@@ -426,7 +438,8 @@ export async function docCommand(session: Session, args: readonly string[]): Pro
     const hub = await session.hub();
     const info = await hub.docs.show(positionals[0]);
     if (info === null) throw new CliError(`没有叫 ${positionals[0].slice(0, 80)} 的命名文档`);
-    session.out(`${info.name}\t${info.sha256}\t${info.size} 字节`);
+    const kit = isKitDocument(info.name) ? (await kitLines(hub)).get(info.name) : undefined;
+    session.out([info.name, info.sha256, `${info.size} 字节`, ...(kit === undefined ? [] : [kit])].join('\t'));
     return 0;
   }
   throw new UsageError(`doc 的子命令：${DOC_USAGE}`);

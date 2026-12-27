@@ -96,6 +96,8 @@ export interface TaskBriefInput {
   unrecordedAttribution?: PriorAttributionItem | null;
   /** For an auditor: what the rules of the executor say that it does by itself (RuntimeContract.facts). */
   executorFacts?: readonly string[];
+  /** For an auditor: what was read of the device for the commands of the plan (printedFor). */
+  deviceReads?: readonly string[];
   /** For a recomposer: the documents of its run. */
   sources?: RecomposeTask['sources'];
   manual?: RecomposeTask['manual'];
@@ -329,6 +331,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
       `\`${check}\``,
       '',
       ...((lines) => (lines.length ? [...lines, ''] : []))(executorFactLines(input.executorFacts, AS_A_NOTE)),
+      ...(input.deviceReads?.length ? ['## Note on this case: reads of the device, made apart from any test execution', 'Each is of a command that the plan sends, or of one that such a command begins with. Its first line names the command that was read.', ...input.deviceReads.flatMap((text) => ['```', text, '```']), ''] : []),
     ].join('\n');
   }
   const scopeBlock = scopeText.replace(/\r\n/g, '\n').replace(/\n+$/, '');

@@ -110,6 +110,7 @@ export async function handleRunExport(request: IncomingMessage, response: Server
   const lateOnly = parts.length === 2 && parts[1] === 'late';
   const historyOnly = parts.length === 2 && parts[1] === 'history';
   const inputsOnly = parts.length === 2 && parts[1] === 'inputs';
+  const componentsOnly = parts.length === 2 && parts[1] === 'components';
   const workflow = inputsOnly && queried ? /^workflow=([^&]+)$/.exec(queried[2])?.[1] ?? '' : undefined;
   let principal: Principal | null = null; let status = 500; let bytes: Buffer = FAILED; let note = '内部错误';
   const headers: Record<string, string> = { 'content-type': 'text/plain; charset=utf-8' };
@@ -121,7 +122,7 @@ export async function handleRunExport(request: IncomingMessage, response: Server
       if (access.reason === 'console_session') { status = 403; bytes = CONSOLE_REFUSED; note = '控制台会话令牌'; }
       else { status = 401; bytes = UNAUTHENTICATED; note = '令牌不可用'; headers['www-authenticate'] = 'Bearer realm="circle-hub"'; }
     } else if ((principal = access.principal) && request.method !== 'GET' && request.method !== 'HEAD') { status = 405; bytes = Buffer.from('Only GET and HEAD are served.\n'); note = '方法不可用'; headers.allow = 'GET, HEAD'; }
-    else if (/[?%#\\]/.test(path) || !RunId.safeParse(run).success || !(parts.length === 1 || runOnly || jobsOnly || successorsOnly || knowledgeOnly || lateOnly || historyOnly || inputsOnly || sha !== null && /^[0-9a-f]{64}$/.test(sha))) { status = 404; bytes = ABSENT; note = '路径形状不对'; }
+    else if (/[?%#\\]/.test(path) || !RunId.safeParse(run).success || !(parts.length === 1 || runOnly || jobsOnly || successorsOnly || knowledgeOnly || lateOnly || historyOnly || inputsOnly || componentsOnly || sha !== null && /^[0-9a-f]{64}$/.test(sha))) { status = 404; bytes = ABSENT; note = '路径形状不对'; }
     else if (historyOnly && limit === null) { status = 400; bytes = Buffer.from(`Invalid parameters: this address takes limit only, an integer from 1 to ${RUN_HISTORY_MAX_RUNS}.\n`); note = '查询参数不对'; }
     else if (historyOnly) {
       status = 404; bytes = ABSENT; note = '运行不可见';
@@ -135,6 +136,12 @@ export async function handleRunExport(request: IncomingMessage, response: Server
         ? await deps.dispatch?.bookingIdentity?.(principal, run, workflow) ?? null : null;
       const answer = identity === null ? null : await deps.runs.exportInputs?.(principal, run) ?? null;
       if (answer !== null) { status = 200; bytes = Buffer.from(canonicalBytes(identity ? { ...answer, document_identity: identity } : answer)); note = '运行的输入现在是否相同'; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
+    }
+    else if (componentsOnly) {
+      // What on the environment of a booking is not what the administrators put in use, for a client that is about to begin on it.
+      status = 404; bytes = ABSENT; note = '预订不可见，或这套环境没有能更新的组件';
+      const answer = await deps.dispatch?.bookingComponents?.(principal, run) ?? null;
+      if (answer !== null) { status = 200; bytes = Buffer.from(canonicalBytes(withEnglish(answer))); note = answer.differs === null ? '没有读到测试环境的组件' : `测试环境的组件和在用的有 ${answer.differs.length} 处不同`; headers['content-type'] = 'application/json'; headers['content-digest'] = digestHeader(bytes); }
     }
     else if (lateOnly) {
       status = 404; bytes = ABSENT; note = '运行不可见';

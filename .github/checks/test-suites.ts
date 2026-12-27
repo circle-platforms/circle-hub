@@ -43,7 +43,6 @@ export const NOT_RUN: readonly NotRunEntry[] = [
     'scripts/real/review-circle.test.ts',
     'scripts/real/score-injection.test.ts',
     'scripts/real/scripted-model.test.ts',
-    'scripts/real/skill-script-safety.test.ts',
     'scripts/real/smoke-connectors.test.ts',
   ]),
   ...withReason(REAL_ACCEPT_REASON, [

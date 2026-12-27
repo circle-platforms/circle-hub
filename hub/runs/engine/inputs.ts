@@ -5,7 +5,7 @@ import {defectIndexKeys,mergeIndexBindings,narrowIndexId} from './index-default.
 // caller. Each source is parsed with the core parser for its media type; required slots must be given and the media type or
 // external type must be one the slot accepts. A record bound as input is a source whose provenance is the record: its
 // canonical JSON is stored as a generated artifact so that fragments of it can be cited.
-import type { SourceRole } from '../../../contracts/generated/vocabulary.ts';
+import type { ReadTier, SourceRole } from '../../../contracts/generated/vocabulary.ts';
 import {Sha256} from '../../../contracts/src/common.ts';
 import type { ProtocolError } from '../../../contracts/src/common.ts';
 import type { BoundInput, WorkflowInput } from '../../../contracts/src/pack.ts';
@@ -37,6 +37,7 @@ export interface BoundSource {
 
 interface Read {
   bytes: Uint8Array;
+  readTier: ReadTier;
   mediaType: string;
   sha256: string;
   binding: Omit<SourceBinding, 'role' | 'slot'>;
@@ -94,6 +95,7 @@ export async function bindInputs(
   unversioned?: ExternalReadContext['unversioned'],
   feeding?:import('../../knowledge/api.ts').FeedingScope&{feeding_offset?:ExternalReadContext['feeding_offset']},
   late: ReadonlySet<string> = new Set(),
+  predecessor?: string,
 ): Promise<BoundSource[]> {
   const { artifacts, store } = ctx.deps.records;
   const errors: ProtocolError[] = [];
@@ -168,6 +170,8 @@ export async function bindInputs(
         gone(path, `bytes withheld (${source.readTier})`);
         return null;
       }
+      // What the Hub keeps from the member stays so where his own functions would read it.
+      if(isPersonalSpace(workflow.pack?.space)&&source.readTier!=='model_readable'){errors.push(personalCapabilityError(path));return null;}
       if(isPersonalSpace(workflow.pack?.space)&&'read' in source.artifact.body.origin&&!await ctx.deps.knowledge?.spaces?.mayReadSource(user,ref.sha256,undefined,'function',source.artifact.digest)){
         errors.push(personalCapabilityError(path));return null;
       }
@@ -181,6 +185,7 @@ export async function bindInputs(
       }
       return {
         bytes: source.bytes,
+        readTier: source.readTier,
         mediaType: source.mediaType,
         sha256: ref.sha256,
         sourceRecord:source.artifact.digest,
@@ -236,6 +241,7 @@ export async function bindInputs(
       const run = runOfRecord(record);
       return {
         bytes,
+        readTier: artifact.body.read_tier,
         mediaType: 'application/json',
         sha256: artifact.body.sha256,
         binding: { reference, media_type: 'application/json', label: `${record.kind} ${ref.record.slice(0, 12)}` },
@@ -264,7 +270,7 @@ export async function bindInputs(
         return null;
       }
     }
-    const readContext={ feeding_offset:feeding?.feeding_offset,principal: user, run: runId, variables, purpose: `运行输入 ${slot.slot}`,adminNote:(reason:string)=>notes.push(`${path}: ${reason}`), ...(composition !== undefined ? {composition} : {}),...(build!==undefined?{build}:{}),...(unversioned!==undefined?{unversioned}:{}) };
+    const readContext={ feeding_offset:feeding?.feeding_offset,principal: user, run: runId, workflow: workflow.pack.id, ...(predecessor===undefined?{}:{predecessor}), variables, purpose: `运行输入 ${slot.slot}`,adminNote:(reason:string)=>notes.push(`${path}: ${reason}`), ...(composition !== undefined ? {composition} : {}),...(build!==undefined?{build}:{}),...(unversioned!==undefined?{unversioned}:{}) };
     const records = {artifacts,store};
     let requestId = id;
     let merged: Awaited<ReturnType<typeof mergeIndexBindings>> | null = null;
@@ -341,6 +347,7 @@ export async function bindInputs(
     const title = read.absent ? absenceLabel(read.absent) : meta !== null && typeof meta.title === 'string' && meta.title !== '' ? meta.title : null;
     return {
       bytes: source.bytes,
+      readTier: source.readTier,
       mediaType: source.mediaType,
       sha256: source.sha256,
       binding: { reference: `src:${source.sha256}`, artifact:chosen.artifact.digest,...(Sha256.safeParse(read.manifest).success?{read_manifest:read.manifest}:{}),...(metaArtifact?{meta_artifact:metaArtifact.artifact.digest}:{}),external, media_type: source.mediaType,...(read.coverage?{coverage:read.coverage}:{}), ...(title !== null ? { label: title } : {}) },
@@ -378,7 +385,8 @@ export async function bindInputs(
         errors.push(refusal ?? protocolError('SOURCE_UNPARSEABLE', `媒体类型 ${read.mediaType} 没有可用的核心解析器`, { path }));
         continue;
       }
-      if(ctx.deps.knowledge?.feeding)await ctx.deps.knowledge?.feeding.observeSourceBounded(user,read.sha256,{...feeding,sourceRecord:read.sourceRecord,metaSource:read.metaSource,metaRecord:read.metaRecord,readManifest:read.readManifest,requested:read.requested});
+      // Nothing that a model may not read goes into the knowledge (evaluate.ts keeps the same rule).
+      if(ctx.deps.knowledge?.feeding&&read.readTier==='model_readable')await ctx.deps.knowledge?.feeding.observeSourceBounded(user,read.sha256,{...feeding,sourceRecord:read.sourceRecord,metaSource:read.metaSource,metaRecord:read.metaRecord,readManifest:read.readManifest,requested:read.requested});
       out.push({
         slot: slot.slot,
         role: slot.role,

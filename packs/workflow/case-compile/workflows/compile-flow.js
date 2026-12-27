@@ -6,6 +6,7 @@ export const meta = {
   commands: [
     'node */tools/find-mind-map.ts *',
     'node */tools/find-specifications.ts *',
+    'node */tools/update-environment.ts *',
     'node */tools/open-compile.ts *',
     'node */tools/download-run.ts *',
     'node */tools/pipeline.ts position *',
@@ -62,6 +63,8 @@ const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 12, WAIT_SLICE = 4
 const waitSlices = (s) => Math.ceil((s.job_seconds + 2640) / WAIT_SLICE)
 // A test execution of an earlier compile is waited for as long as one of this compile, by the time that a job may take where nobody has set another.
 const PREVIOUS_SLICES = Math.ceil((2400 + 2640) / WAIT_SLICE)
+// An update of the test environment is waited for longer than the 15 minutes that its job may take, for the Hub to say what came of it.
+const UPDATE_SLICES = 3
 const GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR = 'recompose-run', PLAN_DIR = 'plan-run'
 // The pause before a merge the Hub gave no judgement of is handed in once more.
 const UNJUDGED_WAIT = 120
@@ -182,11 +185,42 @@ const choice = ({ product, beds = [], devices = [], builds = [] }) => product ??
 // How a launch stops. People are told in a sentence what happened and, where they can do something, in another what. Both come from one table, by the kind of what happened: a tool names it in a field (functions/failure.ts), and the
 // rest the flow knows itself. The line of a tool, or what the client said, is for the model that started the workflow and for whoever maintains the compile: it stands in `detail`, and no sentence for people is made of it.
 const LATER = '请过一会儿', MAINTAINER = '请把工作目录发给“用例编译”工作流的维护人。'
-const WORKFLOW = { recompose: '“用例重组”', 'case-compile': '“用例编译”' }
+const WORKFLOW = { recompose: '“用例重组”', 'case-compile': '“用例编译”', 'component-install': '“测试环境更新组件”' }
 const MIND_MAP = { repeated: ['脑图里有重复的用例编号', '请在脑图里改好'], unusable: ['脑图里有写得不对的用例编号', '请在脑图里改好'], not_found: ['在脑图里找不到要编译的用例编号', '请检查用例编号'], no_mind_map: ['给出的文档不是测试脑图', '请换成测试脑图'] }
 const FOLDER = { open: '创建运行的记录', returns: '取回的设备输出', merge: '脚本合并的记录' }, TASK_OF = { recompose: '用例重组子代理', write: '编写子代理', audit: '审核子代理' }
 const SOURCE = { subject: '测试脑图', evidence: '规格书', knowledge: '这个构建的手册和命令树' }
 const mapsThere = (partly) => (partly ? '敏捷平台的脑图目录这次没有读全，读到的里面' : 'Hub 能读到的敏捷平台目录里')
+/** A part of the test environment that is brought to the version in use at the Hub (tools/update-environment.ts), in the words of a sentence that names the environment. */
+const PART = { component: () => '执行器组件', rule: () => '执行器规则', libraries: ({ name }) => '测试主机上 ' + name + ' 的 Python 库' }
+const partOf = (one) => PART[one.kind]?.(one) ?? ''
+const inBed = (bed, one = {}) => '测试环境' + (bed ? ' ' + bed + ' ' : '') + (partOf(one) && '的' + partOf(one))
+/** Where an update ended that did not bring the version, by the names that the gateway gives its steps and refusals, and who puts it right. A reason is told in the words of the gateway or of the Hub, which write it for people. */
+const AT_INSTALL = { staged: '放新文件', rule: '生成规则', switched: '换上以后的检查', verified: '最后一次检查' }
+const KIT = '请管理员检查 Hub 上在用的安装包', JUMP_HOST = '请管理员检查跳板机'
+const NOT_INSTALLED = { kit_malformed: ['安装包的格式不对', KIT], signature_invalid: ['安装包的签名没有通过检查', KIT], digest_mismatch: ['安装包里的文件和清单不一致', KIT], family_other: ['安装包不是这套执行器用的', KIT], restart_unset: ['跳板机上没有配置重启的办法', JUMP_HOST], staging: ['跳板机上写不进文件，或者安装程序没有起来', JUMP_HOST], ...Object.fromEntries(['lease', 'bed_busy'].map((stage) => [stage, ['正在做别的测试执行或者设备操作', '请等它结束']])) }
+const PUT_ANEW = '请管理员处理原因，再在 Hub 上把安装包重新设为在用'
+const endOf = ({ state, step, stage, at, reason, todo }) => {
+  const said = reason ? bare(clip(String(reason), 200)) : '', why = said && '（' + said + '）', when = at ? at + ' ' : '', asked = todo && bare(clip(String(todo), 160)), mend = asked && (asked.startsWith('请') ? asked : '请先处理：' + asked)
+  return NOT_INSTALLED[stage] ?? {
+    unknown: ['更新的结果不明', '请管理员在 Hub 上处理这次更新'], rolled_back: [when + '换上以后没有通过检查' + why + '，已经换回原来的', PUT_ANEW], broken: [when + '换上以后没有起来' + why, PUT_ANEW],
+    not_switched: ['停在' + (AT_INSTALL[step] ?? '安装') + why, step === 'rule' ? KIT : JUMP_HOST], unregistered: asked && asked.startsWith('下次启动') ? ['新的规则没有在 Hub 上登记' + why + '，' + asked, null] : ['新的规则没有在 Hub 上登记' + why, mend || '请管理员检查 Hub 上登记的执行器规则'], other: ['装好以后仍然不是这一版' + why, JUMP_HOST],
+  }[state] ?? [said || '没有得到更新的结果', mend || '请管理员检查 Hub 上这次更新的记录']
+}
+const toChange = (one, bed) => inBed(bed, one) + (one.kind === 'rule' ? '要重新登记' : '要换成 ' + one.wanted)
+const lacks = ({ host, missing = [], unconfirmed = [], reason }) => '测试主机 ' + host + ' ' + ([missing.length && '缺 ' + missing.join('、'), unconfirmed.length && '没能确认有没有 ' + unconfirmed.join('、')].filter(Boolean).join('，') || '没有装好') + (reason ? '（' + bare(clip(String(reason), 120)) + '）' : '')
+/** What people are told of a part that stays as it is, where the compile goes on. */
+const LEFT = {
+  unread: (one, bed) => '没能确认' + inBed(bed, { kind: 'component' }) + '是不是最新' + (one.reason ? '：' + bare(clip(String(one.reason), 200)) : ''),
+  execution: (one, bed, later) => toChange(one, bed) + (one.lost ? '。这套测试环境有一次测试执行的结果不明，请管理员在 Hub 上处理，处理以前不更新' : '。您的测试执行还没有结束，' + (later ? '先不更新，结果取回来以后还要编写或者执行时再更新' : '这次没有更新，下次启动时再更新')),
+  needs: (one, bed) => toChange(one, bed) + '，要先安装' + (WORKFLOW[one.needs.pack] ?? one.needs.pack) + ' ' + one.needs.needed + '（本机 ' + one.needs.version + '），这次没有做',
+  failed: (one, bed) => (one.hosts ? one.name + ' 的 Python 库 ' + one.wanted + ' 没有装齐：' + one.hosts.map(lacks).join('；') : inBed(bed, one) + '没有换成 ' + one.wanted + '：' + endOf(one)[0]) + '。编译继续',
+}
+/** What people read while a part is updated, and when that is over. */
+const UPDATING = {
+  component: ({ was, wanted }, bed) => '正在更新' + inBed(bed) + '的执行器组件：' + (was === wanted ? '重新装 ' : was ? was + ' → ' : '换成 ') + wanted, rule: (one, bed) => '正在登记' + inBed(bed, one),
+  libraries: ({ name, wanted }, bed) => '正在给' + inBed(bed) + '的测试主机装 ' + name + ' 的 Python 库 ' + wanted,
+}
+const isUpdated = (one, bed) => inBed(bed, one) + (one.kind === 'rule' ? '已经登记' : '已经是 ' + one.wanted)
 /** Each kind: what happened; what comes before the next start, or null where a start is all there is to do; `end` in the place of both, where a start does not help or has something of its own to say; and what else is to be known. */
 const TOLD = {
   hub_silent: () => ['Hub 没有响应', '请检查网络和 Hub 是否在运行'],
@@ -203,7 +237,7 @@ const TOLD = {
   manuals_reading: ({ minutes }) => ['Hub 还没有读完这个构建的手册和命令树，已经等了约 ' + minutes + ' 分钟', LATER],
   workflow_missing: ({ workflow }) => ['您的账户还不能使用 Hub 上的' + (WORKFLOW[workflow] ?? '') + '工作流', '请管理员分配'],
   workflow_old: ({ workflow, version, needed }) => ['Hub 上的' + (WORKFLOW[workflow] ?? '') + '工作流版本太旧（现在是 ' + version + '，需要 ' + needed + ' 以上）', '请管理员发布新版本'],
-  skill_other: ({ workflow, version, needed }) => [version ? '本机的' + (WORKFLOW[workflow] ?? '') + '和 Hub 上的版本不一样（本机 ' + version + '，Hub ' + needed + '）' : '本机还没有安装' + (WORKFLOW[workflow] ?? ''), '请安装 Hub 上的版本 ' + needed],
+  skill_other: ({ skills = [] }) => ['本机装的和 Hub 上在用的版本不一样：' + skills.map(({ pack, version, needed }) => (WORKFLOW[pack] ?? pack) + '（' + (version ? '本机 ' + version : '本机没有安装') + '，Hub ' + needed + '）').join('、'), '请安装 Hub 上的版本'],
   builds_differ: ({ builds }) => ['这套测试环境的设备装的构建不一样（' + (builds ?? []).map((one) => one.device + ' 是 ' + one.build).join('，') + '）', '请先装成同一个构建，或者说明按哪个构建编译'],
   build_unread: ({ devices }) => ['没能读到设备' + (devices?.length ? ' ' + devices.join('、') + ' ' : '') + '装的是哪个构建', '请检查设备是否在线'],
   build_other: ({ build }) => ['设备现在装的不是构建 ' + build, '请先在这套测试环境上装好这个构建'],
@@ -212,6 +246,9 @@ const TOLD = {
     ? [(bed ? '测试环境 ' + bed + ' ' : '') + '没有找到能使用全部预订设备的已启用执行器', '请管理员检查执行器是否已启用、登记的设备是否齐全']
     : ['测试环境' + (bed ? ' ' + bed + ' ' : '') + '的执行器没有准备好', '请管理员检查执行器的登记'],
   executor_differs: () => ['执行器现在用的规则和登记的不一样', '请管理员检查执行器的登记'],
+  environment_old: ({ bed, was, needed, now, part = {} }) => [inBed(bed, part) + '没有更新好' + (needed && part.kind !== 'rule' ? '（' + (was ? '原来是 ' + was + '，' : '') + '要换成 ' + needed + '）' : '') + '：' + endOf(part)[0] + (now && part.kind === 'component' && !['unknown', 'broken'].includes(part.state) ? '，现在用的是 ' + now : ''), endOf(part)[1]],
+  environment_busy: ({ bed, part = {} }) => [inBed(bed) + '正在做别的测试执行或者设备操作' + (partOf(part) && '，' + partOf(part) + '没有更新'), '请等它结束'],
+  update_running: ({ bed, minutes }) => [inBed(bed) + '的更新已经等了 ' + minutes + ' 分钟，还没有结束', JUMP_HOST + '。跳板机正常了还是这样，请管理员在 Hub 上接着读这次更新的结果'],
   specification_unreadable: ({ what }) => ['找不到您点名的规格书' + (what ? '（' + String(what).replace(/\.[A-Za-z0-9]{1,5}(?=、|$)/g, '') + '）' : '') + '，或者您的账户不能读取它', '请检查规格书的路径和权限'],
   mind_map_unreadable: () => ['找不到这份测试脑图，或者您的账户不能读取它', '请检查脑图的编号和权限'],
   mind_map_refused: ({ what }) => MIND_MAP[what] ?? ['Hub 没有接受这份测试脑图', '请检查脑图'],
@@ -255,6 +292,8 @@ const ANEW = ' The other arguments stay the same.', BOOK_ANEW = 'Book a test env
 const BOOK_THE_SAME = 'A compile goes on only on the test environment that it began on. Book the one that reason names and start compile-flow again with booking set to the new booking and booking_acquired true.' + ANEW
 const NEXT = {
   booking_none: BOOK_ANEW, booking_over: BOOK_ANEW, booking_other: BOOK_THE_SAME, booking_no_device: 'Start compile-flow again with booking set to a booking that has devices.' + ANEW,
+  // Circle brings the packs up to date when it connects to the Hub, and is not told of one that is published later.
+  skill_other: ({ skills = [] }) => 'Install these packs from the Hub with skill_install: ' + skills.map(({ pack, needed, digest }) => pack + '@' + needed + (digest ? ' (digest ' + digest + ')' : '')).join(', ') + '. Then load the case-compile skill again and start compile-flow again. The booking is kept.' + ANEW,
   build_other: 'Keep this booking, install the build on it with bed-install, and start compile-flow again with install_run set to that run.' + ANEW,
   arguments: 'Correct the argument that detail names and start compile-flow again.', judge_other: 'Leave args.judge out and start compile-flow again.' + ANEW, specification_unreadable: 'Correct the paths in the file of args.spec with the user, or leave spec out, and start compile-flow again.' + ANEW,
   mind_map_untitled: 'Start compile-flow again with title, or with subject "agile:mindmap:<number>", as the user then gives it.' + ANEW,
@@ -282,7 +321,7 @@ function stopOf(kind, { facts = {}, detail = '', label, between = '', rebook = f
   const [what, first, end, note = ''] = (TOLD[kind] ?? TOLD.fault)(facts), books = kind.startsWith('booking_')
   const todo = rebook && !books ? (first ? first + (first === LATER ? '' : '，') : '请') + '重新预订测试环境' : first
   const start = end ?? (todo ? todo + (todo === LATER ? '再' : '，然后再') : '再') + '启动一次编译' + (begun ? '，会从停下的地方继续' : '') + '。'
-  const next = rebook ? BOOK_ANEW : kind === 'booking_over' && environment ? BOOK_THE_SAME : NEXT[kind]
+  const next = rebook ? BOOK_ANEW : kind === 'booking_over' && environment ? BOOK_THE_SAME : typeof NEXT[kind] === 'function' ? NEXT[kind](facts) : NEXT[kind]
   const step = facts.writing_batch ? '准备第 ' + facts.writing_batch + ' 份用例的脚本编写时，' : begun && label ? during(label) : ''
   const stop = new Stop({ status: 'stopped', kind, reason: (begun ? '编译停下了：' : '编译没有开始：') + (AT_STEP.has(kind) ? step : '') + what + '。' + between + start + note, detail, ...(next ? { next } : {}), ...more })
   stop.fact = what
@@ -365,35 +404,38 @@ function base64(value) {
   return out
 }
 
+/** A tool that waits, and says for what when the time of its command is over. */
+const WAITED = { 'open-compile-wait@1': () => 'manuals_reading', 'environment-update-wait@1': (wait) => (wait.waiting_for === 'execution' ? 'previous_running' : 'update_running') }
 // A tool of another pack names no kind. Those that the flow runs speak to the Hub alone, and their exit code says whether that answered.
 const BY_EXIT = { [EX.UNAVAILABLE]: 'hub_silent', [EX.NOPERM]: 'hub_denied', [EX.CONFIG]: 'key_missing' }
 function toolStop(ran, what, more = {}) {
-  const told = failureIn(ran.output), waited = lastJson(ran.output)?.schema === 'open-compile-wait@1', line = clip(told?.english ?? firstLine(ran.output), 800)
+  const told = failureIn(ran.output), wait = lastJson(ran.output), waited = WAITED[wait?.schema]?.(wait), line = clip(told?.english ?? firstLine(ran.output), 800)
   // The flow puts every command together itself. The arguments of the launch are those of the open tool alone.
   const named = told?.kind === 'arguments' && what !== 'open-compile.ts' ? 'fault' : told?.kind
-  const kind = ran.rejected ? 'not_run' : waited ? 'manuals_reading' : ran.timedOut ? 'timed_out' : named ?? BY_EXIT[ran.code] ?? 'fault'
-  return stopOf(kind, { facts: { minutes: ran.minutes, ...told }, label: ran.label, detail: what + ', exit code ' + ran.code + ': ' + (line || 'no output'), ...more })
+  const kind = ran.rejected ? 'not_run' : waited ?? (ran.timedOut ? 'timed_out' : named ?? BY_EXIT[ran.code] ?? 'fault')
+  return stopOf(kind, { facts: { minutes: ran.minutes, ...(waited && { bed: wait.environment }), ...told }, label: ran.label, detail: what + ', exit code ' + ran.code + ': ' + (line || 'no output'), ...more })
 }
 
-async function sh(command, label) {
+/** `stage`: the one that the command belongs to. The stage that the client goes by else is the one entered last, and while cases are written and others are on the devices two stages are under way. */
+async function sh(command, label, stage) {
   const pipe = windows() ? command.lastIndexOf(' | (echo ') : -1
   const line = pipe < 0 ? command : command.slice(pipe + 3) + ' | ' + command.slice(0, pipe)
   let ran, rejected = false
-  try { ran = await execute(line, { timeout: LIMIT, label }) }
+  try { ran = await execute(line, { timeout: LIMIT, label, ...(stage === undefined ? {} : { phase: stage }) }) }
   catch (error) { rejected = true; ran = { code: EX.UNAVAILABLE, output: String(error?.message ?? error) } }
   const code = typeof ran?.code === 'number' ? ran.code : (rejected ? EX.UNAVAILABLE : EX.SOFTWARE), output = withoutNotes(String(ran?.output ?? ''))
   return { code, output, label, timedOut: code !== EX.OK && /Command ended: timeout/i.test(output), rejected }
 }
 // The answer of a tool. The client hands a workflow only the beginning of what a command prints (Circle: the first 80,000 bytes), so a tool keeps
 // an answer longer than that in files of the work folder and prints where (answer-parts@1): the parts are read back, one command each, and joined.
-async function whole(ran, label) {
+async function whole(ran, label, stage) {
   const value = lastJson(ran.output)
   if (value === null || value.schema !== 'answer-parts@1') return value
   // Parts of another answer of the same name (a second launch in this folder, a tool run by hand in between) do not join to this one.
   const broken = () => stopOf('fault', { label, detail: 'The answer that is kept in ' + value.parts + ' parts under ' + value.file + ' does not join to one.' })
   let text = ''
   for (let n = 1; n <= value.parts; n++) {
-    const got = await sh(nodeCmd('pipeline.ts') + ' answer --file ' + q(value.file) + ' --part ' + n, label), part = lastJson(got.output)
+    const got = await sh(nodeCmd('pipeline.ts') + ' answer --file ' + q(value.file) + ' --part ' + n, label, stage), part = lastJson(got.output)
     if (got.code !== EX.OK) throw toolStop(got, 'pipeline.ts answer')
     if (part === null || part.schema !== 'answer-part@1' || part.part !== n || part.parts !== value.parts || typeof part.text !== 'string') throw broken()
     text += part.text
@@ -418,10 +460,10 @@ const tellNotes = (value) => { for (const line of Array.isArray(value.notes) ? v
 /** The number of this launch, which its first look at the folder gives it. A command that has it writes nothing once another launch has the folder (functions/launch.ts). */
 let launch
 const mine = () => (launch === undefined ? '' : ' --launch ' + launch)
-async function pipeline(words, label, judge, run = sh) {
+async function pipeline(words, label, judge, run = sh, stage = undefined) {
   // Some words end with the lines of the token: the number stands before them.
-  const ran = await run(nodeCmd('pipeline.ts') + ' ' + words.replace(/^\S+/, (command) => command + mine()) + (judge === undefined ? '' : ' ' + HUB + ' ' + ONE()), label)
-  const value = await whole(ran, label)
+  const ran = await run(nodeCmd('pipeline.ts') + ' ' + words.replace(/^\S+/, (command) => command + mine()) + (judge === undefined ? '' : ' ' + HUB + ' ' + ONE()), label, stage)
+  const value = await whole(ran, label, stage)
   if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts ' + words.split(' ')[0])
   tellNotes(value)
   return value
@@ -433,7 +475,7 @@ const OPENED_ANEW = new Set()
 /** `batch`: the one batch that is asked about, where the round is at several. `last`: what the user is to be told of the compile that the folder has is wanted too. */
 async function readPosition(batch = undefined, last = false) {
   const names = [['scope', ctx.scope], ['autoid', ctx.autoid], ['exclude', ctx.exclude], ['spec', ctx.noSpec ? 'none' : ctx.findSpec ? undefined : ctx.spec]].filter(([, v]) => v !== undefined).map(([k, v]) => ' --' + k + ' ' + q(v)).join('')
-  const value = await pipeline('position --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + names + (batch === undefined ? '' : ' --batch ' + batch) + (HANDED_IN.size ? ' --handed-in ' + q([...HANDED_IN].join(',')) : '') + (OPENED_ANEW.size ? ' --opened-anew ' + q([...OPENED_ANEW].join(',')) : '') + (ctx.withoutUnsent ? ' --without-unsent yes' : '') + (last ? ' --last yes' : ''), batch === undefined ? '正在读取编译进度' : '正在读取第 ' + batch + ' 份的进度')
+  const value = await pipeline('position --state ' + q(root.state) + ' --open ' + q(root.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + names + (batch === undefined ? '' : ' --batch ' + batch) + (HANDED_IN.size ? ' --handed-in ' + q([...HANDED_IN].join(',')) : '') + (OPENED_ANEW.size ? ' --opened-anew ' + q([...OPENED_ANEW].join(',')) : '') + (ctx.withoutUnsent ? ' --without-unsent yes' : '') + (last ? ' --last yes' : ''), batch === undefined ? '正在读取编译进度' : '正在读取第 ' + batch + ' 份的进度', undefined, sh, batch === undefined ? undefined : '测试执行')
   if (value.schema !== 'compile-position@1') throw stopOf('fault', { detail: 'pipeline.ts position did not answer with compile-position@1.' })
   if (value.launch_number) launch = value.launch_number
   if (!value.schedule && typeof value.opened?.record?.plan_run === 'string') compileRun = value.opened.record.plan_run
@@ -468,7 +510,7 @@ function normalizeCheckpoint(raw) {
 }
 // One at a time, each with what the checkpoint holds when its turn comes: a batch can be on the devices while others are written, and both save it.
 let saving = Promise.resolve()
-const saveCheckpoint = (cp) => { const saved = saving.then(() => pipeline('checkpoint --state ' + q(ctx.state) + ' --result ' + base64(JSON.stringify(cp)), '正在保存进度')); saving = saved.catch(() => {}); return saved }
+const saveCheckpoint = (cp, stage) => { const saved = saving.then(() => pipeline('checkpoint --state ' + q(ctx.state) + ' --result ' + base64(JSON.stringify(cp)), '正在保存进度', undefined, sh, stage)); saving = saved.catch(() => {}); return saved }
 
 // The bound ends a launch that goes round without getting on. A round or a batch not reached before is getting on, so the count starts again
 // there: a compile whose environment gives each case a batch of its own takes more steps in one round than the bound.
@@ -524,7 +566,7 @@ const HEAR = '正在用取回的设备输出检查还没有执行的自动化用
 /** `told` is given every answer of the pipeline: it says which batches are settled. `look`: a batch waits for the finished plans to be held against what is back (`wanted`), which this loop does, for nobody else writes the state while it runs. */
 async function writeLoop(g, told, look) {
   phase('脚本编写')
-  const judge = g.pos.state.judge, stateArg = '--state ' + q(ctx.state), run = async (words, label) => { const step = await pipeline(words, label, judge); told(step); return step }, running = new Map()
+  const judge = g.pos.state.judge, stateArg = '--state ' + q(ctx.state), run = async (words, label) => { const step = await pipeline(words, label, judge, sh, '脚本编写'); told(step); return step }, running = new Map()
   // What Circle shows of the loop. A stage's total is the subagents sent for it so far and the cases that have not reached it: said again only when it changes, and since saying it enters that stage, the loop
   // goes back to its own.
   const totals = (step) => {
@@ -564,7 +606,7 @@ async function writeLoop(g, told, look) {
   // A call that brought no answer says nothing of the case. Nobody is sent for it a second time in the round: the case stays at its stage, and holds its place until another subagent was answered after it
   // (`since`). Then it is put aside with what is finished of it. It goes along with the next round, or is taken up when the others have ended (reopen_waiting) or by the next launch.
   const silent = new Map()
-  const putAside = async (label) => { const { fact } = silent.get(label), k = label.split(' ')[1]; silent.delete(label); g.unanswered[k] = (g.unanswered[k] ?? 0) + 1; const step = await pipeline('stop-case ' + stateArg + ' --case ' + q(k) + ' --reason ' + q(safe(fact)), '正在记录 ' + k + ' 号没有做成，稍后再做'); told(step); tellProgress(step); return step }
+  const putAside = async (label) => { const { fact } = silent.get(label), k = label.split(' ')[1]; silent.delete(label); g.unanswered[k] = (g.unanswered[k] ?? 0) + 1; const step = await pipeline('stop-case ' + stateArg + ' --case ' + q(k) + ' --reason ' + q(safe(fact)), '正在记录 ' + k + ' 号没有做成，稍后再做', undefined, sh, '脚本编写'); told(step); tellProgress(step); return step }
   // The first command of a launch that finds the compile at this step takes up what the launch before left. Any other hands out what is to be done next.
   const HAND_OUT = '正在安排各条用例的下一步'
   const { unfinished, asked_again: asked } = g.pos.state.counts
@@ -635,7 +677,7 @@ async function writeLoop(g, told, look) {
     if (!g.waitingAsked && (nobody || alone) && !stoppedFor) {
       g.cp.idempotency[key] = [...new Set([...(before ?? []), ...labels])].join('、')
       if (mute) g.cp.idempotency[launches] = String(times + 1)
-      await saveCheckpoint(g.cp); g.dirty = false
+      await saveCheckpoint(g.cp, '脚本编写'); g.dirty = false
       const { english, about } = silent.get(labels[0])
       throw inARow > 1 ? stopOf('model_silent', { facts: { n: inARow, ...(mute ? { times: times + 1, of: SILENT_LAUNCHES } : {}) }, detail: clip(english, 800) }) : stopOf('case_silent', { facts: { about }, detail: clip(english, 800) })
     }
@@ -744,7 +786,7 @@ async function previousOver(before, halted = () => false, place = 'device') {
   for (let slice = 0; previousAtWork && slice <= PREVIOUS_SLICES; slice++) {
     const waited = (slice - 1) * WAIT_SLICE / 60, words = '正在等上一次编译的测试执行结束，然后' + before + (waited > 0 ? '，已等 ' + waited + ' 分钟' : '')
     if (slice) now(place, words)
-    const ran = await sh(nodeCmd('pipeline.ts') + ' previous-jobs ' + HUB + (slice ? ' --wait ' + WAIT_SLICE : '') + mine() + ' ' + ONE(), slice ? words : '正在查上一次编译的测试执行有没有结束'), value = lastJson(ran.output)
+    const ran = await sh(nodeCmd('pipeline.ts') + ' previous-jobs ' + HUB + (slice ? ' --wait ' + WAIT_SLICE : '') + mine() + ' ' + ONE(), slice ? words : '正在查上一次编译的测试执行有没有结束', place === 'device' ? '测试执行' : undefined), value = lastJson(ran.output)
     if (ran.code !== EX.OK || value?.schema !== 'previous-jobs@1' || !value.active) {
       previousLost = Boolean(value?.lost)
       if (previousLost) over('上一次编译有测试执行的结果不明，请管理员在 Hub 上处理；处理以前，这套测试环境不能再执行测试', place)
@@ -760,6 +802,55 @@ async function previousOver(before, halted = () => false, place = 'device') {
 async function endPrevious() {
   const ran = await sh(nodeCmd('pipeline.ts') + ' end-previous ' + HUB + mine() + ' ' + ONE(), '正在结束上一次编译留在 Hub 上的运行'), value = lastJson(ran.output), left = value?.left?.length ?? 0
   if (ran.code !== EX.OK || value?.schema !== 'previous-ended@1' || left) over('上一次编译在 Hub 上还没有完全结束，下次启动时再处理，不影响这次编译', 'step')
+}
+
+/**
+ * The stop of a launch that did not get to open its compile: no run hangs under its booking and there is nothing to go on with, so a booking it took itself is released, and the next step says that a new one is needed. A stop that leaves
+ * the booking where it is (`kept`) says what became of it all the same.
+ */
+async function notOpened(ran, what, kept = false, between = '') {
+  const closed = !ctx.part && !kept && ctx.installRun === undefined && ctx.bookingAcquired && ctx.booking !== undefined && !ctx.keepBooking ? await settleBookings('not_opened') : null
+  return closed === null ? toolStop(ran, what, between ? { between } : undefined) : toolStop(ran, what, { between: closed.lines.join(''), rebook: closed.environment_released === true })
+}
+
+/** Whether this launch has compared the test environment with what is in use at the Hub, and the updates that it began: what one of them could not bring is not tried twice in a launch. */
+let compared = false, updates = ''
+/**
+ * Brings the test environment up to the versions in use at the Hub, once in a launch and before that writes or sends anything (tools/update-environment.ts). A launch that goes on with a compile compares too (`round`: the booking of it): on 2026-12-26 one
+ * that went on stood still for three hours over an executor component that was behind. Where it has a test execution at work it compares when the results are here and it is to write or send anything more (load_position), and asks again if it then begins another compile after all.
+ */
+async function bringUpToDate(begins, round) {
+  if (compared) return
+  // Whether an update may be at work there. One that an earlier launch began is not among those of this one (`updates`).
+  let updating = updates !== ''
+  /** The environment stays booked (`keep`) as long as anything may be at work there: whoever booked it next would find its gateway being exchanged. */
+  const stopped = async (ran, keep) => (begins ? notOpened(ran, 'update-environment.ts', keep, keep && ctx.bookingAcquired ? (updating ? '更新可能还在进行，' : '') + '测试环境的预订还留着。' : '') : toolStop(ran, 'update-environment.ts'))
+  const parts = new Map(), bookings = [['booking', ctx.booking], ['round-booking', round]].filter(([, run]) => run !== undefined).map(([k, run]) => ' --' + k + ' ' + q(run)).join('')
+  let label = '正在检查测试环境的执行器组件是不是最新', at, slice, waited
+  for (;;) {
+    const ran = await sh(nodeCmd('update-environment.ts') + ' ' + HUB + bookings + (begins ? ' --begins yes' : '') + (updates ? ' --updated ' + q(updates) : '') + (at === undefined ? '' : ' --wait ' + WAIT_SLICE) + mine() + ' ' + ONE(), label), value = lastJson(ran.output), bed = value?.environment
+    for (const part of value?.up_to_date ?? []) if (parts.has(part)) { over(isUpdated(parts.get(part), bed), 'step'); parts.delete(part) }
+    if (ran.code === EX.OK && value?.schema === 'environment-update@1') {
+      for (const one of value.left ?? []) over(LEFT[one.why](one, bed, value.skipped), 'step')
+      compared = !value.skipped
+      return
+    }
+    if (ran.code !== EX.TEMPFAIL || value?.schema !== 'environment-update-wait@1') {
+      const failure = failureIn(ran.output), told = ['environment_old', 'environment_busy', 'workflow_missing'].includes(failure?.kind), unknown = failure?.part?.state === 'unknown'
+      if (unknown) updating = true
+      // A launch that took the folder over goes on under the same booking.
+      throw await stopped(ran, unknown || ['outcome_unknown', 'taken_over'].includes(failure?.kind) || !told && (updating || at !== undefined))
+    }
+    const { waiting_for, run, part, thing, waited_seconds } = value, execution = waiting_for === 'execution'
+    updates = value.updated; updating = !execution
+    if (thing && !execution) parts.set(part, thing)
+    if (run !== at) { at = run; slice = waited = 0 }
+    waited += waited_seconds
+    const minutes = Math.round(waited / 60), one = thing ?? parts.get(part)
+    if (slice++ === (execution ? PREVIOUS_SLICES : UPDATE_SLICES)) { ran.minutes = minutes; throw await stopped(ran, true) }
+    now('step', (execution ? '正在等您上一次的测试执行结束，然后更新' + inBed(bed, one) : one ? UPDATING[one.kind](one, bed) : '正在等' + inBed(bed) + '的更新做完') + (minutes ? '，已等 ' + minutes + ' 分钟' : ''))
+    label = execution ? '正在等上一次的测试执行结束' : '正在等测试环境更新做完'
+  }
 }
 
 async function openCompile() {
@@ -796,12 +887,7 @@ async function openCompile() {
   if (ran.code !== EX.OK && dec?.schema === 'open-compile-decision@1') {
     throw new Stop({ status: 'needs_decision', question: QUESTION[dec.decision], options: dec.options.map((option) => ({ ...(option.booking === undefined ? { product: option.product } : { booking: option.booking }), label: choice(option) })), pass_back: dec.pass_back })
   }
-  // This launch did not get to open its compile: no run hangs under its booking and there is nothing to go on with, so a booking it took itself is released,
-  // and the next step says that a new one is needed. A stop that leaves the booking where it is says what became of it all the same.
-  const keepForBuild = ctx.installRun !== undefined || (dec?.keep_booking === true && dec.booking === ctx.booking)
-  const closed = !ctx.part && !keepForBuild && ctx.bookingAcquired && ctx.booking !== undefined && !ctx.keepBooking ? await settleBookings('not_opened') : null
-  if (closed === null) throw toolStop(ran, 'open-compile.ts')
-  throw toolStop(ran, 'open-compile.ts', { between: closed.lines.join(''), rebook: closed.environment_released === true })
+  throw await notOpened(ran, 'open-compile.ts', dec?.keep_booking === true && dec.booking === ctx.booking)
 }
 
 /** `without`: the cases of the batch that do not run with it, where it goes to the devices while others are still written. */
@@ -813,7 +899,7 @@ async function mergeAhead(s) {
   const { dir, batch } = s.merge.ahead, book = '第 ' + batch + ' 份'
   now('ahead', '正在准备' + book)
   for (let step = 1; step <= MERGE_STEPS_MAX; step++) {
-    const ran = await sh(mergeCommand(s, s.plans.latest, dir, batch, 0, s.merge.ahead.without), '正在准备第 ' + batch + ' 份 Excel（第 ' + step + ' 步）'), op = lastJson(ran.output), meta = op?.done === false && op.metadata && typeof op.metadata === 'object' ? op.metadata : null
+    const ran = await sh(mergeCommand(s, s.plans.latest, dir, batch, 0, s.merge.ahead.without), '正在准备第 ' + batch + ' 份 Excel（第 ' + step + ' 步）', '脚本合并'), op = lastJson(ran.output), meta = op?.done === false && op.metadata && typeof op.metadata === 'object' ? op.metadata : null
     if (ran.code !== EX.OK || meta === null || meta.unjudged) { over(book + '还没有准备好，轮到时接着准备', 'ahead'); return }
     if (meta.next_step === 'start_merge_run') { over(book + '已准备好，排在后面', 'ahead'); return }
   }
@@ -827,7 +913,7 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
   for (let step = 1, after = 0, next = s.merge.in_progress ? 'submit_merge' : ''; step <= MERGE_STEPS_MAX; step++) {
     // Everything before the hand-in needs no device. A launch that ends meanwhile hands in nothing.
     if (next === 'start_merge_run' || next === 'submit_merge') { if (await previousOver('提交' + bookOf(s), g.halted)) now('device', merging(s, next)); if (g.halted?.()) return { cases: [] } }
-    const name = '正在合成' + excelOf(s) + '（第 ' + step + ' 步）', ran = await sh(mergeCommand(s, plansDir, outDir, batchNo, after), name), op = await whole(ran, name), line = firstLine(ran.output)
+    const name = '正在合成' + excelOf(s) + '（第 ' + step + ' 步）', ran = await sh(mergeCommand(s, plansDir, outDir, batchNo, after), name, '脚本合并'), op = await whole(ran, name, '脚本合并'), line = firstLine(ran.output)
     after = 0
     if (ran.code === EX.OK) {
       if (op && op.done === false) {
@@ -872,7 +958,7 @@ async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir, halted 
   let seen = false, quiet = 0
   now('device', executing(s))
   for (let slice = 1; slice <= slices; slice++) {
-    const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(run) + ' --out ' + q(outDir) + ' --wait ' + WAIT_SLICE + (s.returns.last === undefined ? '' : ' --beside ' + q(s.returns.last)) + mine() + ' ' + ONE(), '正在等设备执行' + bookOf(s))
+    const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(run) + ' --out ' + q(outDir) + ' --wait ' + WAIT_SLICE + (s.returns.last === undefined ? '' : ' --beside ' + q(s.returns.last)) + mine() + ' ' + ONE(), '正在等设备执行' + bookOf(s), '测试执行')
     const op = lastJson(ran.output)
     if (ran.code === EX.OK && op) return op.done === true && op.response && typeof op.response === 'object' ? op.response : op
     // Only a recorded wait on a still-running device job advances the polling window.
@@ -920,7 +1006,7 @@ const handedIn = (s) => s.merge.plans ?? s.plans.latest
 const resubmittable = (s) => typeof handedIn(s) === 'string' && handedIn(s) !== ''
 async function resubmitPlans(s, after = 0, label = '正在重新提交' + bookOf(s) + '，上次没有发到设备') {
   // The pause and the submission are one command, and together they stay under what a command may take.
-  const ran = await sh(nodeCmd('submit-plans.ts') + ' ' + HUB + ' --run ' + q(s.merge.run) + ' --model ' + q(ctx.model) + ' --plans ' + q(handedIn(s)) + ' --timeout-sec ' + Math.min(MERGE_SUBMIT_WAIT, LIMIT - after - 30) + (after ? ' --after-sec ' + after : '') + ' --returns ' + q(s.returns.dir) + (s.returns.last === undefined ? '' : ' --beside ' + q(s.returns.last)) + mine() + ' ' + ONE(), label)
+  const ran = await sh(nodeCmd('submit-plans.ts') + ' ' + HUB + ' --run ' + q(s.merge.run) + ' --model ' + q(ctx.model) + ' --plans ' + q(handedIn(s)) + ' --timeout-sec ' + Math.min(MERGE_SUBMIT_WAIT, LIMIT - after - 30) + (after ? ' --after-sec ' + after : '') + ' --returns ' + q(s.returns.dir) + (s.returns.last === undefined ? '' : ' --beside ' + q(s.returns.last)) + mine() + ' ' + ONE(), label, '测试执行')
   if (ran.code !== EX.OK) throw toolStop(ran, 'submit-plans.ts')
   return lastJson(ran.output)
 }
@@ -997,14 +1083,14 @@ async function analyze(g, s, rows, meanwhile = false) {
   const rememberUnavailable = async (r, fact, said) => {
     g.cp.idempotency[unavailableKey(r)] = said === undefined ? fact : fact + '：' + said
     over(casesOf([r]) + ' 的失败分析没有做成，重新编写时不带分析')
-    await saveCheckpoint(g.cp)
+    await saveCheckpoint(g.cp, '失败分析')
     g.dirty = false
   }
   const todo = rows.filter(r => !unanswered.has(ofRun(r)) && !Object.hasOwn(g.cp.idempotency, noteKey(r)) && !Object.hasOwn(g.cp.idempotency, unavailableKey(r)))
   const tasks = []
   if (todo.length) now(place, '正在准备 ' + todo.length + ' 条用例的失败分析')
   for (const r of todo) {
-    const made = await sh(analystTask(s, r, s.round_dir, 'tasks/analysis/' + r.k + '-' + (r.prior.length + 1) + '-1.md'), '正在准备 ' + r.k + ' 号的失败分析')
+    const made = await sh(analystTask(s, r, s.round_dir, 'tasks/analysis/' + r.k + '-' + (r.prior.length + 1) + '-1.md'), '正在准备 ' + r.k + ' 号的失败分析', '失败分析')
     if (made.code !== EX.OK || firstLine(made.output) === '') {
       await rememberUnavailable(r, '失败分析 ' + r.k + ' 的任务简报没有生成', firstLine(made.output) || '工具没有返回任务简报（退出码 ' + made.code + '）')
       continue
@@ -1020,7 +1106,7 @@ async function analyze(g, s, rows, meanwhile = false) {
       ? r.whole.cases + ' cases of this compile stood in one workbook in this run.' + (before ? ' The same plan passed before in a workbook of ' + before + (before === 1 ? ' case.' : ' cases.') + rules + (r.passed_log === undefined ? '' : ' The log of that run: ' + r.passed_log + '.') : '') + '\n\n'
       : r.passed_log === undefined ? '' : 'The same plan passed in another run of this compile.' + rules + ' The log of that run: ' + r.passed_log + '\n\n'
     const result = await invokeAgent(prompt + '\n\n' + passed + HAND_BACK, { agentType: ANALYST, label: shown(label, r.autoid), phase: '失败分析', schema: analysisSchema(s.attribution_codes) })
-    const note = (answer) => sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '正在保存 ' + r.k + ' 号的失败分析')
+    const note = (answer) => sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(r.returns) + ' --item ' + q(r.item_file) + ' --run ' + q(r.plan_dir ?? s.plan_dir) + ' --result ' + base64(JSON.stringify(answer)), '正在保存 ' + r.k + ' 号的失败分析', '失败分析')
     let words
     const conclusion = result.value
     noting = noting.then(async () => {
@@ -1063,7 +1149,7 @@ async function analyze(g, s, rows, meanwhile = false) {
   const silentKey = idemKey(s.round_dir, 'analysis_unanswered', 'all'), silent = rows.flatMap((r) => unanswered.get(ofRun(r)) ?? [])
   if (!meanwhile && silent.length > (answered ? 1 : 0) && answered === g.analyses.before && !Object.hasOwn(g.cp.idempotency, silentKey)) {
     g.cp.idempotency[silentKey] = String(silent.length)
-    await saveCheckpoint(g.cp); g.dirty = false
+    await saveCheckpoint(g.cp, '失败分析'); g.dirty = false
     throw silent.length > 1 ? stopOf('analyses_silent', { facts: { n: silent.length }, detail: clip(silent[0], 800) }) : stopOf('case_silent', { facts: { about: casesOf(rows.filter((r) => unanswered.has(ofRun(r)))) + ' 的失败分析' }, detail: clip(silent[0], 800) })
   }
   const left = rows.filter((r) => !kept.has(r.index) && !s.notes.have.includes(r.index))
@@ -1339,7 +1425,7 @@ async function compile() {
     // A merge that is under way has its plans. Until its merge run is open nothing of it can be on the devices, and the hosts are looked at as they are now.
     if (!resume || s.merge.started === undefined) {
       // It looks at the test hosts too: what a case that was cut off left running there stands in the output of the next ones. It is told and nothing is ended.
-      const got = await pipeline('collect --state ' + q(ctx.state) + (resume ? '' : ' --out ' + q(plansDir) + (meanwhile ? ' --meanwhile yes' : '')) + ' ' + HUB + ' ' + ONE(), resume ? '正在检查测试主机上有没有留下的进程' : '正在收集写好的自动化用例')
+      const got = await pipeline('collect --state ' + q(ctx.state) + (resume ? '' : ' --out ' + q(plansDir) + (meanwhile ? ' --meanwhile yes' : '')) + ' ' + HUB + ' ' + ONE(), resume ? '正在检查测试主机上有没有留下的进程' : '正在收集写好的自动化用例', undefined, sh, '脚本合并')
       if (got.hosts_left) over(onHosts(got.hosts_left))
       if (Array.isArray(got.hosts_unread) && got.hosts_unread.length && !state.hostsUnread) { state.hostsUnread = true; over('没能检查测试主机上有没有留下的进程，编译继续') }
       if (!resume) { g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
@@ -1437,8 +1523,14 @@ async function compile() {
         // A launch that names another mind map, or another build, than the folder's compile was opened for asks for that compile: the Hub is not asked. So does one that
         // names other cases once the folder's compile has been delivered; a compile still under way goes on with the cases it was opened for.
         const opened = g.pos.launch ?? g.pos.opened.record ?? {}, round = g.pos.state
-        if (ctx.booking !== undefined && round?.booking !== undefined && ctx.booking !== round.booking) g.booking = await bookingNow(round)
         const named = [...(typeof opened.subject === 'string' && opened.subject !== ctx.subject ? ['subject'] : []), ...(ctx.build !== undefined && typeof opened.build === 'string' && !sameBuild(opened.build, ctx.build) ? ['build'] : []), ...(g.pos.opened.other_cases === true && delivered ? ['scope'] : [])]
+        // Results that are out are fetched, and what has passed is delivered, without the environment: no update stands in the way of that.
+        if (!named.length) {
+          g.compareLater = Boolean(round) && WITHOUT_BOOKING.has((await dueNow(g)).event)
+          if (!g.compareLater) { await bringUpToDate(false, round?.booking ?? opened.booking); g.compareLater = !compared }
+        }
+        // After the update: with its component down nobody can read the devices of a booking.
+        if (ctx.booking !== undefined && round?.booking !== undefined && ctx.booking !== round.booking) g.booking = await bookingNow(round)
         if (!named.length) now('step', '正在检查脑图、手册和工作流有没有更新')
         const asked = named.length ? { changed: named.map((what) => ({ what })), unknown: [] } : await inputsNow()
         // The Hub reads the devices of the booking that is over. Those of the new one have just been read.
@@ -1466,9 +1558,15 @@ async function compile() {
         }
         return { terminal }
       }
-      if (!g.pos.opened.exists) return { event: 'need_open' }
+      if (!g.pos.opened.exists) { if (!ctx.part) await bringUpToDate(true); return { event: 'need_open' } }
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
+      // The results that were out are here, and the launch is to write or send something: what it could not compare before is compared now, once. An update registers a rule, which the round then takes up as at the beginning of a launch.
+      if (g.compareLater && (s.returns.done || s.merge.run === null && s.merge.started === undefined) && !WITHOUT_BOOKING.has((await dueNow(g)).event)) {
+        g.compareLater = false
+        await bringUpToDate(false, s.booking)
+        if (updates) g.newer = (await inputsNow()).documents ?? []
+      }
       const mark = JSON.stringify([s.plan_run, s.booking, s.counts, s.merge, s.returns, s.volume, s.whole, s.notes, s.stopped, s.unjudged, s.waiting, s.unheard, g.cp.relaunch_resubmits, g.cp.stopped_unsent, g.cp.unsent_tries, g.cp.let_go, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
       if (mark === g.lastMark) throw stopOf('fault', { detail: 'The last step (' + g.cp.node + ') changed nothing in ' + ctx.state + ', and the flow would take it again.' })
       g.lastMark = mark; return { event: 'route' }
@@ -1479,7 +1577,8 @@ async function compile() {
       await endPrevious()
       goingOn = undefined; compileRun = undefined
       over((g.pos.opened.other_specifications ? (ctx.noSpec ? '这次不带规格书，和上次不同，从头编译' : '这次点名的规格书和上次的不同，从头编译') : g.changed.length ? changedWords(g) + '已更新，从头重新编译' : g.anew ? '按您的要求从头编译' : '上一次的编译没有收完，已经收好，从头编译') + '；上一次编译的文件都留着', 'step')
-      begun = false; unbound = false; specifications = undefined
+      // The compile that begins now can go on under another booking.
+      begun = false; unbound = false; specifications = undefined; compared = false
       ctx = root; g.cp = emptyCheckpoint(); g.dirty = false; g.lastMark = ''; g.booking = null; g.newer = []
       return { event: 'next' }
     },
@@ -1673,7 +1772,7 @@ async function compile() {
       for (const chk of pendingResidueChecks(g, s)) {
         const key = idemKey(s.merge.run ?? s.plan_run, 'residue_check', chk.device + ':' + chk.line)
         now('device', '正在检查设备 ' + chk.device + ' 上有没有残留配置')
-        const ran = await sh(nodeCmd('device-read.ts') + ' ' + HUB + ' --booking ' + q(rc.booking) + ' --device ' + q(chk.device) + ' --line ' + q(chk.line) + ' --out ' + q(chk.out) + ' --people yes' + (rc.bed ? ' --bed ' + q(rc.bed) : '') + (rc.inventory ? ' --inventory ' + q(rc.inventory) : '') + ' ' + ONE(), '正在检查 ' + chk.device + ' 上有没有留下的配置')
+        const ran = await sh(nodeCmd('device-read.ts') + ' ' + HUB + ' --booking ' + q(rc.booking) + ' --device ' + q(chk.device) + ' --line ' + q(chk.line) + ' --out ' + q(chk.out) + ' --people yes' + (rc.bed ? ' --bed ' + q(rc.bed) : '') + (rc.inventory ? ' --inventory ' + q(rc.inventory) : '') + ' ' + ONE(), '正在检查 ' + chk.device + ' 上有没有留下的配置', '测试执行')
         if ([EX.USAGE, EX.NOPERM, EX.CONFIG].includes(ran.code)) throw toolStop(ran, 'device-read.ts')
         const res = lastJson(ran.output)
         g.cp.idempotency[key] = res?.read ? String(res.file ?? chk.out) : 'unread:' + String(res?.why ?? clip(firstLine(ran.output), 120))
@@ -1692,12 +1791,12 @@ async function compile() {
       // The user goes on without it, and it was handed in once more in this launch, or is too old for that. Its cases leave when the round is over; in the place of the run of all cases the batches are delivered.
       if (s.returns.told && !g.meanwhile) {
         if (s.whole?.under_way) { HANDED_IN.clear(); g.cp.offered_unsent = {}; g.dirty = true; await endWhole(s, ' --said ' + q(safe(whyUnsent(raw).why || '测试执行没有发到设备', 600)), 'unsent'); return { event: 'next' } }
-        g.cp.let_go[run] = true; offerOver(g, s); g.dirty = false; await saveCheckpoint(g.cp)
+        g.cp.let_go[run] = true; offerOver(g, s); g.dirty = false; await saveCheckpoint(g.cp, '测试执行')
         return { event: 'next' }
       }
       // Where another batch waits already, this one is not waited for as long as the first: it goes behind the others too, and the next launch hands it in again.
       if (!g.meanwhile && !HANDED_IN.has(run) && others.length) {
-        HANDED_IN.add(run); g.cp.stopped_unsent[run] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp)
+        HANDED_IN.add(run); g.cp.stopped_unsent[run] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp, '测试执行')
         return { event: 'next' }
       }
       // A workbook of the compile that was set aside had no job yet when it was asked about, and has the devices now. That is no reason to be mended, and does not count.
@@ -1708,7 +1807,7 @@ async function compile() {
           // The same step can be due again, and that is no standstill: what had the devices has ended meanwhile.
           g.lastMark = ''
           try { await resubmitPlans(s) }
-          catch (error) { if (noAnswer(error)) { g.cp.unanswered[run] = s.returns.dir; await saveCheckpoint(g.cp).catch(() => {}) } throw error }
+          catch (error) { if (noAnswer(error)) { g.cp.unanswered[run] = s.returns.dir; await saveCheckpoint(g.cp, '测试执行').catch(() => {}) } throw error }
           return { event: 'next' }
         }
         // The Hub keeps the environment for one whose outcome it does not know until an administrator has settled it. No wait and no other hand-in ends that.
@@ -1716,9 +1815,9 @@ async function compile() {
       }
       if (!HANDED_IN.has(run) && tries < UNSENT_TRIES && resubmittable(s) && !s.returns.no_more) {
         waitsToResubmit(s, tries + 1)
-        g.cp.unsent_tries[run] = { dir: s.returns.dir, n: tries + 1 }; g.dirty = false; await saveCheckpoint(g.cp)
+        g.cp.unsent_tries[run] = { dir: s.returns.dir, n: tries + 1 }; g.dirty = false; await saveCheckpoint(g.cp, '测试执行')
         try { await resubmitPlans(s, UNSENT_WAIT) }
-        catch (error) { if (before) g.cp.unsent_tries[run] = before; else delete g.cp.unsent_tries[run]; if (noAnswer(error)) g.cp.unanswered[run] = s.returns.dir; await saveCheckpoint(g.cp).catch(() => {}); throw error }
+        catch (error) { if (before) g.cp.unsent_tries[run] = before; else delete g.cp.unsent_tries[run]; if (noAnswer(error)) g.cp.unanswered[run] = s.returns.dir; await saveCheckpoint(g.cp, '测试执行').catch(() => {}); throw error }
         return { event: 'next' }
       }
       // What was tried already is said, so that it is not taken for something still to try. A start again has handed the plans in once.
@@ -1730,7 +1829,7 @@ async function compile() {
         g.cp.stopped_unsent[run] = s.returns.dir
         g.cp.offered_unsent = !s.returns.can_leave ? {} : s.whole?.under_way ? { whole: true } : { cases: [...new Set([...waiting.flatMap((one) => one.cases), ...(s.returns.cases ?? [])])] }
       }
-      g.dirty = false; await saveCheckpoint(g.cp)
+      g.dirty = false; await saveCheckpoint(g.cp, '测试执行')
       throw notSent(run, s.returns.unsent_job, tried, whyUnsent(waiting.length ? waiting.flatMap((one) => one.facts) : raw), residueSummary(g, s), g.meanwhile ? undefined : s)
     },
     async relaunch_resubmit(g) {
@@ -1741,9 +1840,9 @@ async function compile() {
       g.cp.relaunch_resubmits[run] = g.cp.stopped_unsent[run] = s.returns.dir; g.dirty = false
       // While others are written this is no last word on it: the round hands it in again when the writing is over, maybe an hour later.
       if (!g.meanwhile) HANDED_IN.add(run)
-      await saveCheckpoint(g.cp)
+      await saveCheckpoint(g.cp, '测试执行')
       try { await resubmitPlans(s) }
-      catch (error) { delete g.cp.relaunch_resubmits[run]; HANDED_IN.delete(run); if (noAnswer(error)) g.cp.unanswered[run] = s.returns.dir; await saveCheckpoint(g.cp).catch(() => {}); throw error }
+      catch (error) { delete g.cp.relaunch_resubmits[run]; HANDED_IN.delete(run); if (noAnswer(error)) g.cp.unanswered[run] = s.returns.dir; await saveCheckpoint(g.cp, '测试执行').catch(() => {}); throw error }
       return { event: 'next' }
     },
     async analyze_and_rework(g) {

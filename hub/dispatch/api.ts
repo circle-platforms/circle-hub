@@ -7,6 +7,8 @@ export { type Exchange, type SaveResponse, type ResponseMetadata } from './trans
 export { DispatchService, type DispatchOptions, type JobStatus } from './service.ts';
 export { verifyInput, type VerifiedInput, type VerificationPort } from './proof.ts';
 export type { DocumentIdentityReading } from './document-identity.ts';
+export { componentRows, type BookingComponent, type ComponentRow, type EnvironmentComponents, type KitInUse } from './component-state.ts';
+export { documentRefusal, type NamedDocuments } from './document-patch.ts';
 
 export { observationHashes, rpcResponse, toolContent } from './observations.ts';
 

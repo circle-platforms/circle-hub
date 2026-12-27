@@ -113,6 +113,50 @@
 
 实际派发时 Hub 在该作业的预检中重新检查，文档取核验运行冻结的修订。已声明检查而身份不同或缺失时不提交作业。即使预检时两个身份相同，运行对原文档和产物的核验仍然照常进行。
 
+## 更新执行器自己的组件
+
+一个执行器可以专门用来更新测试环境上的执行器组件和 Python 库。它另有自己的密钥和工作流包（`proof.package`），和跑用例的执行器登记在同一套环境、同一份规则文档上。两处声明都是可选的，没有声明的执行器照旧。以下的名字和字段是合成示例。
+
+```json
+{
+  "input_documents": { "contract": "demo-rules" },
+  "precheck_context": {
+    "component": {
+      "observed": "/component",
+      "rule": { "workflow": "demo-compile", "slot": "contract", "expected": "/original/contract_sha256" }
+    }
+  },
+  "calls": { "precheck": { "tool": "inspect", "arguments": { "component_only": true } } },
+  "result": {
+    "document": {
+      "slot": "contract",
+      "state": "/component/state",
+      "states": ["installed", "already"],
+      "base": "/component/rule/base_contract_sha256",
+      "patch": "/component/rule/patch",
+      "digest": "/component/rule/contract_sha256",
+      "member": "contract_sha256"
+    }
+  }
+}
+```
+
+`precheck_context.component`：`observed` 指向 `calls.precheck` 应答里的 `component-state@1`，写明现在装的是哪一版。这次读取不取得租约，所以 `calls.precheck` 不能绑定租约身份或令牌，有执行在跑时也照样问。`rule` 写明哪个工作流的执行器读这份规则、在哪个槽，以及规则里哪个值等于组件报的 `contract_sha256`。`GET /run-export/<预订>/components`（`environment-components@1`）用它比较这套环境和管理员设为在用的安装包（`component-state.ts`），列出要更新的：先是组件，或者只是规则，然后是每一组库。
+
+- 每一项的 `start` 是 `start_run` 要写的 `inputs` 和 `parameters`。没有 `start` 的不能开运行。
+- `held`：同一个安装包在这套环境上以 `rolled_back` 或 `broken` 结束过，管理员重新设为在用以前不再自动装。记的是作业收尾时的 `document` 事件，不看是谁开的运行。
+- `refused`：规则文档还有别的环境在用，或者两个执行器登记的不是同一份，装好以后规则没有办法登记，所以开运行以前就说。只装库的不受影响。
+- `busy`：这套环境上有没有结束的作业。`own` 是不是提问的人自己的，别人的不给运行号；`update` 是不是一次安装，安装进行中不去问网关；`lost` 是结果不明、在等管理员处置。
+- `unread`：没有读到，`differs` 这时是 null。没有这样的执行器，或者网关不报组件的，答 404。
+
+`result.document`：这个作业会改一份命名文档（`document-patch.ts`）。应答里 `state` 是 `states` 之一时，Hub 把 `patch` 加到自己那一份上，重算文档自己的摘要（去掉 `member` 以后的规范 JSON 的 SHA-256），等于 `digest` 才登记。`patch` 是 RFC 6902 的 `add`、`remove`、`replace` 和同一个数组里的 `move`，不带 `member` 这一项。和执行器自己的文档一起登记的，还有验证程序的原件：同一个 `target` 上启用的、用同一份文档的执行器各由哪个程序派生，那个程序同一个槽里的文档先登记，因为再登记一次环境时会照它重抄；登记安装用的执行器时不用写 `bound_program`。其中一份文档别的测试环境也在用，或者别的地址上的验证程序也在用时，不派发、也不登记，写明是哪一份。这样的作业没有结束、或者结果不明时，它那套环境的预订也不能释放。
+
+- 看的是 `state`，不是用例的通过或失败：心跳断过一次的作业没有结论，可是文档已经要换了。作业号、请求号、发出字节的摘要、`complete` 和经过认证的结果归属都要对得上。
+- 执行器是由一份程序派生的，程序所用的那份文档和这套环境的副本一起换成同样的字节，先换程序的那一份；管理员另外改过的程序文档不动。
+- 登记以前再看一次：现在登记的还是不是 `base`，有没有别的环境在用这份文档。登记在作业结束以前做，谁看到作业结束，读到的就是新的一版。
+- 没有登记成的，原因写进给成员看的事实里。文档和改动的内容不写进日志、事实和报错。
+- 以管理员的名义登记（Hub 自己派发的作业用第一个在职的管理员），指针的移动记下是哪次运行引起的。
+
 ## 逐座位只读探测
 
 探测只由执行器定义声明，Hub 发出。形状如下，工具名、命令和字段均为合成示例：

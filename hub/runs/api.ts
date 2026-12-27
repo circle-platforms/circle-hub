@@ -62,7 +62,7 @@ export type {
 export {recheckEffectChecks} from './engine/recheck-effect.ts';
 export { packSchema } from './engine/slots.ts';
 
-export {runById, listRunRecords, resultsOf} from './engine/store.ts';
+export {runById, listRunRecords, resultsOf, successorsOf} from './engine/store.ts';
 /** The summary of a stored result worked out again from the result: what a reader uses for a summary that has not the current shape. */
 export {summarizeStored} from './engine/result-summary.ts';
 export { backfillCitations, citedNodeKey, personalCitedEntryKey, citationIndex, citationsComplete, countCitations, countEntryCitations, citationsIndexedSince, type CitationCount } from './engine/store.ts';

@@ -308,6 +308,8 @@ export async function grantLeases(
       if(!row||row.user!==user.id||!lineage.has(row.run))refuse('LEASE_UNAVAILABLE','租约不在这次运行的血缘持有之下','由预订运行或同一用户的后继运行来续期或释放');
       if(row!.released||row!.expires_at!==null&&Date.parse(row!.expires_at)<=now.getTime())refuse('LEASE_EXPIRED','租约已释放或过期','重新取得租约并重新证明基线');
     }
+    // Whoever booked the environment next would find its gateway being exchanged.
+    if(op==='release'&&(await ctx.deps.leaseJobs?.(keys))?.some(job=>job.updates))refuse('LEASE_UNAVAILABLE','这套测试环境正在更新，更新做完以前不能释放','等更新做完再释放；更新的结果不明时，请管理员在 Hub 上处理');
   }
   const done:LeaseDone[]=[]; const acquired:string[]=[];
   const compensate=async()=>{if(acquired.length)await service.release({keys:acquired,holder:{user:user.id,run:runId}}).catch(()=>undefined);};
@@ -713,7 +715,7 @@ async function startFresh(
 
   const feedingOffset=await ctx.deps.knowledge.feeding?.freeze(user,runId,target.root?.root??null);
   const feedingScope={composition:target.root?.composition??null,product:target.product?.product.id??null,root:target.root?.root??null,run:runId,line:target.line,feeding_offset:feedingOffset,declaredLine:workflow.workflow.feeding?.declared_line_parameter?parameters[workflow.workflow.feeding.declared_line_parameter] as string:undefined};
-  const bound = await step('bind-inputs', () => bindInputs(ctx, user, workflow, input.inputs, runId, call.traceId, target.root?.composition ?? null,selectedBuild,variables,target.unversionedRoot ? {root:target.unversionedRoot.root,composition:target.unversionedRoot.composition} : null,feedingScope,new Set(defaulted.late.map(row=>row.slot)))).catch(error=>predecessorInputRefusal(error,predecessor?.body??null,workflow));
+  const bound = await step('bind-inputs', () => bindInputs(ctx, user, workflow, input.inputs, runId, call.traceId, target.root?.composition ?? null,selectedBuild,variables,target.unversionedRoot ? {root:target.unversionedRoot.root,composition:target.unversionedRoot.composition} : null,feedingScope,new Set(defaulted.late.map(row=>row.slot)),predecessor?.body.run)).catch(error=>predecessorInputRefusal(error,predecessor?.body??null,workflow));
   // The projection runs before any group exists; the expected sources and the checks see the frozen groups. The builds of
   // the bound product are known from the target and frozen with the run, so they are the same at projection and evaluation.
   const {criterionReview,criterionSnapshot,builds}=await step('read-context',async()=>({
