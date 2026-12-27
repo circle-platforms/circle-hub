@@ -5151,48 +5151,25 @@ test('it is the same where the rounds of the case are used up, and where it is n
 });
 
 // Matrix row 761 (2026-12-26). Three runs of such a plan would have ended its case as a defect of the device, and the plan was at fault.
-const PROFILE = { allowed: ['cmd', 'cmd_config'].map((method) => ({ object: 'dut0', method, parameters: { cmd: 'device_cli' } })) }, BLIND: RanOnce = { cut: true };
-/** As `found`, with the profile of each round: what a call does is known, and so which replies are missing where a session came back without its beginning. */
-const readable = async (runs: RanOnce[], again = false) => { const one = await found(runs); for (const { dir } of [{ dir: 'plan-run' }, ...(one.state.plan_history ?? [])]) await put(join(dir, 'sources', 'profile.json'), PROFILE); if (again) one.b.again = {}; return one; };
-test('a finding on a run that shows nothing of the device ends no case, and one that an earlier version kept with what failed as what shows the function at work sends no plan out again', async () => {
-  const KEPT: RanOnce = { in_force: '2026-12-25 08:00:00 state down' }, made = readable;
+test('a finding on a run that shows nothing of the device sends no plan out again and ends no case: one that an earlier version kept with what failed as what shows the function at work, and one without the replies to what the plan configured', async () => {
+  const profile = { allowed: ['cmd', 'cmd_config'].map((method) => ({ object: 'dut0', method, parameters: { cmd: 'device_cli' } })) }, KEPT: RanOnce = { in_force: '2026-12-25 08:00:00 state down' }, BLIND: RanOnce = { cut: true };
+  const made = async (runs: RanOnce[], again = false) => { const one = await found(runs); for (const { dir } of [{ dir: 'plan-run' }, ...(one.state.plan_history ?? [])]) await put(join(dir, 'sources', 'profile.json'), profile); if (again) one.b.again = {}; return one; };
   for (const [what, run] of [['kept so', KEPT], ['no replies', BLIND]] as const) {
-    if (run === KEPT) { const one = await made([run]); await one.play(); assert.deepEqual([one.b.stage, one.b.again, one.b.device_defect, one.written().length], ['writing', undefined, undefined, 1], `${what}: a writer gets the case as any other`); }
+    const one = await made([run]); await one.play();
+    assert.deepEqual([one.b.stage, one.b.again, one.b.device_defect, one.written().length], ['writing', undefined, undefined, 1], `${what}: a writer gets the case as any other`);
     // 3.48.0 had sent the plan out again, and it failed so again. The program does not count that by itself: an analyst is sent, and his answer decides.
     const twice = await made([run, { ...run, noted: false }], true);
     assert.deepEqual((await twice.at()).returns.rows.map((row) => [row.k, row.counted]), [['01', undefined]], what);
     const thrice = await made([run, run, run], true); await thrice.play();
     assert.deepEqual([thrice.b.stage, thrice.b.excluded, thrice.b.device_defect], ['writing', undefined, undefined], `${what}: nor do three`);
     const renewed = await made([run]); await renew(renewed.state, OPENED, {}, gates(renewed.t.run));
-    assert.deepEqual([renewed.b.stage, renewed.b.again, renewed.b.excluded, renewed.written().length], run === KEPT ? ['writing', undefined, undefined, 1] : ['ready', {}, undefined, 0], `${what}: the same at a renewal`);
+    assert.deepEqual([renewed.b.stage, renewed.b.again, renewed.b.excluded, renewed.written().length], ['writing', undefined, undefined, 1], `${what}: the same at a renewal`);
   }
   // With the whole record of a later run the same plan runs again as it is, and the failure before is none of those that count.
   const later = await made([BLIND, {}]); await later.play();
   assert.deepEqual([later.b.stage, later.b.again, later.written()], ['ready', {}, []]);
   const seen = await made([BLIND, {}, {}, {}]); await seen.play();
   assert.deepEqual([seen.b.excluded, seen.b.device_defect?.failed, seen.b.device_defect?.runs, seen.b.device_defect?.runs_in_all], [CLOSING.device_defect, 3, 3, 4]);
-});
-
-test('where a finding has all three quotes and nothing but the replies to the configuring commands is missing, the plan runs again as it is, twice at most and without a round, and what comes back then decides', async () => {
-  const goesOn = async (one: Awaited<ReturnType<typeof readable>>, run: RanOnce) => { await put(join(one.state.plan_dir, 'sources', 'profile.json'), PROFILE); return rework(one.state, ...await comesBack(one.state, [[one.b, run]]), gates(one.t.run)); };
-  const first = await readable([BLIND]), step = await first.play();
-  assert.deepEqual([first.b.stage, first.b.again, first.b.device_rounds, first.planOf(), first.written(), step.came?.[0]], ['ready', {}, 1, first.plan, [], { what: 'runs_again', cases: someOf(1) }]);
-  // The next one lacks the replies to the same step. The plan as it is brings no more, and the case has used one round.
-  await goesOn(first, BLIND);
-  assert.deepEqual([first.b.stage, first.b.again, first.b.device_rounds, first.b.device_defect, first.written().length, first.b.prior!.at(-1)!.settled], ['writing', undefined, 1, undefined, 1, true]);
-  // Runs without a conclusion are among the two.
-  const silent = await readable([BLIND]); await silent.play(); await goesOn(silent, { silent: true });
-  assert.deepEqual([silent.b.stage, silent.b.again, silent.written()], ['ready', {}, []]);
-  await goesOn(silent, { silent: true });
-  assert.deepEqual([silent.b.stage, silent.b.again, silent.b.device_rounds, silent.b.prior!.map((run) => run.returns)], ['writing', undefined, 1, ['returns-1']], 'its writer is given the run with the finding');
-  // The replies are there: the failure counts from here on as any other, a pass is a pass, and an analysis that finds the plan at fault sends the case to a writer.
-  const seen = await readable([BLIND]); await seen.play();
-  for (const run of [{}, { noted: false }, { noted: false }] as RanOnce[]) { assert.deepEqual([seen.b.stage, seen.b.device_rounds, seen.written()], ['ready', 1, []]); await goesOn(seen, run); }
-  assert.deepEqual([seen.b.excluded, seen.b.device_defect?.failed, seen.b.device_defect?.runs, seen.b.device_defect?.runs_in_all], [CLOSING.device_defect, 3, 3, 4]);
-  const held = await readable([BLIND]); await held.play(); await goesOn(held, { passes: true });
-  assert.deepEqual([held.b.stage, held.b.again, held.b.device_passed, held.b.device_rounds, held.planOf(), held.written()], ['ready', undefined, true, 1, held.plan, []]);
-  const other = await readable([BLIND]); await other.play(); await goesOn(other, { attribution: 'producer_error' });
-  assert.deepEqual([other.b.stage, other.b.again, other.written().length], ['writing', undefined, 1]);
 });
 
 test('what the four runs behind the finding say: all of them pass and the case has passed with this plan, or the device does it now and then', async () => {

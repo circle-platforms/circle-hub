@@ -4,7 +4,7 @@ import { readFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { analysisOf, blindFinding, countOf, failedAgain, failedBefore, nextOf, standingOf, standsIn, type Count } from './device-defect.ts';
+import { analysisOf, blindFinding, countOf, failedAgain, failedBefore, nextOf, standsIn, type Count } from './device-defect.ts';
 import type { CaseNote } from './delivery.ts';
 import { newestRun } from './plan-runs.ts';
 
@@ -16,7 +16,7 @@ interface Round {
   sends: string[]; seeks?: string; also?: { seeks: string; holds: boolean }; shows: string; described?: string; /** A second read behind the first one, with the same check: whether that held in each of the two. */ twice?: [boolean, boolean];
   verdict?: 'pass' | 'fail' | 'inconc'; build?: string; unproven?: true; /** The round is a run for delivery. */ together?: true; /** The case did not run in this round. */ absent?: true;
   finding?: { in_force?: string | null; actual?: string }; attribution?: string; /** The version of the pack under which the round was opened. */ pack?: string;
-  /** What came back of the session of the device: all of it, or without what stands before the last command, or before the last one that configures. */ session?: 'whole' | 'cut' | 'part'; /** The log came back without the steps, and has the list at its end. */ lost?: true;
+  /** What came back of the session of the device: all of it, or without what stands before the last command. */ session?: 'whole' | 'cut'; /** The log came back without the steps, and has the list at its end. */ lost?: true;
   /** The executor recorded a failure of its own, for a script that ended with an error. */ ended?: true; /** A part of the text of the check that the log has masked. */ masked?: string;
 }
 const plan = ({ sends, seeks = 'state up', also, described = '', twice }: Round) => ({ item: ITEM, slots: { plan: [{ data: { steps: [
@@ -24,7 +24,7 @@ const plan = ({ sends, seeks = 'state up', also, described = '', twice }: Round)
   { object: 'host1', method: 'cmd', args: ['tail trace'], keywords: {} }, { object: 'dut0', method: 'cmd', args: ['show widget'], keywords: {}, description: described }, ...(twice ? [{ object: 'dut0', method: 'cmd', args: ['show gadget'], keywords: {} }] : [])],
 expects: [{ after: sends.length + 1, text: 'answered' }, ...[seeks, ...(also ? [also.seeks] : [])].map((text) => ({ after: sends.length + 2, text })), ...(twice ? [{ after: sends.length + 3, text: seeks }] : [])] } }] } });
 /** The session of the device in such a run. The end of one that is long comes back alone, and begins in the middle of a reply. */
-const sessionOf = ({ sends, shows, session }: Round): string => { const part = ['', 'DUT#show widget', ...shows.split('\n'), 'DUT#'], left = session === 'part' ? [`DUT#${sends.at(-1)}`, ''] : []; return (session === 'cut' || session === 'part' ? ['(90000 characters before this line are left out)', 'gadget 41', 'gadget 42', ...left, ...part.slice(1)] : ['', ...sends.flatMap((line) => [`DUT#${line}`, '']), ...part.slice(1)]).join('\r\n'); };
+const sessionOf = ({ sends, shows, session }: Round): string => { const part = ['', 'DUT#show widget', ...shows.split('\n'), 'DUT#']; return (session === 'cut' ? ['(90000 characters before this line are left out)', 'gadget 41', 'gadget 42', ...part.slice(1)] : ['', ...sends.flatMap((line) => [`DUT#${line}`, '']), ...part.slice(1)]).join('\r\n'); };
 /** A runner log in the shape recorded on 2026-12-25: the words of a step in its heading, the command, and what a check searched under it. */
 function log(round: Round): string {
   const { sends, seeks = 'state up', also, shows, verdict = 'fail', described = '', twice } = round, out: string[] = ['***********************    case discription    ***********************', 'Author         : case-compile@0', '***********************    case discription    ***********************'];
@@ -190,8 +190,6 @@ test('the report has of a case that passed how often its very plan had failed, o
   const before = async (...rounds: Round[]) => { const made = await compile(t, rounds); return failedBefore(made.state, made.c); }, OTHER: Round = { ...UP, sends: ['widget cache on', 'widget on'] };
   assert.deepEqual(await before(DOWN, UP), { runs: 2, failed: 1, same: { expected: EXPECTED, actual: 'state down' } });
   assert.deepEqual(await before(DOWN, { ...DOWN, sends: ['widget on fast'] }, OTHER), { runs: 3, failed: 2 });
-  // Its failure shows nothing of the device, and nobody has changed the plan since.
-  assert.deepEqual([await before({ ...DOWN, session: 'cut' }, UP), await before({ ...DOWN, sends: ['widget on fast'] }, { ...DOWN, session: 'cut' }, UP)], Array(2).fill({ runs: 2, failed: 1, same: { expected: EXPECTED, actual: 'state down' } }));
   assert.deepEqual([await before(DOWN, { ...AGAIN, attribution: 'producer_error' }, OTHER), await before(AGAIN, OTHER), await before(OTHER, DOWN)], [undefined, undefined, undefined], 'a later analysis found the plan at fault, no analysis, no pass');
   const aside = await compile(t, [UP, DOWN]);
   assert.equal((await newestRun({ ...aside.state, whole_aside: ['run_m1'] }, aside.c))?.returns, aside.returns(0), 'what a run of all cases that was given up says is left aside');
@@ -251,16 +249,12 @@ test('a failure without the replies to the configuring commands is none of those
 
 test('a run of which the replies to the configuring commands did not come back shows no defect of the device, whatever its analysis says; one of the same plan with a whole record counts as ever', async (t) => {
   const BLIND: Round = { ...DOWN, session: 'cut' }, SEEN: Round = { ...DOWN, session: 'whole' }, next = { ...AGAIN, session: 'whole' } as const, gone = { ...AGAIN, session: 'cut' } as const;
-  assert.deepEqual([await said(t, BLIND), await said(t, BLIND, gone, BLIND)], [undefined, undefined], 'none of them counts');
-  assert.deepEqual(await said(t, BLIND, SEEN), [1, 1, 0, 1, 'failed', 'again'], 'the count begins with the run that shows it, and the one before is among the eight that are sent');
-  assert.deepEqual([(await said(t, BLIND, SEEN, next))!.at(-1), await said(t, BLIND, SEEN, next, next)], ['again', [3, 3, 2, 3, 'failed', 'defect']]);
+  assert.deepEqual([await said(t, BLIND), await said(t, BLIND, gone, BLIND)], [undefined, undefined], 'the case is one like any other, and no plan runs again for it');
+  assert.deepEqual(await said(t, BLIND, SEEN), [1, 1, 0, 0, 'failed', 'again'], 'the count begins with the run that shows it');
+  assert.deepEqual([(await said(t, BLIND, SEEN, next))!.at(-1), await said(t, BLIND, SEEN, next, next)], ['again', [3, 3, 2, 2, 'failed', 'defect']]);
   assert.deepEqual([await said(t, SEEN, gone), await said(t, SEEN, gone, next, next)], [[1, 1, 0, 1, 'left_out', 'again'], [3, 3, 2, 3, 'failed', 'defect']], 'behind the finding it is made up for by another run');
   assert.deepEqual((await said(t, SEEN, { ...gone, attribution: 'producer_error' }))!.slice(-2), ['elsewhere', 'as_ever'], 'that the plan is at fault does not hang on it');
   const of = async <T>(ask: (state: Parameters<typeof countOf>[0], c: Parameters<typeof countOf>[1], returns: string) => Promise<T>, ...rounds: Round[]) => { const made = await compile(t, rounds); return ask(made.state, made.c, made.returns(rounds.length - 1)); };
   assert.deepEqual([await of(failedAgain, SEEN, next), await of(failedAgain, SEEN, gone), await of(failedAgain, BLIND, next)], [true, false, false], 'such a run is analysed');
-  // The replies to other steps are missing each time: the plan runs again twice, and not once as where the same are missing.
-  const MORE: Round = { ...BLIND, sends: ['gadget on', 'widget on'] }, LESS: Round = { ...MORE, session: 'part' }, goesOn = async (...rounds: Round[]) => { const { state, c } = await compile(t, rounds), count = await standingOf(state, c); return count && [count.sent, nextOf(count)]; };
-  assert.deepEqual([await goesOn(MORE, LESS), await goesOn(MORE, LESS, MORE)], [[1, 'again'], [2, 'as_ever']]);
   assert.deepEqual([await of(blindFinding, BLIND), await of(blindFinding, SEEN), await of(blindFinding, gone), await of(blindFinding, BLIND, { ...UP, session: 'whole' })], [true, false, false, false], 'the report says it of a finding alone');
 });
-

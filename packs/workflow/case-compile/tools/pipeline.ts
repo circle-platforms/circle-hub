@@ -72,7 +72,7 @@ import { AttributionCallError, CLOSING, culprits, deviceOutputs, failed as faile
 import { auditOpen, STOPS, stopWords, WAITS, type NotAgain, type StopKind } from '../functions/stop-words.ts';
 import { lackingCause, plainSentence } from '../functions/root-cause.ts';
 import { repliesOfOthers, runnerSaid } from '../functions/runner-said.ts';
-import { analysisNow, countOf, DEFECT_FAILURES, laidElsewhere, failedAgain, nextOf, noteIn, countedNow, standingOf, type Count, type DeviceDefect } from '../functions/device-defect.ts';
+import { analysisNow, countOf, DEFECT_FAILURES, laidElsewhere, failedAgain, nextOf, noteIn, countedNow, type Count, type DeviceDefect } from '../functions/device-defect.ts';
 import { passedLast, passedReturns, ranLast, runsOf, type Run } from '../functions/plan-runs.ts';
 import { leftOpen, openFor, witnessesOf } from '../functions/open-settings.ts';
 import { runsShown } from '../functions/analyst-task.ts';
@@ -147,7 +147,7 @@ export interface CaseState {
   unsettled_rounds?: number;
   /**
    * One entry a device round: its plans, its returns, the failure note kept for it and the cause that note registered. `settled`: the plan of that run does not run again as it is, although an analysis lays the failure on the device. Its runs were
-   * counted and show no defect, or did not bring the replies to its configuring commands, or passed plans of its kind set a switch that it lacks.
+   * counted and show no defect, or passed plans of its kind set a switch that it lacks.
    */
   prior?: Array<{ plans: string; returns: string; notes?: string; attribution?: Attribution; misread?: true; settled?: true }>;
   prior_rejections?: PriorDeviceRejection[];
@@ -2878,7 +2878,7 @@ const workNow = async (c: CaseState): Promise<string | undefined> => workOf(awai
 async function waysOf(state: PipelineState, cases: readonly CaseState[]): Promise<Map<CaseState, Way>> {
   const ways = new Map<CaseState, Way>(), card = cases.length ? await scopeCard() : '', witnesses = once(() => witnessesOf(state));
   for (const c of cases) {
-    const count = await standingOf(state, c, await workNow(c));
+    const count = await countOf(state, c, await workNow(c));
     if (count === undefined) continue;
     // A finding that names no line which shows the function at work is one like any other: the plan may run again then.
     const way: Way = { next: nextOf(count), count, defect: count.defect };
@@ -2908,8 +2908,6 @@ async function leavesWith(c: CaseState, again: CaseState['again'], way: Way | un
   if (again?.spent !== undefined || !leftAsDefect(why) || way?.fault !== undefined) return again?.spent;
   return laidElsewhere(notesDir === undefined ? undefined : await noteOfRound(c, notesDir)) ? undefined : why;
 }
-/** What is kept with a closing as a defect of the device that stands behind such a run: what the runs show, or where none of them counts what it was closed with. */
-const shownWith = (again: CaseState['again'], way: Way | undefined): DeviceDefect | undefined => (way?.count.last === 'blind' ? undefined : way?.defect) ?? again?.closed?.defect;
 /** Those of the cases that go this way. */
 const onWay = (ways: ReadonlyMap<CaseState, Way>, next: Way['next']): CaseState[] => [...ways].flatMap(([c, way]) => (way.next === next ? [c] : []));
 /** The cases of the round that is back whose plan failed there, or runs again as it is and has run there: what the runs say of the device is asked of them. */
@@ -2996,7 +2994,7 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
   for (const c of elsewhere) delete c.failed_in;
   // A plan runs again as it is for what its runs say of the device. Where none of them says anything of that, its case is one like any other: a pass ends it, and so does the third run without a conclusion.
   const ranAgain = new Map(here.flatMap((c) => (c.again === undefined ? [] : [[c, c.again] as const])));
-  for (const c of ranAgain.keys()) if (await standingOf(state, c, await workNow(c)) === undefined) delete c.again;
+  for (const c of ranAgain.keys()) if (await countOf(state, c, await workNow(c)) === undefined) delete c.again;
   const unsentByCase = new Map<string, string>();
   // A round of one workbook need not have its batches in its record.
   if (unsentBatches.size && !Array.isArray(open.batches)) for (const c of here) unsentByCase.set(c.autoid, unsentBatches.values().next().value!.reason);
@@ -3077,7 +3075,7 @@ async function reworkRound(state: PipelineState, open: Record<string, unknown>, 
   }
   for (const c of gaveUp) c.gave_up = leaves.get(c) ?? (spent(usedRounds(c)) ? roundsUsedUp(c, verdictLabel(verdictOf(c))) : spent(c.unsent_rounds) ? `自动化用例里有执行器不执行的命令，${c.unsent_rounds} 次都没有得到这条用例的结果` : spent(c.misread_rounds) ? `测试执行 ${c.misread_rounds} 次，检查读到的是别的主机命令的输出，没有得到这条用例自己的结果` : await noConclusion(c, rows.get(c.autoid)));
   // Somebody had closed it as a defect of the device, and what has run since does not settle it: his closing stands, with what the runs show.
-  for (const c of gaveUp) { const shown = leftAsDefect(leaves.get(c)) ? shownWith(ranAgain.get(c), ways.get(c)) : undefined; if (shown) c.device_defect = shown; }
+  for (const c of gaveUp) { const shown = leftAsDefect(leaves.get(c)) ? ways.get(c)?.defect ?? ranAgain.get(c)?.closed?.defect : undefined; if (shown) c.device_defect = shown; }
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   /** What a writer is told of the run its case comes back from: that it says nothing of the plan where that is so, `otherwise` how the plan did. */
   const said = async (c: CaseState, otherwise: string): Promise<string> => {
@@ -3829,7 +3827,7 @@ export async function renew(state: PipelineState, open: Record<string, unknown>,
   for (const c of onWay(ways, 'defect')) waitsNow.set(c, { why: CLOSING.device_defect, defect: ways.get(c)!.defect });
   // Nobody writes for a case whose rounds were used up before its plan ran again.
   for (const c of new Set([...backToWriter, ...failedNow.filter((one) => one.again !== undefined && !ways.has(one) && !waitsNow.has(one))])) {
-    const why = await leavesWith(c, c.again, ways.get(c), join(roundDirectory(state.plan_dir), NOTES_DIRECTORY)), shown = shownWith(c.again, ways.get(c));
+    const why = await leavesWith(c, c.again, ways.get(c), join(roundDirectory(state.plan_dir), NOTES_DIRECTORY)), shown = ways.get(c)?.defect ?? c.again?.closed?.defect;
     if (why !== undefined) waitsNow.set(c, { why, gave_up: why, ...(leftAsDefect(why) && shown ? { defect: shown } : {}) });
   }
   const ranOnce = await runOnce(state, state.cases.filter((c) => !ruledOff.has(c) && !withdrawn.has(c) && !decidedOn(c, leftFor(c), card)), unshown);

@@ -53,10 +53,10 @@ async function cameBack({ round, plan }: Run, c: Case): Promise<CameBack | null>
   } catch { return null; }
 }
 const backOf = (run: Run, c: Case): Promise<CameBack | null> => { const known = READ.get(run) ?? cameBack(run, c); READ.set(run, known); return known; };
-/** The steps of its plan that configure a device and whose replies are not in what came back of a run, by their places in it (DeviceReturnEvidence.unanswered). Undefined where none is missing, and where what came back cannot be read. */
-export const repliesLacked = async (run: Run, c: Case): Promise<number[] | undefined> => (await backOf(run, c))?.evidence.unanswered;
-/** Whether a run says nothing of the configuration of its plan: some of these replies are missing, so that nobody knows whether the device had what the case needs. */
-export const lacksReplies = async (run: Run, c: Case): Promise<boolean> => await repliesLacked(run, c) !== undefined;
+/**
+ * Whether a run says nothing of the configuration of its plan: the reply to a command that configures a device is not in what came back (DeviceReturnEvidence.unanswered), so that nobody knows whether the device had what the case needs. False where what came back cannot be read.
+ */
+export const lacksReplies = async (run: Run, c: Case): Promise<boolean> => (await backOf(run, c))?.evidence.unanswered !== undefined;
 /** What the failed checks of a run were given, from its log and from its sessions (failedOutputs of failure-packet.ts). */
 export async function outputsRead(run: Run, c: Case): Promise<string[]> { const back = await backOf(run, c); return failedOutputs(run.log, back ? failedReplies(run.log, back.plan, back.evidence, back.sessions) : []); }
 /** The rounds on the build that the compile is at, oldest first. */
